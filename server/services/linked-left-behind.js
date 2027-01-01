@@ -10,54 +10,57 @@ const logger = require('./logger');
 const { linkedJobsOneInvoiceLive, linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString, sameDayWindowElapsed } = require('../utils/datetime-et');
-const { MAX_DRIVEWAY_WINDOW_GAP_MIN, parseWindowMinutes } = require('./same-driveway-siblings');
+const { parseWindowMinutes: minutes } = require('./same-driveway-siblings');
+const { UNDER_WAY, openLinkedJobs } = require('./linked-visits-cancel');
+const { visitsOf, visitWith } = require('./linked-visit');
+
+// From here on the move history says who had the visit, nobody included. An older row without it does not know.
+const TECHNICIAN_KEPT_SINCE = new Date('2027-01-01T05:00:00Z');
 
 const same = (a, b) => String(a) === String(b);
 const clock = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 const refuse = (status, code, message) => Object.assign(new Error(message), { isOperational: true, status, code });
 
-// This customer's visits that can still move: each with its moves, newest first, those that took it to another day (`left`), when it came to
-// the day it is on (`since`), who had it before each change of technician (`hands`), and the office's Link and Unlink.
+// This customer's visits that can still move: each with its moves, newest first (a plan's too), who had it before each change of
+// technician, and the office's Link and Unlink.
 async function openVisits(conn, customerId) {
   const rows = await conn('scheduled_services as s').leftJoin('linked_day_choices as l', 'l.scheduled_service_id', 's.id')
     .where('s.customer_id', customerId).whereIn('s.status', ['pending', 'confirmed']).where('s.scheduled_date', '>=', etDateString())
     .whereNull('s.visit_id').whereNotNull('s.window_start').whereNotNull('s.window_end').select('s.*', 'l.unlinked', 'l.visit_group');
   const { rowIsHeld } = require('./visit-hold');
-  const { UNDER_WAY } = require('./linked-visits-cancel');
   const open = rows.filter((row) => !row.unlinked && !UNDER_WAY.includes(row.track_state) && !rowIsHeld(row));
   const ids = open.map((row) => String(row.id));
   const moves = await require('./auto-dispatch/schedule-pairs-audit').loadMoves(conn, ids, customerId);
   const picks = await conn('audit_log').where({ resource_type: 'scheduled_service', action: 'dispatch.technician_assigned' }).whereIn('resource_id', ids).select('resource_id', 'created_at', 'metadata');
   return open.map((row) => {
     const own = moves.filter((one) => same(one.scheduled_service_id, row.id));
-    const left = own.filter((one) => one.original_date && dateOnlyString(one.original_date) !== dateOnlyString(one.new_date));
     const hands = [
-      ...own.filter((one) => one.occurrence_technician_id).map((one) => ({ at: one.created_at, id: one.occurrence_technician_id })),
+      ...own.filter((one) => one.occurrence_technician_id || one.created_at >= TECHNICIAN_KEPT_SINCE).map((one) => ({ at: one.created_at, id: one.occurrence_technician_id })),
       ...picks.filter((one) => same(one.resource_id, row.id)).map((one) => ({ at: one.created_at, id: one.metadata?.from_technician_id })),
     ].sort((a, b) => a.at - b.at);
-    return { ...row, moves: own, hands, day: dateOnlyString(row.scheduled_date), from: parseWindowMinutes(row.window_start), to: parseWindowMinutes(row.window_end), left, since: left[0]?.created_at || row.created_at };
+    return { ...row, moves: own, hands, day: dateOnlyString(row.scheduled_date) };
   });
 }
 
-// Who had the visit at that moment: what the first change since says, or whoever has it now.
-function technicianAt(row, at) {
-  const next = row.hands.find((one) => one.at >= at);
-  return next ? next.id : row.technician_id;
+// The visit as it was just before `at`: what its first change from then on says it had, or what it has now.
+function justBefore(row, at) {
+  const move = row.moves.filter((one) => one.created_at >= at).pop();
+  const hand = row.hands.find((one) => one.at >= at);
+  return {
+    ...row, route_order: null, technician_id: hand ? hand.id : row.technician_id, property_id: move?.occurrence_property_id ?? row.property_id,
+    ...(move ? { scheduled_date: dateOnlyString(move.original_date), window_start: move.original_window } : { scheduled_date: row.day }),
+  };
 }
 
-// Minutes from `stayed` to where `gone` started before a move took it off that day, or null when they were not one visit then:
-// `stayed` was booked there or came there only later, or, without the office's own Link, they were too far apart or had another
-// home or technician. Everything is read as it was at that moment: the first move of `stayed` since then says what it had.
-function distance(gone, stayed) {
-  const move = gone.left.find((one) => dateOnlyString(one.original_date) === stayed.day);
-  const was = move && stayed.since <= move.created_at ? parseWindowMinutes(move.original_window) : null;
-  if (was == null) return null;
-  const since = stayed.moves.filter((one) => one.created_at > move.created_at).pop();
-  const gap = was - (parseWindowMinutes(since?.original_window) ?? stayed.from);
-  if (gone.visit_group && gone.visit_group === stayed.visit_group) return gap;
-  const oneHome = same(move.occurrence_property_id ?? gone.property_id, since?.occurrence_property_id ?? stayed.property_id);
-  const oneTechnician = same(technicianAt(gone, move.created_at), technicianAt(stayed, move.created_at));
-  return oneHome && oneTechnician && Math.abs(gap) <= MAX_DRIVEWAY_WINDOW_GAP_MIN ? gap : null;
+// Minutes from `stayed` to `gone` on the day a move took `gone` off it, when they were one visit then, or null. That day is put
+// back as it was at that moment, and linked-visit.js says who went together.
+function distance(open, gone, stayed) {
+  const move = gone.moves.find((one) => dateOnlyString(one.original_date) === stayed.day && dateOnlyString(one.new_date) !== stayed.day);
+  if (!move) return null;
+  const then = open.filter((row) => row.created_at <= move.created_at).map((row) => justBefore(row, move.created_at)).filter((row) => row.scheduled_date === stayed.day);
+  const [was, beside] = [gone, stayed].map((one) => then.find((row) => same(row.id, one.id)));
+  const visit = was && visitWith({ visits: visitsOf(then, new Set()) }, gone.id);
+  return visit?.has(String(stayed.id)) ? minutes(was.window_start) - minutes(beside.window_start) : null;
 }
 
 // Hours staff may book, still ahead: the mover refuses any other.
@@ -69,8 +72,7 @@ function bookable(day, start, end) {
   } catch { return false; }
 }
 
-/** The jobs left behind by, or that left, the visit `id`: [{ job, day, start, end, from }]: where each lands beside it, and the hour
- * it has now. */
+/** The jobs left behind by, or that left, the visit `id`: [{ job, here, day, start, end }], `start` and `end` where each lands. */
 async function leftBehind(conn, id) {
   const opened = linkedVisitsTogetherLive() && linkedJobsOneInvoiceLive() && await conn('scheduled_services').where({ id }).first('customer_id');
   const open = opened?.customer_id ? await openVisits(conn, opened.customer_id) : [];
@@ -78,38 +80,47 @@ async function leftBehind(conn, id) {
   if (!here?.property_id || !here.technician_id) return [];
   const found = [];
   for (const job of open.filter((row) => row.day !== here.day && same(row.property_id, here.property_id) && same(row.technician_id, here.technician_id))) {
-    const back = distance(here, job);
-    const gap = back == null ? distance(job, here) : -back;
-    const start = here.from + gap;
-    const end = start + job.to - job.from;
+    const back = distance(open, here, job);
+    const gap = back == null ? distance(open, job, here) : -back;
+    const start = minutes(here.window_start) + gap;
+    const end = start + minutes(job.window_end) - minutes(job.window_start);
     if (gap == null || !bookable(here.day, start, end)) continue;
     // Linked with another job where it is now: bringing it here would split that visit.
-    if ((await require('./linked-visits-cancel').openLinkedJobs(conn, job.id)).length) continue;
-    found.push({ job, day: here.day, start: clock(start), end: clock(end), from: clock(job.from) });
+    if ((await openLinkedJobs(conn, job.id)).length) continue;
+    found.push({ job: await asShown(conn, job), here: await asShown(conn, here), day: here.day, start: clock(start), end: clock(end) });
   }
   return found;
 }
 
-/** The rows of the box. Only the office gets `bring`: where the job would land. */
+// What the question is about, for the stamp "Move both" uses: a move, a new service or a cancel put back makes it another one.
+const asShown = async (conn, row) => ({
+  ...row, moves: row.moves.length, customer_asked_time: (await require('./time-promise').memberIntentState(conn, row)).intent === true,
+  restorations: await require('./cancel-generation-fence').countRestorations(conn, row.id),
+});
+const stampFor = ({ here, job }) => require('./linked-visits-move').stampOf([here, job]);
+
+/** The rows of the box. Only the office gets `bring`: where the job would land, and the stamp its tap sends back. */
 async function behindRows(req, id, conn = db) {
-  return (await leftBehind(conn, id)).map(({ job, day, start, end, from }) => ({
-    id: job.id, title: job.service_type, day: job.day, ...(req.techRole === 'admin' ? { bring: { day, start, end, from } } : {}),
+  return (await leftBehind(conn, id)).map(({ day, start, end, ...one }) => ({
+    id: one.job.id, title: one.job.service_type, day: one.job.day,
+    ...(req.techRole === 'admin' ? { bring: { day, start, end, stamp: stampFor(one) } } : {}),
   }));
 }
 
 const changed = () => refuse(409, 'jobs_changed', 'These jobs changed. Check the list and try again.');
 
-/** The office's tap, given what its box showed: the landing (`day`, `start`) and the slot the job leaves (`fromDay`, `from`). Answers what staff must know: a warning, or a text that did not go out. */
-async function bringHere(req, id, { jobId, day, start, fromDay, from }) {
-  const offered = async (conn) => (await leftBehind(conn, id)).find((one) => same(one.job.id, jobId) && one.day === day && one.start === start && one.job.day === fromDay && one.from === from);
+/** The office's tap, with the stamp its box showed. Answers what staff must know: a warning, or a text that did not go out. */
+async function bringHere(req, id, { jobId, stamp }) {
+  const offered = async (conn) => (await leftBehind(conn, id)).find((one) => same(one.job.id, jobId) && stampFor(one) === stamp);
   const found = await offered(db);
   if (!found) throw changed();
   const { planVisitMoveForStaff, applyVisitMoveEffects } = require('../routes/admin-dispatch');
   const { followUpsLeft, lockJobs, twice } = require('./linked-visits-move');
-  const { job } = found;
+  const { job, day, start } = found;
   const actor = { techRole: req.techRole, technicianId: req.technicianId };
   const { plan, status, body: refusal } = await planVisitMoveForStaff({
-    serviceId: job.id, newDate: day, newWindow: { start, end: found.end }, notifyCustomer: true, seriesPolicy: 'single', body: {}, actor,
+    serviceId: job.id, newDate: day, newWindow: { start, end: found.end }, notifyCustomer: true, seriesPolicy: 'single', actor,
+    body: job.customer_asked_time ? { customerAskedTime: true } : {}, // the lock on a time the customer asked for stays
     expect: { customer_id: job.customer_id, status: job.status },
   });
   if (!plan) throw refuse(status, refusal.code, refusal.error);

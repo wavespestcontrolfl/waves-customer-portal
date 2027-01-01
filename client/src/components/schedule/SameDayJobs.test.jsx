@@ -132,7 +132,7 @@ it('Send says which part of several invoices no text will carry', async () => {
 
 it('a linked job left on another day: its day, and Bring here after a question', async () => {
   const pest = { id: 'p', title: 'Pest Control', day: '2035-01-18' };
-  serve(reply({ box: { jobs: [], count: 0, behind: [{ ...pest, bring: { day: '2035-01-15', start: '10:00', end: '11:00', from: '09:00' } }] } }), reply({ box: two, notes: ['The text could not be sent.'] }));
+  serve(reply({ box: { jobs: [], count: 0, behind: [{ ...pest, bring: { day: '2035-01-15', start: '10:00', end: '11:00', stamp: 's9' } }] } }), reply({ box: two, notes: ['The text could not be sent.'] }));
   render(<SameDayJobs visitId="a" />);
   expect(await screen.findByText('Booked Thu, Jan 18')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Bring Pest Control here' }));
@@ -142,7 +142,7 @@ it('a linked job left on another day: its day, and Bring here after a question',
   fireEvent.click(within(question).getByRole('button', { name: 'Bring here' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('The text could not be sent.');
   expect(fetch.mock.calls[1][0]).toContain('/admin/schedule/a/same-day-jobs/bring');
-  expect(JSON.parse(fetch.mock.calls[1][1].body)).toMatchObject({ jobId: 'p', day: '2035-01-15', start: '10:00' });
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ jobId: 'p', stamp: 's9' });
   cleanup();
   serve(reply({ box: { jobs: [], count: 0, behind: [pest] } }));
   render(<SameDayJobs visitId="a" />);

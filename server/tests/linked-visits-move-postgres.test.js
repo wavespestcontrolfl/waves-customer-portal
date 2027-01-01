@@ -682,8 +682,8 @@ postgres('moving linked jobs together', () => {
       const res = await fetch(`http://127.0.0.1:${server.address().port}/b/${job.id}${body ? '/bring' : ''}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
       return { status: res.status, body: await res.json() };
     };
-    const tap = () => ({ jobId: pest.id, day: next, start: '14:00', fromDay: day, from: '09:00' });
     const behind = async (job) => (await box(job)).body.box?.behind;
+    const tap = async () => ({ jobId: pest.id, stamp: (await behind(lawn))[0].bring.stamp });
     // Everything here is one transaction, so the history's own clock stands still: each move is a minute after the last.
     let minute;
     beforeEach(async () => {
@@ -700,9 +700,9 @@ postgres('moving linked jobs together', () => {
     test('both boxes offer it, and the tap puts the job back at its distance with one text', async () => {
       expect(await behind(lawn)).toBeUndefined();
       await moveOne(lawn, next);
-      expect(await behind(lawn)).toEqual([{ id: pest.id, title: 'Pest Control', day, bring: { day: next, start: '14:00', end: '15:00', from: '09:00' } }]);
-      expect(await behind(pest)).toEqual([{ id: lawn.id, title: 'Lawn Care', day: next, bring: { day, start: '08:00', end: '09:00', from: '13:00' } }]);
-      const done = await box(lawn, tap());
+      expect(await behind(lawn)).toEqual([{ id: pest.id, title: 'Pest Control', day, bring: { day: next, start: '14:00', end: '15:00', stamp: expect.any(String) } }]);
+      expect(await behind(pest)).toEqual([{ id: lawn.id, title: 'Lawn Care', day: next, bring: { day, start: '08:00', end: '09:00', stamp: expect.any(String) } }]);
+      const done = await box(lawn, await tap());
       expect(done.status).toBe(200);
       expect([await slot(lawn), await slot(pest)]).toEqual([`${next} 13:00-14:00`, `${next} 14:00-15:00`]);
       expect(done.body.box.behind).toBeUndefined();
@@ -712,8 +712,9 @@ postgres('moving linked jobs together', () => {
 
     test('a list that changed moves nothing and texts nobody', async () => {
       await moveOne(lawn, next);
+      const asked = await tap();
       await moveOne(lawn, next, '15:00-16:00');
-      expect(await box(lawn, tap())).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+      expect(await box(lawn, asked)).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
       expect(await slot(pest)).toBe(`${day} 09:00-10:00`);
       expect(mockTexts).toHaveLength(0);
     });
@@ -730,9 +731,50 @@ postgres('moving linked jobs together', () => {
       await trx('linked_day_choices').insert({ scheduled_service_id: pest.id, service_date: day, unlinked: true });
       expect(await behind(lawn)).toBeUndefined();
       await trx('linked_day_choices').del();
-      await moveOne(pest, etDateString(addETDays(new Date(), 5)));
+    });
+
+    test('never for a job that came to that day only after the other had left, or in the same plan move', async () => {
+      const away = etDateString(addETDays(new Date(), 5));
+      await moveOne(pest, away);
+      await moveOne(lawn, next);
       await moveOne(pest, day, '09:00-10:00');
       expect(await behind(lawn)).toBeUndefined();
+      const { created_at: at } = await trx('reschedule_log').where({ scheduled_service_id: lawn.id }).first();
+      await trx('reschedule_log').where({ scheduled_service_id: pest.id, original_date: away }).update({ created_at: at });
+      expect(await behind(lawn)).toBeUndefined();
+    });
+
+    test('never for a job nobody had when it left', async () => {
+      await trx('scheduled_services').where({ id: lawn.id }).update({ technician_id: null });
+      await moveOne(lawn, next);
+      await trx('scheduled_services').where({ id: lawn.id }).update({ technician_id: pest.technician_id });
+      await trx('reschedule_log').where({ scheduled_service_id: lawn.id }).update({ created_at: new Date('2027-01-01T05:00:00Z') });
+      expect(await behind(lawn)).toBeUndefined();
+    });
+
+    test('three jobs two hours apart: only those that were one visit', async () => {
+      const noon = await visit('Mosquito', '10:00', { scheduled_date: day });
+      await trx('scheduled_services').where({ id: noon.id }).update({ window_start: '11:00', window_end: '12:00', created_at: addETDays(new Date(), -1) });
+      await moveOne(noon, next);
+      expect(await behind(noon)).toBeUndefined();
+    });
+
+    test('a time the customer asked for stays theirs', async () => {
+      await trx('scheduled_services').where({ id: pest.id }).update({ customer_asked_time: true, customer_asked_time_at: new Date() });
+      await moveOne(lawn, next);
+      const asked = await tap();
+      const given = jest.spyOn(require('../services/rebooker'), 'reschedule');
+      expect((await box(lawn, asked)).status).toBe(200);
+      expect(given.mock.calls[0][5]).toMatchObject({ customerAskedTime: true });
+      given.mockRestore();
+    });
+
+    test('a question about another service or technician than it has now moves nothing', async () => {
+      await moveOne(lawn, next);
+      const asked = await tap();
+      await trx('scheduled_services').where({ id: pest.id }).update({ service_type: 'Termite Inspection' });
+      expect(await box(lawn, asked)).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+      expect(mockTexts).toHaveLength(0);
     });
 
     test('still offered after a later time change, and never for a job booked there after the other had left', async () => {
@@ -778,9 +820,10 @@ postgres('moving linked jobs together', () => {
       expect(await behind(lawn)).toBeUndefined();
       await update({ track_state: 'scheduled' });
       expect(await behind(lawn)).toHaveLength(1);
+      const asked = await tap();
       const was = process.env.GATE_LINKED_JOBS_ONE_INVOICE;
       delete process.env.GATE_LINKED_JOBS_ONE_INVOICE;
-      expect(await box(lawn, tap())).not.toMatchObject({ status: 200, body: { notes: expect.anything() } });
+      expect(await box(lawn, asked)).not.toMatchObject({ status: 200, body: { notes: expect.anything() } });
       process.env.GATE_LINKED_JOBS_ONE_INVOICE = was;
       expect(await slot(pest)).toBe(`${day} 09:00-10:00`);
       await trx('reschedule_log').where({ scheduled_service_id: lawn.id }).update({ occurrence_property_id: randomUUID() });
@@ -789,7 +832,7 @@ postgres('moving linked jobs together', () => {
 
     test('an old question never moves a job someone has moved again', async () => {
       await moveOne(lawn, next);
-      const asked = tap();
+      const asked = await tap();
       await moveOne(pest, etDateString(addETDays(new Date(), 5)), '09:00-10:00');
       expect(await box(lawn, asked)).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
       expect(mockTexts).toHaveLength(0);
@@ -805,10 +848,11 @@ postgres('moving linked jobs together', () => {
 
     test('a box that cannot be read after the move never reads as a failed move', async () => {
       await moveOne(lawn, next);
+      const asked = await tap();
       const box2 = require('../services/linked-left-behind');
       const real = box2.behindRows;
       const read = jest.spyOn(box2, 'behindRows').mockImplementationOnce(real).mockRejectedValueOnce(new Error('down'));
-      expect(await box(lawn, tap())).toMatchObject({ status: 200, body: { box: null, notes: ['The job moved. Open the visit again to see it.'] } });
+      expect(await box(lawn, asked)).toMatchObject({ status: 200, body: { box: null, notes: ['The job moved. Open the visit again to see it.'] } });
       read.mockRestore();
       expect(await slot(pest)).toBe(`${next} 14:00-15:00`);
     });
@@ -823,7 +867,7 @@ postgres('moving linked jobs together', () => {
       const later = etDateString(addETDays(new Date(), 15));
       const follow = await visit('Pest Control Follow-Up', '09:00', { scheduled_date: later, status: 'pending', parent_service_id: pest.id, source_action: 'ai_call_pipeline_followup', customer_confirmed: false });
       await moveOne(lawn, next);
-      const done = await box(lawn, tap());
+      const done = await box(lawn, await tap());
       expect(await slot(follow)).toBe(`${later} 09:00-10:00`);
       expect(done.body.notes).toEqual([expect.stringMatching(/^The follow-up on .* stayed where it is\. Check its date\.$/)]);
     });
@@ -845,7 +889,7 @@ postgres('moving linked jobs together', () => {
       const links = require('../services/linked-day-jobs');
       const real = links.lockDay;
       const lock = jest.spyOn(links, 'lockDay').mockImplementationOnce(async (...args) => { await real(...args); await change(); });
-      expect(await box(lawn, tap())).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+      expect(await box(lawn, await tap())).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
       expect(lock).toHaveBeenCalled();
       lock.mockRestore();
       expect(await slot(pest)).toBe(`${day} 09:00-10:00`);
@@ -854,9 +898,10 @@ postgres('moving linked jobs together', () => {
 
     test('a technician sees the job and no button, and cannot bring it', async () => {
       await moveOne(lawn, next);
+      const asked = await tap();
       mockStaff = await trx('technicians').where({ id: lawn.technician_id }).first();
       expect(await behind(lawn)).toEqual([{ id: pest.id, title: 'Pest Control', day }]);
-      expect((await box(lawn, tap())).status).toBe(403);
+      expect((await box(lawn, asked)).status).toBe(403);
       expect(await slot(pest)).toBe(`${day} 09:00-10:00`);
     });
 
