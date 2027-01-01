@@ -23,6 +23,7 @@ suite('one search for a Claude chat', () => {
     await db('equipment').insert([
       { name: `Hauler ${tag}`, category: 'vehicle', status: 'active', notes: `Identification VINX${tag}`, specs: JSON.stringify({ gas_tank_gal: 25 }) },
       { name: `Duster ${tag}`, category: 'tool', status: 'active' },
+      { name: `Advance tool ${tag}`, category: 'tool', status: 'active' },
     ]);
   }, 60000);
   afterAll(async () => {
@@ -63,6 +64,12 @@ suite('one search for a Claude chat', () => {
     expect(await listed('claude')).toContain(fact.fact);
     expect(await listed('tech-bar')).not.toContain(fact.fact);
     expect(await db('notifications').where('title', 'like', 'Gap #%').whereRaw('metadata::text like ?', ['%"source":"claude"%'])).toEqual([]);
+  });
+
+  test('"van" finds the van, not a tool with those letters inside its name; letters inside a word still find a tool nothing else matches', async () => {
+    expect(await equipment(`van ${tag}`)).toMatchObject({ equipment: { name: `Hauler ${tag}`, specs: { gas_tank_gal: 25 } } });
+    expect(await equipment(`.* ${tag}`)).toMatchObject({ count: 0 });
+    expect(await equipment(`dvanc ${tag}`)).toMatchObject({ equipment: { name: `Advance tool ${tag}` } });
   });
 
   test('an answer\'s counts are kept and added up', async () => {
