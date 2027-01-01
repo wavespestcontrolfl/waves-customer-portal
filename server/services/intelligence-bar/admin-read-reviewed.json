@@ -1345,7 +1345,7 @@
         "shared/search-period.cjs#iso (depth limit)",
         "shared/search-period.cjs#ms (depth limit)"
       ],
-      "hash": "2ded364f385b1de43b7f49bdd06a780b"
+      "hash": "6242b21c66ca614e059320fab3f9129c"
     },
     {
       "endpoint": "/admin/invoices/:id",
@@ -1481,7 +1481,7 @@
         "services/visit-completion-packets.js#trx.forShare",
         "utils/datetime-et.js#etParts (depth limit)"
       ],
-      "hash": "0b03ba1ea61405cc8e8c586e290276cd"
+      "hash": "681035d5169e205c01a56278159c7ced"
     },
     {
       "endpoint": "/admin/invoices/:id/attachments",
@@ -1495,7 +1495,7 @@
       "unresolved": [
         "routes/admin-invoices.js#middleware billingAccess()"
       ],
-      "hash": "909029f7cf455c91280212d9f35be117"
+      "hash": "b5ff6e93a22d51507618df0889b3b58f"
     },
     {
       "endpoint": "/admin/invoices/:id/credit-context",
@@ -1507,7 +1507,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "7a5ebf9869efcab7e9fdc51d6e26a2be"
+      "hash": "d3e29e9e2dbd3bf7bce1b336b526c480"
     },
     {
       "endpoint": "/admin/invoices/:id/receipt-address",
@@ -1519,7 +1519,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "b6ad4c6294d6f88d049221fbf330d92c"
+      "hash": "b25521dbf053943caec5ca196f4d7ba3"
     },
     {
       "endpoint": "/admin/invoices/:id/recipients",
@@ -1560,7 +1560,7 @@
         "routes/admin-invoices.js#middleware mayActOnInvoice()",
         "services/messaging/validators/payer-recipient.js#SEND_FINALIZABLE_STATUSES.includes"
       ],
-      "hash": "45eba8fa12ee52be6e423ad59aec2bb2"
+      "hash": "c7291aec136a981f1abb0ca030fe7bb7"
     },
     {
       "endpoint": "/admin/invoices/customers/search",
@@ -1584,7 +1584,7 @@
         "services/intelligence-bar/name-match.js#simFn",
         "services/intelligence-bar/name-match.js#soundsOf"
       ],
-      "hash": "25bc8e81bada9f18a636e72698cfb068"
+      "hash": "2bc626a8207074cb9be4b976adf43f2e"
     },
     {
       "endpoint": "/admin/invoices/service-records/:customerId",
@@ -1596,7 +1596,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "1d55da2efedd29d42d169668a02d2d41"
+      "hash": "ce9f08e5ea0f770fa05f031127a632bb"
     },
     {
       "endpoint": "/admin/invoices/stats",
@@ -1613,7 +1613,7 @@
         "services/invoice.js#database.transaction",
         "services/invoice.js#read"
       ],
-      "hash": "a8afd5330bf074b5aa25a956c6aff686"
+      "hash": "682aacfdceea361ceb8a789814bc031e"
     },
     {
       "endpoint": "/admin/job-forms/templates/by-service/:serviceType",

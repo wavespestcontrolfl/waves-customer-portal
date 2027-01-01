@@ -175,7 +175,7 @@ describe("invoice row bar", () => {
     it("offers sending, a payment, a void and files, and nothing that is the office's", async () => {
       await expandInvoice({ active_payment_plan: { id: "plan-example" } }, THEIRS);
       expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "More", "Payment", "Resend", "Void"]);
-      for (const name of ["Invoice", "Record check", "Show all", "Archived", "Dashboard"]) expect(words()).not.toContain(name);
+      for (const name of ["Record check", "Show all", "Archived", "Dashboard"]) expect(words()).not.toContain(name);
       expect(calls().filter((path) => /payment-notices|check-deposits|charts/.test(path))).toEqual([]);
     });
 
@@ -205,6 +205,31 @@ describe("invoice row bar", () => {
       await expandInvoice({}, THEIRS);
       await screen.findByText(/Reminders sent:/);
       expect(words().filter((name) => /^(Pause|Resume|Stop|Send next now|Send now)$/.test(name))).toEqual(offers);
+    });
+
+    it.each([[true], [undefined]])("offers Edit only when the server says the bill can be edited: %s", async (canEdit) => {
+      await expandInvoice({ can_edit: canEdit }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      expect(Boolean(within(screen.getByRole("dialog", { name: "More" })).queryByRole("button", { name: "Edit" }))).toBe(Boolean(canEdit));
+    });
+
+    it("starts a new invoice for the customer on the page, who cannot be changed, without AI writing or a review request", async () => {
+      const real = fetch.getMockImplementation();
+      fetch.mockImplementation(async (input, options) => (String(input).includes(`/admin/customers/${customer.id}?view=booking`)
+        ? response({ customer: { id: customer.id, firstName: "Avery", lastName: "Example", phone: customer.phone, tier: null, propertyType: "residential" } })
+        : String(input).endsWith("/schedule/services-dropdown") ? response({ groups: [{ category: "mosquito", items: [{ id: "s1", name: "Mosquito treatment", base_price: 45, serviceKey: "mosquito", serviceCategory: "mosquito" }] }] }) : real(input, options)));
+      rows = [baseInvoice];
+      render(<MemoryRouter initialEntries={[THEIRS]}><AdminInvoicesPage /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
+      await waitFor(() => expect(document.querySelector("[data-workspace='New invoice']")).not.toBeNull());
+      expect(screen.getAllByText(/Avery Example/).length).toBeGreaterThan(0);
+      expect(screen.queryAllByRole("button", { name: /^Change$|with AI/ })).toEqual([]);
+      expect(document.body).not.toHaveTextContent(/review request/i);
+      fireEvent.focus(screen.getByLabelText("Service"));
+      fireEvent.change(screen.getByLabelText("Service"), { target: { value: "mosquito" } });
+      fireEvent.click(await screen.findByRole("button", { name: /Mosquito treatment/ }, { timeout: 3000 }));
+      expect(screen.getByLabelText("Price ($)")).toHaveValue(45);
+      expect(calls().filter((path) => /customers\/search|\/ai$|admin\/services/.test(path))).toEqual([]);
     });
 
     it("starts over on another customer, with nothing of the last one open", async () => {
