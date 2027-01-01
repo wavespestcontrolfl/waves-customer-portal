@@ -122,6 +122,18 @@ describe('GATE_CALL_SCREEN_POP dark-by-default and admin-only isolation', () => 
     expect(mockDb).not.toHaveBeenCalled();
   });
 
+  test('/times is closed while dark and to technicians, and needs a real point', async () => {
+    const at = '/api/admin/call-screen-pop/times';
+    expect((await getJson(`${at}?lat=27.58&lng=-82.42`)).status).toBe(404);
+    process.env.GATE_CALL_SCREEN_POP = 'true';
+    expect((await getJson(at)).status).toBe(400);
+    expect((await getJson(`${at}?lat=abc&lng=-82.42`)).status).toBe(400);
+    expect(await getJson(`${at}?lat=0&lng=0`)).toEqual({ status: 200, body: { ok: true, best_slots: [] } });
+    mockRole.role = 'technician';
+    expect((await getJson(`${at}?lat=27.58&lng=-82.42`)).status).toBe(403);
+    expect(mockDb).not.toHaveBeenCalled();
+  });
+
   test('notifyInboundCallScreenPop is a complete no-op while dark', async () => {
     const io = { to: jest.fn(() => ({ emit: jest.fn() })) };
     const push = { sendToAdmins: jest.fn() };

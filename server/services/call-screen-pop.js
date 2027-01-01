@@ -572,6 +572,7 @@ module.exports = {
   SCREEN_POP_CLEAR_EVENT,
   onScreenCalls,
   buildScreenPopForCall,
+  findFreeBestSlots,
   listActiveScreenPopCalls,
   notifyInboundCallScreenPop,
   notifyInboundCallEnded,
