@@ -57,10 +57,9 @@ describe('warnings never fold', () => {
       title: 'Move both for Sam Rivera?', button: 'Move both', lines: ['No text goes to Sam.'],
       rows: [{ label: 'Lawn Care', value: 'Tue, Dec 29, 9 AM to Wed, Dec 30, 1 PM' }, { label: 'Pest Control', value: 'Tue, Dec 29, 10 AM to Wed, Dec 30, 2 PM' }],
     });
-    const cancel = card({ action: 'cancel', also: ['The plan may add a make-up visit at the end'], notifies_customer: true });
+    const cancel = card({ action: 'cancel', notifies_customer: true });
     expect(cancel).toMatchObject({ title: 'Cancel both for Sam Rivera?', button: 'Cancel both' });
     expect(said(cancel)).toMatch(/Sam gets a message about both/);
-    expect(said(cancel)).toMatch(/make-up visit/);
   });
 
   test('a long card cuts plain facts, never money or messages', () => {

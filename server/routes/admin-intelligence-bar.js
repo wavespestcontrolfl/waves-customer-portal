@@ -1668,7 +1668,11 @@ async function packageChildMoveRefusal(appointmentId) {
 // card then names the jobs that stay.
 async function proposeWrite(request) {
   const { ask, linked } = await LinkedVisits.questionFor(request.toolUse, { technicianId: getAdminActorId(request.req) });
-  return ask ? { failed: true, modelResult: ask } : proposePendingWrite({ ...request, linked });
+  if (!ask) return proposePendingWrite({ ...request, linked });
+  // The question names other jobs: only for a visit this request may touch.
+  const { task, taskContext, toolUse } = request;
+  const notTheirs = task && await TaskContext.validateRecordTarget(toolUse.input, taskContext, { toolName: toolUse.name });
+  return { failed: true, modelResult: notTheirs || ask };
 }
 
 async function proposePendingWrite({ linked, toolUse, req, context, selectedLeadId = null, task = null, taskContext = null, ownerDirectVerdict = null, requestStartedAt = null, reproposal = null, siblingCardIds = null }) {

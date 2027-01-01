@@ -74,10 +74,13 @@ async function answerFor(action, id, onlyThisOne, staff) {
   if (goes) return { ask: refusal(`This visit is linked with ${named}, and canceling it cancels a follow-up visit too. Nothing was changed. Cancel it on the Schedule.`, 'cancel_on_schedule') };
   if (onlyThisOne) return { stays: others };
   const all = howMany(jobs);
+  // Each answer names the customer: a tap is a new request, which finds them by it.
+  const whose = `for ${await customerOf(id)}`;
+  const { service_type: own } = jobs.find((job) => String(job.id) === String(id));
   // One of them can be on hold or without a time: then only the one job can move.
-  const choice = await offerFor(action, staff, id) ? `Ask which they want to ${action}: ${all}, or only this one. Then ${all} = change_linked_visits; only this one = the same call with only_this_one true.`
-    : `They can't ${action} together now. Ask if they want to ${action} only this one; then the same call with only_this_one true.`;
-  return { ask: refusal(`This visit is linked with ${named}. Nothing was changed. ${choice}`, 'linked_choice_needed', { linked_jobs: others }) };
+  const choice = await offerFor(action, staff, id) ? { say: `Ask which with offer_choices, these answers word for word. ${all} = change_linked_visits; only one = the same call with only_this_one true.`, answers: [`${all === 'both' ? 'Both' : 'All'} visits ${whose}`, `Only this visit ${whose}`] }
+    : { say: `They can't ${action} together now. Ask if they want to ${action} only this one; then the same call with only_this_one true.` };
+  return { ask: refusal(`This visit (${own}) is linked with ${named}. Nothing was changed. ${choice.say}`, 'linked_choice_needed', { linked_jobs: others, answers: choice.answers }) };
 }
 
 /** The card's line about the jobs a one-job change leaves. */
@@ -92,7 +95,7 @@ const ONE_JOB = { reschedule_appointment: 'move', cancel_appointment: 'cancel' }
  */
 async function questionFor({ name, input }, actionContext) {
   const action = Object.hasOwn(ONE_JOB, name) && ONE_JOB[name];
-  if (!action || !input?.appointment_id || !linkedVisitsTogetherLive()) return { linked: { card: {} } };
+  if (!action || !input?.appointment_id || !linkedVisitsTogetherLive()) return { linked: { pin: [], card: {} } };
   // The database reads other spellings of an id; the links are looked up by this one.
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(input.appointment_id)) return { ask: refusal('Look the visit up again and use its id as given. Nothing was changed.', 'invalid_visit_id') };
   const { ask, stays } = await linkedQuestion(action, input.appointment_id, { onlyThisOne: input.only_this_one, actionContext });
@@ -101,9 +104,9 @@ async function questionFor({ name, input }, actionContext) {
 
 /** At the tap of a one-job card: a refusal when other jobs are linked with the visit now than when the card was made. */
 async function linksChanged(name, params) {
-  if (!Object.hasOwn(ONE_JOB, name) || !Array.isArray(params._linked_jobs)) return null;
+  if (!Object.hasOwn(ONE_JOB, name)) return null;
   const { ask, linked } = await questionFor({ name, input: { ...params, only_this_one: true } }, {});
-  return ask || JSON.stringify(linked.pin) !== JSON.stringify(params._linked_jobs) ? OUTDATED : null;
+  return ask || JSON.stringify(linked.pin) !== JSON.stringify(params._linked_jobs || []) ? OUTDATED : null;
 }
 
 const versionOf = (facts) => crypto.createHash('sha256').update(JSON.stringify(facts)).digest('hex');
@@ -163,7 +166,7 @@ async function planMove(input, staff, offer) {
   };
 }
 
-const NOT_PLAIN = 'has a bill, a card, a prepayment, a credit, a late fee or a follow-up visit with it';
+const NOT_PLAIN = 'has a bill, a card, a prepayment, a credit, a late fee, a follow-up visit or a plan that may add a make-up visit';
 
 async function planCancel(input, staff, offer) {
   if (!ibCancelAppointmentLive()) return { card: refusal('Cancelling from the bar is switched off. Nothing was changed.', 'cancel_gate_off') };
@@ -178,10 +181,8 @@ async function planCancel(input, staff, offer) {
   };
   const held = await notPlain();
   if (held) return { card: refusal(`${held.service} ${NOT_PLAIN}, so they can't be canceled together here. Nothing was changed. Cancel them on the Schedule: open the visit, Cancel, then the button for ${howMany(jobs)}.`, 'cancel_on_schedule') };
-  const rows = await db('scheduled_services').whereIn('id', ids(jobs));
-  const mayAdd = rows.some(require('../recurring-series-cancel-reseed').cancelMayReseedPlan);
   return {
-    card: { jobs, also: mayAdd ? ['The plan may add a make-up visit at the end'] : [], texts, cancel_reason: input.reason || null },
+    card: { jobs, texts, cancel_reason: input.reason || null },
     pins: texts && await recipientsOf(jobs),
     run: async () => {
       const { notice } = await require('../linked-visits-cancel').cancelTogether(staff, input.appointment_id, {
@@ -250,7 +251,7 @@ function cardLines(card) {
     ? `Cancels ${job.service} on ${card.day} at ${clock(job.start)}${job.place ? `, ${job.place}` : ''}`
     : `Moves ${job.service} from ${card.day} at ${clock(job.start)} to ${card.new_day} at ${clock(job.new_start)}`);
   const operational = [
-    `For ${card.customer_name}: ${howMany(card.jobs)} or none`, ...card.jobs.map(line), ...(card.also || []),
+    `For ${card.customer_name}: ${howMany(card.jobs)} or none`, ...card.jobs.map(line),
     ...(card.overlaps || []).map((text) => `⚠️ ${text}. The move still saves.`),
     card.cancel_reason && `Reason: ${card.cancel_reason}`, 'Only these visits change. Later visits of a plan stay',
   ];

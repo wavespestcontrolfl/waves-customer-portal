@@ -141,15 +141,16 @@ postgres('moving linked jobs together', () => {
     test('moving one of two asks first, and the card for one alone names the job that stays', async () => {
       const about = (input) => questionFor({ name: 'reschedule_appointment', input: { appointment_id: lawn.id, ...input } }, who());
       const { ask } = await about();
-      expect(ask).toMatchObject({ code: 'linked_choice_needed', error: expect.stringContaining('Pest Control at 9:00 AM'), linked_jobs: [{ appointment_id: pest.id }] });
+      expect(ask).toMatchObject({ code: 'linked_choice_needed', error: expect.stringContaining('Pest Control at 9:00 AM'), linked_jobs: [{ appointment_id: pest.id }], answers: [expect.stringMatching(/^Both visits for \S+ \S+$/), expect.stringMatching(/^Only this visit for \S+ \S+$/)] });
       const { linked } = await about({ only_this_one: true });
       expect(linked.card).toEqual({ linked_stays: ['The linked Pest Control at 9:00 AM stays where it is'] });
       expect((await about({ appointment_id: lawn.id.toUpperCase() })).ask).toMatchObject({ code: 'invalid_visit_id' });
-      expect(await questionFor({ name: 'assign_technician', input: { appointment_id: lawn.id } }, who())).toEqual({ linked: { card: {} } });
+      expect(await questionFor({ name: 'assign_technician', input: { appointment_id: lawn.id } }, who())).toEqual({ linked: { pin: [], card: {} } });
       // The tap of that card, and of one made while the visit went alone.
       const tapped = (pin) => linksChanged('reschedule_appointment', { appointment_id: lawn.id, _linked_jobs: pin });
       expect(await tapped(linked.pin)).toBeNull();
       expect(await tapped([])).toMatchObject({ preview_changed: true });
+      expect(await tapped(undefined)).toMatchObject({ preview_changed: true }); // a card from before this check
       // Still linked when they can't move together: it says so and asks about this one only.
       await trx('scheduled_services').where({ id: pest.id }).update({ window_end: null });
       expect((await about()).ask).toMatchObject({ code: 'linked_choice_needed', error: expect.stringContaining("can't move together now") });

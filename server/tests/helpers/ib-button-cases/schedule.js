@@ -113,7 +113,9 @@ module.exports = {
     read: theVisit,
     expect: () => ({ status: 'cancelled' }),
   }),
-  change_linked_visits: onCustomer('move both to one day later', {
+  // Asked as the answer button says it, by the office login: a tap is a new request.
+  change_linked_visits: onCustomer('', {
+    ask: (s) => `Both visits for ${s.customer.first_name} ${s.customer.last_name}`, actor: 'admin', page: () => ({}),
     gates: ['GATE_LINKED_VISITS_TOGETHER', 'GATE_LINKED_JOBS_ONE_INVOICE'], seed: linked,
     input: (s) => ({ appointment_id: s.visit.id, action: 'move', new_date: LATER() }),
     read: bothVisits,

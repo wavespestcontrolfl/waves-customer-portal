@@ -88,7 +88,7 @@ const COVERED = {
   add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
   book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
   change_my_cart: /^(Puts |Changes |Takes |Nothing is ordered yet)/,
-  change_linked_visits: /^(For |Cancels |Moves |Only these visits|One text|No text)|The move still saves/,
+  change_linked_visits: /^(For |Cancels |Moves |Only these visits|One message|No text)|The move still saves/,
   cancel_my_visit: /^(Cancels |Skips |On |A late-cancel|The late-cancel|\$[\d,.]+ late-cancel|Next visit|Note: |No text goes|The customer|The admins)/,
   change_visit_price: /^(Changes |On |Price: |Reason: |Only this visit|The admins)/,
   take_visit_payment: /^(Charges |Records |Paid with|Bill: |Card fee|Account credit used|The customer gets|No receipt|The admins)/,
