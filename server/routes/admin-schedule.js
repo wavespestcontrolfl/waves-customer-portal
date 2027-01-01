@@ -1859,18 +1859,13 @@ async function recordOfficeMoveIntent(conn, ids, body) {
 // per fact for the whole payload (time-promise.loadOfficeToldFields), never per row.
 // A technician's feed is the field view and gets only `told`, and only with GATE_BOOKING_ROUTE_OFFERS on (a stop
 // may then start later than the hour its customer was told). Never throws: a failed read leaves the payload as is.
-// `reading`: the same read, started earlier. It is the longest chain of lookups in a day, so the day feed starts it first.
-const officeToldFieldsWanted = (req) => !isTechnicianRequest(req) || require('../services/scheduling/booking-route-offers').bookingRouteOffersOn();
-function readOfficeToldFields(req, rows) {
-  const reading = rows.length && officeToldFieldsWanted(req) ? require('../services/time-promise').loadOfficeToldFields(db, rows) : Promise.resolve(new Map());
-  reading.catch(() => {}); // attachOfficeToldFields reports it
-  return reading;
-}
-async function attachOfficeToldFields(req, rows, reading = null) {
+// `reading`: the same read, started earlier (readOfficeToldFields, the day feed: it is the longest chain of lookups in a day).
+async function attachOfficeToldFields(req, rows, reading) {
   try {
     if (!Array.isArray(rows) || !rows.length) return;
     const technician = isTechnicianRequest(req);
-    const fields = await (reading || readOfficeToldFields(req, rows));
+    if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
+    const fields = await (reading || require('../services/time-promise').loadOfficeToldFields(db, rows));
     const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
     for (const row of rows) {
       const found = fields.get(row.id) || {};
@@ -1905,7 +1900,14 @@ async function orderFeedStops(rows, lists, rawRows) {
   for (const row of rows) delete row.linkedVisit; // only for the order: it can name another technician's job
 }
 
-async function attachScheduleFeedExtras(req, rows, toldReading = null) {
+function readOfficeToldFields(req, rows) {
+  if (!rows.length || (isTechnicianRequest(req) && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn())) return null;
+  const reading = require('../services/time-promise').loadOfficeToldFields(db, rows);
+  reading.catch(() => {}); // attachOfficeToldFields reports it
+  return reading;
+}
+
+async function attachScheduleFeedExtras(req, rows, toldReading) {
   await Promise.all([
     attachOfficeToldFields(req, rows, toldReading),
     attachPrepaidYearEnds(rows),
