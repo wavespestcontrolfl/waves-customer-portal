@@ -130,7 +130,8 @@ function routeKeepsHour(day, startMin, durationMinutes) {
  * The hold's side (slot-reservation.js reserveSlot, extendReservation, commitReservation), under the caller's locks: the
  * technician's own booked stops the clock-only probes may leave out, because the route was just driven with the new
  * visit in it. Not proven, gate off, or any error: no ids, so those probes decide as they always did. Never throws.
- * @returns {Promise<{ ids: string[], fit: object|null, toldLater: boolean }>}
+ * `unread`: the check itself failed, so it says nothing about the hour (slot-reservation.js keeps the customer's hold).
+ * @returns {Promise<{ ids: string[], fit: object|null, toldLater: boolean, unread?: boolean }>}
  */
 async function proveRouteHour(conn, { date, windowStart, techId, durationMinutes, point, prospectiveService, estimateId, excludeServiceIds, now = new Date() }) {
   const lat = Number(point?.lat);
@@ -156,7 +157,7 @@ async function proveRouteHour(conn, { date, windowStart, techId, durationMinutes
     });
   } catch (err) {
     logger.warn(`[booking-route-offers] hour not proven, the clock rules decide: ${err.message}`);
-    return NOTHING;
+    return { ...NOTHING, unread: true };
   }
 }
 
