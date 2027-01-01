@@ -1625,7 +1625,6 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
       // Banking sync stays ungated so passive payout backfill keeps working
       // when GATE_CRON_JOBS is off. See scheduler.js for the rationale.
       initBankingSync();
-      void require('./services/prospects/association-job').catchUp();
     }
 
     // This read-only configuration refresh is needed in managed dev too.

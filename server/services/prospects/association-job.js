@@ -2,7 +2,7 @@
 
 /**
  * Runs the weekly associations read (association-sync.js). scheduler.js calls run() on Mondays, with the restaurant list.
- * index.js calls catchUp() at each start: it reads when there is no good read from the last 8 days, which fills the
+ * It also calls catchUp() at each start of the server: that reads when there is no good read from the last 8 days, which fills the
  * first list right after its release and makes up for a Monday that failed or that a deploy cut off. Each run replaces
  * the whole list, so an extra one is harmless. Public records only: it sends nothing and calls no AI.
  */

@@ -11137,6 +11137,8 @@ function runDuplicatesEmailTick() {
 function initBankingSync() {
   // Also ungated by GATE_CRON_JOBS: the one-time call move test has its own gate and does nothing without it.
   require('./call-move-replay').startCallMoveReplay();
+  // The first associations list, or one a missed Monday owes (live portal only).
+  void require('./prospects/association-job').catchUp();
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');
