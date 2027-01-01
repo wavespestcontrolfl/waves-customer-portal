@@ -17,7 +17,7 @@ import useVisitCapture from '../../hooks/useVisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
 import { customerMessagesFromContext } from './CustomerMessages';
 import {
-  CLOSED_VISIT_STATUSES, Chip, ChoiceSection, CompleteFooter, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
+  CLOSED_VISIT_STATUSES, Chip, ChoiceSection, FastCompleteFrame, RecoveredCompletion, SavedView, SheetHeader, TimeOnSite,
   VisitBody, VisitNote, detailsHandler, refusalWithoutContext, offersFullForm, submissionHolds, useDictationSources,
   useFastCompleteCloseGuard, visitChangedSinceSchedule,
   SEND_LABEL,
@@ -28,6 +28,11 @@ import { CollectPayment } from './FastCompleteReport';
 import { useCustomerFromNote } from './TalkVisitLines';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
+import { LAWN } from '../../lib/finish-with-pest';
+import { BaitVisitResults, StaysOpen, baitVisitsWait, useBothSubmissions, useBothVisits, useWrapUpService } from './FastCompleteBothVisits';
+import { StopPages, StopSendFooter, firstPageOf, useLawnCatalog, useStopSheet } from './FastCompleteStopSheet';
+import { NO_READ, StopPage } from './FastCompleteStopPage';
+import { useStopPart } from './useStopPart';
 import {
   CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, StagedSheetBody, customerRequestFromContext,
   fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck,
@@ -73,10 +78,14 @@ function contextFrom(data, service, extra) {
   };
 }
 
+const fastContextOf = (visit, contextPath) => `/admin/dispatch/${visit?.id}/${contextPath}/fast-context`;
+
 function useTermiteContext({ path, request, service, extra }) {
   const [ctx, setCtx] = useState(EMPTY_CONTEXT);
   const [attempt, setAttempt] = useState(0);
+  const reads = !!service;
   useEffect(() => {
+    if (!reads) return undefined;
     let active = true;
     setCtx(EMPTY_CONTEXT);
     request(path)
@@ -87,17 +96,17 @@ function useTermiteContext({ path, request, service, extra }) {
         setCtx({ ...EMPTY_CONTEXT, loading: false, ...(moved ? { blockedReason: 'This visit needs the full form.' } : { loadError: err?.message || 'Failed to load this visit' }) });
       });
     return () => { active = false; };
-  }, [path, request, attempt, service?.routedCustomerId, service?.routedScheduledDate, service?.routedPropertyId, service?.routedAddress]);
+  }, [reads, path, request, attempt, service?.routedCustomerId, service?.routedScheduledDate, service?.routedPropertyId, service?.routedAddress]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   return { ...ctx, retry };
 }
 
 /**
  * The sheet around one form. `contextPath` is its fast-context route segment, `contextExtra` (a module-level function) reads
- * its own context fields, `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet,
+ * its own context fields, `kind` is its visit's (FORM_VISITS in lib/finish-with-pest.js), `serviceLine` files a staged completion, `savedAs` tags a saved attempt whose body does not name its sheet,
  * and `form` is the form component.
  */
-export function TermiteSheet({ contextPath, contextExtra, serviceLine = 'termite', savedAs, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
+export function TermiteSheet({ kind, contextPath, contextExtra, serviceLine = 'termite', savedAs, form, service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
   const isMobile = useIsMobile();
   const closeRef = useRef(null);
   const [paymentOpen, setPaymentOpen] = useState(false);
@@ -106,15 +115,21 @@ export function TermiteSheet({ contextPath, contextExtra, serviceLine = 'termite
   useLockBodyScroll(true);
   const titleId = useId();
   const base = `/admin/dispatch/${service?.id}`;
-  const ctx = useTermiteContext({ path: `${base}/${contextPath}/fast-context`, request, service, extra: contextExtra });
-  const submission = useFastCompleteSubmit({
-    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine, sheet: savedAs, stageLoading: stageWaitingForContext(ctx, service),
-  });
+  const useVisitContext = (visit, read) => useTermiteContext({ path: fastContextOf(visit, contextPath), request: read, service: visit, extra: contextExtra });
+  // `service.alsoFinish`: the same stop's other visits, each on its own page of this sheet (owner 2027-01-01).
+  const both = useBothVisits({ service, request, operatorId, useContext: useVisitContext });
+  const { ctx } = both;
+  const lawnCatalog = useLawnCatalog(!!service?.alsoFinish?.some(({ typedType }) => typedType === LAWN), request);
+  const submission = useBothSubmissions(both, useFastCompleteSubmit({
+    base, request: both.send, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine, sheet: savedAs, stageLoading: stageWaitingForContext(ctx, service),
+  }));
   const { submitting, done } = submission;
   const [dictationPending, setDictationPending] = useState(false);
   const [wrapChecking, setWrapChecking] = useState(false);
   // An open trap map has unsaved edits: Details and Close wait for it.
   const [mapOpen, setMapOpen] = useState(false);
+  // A lawn page's treatment zone tracer opens over the sheet, which is inert meanwhile.
+  const [overlay, setOverlay] = useState(null);
   // A dismissal the schedule may be stale for asks the parent to refresh.
   const closeNow = useCallback(() => {
     if (submitting || wrapChecking) return;
@@ -128,15 +143,16 @@ export function TermiteSheet({ contextPath, contextExtra, serviceLine = 'termite
   });
   closeRef.current = close;
   const locked = submissionHolds(submission) || wrapChecking;
-  const shared = { service, request, ctx, submission, locked, dictationPending, onDictationPending: setDictationPending, onFullForm, isMobile, onWrapChecking: setWrapChecking, onMapOpen: setMapOpen };
+  const shared = { kind, lawnCatalog, onOverlay: setOverlay, service, request, ctx, submission, locked, dictationPending, onDictationPending: setDictationPending, onFullForm, isMobile, onWrapChecking: setWrapChecking, onMapOpen: setMapOpen };
 
   return (
-    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, mapOpen].some(Boolean) }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps} draft={{ service, operatorId, submission }}>
+    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: [locked, dictationPending, mapOpen].some(Boolean) }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps} draft={{ service, operatorId, submission }} hiddenProps={overlay ? { 'aria-hidden': true, inert: '' } : undefined} overlay={overlay}>
       <SheetHeader titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={[submitting, wrapChecking, mapOpen].some(Boolean)} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
       {done ? (
-        <SavedView collects={collectOnSheet} service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
+        <SavedView stay={baitVisitsWait(submission.baits)} collects={collectOnSheet} service={service} notice={done.notice} response={done.response} onCompleted={() => onCompleted?.(done.response || null)}>
           <GuidedQueueClearer serviceId={service?.id} response={done.response} />
           {collectOnSheet && <CollectPayment result={done.response} service={service} onPaymentOpen={setPaymentOpen} />}
+          <BaitVisitResults baits={submission.baits} onPaymentOpen={setPaymentOpen} />
         </SavedView>
       ) : <SheetBody {...shared} form={form} operatorId={operatorId} />}
     </FastCompleteFrame>
@@ -166,23 +182,32 @@ function SheetBody({ form: Form, operatorId, ...props }) {
     <VisitPhotoIdentityContext.Provider value={visitIdentity}>
       <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
         <DrivewayProgressStrip driveway={service?.driveway} />
-        <Form {...props} />
+        <Form {...props} operatorId={operatorId} tipRequest={props.request} />
       </StagedSheetBody>
     </VisitPhotoIdentityContext.Provider>
   );
 }
 
-/** The form's answers (`initial` are the sheet's own) and what `readNote(note)` finds in the note. */
-export function useTermiteForm({ service, initial, readNote }) {
+const noop = () => {};
+
+/** One of these forms as a page of a stop's sheet (owner 2027-01-01). `contextPath`, `contextExtra` and `form` are as its own sheet has them. */
+export function TermiteStopPage({ contextPath, contextExtra, form: Form, service, request, operatorId, submission, products: _own, onOverlay: _none, locked, isMobile, dictationPending, onDictationPending, ...stop }) {
+  const ctx = useTermiteContext({ path: fastContextOf(service, contextPath), request, service, extra: contextExtra });
+  const shared = { stop, service, request, submission, locked, isMobile, dictationPending, onDictationPending };
+  return <StopPage ctx={ctx} service={service} operatorId={operatorId} submission={submission} onPart={stop.onPart} form={(stopCtx) => <Form {...shared} tipRequest={NO_READ} ctx={stopCtx} onWrapChecking={noop} onMapOpen={noop} />} />;
+}
+
+/** `stop`: the form is a page of a stop's sheet, whose note it shares. The form's answers (`initial` are the sheet's own) and what `readNote(note)` finds in the note. */
+export function useTermiteForm({ stop, service, initial, readNote }) {
   const [form, setForm] = useDraftState('form', () => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || '', ...initial }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   useCustomerFromNote({ note: form.note, service, setForm });
-  const appendNote = useCallback((text) => {
+  const ownNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
   // What the note plainly says goes on the record as said, with nothing to confirm (owner 2026-12-28).
   const heard = useMemo(() => readNote(form.note), [readNote, form.note]);
-  return { form, setForm, setField, appendNote, heard };
+  return { form, setForm, setField, appendNote: stop?.onNote || ownNote, heard };
 }
 
 function completionPhotosOf(slots, list) {
@@ -201,9 +226,10 @@ function completionPhotosOf(slots, list) {
 
 // The sheet's own save that has to land before the visit is sent (`saveFirst`: the trap map): saves, waits for the sheet to
 // read what was saved, then runs `next`. `save()` answers whether it saved; `version` changes with each new read; a read that
-// failed (`ready` false) stops there, with the sheet's own Retry.
-function useSaveFirst(saveFirst, next) {
+// failed (`ready` false) stops there, with the sheet's own Retry. `onFailed` opens the page that says what went wrong.
+function useSaveFirst(saveFirst, next, onFailed) {
   const [saved, setSaved] = useState(null); // the read the save was made from, while waiting for a newer one
+  const savingRef = useRef(false);
   const nextRef = useRef(next);
   nextRef.current = next;
   const { version, loading, ready } = saveFirst || {};
@@ -211,13 +237,33 @@ function useSaveFirst(saveFirst, next) {
     if (!saved || loading || version === saved) return;
     setSaved(null);
     if (ready) nextRef.current({ afterSave: true });
+    else onFailed();
   }, [saved, version, loading, ready]);
-  return { waiting: !!saved, save: async () => { if (await saveFirst.save()) setSaved(version); } };
+  const save = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaved(version);
+    const landed = await saveFirst.save();
+    savingRef.current = false;
+    if (landed) return;
+    setSaved(null);
+    onFailed();
+  };
+  return { waiting: !!saved, save };
+}
+
+// The same save on a page of a stop's sheet, whose completion is taken when the lead's is sent: a step of its own on the stop's
+// button, and until it is saved and read again the page is not ready.
+const SAVE_STEP = 'Save the trap map first.';
+function saveStepOf(saveFirst, first, missing) {
+  if (first.waiting) return { missing: SAVE_STEP, barAction: { label: 'Saving…', disabled: true } };
+  if (missing || !saveFirst?.needed) return { missing, barAction: null };
+  return { missing: SAVE_STEP, barAction: { label: 'Save map', onClick: first.save } };
 }
 
 // What Complete waits for, and what it sends: the sheet's own `missing` hold and
 // `record()` fields, joined to the photos, wrap-up, add-ons and preview check.
-function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, applicationsRecorded = false, reentryProducts, tipAndPost, saveFirst, slotRef }) {
+function useTermiteCompletion({ sheet, service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, applicationsRecorded = false, reentryProducts, tipAndPost, saveFirst, slotRef, stop }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
   // An empty named photo takes a picture found in the video or photos.
@@ -235,32 +281,31 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
   ].find(Boolean) || '';
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(hold));
   const wrapUp = useWrapUp({
-    gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded, reentryProducts, spotFlagEnabled: ctx.fastCompletePhase1 === true,
+    gate: ctx.wrapUp, submission, service: useWrapUpService(sheet.stop, service), request, base, applicationsRecorded, reentryProducts, spotFlagEnabled: ctx.fastCompletePhase1 === true,
     fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking,
   });
+  const buildBody = () => ({
+    visitOutcome: 'completed',
+    ...(ctx.visitIdentity ? { expectedVisit: ctx.visitIdentity } : {}),
+    ...record(),
+    completionPhotos: completionPhotosOf(slots, photos.list),
+    technicianNotes: addonCheck.withNote(form).note.trim(),
+    customerInteraction: form.customerHome,
+    ...tipAndPost.fields(),
+    ...wrapUp.fields(CUSTOMER_TEXT_FLAGS),
+    ...addonCheck.notDoneField(),
+  });
+  const held = sheet.holds(missingReason);
   const submit = async ({ afterSave = false } = {}) => {
     if (first.waiting && !afterSave) return;
-    if (missingReason && !submission.hasPendingBody()) return;
+    if (held && !submission.hasPendingBody()) return;
     if (saveFirst?.needed && !submission.hasPendingBody()) { await first.save(); return; }
     // A stored attempt replays its body unchanged, so it skips the review checks.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
-    submission.submit(
-      () => ({
-        visitOutcome: 'completed',
-        ...(ctx.visitIdentity ? { expectedVisit: ctx.visitIdentity } : {}),
-        ...record(),
-        completionPhotos: completionPhotosOf(slots, photos.list),
-        technicianNotes: addonCheck.withNote(form).note.trim(),
-        customerInteraction: form.customerHome,
-        ...tipAndPost.fields(),
-        ...wrapUp.fields(CUSTOMER_TEXT_FLAGS),
-        ...addonCheck.notDoneField(),
-      }),
-      summary,
-    );
+    submission.submit(() => sheet.field(buildBody()), summary);
   };
-  const first = useSaveFirst(saveFirst, submit);
-  return { photos, takeSlot, previewGuard, addonCheck, wrapUp, missingReason, submit };
+  const first = useSaveFirst(saveFirst, stop ? noop : submit, () => (stop ? stop.onOpen() : sheet.setPage(sheet.list[0].key)));
+  return { ...saveStepOf(saveFirst, first, missingReason), photos, takeSlot, previewGuard, addonCheck, wrapUp, held, buildBody, submit };
 }
 
 /**
@@ -268,16 +313,41 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
  * the photos and the customer. `state` is useTermiteForm's, `missing` the sheet's own hold ('' when none), `reminder` a
  * line that never holds, `record()` its /complete fields and `picker` its product
  * search, if any. `capture` names what its Video and Photos read (visit-capture/work.js); a sheet with those buttons on a card of its own
- * leaves it out and says when they show (`captureElsewhere`).
+ * leaves it out and says when they show (`captureElsewhere`). `touched`: whether anything of the sheet's own was tapped or typed, which
+ * is what finishes the visit on a stop's sheet (`stop`, TermiteStopPage).
  */
-export function TermiteVisitForm({ placeholder, state, reminder, picker = null, capture, captureElsewhere, children, ...props }) {
-  const { service, request, ctx, submission, locked, dictationPending, slots } = props;
-  const phase1 = ctx.fastCompletePhase1 === true;
-  const { form, setField } = state;
-  const dictating = useDictationSources(props.onDictationPending);
-  const tipAndPost = useTipAndPost({ service, request, form, setForm: state.setForm });
-  const { photos, takeSlot, previewGuard, addonCheck, wrapUp, missingReason, submit } = useTermiteCompletion({ ...props, form, tipAndPost });
+export function TermiteVisitForm({ kind, stop, touched = false, lawnCatalog, operatorId, onOverlay, tipRequest, placeholder, state, reminder, picker = null, capture, captureElsewhere, children, ...props }) {
+  const { service, request, ctx, submission, locked, dictationPending, onDictationPending, slots } = props;
+  const { form, setForm } = state;
+  const sheet = useStopSheet({ first: stop ? undefined : firstPageOf(kind), ctx, recordState: {}, service, note: form.note, setForm, forms: { products: lawnCatalog, request, operatorId, submissions: submission.forms, isMobile: props.isMobile, dictationPending, onDictationPending, onOverlay } });
+  const tipAndPost = useTipAndPost({ service, request: tipRequest, form, setForm });
+  const completion = useTermiteCompletion({ ...props, stop, sheet, form, tipAndPost });
+  const { photos, takeSlot, previewGuard, addonCheck, missing, barAction, buildBody } = completion;
+  useStopPart(stop, { missing, touched: [touched, photos.list.length, addonCheck.answered].some(Boolean), barAction, buildBody, setForm });
+  const work = (
+    <>
+      <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
+      {children}
+      <TreatmentAddonsSection check={addonCheck} locked={locked} />
+    </>
+  );
+  if (stop) {
+    return (
+      <div {...picker?.coverProps}>
+        <fieldset className="tech-visit-form" disabled={locked}>{work}</fieldset>
+        {previewGuard.control}
+        {picker?.sheet}
+      </div>
+    );
+  }
+  return <TermiteVisit {...{ ...props, sheet, work, completion, tipAndPost, placeholder, state, reminder, picker }} />;
+}
 
+// The visit's own sheet: the customer, the note, the pages and the button.
+function TermiteVisit({ service, request, ctx, submission, locked, dictationPending, onDictationPending, sheet, work, completion, tipAndPost, placeholder, state, reminder, picker }) {
+  const phase1 = ctx.fastCompletePhase1 === true;
+  const dictating = useDictationSources(onDictationPending);
+  const { previewGuard, wrapUp, held, submit } = completion;
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker?.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
@@ -285,23 +355,27 @@ export function TermiteVisitForm({ placeholder, state, reminder, picker = null, 
         <fieldset className="tech-visit-form" disabled={locked}>
           <HandoffAndMessages enabled={phase1} ctx={ctx} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={state.appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside placeholder={placeholder} />
+          <VisitNote note={state.form.note} onChange={(value) => state.setField('note', value)} onDictated={state.appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside placeholder={placeholder} />
           <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
-          {children}
-          <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
-            <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
-          </CloseoutExtras>
+          <StopPages sheet={sheet} own={work} locked={locked} disabled={locked || dictationPending} />
+          {!sheet.at.next && (
+            <>
+              <StaysOpen stop={sheet.stop} locked={locked} />
+              <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
+                <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
+              </CloseoutExtras>
+            </>
+          )}
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </VisitBody>
-      <CompleteFooter
+      <StopSendFooter
+        sheet={sheet} disabled={locked || dictationPending}
         submission={wrapUp.lock(submission)}
-        missingReason={missingReason}
+        missingReason={held}
         // Only once the visit is otherwise ready: a reminder, never a hold.
-        warnings={[!missingReason && !submission.retryPending && reminder].filter(Boolean)}
+        warnings={[!held && !submission.retryPending && reminder].filter(Boolean)}
         statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label={SEND_LABEL}
         onSubmit={submit}

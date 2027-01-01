@@ -33,6 +33,7 @@
  *   Artavia 2 SC (Azoxy)          yearly amount 7.1 fl oz per 1,000 sq ft (label: 9.6 quarts per acre per year).
  *   Tetrino Insecticide           yearly amount 1.47 fl oz per 1,000 sq ft (label: 64 fl oz per acre; at most 2 maximum-rate passes of
  *                                 0.735) and 28 days between applications (label: 4 weeks). Owner 2026-10-22.
+ *   Dylox 420 SL T&O Insecticide  2 applications a calendar year, 7 days apart (owner 2027-01-01; the label allows 3).
  *
  * V13_COUNT_CAPS keeps its four entries and nothing else: migrations 20261007175000 and 20261007177000
  * (pushed, frozen) read its names when they RUN, and a fifth name would make them stamp annualMaxApps 2 on
@@ -150,6 +151,16 @@ const V13_MORE_LIMITS = Object.freeze([
       fallbackRate: 0.735,
       description: `Tetrino Insecticide: no more than 1.47 fl oz per 1,000 sq ft (64 fl oz per acre) a year under the v13 lawn program, all applications on the lawn added up (label EPA 432-1591; at most 2 applications at the maximum rate 0.735 fl oz per 1,000 sq ft). An earlier application with no readable rate counts as 0.735 fl oz. ${CHINCH_PASS}.`,
     },
+  },
+  {
+    name: 'Dylox 420 SL T&O Insecticide',
+    // Label (EPA 432-1464, the same label as 5481-643): at most 3 applications a calendar year, at least 7 days apart. Waves holds it to 2 (owner
+    // 2027-01-01). On chinch bugs it is once a year: two at 6.9 fl oz pass the label's 16.2 lb an acre a year for surface feeders. No row
+    // says what an application was for to this reader, so that one is in the words.
+    cap: 2,
+    description: 'Dylox 420 SL: max 2 applications per lawn per calendar year under the v13 lawn program, and only 1 on chinch bugs (owner 2027-01-01; the label allows 3).',
+    minIntervalDays: 7,
+    intervalDescription: 'Dylox 420 SL: at least 7 days between applications on a lawn (label EPA 432-1464).',
   },
   {
     name: 'Advion Insect Granule',

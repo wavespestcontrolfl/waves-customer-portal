@@ -1061,6 +1061,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(await call('POST', `/customers/${paid}/annual-prepay`, { ...YEAR, method: 'check', reference: '1042' })).toMatchObject({ status: 201, body: { success: true, sendNext: false } });
     expect(await termsOf(paid)).toEqual([expect.objectContaining({ status: 'active' })]);
     expect(await billsOf(paid)).toEqual([expect.objectContaining({ status: 'paid', payment_method: 'check', payment_reference: '1042' })]);
+    // The check waits for its bank deposit, and the payment names it. Cash does not.
+    const [check] = await db('check_deposits').where({ customer_id: paid });
+    expect(check).toMatchObject({ amount_cents: 40000, check_number: '1042', status: 'received', recorded_by_tech_id: me.id });
+    expect((await db('payments').where({ customer_id: paid }).first()).metadata).toMatchObject({ check_deposit_id: check.id });
     await bells(3);
     expect(await told(/billed a prepaid year of Quarterly Pest Control \(\$400\.00\)/)).toBe(true);
     expect(await told(/recorded a prepaid year of Quarterly Pest Control \(\$400\.00\)/)).toBe(true);
@@ -1070,6 +1074,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const failed = await call('POST', `/customers/${cash}/annual-prepay`, { ...YEAR, method: 'cash' });
     mockAuditFails = false;
     expect([failed, (await termsOf(cash)).length]).toEqual([{ status: 201, body: expect.objectContaining({ success: true, sendNext: false }) }, 1]);
+    expect(await db('check_deposits').where({ customer_id: cash })).toEqual([]);
     expect((await bells(4)).filter((title) => /annual prepay/.test(title))).toHaveLength(3);
     // A second year over the same dates.
     for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more, termStart: etDateString(), allowOverlap: true })).status).toBe(409);
@@ -1141,6 +1146,14 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // A year that only the year itself ties to this bill.
     const [loose] = await db('annual_prepay_terms').insert({ customer_id: customerId, prepay_invoice_id: mine.id, plan_label: 'Synthetic', term_start: '2001-01-01', term_end: '2002-01-01', prepay_amount: 400, status: 'payment_pending' }).returning('id');
     expect((await mark()).body.error).toMatch(/already has a prepaid year/);
+    // The bill of a finished visit of a year, before either side names the other.
+    const [ofYear] = await db('scheduled_services').where({ customer_id: customerId }).select('id');
+    await db('annual_prepay_terms').where({ id: loose.id }).update({ prepay_invoice_id: null });
+    await db('scheduled_services').where({ id: ofYear.id }).update({ annual_prepay_term_id: loose.id });
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: ofYear.id });
+    expect((await mark()).body.error).toMatch(/already has a prepaid year/);
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
+    await db('scheduled_services').where({ id: ofYear.id }).update({ annual_prepay_term_id: null });
     await db('annual_prepay_terms').where({ id: loose.id }).del();
     // A plan no longer sold that they never had, and a station setup still to bill.
     expect((await mark({ coverageServiceType: 'Lawn Care', planLabel: 'Lawn Care', coverageVisitCount: 4 })).body.error).toMatch(/retired for new sales/);
@@ -1206,7 +1219,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('annual_prepay_terms').where({ customer_id: customerId }).del();
     expect(await bells(2)).toHaveLength(2);
     expect(await told(/marked a prepaid year \(\$400\.00\)/)).toBe(true);
-    expect(await told(/removed the prepaid year/)).toBe(true);
+    expect(await told(/removed the prepaid year \(\$400\.00\)/)).toBe(true);
 
     // A home they do not visit, a third party's bill, and a colleague's.
     await db('customer_properties').insert({ customer_id: customerId, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' });

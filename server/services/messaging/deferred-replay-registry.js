@@ -1807,6 +1807,8 @@ const REGISTRY = {
       const visit = await visitStillUpcoming(meta.scheduled_service_id, 'rain-out-batch', slotPinFor(meta));
       if (visit.eligible === false) return visit;
       if (meta.is_pick_link === true) return pickHandoffStillPending(meta.scheduled_service_id);
+      const told = await require('../rain-out-together').toldByFirst(meta, db);
+      if (told) return told;
       return meta.promise_level === 'day' ? dayPromiseStillValid(meta) : { eligible: true };
     },
     async dispatch(meta) {

@@ -19,7 +19,7 @@ describe('one implementation', () => {
 
   test('the shared module imports no route or service, so estimate-public cannot load in a circle', () => {
     const source = fs.readFileSync(path.join(__dirname, '../services/estimates/recurring-service-key.js'), 'utf8');
-    expect([...source.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1])).toEqual(['../../utils/mosquito-misting-system']);
+    expect([...source.matchAll(/require\('([^']+)'\)/g)].map((m) => m[1])).toEqual(['../../utils/mosquito-misting-system', '../../utils/bed-weed-plan-identity']);
   });
 
   test('both are safe to hand to .map(), which passes an index and the list', () => {

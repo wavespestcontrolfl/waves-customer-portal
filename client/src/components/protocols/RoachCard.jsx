@@ -92,7 +92,7 @@ const FirstMix = ({ antapex, regulators }) => <>
     {regulators.map((product) => <Product key={product.name} of={product} {...amountOf(product)} {...(product.backup && { note: "Only if out of Gentrol" })} />)}
   </RowCard>
   <SheetRows title="Order" ordered lines={["Half the water", "Antapex, then the growth regulator", "Rest of the water", "Close it and shake until it dissolves"]} />
-  <SheetRows title="Do not" lines={["Mix it stronger than High", regulators.length > 1 && "Use both growth regulators", "Keep the mix overnight"]} />
+  <SheetRows title="Do not" lines={["Mix it stronger than High", regulators.length > 1 && "Use both growth regulators", "Keep the mix past 48 hours"]} />
 </>;
 
 const FollowUpMix = ({ antapex }) => <>
@@ -102,7 +102,7 @@ const FollowUpMix = ({ antapex }) => <>
   <RowCard title="Do not">
     <OpenRow name="Add a growth regulator" note="The first visit’s still works" />
     <OpenRow name="Mix it stronger than High" />
-    <OpenRow name="Keep the mix overnight" />
+    <OpenRow name="Keep the mix past 48 hours" />
   </RowCard>
 </>;
 

@@ -350,7 +350,7 @@ describe("area add-on visits are generic work, whatever their name says", () => 
   it.each([
     ["Lawn Insect Spot Treatment", "area_addon_lawn_insect_spot", "lawn_care"],
     ["Yearly Lawn Insect Preventive", "area_addon_lawn_insect_preventive", "lawn_care"],
-    ["Bed Pre-Emergent Weed Control", "area_addon_bed_pre_emergent", "lawn_care"],
+    ["One-Time Bed Weed Control", "area_addon_bed_pre_emergent", "lawn_care"],
     ["Shell, Rock & Paver Weed Control", "area_addon_hardscape_weed", "lawn_care"],
     ["Fire Ant Yard Treatment", "area_addon_fire_ant_yard", "lawn_care"],
     ["Web Sweep", "area_addon_web_sweep", "pest_control"],

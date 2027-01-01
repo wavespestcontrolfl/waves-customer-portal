@@ -32,11 +32,11 @@ const SNAP_KEY = 'area_addon_bed_pre_emergent';
 const svc = { id: VISIT, customer_id: CUSTOMER, property_id: PROPERTY, scheduled_date: TODAY, service_type: 'Tree & Shrub Care' };
 const record = { id: 'rec-1', service_date: TODAY };
 const CATALOG = [
-  { id: 'p-snap', name: 'Snapshot 2.5TG', active: true }, { id: 'p-arena', name: 'Arena 50 WDG', active: true },
+  { id: 'p-snap', name: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', active: true }, { id: 'p-arena', name: 'Arena 50 WDG', active: true },
   { id: 'p-top', name: 'Topchoice Granular Insecticide', active: true }, { id: 'p-acel', name: 'Acelepryn Insecticide', active: true },
   { id: 'p-round', name: 'Roundup QuikPro SC', active: true },
 ];
-const tagged = (key = SNAP_KEY, product = ['p-snap', 'Snapshot 2.5TG']) => ({ service_record_id: 'rec-1', product_id: product[0], product_name: product[1], area_addon_key: key });
+const tagged = (key = SNAP_KEY, product = ['p-snap', 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer']) => ({ service_record_id: 'rec-1', product_id: product[0], product_name: product[1], area_addon_key: key });
 const ledger = (daysAgo, extra = {}) => ({ customer_id: CUSTOMER, product_id: 'p-snap', application_date: addDays(TODAY, -daysAgo), property_id: PROPERTY, retracted_at: null, service_record_id: 'old-record', ...extra });
 const world = (over = {}) => ({
   products_catalog: CATALOG,
@@ -58,21 +58,21 @@ const run = async (tables, extra = {}) => {
 };
 
 describe('an add-on application is judged against the add-on\'s own limit, whatever the host', () => {
-  test('Snapshot for the bed add-on 20 days after another Snapshot application: one finding, the advisory keeps its earlier blocks, the office is told', async () => {
+  test('Stonewall for the bed add-on 20 days after another: one finding, the advisory keeps its earlier blocks, the office is told', async () => {
     const { out, notify } = await run(world({ property_application_history: [ledger(20)] }));
     expect(notify).toHaveBeenCalledTimes(1);
     const { findings } = notify.mock.calls[0][0];
     expect(findings).toEqual([expect.objectContaining({
-      code: 'application_limit_exceeded', productId: 'p-snap', productName: 'Snapshot 2.5TG', limitType: limits.YEARLY_LIMIT_TYPE, max: 4,
-      message: expect.stringContaining('Recorded. The office will review: Snapshot 2.5TG was applied or booked 1 time at this property'),
+      code: 'application_limit_exceeded', productId: 'p-snap', productName: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', limitType: limits.YEARLY_LIMIT_TYPE, max: 2,
+      message: expect.stringContaining('Recorded. The office will review: LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer was applied or booked 1 time at this property'),
     })]);
-    expect(findings[0].message).toContain(`The next one is allowed on ${addDays(addDays(TODAY, -20), 60)}.`);
+    expect(findings[0].message).toContain(`The next one is allowed on ${addDays(addDays(TODAY, -20), 112)}.`);
     expect(out.advisory).toBe(true);
     expect(out.blocks.map((b) => b.code)).toEqual(['earlier', 'application_limit_exceeded']);
   });
 
   test('an application that meets the limit raises nothing and hands the same advisory back', async () => {
-    const { out, notify, advisory } = await run(world({ property_application_history: [ledger(70)] }));
+    const { out, notify, advisory } = await run(world({ property_application_history: [ledger(112)] }));
     expect(notify).not.toHaveBeenCalled();
     expect(out).toBe(advisory);
   });
@@ -136,7 +136,7 @@ describe('what the check never does', () => {
   });
 
   test('an environment before the tag column existed reads nothing', async () => {
-    const { notify } = await run(world({ service_products: [{ service_record_id: 'rec-1', product_id: 'p-snap', product_name: 'Snapshot 2.5TG' }] }));
+    const { notify } = await run(world({ service_products: [{ service_record_id: 'rec-1', product_id: 'p-snap', product_name: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer' }] }));
     expect(notify).not.toHaveBeenCalled();
   });
 

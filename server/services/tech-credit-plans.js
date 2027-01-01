@@ -100,7 +100,7 @@ const ACTIONS = {
   },
   unprepay: {
     act: 'remove the prepaid year from', body: ['customerId', 'termStart'], answer: ['ok'], also: refuseUnmark,
-    bell: (refusal) => (refusal ? null : { what: 'annual prepay', did: 'removed the prepaid year' }),
+    bell: (refusal, amount) => (refusal ? null : { what: 'annual prepay', did: `removed the prepaid year (${money(amount)})` }),
   },
 };
 
@@ -109,6 +109,7 @@ const techInvoiceAction = (name) => (req, res, next) => {
   const { act, body, seen, answer, also, bell } = ACTIONS[name];
   req.body = pick(req.body, body);
   const theirs = lockedInvoiceCheck(req, act);
+  let asked;
   req.techHold = async (trx, id) => {
     // All of it at once: the save changes the customer too, and two taps that each shared the row would wait for one another.
     const invoice = await trx('invoices').where({ id }).first();
@@ -118,12 +119,12 @@ const techInvoiceAction = (name) => (req, res, next) => {
     const locked = await theirs(trx, id);
     if (planChoicePairKey(locked) !== planChoicePairKey(invoice)) throw refused('This invoice changed. Open it again.');
     if (seen) refuseStale(locked, { customerId: req.body.customerId, due: req.body[seen] });
-    await also?.(trx, locked, req);
+    asked = await also?.(trx, locked, req);
     return locked;
   };
   // Once for what was saved: not for a repeat, and still when a step after the save failed.
   req.techDone = (saved) => {
-    const done = bell(saved);
+    const done = bell(saved, asked);
     if (done) void ring(req, { invoiceId: req.params.id, ...done });
   };
   const send = res.json.bind(res);

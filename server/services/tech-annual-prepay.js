@@ -8,7 +8,7 @@ const db = require('../models/db');
 const { billingTech, money } = require('./tech-billing');
 const { lockedInvoiceCheck, linesOf, namesEstimate, ring, ESTIMATE_NOTE } = require('./tech-invoices');
 const { accountProvesSinglePremises } = require('./reservice-property-scope');
-const { paymentRowOnInvoice } = require('./invoice-manual-payment');
+const { paymentRowOnInvoice, onPrepayTerm } = require('./invoice-manual-payment');
 const { resolveForInvoice } = require('./payer');
 const { isInvoiceCollectibleStatus, invoiceAmountDue, invoiceDepositCreditCents } = require('./invoice-helpers');
 const { visitBusy } = require('./technician-visit-scope');
@@ -52,13 +52,14 @@ async function refusePlanned(trx, { id }) {
 async function refuseUnmark(trx, invoice, req) {
   const { annual_prepay_term_id: marked, customer_id: customerId } = invoice;
   if (!marked) throw refused('This invoice is not a prepaid year any more. Open it again.');
-  const term = await trx('annual_prepay_terms').where({ id: marked }).first('term_start', 'renewed_from_term_id', 'annual_plan_version');
+  const term = await trx('annual_prepay_terms').where({ id: marked }).first('term_start', 'renewed_from_term_id', 'annual_plan_version', 'prepay_amount');
   if (req.body.customerId !== customerId || req.body.termStart !== dateOnlyString(term?.term_start)) throw refused('This prepaid year changed. Open the invoice again.');
   if (term.renewed_from_term_id || term.annual_plan_version) throw refused('This is the customer\'s yearly plan, not a bill made a prepaid year. Ask the office.');
   if (linesOf(invoice.line_items).some(({ category }) => category === 'Annual prepay')) throw refused('This invoice was made for a prepaid year. Void it instead.');
   if (invoiceDepositCreditCents(invoice)) throw refused('This invoice has a deposit on it. Ask the office.');
   await refusePlanned(trx, invoice);
   await wholeAccountTheirs(trx, customerId);
+  return term.prepay_amount;
 }
 
 // What the customer page asks of a new year (routes/admin-customers.js), for one made from a bill: a plan still sold or already
@@ -83,12 +84,11 @@ async function refuseSettled(trx, invoice) {
 // A bill of theirs becoming a prepaid year, for its own total. One that is a year, or was, is the office's to change: the year
 // can be the only side that says so. What else may be going on with the bill is asked after this (tech-credit-plans.js).
 async function refuseMark(trx, invoice, req) {
-  const { id, total, customer_id: customerId } = invoice;
+  const { total, customer_id: customerId } = invoice;
   const { planLabel, coverageCadence, coverageVisitCount: visitCount } = req.body;
   const coverageServiceType = String(req.body.coverageServiceType || '').trim();
   if (req.body.customerId !== customerId) throw refused('This invoice belongs to another customer now. Open it again.');
-  const year = await trx('annual_prepay_terms').where({ prepay_invoice_id: id }).first('id');
-  if (invoice.annual_prepay_term_id || year) throw refused('This invoice already has a prepaid year. Ask the office to change it.');
+  if (await onPrepayTerm(trx, invoice)) throw refused('This invoice already has a prepaid year. Ask the office to change it.');
   await refuseSettled(trx, invoice);
   // A year that names no service is not checked against the years they already have.
   if (!coverageServiceType) throw refused('Choose the service this year covers.');
