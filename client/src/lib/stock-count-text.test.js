@@ -13,6 +13,9 @@ describe('stock counts in plain words', () => {
     ['Yard sign stake 16in plastic', '25 each', 274, '274 stakes'],
     ['Pesticide application sign 4x5 (yard sign card)', '25 each', 274, '274 signs'],
     ['Trelona Compressed Termite Bait Cartridges', '25 cartridges', 2, '2 cartridges'],
+    ['In2Care In2Mix Refill Sachets', '1 box', 12, '12 sachets'],
+    ['Waves shirt patch 2.5 in (full color)', '25 count', 2, '2 patches'],
+    ['Refill packets', '1 box', 12, null],
     ['Something nobody named', '5-pack', 2, null],
   ])('reads %s (%s), %s on hand, as %s', (name, size, amount, text) => {
     expect(itemCountText(each(name, size), amount)).toBe(text);

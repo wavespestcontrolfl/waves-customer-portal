@@ -1,11 +1,16 @@
 // What one counted item is called, read from its size first ("1 tube"), then its name. The first match wins.
+// A size of "1 box" says how it is bought, and the count can be the pieces inside, so a box, bag or ream needs the name to say so.
 const ITEM_WORDS = [
-  [/^1 (pair|tube|roll|can|station|bag|pad|bottle|head|box|ream|cartridge|trap|suit)$/, null],
+  [/^1 (pair|tube|roll|can|station|pad|bottle|head|cartridge|trap|suit)$/, null],
+  [/\bsachets?\b/, "sachet"],
+  [/\bbox\)/, "box"],
+  [/\(ream\)/, "ream"],
+  [/\bsteel wool, grade\b/, "bag"],
   [/cartridges$/, "cartridge"],
   [/\b(silicone|caulk|sealant|adhesive)\b/, "tube"],
+  [/\bpatch\b/, "patch"],
   [/\bshirt\b/, "shirt"],
   [/\bbelt\b/, "belt"],
-  [/\benvelopes\b/, "box"],
   [/\bsticker\b/, "sticker"],
   [/\bstake\b/, "stake"],
   [/\bsign\b/, "sign"],
@@ -16,7 +21,7 @@ const ITEM_WORDS = [
   [/\btexture\b/, "can"],
   [/\bmotor oil\b/, "bottle"],
 ];
-const MANY = { box: "boxes" };
+const MANY = { box: "boxes", patch: "patches" };
 const BAG_POUNDS = 20; // a dry product in packs this heavy comes in bags
 
 export function countedItem({ name, containerSize }) {
