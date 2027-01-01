@@ -8,6 +8,7 @@
  */
 
 const db = require('../models/db');
+const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 
 const OPEN_STATUSES = ['pending', 'confirmed', 'en_route', 'on_site'];
@@ -41,12 +42,6 @@ async function findStaleVisits(now = new Date()) {
   return rows.filter((row) => !isInternalTestCustomerId(row.customer_id));
 }
 
-// Plain DATE columns come back from pg as Date objects — normalize to the
-// YYYY-MM-DD string.
-function dateOnly(value) {
-  return value ? String(value instanceof Date ? value.toISOString() : value).slice(0, 10) : null;
-}
-
 function countsByStatus(visits) {
   const counts = {};
   for (const status of OPEN_STATUSES) counts[status] = 0;
@@ -60,7 +55,7 @@ function countsByStatus(visits) {
 function oldestDate(visits) {
   let oldest = null;
   for (const v of visits) {
-    const d = dateOnly(v.scheduled_date);
+    const d = dateOnlyString(v.scheduled_date);
     if (d && (!oldest || d < oldest)) oldest = d;
   }
   return oldest;
