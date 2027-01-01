@@ -11,3 +11,4 @@ The owner saw the pictures of all five steps and said "the trenching cards are f
 - The looks at 30 and 90 days are reminders. They book and bill nothing.
 - The steps come from both product labels and the trenching protocol the owner shared the same day.
 - Since 2027-01-01 it says how to mix the cement: 3 parts Drylok to 1 part water, wet the hole first, 3 minutes' worth at a time (the maker's data sheet, dated 2020-08-31). The sheet asks for a dust mask; the card names our P100 respirator. The owner asked if these steps were in the Brief and the protocols.
+- Since 2027-01-01 it lists what the cement is mixed in and pressed in with: the Marshalltown QLT 914 red mud pan and one ALLWAY plastic putty knife, 3 in (DS30P). The owner has the 3, 4 and 6 in and asked for only the right one: the 3 in is the smallest, and the pan's bottom is 3 in wide. Pictures are the maker's and a shop's.
