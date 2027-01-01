@@ -41,6 +41,7 @@
       "mcp__claude-code-remote__list_repos",
       "mcp__claude-code-remote__list_triggers",
       "mcp__claude-code-remote__get_trigger",
+      "mcp__claude-code-remote__update_trigger",
       "mcp__claude-code-remote__list_computer_folders",
       "mcp__claude-code-remote__read_documentation"
     ]
