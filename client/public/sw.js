@@ -1282,24 +1282,6 @@ function refreshShellAfterNavigation(attempt, choice, navSeq, startedAt, { custo
   }).catch(() => {});
 }
 
-// An open staff tab that hears of a newer build asks for its files before the
-// next page move needs them (src/lib/fetchNewVersion.js). They are saved as a
-// page load of that build would save them, whole or not at all, and nothing
-// reloads. The build that the tab runs stays saved: it is the one before.
-// advanceLive stays false: no page runs the new build yet, so files that the
-// open tab asks for are still claimed for its own build.
-const SAVE_NEW_VERSION = 'waves-save-new-version';
-async function saveNewVersion() {
-  const enqueuedSeq = navigationSeq;
-  const startedAt = Date.now();
-  const response = await fetch(new Request('/admin', { cache: 'reload' }));
-  await cacheCompleteShellResponse(response, enqueuedSeq, { startedAt, adminShell: true, advanceLive: false });
-}
-
-self.addEventListener('message', event => {
-  if (event.data?.type === SAVE_NEW_VERSION) event.waitUntil(saveNewVersion().catch(() => {}));
-});
-
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);
 

@@ -181,11 +181,6 @@ function loadWorker(cache, { locks, cacheNames = [], cachesByName = {}, now, cli
     });
     await Promise.all(pending);
   }
-  async function dispatchMessage(data) {
-    const pending = [];
-    listeners.message({ data, waitUntil(promise) { pending.push(promise); } });
-    await Promise.all(pending);
-  }
   async function dispatchNotificationClick(data) {
     const pending = [];
     const close = vi.fn();
@@ -198,7 +193,7 @@ function loadWorker(cache, { locks, cacheNames = [], cachesByName = {}, now, cli
   }
   return {
     ...sandbox.__exports, dispatchFetch, setFetch, dispatchInstall, dispatchActivate, dispatchPush,
-    dispatchNotificationClick, dispatchMessage, showNotification, skipWaiting, workerClients, cacheNames: names,
+    dispatchNotificationClick, showNotification, skipWaiting, workerClients, cacheNames: names,
   };
 }
 
@@ -2689,62 +2684,76 @@ describe('admin isolated shell slow-network fallback', () => {
   });
 });
 
-describe('a new version fetched while a staff tab stays open', () => {
+describe("a page load uses the app's first files that are saved already", () => {
   const ADMIN_SHELL_URL = '/__waves/admin-shell';
-  const SAVE = { type: 'waves-save-new-version' };
-  // Build N: its first file, Schedule, a sheet Schedule opens later, and a file that every build shares.
-  const filesOf = (n) => [`/assets/index-${n}.js`, '/assets/app-shared-S.js', `/assets/Schedule-${n}.js`, `/assets/Sheet-${n}.js`];
-  const htmlOf = (n) => shellHtml(filesOf(n).slice(0, 2));
-  // A server on build N has no other build's files.
-  function serverOn(n, { broken = null } = {}) {
-    return vi.fn(async (request) => {
-      const path = request.url.replace('https://portal.test', '');
-      if (/^\/(build|admin-core-build)-assets\.json$/.test(path)) return fakeResponse(JSON.stringify(filesOf(n)));
-      if (!path.startsWith('/assets/')) return fakeResponse(htmlOf(n));
-      return fakeResponse(`asset:${path}`, filesOf(n).includes(path) && path !== broken);
-    });
-  }
-  async function openTab(n) {
+  const SHARED = '/assets/app-shared-S.js';
+  // Build N: its first file and one that every build shares.
+  const filesOf = (n) => [`/assets/index-${n}.js`, SHARED];
+  // `has` is the build whose files this server holds; `html` the build whose page it sends.
+  const serverOn = (html, has = html) => vi.fn(async (request) => {
+    const path = request.url.replace('https://portal.test', '');
+    if (path === '/build-assets.json') return fakeResponse(JSON.stringify(filesOf(has)));
+    if (path.endsWith('build-assets.json')) return fakeResponse('none', false);
+    if (!path.startsWith('/assets/')) return fakeResponse(shellHtml(filesOf(html)));
+    return fakeResponse(`asset:${path}`, filesOf(has).includes(path));
+  });
+  const filesAsked = (server) => server.mock.calls.map(([request]) => request.url).filter((url) => url.startsWith('/assets/'));
+  async function opened(n, page = '/admin/dispatch') {
     const cache = fakeCache();
     const worker = loadWorker(cache);
     worker.setFetch(serverOn(n));
-    await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    await worker.dispatchFetch(page, { mode: 'navigate' });
     return { cache, worker };
   }
 
-  it('saves the whole new version, keeps the one the tab runs, and downloads no file the device has', async () => {
-    const { cache, worker } = await openTab('A');
-    const server = serverOn('B');
-    worker.setFetch(server);
-    await worker.dispatchMessage(SAVE);
-    expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(htmlOf('B'));
-    expect(await cachedAssets(cache)).toEqual([...new Set([...filesOf('A'), ...filesOf('B')])].sort());
-    expect(server.mock.calls.map(([request]) => request.url)).not.toContain('/assets/app-shared-S.js');
-    // The tab on A opens its sheet, which the server no longer has.
-    const { response } = await worker.dispatchFetch('/assets/Sheet-A.js');
-    expect(response.ok).toBe(true);
-    // The next visit downloads none of B's code.
-    server.mockClear();
-    await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
-    for (const file of filesOf('B')) await worker.dispatchFetch(file);
-    expect(server.mock.calls.map(([request]) => request.url).filter((url) => url.includes('/assets/'))).toEqual([]);
+  it.each(['/admin/dispatch', '/'])('opening %s again downloads none of them, and after a release only the new one', async (page) => {
+    const { cache, worker } = await opened('A', page);
+    const same = serverOn('A');
+    worker.setFetch(same);
+    await worker.dispatchFetch(page, { mode: 'navigate' });
+    expect(filesAsked(same)).toEqual([]);
+    const next = serverOn('B');
+    worker.setFetch(next);
+    await worker.dispatchFetch(page, { mode: 'navigate' });
+    expect(filesAsked(next)).toEqual(['/assets/index-B.js']);
+    expect(await (await cache.match('/')).text()).toBe(shellHtml(filesOf('B')));
+    expect(await cachedAssets(cache)).toEqual([SHARED, '/assets/index-A.js', '/assets/index-B.js']);
   });
 
-  it.each([['one file does not come', { broken: '/assets/Sheet-B.js' }], ['there is no signal', null]])('leaves the saved version as it is when %s', async (_why, server) => {
-    const { cache, worker } = await openTab('A');
-    worker.setFetch(server ? serverOn('B', server) : async () => { throw new TypeError('offline'); });
-    await worker.dispatchMessage(SAVE);
-    expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(htmlOf('A'));
+  it('a used file is kept for the build that uses it now, however many releases later', async () => {
+    const { cache, worker } = await opened('A');
+    for (const n of ['B', 'C', 'D', 'E']) {
+      worker.setFetch(serverOn(n));
+      await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    }
+    expect(await cachedAssets(cache)).toEqual([SHARED, '/assets/index-D.js', '/assets/index-E.js']);
+  });
+
+  it('a release between the page and its files leaves the saved app whole', async () => {
+    const { cache, worker } = await opened('A');
+    worker.setFetch(serverOn('B', 'C'));
+    await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    expect(await (await cache.match('/')).text()).toBe(shellHtml(filesOf('A')));
+    expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(shellHtml(filesOf('A')));
+    expect(await cachedAssets(cache)).toEqual([SHARED, '/assets/index-A.js']);
+  });
+
+  it('a page whose files are all saved is kept even when the server has moved on', async () => {
+    const { cache, worker } = await opened('A');
+    worker.setFetch(serverOn('B'));
+    await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    worker.setFetch(serverOn('A', 'B'));
+    await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    expect(await (await cache.match('/')).text()).toBe(shellHtml(filesOf('A')));
     for (const file of filesOf('A')) expect(await cache.match(file)).toBeTruthy();
   });
 
-  it('answers no other message', async () => {
-    const { worker } = await openTab('A');
-    const server = serverOn('B');
+  it('an install asks the server for every one of them', async () => {
+    const { worker } = await opened('A');
+    const server = serverOn('A');
     worker.setFetch(server);
-    await worker.dispatchMessage({ type: 'something-else' });
-    await worker.dispatchMessage(undefined);
-    expect(server).not.toHaveBeenCalled();
+    await worker.dispatchInstall();
+    expect(filesAsked(server)).toEqual(filesOf('A'));
   });
 });
 
