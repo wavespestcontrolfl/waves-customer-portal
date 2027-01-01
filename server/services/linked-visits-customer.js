@@ -35,15 +35,18 @@ const sealed = (jobs) => createHash('sha256').update(stampOf(jobs)).digest('hex'
 const shown = (jobs, id) => [...jobs].sort((a, b) => clock(a.window_start).localeCompare(clock(b.window_start)))
   .map((job) => ({ service: job.service_type || 'service', start: clock(job.window_start), opened: same(job.id, id) }));
 
+// In place of a link's key: the phone agent has verified the caller as the account holder.
+const VERIFIED_CALLER = Symbol('verified caller');
+
 // Is this key the one of this visit, customer and day, and is that day not over (day-visits.js listedDay)? Reads nothing.
-const proven = (svc, key, day = dateOnlyString(svc.scheduled_date)) => dayLinksLive() && day >= etDateString() && dayListKeyValid(svc, day, key);
+const proven = (svc, key, day = dateOnlyString(svc.scheduled_date)) => key === VERIFIED_CALLER || (dayLinksLive() && day >= etDateString() && dayListKeyValid(svc, day, key));
 
 // May whoever holds this link see and move these jobs? `key`: signed for `day`, the day the visit was on. Every job is that customer's
 // and stands on `on`: `svc` was read before them. Read each time.
 async function mayHandle(conn, svc, jobs, { key, day = dateOnlyString(svc.scheduled_date), on = day }) {
   if (!proven(svc, key, day)) return false;
   if (!jobs.every((job) => toldToCustomer(job) && same(job.customer_id, svc.customer_id) && dateOnlyString(job.scheduled_date) === on)) return false;
-  return dayMayBeListed(await conn('customers').where({ id: svc.customer_id }).first(), jobs);
+  return key === VERIFIED_CALLER || dayMayBeListed(await conn('customers').where({ id: svc.customer_id }).first(), jobs);
 }
 
 // Can the customer move every one of these today? One that cannot keeps them all from moving together.
@@ -381,4 +384,4 @@ async function commitChoice(req, res, next) {
   }
 }
 
-module.exports = { customerOffer, pageOffer, customerMoveTogether, commitChoice };
+module.exports = { VERIFIED_CALLER, customerOffer, pageOffer, customerMoveTogether, commitChoice };

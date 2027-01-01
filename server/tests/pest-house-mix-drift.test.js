@@ -93,13 +93,17 @@ describe('pest house mix: server copy matches the client close-out', () => {
   test('the catalog identity pass picks the same rows as the client and flags what is missing', () => {
     const rows = [
       { id: 1, name: 'LESCO CrossCheck Plus', inventory_unit: 'gal' },
-      { id: 2, name: 'Taurus SC', inventory_unit: 'fl_oz' },
+      { id: 2, name: 'Navigator SC', inventory_unit: 'fl_oz', inventory_on_hand: 78 },
       { id: 3, name: 'LESCO 90/10 Nonionic Surfactant', inventory_unit: 'fl_oz' },
-      { id: 4, name: 'Taurus SC Extra', inventory_unit: 'gal' },
+      { id: 4, name: 'Taurus SC', inventory_unit: 'fl_oz', inventory_on_hand: 78 },
     ];
     const server = resolveHouseMix(rows);
     expect(server.matched.map((m) => m.product.id)).toEqual(client.pestDefaultMixSelections(rows).map((s) => s.product.id));
-    expect(server.matched.map((m) => m.perVisit)).toEqual([0.3, 1.25 / 128, 0.125]);
-    expect(resolveHouseMix([rows[0]]).missing.map((e) => e.key)).toEqual(['taurus_sc', 'surfactant']);
+    // Navigator with none on the shelf, and never the Taurus that is left (owner 2027-01-01).
+    const none = rows.map((row) => (row.id === 2 ? { ...row, inventory_on_hand: 0 } : row));
+    expect(client.pestDefaultMixSelections(none)[0]).toMatchObject({ product: { id: 2 }, totalAmount: 0.6 });
+    expect(resolveHouseMix(none).matched[0].product.id).toBe(2);
+    expect(server.matched.map((m) => m.perVisit)).toEqual([0.6, 1.25 / 128, 0.125]);
+    expect(resolveHouseMix([rows[0]]).missing.map((e) => e.key)).toEqual(['navigator_sc', 'surfactant']);
   });
 });

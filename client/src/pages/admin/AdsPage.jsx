@@ -64,7 +64,7 @@ function fmtInt(n) {
 }
 function secondsLabel(value) {
   const seconds = Number(value || 0);
-  if (!seconds) return "--";
+  if (!seconds) return "";
   const minutes = Math.floor(seconds / 60);
   const remainder = seconds % 60;
   return minutes > 0 ? `${minutes}m ${remainder}s` : `${remainder}s`;
@@ -90,7 +90,7 @@ function bridgeStatusToneClass(status) {
   return "text-ink-secondary";
 }
 function bridgeStatusLabel(status) {
-  const labels = { ready: "Ready", already_bridged: "Bridged", ambiguous: "Review", unmatched: "Unmatched" };
+  const labels = { ready: "Ready", already_bridged: "Matched", ambiguous: "Review", unmatched: "Unmatched" };
   return labels[status] || "Unknown";
 }
 function bridgeDisplayStatus(match) {
@@ -102,7 +102,7 @@ function bridgeDisplayToneClass(match) {
   return bridgeStatusToneClass(match?.status);
 }
 function bridgeRecentHeading(data, targetNumber) {
-  return data?.targetNumbers?.length > 1 || !targetNumber ? "Recent bridge-line calls" : `Recent ${targetNumber} calls`;
+  return data?.targetNumbers?.length > 1 || !targetNumber ? "Recent calls to ad numbers" : `Recent ${targetNumber} calls`;
 }
 
 function PeriodToggle({ value, onChange, options, disabled = false }) {
@@ -155,8 +155,8 @@ function CallBridgeControls({ targetNumber, period, setPeriod, onLoad, onApply, 
     <div className="flex flex-col gap-3">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <div>
-          <div className="text-ui-body font-medium text-ink-primary">Call matching (Bridge)</div>
-          {targetNumber && <div className="text-ui-body text-ink-secondary">Main call asset: {targetNumber}</div>}
+          <div className="text-ui-body font-medium text-ink-primary">Call matching</div>
+          {targetNumber && <div className="text-ui-body text-ink-secondary">Main line: {targetNumber}</div>}
         </div>
         {onBack && <Button variant="ghost" onClick={onBack}>Back</Button>}
       </div>
@@ -172,7 +172,9 @@ function CallBridgeControls({ targetNumber, period, setPeriod, onLoad, onApply, 
 function CallBridgeMatchRow({ match }) {
   const gc = match.googleCall || {};
   const crm = match.callLog;
-  const crmMeta = crm ? (crm.customerName || crm.leadSourceName || crm.status || "CRM call") : null;
+  const crmMeta = crm ? (crm.customerName || crm.leadSourceName || crm.status) : null;
+  const callFacts = [secondsLabel(gc.durationSeconds), gc.callerAreaCode && `area ${gc.callerAreaCode}`].filter(Boolean).join(" · ");
+  const adFacts = [gc.campaignName, gc.adGroupName].filter(Boolean);
   return (
     <li className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-col gap-1.5 text-ui-body">
       <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -181,77 +183,68 @@ function CallBridgeMatchRow({ match }) {
           {bridgeDisplayStatus(match)} · {fmtInt(match.confidence)}%
         </span>
       </div>
-      <div className="text-ink-secondary u-nums">
-        {secondsLabel(gc.durationSeconds)} · area {gc.callerAreaCode || "--"}
-      </div>
-      <div className="text-ink-primary">
-        {gc.campaignName || "--"}
-        {gc.adGroupName ? <span className="text-ink-secondary"> · {gc.adGroupName}</span> : null}
-      </div>
+      {callFacts && <div className="text-ink-secondary u-nums">{callFacts}</div>}
+      {adFacts.length > 0 && <div className="text-ink-primary">{adFacts.join(" · ")}</div>}
       <div className="text-ink-secondary">
-        {crm ? <><span className="text-ink-primary">{crm.fromPhone || "Unknown caller"}</span>{" · "}{crmMeta}</> : "No CRM match"}
+        {crm ? <><span className="text-ink-primary">{crm.fromPhone || "Unknown caller"}</span>{crmMeta && ` · ${crmMeta}`}</> : "No match"}
       </div>
     </li>
   );
 }
 
 function CallBridgeQueueCard({ matches }) {
+  if (matches.length === 0) return <UiCard className="p-4 text-ui-body text-ink-secondary">No Google calls in this period.</UiCard>;
   return (
     <UiCard className="p-4 flex flex-col gap-3">
-      <h2 className="m-0 text-18 font-medium text-ink-primary">Bridge queue</h2>
-      {matches.length === 0 ? (
-        <div className="text-ink-secondary text-ui-body">No Google Ads call rows returned for this period.</div>
-      ) : (
-        <ul className="list-none m-0 p-0">
-          {matches.slice(0, 50).map((match, i) => (
-            <CallBridgeMatchRow key={match.googleCall?.resourceName || i} match={match} />
-          ))}
-        </ul>
-      )}
+      <h2 className="m-0 text-18 font-medium text-ink-primary">Matches</h2>
+      <ul className="list-none m-0 p-0">
+        {matches.slice(0, 50).map((match, i) => (
+          <CallBridgeMatchRow key={match.googleCall?.resourceName || i} match={match} />
+        ))}
+      </ul>
     </UiCard>
   );
 }
 
+// A count of zero is left out.
 function CallBridgeKpis({ summary, leadRetryCount }) {
+  const retries = leadRetryCount > 0 ? { text: `${fmtInt(leadRetryCount)} lead ${leadRetryCount === 1 ? "retry" : "retries"}`, toneClass: "text-amber-700" } : null;
+  const tiles = [
+    { label: "Google calls", count: summary.googleCalls },
+    { label: "Ready to match", count: summary.ready, toneClass: "text-green-700" },
+    { label: "Already matched", count: summary.alreadyBridged, sub: retries },
+    { label: "Calls we logged", count: summary.crmMainLineCalls },
+  ].filter((tile) => Number(tile.count) > 0);
+  if (tiles.length === 0) return null;
   return (
     <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
-      <KpiCard label="Google calls" value={fmtInt(summary.googleCalls)} />
-      <KpiCard label="Ready matches" value={fmtInt(summary.ready)} toneClass="text-green-700" />
-      <KpiCard
-        label="Already bridged"
-        value={fmtInt(summary.alreadyBridged)}
-        sub={leadRetryCount > 0 ? { text: `${fmtInt(leadRetryCount)} lead ${leadRetryCount === 1 ? "retry" : "retries"}`, toneClass: "text-amber-700" } : null}
-      />
-      <KpiCard label="Bridge-line CRM calls" value={fmtInt(summary.crmMainLineCalls)} />
+      {tiles.map(({ label, count, sub, toneClass }) => <KpiCard key={label} label={label} value={fmtInt(count)} sub={sub} toneClass={toneClass} />)}
     </div>
   );
 }
 
 function CallBridgeRecentCallsCard({ data, targetNumber }) {
   const calls = data?.recentMainLineCalls || [];
+  if (calls.length === 0) return null;
   return (
     <UiCard className="p-4 flex flex-col gap-3">
       <h2 className="m-0 text-18 font-medium text-ink-primary">{bridgeRecentHeading(data, targetNumber)}</h2>
-      {calls.length === 0 ? (
-        <div className="text-ink-secondary text-ui-body">No recent bridge-line calls in this period.</div>
-      ) : (
-        <ul className="list-none m-0 p-0">
-          {calls.slice(0, 20).map((call) => (
-            <li key={call.id} className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-wrap items-baseline justify-between gap-2 text-ui-body">
-              <div>
-                <div className="font-medium text-ink-primary">{call.fromPhone || "Unknown"}</div>
-                <div className="text-ink-secondary">{call.customerName || "--"}</div>
+      <ul className="list-none m-0 p-0">
+        {calls.slice(0, 20).map((call) => (
+          <li key={call.id} className="border-t border-zinc-200 py-3 first:border-t-0 first:pt-0 last:pb-0 flex flex-wrap items-baseline justify-between gap-2 text-ui-body">
+            <div>
+              <div className="font-medium text-ink-primary">{call.fromPhone || "Unknown"}</div>
+              {call.customerName && <div className="text-ink-secondary">{call.customerName}</div>}
+            </div>
+            <div className="text-right u-nums">
+              <div className="text-ink-primary">{secondsLabel(call.durationSeconds)}</div>
+              <div className={call.source === "google_ads" ? "text-green-700 font-medium" : "text-ink-secondary"}>
+                <SourceLabel kind={call.source}>{call.source === "google_ads" ? "Google Ads" : (call.source || "No source").replace(/_/g, " ")}</SourceLabel>
               </div>
-              <div className="text-right u-nums">
-                <div className="text-ink-primary">{secondsLabel(call.durationSeconds)}</div>
-                <div className={call.source === "google_ads" ? "text-green-700 font-medium" : "text-ink-secondary"}>
-                  <SourceLabel kind={call.source}>{call.source || "unattributed"}</SourceLabel>
-                </div>
-              </div>
-            </li>
-          ))}
-        </ul>
-      )}
+            </div>
+          </li>
+        ))}
+      </ul>
     </UiCard>
   );
 }
@@ -277,7 +270,7 @@ const FAILED_BRIDGE_WRITES = ["write_failed", "lead_retry_failed"];
 function bridgeApplyMessage(result) {
   const count = Number(result?.appliedCount || 0);
   const failed = (result?.skipped || []).filter((m) => FAILED_BRIDGE_WRITES.includes(m?.skipReason)).length;
-  const text = `${fmtInt(count)} bridge update${count === 1 ? "" : "s"} applied`;
+  const text = `${fmtInt(count)} update${count === 1 ? "" : "s"} applied`;
   if (failed > 0) return { toneClass: "text-alert-fg", text: `${text}. ${fmtInt(failed)} could not be saved.` };
   return { toneClass: count > 0 ? "text-green-700" : "text-amber-700", text };
 }
@@ -287,12 +280,12 @@ function CallBridgeBody({ data, st, onRetry }) {
     <>
       {!st.configured && <UiCard className="p-4 text-ink-secondary text-ui-body font-medium">Google Ads API is not configured in this environment.</UiCard>}
       {st.scanFailed ? (
-        // Zero tiles and "no call rows" here would read as a quiet period.
+        // Zero tiles and "no Google calls" here would read as a quiet period.
         <LoadError message="Google's call report did not load, so no Google calls are listed." onRetry={onRetry} />
       ) : (
         <>
           <CallBridgeKpis summary={st.summary} leadRetryCount={st.leadRetryCount} />
-          <CallBridgeQueueCard matches={st.matches} />
+          {st.configured && <CallBridgeQueueCard matches={st.matches} />}
         </>
       )}
       <CallBridgeRecentCallsCard data={data} targetNumber={st.targetNumber} />
@@ -321,7 +314,7 @@ function CallBridgeTab({ onBack }) {
       // The answer carries the preview taken before the writes: read the queue again.
       await read.reread();
     } catch (e) {
-      setMessage({ toneClass: "text-alert-fg", text: `Bridge apply did not run: ${e.message}` });
+      setMessage({ toneClass: "text-alert-fg", text: `Apply did not run: ${e.message}` });
     } finally {
       applyingRef.current = false;
       setApplying(false);
@@ -339,7 +332,7 @@ function CallBridgeTab({ onBack }) {
         onLoad={() => { setMessage(null); read.reread(); }} onApply={applyBridge} canApply={st.canApply} applyLabel={st.applyLabel} onBack={onBack}
       />
       {message && <UiCard className="p-4"><div role="status" className={`text-ui-body font-medium ${message.toneClass}`}>{message.text}</div></UiCard>}
-      <KeptRows read={read} what="call bridge" failed={(why, retry) => <LoadError message={`Bridge preview did not load: ${why}`} onRetry={retry} />}>
+      <KeptRows read={read} what="call matching" failed={(why, retry) => <LoadError message={`Call matching did not load: ${why}`} onRetry={retry} />}>
         <div className="flex flex-col gap-5"><CallBridgeBody data={data} st={st} onRetry={read.reread} /></div>
       </KeptRows>
     </div>
@@ -377,19 +370,19 @@ function ServiceBucketCard({ bucket }) {
         <Exhibit card={false} headline={adReturnHeadline(b)}>
           <BarRows rows={[
             { key: "spend", label: "Ad spend", amount: b.adSpend, value: fmt(b.adSpend), color: TONE.soft },
-            { key: "revenue", label: "Completed revenue", amount: b.completedRevenue, value: b.roas == null ? fmt(b.completedRevenue) : `${fmt(b.completedRevenue)} · ${b.roas}x ROAS` },
+            { key: "revenue", label: "Completed revenue", amount: b.completedRevenue, value: b.roas == null ? fmt(b.completedRevenue) : `${fmt(b.completedRevenue)} · ${b.roas}x ad spend` },
           ]} />
         </Exhibit>
       </div>
       <ChartFigures items={[
-        ["Cost/lead", b.costPerLead == null ? "--" : fmtDec(b.costPerLead)],
-        ["Cost/booked job", b.costPerBookedJob == null ? "--" : fmtDec(b.costPerBookedJob)],
+        b.costPerLead != null && ["Cost/lead", fmtDec(b.costPerLead)],
+        b.costPerBookedJob != null && ["Cost/booked job", fmtDec(b.costPerBookedJob)],
         ["Avg ticket", fmt(b.avgTicket)],
         ["Gross margin", pct(b.grossMargin)],
         b.ltvToCAC != null
-          ? ["LTV:CAC", `${b.ltvToCAC}x`, b.ltvToCAC >= 10 ? "text-green-700" : "text-amber-700"]
-          : ["Proj LTV 12mo", fmt(b.projectedLTV12mo)],
-      ]} />
+          ? ["Projected 12-month value", `${b.ltvToCAC}x cost/booked job`, b.ltvToCAC >= 10 ? "text-green-700" : "text-amber-700"]
+          : ["Projected 12-month value", fmt(b.projectedLTV12mo)],
+      ].filter(Boolean)} />
       {verdict && (
         <div className="waves-surface-tile p-3 text-ui-body text-ink-primary">{verdict}</div>
       )}
@@ -398,6 +391,18 @@ function ServiceBucketCard({ bucket }) {
       )}
     </UiCard>
   );
+}
+
+// A figure there is no number for yet is left out.
+function serviceFigures(s) {
+  return [
+    ["Ad spend", fmt(s.adSpend)],
+    s.cpa && ["Cost/booked job", fmtDec(s.cpa)],
+    s.avgTicket && ["Avg ticket", fmt(s.avgTicket)],
+    s.roas != null && ["Return on ads", `${s.roas}x`, roasToneClass(s.roas)],
+    s.ltvROAS && ["Projected 12-month return", `${s.ltvROAS}x`],
+    s.margin != null && ["Margin", `${s.margin}%`],
+  ].filter(Boolean);
 }
 
 function SpecificServiceListCard({ services }) {
@@ -415,12 +420,9 @@ function SpecificServiceListCard({ services }) {
                 </span>
               </div>
               <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
-                <div><div className="text-ink-secondary">Spend</div><div className="font-medium text-ink-primary">{fmt(s.adSpend)}</div></div>
-                <div><div className="text-ink-secondary">CPA</div><div className="font-medium text-ink-primary">{s.cpa ? fmtDec(s.cpa) : "--"}</div></div>
-                <div><div className="text-ink-secondary">Ticket</div><div className="font-medium text-ink-primary">{s.avgTicket ? fmt(s.avgTicket) : "--"}</div></div>
-                <div><div className="text-ink-secondary">ROAS</div><div className={`font-medium ${roasToneClass(s.roas)}`}>{s.roas ? `${s.roas}x` : "--"}</div></div>
-                <div><div className="text-ink-secondary">Projected LTV ROAS</div><div className={s.ltvROAS ? "font-medium text-ink-primary" : "text-ink-secondary"}>{s.ltvROAS ? `${s.ltvROAS}x` : "--"}</div></div>
-                <div><div className="text-ink-secondary">Margin</div><div className="font-medium text-ink-primary">{s.margin != null ? `${s.margin}%` : "--"}</div></div>
+                {serviceFigures(s).map(([label, value, tone = "text-ink-primary"]) => (
+                  <div key={label}><div className="text-ink-secondary">{label}</div><div className={`font-medium ${tone}`}>{value}</div></div>
+                ))}
               </div>
             </li>
           ))}

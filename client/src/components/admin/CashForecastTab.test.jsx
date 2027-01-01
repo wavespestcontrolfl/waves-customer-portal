@@ -331,7 +331,7 @@ describe("Cash forecast tab", () => {
   it("with no repeating bill, the section is its title alone", async () => {
     render(<CashForecastTab />);
     const title = await screen.findByText("Repeating bills");
-    expect(title.parentElement).toHaveTextContent(/^Repeating bills$/);
+    expect(title.closest("section")).toHaveTextContent(/^Repeating bills$/);
   });
 
   it("a failed first read offers a retry; a failed refresh keeps the last numbers", async () => {

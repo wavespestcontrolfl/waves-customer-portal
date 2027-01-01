@@ -1841,17 +1841,17 @@
       "These cards are the service SOPs. Product quantities come from Inventory service-product usage.",
       "Callback with live activity after the control window: rotate the active ingredient class.",
       "Do not spray repellents on active ant or German roach trails when baiting.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Surf-AC 910 (or LESCO 90/10 Nonionic Surfactant), Atticus Antapex WSG (formerly Alpine WSG).",
-      "Equipment and stop order: knock, walk outside, deweb and sweep eaves/windows/doors/lanai (webs and inactive nests only — live nests follow the Bee & Wasp protocol), check the job-card Taurus SC yearly eligibility counter and apply Taurus SC 1 ft up x 1 ft out foundation band with FlowZone backpack when eligible (skip Taurus when ineligible), then LESCO Crosscheck Plus 6 ft band with FlowZone (two tanks or rinse between; NEVER spray Crosscheck over or around Trelona termite bait stations). On general pest stops, B&G 1-gal sprayer and Atticus Antapex WSG are for interior crack-and-crevice and exterior mud daubers only (never as an exterior perimeter spray; overhead yellowjacket voids follow the Bee & Wasp protocol), and skip broadcast granules on a normal recurring stop (landscape-bed WDG or granular bait is targeted non-routine baiting only).",
+      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC, Surf-AC 910 (or LESCO 90/10 Nonionic Surfactant), Atticus Antapex WSG (formerly Alpine WSG).",
+      "Equipment and stop order: knock, walk outside, deweb and sweep eaves/windows/doors/lanai (webs and inactive nests only — live nests follow the Bee & Wasp protocol), check the job card's yearly Navigator count and apply Navigator SC on a 1 ft up x 1 ft out foundation band with FlowZone backpack twice a calendar year (skip it on the other visits), then LESCO Crosscheck Plus 6 ft band with FlowZone (two tanks or rinse between; NEVER spray Crosscheck over or around Trelona termite bait stations). On general pest stops, B&G 1-gal sprayer and Atticus Antapex WSG are for interior crack-and-crevice and exterior mud daubers only (never as an exterior perimeter spray; overhead yellowjacket voids follow the Bee & Wasp protocol), and skip broadcast granules on a normal recurring stop (landscape-bed WDG or granular bait is targeted non-routine baiting only).",
       "Access judgment: inside vs outside order follows the customer's preference. If nobody is home, complete the exterior and log it (no automatic return trip). On a locked gate or loose dog, treat accessible areas, note it on the stop, and move on.",
-      "Taurus SC yearly limit (rate-dependent): 0.03% (1.6 fl oz per 4-gal FlowZone) is capped at 4 applications per calendar year with no prior 0.06% treatments, 2 at 0.03% after one 0.06% treatment, and 0 after two 0.06% treatments. Follow the job-card counter's eligibility decision — when ineligible, skip Taurus on the foundation band and apply Crosscheck perimeter band only (except at homes with Trelona termite bait stations: NEVER spray Crosscheck over or around bait stations).",
+      "Navigator SC and Taurus SC yearly limit: 0.06% (3.2 fl oz per 4-gal FlowZone), 2 applications per calendar year at a home, both products counted together. Follow the job card's count: once it is used up, skip the foundation band and apply Crosscheck perimeter band only (except at homes with Trelona termite bait stations: NEVER spray Crosscheck over or around bait stations).",
       "Escalation boundary: hand off Aggressive Colony stinging insects, first rodent visits/inspections, rodent exclusion/sealing, lawn care, tree & shrub, and palm injections to Adam/office. For honey bee swarms or wall colonies on a pest stop, do not treat and never claim Waves does live relocation; hand off to Adam/office for Bee & Wasp D14 triage (FDACS-registered beekeeper referral at fdacs.gov vs qualifying Waves eradication with mandatory 48 h+ comb removal)."
     ],
     "safety_rules": [
       "Maintain a 25 ft water setback from lakes, ponds, rivers, streams, marshes, and canals when spraying LESCO Crosscheck Plus (bifenthrin label).",
       "LESCO Crosscheck Plus at windows, doors, and eaves: 1-inch pin stream only; avoid runoff onto impervious pavement or storm drains.",
       "LESCO Crosscheck Plus, Demand CS, Onslaught FastCap and Tekko Pro: on driveways, sidewalks and patios, spot or crack-and-crevice treatment only (labels).",
-      "Follow the job-card Taurus SC yearly counter: 0.03% (1.6 fl oz per 4-gal FlowZone) max 4/yr with no prior 0.06% treatments, 2/yr after one 0.06%, 0 after two 0.06%.",
+      "Follow the job card's yearly Navigator and Taurus count: 0.06% (3.2 fl oz per 4-gal FlowZone), 2 a calendar year at most.",
       "Never spray LESCO Crosscheck Plus or other repellents over or around Trelona termite bait stations.",
       "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
     ],
@@ -1932,11 +1932,10 @@
             "epa": "10404-120"
           },
           {
-            "product": "Taurus SC",
-            "generic": "Navigator SC",
+            "product": "Navigator SC",
             "where": "Outside: foundation band, 1 ft up and 1 ft out; 1-in pin stream at openings",
             "perGallon": {
-              "amount": 0.4,
+              "amount": 0.8,
               "unit": "fl oz"
             },
             "sprayers": [
@@ -1944,8 +1943,8 @@
               "flowzone_4_gal"
             ],
             "sprayVolume": "2 qt per 160 linear ft",
-            "limit": "Per calendar year: 4 applications at this strength; or 2 at this strength and 1 at 0.8 fl oz per gal; or 2 at 0.8. Keep 15 ft from fresh water and 60 ft from bays and salt marsh",
-            "epa": "53883-279"
+            "limit": "Twice a calendar year, Navigator and Taurus counted together. Keep 15 ft from fresh water and 60 ft from bays and salt marsh",
+            "epa": "93182-23"
           },
           {
             "product": "LESCO 90/10 Nonionic Surfactant",
@@ -2271,7 +2270,7 @@
         "visit_type": "Pest Control Re-Service: ants",
         "forPest": "ants",
         "reserviceCard": true,
-        "primary": "Identify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Taurus SC\nFire ant mounds: drench each mound with LESCO Crosscheck Plus",
+        "primary": "Identify the ant and follow the trail before applying\nInside activity: treat trails, cracks and crevices with Atticus Antapex WSG\nOutside activity: treat the foundation band with Navigator SC\nFire ant mounds: drench each mound with LESCO Crosscheck Plus",
         "secondary": "Treat only where there is activity\nNever spray a repellent on an active trail",
         "lineMeta": {
           "Inside activity: treat trails, cracks and crevices with Atticus Antapex WSG": {
@@ -2282,11 +2281,11 @@
             ],
             "completionApplicationMethod": "spot_treatment"
           },
-          "Outside activity: treat the foundation band with Taurus SC": {
+          "Outside activity: treat the foundation band with Navigator SC": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Taurus SC"
+              "Navigator SC"
             ]
           },
           "Fire ant mounds: drench each mound with LESCO Crosscheck Plus": {
@@ -2308,10 +2307,10 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "The customer reported ants. Inside: Antapex, at the rate for the ant found. Outside: Taurus SC, only while the home is under its yearly limit. Fire ant mounds: Crosscheck drench. Tell the customer: Antapex and Taurus work slowly, and please do not spray over the trails.",
+        "notes": "The customer reported ants. Inside: Antapex, at the rate for the ant found. Outside: Navigator SC, only while the home is under its yearly limit. Fire ant mounds: Crosscheck drench. Tell the customer: Antapex and Navigator work slowly, and please do not spray over the trails.",
         "safety": [
           "Pharaoh ants: do not use Antapex, inside or outside.",
-          "Taurus goes outside only. At doors, windows and other openings: 1-inch pin stream.",
+          "Navigator goes outside only. At doors, windows and other openings: 1-inch pin stream.",
           "Crosscheck repels ants: fire ant mounds only, never on a trail or inside. Keep it 25 ft from water.",
           "Inside: keep spray off food and dishes. Outside: keep it out of drains, gutters and water.",
           "Keep sprays off blooming plants while bees forage; keep people and pets clear of treated surfaces until dry."
@@ -2343,20 +2342,16 @@
             "epa": "91234-401"
           },
           {
-            "product": "Taurus SC",
-            "generic": "Navigator SC",
+            "product": "Navigator SC",
             "side": "Outside",
             "where": "Outside: foundation band, 1 ft up and 1 ft out; 1-in pin stream at openings",
-            "perGallon": { "amount": 0.4, "amountMax": 0.8, "unit": "fl oz" },
-            "tankSteps": { "4": [1.6, null, 3.2] },
+            "perGallon": { "amount": 0.8, "unit": "fl oz" },
             "tankUse": { "4": "4 gal covers 1,280 linear ft: 1 ft up and 1 ft out from the foundation." },
-            "startAt": "Low",
-            "highNote": "High: twice a year at most, or once with two Low.",
             "sprayers": ["flowzone_4_gal"],
             "sprayVolume": "2 qt per 160 linear ft",
             "note": "Not for fire ants",
-            "limit": "Per calendar year: 4 Low, or 2 High, or 2 Low and 1 High. Keep 15 ft from fresh water and 60 ft from bays and salt marsh",
-            "epa": "53883-279"
+            "limit": "Twice a calendar year, Navigator and Taurus counted together. Keep 15 ft from fresh water and 60 ft from bays and salt marsh",
+            "epa": "93182-23"
           },
           {
             "product": "LESCO Crosscheck Plus",
@@ -4580,11 +4575,11 @@
       "Step 0 on every call: identify species from 15 ft back before touching anything (paper wasp, yellowjacket, bald-faced hornet, honey bee swarm or colony, carpenter bee, or mud dauber).",
       "Honey bee rule (FL R. 5E-14.151, owner D14): tell the customer both options before any work — live removal by an FDACS-registered beekeeper (fdacs.gov) or eradication by Waves (Waves does not relocate). Waves takes a honey bee colony only if all 4 hold: at or below a single-story eave, Waves can open and close the cavity, no power line within reach, and customer accepts mandatory full comb removal at 48 h+. Otherwise refer to the FDACS beekeeper list.",
       "Treat every feral honey bee colony in SW Florida as Africanized until proven otherwise. A hanging swarm with no comb usually moves on in 1–3 days; offer to wait.",
-      "Label limits: never apply Antapex WSG to honey bees (not on label); never use Taurus SC as a wasp or hornet nest knockdown; Crosscheck no more than once every 7 days; never seal an active entrance.",
+      "Label limits: never apply Antapex WSG to honey bees (not on label); never use Navigator SC or Taurus SC as a wasp or hornet nest knockdown; Crosscheck no more than once every 7 days; never seal an active entrance.",
       "Equipment: vented bee suit and veil, bee gloves, tape for boots, unvented goggles, respirator, B&G sprayer, FlowZone, pole scraper, contractor bags, 6 ft step ladder; comb-out adds pry bar, saw, insulation, sealant.",
       "Crosscheck (bifenthrin) with surfactant treats every wasp, hornet, yellowjacket and honey bee nest. Go in the evening or in the day; the label says late evening, when insects are at rest.",
       "Tell the customer: stay inside with pets during treatment and clear of the nest area for 48 hours; returning wasps hover for 1–2 days; never seal the hole; call if steady traffic remains after 48 hours (1 free re-treat within 14 days for ground or void nests). For honey bee colonies, confirm the 48 h+ comb-removal return.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Atticus Antapex WSG (formerly Alpine WSG)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Antapex WSG (formerly Alpine WSG). Carpenter bees take Taurus SC only: the Navigator label gives no directions for them."
     ],
     "safety_rules": [
       "No technician with a known sting allergy performs yellowjacket, bald-faced hornet, or honey bee work.",
@@ -4600,7 +4595,7 @@
         "month": "Any",
         "visit_type": "Bee & Wasp Nest Removal",
         "primary": "Bee & Wasp Nest Removal\nIdentify species from 15 ft back: paper wasp, yellowjacket, bald-faced hornet, honey bee swarm/colony, carpenter bee, or mud dauber\nClear people and pets indoors, close nearby doors and windows, park truck facing out, and put on species PPE\nExposed paper wasp or hornet nest: soak the nest and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; once nothing moves, scrape and bag nest and stalk, then spray where it hung\nYellowjacket nest in the ground, a wall, a soffit or an eave: soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave the entrance open\nYellowjacket nest in a wall, soffit or eave that Crosscheck cannot reach: inject Atticus Antapex WSG 30 g per gallon (about 0.5 gal) via B&G; keep out of electrical hazards\nHoney bee swarm or colony: give customer both options (FDACS registered beekeeper list at fdacs.gov vs eradication by Waves); refer out unless at/below single-story eave, cavity can be opened and closed by Waves, no power line within reach, and customer accepts mandatory 48 h+ comb removal\nLog species, nest type, location, height, nest count, products with EPA numbers, before/after photos, and customer honey bee choice",
-        "secondary": "Honey bee colony Waves takes (full suit): soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave entrance open 48 h and book comb removal\nCarpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Taurus limit); plug holes after 48 h and advise painting bare wood\nDo not apply Antapex WSG to honey bees; do not use Taurus SC as a nest knockdown; do not seal an active entrance\nTell the customer: stay clear for 48 h, stragglers hover 1–2 days, call if steady traffic remains after 48 h (1 free re-treat within 14 days for ground/void nests)",
+        "secondary": "Honey bee colony Waves takes (full suit): soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave entrance open 48 h and book comb removal\nCarpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Navigator and Taurus limit); plug holes after 48 h and advise painting bare wood\nDo not apply Antapex WSG to honey bees; do not use Navigator SC or Taurus SC as a nest knockdown; do not seal an active entrance\nTell the customer: stay clear for 48 h, stragglers hover 1–2 days, call if steady traffic remains after 48 h (1 free re-treat within 14 days for ground/void nests)",
         "lineMeta": {
           "Bee & Wasp Nest Removal": {
             "scope": "exterior",
@@ -4667,7 +4662,7 @@
               "unit": "fl_oz"
             }
           },
-          "Carpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Taurus limit); plug holes after 48 h and advise painting bare wood": {
+          "Carpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Navigator and Taurus limit); plug holes after 48 h and advise painting bare wood": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -4679,7 +4674,7 @@
               "unit": "fl_oz"
             }
           },
-          "Do not apply Antapex WSG to honey bees; do not use Taurus SC as a nest knockdown; do not seal an active entrance": {
+          "Do not apply Antapex WSG to honey bees; do not use Navigator SC or Taurus SC as a nest knockdown; do not seal an active entrance": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -4744,7 +4739,6 @@
           },
           {
             "product": "Taurus SC",
-            "generic": "Navigator SC",
             "where": "Carpenter bees in localized structural wood only",
             "perGallon": {
               "amount": 0.8,
@@ -4754,7 +4748,7 @@
               "bg_1_gal"
             ],
             "sprayVolume": "into the gallery holes; plug them after 48 h",
-            "limit": "Counts toward home's yearly Taurus cap (max 2/yr at 0.8 fl oz/gal) — not a wasp nest knockdown",
+            "limit": "Counts toward home's yearly Navigator and Taurus cap (max 2/yr at 0.8 fl oz/gal) — not a wasp nest knockdown",
             "epa": "53883-279"
           }
         ]
@@ -4896,14 +4890,14 @@
       "Compliance-sensitive. The card sets workflow and product; the application follows the label, the graph and state documentation rules.",
       "Keep bait, liquid, foam and wood scopes separate: cost, warranty and follow-up differ.",
       "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
+      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC; Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
       "Inspection boundary: a real-estate WDO inspection (FDACS-13645) is a paid inspection and is never free for WaveGuard members; members get a separate free annual termite inspection. Never promise a free attic or free WDO inspection.",
       "Guarantee boundary: never verbally promise a termite guarantee or damage warranty in the field. Only the written terms of a customer's signed agreement or purchased bond apply, and all termite quotes go through office review.",
       "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day rechecks (our rule)). Liquid trenching is for active subterranean infestations."
     ],
     "safety_rules": [
       "Obtain and verify the signed Florida consumer notice (FDACS-13692) and required customer disclosures before work begins; post any required treatment notice on site.",
-      "Use exact work-order product and label rate (never weaker than 0.8 fl oz/gal for 0.06% Termidor/Taurus trenching).",
+      "Use exact work-order product and label rate (never weaker than 0.8 fl oz/gal for 0.06% Navigator/Taurus/Termidor trenching).",
       "Maintain label setbacks from wells, cisterns, French drains, ponds, and storm drains; never apply to saturated or frozen soil.",
       "Termidor SC sprayed on the outside foundation: keep it off the driveway, the garage door, the wall above them and the joint between garage and driveway (label).",
       "Wear chemical-resistant gloves, protective eyewear, long sleeves, and long pants; keep people and pets out of the work zone until dry.",
@@ -4949,14 +4943,14 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Liquid Perimeter / Trench and Rod\nTaurus SC or approved termiticide per label\nTreat soil at foundation, expansion joints, plumbing penetrations, and active tube zones\nDiagram treated linear footage and gallons applied",
+        "primary": "Liquid Perimeter / Trench and Rod\nNavigator SC or approved termiticide per label\nTreat soil at foundation, expansion joints, plumbing penetrations, and active tube zones\nDiagram treated linear footage and gallons applied",
         "secondary": "Drill slab or paver zones only when required and approved\nProtect wells, drains, water bodies, and inaccessible areas per label\nSchedule reinspection based on activity",
         "lineMeta": {
-          "Taurus SC or approved termiticide per label": {
+          "Navigator SC or approved termiticide per label": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Taurus SC"
+              "Navigator SC"
             ],
             "completionApplicationMethod": "soil_drench",
             "tankRatePerGallon": {
@@ -4966,7 +4960,7 @@
           }
         },
         "completionDefaultProducts": [
-          "Taurus SC"
+          "Navigator SC"
         ],
         "material_cost": "inventory",
         "labor_cost": "linear_footage",
@@ -4979,8 +4973,7 @@
         "notes": "High liability: exact label rate, volume, diagram and access notes. Log real trench depth to top of footing (4 gal per 10 ft per ft of depth). Drilled holes: plug them, wet them, then patch with Drylok Fast Plug, 3 parts to 1 part water, mixed in the mud pan and pressed in with the 3 in plastic putty knife. It sets in 3 to 5 minutes, so mix only what you can use in 3; wear gloves, glasses and a respirator. Tell the customer: keep people and pets clear of trenched soil until dry and do not disturb the treated foundation band.",
         "mixRates": [
           {
-            "product": "Taurus SC",
-            "generic": "Navigator SC",
+            "product": "Navigator SC",
             "where": "Trench and rod along the foundation",
             "perGallon": {
               "amount": 0.8,
@@ -4992,7 +4985,7 @@
             ],
             "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig at 0.8 fl oz/gal: 88 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal. Never within 5 ft of a well. No yearly retreatment unless termites are back or the treated soil was disturbed",
-            "epa": "53883-279"
+            "epa": "93182-23"
           },
           {
             "product": "Termidor SC",

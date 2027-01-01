@@ -20,7 +20,7 @@ import {
   PRODUCT_DESCRIPTIONS_V13,
   TRACK_SAFETY_RULES,
   stripLegacyBoilerplate,
-} from "./SchedulePage";
+} from "../../lib/protocol-reference-text";
 
 const FALLBACK_LAWN_TRACKS = [
   { key: "st_augustine", name: "St. Augustine Lawn Care Protocol", visits: 12 },

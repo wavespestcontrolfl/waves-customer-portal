@@ -231,7 +231,7 @@ describe("Settings new UI foundation", () => {
       && options.body === JSON.stringify({ daysOff: [0, 6] }))).toBe(true));
 
     fireEvent.change(screen.getByLabelText("Blackout date"), { target: { value: "2026-12-31" } });
-    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "Office closed" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Office closed" } });
     fireEvent.click(screen.getByRole("button", { name: "Block day" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
       url === "/api/admin/schedule/blackout-dates"
@@ -249,7 +249,7 @@ describe("Settings new UI foundation", () => {
     expect(screen.getByLabelText("Blackout date")).toHaveValue("");
     expect(screen.getByRole("button", { name: "Block day" })).toBeInTheDocument();
     editDay();
-    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "Christmas" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Christmas" } });
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetch.mock.calls.some(([url, options]) =>
       url === "/api/admin/schedule/blackout-dates/day-1"
@@ -329,8 +329,8 @@ describe("Settings new UI foundation", () => {
   it("keeps portal-usage window and owner scope query changes", async () => {
     mount("usage");
     expect((await screen.findAllByText("Dispatch", { exact: true })).length).toBeGreaterThan(0);
-    fireEvent.click(screen.getByRole("button", { name: "7 days" }));
-    fireEvent.click(screen.getByRole("button", { name: "Everyone" }));
+    fireEvent.change(screen.getByLabelText("Time"), { target: { value: "7" } });
+    fireEvent.change(screen.getByLabelText("People"), { target: { value: "all" } });
     await waitFor(() => expect(fetch.mock.calls.some(([url]) =>
       url === "/api/admin/usage/summary?days=7&scope=all")).toBe(true));
   });
@@ -605,7 +605,7 @@ describe("Settings audit fixes", () => {
     mount("blackout-days");
     await screen.findByText("Holiday");
     fireEvent.change(screen.getByLabelText("Blackout date"), { target: { value: "2026-12-31" } });
-    fireEvent.change(screen.getByLabelText("Reason (optional)"), { target: { value: "Office closed" } });
+    fireEvent.change(screen.getByLabelText("Reason"), { target: { value: "Office closed" } });
     fireEvent.click(screen.getByRole("button", { name: "Block day" }));
     expect(await screen.findByText("Could not refresh blackout days. Schedule read failed")).toBeInTheDocument();
     expect(screen.getByText("Office closed")).toBeInTheDocument();

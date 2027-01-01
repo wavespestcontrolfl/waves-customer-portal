@@ -9,8 +9,8 @@ import { adminFetch } from '../utils/admin-fetch';
 import { deleteCompletionDraft, deleteVisitCompletionDraft, getVisitCompletionDraft, putVisitCompletionDraft } from './completion-resume-store';
 import { completionDraftKey } from './completion-drafts';
 import { getAdminUser } from './adminAuth';
-import { completionPromiseMarksPrompt, completionReconcilePrompt, completionReportRulesPrompt, createCompletionIdempotencyKey } from '../pages/admin/SchedulePage';
-import { RECONCILE_LABELS, SEND_AS_IS_LABELS } from './completionQuestionLabels';
+import { createCompletionIdempotencyKey } from './completion-idempotency';
+import { RECONCILE_LABELS, SEND_AS_IS_LABELS, completionPromiseMarksPrompt, completionReconcilePrompt, completionReportRulesPrompt } from './completionQuestionLabels';
 
 // The server classifies retained history from canonical service records.
 export const liveMembers = (detail) => detail.members.filter((member) => member.requiresForm === true);

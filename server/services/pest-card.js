@@ -1,7 +1,7 @@
 'use strict';
 
 // The technician's general pest card (owner 2026-12-28): Bring, Check, Outside, Inside and Finish, on a visit's Brief, its SOP and in the
-// library. This gives it the home's size, the Taurus count, the mix rows, the pictures and what to do for each pest found inside; client
+// library. This gives it the home's size, the yearly Navigator count, the mix rows, the pictures and what to do for each pest found inside; client
 // PestCard.jsx lays it out. READ ONLY. Every rate and step comes from protocols.json, so the card cannot differ from the protocol.
 const logger = require('./logger');
 const protocols = require('../config/protocols.json');
@@ -11,7 +11,7 @@ const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const { bandMixRow } = require('./pest-band-sprayer');
 
 const PICTURES = {
-  flowzone: 'FlowZone Typhoon 2.5', bg: 'B&G 1 gal sprayer N124-S', battery: 'FlowZone 18V battery', taurus: 'Taurus SC', crosscheck: 'LESCO Crosscheck Plus',
+  flowzone: 'FlowZone Typhoon 2.5', bg: 'B&G 1 gal sprayer N124-S', battery: 'FlowZone 18V battery', taurus: 'Navigator SC', crosscheck: 'LESCO Crosscheck Plus',
   surfactant: 'Surf-AC 910', antapex: 'Atticus Antapex WSG', gentrol: 'Gentrol IGR', cup: 'antapex-measuring-cup', duster: 'Vitever cobweb duster head twist-on',
   pole: 'JT Eaton Pro Line aluminum extension pole 20 ft', flashlight: 'Outlite flashlight #1', glueBoards: 'Catchmaster 288i', gloves: 'Vulcan blue nitrile gloves', glasses: 'safety-goggles',
 };

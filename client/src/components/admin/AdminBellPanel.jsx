@@ -18,7 +18,7 @@ function AdminPushStrip({ enabling, error, onClick }) {
   return (
     <div className="admin-bell-push-strip">
       <div className="admin-bell-push-title">Get push notifications on this device</div>
-      <div className="admin-bell-push-body">Banner alerts for customer texts, schedule changes, and visit updates.</div>
+      <div className="admin-bell-push-body">Customer texts, schedule changes and visit updates</div>
       <button type="button" className="admin-bell-btn admin-bell-btn--primary waves-focus-ring" onClick={onClick} disabled={enabling}>
         {enabling ? 'Enabling\u2026' : 'Enable push'}
       </button>

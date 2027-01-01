@@ -571,7 +571,7 @@ describe("Links agent", () => {
 
 describe("Refresh", () => {
   const audit = () => respond({
-    summary: { totalPublished: 1 },
+    summary: { totalPublished: 1, highPriority: 0, stale: 0, withDecay: 1, unscored: 1 },
     candidates: [{ blogPostId: "post-1", title: "Synthetic page", url: "/synthetic-page", reasons: ["old"] }],
   });
 
@@ -586,6 +586,9 @@ describe("Refresh", () => {
     expect(await screen.findByRole("button", { name: "Queue" })).toBeInTheDocument();
     expect(screen.getByText("Falling traffic")).toBeInTheDocument();
     expect(screen.getByText("Not scored")).toBeInTheDocument();
+    // A count with nothing in it is left out.
+    expect(screen.queryByText("High priority")).not.toBeInTheDocument();
+    expect(screen.queryByText("180 days or older")).not.toBeInTheDocument();
   });
 
   it("writes why a page was not queued under its button", async () => {
@@ -595,7 +598,7 @@ describe("Refresh", () => {
     ]);
     renderPage("?view=refresh-audit");
     fireEvent.click(await screen.findByRole("button", { name: "Queue" }));
-    expect(await screen.findByRole("button", { name: "No GSC data" })).toBeDisabled();
+    expect(await screen.findByRole("button", { name: "No Google data" })).toBeDisabled();
     expect(screen.getByText("This page has no Search Console signal yet.")).toBeInTheDocument();
   });
 

@@ -73,7 +73,7 @@ export function typeGallons(name, gallons) {
 
 /** A re-service opens blank: taps the gallons a typical home's two tanks take. Does nothing on a sheet that opened with its plan. */
 export function sprayBothTanks() {
-  for (const [name, gallons] of [['Taurus SC', '¾'], ['LESCO Crosscheck Plus', '2']]) {
+  for (const [name, gallons] of [['Navigator SC', '¾'], ['LESCO Crosscheck Plus', '2']]) {
     const line = screen.queryByRole('group', { name });
     if (line && within(line).getAllByRole('button')[0].textContent.includes('How much?')) tapGallons(name, gallons);
   }

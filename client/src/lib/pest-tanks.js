@@ -1,11 +1,13 @@
-// A general pest stop sprays outside from two tanks (protocol approved 2026-12-02): Taurus SC on the foundation, then LESCO
+// A general pest stop sprays outside from two tanks (protocol approved 2026-12-02): Navigator SC (or Taurus SC) on the foundation twice a year, then LESCO
 // Crosscheck Plus on the 6 ft band. The Job tab, Waves AI and the close-out all read these numbers.
+
+import { HOUSE_FL_OZ_PER_GAL } from '@taurus-concentration';
 
 const TAURUS_FT_PER_GAL = 320; // label: 2 qt per 160 ft of foundation, 1 ft up and 1 ft out
 const BAND_FT = 6;
 const FULL_TANK = 4; // the FlowZone holds 4 gal: a bigger job is a second fill, never a double dose in one tank
 
-export const PER_GALLON = { taurus: 0.4, crosscheck: 0.625, surfactant: 0.0625 };
+export const PER_GALLON = { taurus: HOUSE_FL_OZ_PER_GAL, crosscheck: 0.625, surfactant: 0.0625 };
 // What the band is sprayed at until a sprayer is tested. 0.625 fl oz per gal at 1.5 gal is 0.94 fl oz per 1,000 sq ft; the label
 // allows 1. A tested sprayer's own numbers come from the server (server/services/pest-band-sprayer.js `pestBand`).
 export const TARGET_GAL_PER_1000 = 1.5;

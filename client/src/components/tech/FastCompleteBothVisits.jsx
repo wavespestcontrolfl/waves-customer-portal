@@ -6,7 +6,8 @@
 // it every part here does nothing. Each service has its own page (FastCompleteServicePages.jsx, owner 2027-01-01): a bait
 // station visit is finished when something on its page was tapped or the note names it, and stays open otherwise.
 import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import useFastCompleteSubmit, { completionFailureOutcome, genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
+import useFastCompleteSubmit, { completionFailureOutcome } from '../../hooks/useFastCompleteSubmit';
+import { genIdempotencyKey } from '../../lib/completion-idempotency';
 import { putFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { ASSESSMENT, FORM_VISIT_TYPES, formWord, isFormVisit, isStationProduct, LAWN, noteNamesVisit, sentAsOf, splitBothBodies, STATION_VISIT_TYPES, stationObservations, stationWord } from '../../lib/finish-with-pest';
