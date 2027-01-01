@@ -77,6 +77,7 @@ it("says which drilling tools are not bought yet, and not the patch we have", ()
   expect(section("Drill").getByText("Hole plugs, 9/16 in")).toBeInTheDocument();
   expect(section("Dig").getByText("B&G VersaGun kit, not bought yet")).toBeInTheDocument();
   expect(section("Drill").getByText("Concrete patch")).toBeInTheDocument();
+  expect(section("Drill").getByText("Drylok Fast Plug")).toBeInTheDocument();
 });
 
 it("shows both parts when no estimate says the feet", () => {
