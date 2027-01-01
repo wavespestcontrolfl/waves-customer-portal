@@ -64,6 +64,18 @@ describe('CustomerInfoCard', () => {
       expect(puts().map(({ body }) => [body.version, body.changes, body.clear])).toEqual([['s1', { irrigationRunMinutes: '25' }, []], ['s2', { irrigationZones: '8' }, []]]);
     });
 
+    it('someone else saved first: theirs shows, and trying again sends only what was typed', async () => {
+      await show({ boxes: true });
+      const theirs = { ...info, sprinklers: { ...info.sprinklers, irrigationZones: 9, version: 's2' } };
+      request.mockImplementationOnce(async () => { throw Object.assign(new Error('changed'), { details: { code: 'info_changed', info: theirs } }); });
+      leave('Minutes per zone', '25');
+      await screen.findByText(/Someone else changed the sprinklers first/);
+      expect([screen.getByLabelText('Minutes per zone').value, screen.getByLabelText('Zones').value]).toEqual(['20', '9']);
+      leave('Minutes per zone', '25');
+      await waitFor(() => expect(puts()).toHaveLength(2));
+      expect(puts()[1].body).toMatchObject({ version: 's2', changes: { irrigationRunMinutes: '25' }, clear: [] });
+    });
+
     it('left as they were, or emptied, save nothing and remove nothing', async () => {
       await show({ boxes: true });
       fireEvent.blur(screen.getByLabelText('Zones'));

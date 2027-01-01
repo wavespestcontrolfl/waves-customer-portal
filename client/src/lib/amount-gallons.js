@@ -66,8 +66,8 @@ const typed = (row, totalAmount) => ({ ...typedPatch(row, totalAmount), typedLas
 // A spray whose amount and gallons stand apart. It went down at a strength of its own.
 const ownAmounts = (row) => ({ ownMix: true, tapGallons: tapsGallons(row), ...(isTypedByHand(row) && { amountTyped: true }), ...NO_STRENGTH });
 
-// An amount the technician typed, still there.
-const isTyped = (row) => (!!row.amountTyped || isTypedByHand(row)) && hasAmount(row);
+/** An amount the technician typed, still there. */
+export const isTyped = (row) => (!!row.amountTyped || isTypedByHand(row)) && hasAmount(row);
 
 /** The same for a spray that stands alone: what an entry in its amount box changes. */
 export function typedOver(row, patch) {

@@ -86,7 +86,9 @@ const boxesOf = (s) => Object.fromEntries([...BOXES, 'wateringDays'].map((field)
 
 function SprinklerBoxes({ info, locked, save }) {
   const facts = info.sprinklers;
-  const [draft, setDraft] = useState(() => boxesOf(facts));
+  // Only what was touched here, over what is on file: a number nobody touched is never sent.
+  const [edits, setEdits] = useState({});
+  const draft = { ...boxesOf(facts), ...edits };
   const [error, setError] = useState('');
   // What was left or tapped, waiting to be saved. One save at a time: the next goes out against the facts the last one answered with.
   const [waiting, setWaiting] = useState(null);
@@ -94,20 +96,26 @@ function SprinklerBoxes({ info, locked, save }) {
   useEffect(() => {
     if (!waiting || busy) return;
     setWaiting(null);
-    const { changes, clear } = sprinklerSave(waiting, facts);
-    if (!Object.keys(changes).length && !clear.length) return;
+    const done = () => setEdits((now) => Object.fromEntries(Object.entries(now).filter(([field, value]) => !same(value, waiting[field]))));
+    const { changes, clear } = sprinklerSave({ ...boxesOf(facts), ...waiting }, facts);
+    if (!Object.keys(changes).length && !clear.length) { done(); return; }
     setBusy(true);
     setError('');
     save({ section: 'sprinklers', customerId: info.customerId, version: facts.version, changes, clear }).then((failure) => {
-      if (failure) setError(failure.changed ? 'Not saved. Someone else changed the sprinklers first. Enter yours again.' : failure.error);
+      if (!failure) done();
+      else if (failure.changed) {
+        setEdits({});
+        setWaiting(null);
+        setError('Not saved. Someone else changed the sprinklers first. Enter yours again.');
+      } else setError(failure.error);
       setBusy(false);
     });
   }, [waiting, busy, facts, info.customerId, save]);
-  const commit = (next) => { setDraft(next); setWaiting(next); };
-  const leave = (field) => commit({ ...draft, [field]: isBlank(draft[field]) ? boxesOf(facts)[field] : draft[field] });
+  const commit = (next) => { setEdits(next); setWaiting(next); };
+  const leave = (field) => commit(Object.fromEntries(Object.entries(edits).filter(([key, value]) => key !== field || !isBlank(value))));
   const number = (field, props) => (
     <Labeled label={SPRINKLER_LABELS[field]}>
-      <input type="number" inputMode="numeric" step={1} value={draft[field]} disabled={locked} onChange={(e) => setDraft({ ...draft, [field]: e.target.value })} onBlur={() => leave(field)} style={inputStyle} {...props} />
+      <input type="number" inputMode="numeric" step={1} value={draft[field]} disabled={locked} onChange={(e) => setEdits({ ...edits, [field]: e.target.value })} onBlur={() => leave(field)} style={inputStyle} {...props} />
     </Labeled>
   );
   return (
@@ -118,9 +126,9 @@ function SprinklerBoxes({ info, locked, save }) {
         {number('irrigationRunMinutes', { min: 1, max: 240 })}
         {number('irrigationZones', { min: 0, max: 100 })}
       </div>
-      <DayPicker value={draft.wateringDays} disabled={locked} onChange={(wateringDays) => commit({ ...draft, wateringDays })} />
+      <DayPicker value={draft.wateringDays} disabled={locked} onChange={(wateringDays) => commit({ ...edits, wateringDays })} />
       {facts.fromLastHome && facts.canConfirm && (
-        <SwitchRow label={CHECKED_HERE} checked={!!draft.checkedHere} disabled={locked} onChange={(checkedHere) => commit({ ...draft, checkedHere })} />
+        <SwitchRow label={CHECKED_HERE} checked={!!draft.checkedHere} disabled={locked} onChange={(checkedHere) => commit({ ...edits, checkedHere })} />
       )}
       {error && <p role="alert" style={{ ...mutedStyle, color: C.red }}>{error}</p>}
     </section>

@@ -11,7 +11,7 @@ import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, needsLabel, overLabelMix, perGallonOf } from '../../lib/spray-gallons';
 import { rowAmount } from '../../lib/fast-complete-products';
-import { gallonsShown, pickerRow, tankGallonsPatches } from '../../lib/amount-gallons';
+import { gallonsShown, isTyped, pickerRow, tankGallonsPatches } from '../../lib/amount-gallons';
 import { onPestLines } from '../../lib/protocol-sheet-rows';
 import GallonsPicker from './GallonsPicker';
 import { ProductWarning } from '../ProductWarnings';
@@ -46,7 +46,7 @@ export function SprayGallons({ row, method, locked, onChange }) {
     ...tanks.map(({ label, gallons: size }) => `Full ${label}: ${mixText(round3(each.amount * size), each.unit)}`),
   ].map((line) => <span key={line} className="tech-mix-line">{line}</span>);
   return (
-    <GallonsPicker row={pickerRow(row, each)} hint={hint} planned={row.plannedGallons || null} locked={locked} onChange={(patch) => onChange(row.ownMix || row.amountTyped ? tankGallonsPatches([row], row, method, patch)[row.productId] : gallonsPatch(row, each, patch))}>
+    <GallonsPicker row={pickerRow(row, each)} hint={hint} planned={row.plannedGallons || null} locked={locked} onChange={(patch) => onChange(row.ownMix || isTyped(row) ? tankGallonsPatches([row], row, method, patch)[row.productId] : gallonsPatch(row, each, patch))}>
       {gallons && !row.ownMix && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${comesTo}`}</p>}
     </GallonsPicker>
   );
