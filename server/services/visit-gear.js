@@ -50,7 +50,7 @@ const GEAR = {
   bait_station_key: { name: 'Bait station key', machine: 'Trelona bait station key' },
   foam_drill_kit: { name: 'Foam drill kit', machine: 'termidor-foam' },
   foam_drill: { name: 'Drill, 1/4 in bit, 3/8 in masonry bit', machine: 'Milwaukee M18 drill driver' },
-  hole_fillers: { name: 'Spackling, wood filler, 3/8 in plugs', machine: 'dap-drydex-spackling' },
+  hole_fillers: { name: 'DAP DryDex spackling, DAP Plastic Wood-X, 3/8 in plugs', machine: 'dap-drydex-spackling' },
   hand_lens: { name: 'Hand lens', machine: 'hand-lens' },
   ipad: { name: 'iPad', machine: 'Apple iPad 7th gen (renewed) #1' },
   vacuum: { name: 'Hoover vacuum', machine: 'Hoover Commercial shoulder vacuum' },
