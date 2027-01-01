@@ -465,6 +465,30 @@ function previewTokenOf(evaluation) {
 }
 
 /**
+ * What the tap on an open card can do right now, read live (the estimate may have been accepted, or the visit moved, since
+ * the card was filed). The server decides, so no screen holds a second copy of the rule. A failed read offers nothing.
+ * @returns {{can_accept:true, amount, preview_token, message:null, plan}|{can_accept:false, amount, message}}
+ */
+async function tapStateOf(item) {
+  const payload = parseJson(item.payload);
+  try {
+    const ev = await evaluateCallPrepay({ callLogId: item.call_log_id, customerId: payload.customer_id || item.customer_id, estimateId: payload.estimate_id || null });
+    if (!ev.ok) return { can_accept: false, amount: payload.invoice_total ?? null, message: ev.message };
+    return {
+      can_accept: true, amount: ev.amount, preview_token: previewTokenOf(ev), message: null,
+      // The plan the token covers, from the same read: the card shows these, not the facts it was filed with.
+      plan: {
+        service_type: ev.coverage.coverageServiceType, cadence: ev.coverage.coverageCadence,
+        covered_visits: ev.coverage.coverageVisitCount, first_visit_date: ev.termStart,
+      },
+    };
+  } catch (err) {
+    logger.warn(`[call-prepay-choice] tap read failed for card ${item.id}: ${err.code || err.name || 'error'}`);
+    return { can_accept: false, amount: null, message: 'The estimate could not be read just now. Reload and try again.' };
+  }
+}
+
+/**
  * The tap on an open card. The caller (the route) has checked the gate, the admin, the card and its version.
  * Re-reads the call, the visits and the estimate, then runs the same accept the form runs. Sends no invoice and
  * no message (termite estimates, whose accept can, get no card).
@@ -541,6 +565,7 @@ module.exports = {
   closeMootCards,
   cardSummary,
   previewTokenOf,
+  tapStateOf,
   lastStepInAccept,
   // Shared with call-phone-yes-accept.js (the pay-per-application yes): the same visits-of-a-call read, the same
   // termite rule and the same booked-row rules.

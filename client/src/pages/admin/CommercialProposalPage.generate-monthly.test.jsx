@@ -8,15 +8,16 @@ import CommercialProposalPage from './CommercialProposalPage';
 
 const line = { description: 'Commercial Lawn: 8 applications per year.', taxable: false, needsPrice: false };
 const NOTE = 'Type the monthly price for Commercial Lawn. The rough number is $4,419.29 a month. Check it first.';
-let puts; let draft; let loaded;
+let puts; let draft; let loaded; let fromBid;
 beforeEach(() => {
   puts = [];
+  fromBid = false;
   loaded = { enabled: false, synthesized: true, title: 'Synthetic proposal', taxRate: 0, buildingUse: 'residential', buildings: [] };
   localStorage.setItem('waves_admin_token', 'synthetic-token');
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     if (options.method === 'PUT') puts.push(JSON.parse(options.body));
     const data = String(url).endsWith('/proposal/generated') ? { draft } : {
-      bidToolsEnabled: true, proposal: loaded, familyRegistry: { lawn: { taxable: false }, other: { taxable: true } },
+      bidToolsEnabled: true, prospectBrief: fromBid ? { bidId: 'b1' } : null, proposal: loaded, familyRegistry: { lawn: { taxable: false }, other: { taxable: true } },
       estimate: { id: 'synthetic-proposal', status: 'draft', editVersion: 'v1', customerName: 'Synthetic HOA' },
     };
     return { ok: true, status: 200, json: async () => structuredClone(data), clone() { return this; } };
@@ -119,4 +120,32 @@ it('saved one-time lawn work stays untaxed when the building use changes to busi
   save();
   await waitFor(() => expect(puts).toHaveLength(1));
   expect(puts[0].proposal.correctiveWork).toEqual([expect.objectContaining({ family: 'lawn', taxable: false })]);
+});
+
+const formLine = { family: 'lawn', description: 'Product cost: granular', taxable: false, needsPrice: true, unitPrice: null, frequency: 'one_time', unit: 'lb', quantity: null };
+it('a quote a bid started opens with its lines filled in, and nothing saves by itself', async () => {
+  fromBid = true;
+  draft = { monthlyLines: [formLine], programs: null, correctiveWork: null, warnings: [] };
+  open();
+  await screen.findByDisplayValue(formLine.description);
+  expect(puts).toHaveLength(0);
+  save();
+  await screen.findByText('Type the price for “Product cost: granular”.');
+  fireEvent.change(screen.getByLabelText(/unit price/i), { target: { value: '1.25' } });
+  save();
+  await screen.findByText('Type the quantity for “Product cost: granular”.');
+  expect(puts).toHaveLength(0);
+  fireEvent.change(screen.getByLabelText('Quantity'), { target: { value: '4200' } });
+  save();
+  await waitFor(() => expect(puts).toHaveLength(1));
+  expect(puts[0].proposal.buildings[0].lineItems).toEqual([expect.objectContaining({ description: formLine.description, unit: 'lb', frequency: 'one_time', family: 'lawn' })]);
+  expect(Number(puts[0].proposal.buildings[0].lineItems[0].quantity)).toBe(4200);
+});
+
+it.each([['a saved quote', { enabled: true, synthesized: false, buildings: [{ name: 'Office', lineItems: [{ description: 'My own line', quantity: 1, unitPrice: 100, frequency: 'monthly' }] }] }, true], ['a quote no bid started', {}, false]])('%s opens as it is', async (_name, over, bid) => {
+  fromBid = bid;
+  loaded = { ...loaded, ...over };
+  open();
+  await screen.findByDisplayValue('Synthetic proposal');
+  expect(fetch.mock.calls.some(([url]) => String(url).endsWith('/proposal/generated'))).toBe(false);
 });
