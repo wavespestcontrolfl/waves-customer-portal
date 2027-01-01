@@ -21,7 +21,7 @@
  */
 
 const {
-  mapLegacySource, acquisitionPathFromLegacyRow, attemptFromLegacyRow, ensureDomain,
+  mapLegacySource, acquisitionPathFromLegacyRow, attemptFromLegacyRow, ensureDomain, touchKey,
 } = require('./link-registry');
 const { canonicalProspectDomain } = require('./prospect-domain-lock');
 
@@ -58,6 +58,22 @@ async function findActivePath(q, domainId, key) {
   return q('seo_link_acquisition_paths').where({ domain_id: domainId, path_key: key }).whereNull('superseded_by').first('id');
 }
 
+// Every site and touch already in the registry, in two reads. The catch-up runs after each release and every 6 hours over
+// the whole board: saving each known site and touch again took about 15,000 statements a run to change nothing.
+async function registeredTouches(q) {
+  const ids = new Map();
+  const done = new Set();
+  for (const d of await q('seo_link_domains').select('id', 'domain', 'discovery_priority')) {
+    ids.set(d.domain, { id: d.id, ownerSeed: d.discovery_priority === 'owner_seed' });
+  }
+  for (const s of await q('seo_link_domain_sources').select('domain_id', 'touch_key')) done.add(`${s.domain_id} ${s.touch_key}`);
+  return ({ domain, source, sourceDetail, sourceRef }) => {
+    const known = ids.get(domain);
+    if (!known || (source === 'owner_seed' && !known.ownerSeed)) return null;
+    return done.has(`${known.id} ${touchKey(source, sourceRef, sourceDetail)}`) ? { id: known.id, created: false, touched: false } : null;
+  };
+}
+
 async function backfillLegacyBoard(q, { log = null } = {}) {
   const rows = await q('seo_link_prospects')
     .orderBy('created_at', 'asc').orderBy('id', 'asc')
@@ -86,6 +102,9 @@ async function backfillLegacyBoard(q, { log = null } = {}) {
     }
   }
 
+  const registered = await registeredTouches(q);
+  const ensureTouch = async (touch) => registered(touch) || ensureDomain(q, touch);
+
   const groups = new Map();
   for (const r of rows) {
     const key = canonicalProspectDomain(r.target_domain);
@@ -102,7 +121,7 @@ async function backfillLegacyBoard(q, { log = null } = {}) {
     // one touch PER board row: the prospect id makes the touch identity distinct
     // even when several rows share a source with no source_ref
     const touchDetail = (m, r) => `${m.source_detail} prospect:${r.id}`;
-    const dom = await ensureDomain(q, {
+    const dom = await ensureTouch({
       domain: host,
       source: firstTouch.source,
       sourceDetail: touchDetail(firstTouch, first),
@@ -117,7 +136,7 @@ async function backfillLegacyBoard(q, { log = null } = {}) {
     for (const r of group) {
       if (r !== first) {
         const m = mapLegacySource(r.source);
-        const t = await ensureDomain(q, { domain: host, source: m.source, sourceDetail: touchDetail(m, r), sourceRef: r.source_ref || null, seenAt: r.created_at || null });
+        const t = await ensureTouch({ domain: host, source: m.source, sourceDetail: touchDetail(m, r), sourceRef: r.source_ref || null, seenAt: r.created_at || null });
         if (t.touched) out.touches += 1;
       }
       const path = acquisitionPathFromLegacyRow(r);
