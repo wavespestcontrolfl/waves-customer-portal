@@ -4175,3 +4175,66 @@ describe('Weather auto-dispatch fixes & route-optimized cross-tech spillover (20
     }
   });
 });
+
+describe('linked jobs in the rain mover (owner 2026-12-30: linked jobs are one visit)', () => {
+  const GATES = ['GATE_LINKED_VISITS_TOGETHER', 'GATE_LINKED_JOBS_ONE_INVOICE'];
+  const before = GATES.map((gate) => process.env[gate]);
+  beforeEach(() => GATES.forEach((gate) => { process.env[gate] = 'true'; }));
+  afterAll(() => GATES.forEach((gate, i) => { if (before[i] === undefined) delete process.env[gate]; else process.env[gate] = before[i]; }));
+
+  const pest = makeStop({ id: 'pest', is_recurring: false });
+  const lawn = makeStop({ id: 'lawn', window_start: '09:00:00', window_end: '10:00:00', service_type: 'Lawn Care Service', is_recurring: false });
+  const other = makeStop({ id: 'other', customer_id: 'cust-2', property_id: 'prop-2', window_start: '08:30:00', window_end: '09:30:00', is_recurring: false, lat: 27.5 });
+  const wetMorning = { '2026-12-01T08': 80, '2026-12-01T09': 85, '2026-12-01T10': 75 };
+  // Booked already: today only 1 PM is open; tomorrow is open all day.
+  const todayOpenAt = (...open) => (_occ, _id, date, win) => (date === '2026-12-01' && !open.includes(win.start) ? [{ id: 'booked' }] : []);
+  const placesOf = async ({ stops = [pest, lawn], openLinkedJobs = async () => [{ id: 'pest' }, { id: 'lawn' }], conflicts = todayOpenAt('13:00'), hourly = makeHourly(wetMorning) } = {}) => {
+    const preview = await RainOutBatch.previewBatchRainOut({
+      date: '2026-12-01', block: 'morning', now: EARLY_MORNING_ET, conn: makeFakeConn(),
+      deps: {
+        rainOut: { loadOccupancy: async () => ({ byDate: {} }), conflictsForTarget: conflicts, customerPickOffer: async () => ({ available: false }) },
+        loadDayStops: async () => stops, loadStopAddons: async () => [], loadReminderOffIds: async () => new Set(),
+        withCatalogKeys: async (items) => items, hourlyRain: async () => hourly, blackoutDates: async () => new Set(),
+        loadSeries: async () => new Map(), loadActiveOutdoorHolds: async () => [], openLinkedJobs,
+      },
+    });
+    expect(preview.ok).toBe(true);
+    return Object.fromEntries([
+      ...preview.movable.map((s) => [s.serviceId, `${s.target.date.slice(5)} ${s.target.window.start}-${s.target.window.end}`]),
+      ...preview.callList.map((s) => [s.serviceId, s.reason]),
+    ]);
+  };
+
+  test('both go to the first dry opening that holds both, not one today and one tomorrow', async () => {
+    const places = await placesOf();
+    expect(places).toEqual({ pest: '12-02 08:00-09:00', lawn: '12-02 09:00-10:00' });
+    process.env.GATE_LINKED_VISITS_TOGETHER = 'false';
+    expect(await placesOf()).toEqual({ pest: '12-01 13:00-14:00', lawn: '12-02 08:00-09:00' });
+  });
+
+  test('another customer between them in the list does not take the second hour', async () => {
+    const places = await placesOf({ stops: [pest, other, lawn], conflicts: todayOpenAt('13:00', '14:00') });
+    expect(places).toMatchObject({ pest: '12-01 13:00-14:00', lawn: '12-01 14:00-15:00' });
+    expect(places.other).toMatch(/^12-02/);
+  });
+
+  test('no opening holds both: each is still placed on its own', async () => {
+    const everyOtherHour = (_occ, _id, _date, win) => (['09:00', '11:00', '13:00', '15:00'].includes(win.start) && Number(win.end.slice(0, 2)) === Number(win.start.slice(0, 2)) + 1 ? [] : [{ id: 'booked' }]);
+    const places = await placesOf({ conflicts: everyOtherHour });
+    expect(places).toEqual({ pest: '12-01 13:00-14:00', lawn: '12-01 15:00-16:00' });
+  });
+
+  test('a longer first job: the second starts on the next whole hour', async () => {
+    const long = { ...pest, window_start: '07:30:00', window_end: '09:00:00', estimated_duration_minutes: 90 };
+    expect(await placesOf({ stops: [long, lawn] })).toEqual({ pest: '12-02 08:00-09:30', lawn: '12-02 10:00-11:00' });
+  });
+
+  test.each([
+    ['not linked', { openLinkedJobs: async () => [] }],
+    ['the links cannot be read', { openLinkedJobs: async () => { throw new Error('down'); } }],
+    ['another technician', { stops: [pest, { ...lawn, technician_id: 'tech-2' }] }],
+    ['an old grouped stop', { stops: [pest, { ...lawn, visit_id: 'visit-1' }] }],
+  ])('%s: placed one by one, as before', async (_name, options) => {
+    expect((await placesOf(options)).pest).toBe('12-01 13:00-14:00');
+  });
+});
