@@ -31,8 +31,8 @@ const CHECK_KEYS = ['rodent_trapping_followup', 'rodent_trap_check_additional'];
  * server). An inspection only sets nothing, so it is never a setup, which has to count its traps. Traps
  * put back in inventory (`trapsUsed` below zero) were out before today, so that is a check too.
  */
-export const trapVisitFor = ({ serviceKey, priorTraps, trapsOut, inspectionOnly, trapsUsed = 0 }) => (
-  inspectionOnly || trapsOut || trapsUsed < 0 || priorTraps > 0 || CHECK_KEYS.includes(serviceKey) ? 'check' : 'set');
+export const trapVisitFor = ({ serviceKey, priorTraps, trapsOut, trapsUsed = 0 }) => (
+  trapsOut || trapsUsed < 0 || priorTraps > 0 || CHECK_KEYS.includes(serviceKey) ? 'check' : 'set');
 
 // ── the note ────────────────────────────────────────────────────────────────
 const EVIDENCE = [
@@ -107,16 +107,13 @@ export const workFor = (visit, work) => (visit === 'set' ? work.filter((name) =>
 const marksOf = (visit, traps) => (visit === 'set' ? {} : traps.statuses);
 
 /**
- * The visit's counts: the map's when it has traps, else what the tech typed. On a finished visit
- * every trap on the map was set or checked unless marked No access, as on the full form. An
- * inspection only counts just the traps tapped, which is also all the server keeps.
+ * The visit's counts: the map's when it has traps, else what the tech typed. Every trap on
+ * the map was set or checked unless marked No access, as on the full form.
  */
 export function countsWithMap(typed, visit, traps) {
   if (!traps.pinned.length) return { ...typed, set: typed.used };
-  if (traps.inspectionOnly && !traps.checkedCount) return {};
   const { traps_checked: count } = stationAutoCounts({
     program: 'trapping', activeKeys: traps.pinned.map((trap) => trap.id), statuses: marksOf(visit, traps),
-    visitOutcome: traps.inspectionOnly ? 'inspection_only' : 'completed', isExplicit: (id) => Object.hasOwn(traps.statuses, id),
   });
   return { [visit === 'set' ? 'set' : 'checked']: count };
 }
@@ -126,18 +123,18 @@ export const countsAsked = (visit, traps) => (visit === 'set' || traps.pinned.le
 
 /**
  * The label of the one box for the Victor traps this visit took from inventory, below zero when it put some back; ''
- * for no box. A setup counts its traps on the map once they are placed there. An inspection only moves no traps.
+ * for no box. A setup counts its traps on the map once they are placed there.
  */
 export function trapsUsedLabel(visit, traps) {
-  if (traps.inspectionOnly || traps.state === 'loading') return '';
+  if (traps.state === 'loading') return '';
   if (visit === 'check') return 'Victor traps';
   return traps.pinned.length ? '' : 'Traps set';
 }
 
-/** The completion's `termiteStations` (the one registry holds stations and traps): every trap, or on an inspection only the ones tapped. */
+/** The completion's `termiteStations` (the one registry holds stations and traps): every trap. */
 export function trapEntries(visit, traps) {
   const statuses = marksOf(visit, traps);
-  return traps.pinned.filter((trap) => !traps.inspectionOnly || Object.hasOwn(statuses, trap.id)).map((trap) => stationCheckEntry(trap.id, statuses));
+  return traps.pinned.map((trap) => stationCheckEntry(trap.id, statuses));
 }
 
 // ── the record ──────────────────────────────────────────────────────────────

@@ -32,8 +32,8 @@ const CATALOG = [
   { id: 'rec', name: REC, aliases: [], default_rate_per_1000: 0.03, rate_unit: 'oz', cost_per_unit: 1, cost_unit: 'oz' },
   { id: 'fus', name: FUS, aliases: [], default_rate_per_1000: 0.55, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
   { id: 'nis', name: NIS, aliases: [], default_rate_per_1000: 0.25, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
-  // April on the 12x plan is LESCO 24-0-11 (0.75 lb N; 44-0-0 moved to May by 20261208120000).
-  { id: 'f44', name: 'LESCO 24-0-11 with PolyPlus OPTI', aliases: [], analysis_n: 24, analysis_p: 0, analysis_k: 11, default_rate_per_1000: 3.13, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
+  // April on the 12x plan is LESCO 24-0-10 (0.75 lb N; 44-0-0 moved to May by 20261208120000).
+  { id: 'f44', name: 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag', aliases: [], analysis_n: 24, analysis_p: 0, analysis_k: 10, default_rate_per_1000: 3.13, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
 ];
 const GATES = { bermudaRemoval: true, activelyGrowingOnly: true, noRainOrIrrigationHours: 3, noMowDaysBeforeAfter: 2, skipCelsiusInBermudaArea: true };
 const ROWS = {
@@ -178,7 +178,7 @@ describe('an error reading the account is an explicit unavailable state, never a
     const sheet = await lawnMix({ scheduledServiceId: SERVICE_ID });
     expect(sheet.items.filter((item) => item.bermudaStep)).toEqual([]);
     expect(sheet.warnings).toEqual(expect.arrayContaining([expect.objectContaining({ code: 'lawn_bermuda_eligibility_unavailable', message: MESSAGE })]));
-    expect(sheet.items.some((item) => item.product?.name === 'LESCO 24-0-11 with PolyPlus OPTI')).toBe(true);
+    expect(sheet.items.some((item) => item.product?.name === 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag')).toBe(true);
     const actions = await actionsFor();
     expect(actions.actions.filter((a) => a.group)).toEqual([]);
     expect(actions.warnings).toEqual([expect.objectContaining({ code: 'lawn_bermuda_eligibility_unavailable' })]);
@@ -257,7 +257,7 @@ test.each([['fus'], ['rec'], ['nis']])('selecting only %s selects all three line
 
 describe('a step that cannot be applied', () => {
   const warningCodes = (body) => body.warnings.map((w) => w.code);
-  const f44 = (body) => itemFor(body, 'LESCO 24-0-11 with PolyPlus OPTI');
+  const f44 = (body) => itemFor(body, 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag');
 
   test.each([['rec'], ['fus'], ['nis']])('%s has no staged row, nothing selected: the three lines leave with a warning; base quantities and mixing order stay', async (missing) => {
     stage(Object.entries(ROWS).filter(([key]) => key !== missing).map(([, row]) => row));
@@ -657,12 +657,12 @@ describe('/programs and the recipe readers with the removal gate off', () => {
 // A visit on a 9x rounds series reads the step of its ROUND for the program recipe (round 3 reads February), but whether it carries
 // Bermuda removal, and the removal rows, follow the appointment's own month: a round-3 visit dated in April keeps April's step.
 describe('a 9x rounds visit keeps the removal step of its appointment month', () => {
-  const F24 = 'LESCO 24-0-11 with PolyPlus OPTI';
+  const F24 = 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag';
   const completionActions = adminProtocolsRouter.stack.find((layer) => layer.route?.path === '/completion-actions' && layer.route.methods.get).route.stack[0].handle;
   const febRows = [{ productId: 'f24', ratePer1000: null, rateUnit: 'lb_n', gates: {} }];
   const aprilRows = [ROWS.f44, ROWS.rec, ROWS.fus, ROWS.nis];
   beforeEach(() => {
-    CATALOG.push({ id: 'f24', name: F24, aliases: [], analysis_n: 24, analysis_p: 0, analysis_k: 11, default_rate_per_1000: 4.2, rate_unit: 'lb' });
+    CATALOG.push({ id: 'f24', name: F24, aliases: [], analysis_n: 24, analysis_p: 0, analysis_k: 10, default_rate_per_1000: 4.2, rate_unit: 'lb' });
     account.recurringPattern = 'lawn_rounds_9';
     account.visitDate = '2027-04-05';
     // Each window read answers with the rows of the month it is asked for (the service date's month; the round step's month is February).
@@ -671,7 +671,7 @@ describe('a 9x rounds visit keeps the removal step of its appointment month', ()
   });
   afterEach(() => { CATALOG.splice(CATALOG.findIndex((row) => row.id === 'f24'), 1); });
 
-  test('tank sheet: February\'s 24-0-11 and April\'s three removal lines, read from the April window', async () => {
+  test('tank sheet: February\'s 24-0-10 and April\'s three removal lines, read from the April window', async () => {
     const body = await lawnMix({ month: '4', scheduledServiceId: SERVICE_ID });
     expect(body.month).toBe('Feb');
     expect(itemFor(body, F24).selected).toBe(true);

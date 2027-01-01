@@ -29,7 +29,7 @@ const { LAWN_V13_VERSION } = require('../services/lawn-program');
 
 const NUTRA = 'LESCO Nutra-TECH T&O Micronutrient Package';
 const DIM_2EW = 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide';
-const F24 = 'LESCO 24-0-11 with PolyPlus OPTI';
+const F24 = 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag';
 const F44 = 'LESCO 44-0-0 100% PolyPlus OPTI120 Turfgrass Granular Fertilizer';
 const TETRINO = 'Tetrino Insecticide';
 const TETRINO_EVIDENCE = Object.freeze({
@@ -37,7 +37,7 @@ const TETRINO_EVIDENCE = Object.freeze({
   tetrinoCurrentObservations: 'Four damage-edge counts recorded; live chinch bugs found.',
 });
 const TETRINO_SELECTION = Object.freeze({ ...TETRINO_EVIDENCE, selectedConditionalProductNames: TETRINO });
-const DIMENSION = 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer';
+const DIMENSION = 'LESCO Stonewall 0.37% 18-0-10';
 const CATALOG = [
   { id: 'nt', name: NUTRA, aliases: [], default_rate_per_1000: 12, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
   { id: 'dim2', name: DIM_2EW, aliases: [], default_rate_per_1000: null, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
@@ -45,7 +45,7 @@ const CATALOG = [
   { id: 'are', name: 'Arena 50 WDG', aliases: [], default_rate_per_1000: 0.29, rate_unit: 'oz', cost_per_unit: 1, cost_unit: 'oz' },
   { id: 'cel', name: 'Celsius WG', aliases: [], default_rate_per_1000: 0.085, rate_unit: 'oz', cost_per_unit: 1, cost_unit: 'oz' },
   { id: 'nis', name: 'LESCO 90/10 Nonionic Surfactant', aliases: [], default_rate_per_1000: 0.25, rate_unit: 'fl oz', cost_per_unit: 1, cost_unit: 'fl oz' },
-  { id: 'f24', name: F24, aliases: [], analysis_n: 24, analysis_k: 11, default_rate_per_1000: 4.2, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
+  { id: 'f24', name: F24, aliases: [], analysis_n: 24, analysis_k: 10, default_rate_per_1000: 4.2, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
   // The polymer bag has no price yet (available by request): the sheet still plans it, with no cost.
   { id: 'f44', name: F44, aliases: [], analysis_n: 44, analysis_p: 0, analysis_k: 0, default_rate_per_1000: 2.27, rate_unit: 'lb', needs_pricing: true },
   { id: 'dim', name: DIMENSION, aliases: [], analysis_n: 18, analysis_k: 10, default_rate_per_1000: 2.78, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
@@ -136,7 +136,7 @@ test('?pdf=1 answers the same sheet as a PDF, at the address the sheet gives', a
   expect(res.send.mock.calls[0][0].subarray(0, 5).toString()).toBe('%PDF-');
 });
 
-test('a lb_n month derives from the N target: February 24-0-11 is 2.083 lb per 1,000 (0.5 lb N), not the 4.2 lb catalog default', async () => {
+test('a lb_n month derives from the N target: February 24-0-10 is 2.083 lb per 1,000 (0.5 lb N), not the 4.2 lb catalog default', async () => {
   const body = await lawnMix({ month: '2' });
   expect(itemFor(body, F24).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb' });
   expect(itemFor(body, F24).jobMix.ratePer1000).toBeCloseTo(2.0833, 3);
@@ -150,7 +150,7 @@ test('May: the LESCO 44-0-0 polymer bag derives 2.273 lb per 1,000 from the 1.0 
   expect(body.materialCostSummary).toMatchObject({ pricedLineCount: 0 });
 });
 
-test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 4.056 lb per 1,000 (0.73 lb N), no 24-0-11, no cadence warning', async () => {
+test('April on a 9x plan (?visitsPerYear=9): Stonewall 18-0-10 at 4.056 lb per 1,000 (0.73 lb N), no 24-0-10, no cadence warning', async () => {
   const body = await lawnMix({ month: '4', visitsPerYear: '9' });
   expect(body.selectedItems.map((item) => item.product.name)).toEqual([DIMENSION]);
   expect(itemFor(body, DIMENSION).jobMix).toMatchObject({ rateSource: 'target_n_analysis', amountUnit: 'lb' });
@@ -160,7 +160,7 @@ test('April on a 9x plan (?visitsPerYear=9): Dimension 18-0-10 at 4.056 lb per 1
   expect(body.warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
 });
 
-test('April on a 12x plan takes the 24-0-11 bag (0.75 lb N); with no plan given it keeps it too and warns, naming the 9x product', async () => {
+test('April on a 12x plan takes the 24-0-10 bag (0.75 lb N); with no plan given it keeps it too and warns, naming the 9x product', async () => {
   const twelve = await lawnMix({ month: '4', visitsPerYear: '12' });
   expect(twelve.selectedItems.map((item) => item.product.name)).toEqual([F24]);
   expect(twelve.warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
@@ -246,7 +246,7 @@ describe('the April step follows the visit the sheet is opened from (?scheduledS
     expect(body.warnings.map((w) => w.code)).not.toContain('lawn_v13_plan_cadence_unknown');
   });
 
-  test('a monthly visit keeps the 24-0-11 bag; an explicit ?visitsPerYear outranks the visit', async () => {
+  test('a monthly visit keeps the 24-0-10 bag; an explicit ?visitsPerYear outranks the visit', async () => {
     visitRows = [{ service_id: null, service_type: 'Lawn Care', recurring_pattern: 'monthly', recurring_interval_days: null }];
     expect(selected(await lawnMix({ month: '4', scheduledServiceId: VISIT }))).toEqual([F24]);
     expect(selected(await lawnMix({ month: '4', scheduledServiceId: VISIT, visitsPerYear: '9' }))).toEqual([DIMENSION]);
@@ -273,7 +273,7 @@ describe('the April step follows the visit the sheet is opened from (?scheduledS
     expect(selected(staff)).toEqual([DIMENSION]);
   });
 
-  test('a visit that states no plan, an unknown id and a malformed id all keep the 24-0-11 bag and warn', async () => {
+  test('a visit that states no plan, an unknown id and a malformed id all keep the 24-0-10 bag and warn', async () => {
     visitRows = [{ service_id: null, service_type: 'Lawn Care', recurring_pattern: null, recurring_interval_days: null }];
     for (const scheduledServiceId of [VISIT, 'not-a-uuid']) {
       const body = await lawnMix({ month: '4', scheduledServiceId });
@@ -487,7 +487,7 @@ describe('a 9x rounds visit takes the step of its round on the tank sheet', () =
   const secondary = (body) => String(body.visit.secondary || '');
   const lastWindowCall = () => operatingLayer.getProtocolWindowContext.mock.calls.map((call) => call[1]).filter((options) => options.roundStep).pop();
 
-  test('round 3 (Mar 20, client month 3): February\'s 24-0-11 at 3.125 lb per 1,000 (0.75 lb N); March\'s weed mix', async () => {
+  test('round 3 (Mar 20, client month 3): February\'s 24-0-10 at 3.125 lb per 1,000 (0.75 lb N); March\'s weed mix', async () => {
     visitRows = [visit('2027-03-20')];
     const body = await lawnMix({ month: '3', track: 'st_augustine', scheduledServiceId: VISIT });
     expect(body.month).toBe('Feb');
@@ -521,7 +521,7 @@ describe('a 9x rounds visit takes the step of its round on the tank sheet', () =
     expect(secondary(body)).toContain('Certainty Turf Herbicide');
   });
 
-  test('a 12x and a legacy 9x visit keep the calendar month: February 24-0-11 at 2.083 lb (0.5 lb N), no roundStep', async () => {
+  test('a 12x and a legacy 9x visit keep the calendar month: February 24-0-10 at 2.083 lb (0.5 lb N), no roundStep', async () => {
     for (const pattern of ['monthly', 'every_6_weeks', 'custom', null]) {
       operatingLayer.getProtocolWindowContext.mockClear();
       visitRows = [visit('2027-02-10', { recurring_pattern: pattern, recurring_interval_days: pattern === 'custom' ? 42 : null })];
@@ -537,7 +537,7 @@ describe('a 9x rounds visit takes the step of its round on the tank sheet', () =
     expect(body.month).toBe('Mar');
   });
 
-  test('North Port, round 3 on Apr 5: the 24-0-11 is held with the ban warning; Mar 25 plans it', async () => {
+  test('North Port, round 3 on Apr 5: the 24-0-10 is held with the ban warning; Mar 25 plans it', async () => {
     visitRows = [visit('2027-04-05', { service_address_city: 'North Port' })];
     const held = await lawnMix({ month: '4', track: 'st_augustine', scheduledServiceId: VISIT });
     expect(itemFor(held, F24)).toMatchObject({ selected: false, selectionReason: 'north_port_rounds_nitrogen', jobMix: null });

@@ -1,4 +1,4 @@
 {
-  "6 a year": { "January": ["snapshot", "palm"], "March": [], "May": ["snapshot", "palm"], "July": ["snapshot"], "September": ["palm"], "November": ["snapshot"] },
-  "4 a year": { "January": ["snapshot", "palm"], "April": ["snapshot", "palm"], "July": ["snapshot", "palm"], "October": ["snapshot", "palm"] }
+  "6 a year": { "January": ["palm"], "March": [], "May": ["palm"], "July": [], "September": ["palm"], "November": [] },
+  "4 a year": { "January": [], "April": ["palm"], "July": ["palm"], "October": ["palm"] }
 }

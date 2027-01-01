@@ -674,6 +674,25 @@ function firstApplicationCandidateQuery(conn, {
   });
 }
 
+// For a list: the visits (of `visitIds`) that firstApplicationCandidateQuery could find any invoice for, in one read:
+// a stamped visit, or one whose customer has an invoice on a visit of the same estimate and day, in any status. Every
+// other visit has no combined invoice, so a list asks the full question only for these. A failed read throws; the
+// caller then asks for every visit.
+async function visitsWithFirstApplicationCandidate(visitIds, conn = db) {
+  const ids = [...new Set(visitIds.filter(Boolean).map(String))];
+  if (!ids.length) return new Set();
+  const rows = await conn('scheduled_services as v')
+    .whereIn('v.id', ids)
+    .where((candidate) => candidate.whereNotNull('v.first_application_invoice_id').orWhereExists(
+      conn('invoices as i').join('scheduled_services as first_visit', 'i.scheduled_service_id', 'first_visit.id')
+        .whereRaw('i.customer_id = v.customer_id')
+        .whereRaw('first_visit.source_estimate_id = v.source_estimate_id')
+        .whereRaw('first_visit.scheduled_date = v.scheduled_date').select(conn.raw('1')),
+    ))
+    .select('v.id');
+  return new Set(rows.map((row) => String(row.id)));
+}
+
 async function findFirstApplicationInvoiceForEstimateService(svc, conn = db, { lockRows = false, noWait = false } = {}) {
   const sourceEstimateId = svc?.source_estimate_id;
   const customerId = svc?.customer_id;
@@ -719,6 +738,31 @@ async function findFirstApplicationInvoiceForEstimateService(svc, conn = db, { l
   if (lockRows) query = noWait ? query.forUpdate('i').noWait() : query.forUpdate('i');
   const rows = await query;
   return classifyFirstApplicationMatches(rows, stampedInvoiceId);
+}
+
+// What findFirstApplicationInvoicesForVisits needs of each row a caller loads for it.
+const FIRST_APPLICATION_READS = {
+  visit: ['id', 'customer_id', 'source_estimate_id', 'scheduled_date', 'first_application_invoice_id'],
+  invoice: ['id', 'customer_id', 'scheduled_service_id', 'status', 'title', 'notes', 'line_items', 'created_at'],
+};
+
+// Pure: the same lookup for many visits at once, by visit id, from rows the caller has read: ALL the visits and ALL the invoices of these visits'
+// customers, whatever their status (a void stamped invoice still names its anchor visit). Read-only: a mint asks the locking lookup above.
+// It picks each visit's candidate rows by firstApplicationCandidateQuery's rules; the same classifier decides. `billedAlone` are visits with a bill of their
+// own: only the invoice stamped on such a visit counts, since a match by date could be that own bill.
+function findFirstApplicationInvoicesForVisits(asked, { visits, invoices, billedAlone = new Set() }) {
+  const visitById = new Map(visits.map((visit) => [visit.id, visit]));
+  const byId = new Map(invoices.map((row) => [row.id, row]));
+  const live = invoices.filter((row) => visitById.has(row.scheduled_service_id) && row.status !== 'void').sort((a, b) => b.created_at - a.created_at);
+  const byAnchor = Map.groupBy(live, (row) => row.scheduled_service_id);
+  const dayKey = (customerId, visit) => [customerId, visit.source_estimate_id, dateOnly(visit.scheduled_date)].join('|');
+  const byDay = Map.groupBy(live, (row) => dayKey(row.customer_id, visitById.get(row.scheduled_service_id)));
+  return new Map(asked.filter((visit) => visit.source_estimate_id && visit.customer_id && (visit.first_application_invoice_id || visit.scheduled_date)).map((visit) => {
+    const stampId = visit.first_application_invoice_id;
+    const group = stampId ? byAnchor.get(byId.get(stampId)?.scheduled_service_id) : byDay.get(dayKey(visit.customer_id, visit));
+    const match = classifyFirstApplicationMatches((group || []).filter((row) => row.customer_id === visit.customer_id), stampId || null);
+    return [visit.id, billedAlone.has(visit.id) && match.invoice?.id !== stampId ? { invoice: null, liveBeside: null } : match];
+  }));
 }
 
 // Pure: turn the candidate rows (created_at DESC) into the lookup's result.
@@ -989,9 +1033,12 @@ module.exports = {
   isRecognizedAcceptDiscountLine,
   dateOnly,
   findFirstApplicationInvoiceForEstimateService,
+  FIRST_APPLICATION_READS,
+  findFirstApplicationInvoicesForVisits,
   // Shared with billing-lane.js's REFUSE-AFTER-A-VOID guard so the lookup and
   // its void fallback can never disagree about which rows form the group.
   firstApplicationCandidateQuery,
+  visitsWithFirstApplicationCandidate,
   readFirstApplicationStamp,
   isPricedCoveredMemberVisit,
   refuseCoveredMemberMintInTrx,

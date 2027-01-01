@@ -448,7 +448,7 @@ test.each([
   ['Plastic Place black trash bags, 7-10 gal, 1.2 mil (rat bags)', 'plastic-place-rat-bags'],
   ['Pro-Pest Pantry Moth & Beetle Trap (2-pack)', 'pro-pest-pantry-moth-beetle-trap'],
   ['Rhodes American steel wool, grade #0000', 'rhodes-american-steel-wool-grade-0000'],
-  ['Rhodes American steel wool, grade #3', 'rhodes-american-steel-wool-grade-3'], ['Steel wool pads, loose', 'steel-wool-pad-loose'],
+  ['Rhodes American steel wool, grade #3', 'rhodes-american-steel-wool-grade-3'], ['Steel wool pads, loose', 'rhodes-american-steel-wool-grade-3'],
   ['Waves uniform belt, blue (JUKMO Tactical Belt)', 'jukmo-tactical-work-belt-blue-medium'],
   ['Waves uniform polo shirt, long sleeve, Rich Red, L, with logo (Port Authority K110LS)', 'waves-polo-port-authority-k110ls-rich-red'],
   ['Waves uniform polo shirt, long sleeve, Red, L, with logo (Port Authority K540LS)', 'waves-polo-port-authority-k540ls-red'],

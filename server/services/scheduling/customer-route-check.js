@@ -39,9 +39,11 @@
  *     check, no spender, no provider travel.
  */
 const logger = require('../logger');
+const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 const { placementAllowsGrace, slotNeedsArrivalGrace } = require('./travel-gap');
 
 const DEFAULT_BUDGET_MS = 1500;
+const DAY_READERS = 4;
 const FLOOR_DAYS = 6;
 const MAX_REMOVED_LINES = 5;
 
@@ -264,8 +266,21 @@ async function evaluateSlot({ arrivalRoute, slot, index, load, durationMinutes, 
   }
 }
 
+// Starts the reads of every technician-day on the list, DAY_READERS at a time and in list order, so the slots below find
+// their day read or on its way instead of waiting for one day after another. It sends no new read past the deadline.
+// A caller's transaction has one connection, so there each day is still read when its first slot is reached.
+function readDaysAhead({ load, slots, pick, conn, deadline }) {
+  const readers = effectivePoolConcurrency(conn, DAY_READERS);
+  if (readers < 2) return;
+  const days = slots.map(pick).filter((info) => info?.technicianId);
+  runBoundedPool(readers, days.map((info) => async () => {
+    if (Date.now() < deadline) await load(info.date, info.technicianId);
+  })).catch(() => {});
+}
+
 async function evaluateAll({ arrivalRoute, slots, target, durationMinutes, conn, pick, deadline, report }) {
   const load = contextLoader({ arrivalRoute, conn, target, now: new Date() });
+  readDaysAhead({ load, slots, pick, conn, deadline });
   const remove = new Set();
   const graceRemove = new Set();
   let firstStopHour = null;

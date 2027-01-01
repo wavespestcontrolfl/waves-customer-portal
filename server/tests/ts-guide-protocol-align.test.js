@@ -25,10 +25,10 @@ describe('tree & shrub guide matches the protocol', () => {
   });
 
   test.each([
-    'Slow-release granular feedings: palm fertilizer spread under the canopy, and a bed and shrub feeding in spring and late fall, outside the summer limits. Iron or manganese only where new growth shows a shortage',
-    'Mostly through the soil: slow-release palm fertilizer under the canopy, a bed and shrub feeding in spring and late fall, and iron or manganese only where new growth shows a shortage. A yellow plant gets a look before any extra nutrient, because yellow has a dozen causes and most are not hunger.',
+    'Slow-release palm fertilizer spread under the canopy, 3 times a year. Shrubs and beds are fed only when they show a need, outside the summer limits. Iron or manganese only where new growth shows a shortage',
+    'Mostly through the soil: slow-release palm fertilizer under the canopy, shrub food only when the plants show a need, and iron or manganese only where new growth shows a shortage. A yellow plant gets a look before any extra nutrient, because yellow has a dozen causes and most are not hunger.',
     'On tree size: root-zone insect treatments reach large trees, and we use them only where a pest history calls for it, within each product\'s yearly label limit; foliar and contact applications are limited to canopy we can reach safely and effectively from the ground.',
-    'Palms get controlled-release palm fertilizer on the program, about three months apart, using analyses',
+    'Palms get controlled-release palm fertilizer on the program, 3 times a year, using analyses',
     'quoted by the treatment needed, palm size, and the number of palms',
   ])('says "%s"', (phrase) => {
     expect(tsText).toContain(phrase);

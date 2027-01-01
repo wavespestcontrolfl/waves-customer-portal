@@ -686,7 +686,7 @@ const V13_GATE_NOTES = [
   { key: 'novToMarOnly', required: true, when: (ctx) => (ctx.spotMonthNumber ?? ctx.monthNumber) != null && NOV_TO_MAR(ctx.spotMonthNumber ?? ctx.monthNumber), text: () => 'Use only from November through March; this visit is outside that season.' },
   { key: 'spreaderVisitOnly', required: true, when: (ctx) => /hose|reel/i.test(String(ctx.productionMode || '')), text: () => 'Granular product: apply on a spreader visit, not from the hose pass.' },
   // The stored gate was written for the step's own month (North Port bans N and P Apr 1 to Sep 30). A rounds visit can read a step of
-  // another season (round 2 reads April's Dimension row in Feb and Mar), so it judges the ban by the REAL date (`realMonthNumber`).
+  // another season (round 2 reads April's Stonewall row in Feb and Mar), so it judges the ban by the REAL date (`realMonthNumber`).
   { key: 'northPortBlocked', required: true, when: (ctx) => isNorthPort(ctx.municipality) && (ctx.realMonthNumber == null || northPortNpBanMonth(ctx.realMonthNumber)), text: () => 'Not allowed in North Port this month; skip this product.' },
   { key: 'northPortProductWindow', required: true, when: (ctx) => isNorthPort(ctx.municipality), text: () => 'North Port holds this product from June to September until the city confirms. Do not apply it at this visit.' },
   { key: 'flowZone', text: (packs) => `Spray it from FlowZone ${packs}, never the hose.` },
@@ -2172,7 +2172,7 @@ function v13NorthPortHold(row, municipality) {
   return row?.gates?.northPortProductWindow === true && isNorthPort(municipality);
 }
 
-// 9x rounds, round 3 (Mar 15 to Apr 23, 24-0-11) and round 4 (Apr 24 to Jun 2, 44-0-0 OPTI120) both carry nitrogen.
+// 9x rounds, round 3 (Mar 15 to Apr 23, 24-0-10) and round 4 (Apr 24 to Jun 2, 44-0-0 OPTI120) both carry nitrogen.
 // North Port bans nitrogen and phosphorus from Apr 1 to Sep 30, and Sarasota/Manatee/Charlotte ban nitrogen Jun 1 to Sep 30
 // (which catches a round-4 visit on Jun 1-2). `roundsNitrogenHold` holds the base nitrogen bag in either ban window.
 const NORTH_PORT_ROUNDS_N_REASON = 'north_port_rounds_nitrogen';
@@ -2263,7 +2263,7 @@ const V13_UNAVAILABLE = {
 };
 
 // The application a v13 line plans, for the limit reader: the row's stated rate, else (a lb_n /
-// lb_k nutrition row, the 9x April Dimension step) the rate its nutrient target derives, the
+// lb_k nutrition row, the 9x April Stonewall step) the rate its nutrient target derives, the
 // amount the plan itself will quote. null for a row with neither, which counts nothing.
 function v13ProposedApplication(product, row, targets) {
   if (!row) return null;
@@ -2675,7 +2675,7 @@ async function buildPlanForService(serviceId, options = {}) {
   const recipeVisit = completionDefaultsEnabled && service.lawn_protocol_window_key && !structuredProtocolContext?.window
     ? null : selection.visit;
   // A visit whose step depends on the plan's cadence (v13 April: the 9x plan takes
-  // Dimension 18-0-10 where every other plan takes the 44-0-0 polymer bag) reads the cadence
+  // Stonewall 18-0-10 where every other plan takes the 44-0-0 polymer bag) reads the cadence
   // from the booked service; unknown keeps the 12x step and warns.
   const { visit: recipeStep, unknownCadence } = await visitForPlan(knex, recipeVisit, service, null, { track, trackKey });
   const assignedProtocol = summarizeProtocolContext(structuredProtocolContext);

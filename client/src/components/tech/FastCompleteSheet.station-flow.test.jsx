@@ -44,7 +44,7 @@ const RODENT_SCHEMA = {
   fields: [
     { key: 'stations_checked', label: 'Stations checked', type: 'count', required: true },
     { key: 'stations_inaccessible', label: 'Stations inaccessible', type: 'count', detail: true },
-    { key: 'bait_consumption', label: 'Bait consumption level', type: 'select', required: true, options: ['None', 'Light', 'Moderate', 'Heavy', 'Empty'] },
+    { key: 'bait_consumption', label: 'Bait consumption level', type: 'select', detail: true, options: ['None', 'Light', 'Moderate', 'Heavy', 'Empty'] },
   ],
   activity: { label: 'Bait Station Activity', deriveField: 'bait_consumption', deriveScores: { None: 0, Light: 2, Moderate: 3, Heavy: 4, Empty: 5 } },
 };
@@ -131,6 +131,39 @@ const fullFormBody = (stations, statuses, program) => ({
   counts: stationAutoCounts({ program, activeKeys: stations.map((s) => s.id), statuses }),
 });
 
+describe('the bait used', () => {
+  const BAIT = { id: 'contrac', name: 'Contrac Blox', category: 'rodenticide', default_unit: 'each', inventory_unit: 'lb', unit_weight_oz: 1 };
+  const open = async () => {
+    const plain = makeRequest({ registry: { ...TERMITE_REGISTRY, stations: [1, 2, 3, 4].map((n) => station(n, 'rodent')) }, typedType: 'rodent_bait_station', typedFacts: { ...TERMITE_READ, type: 'rodent_bait_station', values: {}, stationExceptions: [] } });
+    const request = Object.assign(async (path, options) => {
+      const answer = await plain(path, options);
+      return path.split('?')[0].endsWith('/pest-recap/context') ? { ...answer, products: [BAIT], dosageHints: { stationBait: { productId: 'contrac', name: 'Contrac Blox', perStation: null, unit: 'each' } } } : answer;
+    }, { bodies: plain.bodies });
+    await openSheet(request, RODENT);
+    return request;
+  };
+  const box = () => within(screen.getByRole('region', { name: 'Bait used' })).getByLabelText('Contrac Blox');
+  const type = (value) => fireEvent.change(box(), { target: { value } });
+
+  test('has its line as the sheet opens, and the number typed is what is recorded', async () => {
+    const request = await open();
+    expect(box().value).toBe('');
+    expect([screen.getByLabelText('Unit for Contrac Blox').selectedOptions[0].textContent, screen.queryByLabelText('Contrac Blox rate')]).toEqual(['blocks', null]);
+    type('4');
+    await generate('Checked the stations.');
+    expect((await send(request)).products).toMatchObject([{ productId: 'contrac', totalAmount: 4, amountUnit: 'each', applicationMethod: 'bait_placement' }]);
+  }, 20000);
+
+  test('left blank, or emptied again, no bait is recorded', async () => {
+    const request = await open();
+    type('4');
+    type('');
+    expect(box().value).toBe('');
+    await generate('Checked the stations.');
+    expect((await send(request)).products).toEqual([]);
+  }, 20000);
+});
+
 describe('a termite bait station visit with the station map on', () => {
   test('all OK: "N stations, all OK", and the completion posts a check for every station and the counts the full form writes', async () => {
     const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationExceptions: [] } });
@@ -155,7 +188,7 @@ describe('a termite bait station visit with the station map on', () => {
     // The read carried the stations the sheet shows.
     expect(request.bodies('/typed-facts')[0].stations).toEqual(TERMITE_REGISTRY.stations.map((s) => ({ id: s.id, number: s.number })));
     const card = stationsCard();
-    expect(within(card).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
+    expect(within(card).getByText('4 stations')).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Station 2: Activity' })).toBeTruthy();
     expect(within(card).getByRole('button', { name: 'Station 3: Serviced' })).toBeTruthy();
     expect(card.textContent).not.toContain('“');
@@ -189,17 +222,17 @@ describe('a termite bait station visit with the station map on', () => {
     expect(body.structuredFindings.values).toMatchObject({ ...expected.counts, stations_with_activity: '0', stations_inaccessible: '1', stations_checked: '3' });
   }, 30000);
 
-  test('a station the note did not name is flagged with a tap; a chip tapped round to OK leaves the station unmarked', async () => {
-    const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationExceptions: [] } });
+  test('nothing said is every station checked as usual: no Flag; a chip read wrong tapped round to OK leaves the station unmarked', async () => {
+    const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationExceptions: [{ id: 'st-termite-4', number: 4, status: 'activity', quote: 'station 4' }] } });
     await openSheet(request);
     await generate('Checked every station. Light feeding, previous feeding noted.');
-    fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Flag a station' }));
-    fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Station 4' }));
+    expect(within(stationsCard()).queryByRole('button', { name: 'Flag a station' })).toBeNull();
     expect(within(stationsCard()).getByRole('button', { name: 'Station 4: Activity' })).toBeTruthy();
     for (let i = 0; i < 3; i += 1) fireEvent.click(within(stationsCard()).getByRole('button', { name: /^Station 4:/ }));
     expect(within(stationsCard()).queryByRole('button', { name: /^Station 4:/ })).toBeNull();
     expect(within(stationsCard()).getByText('4 stations, all OK')).toBeTruthy();
-    // Back where the report was written from, so it is still current.
+    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
+    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
     const body = await send(request);
     expect(body.termiteStations).toEqual(TERMITE_REGISTRY.stations.map((s) => ({ id: s.id, status: 'ok' })));
   }, 30000);
@@ -487,7 +520,7 @@ describe('"all stations OK" is only said when the note\'s station read is known 
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')).toHaveLength(1);
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
-    expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
+    expect(within(stationsCard()).getByText('4 stations')).toBeTruthy();
     const body = await send(request);
     expect(body.termiteStations.filter((entry) => entry.touched).map((entry) => entry.status)).toEqual(['activity', 'serviced']);
   }, 30000);
@@ -496,7 +529,7 @@ describe('"all stations OK" is only said when the note\'s station read is known 
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
+    expect(within(stationsCard()).getByText('4 stations')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Also the gate was locked at station 4.` } });
     // The edited note is not read for stations: the report is out of date and
@@ -522,7 +555,7 @@ describe('"all stations OK" is only said when the note\'s station read is known 
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Flag a station' }));
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Station 2' }));
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Stations checked by hand' }));
-    expect(within(stationsCard()).getByText('4 stations, checked by hand, 1 flagged, the rest OK')).toBeTruthy();
+    expect(within(stationsCard()).getByText('4 stations, checked by hand')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     // The hand marks went to the writer, and the note was not asked for stations again.
@@ -576,7 +609,7 @@ describe('the typed read and the station read are independent: all four combinat
     // The stations were read, so their verdict stands whatever the form read said.
     expect(screen.queryByText(/Couldn’t read the stations/)).toBeNull();
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
-    expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
+    expect(within(stationsCard()).getByText('4 stations')).toBeTruthy();
     expect(within(stationsCard()).getByRole('button', { name: 'Station 2: Activity' })).toBeTruthy();
     const recordCard = screen.getByRole('region', { name: 'Termite Bait Station Inspection details' });
     if (expected.typedFilled) {
@@ -593,113 +626,18 @@ describe('the typed read and the station read are independent: all four combinat
   }, 30000);
 });
 
-describe('a visit the tech closes as an inspection only', () => {
-  const outcome = (name) => within(screen.getByRole('group', { name: 'Visit' })).getByRole('button', { name });
-  const station = (name) => within(stationsCard()).getByRole('button', { name });
-  const CLEAN = { ...TERMITE_READ, stationExceptions: [] };
-
-  test('says it is not billed, and records and counts only the stations tapped or named in the note', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    expect(outcome('Completed').getAttribute('aria-pressed')).toBe('true');
-    expect(screen.queryByText(/won’t be billed/)).toBeNull();
-    fireEvent.click(outcome('Inspection only'));
-    expect(screen.getByText('This visit won’t be billed.')).toBeTruthy();
-    expect(within(stationsCard()).getByText('0 of 4 stations checked')).toBeTruthy();
-    fireEvent.click(station('Station 1'));
-    expect(station('Station 1: OK').getAttribute('aria-pressed')).toBe('true');
-    await generate();
-    // Station 1 tapped, 2 and 3 named by the note; station 4 is never claimed.
-    expect(within(stationsCard()).getByText('3 of 4 stations checked')).toBeTruthy();
-    const written = request.bodies('generate-report')[0];
-    expect(written.stationInspectionOnly).toBe(true);
-    expect(written.stationChecks).toEqual([{ number: 1, status: 'ok' }, { number: 2, status: 'activity' }, { number: 3, status: 'serviced' }]);
-    const body = await send(request);
-    expect(body.visitOutcome).toBe('inspection_only');
-    expect(body.includePayLink).toBe(false);
-    expect(body.termiteStations.map(({ status, touched }) => [status, touched === true])).toEqual([['ok', true], ['activity', true], ['serviced', true], ['ok', false]]);
-    expect(body.stationRosterSeen).toHaveLength(4);
-    expect(body.structuredFindings.values).toMatchObject({ total_stations: '4', stations_checked: '3', stations_with_activity: '1', stations_inaccessible: '0' });
-  }, 30000);
-
-  test('with nothing checked the send waits; "All stations checked" checks them all, and the report is written again', async () => {
-    const request = makeRequest({ typedFacts: CLEAN });
-    await openSheet(request);
-    fireEvent.click(outcome('Inspection only'));
-    await generate('Looked around. Light feeding, previous feeding noted.');
-    expect(sendButton().disabled).toBe(true);
-    expect(screen.getByText('Tap each station you checked.')).toBeTruthy();
-    fireEvent.click(station('All stations checked'));
-    expect(within(stationsCard()).getByText('4 of 4 stations checked')).toBeTruthy();
-    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
-    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
-    expect((await send(request)).structuredFindings.values.stations_checked).toBe('4');
-  }, 30000);
-
-  test('a station the note named and the tech took back stays unchecked when the report is written again', async () => {
-    const request = makeRequest();
-    await openSheet(request);
-    fireEvent.click(outcome('Inspection only'));
-    await generate();
-    fireEvent.click(station('Station 3: Serviced'));
-    fireEvent.click(station('Station 3: No access'));
-    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
-    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
-    expect(request.bodies('generate-report')[1].stationChecks).toEqual([{ number: 2, status: 'activity' }]);
-    expect((await send(request)).structuredFindings.values.stations_checked).toBe('1');
-  }, 30000);
-
-  test('back to Completed: billed as before, every station checked, and the report is written again', async () => {
-    const request = makeRequest({ typedFacts: CLEAN });
-    await openSheet(request);
-    fireEvent.click(outcome('Inspection only'));
-    fireEvent.click(station('Station 1'));
-    await generate('Checked. Light feeding, previous feeding noted.');
-    fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(outcome('Completed'));
-    expect(screen.queryByText(/won’t be billed/)).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Rewrite' }));
-    await waitFor(() => expect(request.bodies('generate-report')).toHaveLength(2));
-    expect(request.bodies('generate-report')[1]).not.toHaveProperty('stationInspectionOnly');
-    await screen.findByText('Report the customer will see');
-    const body = await send(request);
-    expect(body.visitOutcome).toBe('completed');
-    expect(body.structuredFindings.values.stations_checked).toBe('4');
-  }, 30000);
-});
-
-describe('a visit the customer declined', () => {
-  const decline = () => fireEvent.click(within(screen.getByRole('group', { name: 'Visit' })).getByRole('button', { name: 'Customer declined' }));
-
-  test('claims no station, asks for no review, and is not called billed or unbilled', async () => {
-    const request = makeRequest({ typedFacts: { ...TERMITE_READ, stationRead: undefined, stationExceptions: undefined } });
-    await openSheet(request);
-    decline();
-    expect(within(stationsCard()).getByText('No stations checked')).toBeTruthy();
-    expect(screen.queryByText(/won’t be billed/)).toBeNull();
-    await generate('Station 2 had activity last time. Customer sent me away today.');
-    expect(request.bodies('/typed-facts')[0]).not.toHaveProperty('stations');
-    expect(request.bodies('generate-report')[0]).not.toHaveProperty('stationChecks');
-    const body = await send(request);
-    expect(body).toMatchObject({ visitOutcome: 'customer_declined', requestReview: false, reviewSuppression: 'customer_declined', sendCompletionSms: true });
-    expect(body).not.toHaveProperty('termiteStations');
-    expect(body).not.toHaveProperty('stationRosterSeen');
-    expect(body.structuredFindings.values).toMatchObject({ total_stations: '4', stations_checked: '0', stations_inaccessible: '0', stations_with_activity: '0' });
-  }, 30000);
-
-  test('stations that did not load do not hold it', async () => {
-    const request = makeRequest({ registry: new Error('network'), typedFacts: { ...TERMITE_READ, stationRead: undefined, stationExceptions: undefined } });
-    await openSheet(request);
-    decline();
-    await generate('Customer declined.');
-    const { values } = (await send(request)).structuredFindings;
-    expect(values.stations_checked).toBe('0');
-    expect(values).not.toHaveProperty('total_stations');
-  }, 30000);
-});
+test('the sheet never asks how the visit ended: it is completed, with every station checked', async () => {
+  const request = makeRequest();
+  await openSheet(request);
+  for (const gone of ['Completed', 'Inspection only', 'Customer declined']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
+  await generate();
+  const body = await send(request);
+  expect(body.visitOutcome).toBe('completed');
+  expect(body.structuredFindings.values).toMatchObject({ total_stations: '4', stations_checked: '4' });
+}, 30000);
 
 describe('the Full form on a station visit', () => {
-  test('is not offered: the sheet has every way the visit can end', async () => {
+  test('is not offered', async () => {
     const request = makeRequest();
     await openSheet(request);
     expect(screen.queryByRole('button', { name: /full form/i })).toBeNull();
@@ -721,7 +659,7 @@ describe('a read that is refreshed or whose roster went stale', () => {
     expect(screen.queryByText(/Couldn’t read the stations/)).toBeNull();
     // Written from the known stations: the tech's tap, and what the first read heard.
     expect(request.bodies('generate-report')[1].stationChecks).toEqual([{ number: 2, status: 'serviced' }, { number: 3, status: 'serviced' }]);
-    expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
+    expect(within(stationsCard()).getByText('4 stations')).toBeTruthy();
     const body = await send(request);
     expect(body.termiteStations.filter((entry) => entry.touched).map((entry) => entry.status)).toEqual(['serviced', 'serviced']);
   }, 30000);
@@ -808,7 +746,7 @@ describe('part of what the note said about the stations could not be pinned down
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Flag a station' }));
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Station 4' }));
     fireEvent.click(within(stationsCard()).getByRole('button', { name: 'Stations checked by hand' }));
-    expect(within(stationsCard()).getByText('4 stations, checked by hand, 2 flagged, the rest OK')).toBeTruthy();
+    expect(within(stationsCard()).getByText('4 stations, checked by hand')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
     expect(request.bodies('generate-report')[0].stationChecks).toEqual([{ number: 2, status: 'serviced' }, { number: 4, status: 'activity' }]);
@@ -822,7 +760,7 @@ describe('part of what the note said about the stations could not be pinned down
     await generateUnresolved(request);
     fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
     await screen.findByText('Report the customer will see', {}, { timeout: 10000 });
-    expect(within(stationsCard()).getByText('4 stations, 2 flagged, the rest OK')).toBeTruthy();
+    expect(within(stationsCard()).getByText('4 stations')).toBeTruthy();
   }, 30000);
 });
 

@@ -40,7 +40,6 @@ function Bring({ gear, layer }) {
     </RowCard>
     <RowCard title="Look">
       {piece("flashlight")}
-      <Item name="White socks" />
     </RowCard>
     {page}
   </>;
@@ -53,13 +52,13 @@ const FirstCheck = () => <>
     <OpenRow name="Pet on a flea product from the vet this week?" />
     <OpenRow name="Do pets rest outside?" />
   </RowCard>
-  <SheetRows title="Look" lines={["Walk each room in white socks", "Find where the pets rest", "Write down the rooms with fleas"]} />
+  <SheetRows title="Look" lines={["Walk each room and look for fleas", "Find where the pets rest", "Write down the rooms with fleas"]} />
   <SheetRows title="Before you spray" lines={CLEAR} />
 </>;
 
 const FollowUpCheck = ({ go }) => <>
   <SheetRows title="Ask" lines={["Pet on a flea product from the vet?", "Vacuuming every day?"]} />
-  <SheetRows title="Look" lines={["Same rooms, in white socks", "Write down the count"]} />
+  <SheetRows title="Look" lines={["Same rooms as last time", "Write down the count"]} />
   <RowCard title="What do you see?">
     <OpenRow name="No live fleas" note="No spray today" onOpen={() => go("Finish")} />
     <OpenRow name="Live fleas" note="Spray only those spots" onOpen={() => go("Mix")} />
