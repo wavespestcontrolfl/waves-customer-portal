@@ -97,7 +97,7 @@ function useKeptStationRead({ note, program, registry }) {
 export function useStationChecks({ service, request, enabled = false, note = '' }) {
   const serviceId = service?.id;
   const program = enabled ? stationSheetProgram(service?.typedType) : null;
-  const active = enabled && program != null;
+  const active = program != null;
   const { registry, registryRef, reload } = useStationRegistry({ serviceId, request, program, active });
   const { read, dropped } = useKeptStationRead({ note, program, registry });
   const marks = useStationMarks({ program, registry, registryRef });
@@ -126,6 +126,8 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   const known = () => ready && viewOf(read.statusNow()).known;
   const statuses = () => marks.marksRef.current.statuses;
   const roster = pinned.map((station) => ({ id: station.id, number: station.number }));
+
+  const countsFor = active ? marks.countsFor : () => null;
 
   const stationRead = ready && view.asksNote !== false ? {
     body: () => ({ stations: roster }),
@@ -168,8 +170,8 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
       conflict: (values) => (active ? rodentConsumptionHold({ program, statuses: marks.marks.statuses, values }) : null) || '',
     },
     stationRead,
-    counts: active ? marks.countsFor(marks.marks) : null,
-    countsFor: active ? marks.countsFor : () => null,
+    counts: countsFor(marks.marks),
+    countsFor,
     heardMarks: marks.heardMarks,
     applyHeard: marks.applyHeard,
     // `termiteStations` as the full form sends it: an entry per pinned station, and
