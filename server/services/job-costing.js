@@ -76,9 +76,10 @@ const stampedZeroFreeLive = () => require('./billing-lane').stampedZeroFreeLive(
 
 const DEFAULT_DRIVE_COST_PER_STOP = 6;
 // GATE_TECH_COST_RATES: the drive a visit is charged when no matched GPS leg
-// exists for it. The 10-26 measurement: 11 miles and 24 minutes per stop.
-const DEFAULT_DRIVE_MINUTES_PER_STOP = 24;
-const DEFAULT_DRIVE_MILES_PER_STOP = 11;
+// exists for it. Owner 2026-12-31: the average drive between the stops planned for
+// Monday, January 4, "for now". (Until then 24 minutes and 11 miles, measured 10-26.)
+const DEFAULT_DRIVE_MINUTES_PER_STOP = 12;
+const DEFAULT_DRIVE_MILES_PER_STOP = 2.3;
 // The largest margin percent a decimal(5,2) column holds.
 const MARGIN_PCT_LIMIT = 999.99;
 // Real-GPS drive bounds for profit tracking (owner ruling 2026-12-02):
