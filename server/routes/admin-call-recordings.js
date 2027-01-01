@@ -570,7 +570,7 @@ router.get('/move-reads', requireAdmin, async (req, res, next) => {
 router.get('/address-reads', requireAdmin, async (req, res, next) => {
   try {
     const offset = Math.max(0, Number.parseInt(req.query.offset, 10) || 0);
-    res.json(await require('../services/call-address-reads').listCallAddressReads(db, { offset }));
+    res.json(await require('../services/call-address-reads').listCallAddressReads(db, { offset, practiceOnly: req.query.practice === '1' }));
   } catch (err) { next(err); }
 });
 

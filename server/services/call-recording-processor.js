@@ -210,6 +210,7 @@ function callExtractionV2PrimaryEnabled() {
 const { normalizeState, normalizeStreetLine } = require('../utils/address-normalizer');
 const { computeDeterministicTriageFlags, mergeTriageFlags, suppressAddressFlagsForAV, suppressUnsupportedModelFlags, isAuthorizedWdoArrangerBooking, isAuthorizedFamilyMemberBooking, canAutoRoute, hasCanonicalWriteBlock, deriveCallReviewBridge, deriveEmailReview, spelledEmailSettled, dropUnneededCallCards, CALLBACK_SPAM_MOOT_CODES, applyEmailDisagreementHold, spelledLettersSettleEmailDisagreement, mergeNeedsConfirmation, detectRentalSignal, normalizeCounty, ADVISORY_TRIAGE_FLAGS, FAIL_OPEN_KNOWN_CUSTOMER_ADDRESS_FLAGS, streetCompareKey, isMissingUnitNumber, applyWholeStructureUnitWaiver, applyBusinessWholeBuildingUnitWaiver, serviceMayForceAssessment, SCHEDULING_CHANGE_REVIEW_FLAGS, statesNewAddress, onFileHouseNumberConflict, sameHouseNumberStreet, callbackNumberNeededBlocksSms, isInServiceAreaCounty, aniCannotText, aniCannotTextOnly, noTextSafeExtraction, isDialablePhone, isExplicitlyNonOwner, UNIT_LEVEL_WORDING_RE, EXISTING_SERVICE_INTENTS, noActionCallCards, redundantNotConfirmedCards, callEndedWithNothingToDo, thirdPartyCustomerOnlyCards, thirdPartyCallMakesNoServiceAsk } = require('./call-triage-flags');
 const { recoverStreetAddress, RECOVERABLE_STATUSES } = require('./address-validation/recovery');
+const { practiceSecondListenOnCall } = require('./address-validation/second-listen');
 const { validateWithOnFileAssist, withOnFileStreetCandidate, bindAssistCaller } = require('./address-validation/onfile-assist');
 
 // The address_recovered card's pass marker, reconciled to THIS pass. The two
@@ -15170,9 +15171,9 @@ const CallRecordingProcessor = {
     // of the original unresolvable one. The persisted ai_address_validation
     // shadow row keeps the ORIGINAL verdict; the shadow bridge also receives
     // the original + the recovery result and applies its own adoption rule.
-    const effectiveAddressValidation = (addressRecovery?.recovered && addressRecovery.avResult)
-      ? addressRecovery.avResult
-      : v2AddressValidation;
+    const effectiveAddressValidation = (addressRecovery?.recovered && addressRecovery.avResult) || v2AddressValidation;
+    // Practice only: writes down what the second listen's address would have done. Nothing below reads it.
+    await practiceSecondListenOnCall({ conn: db, call, procToken, v2Result, verdict: effectiveAddressValidation, serviceAddress: v2StatedServiceAddressRaw, secondTranscript: contactPassTranscript, findKnownCaller: () => onFileAssistCaller(extracted, flatView(v2Result.extraction)) });
     // Which extraction pass recovered (codex final-round P2). The offline
     // audits reconstruct the routing verdict from the address_recovered card
     // — the processor deliberately persists the ORIGINAL unresolvable verdict
