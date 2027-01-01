@@ -273,6 +273,22 @@ postgres('real margins (live Postgres)', () => {
     expect(await both(30, { time_on_site_adjusted_minutes: 30 })).toEqual([[30, 0], [15, 1]]);
   });
 
+  it('judges a stop shared by visits booked apart as one stop', async () => {
+    const both = async (stop, present = 2) => {
+      await trx('visit_gps_legs').del();
+      await trx('job_costs').del();
+      const leg = { gps_arrived_at: '2026-12-01T15:00:00Z', gps_on_site_minutes: stop / 2, shared_stop_count: 2 };
+      await visit('2026-12-01', 'Quarterly Pest Control Service', { labor_cost: 20, total_cost: 20, revenue: 100 }, { leg }); // 30 minutes
+      if (present === 2) await visit('2026-12-01', 'Lawn Care Service', { labor_cost: 10, total_cost: 10, revenue: 50 }, { leg }); // 15 minutes
+      const margins = await read();
+      return ['pest', 'lawn'].slice(0, present).map((key) => [serviceOf(margins, key).onJobMinutes, serviceOf(margins, key).estimatedTime]);
+    };
+    expect(await both(9)).toEqual([[6, 0], [3, 0]]); // two shares of 4.5 minutes are one real stop
+    expect(await both(240)).toEqual([[30, 1], [15, 1]]); // two shares of 120 minutes are one parked truck
+    expect(await both(60)).toEqual([[40, 0], [20, 0]]);
+    expect(await both(60, 1)).toEqual([[30, 0]]); // the other visit has no costs yet: its share is not this one's
+  });
+
   it('leaves the stored costs of a visit as they are', async () => {
     const id = await visit('2026-12-01', 'Quarterly Pest Control Service', { labor_cost: 20, total_cost: 20, revenue: 100 }, { leg: { gps_on_site_minutes: 48 } });
     const stored = () => trx('job_costs').where({ scheduled_service_id: id }).first();
