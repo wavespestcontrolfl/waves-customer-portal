@@ -469,8 +469,12 @@ async function staffActionsAfterTexts(conn, smsIdents) {
   const payments = await staffActionDef.paymentFilter(conn('invoices as inv')
     .whereIn('inv.customer_id', customerIds).where('inv.payment_recorded_at', '>', from).where('inv.payment_recorded_at', '<=', to))
     .select('inv.customer_id', 'inv.payment_recorded_at as at');
+  const moves = await staffActionDef.moveFilter(conn('reschedule_log as rl')
+    .whereIn('rl.customer_id', customerIds).where('rl.created_at', '>', from).where('rl.created_at', '<=', to))
+    .select('rl.customer_id', 'rl.created_at as at');
   const rows = [
     ...visits.map((r) => ({ ...r, kind: staffActionDef.KIND_VISIT })),
+    ...moves.map((r) => ({ ...r, kind: staffActionDef.KIND_MOVE })),
     ...payments.map((r) => ({ ...r, kind: staffActionDef.KIND_PAYMENT })),
   ];
   for (const ident of withCustomer) {
