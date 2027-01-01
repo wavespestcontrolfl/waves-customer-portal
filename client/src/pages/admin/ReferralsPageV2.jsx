@@ -688,10 +688,10 @@ export default function ReferralsPageV2() {
     tierSelectRef.current?.focus();
   };
 
-  const queueLabel = loading || loadErrors.queue || loadErrors.inbound ? "Queue" : `Queue (${queue.length + inbound.items.length})`;
+  const queueCount = loading || loadErrors.queue || loadErrors.inbound ? 0 : queue.length + inbound.items.length;
   const header = (
     <AdminCommandHeader swipe title="Referrals" icon={Gift} activeKey={tab} onSectionChange={openTab} ariaLabel="Referrals section"
-      sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" ? queueLabel : label }))} />
+      sections={REFERRALS_TABS.map(({ key, label }) => ({ key, label: key === "queue" && queueCount ? `Queue (${queueCount})` : label }))} />
   );
 
   // Row controls are off while a row saves and while the lists are being read again.
