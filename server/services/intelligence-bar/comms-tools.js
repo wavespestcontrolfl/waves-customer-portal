@@ -1377,7 +1377,8 @@ function applyCallLogFilters(query, { direction, customerId, hasRecording, hasTr
 }
 
 // The open Needs Review cards on one call: what each is about, and the version a later dismiss must carry.
-function openReviewCards(callId) {
+async function openReviewCards(callId) {
+  if (!callId) return null;
   return db('triage_items')
     .where({ call_log_id: callId })
     .whereIn('status', ['open', 'in_progress'])
@@ -1442,7 +1443,7 @@ async function getCallLog(input) {
       .offset(offset);
   }
   const calls = fetched.slice(0, limit).filter(c => !isAdminPhone(c.from_phone) || !isAdminPhone(c.to_phone));
-  const reviewCards = input.call_id && calls.length ? await openReviewCards(input.call_id) : null;
+  const reviewCards = await openReviewCards(input.call_id);
 
   return {
     has_more: fetched.length > limit,
