@@ -471,7 +471,7 @@ describe('selection matches the commit policy', () => {
     expect(emitAlert).not.toHaveBeenCalled();
   });
 
-  test('the move passes no excludeServiceIds and pins the duration it fitted', async () => {
+  test('a stop on its own excludes no other stop, and the move pins the duration it fitted', async () => {
     SmartRebooker.reschedule.mockResolvedValue({ success: true });
     const queue = [query(baseAlert()), query(baseStop()), query([CANDIDATE]), query([]), query([])];
     db.mockImplementation(() => queue.shift() || query({}));
@@ -479,7 +479,7 @@ describe('selection matches the commit policy', () => {
     await autoAssignParkedAlert({ alertId: ALERT_ID });
 
     const options = SmartRebooker.reschedule.mock.calls[0][5];
-    expect(options).not.toHaveProperty('excludeServiceIds');
+    expect(options.excludeServiceIds).toEqual([]);
     expect(options.expect.estimated_duration_minutes).toBe(60);
     expect(options.expect.service_type).toBe('general_pest');
   });

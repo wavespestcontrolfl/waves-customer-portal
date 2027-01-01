@@ -608,7 +608,7 @@ async function attemptMoves({ alertId, actorId, stop, date, absentTechId, window
           // not enough.
           visitPolicy: 'single',
           actorId: actorId || null,
-          ...(stop.linkedIds.length ? { excludeServiceIds: stop.linkedIds } : {}),
+          excludeServiceIds: stop.linkedIds,
           // Schedule-quality refresh is collected, not run per move — the
           // caller flushes every touched date once (qualityDates contract).
           qualityDates,
@@ -705,7 +705,7 @@ async function autoAssignParkedAlert({ alertId, actorId, qualityDates = null } =
   // block a free candidate — attemptMoves checks the chosen destination tech
   // inside its move transaction (P1-12).
   if (!require('./scheduling/occupancy').techScopedConfirmActive()) {
-    const conflicts = await SmartRebooker.previewMoveConflicts(stop.id, date, window, { occupancyTechBlind: true, ...(linked.ids.length ? { excludeServiceIds: linked.ids } : {}) });
+    const conflicts = await SmartRebooker.previewMoveConflicts(stop.id, date, window, { occupancyTechBlind: true, excludeServiceIds: linked.ids });
     if (conflicts.length) return refuseOrClose(alertId, 'window_occupied', stop.id, absentTechId, date);
   }
 
