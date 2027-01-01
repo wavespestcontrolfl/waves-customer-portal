@@ -7,7 +7,7 @@ const said = (body, daysAgo, who = 'OWNER') => ({ body, created_at: new Date(NOW
 
 test('this week and the week before are counted by kind, the most common first', () => {
   const found = score([
-    said('Mistake: did not look first\n\n---\n_Generated_', 1), said('mistake: Misheard', 2), said('Mistake: did not look first', 6.9),
+    said('Mistake: did not look first\n\n---\n_Generated_', 1), said('mistake: Misheard', 2), said('Mistake: did not look first (chat 63% full)', 6.9),
     said('Mistake: misheard', 7.1), said('Mistake: a kind nobody listed', 3), said('Mistake: misheard', 14.1),
   ], NOW);
   expect(found).toEqual({ week: 4, before: 1, kinds: [{ kind: 'did not look first', count: 2 }, { kind: 'misheard', count: 1 }, { kind: 'other', count: 1 }] });

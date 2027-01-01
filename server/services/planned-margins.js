@@ -11,6 +11,7 @@
  * (service_product_usage), because their protocol cards give a strength and not how much a visit uses. protocol-list-watch.js raises
  * a staff alert when a card and its list name different products.
  */
+const { lawnTreatmentName } = require('../config/one-time-lawn-names');
 const { addETDays, etDateString } = require('../utils/datetime-et');
 const pricingEngine = require('./pricing-engine');
 const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-offer');
@@ -23,6 +24,7 @@ const { marginHour } = require('./margin-goals');
 const logger = require('./logger');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
 const { lineOf, madeOf, marginLines } = require('./margin-rows');
+const { ROLES } = require('./one-time-lawn-products');
 const { PLANNED_DRIVE_MINUTES, lawnSteps, pricedLawnProgram, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { detectServiceLine } = require('./service-report/service-line-configs');
@@ -35,6 +37,7 @@ const HOME = Object.freeze({ home: 2150, lot: 12000, lawn: 8545, beds: 1400 });
 const ENGINE_HOME = Object.freeze({
   propertyType: 'single_family', stories: 1, homeSqFt: HOME.home, lotSqFt: HOME.lot, lawnSqFt: HOME.lawn, measuredTurfSf: HOME.lawn, bedArea: HOME.beds,
 });
+const LAWN_SIZE = `${HOME.lawn.toLocaleString('en-US')} sq ft lawn`;
 const SIZING = Object.freeze({ homeSqFt: HOME.home, groundSqFt: HOME.home, turfSqFt: HOME.lawn, bedSqFt: HOME.beds });
 
 // One lawn visit's spot spray (owner 2026-12-28): 0.22 oz of Celsius in 2 gallons with surfactant at 0.25%, or 0.22 oz of Arena.
@@ -51,6 +54,13 @@ const BED_WEED_YEAR = [
   ['Snapshot 2.5TG', (3.4 * HOME.beds) / 1000, 'lb'], ['Ranger Pro Herbicide', 6 * 1.33, 'fl_oz'],
 ];
 const STICKER = [['Termite protection notice sticker 5.5x4', 1, 'each']];
+// A one-time lawn visit treats the whole sample lawn, per 1,000 sq ft (owner 2027-01-01: a row each, as their products differ). Weeds: the middle
+// Celsius rate with its surfactant. Insects are planned as chinch bugs and fungus as large patch with Artavia (owner 2027-01-01), each at the rate we start at.
+const WHOLE_LAWN = {
+  weed: [['Celsius WG', 0.085, 'oz'], ['LESCO 90/10 Nonionic Surfactant', 0.64, 'fl_oz']],
+  pest: [['Arena 50 WDG', 6.2, 'g']],
+  fungicide: [['Artavia 2 SC (Azoxy)', 0.77, 'fl_oz']],
+};
 const BORA_CARE = 'Bora-Care';
 const FOAM = 'Termidor Foam';
 const CARTRIDGE = 'Trelona Compressed Termite Bait Cartridges';
@@ -61,6 +71,11 @@ const RODENT_STATION = 'EVO Express Rodent Bait Station';
 const AROUND = calculatePerimeter(HOME.home);
 
 const lawnQuote = (visits, tier) => ({ lawnFreq: visits, services: { lawn: { track: 'st_augustine', tier, lawnFreq: visits } } });
+
+const oneTimeLawn = (treatment) => ({
+  booked: lawnTreatmentName(treatment), services: { oneTimeLawn: { treatmentType: treatment } },
+  ...(WHOLE_LAWN[treatment] && { products: ({ catalog }) => named(catalog, WHOLE_LAWN[treatment].map(([name, rate, unit]) => [name, round((rate * HOME.lawn) / 1000), unit])) }),
+});
 
 // Left in the yard on every visit of these lines, and on no termite or rodent visit (owner 2026-09-03): one sign with its stake.
 const SIGN = 'Yard sign 6x6 with stake (Great Lakes)';
@@ -80,6 +95,10 @@ const SERVICES = [
     minutesOn: () => [sizedServiceMinutes('oneTimePest', SIZING, { newVisit: true })] },
   { key: 'lawn_9', plan: '9 a year', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
   { key: 'lawn_12', plan: '12 a year', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
+  { key: 'one_time_lawn_weed', size: LAWN_SIZE, ...oneTimeLawn('weed') },
+  { key: 'one_time_lawn_fertilizer', size: LAWN_SIZE, feeding: true, ...oneTimeLawn('fertilizer') },
+  { key: 'one_time_lawn_pest', size: `chinch bugs, ${LAWN_SIZE}`, ...oneTimeLawn('pest') },
+  { key: 'one_time_lawn_fungus', size: `large patch, ${LAWN_SIZE}`, ...oneTimeLawn('fungicide') },
   { key: 'tree_shrub', plan: '6 a year', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
   { key: 'tree_shrub_4', plan: '4 a year', booked: 'Quarterly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true, tier: 'four_x' } }, products: treeShrubProducts },
   { key: 'bed_weeds', plan: '6 a year', booked: 'Bed Weed Control', services: { bedWeedControl: { areaSqFt: HOME.beds } }, onSale: () => featureGates.bedWeedsLive(),
@@ -208,16 +227,21 @@ function spotOf(catalog, month) {
   return mixedIn.find(({ cost }) => cost == null) || { id: spot.id, name: spot.name, cost: spot.cost == null ? null : spot.cost + sum(mixedIn, ({ cost }) => cost) };
 }
 
-/** The lawn plan visit by visit, each with its own products and minutes. */
+/** The lawn plan visit by visit, each with its own products and minutes. A one-time feeding is the month's own, with nothing else of the plan. */
 async function lawnYear(service, { db, catalog, year, lawnProgram }) {
-  const booked = lawnVisits(service.lawnFreq, year, service.booked);
-  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear: service.lawnFreq, sizes: HOME, priced: lawnProgram });
+  const visitsPerYear = service.feeding ? 12 : service.lawnFreq;
+  const booked = lawnVisits(visitsPerYear, year, service.booked);
+  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear, sizes: HOME, priced: lawnProgram });
   if (!program) return null;
   const thousands = HOME.lawn / 1000;
   return booked.map((visit, i) => ({
     month: visit.month,
-    minutes: minutesOf(visit),
-    products: [...program.months[i].products.map(({ id, name, cost }) => ({ id, name, cost: cost == null ? null : cost * thousands })), spotOf(catalog, visit.month)],
+    minutes: minutesOf(service.feeding ? { service_type: service.booked } : visit),
+    products: [
+      ...program.months[i].products.filter(({ role }) => !service.feeding || !role || ROLES.fertilizer.includes(role))
+        .map(({ id, name, cost }) => ({ id, name, cost: cost == null ? null : cost * thousands })),
+      ...(service.feeding ? [] : [spotOf(catalog, visit.month)]),
+    ],
   }));
 }
 
@@ -272,7 +296,7 @@ async function plannedLawn(service, price, context) {
     items: sign,
     sampleLawn: HOME.lawn,
     // What besideMade needs to hold the real lawns to, so that it reads nothing twice. It is not sent to the screen.
-    forOwnLawns: { rate: context.rate, sign: sum(sign, (product) => product.cost), program: context.lawnProgram, spots: new Map(Array.from({ length: 12 }, (_, i) => [i + 1, spotOf(context.catalog, i + 1).cost])) },
+    ...(service.lawnFreq && { forOwnLawns: { rate: context.rate, sign: sum(sign, (product) => product.cost), program: context.lawnProgram, spots: new Map(Array.from({ length: 12 }, (_, i) => [i + 1, spotOf(context.catalog, i + 1).cost])) } }),
     should: basis({ price, minutes: sum(year, ({ minutes }) => minutes) / year.length, products: sum(year, cost) / year.length }, context.rate),
     months: year.map((visit) => ({ month: visit.month, items: visit.products, ...basis({ price, minutes: visit.minutes, products: cost(visit) }, context.rate) })),
   };
@@ -294,12 +318,12 @@ async function plannedService(service, context) {
   const { of, name } = lineOf(service.booked);
   const row = { key: service.key, of, name: service.plan || name, size: service.size, booked: namesOf(service) };
   if (quote.waiting) return { ...row, ...quote };
-  return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : orNoGoal(service.key, () => plannedJob(service, quote, context))) };
+  return { ...row, ...(service.lawnFreq || service.feeding ? await plannedLawn(service, quote.price, context) : orNoGoal(service.key, () => plannedJob(service, quote, context))) };
 }
 
 /** The products the program names itself, by name, and the short name staff gave any product, by id. */
 async function namedCatalog(db) {
-  const products = [SIGN, CARTRIDGE, FOAM, BORA_CARE, TERMITE_STATION, RODENT_STATION, ADJOURN, TEKKO, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY, ...BED_WEED_YEAR, ...STICKER].map(([name]) => name),
+  const products = [SIGN, CARTRIDGE, FOAM, BORA_CARE, TERMITE_STATION, RODENT_STATION, ADJOURN, TEKKO, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY, ...BED_WEED_YEAR, ...STICKER, ...Object.values(WHOLE_LAWN).flat()].map(([name]) => name),
     ...Object.values(SPECIALTY.trenching.products).map(({ catalogProductName }) => catalogProductName)];
   const rows = await db('products_catalog').where((q) => q.where({ active: true }).whereIn('name', products)).orWhereNotNull('display_name').select('active', 'display_name', 'id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   return {
