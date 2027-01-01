@@ -294,6 +294,7 @@ const promiseQuestions = (rows) => rows.map((c) => ({
 })).filter((c) => c.text);
 const callSummaries = (rows) => rows.map((c) => ({ id: c.id, summary: cleanText(c.call_summary, 200), at: c.created_at || null })).filter((c) => c.summary);
 const textPreviews = (rows) => rows.slice(0, 2).map((m) => ({ direction: m.direction, text: cleanText(m.message_body, 160), at: m.created_at || null })).filter((m) => m.text);
+const ESTIMATE_COLUMNS = ['id', 'status', 'service_interest', 'onetime_total', 'monthly_total', 'annual_total'];
 const SMS_COLUMNS = ['id', 'direction', 'message_body', 'message_type', 'status', 'metadata', 'created_at'];
 
 async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, now, findSlotsFn, guardSlotsFn }) {
@@ -338,7 +339,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .where({ customer_id: customer.id }).whereNull('archived_at')
       .whereIn('status', OPEN_ESTIMATE_STATUSES)
       .orderBy('created_at', 'desc').limit(2)
-      .select('id', 'status', 'service_interest', 'onetime_total', 'monthly_total', 'annual_total'), []),
+      .select(ESTIMATE_COLUMNS), []),
     safeRead('balance', () => conn('invoices')
       .where({ customer_id: customer.id })
       .select('id', 'status', 'total', 'credit_applied', 'amount_paid', 'payer_id', 'scheduled_send_error', 'payer_statement_id'), null),
@@ -409,8 +410,11 @@ async function loadProspectHistory(callRow, lead, conn) {
     safeRead('prospect_calls', () => theirs(whereNotSandboxCall(conn('call_log'))).whereNot('id', callRow.id)
       .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`).whereRaw("length(trim(COALESCE(call_summary, ''))) > 0")
       .orderBy('created_at', 'desc').limit(2).select('id', 'call_summary', 'created_at'), []),
-    lead?.estimate_id ? safeRead('lead_estimate', () => conn('estimates').where({ id: lead.estimate_id }).whereNull('archived_at')
-      .whereIn('status', OPEN_ESTIMATE_STATUSES).select('id', 'status', 'service_interest', 'onetime_total', 'monthly_total', 'annual_total'), []) : [],
+    // A quote names its lead in one of two places: the lead's own link, or the lead's id inside the quote.
+    lead ? safeRead('lead_estimates', () => conn('estimates').whereNull('archived_at').whereIn('status', OPEN_ESTIMATE_STATUSES)
+      .where((linked) => linked.where({ id: lead.estimate_id || null })
+        .orWhereRaw("COALESCE(estimate_data ->> 'lead_id', estimate_data ->> 'leadId', estimate_data -> 'estimatorEngine' ->> 'leadId') = ?", [String(lead.id)]))
+      .orderBy('created_at', 'desc').limit(2).select(ESTIMATE_COLUMNS), []) : [],
   ]);
   const ownPromises = promises.filter((c) => lead || !c.customer_id).slice(0, 3);
   return {

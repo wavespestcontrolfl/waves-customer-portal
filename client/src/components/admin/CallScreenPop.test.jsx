@@ -91,6 +91,8 @@ function renderPop({ initialUrl = '/admin/dispatch', isMobile = false } = {}) {
   );
 }
 
+const LEAD_CALL = { call_id: 'lead-1', state: 'live', started_at: '2035-01-02T15:00:00Z', caller_type: 'lead', caller_name: 'Sample Lead', lead: { id: 'l-1', name: 'Sample Lead', address: '200 Example Way, Parrish, 34219' } };
+
 describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
   const originalFetch = global.fetch;
 
@@ -721,7 +723,7 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
   });
 
   it("searches an open lead's own address as the card opens, and says so when it is not placed", async () => {
-    const call = { call_id: 'lead-1', state: 'live', started_at: '2035-01-02T15:00:00Z', caller_type: 'lead', caller_name: 'Sample Lead', lead: { id: 'l-1', name: 'Sample Lead', address: '200 Example Way, Parrish, 34219' } };
+    const call = LEAD_CALL;
     let address = null;
     global.fetch = vi.fn(async (url) => {
       if (url.includes('/times?')) return { ok: true, json: async () => ({ address, best_slots: address ? EXISTING_DETAIL.best_slots : [] }) };
@@ -739,5 +741,21 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     const booked = new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]);
     expect(booked.get('line1')).toBe('200 Example Way');
     expect(booked.get('techId')).toBeNull();
+  });
+
+  it('holds the space of five times while they load, so the card does not move', async () => {
+    const call = LEAD_CALL;
+    let answer;
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/times?')) return new Promise((resolve) => { answer = resolve; });
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [call] }) };
+      return { ok: true, json: async () => ({ enabled: true, call }) };
+    });
+    renderPop();
+    expect((await screen.findByRole('status', { name: 'Finding times' })).children).toHaveLength(5);
+    expect(screen.getByRole('button', { name: 'Book' })).toBeEnabled();
+    answer({ ok: true, json: async () => ({ address: null, best_slots: [] }) });
+    expect(await screen.findByText('Pick this address from the list.')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Finding times' })).toBeNull();
   });
 });

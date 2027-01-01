@@ -128,4 +128,29 @@ describePg('screen-pop calls (PostgreSQL)', () => {
     expect(found.best_slots).toHaveLength(1);
     expect(findSlotsFn).toHaveBeenCalledWith(expect.objectContaining({ lat: 27.58, lng: -82.42, providerTravel: false }));
   });
+
+  test("an open lead's quote shows from either side of its link, and a closed or archived one does not", async () => {
+    const leadId = '55555555-5555-4555-8555-555555555555';
+    const direct = '66666666-6666-4666-8666-666666666666';
+    await db.schema.createTable('lead_sources', (t) => { t.uuid('id'); t.string('name'); });
+    await db.schema.alterTable('leads', (t) => {
+      for (const column of ['first_name', 'last_name', 'phone', 'email', 'service_interest', 'status']) t.string(column);
+      t.text('transcript_summary'); t.uuid('estimate_id'); t.uuid('lead_source_id'); t.uuid('customer_id'); t.string('twilio_call_sid'); t.timestamp('converted_at'); t.timestamp('created_at', { useTz: true });
+    });
+    await db.schema.createTable('estimates', (t) => {
+      t.uuid('id').defaultTo(db.raw('gen_random_uuid()')); t.string('status'); t.string('service_interest'); t.jsonb('estimate_data');
+      for (const column of ['onetime_total', 'monthly_total', 'annual_total']) t.decimal(column);
+      t.timestamp('archived_at'); t.timestamp('created_at', { useTz: true });
+    });
+    await db('leads').insert({ id: leadId, first_name: 'Sample', phone: '+19415550196', status: 'new', estimate_id: direct, created_at: now });
+    const quote = (service_interest, over = {}) => ({ service_interest, status: 'draft', onetime_total: 149, estimate_data: JSON.stringify({ lead_id: leadId }), created_at: now, ...over });
+    await db('estimates').insert([
+      quote('Website quote'), quote('Linked quote', { id: direct, estimate_data: '{}', status: 'sent', created_at: '2035-01-01T00:00:00Z' }),
+      quote('Declined', { status: 'declined' }), quote('Archived', { archived_at: now }), quote('Another lead', { estimate_data: JSON.stringify({ lead_id: direct }) }),
+    ]);
+    const [live] = await db('call_log').insert({ twilio_call_sid: 'lead-now', direction: 'inbound', from_phone: '+19415550196', to_phone: '+19413840224', status: 'completed', created_at: '2035-01-02T15:04:00Z' }).returning('*');
+    const card = await buildScreenPopForCall(live, { now, db });
+    expect(card.caller_type).toBe('lead');
+    expect(card.previous_context.open_estimates.map((e) => e.service)).toEqual(['Website quote', 'Linked quote']);
+  });
 });

@@ -152,11 +152,23 @@ function OpenTimes({ slots, onBook }) {
   );
 }
 
+// Five empty rows hold the space the times fill, so nothing moves under a thumb when they arrive.
+function WaitingTimes() {
+  return (
+    <Section title="Best times">
+      <div className="call-times" role="status" aria-label="Finding times">
+        {[1, 2, 3, 4, 5].map((row) => <div key={row} className="call-time" aria-hidden="true" />)}
+      </div>
+    </Section>
+  );
+}
+
 function CallerTimes({ caller, onBook }) {
-  if (caller.status === 'loading') return <div role="status">Finding times…</div>;
-  if (caller.status === 'error') return <ActionFeedback error>Times did not load. <Button density="comfortable" onClick={caller.retry}>Retry</Button></ActionFeedback>;
-  if (caller.slots.length) return <OpenTimes slots={caller.slots} onBook={onBook} />;
-  return caller.status === 'ready' ? <div>No open times</div> : null;
+  const { status, slots } = caller;
+  if (status === 'error') return <ActionFeedback error>Times did not load. <Button density="comfortable" onClick={caller.retry}>Retry</Button></ActionFeedback>;
+  if (slots.length) return <OpenTimes slots={slots} onBook={onBook} />;
+  if (status === 'ready') return <div>No open times</div>;
+  return status === 'loading' ? <WaitingTimes /> : null;
 }
 
 // Not a customer yet: the address is the one thing the route search needs.
