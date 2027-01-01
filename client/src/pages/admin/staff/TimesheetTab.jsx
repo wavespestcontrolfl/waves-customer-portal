@@ -107,6 +107,8 @@ export function TimesheetTab({ weekStart, showToast, after, again = 0 }) {
   }, [dailies, techs]);
 
   const week = weekWords(weekStart);
+  // The Overtime column appears only in a week that has some.
+  const showOvertime = dailies.some((d) => parseFloat(d.overtime_minutes) > 0);
   return (
     <UiSurface density="comfortable" className="grid grid-cols-[minmax(0,1fr)] gap-4">
       <h2 className="m-0 text-ui-title font-semibold">By day</h2>
@@ -120,7 +122,7 @@ export function TimesheetTab({ weekStart, showToast, after, again = 0 }) {
               <TH>Tech</TH>
               {DAYS.map((day, i) => <TH key={day}>{dayWords(addDays(weekStart, i))}</TH>)}
               <TH align="right">Total</TH>
-              <TH align="right">OT</TH>
+              {showOvertime && <TH align="right">Overtime</TH>}
               <TH>Status</TH>
             </TR>
           </THead>
@@ -165,9 +167,7 @@ export function TimesheetTab({ weekStart, showToast, after, again = 0 }) {
                     );
                   })}
                   <TD nums align="right" data-label="Total" className={worked.length ? "" : PHONE_HIDDEN}><span className="font-semibold">{(totalMin / 60).toFixed(1)}</span></TD>
-                  <TD nums align="right" data-label="OT" className={worked.length ? "" : PHONE_HIDDEN}>
-                    <span className={totalOT > 0 ? "font-semibold text-alert-fg" : "text-ink-secondary"}>{(totalOT / 60).toFixed(1)}</span>
-                  </TD>
+                  {showOvertime && <TD nums align="right" data-label="Overtime" className={totalOT > 0 ? "font-semibold text-alert-fg" : `text-ink-secondary ${PHONE_HIDDEN}`}>{totalOT > 0 ? (totalOT / 60).toFixed(1) : "--"}</TD>}
                   <TD data-label="Status">{worked.length ? <Badge tone={STATUS_TONE[weekStatus]}>{sentenceCase(weekStatus)}</Badge> : <span className="text-ink-secondary">No time</span>}</TD>
                 </TR>
               );

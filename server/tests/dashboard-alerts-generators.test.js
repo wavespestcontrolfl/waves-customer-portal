@@ -57,7 +57,7 @@ const {
 // different db('leads') generators (waiting vs unattributed) get distinct rows.
 const CHAIN_METHODS = [
   'where', 'whereNull', 'whereNotNull', 'whereRaw', 'whereIn', 'whereNotIn', 'whereNotExists', 'from',
-  'orWhereRaw', 'orWhereNull', 'orWhere', 'orWhereNot', 'orWhereIn', 'orWhereNotIn', 'leftJoin', 'join', 'select', 'count',
+  'orWhereRaw', 'orWhereNull', 'orWhere', 'orWhereNot', 'orWhereIn', 'orWhereNotIn', 'leftJoin', 'join', 'joinRaw', 'select', 'count',
   'countDistinct', 'distinct', 'orderBy', 'modify', 'limit',
 ];
 

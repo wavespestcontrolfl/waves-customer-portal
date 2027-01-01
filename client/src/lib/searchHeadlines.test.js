@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { changePct } from "./chartHeadlines";
-import { aiAnswersHeadline, clicksHeadline, rankingsHeadline, visitsHeadline } from "./searchHeadlines";
+import { aiAnswersHeadline, clicksHeadline, linksHeadline, rankingsHeadline, visitsHeadline } from "./searchHeadlines";
 
 describe("search headlines follow the numbers", () => {
   it("says up, down, steady or just the count for visits", () => {
@@ -18,6 +18,14 @@ describe("search headlines follow the numbers", () => {
     expect(words(304, 212).say).toBe("Google clicks are down 30%");
     expect(words(300, 304).say).toBe("Google clicks held steady");
     expect(words(3, 9)).toEqual({ say: "Google clicks", sub: "Clicks by week since Oct 7, latest 9" });
+  });
+
+  it("compares links with the first count, and gives both counts when there are too few for a percent", () => {
+    const words = (first, last) => linksHeadline({ first, last, since: "Oct 7" }).say;
+    expect(linksHeadline({ first: 200, last: 150, since: "Oct 7" })).toEqual({ say: "Links are down 25%", sub: "Links to our site since Oct 7" });
+    expect(words(200, 204)).toBe("Links held steady");
+    expect(words(12, 15)).toBe("Links went from 12 to 15");
+    expect(words(12, 12)).toBe("Links held at 12");
   });
 
   it("puts being left out before being named, and a drop before a rank", () => {

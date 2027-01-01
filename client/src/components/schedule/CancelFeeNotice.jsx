@@ -62,7 +62,6 @@ export default function CancelFeeNotice({ serviceId, scope = 'this_only', action
   const labelClass = tone === 'charge' ? 'text-alert-fg' : 'text-ink-primary';
   return (
     <div
-      className="rounded-[14px] border border-solid border-[var(--border-default)] px-3 py-2"
       role="status"
       aria-live="polite"
       data-testid="cancel-fee-notice"
