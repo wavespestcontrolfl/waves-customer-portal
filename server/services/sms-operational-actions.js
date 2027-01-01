@@ -600,7 +600,8 @@ const REVIEW_REASONS = Object.freeze({
 // label gets its own words (Codex #6414 r3).
 const UNCERTAIN_DURATION_REASON = 'it is not clear if this is lasting or just for one visit';
 function reviewReason(f) {
-  if (f.outcome === 'temporary_instruction' && f.duration === 'uncertain') return UNCERTAIN_DURATION_REASON;
+  // An unclear length alone saves a note, so a held one was stopped by its one-visit words.
+  if (f.outcome === 'temporary_instruction' && f.duration === 'uncertain' && !NOTE_FIELDS.has(f.field)) return UNCERTAIN_DURATION_REASON;
   return REVIEW_REASONS[f.outcome] || 'it needs a person to check it';
 }
 
