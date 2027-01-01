@@ -196,6 +196,11 @@ describe('no request limit for the Claude key', () => {
     expect(source.match(/const limiter = rateLimit\([\s\S]*?\n}\);/)?.[0]).toContain('|| isClaudeKeyRequest(req)');
   });
 
+  test('a Claude key past the end it was made with has no limit either; its row decides whether it works', () => {
+    const old = (over) => jwt.sign({ type: 'mcp_read', access: 'full', technicianId: OWNER.id, tokenVersion: 3, jti: 'old', exp: 1, ...over }, SECRET);
+    expect([old(), old({ type: 'mcp_cards' }), old({ type: 'access' }), old({ access: 'other' })].map((key) => isClaudeKeyRequest(request(key)))).toEqual([true, true, false, false]);
+  });
+
   test('a screen read_admin_data opens does not count against the owner\'s own login; a forged marker still does', () => {
     const { ADMIN_READ_HEADER, adminReadMarkerValue } = require('../utils/redact-request-url');
     const call = (marker, remoteAddress) => ({ method: 'GET', headers: { [ADMIN_READ_HEADER]: marker }, socket: { remoteAddress } });

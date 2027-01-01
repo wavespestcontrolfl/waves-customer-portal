@@ -44,7 +44,7 @@ const db = require('../models/db');
 const logger = require('../services/logger');
 const { isEnabled } = require('../config/feature-gates');
 const { noStore } = require('../middleware/no-store');
-const { verifyMcpAdminKey, mcpKeyEligible } = require('../services/mcp-admin-key');
+const { verifyMcpAdminKey, isFullKey, mcpKeyEligible } = require('../services/mcp-admin-key');
 const { keepPaths } = require('../utils/response-projection');
 const { recordToolEvent } = require('../services/intelligence-bar/tool-events');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
@@ -430,7 +430,7 @@ function toolsFor(actor) {
 }
 
 async function actorFor(decoded, tech) {
-  if (ClaudeAccess.isFullKey(decoded)) return ClaudeAccess.holderOf(decoded, tech);
+  if (isFullKey(decoded)) return ClaudeAccess.holderOf(decoded, tech);
   return mcpKeyEligible(tech, decoded.tokenVersion) ? { id: tech.id } : null;
 }
 
