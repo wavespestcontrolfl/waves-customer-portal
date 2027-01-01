@@ -691,7 +691,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const mine = await draft();
     const tied = await draft({ notes: `Setup fee from accepted estimate #${randomUUID()}` });
     const before = [await kept(mine), await kept(tied)];
-    for (const lines of [null, [], '[]', {}, [{}], [null], [{ ...LINE, unit_price: 0, amount: 0 }], [{ ...LINE, _kind: 'discount' }], [{ ...LINE, quantity: 0 }], [{ ...LINE, unit_price: 0.001, amount: 0 }], [LINE, { ...LINE, client_id: 'li_3', unit_price: -45, amount: -90 }], [{ ...LINE, client_id: `scheduled_${randomUUID()}_primary` }]]) expect((await change(mine, { line_items: lines })).status).toBe(409);
+    for (const lines of [null, [], '[]', {}, [{}], [null], [{ ...LINE, unit_price: 0, amount: 0 }], [{ ...LINE, _kind: 'discount' }], [{ ...LINE, quantity: 0 }], [LINE, { ...LINE, client_id: 'li_3', quantity: -1, amount: -45 }], [{ ...LINE, unit_price: 0.001, amount: 0 }], [LINE, { ...LINE, client_id: 'li_3', unit_price: -45, amount: -90 }], [{ ...LINE, client_id: `scheduled_${randomUUID()}_primary` }]]) expect((await change(mine, { line_items: lines })).status).toBe(409);
     expect((await change(mine, { notes: `accepted estimate #${randomUUID()}` })).status).toBe(409);
     for (const notes of ['Changed', null]) expect((await change(tied, { notes })).status).toBe(409);
     expect([await kept(mine), await kept(tied)]).toEqual(before);

@@ -232,7 +232,9 @@ describe("invoice row bar", () => {
       expect(document.body).not.toHaveTextContent(/review request/i);
       fireEvent.focus(screen.getByLabelText("Service"));
       fireEvent.change(screen.getByLabelText("Service"), { target: { value: "mosquito" } });
-      fireEvent.click(await screen.findByRole("button", { name: /Mosquito treatment/ }, { timeout: 3000 }));
+      const treatment = await screen.findByRole("button", { name: /Mosquito treatment/ }, { timeout: 3000 });
+      expect(screen.queryByText(/Mosquito (retired|fallback)/)).toBeNull();
+      fireEvent.click(treatment);
       expect(screen.getByLabelText("Price ($)")).toHaveValue(45);
       expect(calls().filter((path) => /customers\/search|\/ai$|admin\/services/.test(path))).toEqual([]);
     });
