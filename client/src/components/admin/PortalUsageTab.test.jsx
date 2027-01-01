@@ -47,6 +47,17 @@ describe("Portal usage look pass (2026-12-28 audit)", () => {
     expect(cells[0]).not.toHaveAttribute("data-label");
   });
 
+  it("offers the time to everyone, and whose use only to an admin", async () => {
+    adminFetch.mockResolvedValue(usage([]));
+    const { unmount } = render(<PortalUsageTab canAdmin />);
+    await screen.findByText("No page views in the last 30 days.");
+    expect(screen.getByLabelText("People")).toHaveValue("me");
+    unmount();
+    render(<PortalUsageTab canAdmin={false} />);
+    expect(screen.getByLabelText("Time")).toHaveValue("30");
+    expect(screen.queryByLabelText("People")).toBeNull();
+  });
+
   it("says an empty period in one line", async () => {
     adminFetch.mockResolvedValue(usage([]));
     render(<PortalUsageTab canAdmin />);
