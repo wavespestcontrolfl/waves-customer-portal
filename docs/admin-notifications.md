@@ -192,9 +192,15 @@ Kinds today:
   the app, once the staff session is verified; the address loses the param first). The answer waits outside
   the bell for whichever bell is on screen when it lands, so a bell the layout or a route change mounts again
   still shows it. A row that changed since the push answers 409 and the bell shows its list. Alerts raised through `raiseAdminAlert` ring the bell only and send no push.
+- A lasting request in a text or an email saves itself and rings nothing (`server/services/message-note-save.js`; owner
+  2027-01-01): special instructions, access, pet and parking notes get the customer's words as a new `[text <date>]` or
+  `[email <date>]` line, also when it is unclear whether it lasts. It saves only from the customer's main phone (an email:
+  an address on exactly one customer), for a customer with one home, and never with one-visit words. What it holds back
+  rings the bell below.
 - `text_note` (`server/services/sms-text-note-buttons.js`; owner 2026-11-02
   "C"): **Save to profile** and **One visit only** on the SMS reader's review bell ("Comms — check
-  <name>'s text note", `sms-property-instructions:<sms>`). Both are stored at raise; `visibleItems`
+  <name>'s text note", `sms-property-instructions:<sms>`) and the email reader's ("email note",
+  `email-property-instructions:<email>`). Both are stored at raise; `visibleItems`
   serves Save only while it would write something. Save re-reads the held-back facts of the bell's
   source text (`bellExceptions`, the set the bell rang for) and writes each through the SMS lane's
   shared compare-and-set writer (`data-hygiene/property-preferences.js`) under the
@@ -419,10 +425,10 @@ customer's message by this rule.
    A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.
-   A text-note bell (the SMS reader's "Comms — check <name>'s text note", `doneWhen: 'text_note_checked'`)
-   closes by itself (owner 2026-11-02), once both hold after the
-   bell: a person answered that customer (a text that reached them, a call a person made or took, or a
-   person's email) and a visit of that customer was completed, on any day. Either alone leaves it open.
+   A note bell (the text reader's "Comms — check <name>'s text note" and its email twin, `doneWhen: 'text_note_checked'`)
+   never closes by itself (owner 2027-01-01, which replaces his 2026-11-02 rule): an answer and a finished visit do not
+   save the note. It stays until somebody saves it, taps One visit only or marks it done. The 3-day and 30-day sweeps skip it
+   (`KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES`).
    The estimator's call bells (category `lead`, `estimator_engine`, a `callSid`: "Quote promised on call",
    "AI estimate draft needs review", the commercial scaffold) close by themselves, with no gate (owner
    2026-11-09), once a quote was handed off to the call's customer or lead (`handedOffWithin`, never

@@ -14,10 +14,12 @@ jest.mock('../services/llm/call', () => ({ dispatchWithFallback: jest.fn() }));
 jest.mock('../utils/cron-lock', () => ({ runExclusive: jest.fn((name, work) => work()) }));
 jest.mock('../services/notification-service', () => ({
   notifyAdmin: jest.fn(),
+  markAdminDone: (...args) => jest.requireActual('../services/notification-service').markAdminDone(...args),
   // The real done writer: a system close is done, not just read (read is not done).
   _private: {
     doneColumns: (...args) => jest.requireActual('../services/notification-service')._private.doneColumns(...args),
     openToCloser: (...args) => jest.requireActual('../services/notification-service')._private.openToCloser(...args),
+    get NOTIFICATION_VERSION_SQL() { return jest.requireActual('../services/notification-service')._private.NOTIFICATION_VERSION_SQL; },
   },
 }));
 
@@ -123,6 +125,78 @@ postgres('Email commitments on PostgreSQL', () => {
     expect(row).toMatchObject({ email_id: email.id, party: 'waves', kind: 'send_estimate', channel: 'email' });
     expect(row.sms_context).toMatchObject({ channel: 'email', basis: 'request', customer_id: customerId });
     expect((await mockPg('emails').where({ id: email.id }).first()).operational_analysis).toMatchObject({ dropped: 0 });
+  });
+
+  // Owner 2027-01-01: a lasting request in an email saves itself as a text's does.
+  describe('a lasting request in an email', () => {
+    const NO_SPRAY = 'Please do not spray inside the garage or inside the pool cage';
+    const arrive = async ({ fact = {}, ...email } = {}) => {
+      const row = await insertEmail({ customer_id: customerId, classification: 'customer_request', body_text: NO_SPRAY, ...email });
+      const property = await mockPg('customer_properties').where({ customer_id: customerId, active: true }).first('id');
+      dispatchWithFallback.mockResolvedValueOnce({ ok: true, json: { obligations: [], additional_properties: [], facts: [{
+        field: 'special_instructions', value: row.body_text, quote: row.body_text, duration: 'uncertain', property_id: property.id, ...fact }] } });
+      await runEmailOperationalActions({ conn: mockPg });
+      return { row, read: (await mockPg('emails').where({ id: row.id }).first()).operational_analysis };
+    };
+    beforeEach(async () => {
+      await mockPg('customers').where({ id: customerId }).update({ email: 'Customer@example.invalid' });
+      await mockPg('customer_properties').where({ customer_id: customerId }).delete();
+      await mockPg('customer_properties').insert({ customer_id: customerId, is_primary: true, active: true,
+        address_line1: '100 Example Lane', city: 'Sarasota', zip: '34236' });
+    });
+
+    test('saves as a dated line under what is on file, with no alert', async () => {
+      await mockPg('property_preferences').insert({ customer_id: customerId, special_instructions: 'Text me first' });
+      const { row, read } = await arrive();
+      expect(read.facts).toMatchObject([{ field: 'special_instructions', outcome: 'applied' }]);
+      const day = require('../utils/datetime-et').etDateString(row.received_at);
+      expect((await mockPg('property_preferences').first()).special_instructions).toBe(`Text me first\n[email ${day}] ${NO_SPRAY}`);
+      expect((await mockPg('audit_log').where({ action: 'email.property_preference.updated' }).first()).metadata)
+        .toMatchObject({ email_id: row.id, field: 'special_instructions' });
+      expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+    });
+
+    test('a date in the quoted history below it does not make it a one-time request', async () => {
+      const { read } = await arrive({ body_text: `${NO_SPRAY}\n\nOn Tue, Sep 22, 2026 at 3:21 PM, Waves <contact@wavespestcontrol.com> wrote:\n> See you tomorrow`,
+        fact: { value: NO_SPRAY, quote: NO_SPRAY } });
+      expect(read.facts).toMatchObject([{ outcome: 'applied' }]);
+    });
+
+    test.each([
+      ['another sender in the thread', { from_address: 'someone@example.invalid' }, 'contact_authority'],
+      ['one-visit words in the subject', { subject: 'For tomorrow only' }, 'temporary_instruction'],
+    ])('%s: nothing is saved and one alert rings that never quotes the email', async (_, over, outcome) => {
+      const { row, read } = await arrive(over);
+      expect(read.facts).toMatchObject([{ outcome }]);
+      expect(await mockPg('property_preferences')).toHaveLength(0);
+      expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+      const [, title, body, opts] = NotificationService.notifyAdmin.mock.calls[0];
+      expect(title).toMatch(/email note$/);
+      expect(opts).toMatchObject({ dedupeKey: `email-property-instructions:${row.id}`, metadata: { email_id: row.id, buttons: { kind: 'text_note' } } });
+      expect(JSON.stringify([title, body, opts])).not.toContain('pool cage');
+    });
+
+    test('a one-visit request is not saved and rings nothing; a code is left to the code reader', async () => {
+      expect((await arrive({ fact: { duration: 'visit_only' } })).read.facts).toMatchObject([{ outcome: 'temporary_instruction' }]);
+      const body_text = 'Lockbox code is #0123';
+      expect((await arrive({ body_text, fact: { field: 'lockbox_code', value: '#0123', duration: 'durable' } })).read.facts).toEqual([]);
+      expect(await mockPg('property_preferences')).toHaveLength(0);
+      expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
+    });
+
+    test('Save to profile on the alert writes the email\'s words and closes it', async () => {
+      const { runAlertButton } = require('../services/admin-alert-buttons');
+      const real = jest.requireActual('../services/notification-service');
+      NotificationService.notifyAdmin.mockImplementation((...args) => real.notifyAdmin(...args));
+      const { row } = await arrive({ from_address: 'someone@example.invalid' });
+      const bell = await mockPg('notifications').first('id', mockPg.raw(`${real._private.NOTIFICATION_VERSION_SQL} AS version`));
+      const staff = '00000000-0000-4000-8000-000000000201';
+      expect(await runAlertButton({ notificationId: bell.id, actionId: 'save', version: bell.version, technicianId: staff, role: 'admin' }))
+        .toMatchObject({ status: 200, body: { success: true } });
+      const day = require('../utils/datetime-et').etDateString(row.received_at);
+      expect((await mockPg('property_preferences').first()).special_instructions).toBe(`[email ${day}] ${NO_SPRAY}`);
+      expect((await mockPg('notifications').first()).resolution).toBe('Saved to profile');
+    });
   });
 
   test('intake: an emailed payment question keeps the payment-answerable stamp SMS intake writes', async () => {
