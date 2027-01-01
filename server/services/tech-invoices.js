@@ -4,7 +4,7 @@
  * its files or reminders.
  * The routes mount billingAccess first (tech-billing.js: the switch, and the customer is on their route).
  */
-const { createHash, randomUUID } = require('node:crypto');
+const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('./technician-visit-scope');
@@ -52,7 +52,6 @@ function techInvoice(invoice, { payerBilled, readOnly, editable }) {
     payer_billed: payerBilled,
     read_only: readOnly,
     can_edit: !plan && editable,
-    edit_version: editVersion(invoice),
     // What the customer reads on the bill and in its email: invoices.notes is printed on both, it is no private note. The one that
     // ties a bill to its estimate is a record for our own code, so neither of them is shown it.
     notes: customerVisibleInvoiceNotes(invoice.notes), notes_locked: isAcceptMintNote(invoice.notes), email_message: invoice.email_message,
@@ -68,7 +67,7 @@ async function techInvoices(req, invoices) {
   // Every action proves a visit, so a customer they only added has none to act on yet.
   const visit = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ customer_id: invoices[0]?.customer_id || null })).first('id');
   const { ownedIds, unverifiable } = await require('./invoice-payer-ownership').liveInvoiceOwnership(invoices[0]?.customer_id, invoices, db, { byCandidatePayer: true });
-  const editable = await editableIds(db, req, invoices[0]?.customer_id, invoices);
+  const editable = await editableIds(db, invoices);
   const rows = [];
   for (const invoice of invoices) {
     const billed = unverifiable || ownedIds.has(String(invoice.id)) || invoiceWithdrawnFromCustomer(invoice)
@@ -261,30 +260,20 @@ function formLines(value) {
   return lines.map((line) => pick(line, LINE_KEYS));
 }
 
-// A line may name a home the technician may see: their customer's main one, or one on their route.
-const homesNamed = (lines) => lines.map((line) => line.property_id).filter(Boolean);
-async function offRouteHome(conn, req, customerId, options) {
-  const homes = await require('./customers/tech-customer-home').homesOnRoute(req, customerId, await conn('customer_properties').where({ customer_id: customerId, active: true }), conn, options);
-  return (id) => !homes.some((home) => home.id === id);
+// A line may name a home the technician may see: their customer's main one, or one on their route. Asked inside the save.
+async function refuseOtherHomes(trx, req, customerId, lines, refusal) {
+  const named = lines.map((line) => line.property_id).filter(Boolean);
+  if (!named.length) return;
+  const homes = await require('./customers/tech-customer-home').homesOnRoute(req, customerId, await trx('customer_properties').where({ customer_id: customerId, active: true }), trx, { lock: true });
+  if (!named.every((id) => homes.some((home) => home.id === id))) throw refused(refusal);
 }
-async function refuseOtherHomes(trx, req, customerId, lines) {
-  const named = homesNamed(lines);
-  if (named.length && named.some(await offRouteHome(trx, req, customerId, { lock: true }))) throw refused('That home is not on your route. Ask the office.');
-}
+const OTHER_HOME = 'That home is not on your route. Ask the office.';
 
-// Which of one customer's invoices they may edit. Not an annual prepay, which some older bills do not say themselves, nor a bill
-// that charges for a home off their route.
-async function editableIds(conn, req, customerId, invoices, options) {
+// Which of these invoices they may edit. An annual prepay is the office's, and some older ones do not say so themselves.
+async function editableIds(conn, invoices) {
   const prepaid = await conn('annual_prepay_terms').whereIn('prepay_invoice_id', invoices.map(({ id }) => id)).pluck('prepay_invoice_id');
-  const open = invoices.filter((invoice) => canEdit(invoice) && !prepaid.includes(invoice.id));
-  const named = (invoice) => homesNamed(linesOf(invoice.line_items));
-  const off = open.some((invoice) => named(invoice).length) ? await offRouteHome(conn, req, customerId, options) : () => false;
-  return new Set(open.filter((invoice) => !named(invoice).some(off)).map(({ id }) => id));
+  return new Set(invoices.filter((invoice) => canEdit(invoice) && !prepaid.includes(invoice.id)).map(({ id }) => id));
 }
-
-// What the form was opened on: an edit says it back, so one left open does not undo what the office changed since.
-const editVersion = ({ customer_id: customerId, line_items: lines, notes, email_message: message, due_date: due, total }) => createHash('md5')
-  .update(JSON.stringify([customerId, linesOf(lines), notes, message, due, total])).digest('hex');
 
 // A note that names an accepted estimate says its charges are on this bill: only our own code and the office write or change one.
 const namesEstimate = (notes) => Boolean(require('./setup-fee-alert-reconcile').acceptedEstimateIdFromNotes(notes));
@@ -301,7 +290,7 @@ async function techInvoiceCreate(req, res, next) {
     req.body = { ...pick(req.body, CREATE_BODY), lineItems };
     req.techHold = async (trx, { id }) => {
       await holdTheirs(trx, tech, id, 'create');
-      await refuseOtherHomes(trx, req, customerId, lineItems);
+      await refuseOtherHomes(trx, req, customerId, lineItems, OTHER_HOME);
     };
     answerSaved(req, res, { what: 'created invoice', did: () => 'created it' });
     return next();
@@ -324,10 +313,12 @@ async function techInvoiceEdit(req, res, next) {
     req.techHold = async (trx) => {
       await holdTheirs(trx, tech, id, 'edit');
       const now = await invoiceRow(id, trx);
-      if (!(await editableIds(trx, req, now.customer_id, [now], { lock: true })).has(id)) throw refused('This invoice is the office\'s to edit.');
-      // What their form was opened on, and what was judged above, is what is being changed.
-      if ([opened, editVersion(stored)].some((version) => version !== editVersion(now))) throw refused('This invoice changed. Open it again.');
-      await refuseOtherHomes(trx, req, now.customer_id, req.body.line_items || []);
+      if (!(await editableIds(trx, [now])).has(id)) throw refused('This invoice is the office\'s to edit.');
+      // What their form was opened on, and what was judged above, is what is being changed: one left open does not undo what the
+      // office changed since.
+      if ([opened, stored.updated_at.toISOString()].some((version) => version !== now.updated_at.toISOString())) throw refused('This invoice changed. Open it again.');
+      await refuseOtherHomes(trx, req, now.customer_id, linesOf(now.line_items), 'This invoice charges for a home off your route. Ask the office to edit it.');
+      await refuseOtherHomes(trx, req, now.customer_id, req.body.line_items || [], OTHER_HOME);
     };
     answerSaved(req, res, { what: 'changed invoice', did: () => 'changed it' });
     return next();

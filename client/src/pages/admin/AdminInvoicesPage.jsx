@@ -4826,6 +4826,9 @@ function PaymentPlanModal({
   );
 }
 
+// A bill with a line for a home a technician does not visit is refused when saved (server/services/tech-invoices.js): said first.
+const namesOtherHome = (invoice, homes) => (invoice?.line_items || []).some((line) => line.property_id && !homes.some(({ id }) => id === line.property_id));
+
 // ── Create Invoice ──
 function CreateInvoice({
   showToast: reportToast,
@@ -5219,6 +5222,7 @@ function CreateInvoice({
           ? data.properties
           : [];
         setCustomerProperties(properties);
+        if (!office && namesOtherHome(editInvoice, properties)) setActionError("This invoice charges for a home off your route. Ask the office to edit it.");
         // Edit mode never rewrites the loaded lines (the save's dirty check
         // compares them to the stored baseline) and defaults nothing.
         if (properties.length < 2 || editMode) return;
@@ -6244,7 +6248,7 @@ function CreateInvoice({
         notes: notes || null,
         email_message: emailMessage || null,
         due_date: dueDate,
-        edit_version: editInvoice.edit_version, // on a technician's copy: what this form was opened on
+        edit_version: office ? undefined : editInvoice.updated_at, // what this form was opened on
       };
       // Only send line_items when they actually changed. An unchanged save
       // (e.g. due-date only) skips the server retotal, so a draft that carries

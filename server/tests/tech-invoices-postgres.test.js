@@ -90,7 +90,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     return titles;
   };
   // An edit as the form sends it: with what it was opened on.
-  const change = async (invoice, body) => call('PUT', `/invoices/${invoice.id}`, { edit_version: (await call('GET', `/invoices/${invoice.id}?full=1`)).body.edit_version, ...body });
+  const change = async (invoice, body) => call('PUT', `/invoices/${invoice.id}`, { edit_version: (await call('GET', `/invoices/${invoice.id}?full=1`)).body.updated_at, ...body });
   const upload = () => { const form = new FormData(); form.append('attachments', new Blob(['%PDF-1.4 x']), 'note.pdf'); return form; };
 
   // Every route this opens, by what it is asked for.
@@ -701,8 +701,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const away = { ...LINE, property_id: other.id };
     expect((await change(mine, { line_items: [LINE, away] })).status).toBe(409);
     await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([LINE, away]) });
-    for (const copy of [(await call('GET', `/invoices/${mine.id}?full=1`)).body, (await call('GET', `/invoices?customerId=${mine.customer_id}`)).body.invoices[0]]) expect(copy.can_edit).toBe(false);
-    expect((await change(mine, { line_items: [LINE] })).status).toBe(409);
+    for (const body of [{ line_items: [LINE] }, { notes: 'Changed' }]) expect((await change(mine, body)).body.error).toMatch(/charges for a home off your route/);
     // Nor an annual prepay that does not say so itself.
     const prepay = await draft();
     await db('annual_prepay_terms').insert({ customer_id: prepay.customer_id, prepay_invoice_id: prepay.id, plan_label: 'Synthetic', term_start: etDateString(), term_end: '2099-01-01', prepay_amount: 90, status: 'payment_pending' });
@@ -710,9 +709,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await change(prepay, { notes: 'Changed' })).status).toBe(409);
     // A form left open while the office changed the bill, and one that does not say what it was opened on.
     const open = await draft();
-    const { edit_version: opened } = (await call('GET', `/invoices/${open.id}?full=1`)).body;
-    expect((await call('GET', `/invoices?customerId=${open.customer_id}`)).body.invoices[0].edit_version).toBe(opened);
-    await db('invoices').where({ id: open.id }).update({ line_items: JSON.stringify([LINE, { ...LINE, client_id: 'li_2', description: 'Ant treatment' }]), total: 180 });
+    const { updated_at: opened } = (await call('GET', `/invoices/${open.id}?full=1`)).body;
+    expect((await call('GET', `/invoices?customerId=${open.customer_id}`)).body.invoices[0].updated_at).toBe(opened);
+    await db('invoices').where({ id: open.id }).update({ line_items: JSON.stringify([LINE, { ...LINE, client_id: 'li_2', description: 'Ant treatment' }]), total: 180, updated_at: new Date() });
     for (const version of [opened, undefined]) expect((await change(open, { line_items: [LINE], edit_version: version })).status).toBe(409);
     expect((await row('invoices', open.id)).total).toBe('180.00');
     // Changed by the office as it is saved.
