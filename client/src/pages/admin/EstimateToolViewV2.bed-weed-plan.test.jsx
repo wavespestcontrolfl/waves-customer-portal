@@ -37,7 +37,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localS
 const calls = () => fetchMock.mock.calls.filter(([url]) => String(url).endsWith("/calculate-estimate")).map(([, init]) => JSON.parse(init.body));
 const open = () => render(<MemoryRouter><EstimateToolViewV2 initialAddress="500 Example Court, Venice, FL 34285" /></MemoryRouter>);
 const plan = { name: "Bed Weed Control" };
-const generate = () => fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
+const generate = () => fireEvent.click(screen.getByRole("button", { name: /^(Generate|Regenerate)$/ }));
 
 it("is not offered while the switch is off", async () => {
   items = [];
