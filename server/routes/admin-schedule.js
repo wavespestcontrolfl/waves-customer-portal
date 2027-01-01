@@ -13306,8 +13306,40 @@ async function assertStillUnsharedForReassign(trx, serviceId, seenVisitId) {
   }
 }
 
+// The per-row edit below must not move, reassign or text: the move after it does.
+const EDIT_MOVE_KEYS = ['scheduledDate', 'windowStart', 'windowEnd', 'technicianId', 'assignmentScope', 'notifyCustomer'];
+
+// What "Move both" cannot carry in the same save: [is it in this save, what staff do instead].
+const linkedEditProblem = (body, changes) => [
+  [!(changes.date || changes.start) || changes.intake.clearBoth, 'Pick a new date or time to move these jobs.'],
+  [changes.length, "Moving the jobs together keeps each one's length. Change the length in its own save."],
+  [body.propertyId !== undefined, 'Change the address in its own save, then move the jobs.'],
+  [changes.technician && normalizeAssignmentScope(body.assignmentScope) !== 'this_only', 'Moving the jobs together changes the technician for these visits only. Change later visits in their own save.'],
+  [changes.date && body.isRecurring === true && body.spawnRecurringChildren === true, "Make this visit recurring in its own save, then move the jobs: the plan is built from the visit's date."],
+].find(([found]) => found)?.[1];
+
+// `linkedStamp`: "Move both" for linked jobs (linked-visits-move.js). Checked before any write; runs after the details save and
+// answers as `comboMove`, like a shared stop's move.
+async function planLinkedEditMove(req) {
+  const { body, params: { id } } = req;
+  const row = await db('scheduled_services').where({ id })
+    .first('id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes', 'technician_id');
+  const changes = row && comboEditChanges(body, row);
+  const problem = changes ? linkedEditProblem(body, changes) : 'Pick a new date or time to move these jobs.';
+  if (problem) throw httpError(422, `${problem} Nothing was changed.`);
+  const newDate = validScheduleDate(changes.date ? body.scheduledDate : dateOnly(row.scheduled_date));
+  if (!newDate) throw httpError(400, 'That date is not a current or future date.');
+  const run = await require('../services/linked-visits-move').planMoveAfterEdit(req, id, {
+    stamp: body.linkedStamp, newDate, newWindow: { start: normalizeHHMM(changes.start ? changes.intake.windowStart : row.window_start) },
+    notifyCustomer: body.notifyCustomer === true, technicianId: changes.technician ? body.technicianId || null : undefined, body: comboAskedTimeBody(body),
+  });
+  for (const key of EDIT_MOVE_KEYS) delete body[key];
+  return { commit: async () => ({ status: 200, body: await run() }) };
+}
+
 async function planComboEditMove(req) {
-  const body = req.body || {};
+  const { body } = req;
+  if (typeof body.linkedStamp === 'string') return planLinkedEditMove(req);
   const choice = body.comboMove;
   if (choice === undefined) {
     await refuseUnchosenComboReassign(req);
@@ -13438,8 +13470,7 @@ async function planComboTogetherMove(req, row, changes, shown) {
   if (!planned.plan) {
     throw Object.assign(httpError(planned.status, `${planned.body.error} Nothing was changed.`), planned.body.code ? { code: planned.body.code } : {});
   }
-  // The per-row edit below must not move, reassign or text: the move does.
-  for (const key of ['scheduledDate', 'windowStart', 'windowEnd', 'technicianId', 'assignmentScope', 'notifyCustomer']) delete req.body[key];
+  for (const key of EDIT_MOVE_KEYS) delete req.body[key];
   return {
     commit: () => runPlannedVisitMove({ plan: planned.plan, serviceId: row.id, newDate, reasonCode: 'admin', notifyCustomer, actor }),
   };
