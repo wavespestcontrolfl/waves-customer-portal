@@ -90,7 +90,7 @@ const { customerCopyViolations } = require('./technician-report-copy');
 const { detectServiceLine } = require('./service-line-configs');
 const { FACTS: REGISTER_FACTS } = require('../email-division/fact-register-data');
 const { INTERESTING_TIPS } = require('./interesting-tips');
-const { GENERAL_PEST_SERVICES, NATIVE_ROACH_SERVICES } = require('./tip-services');
+const { GENERAL_PEST_SERVICES, MISTING_SERVICES, NATIVE_ROACH_SERVICES } = require('./tip-services');
 const { currentRestrictionPolicy } = require('../../config/irrigation-restrictions');
 
 // Owner 2026-12-21: when IRRIGATION_RESTRICTION_POLICY=none (unrestricted),
@@ -1005,7 +1005,7 @@ const TIPS = Object.freeze([
   {
     id: 'fa_spot_a_mound', group: 'fire_ants', label: "Show the kids what a mound looks like",
     keywords: ["kids", "stings", "pets", "mound", "yard"], lines: ["pest"], season: 'all',
-    services: ["fire_ant"],
+    services: ["fire_ant", "area_addon_fire_ant_yard"],
     sources: [{ fact: 'fact-fire-ant-mating-flights', label: 'UF/IFAS' }],
     sourcedCopy: "New fire ant mounds pop up after a rain for a reason. UF/IFAS says mating flights happen midday on warm, sunny days after rain, and new queens often land at the edge of a sidewalk, driveway or street. Show the kids what a mound looks like.",
     copy: "A fire ant mound is a loose pile of soil with no opening on top, and new ones pop up after a rain. Showing the kids what one looks like, and keeping pet bowls off the lawn, keeps stings down while the treatment works.",
@@ -1015,7 +1015,7 @@ const TIPS = Object.freeze([
   {
     id: 'bw_dont_seal_active', group: 'stinging', label: "Don't seal a gap bees are using",
     keywords: ["bees", "gap", "wall", "soffit", "seal"], lines: ["pest"], season: 'all',
-    services: ["bee_wasp_removal"],
+    services: ["bee_wasp_removal", "honey_bee_removal"],
     sources: [{ fact: 'fact-tip-bw-dont-seal-active', label: 'Florida Dept. of Agriculture', url: 'https://www.fdacs.gov/Consumer-Resources/Consumer-Rights-and-Responsibilities/Pest-Control/Honey-Bee-Removal-or-Eradication-in-Florida' }, { fact: 'fact-tip-bw-dont-seal-active-2', label: 'UF/IFAS', url: 'https://sfyl.ifas.ufl.edu/natural-resources/africanized-honey-bees/' }],
     sourcedCopy: "If bees are flying in and out of a gap in the wall or soffit, don't seal it or try to remove them. Florida's Department of Agriculture says never to remove a honey bee colony yourself, and UF/IFAS says a large share of wild colonies in South Florida are Africanized. Let me know first.",
     copy: "If bees are flying in and out of a gap in the wall or soffit, sealing it from outside traps them, and they look for another way out, sometimes into the house. Let me know first; the gap gets sealed once the colony is handled.",
@@ -1340,13 +1340,13 @@ const TIPS = Object.freeze([
   {
     id: 'ms_nozzles_clear', group: 'water', label: "Keep the nozzles clear",
     keywords: ["misting", "nozzle", "hedge", "blocked", "trim"], lines: ["mosquito"], season: 'all',
-    services: ["mosquito_misting_system"],
+    services: MISTING_SERVICES,
     copy: "A nozzle that a hedge has grown over sprays into the leaves in front of it and nowhere else. When the landscaping gets trimmed, ask for a hand's width of open space around each nozzle so the mist reaches the yard.",
   },
   {
     id: 'ms_mist_times', group: 'water', label: "Tell me when you use the yard",
     keywords: ["misting", "timer", "schedule", "lanai", "pool"], lines: ["mosquito"], season: 'all',
-    services: ["mosquito_misting_system"],
+    services: MISTING_SERVICES,
     copy: "The system mists on a timer, at the hours mosquitos are most active. If a cycle runs when you are usually out on the lanai or when the kids are in the pool, tell me, and I will move the times.",
   },
   {
