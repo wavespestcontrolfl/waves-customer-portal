@@ -158,7 +158,7 @@ const SERVICE = {
   fullAddress: '100 Sample Street, Bradenton, FL 34205',
   customerPhone: '+19415550100',
   timeLabel: '9:00 AM',
-  routedCustomerId: 'cust-preview',
+  routedCustomerId: 'cust-preview', traceEligible: false,
   routedScheduledDate: '2026-10-05',
   routedPropertyId: 'prop-preview',
   routedAddress: '100 Sample Street, Bradenton',
@@ -254,6 +254,7 @@ const quickAnswer = ({ productId, buy }) => {
 };
 
 const STATIC_RESPONSES = {
+  '/admin/visit-customer-info/svc-preview': () => ({ info: { customerId: 'cust-preview', editable: true, reason: null, secondHome: false, sprinklers: { irrigationRunMinutes: 20, irrigationZones: 6, wateringDays: ['Tue', 'Sat'], fromLastHome: false, version: 's1' } } }),
   '/admin/inventory/quick-order': (body) => (body ? quickAnswer(body) : quickOffers()),
   '/tech-tips': () => TIPS,
   '/lawn-reservice/fast-context': () => reserviceContext(),
@@ -362,12 +363,6 @@ async function arrange() {
   if (STATE !== 'confirmed') return;
   const tip = await until(() => buttonLabeled('Mow high') || Array.from(document.querySelectorAll('button')).find((b) => b.textContent.startsWith('Mow high')));
   tip?.click();
-  const search = await until(() => document.querySelector('input[type="search"]'));
-  if (search) {
-    typeInto(search, 'augustine');
-    const post = await until(() => Array.from(document.querySelectorAll('button')).find((b) => b.textContent.startsWith('Why St. Augustine')), 4000);
-    post?.click();
-  }
 }
 servePictures(CATALOG);
 

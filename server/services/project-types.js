@@ -601,7 +601,7 @@ const PROJECT_TYPES = {
       { key: 'station_actions', label: 'Station service performed', type: 'chips', section: 'Station inspection', options: [
         'Cleaned', 'Refilled', 'Reset', 'Secured', 'Relocated', 'Replaced', 'New station added',
       ] },
-      { key: 'bait_consumption', label: 'Bait consumption level', type: 'select', section: 'Bait & activity', options: [
+      { key: 'bait_consumption', detail: true, label: 'Bait consumption level', type: 'select', section: 'Bait & activity', options: [
         'None', 'Light', 'Moderate', 'Heavy', 'Empty',
       ] },
       { key: 'bait_replaced', detail: true, label: 'Bait replaced', type: 'select', section: 'Bait & activity', options: ['Yes', 'No'] },
@@ -1068,7 +1068,7 @@ const PROJECT_TYPES = {
         'Previous feeding evidence', 'Favorable moisture / soil conditions',
       ] },
       { key: 'active_station_location', label: 'Active station number / location', type: 'text', section: 'Termite activity', placeholder: 'Station #7, rear exterior wall…' },
-      { key: 'bait_consumption', label: 'Bait consumption', type: 'select', section: 'Bait condition', options: [
+      { key: 'bait_consumption', detail: true, label: 'Bait consumption', type: 'select', section: 'Bait condition', options: [
         'None — bait intact', 'Light feeding', 'Moderate feeding', 'Heavy feeding',
       ] },
       { key: 'bait_actions', detail: true, label: 'Bait service performed', type: 'chips', section: 'Bait condition', options: [

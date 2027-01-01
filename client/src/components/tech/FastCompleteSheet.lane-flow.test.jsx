@@ -129,7 +129,7 @@ describe('the lane record on the sheet', () => {
     const request = makeRequest();
     await openSheet(request);
     // Never the pest house mix.
-    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     addProduct('Temprid FX', '1');
     await generate();
     expect(request.bodies('/lane-facts')).toEqual([{ note: NOTE }]);
@@ -623,7 +623,7 @@ describe('the visit the tech tapped', () => {
     const visit = { ...VISIT, serviceType: 'Mud Dauber Removal', serviceKey: 'mud_dauber_removal', isCallback: true };
     const request = makeRequest({ visit, lane: 'mud_dauber_removal' });
     await openSheet(request, { ...SERVICE, serviceType: 'Mud Dauber Removal', laneKey: 'mud_dauber_removal' });
-    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     expect(screen.queryByText(/Taurus SC/)).toBeNull();
   });
 });
