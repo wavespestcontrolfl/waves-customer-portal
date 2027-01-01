@@ -674,6 +674,25 @@ function firstApplicationCandidateQuery(conn, {
   });
 }
 
+// For a list: the visits (of `visitIds`) that firstApplicationCandidateQuery could find any invoice for, in one read:
+// a stamped visit, or one whose customer has an invoice on a visit of the same estimate and day, in any status. Every
+// other visit has no combined invoice, so a list asks the full question only for these. A failed read throws; the
+// caller then asks for every visit.
+async function visitsWithFirstApplicationCandidate(visitIds, conn = db) {
+  const ids = [...new Set(visitIds.filter(Boolean).map(String))];
+  if (!ids.length) return new Set();
+  const rows = await conn('scheduled_services as v')
+    .whereIn('v.id', ids)
+    .where((candidate) => candidate.whereNotNull('v.first_application_invoice_id').orWhereExists(
+      conn('invoices as i').join('scheduled_services as first_visit', 'i.scheduled_service_id', 'first_visit.id')
+        .whereRaw('i.customer_id = v.customer_id')
+        .whereRaw('first_visit.source_estimate_id = v.source_estimate_id')
+        .whereRaw('first_visit.scheduled_date = v.scheduled_date').select(conn.raw('1')),
+    ))
+    .select('v.id');
+  return new Set(rows.map((row) => String(row.id)));
+}
+
 async function findFirstApplicationInvoiceForEstimateService(svc, conn = db, { lockRows = false, noWait = false } = {}) {
   const sourceEstimateId = svc?.source_estimate_id;
   const customerId = svc?.customer_id;
@@ -1019,6 +1038,7 @@ module.exports = {
   // Shared with billing-lane.js's REFUSE-AFTER-A-VOID guard so the lookup and
   // its void fallback can never disagree about which rows form the group.
   firstApplicationCandidateQuery,
+  visitsWithFirstApplicationCandidate,
   readFirstApplicationStamp,
   isPricedCoveredMemberVisit,
   refuseCoveredMemberMintInTrx,
