@@ -106,4 +106,33 @@ const { randomBytes } = require('crypto');
     // Each was unpacked about 20 times: 40 estimates were over 5,000 pages.
     expect(await pagesRead(/linked_lead_id/, () => estimateSends(trx, many))).toBeLessThan(2000);
   });
+
+  test('an email to a lead counts as contact unless the link outreach job sent it, and pitches are not gone through for each email', async () => {
+    const { loadLeadReachStats } = require('../services/lead-reach-stats');
+    const mail = (to, fields = {}) => trx('emails').insert({
+      gmail_id: randomBytes(8).toString('hex'), gmail_thread_id: randomBytes(8).toString('hex'), from_address: 'office@example.invalid',
+      to_address: `Made Up <${to.email.toUpperCase()}>`, cc_address: '', bcc_address: '', label_ids: JSON.stringify(['SENT']), received_at: new Date(asked.getTime() + 300000), ...fields,
+    });
+    const pitch = (ref) => trx('seo_link_prospects').insert({ target_domain: `${ref}.example.invalid`, target_page: '/', outreach_thread_ref: ref });
+    const cohort = [];
+    for (let i = 0; i < 4; i += 1) cohort.push(await lead({ email: `made.up.${i}@example.invalid` }));
+    await mail(cohort[0]);
+    await mail(cohort[1], { gmail_thread_id: 'made-up-thread' });
+    await pitch('made-up-thread');
+    await mail(cohort[2], { gmail_id: 'made-up-message' });
+    await pitch('made-up-message');
+    expect(await loadLeadReachStats(cohort, { conn: trx })).toMatchObject({ cohort: 4, reachedWithin: 1, neverReached: 3 });
+
+    for (let i = 0; i < 100; i += 1) await mail(cohort[0]);
+    await trx.raw("INSERT INTO seo_link_prospects (target_domain, target_page) SELECT i || '.example.invalid', '/' FROM generate_series(1, 500) i");
+    await trx.raw('ANALYZE emails');
+    await trx.raw('ANALYZE seo_link_prospects');
+    let seen;
+    trx.on('query', (q) => { if (/outreach_thread_ref/.test(q.sql)) seen = q; });
+    await loadLeadReachStats(cohort, { conn: trx });
+    const { rows } = await trx.raw(`EXPLAIN (ANALYZE, FORMAT JSON) ${seen.sql.replace(/\$\d+/g, '?')}`, seen.bindings);
+    const thrownAway = (node) => (node['Rows Removed by Join Filter'] || 0) + (node.Plans || []).reduce((sum, child) => sum + thrownAway(child), 0);
+    // 100 emails by 500 pitches was 50,000 comparisons.
+    expect(thrownAway(rows[0]['QUERY PLAN'][0].Plan)).toBeLessThan(5000);
+  });
 });
