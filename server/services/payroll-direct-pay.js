@@ -61,12 +61,17 @@ const rowQuery = (conn, id) => conn('payroll_payments as p').join('payroll_check
   .select('p.*', 'c.status as check_status', 'c.net_cents', 'c.run_id', 't.mercury_recipient_id as current_recipient_id',
     conn.raw("to_char(c.pay_date, 'YYYY-MM-DD') as pay_date"));
 
+// The paychecks among these that a bank line in Bank Import already paid.
+const bankPaid = (conn, checkIds) => conn('bank_transactions').whereIn('matched_payroll_check_id', checkIds).select('matched_payroll_check_id as id');
+
 // Takes the row for this one send, or says why not.
 async function claim(trx, id, { clock, accountId }) {
   await lockPayrollMutations(trx);
   const now = clock(); // after the wait for the lock
-  const row = await rowQuery(trx, id).forUpdate('p').first();
+  const row = await rowQuery(trx, id).forUpdate('p', 'c').first();
   if (!row) return { reason: 'already_taken' };
+  // Asked after the paycheck is locked: Bank Import locks it too when it links a payment made outside the portal.
+  if (await bankPaid(trx, [row.check_id]).first()) return { reason: 'already_paid' };
   const settings = await trx('payroll_auto_pay_settings').where({ id: 1 }).forUpdate().first();
   const week = await trx('payroll_auto_pay_weeks').where({ week_start: row.week_start }).forUpdate().first();
   const sent = await trx('payroll_payments').where({ week_start: row.week_start, path: 'direct' }).whereNotNull('claimed_at')
@@ -95,4 +100,4 @@ async function sendDirectPayment(paymentId, { sendClient, readClient, conn = db,
   return dispatch(claimed.row, sendClient, conn);
 }
 
-module.exports = { ENV_CEILINGS, autoPayMode, limitsOf, recipientProblem, sendDirectPayment };
+module.exports = { ENV_CEILINGS, autoPayMode, limitsOf, recipientProblem, bankPaid, sendDirectPayment };
