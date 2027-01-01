@@ -720,7 +720,7 @@ router.delete('/expenses/:id', async (req, res, next) => {
 // ═══════════════════════════════════════════════════════════════
 
 // IRS deposits scheduled ahead (payroll-deposit-plan.js), under GATE_PAYROLL_TAX_CALENDAR like the rows they are.
-const depositPlanOn = () => typeof featureGates.payrollTaxCalendarLive === 'function' && featureGates.payrollTaxCalendarLive();
+const depositPlanOn = () => featureGates.payrollTaxCalendarLive();
 const depositPlans = () => require('../services/payroll-deposit-plan');
 
 // A failed estimate never hides the filings.
