@@ -540,19 +540,15 @@ async function findCapacitySlots(opts) {
     rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + 1;
   };
   const candidates = [];
-  const dates = enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends })
-    .filter((date) => date >= today && !blackout.has(date));
+  const dates = enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends }).filter((date) => date >= today && !blackout.has(date));
   const contexts = await loadRouteContexts(
     dates.flatMap((date) => techs.filter((tech) => !inactiveTechs.has(tech.id) && !absentDays.has(routeKey(date, tech)))
       .map((tech) => ({ date, tech }))),
     (date, tech) => loadArrivalRouteContext({ date, technicianId: tech.id, now, travel,
       excludeServiceIds: opts.excludeServiceIds,
       // The requesting estimate's OWN uncommitted hold must not occupy the
-      // route it is asking about (codex r16 P1) — the legacy/SSR page no
-      // longer adopts that hold, so a tight route could otherwise omit the
-      // customer's still-valid held window and leave nothing confirmable.
-      // loadArrivalRouteContext has always taken this option; capacity
-      // generation simply never passed it.
+      // route it is asking about (codex r16 P1), or a tight route omits the
+      // customer's still-valid held window and leaves nothing confirmable.
       excludeEstimateId: opts.excludeEstimateId,
       // The night tool's arrival search (findAvailableSlots below): the
       // arrival rules for this call alone (preserveCapacity, the per-call
@@ -568,16 +564,13 @@ async function findCapacitySlots(opts) {
       preserveCapacity: opts.arrivalSearch === true,
       planningMinutes: opts.arrivalSearch !== true || schedulingPlanMinutesOnly(),
       startPoints: opts.arrivalSearch === true,
-      // The van's departure (GATE_AUTO_DISPATCH_DAY_RULES): the night tool
-      // passes the Settings time; every other caller keeps 08:00.
+      // Van departure (GATE_AUTO_DISPATCH_DAY_RULES): the night tool's Settings time, else 08:00.
       vanDepartureMin: opts.arrivalSearch === true ? opts.departureMinutes : undefined,
-      // The tech Quick Move: today's route
-      // continues from the current stop, as on the non-capacity path above.
+      // Quick Move: today's route continues from the current stop, as above.
       fromActiveStop: opts.fromActiveStop === true,
       rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
       ...(opts.arrivalWindow?.serviceId ? {
         serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
-        // Same as the non-capacity path above.
         unit: opts.arrivalWindow.unit === true, alone: opts.arrivalWindow.alone === true,
       } : { prospective: { lat: opts.lat, lng: opts.lng, estimated_duration_minutes: durationMinutes,
         service_type: opts.serviceType || opts.serviceKey || requestedServices.map(row => row.service_type).join(' '),
