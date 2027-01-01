@@ -11,7 +11,8 @@
   asked for and more than 3 days after it was placed, with no ready email. Amazon: when Amazon emails that it is late. A new day from Amazon
   changes the words of the notice and does not ring again.
 - **Amazon canceled it:** what staff had marked as ordered goes back in the cart, with one notice. When only part was
-  canceled, only that part goes back and the rest is still on its way. SiteOne's canceled orders are in
+  canceled, only that part goes back and the rest is still on its way. That part
+  can be ordered again while the rest is out; every other request for the product still stops a second order. SiteOne's canceled orders are in
   [the order reader](2027-01-01-siteone-orders-read-from-the-account.md).
 - Amazon's emails count only for products we stock. The office buys other things there too.
 

@@ -170,6 +170,7 @@ const SKIP = !process.env.DATABASE_URL;
     await canceled();
     await returnCanceledAmazonOrders({ conn: mockTrx, now: NOW });
     const lines = await mockTrx('product_restock_requests').where({ product_id: productId }).orderBy('requested_quantity').select('status', 'source', 'requested_quantity');
+    expect((await mockTrx('product_restock_requests').where({ product_id: productId, status: 'open' }).first('metadata')).metadata.splitFrom).toBe(id);
     expect(lines.map(({ requested_quantity: amount, ...line }) => ({ ...line, amount: Number(amount) }))).toEqual([
       { status: 'ordered', source: 'auto_reorder', amount: 50 }, { status: 'open', source: 'admin_order_screen', amount: 100 },
     ]);

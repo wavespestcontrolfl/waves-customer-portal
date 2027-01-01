@@ -46,9 +46,9 @@ const stopMark = (now) => ({ why: 'store_canceled', at: now.toISOString() });
 
 // A line of ours as it was before it was ordered. One the portal would order by itself goes in the office's cart instead.
 function lineAgain(request, now) {
-  const { cart } = restockMeta(request.metadata);
+  const { cart, splitFrom } = restockMeta(request.metadata);
   const before = cart?.before;
-  return { ...keptOf(request), source: before?.source || OFFICE_CART, metadata: { ...(before?.cart ? { cart: before.cart } : {}), stop: stopMark(now) } };
+  return { ...keptOf(request), source: before?.source || OFFICE_CART, metadata: { ...(before?.cart ? { cart: before.cart } : {}), ...(splitFrom && { splitFrom }), stop: stopMark(now) } };
 }
 
 // A cart line for each of our products a store canceled, in the amount it canceled. `items`: { productId, quantity } in containers.
@@ -79,10 +79,11 @@ async function reopenBought(trx, live, stop, canceled) {
   const { lastManualAction: _bought, ...metadata } = restockMeta(live.metadata);
   const change = (values) => trx('product_restock_requests').where({ id: live.id }).update({ ...values, updated_at: new Date() });
   const amount = canceled ? convertInventoryQuantity(canceled.requested_quantity, canceled.unit, live.unit) : null;
-  // The store canceled only part of it: that part goes in the cart, and the rest is still on its way.
+  // The store canceled only part of it: that part goes in the cart, and the rest is still on its way. `splitFrom`: the rest
+  // does not hold this part's order back (live-restock-request.js exceptSplitRest).
   if (amount > 0 && Number(live.requested_quantity) - amount > 0.001) {
     await change({ requested_quantity: Number(live.requested_quantity) - amount });
-    return addLine(trx, { ...keptOf(live), requested_quantity: amount, source: OFFICE_CART, metadata: { stop } });
+    return addLine(trx, { ...keptOf(live), requested_quantity: amount, source: OFFICE_CART, metadata: { stop, splitFrom: live.id } });
   }
   if (await trx('vendor_orders').where({ restock_request_id: live.id }).first('id')) {
     await change({ status: 'cancelled' });
