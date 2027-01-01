@@ -4829,6 +4829,9 @@ function PaymentPlanModal({
 // A bill with a line for a home a technician does not visit is refused when saved (server/services/tech-invoices.js): said first.
 const namesOtherHome = (invoice, homes) => (invoice?.line_items || []).some((line) => line.property_id && !homes.some(({ id }) => id === line.property_id));
 
+// The note that ties a bill to its estimate is not on a technician's copy, so their form has no Notes box for that bill.
+const UnlessNotesLocked = ({ invoice, children }) => (invoice?.notes_locked ? null : children);
+
 // ── Create Invoice ──
 function CreateInvoice({
   showToast: reportToast,
@@ -6248,7 +6251,7 @@ function CreateInvoice({
         notes: notes || null,
         email_message: emailMessage || null,
         due_date: dueDate,
-        edit_version: office ? undefined : editInvoice.updated_at, // what this form was opened on
+        edit_version: editInvoice.updated_at, // what this form was opened on: a technician's save is held to it
       };
       // Only send line_items when they actually changed. An unchanged save
       // (e.g. due-date only) skips the server retotal, so a draft that carries
@@ -7368,7 +7371,7 @@ function CreateInvoice({
                 ))}
               </div></OfficeOnly>
             )}
-            {!editInvoice?.notes_locked && <BoxWithTools value={notes} busy={aiNotesLoading} tools={<>
+            <UnlessNotesLocked invoice={editInvoice}><BoxWithTools value={notes} busy={aiNotesLoading} tools={<>
               <OfficeOnly><AiWriteButton
                 disabled={builderBusy || dictationPending}
                 loading={aiNotesLoading}
@@ -7395,7 +7398,7 @@ function CreateInvoice({
                   disabled={builderBusy}
                 />
               </Field>
-            </BoxWithTools>}{" "}
+            </BoxWithTools></UnlessNotesLocked>{" "}
           </div>{" "}
           {emailMessageEnabled && (
             <div
