@@ -1981,67 +1981,13 @@ function formatEditStatusLabel(raw) {
   return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-const editorSections = [
-  ["services", "Services"], ["location", "Address"], ["time", "Time"], ["notes", "Notes"],
-];
-
 const editorAction = {
   minHeight: 44, padding: "10px 12px", borderRadius: 10, cursor: "pointer",
   background: "var(--waves-gold)", color: "var(--waves-gold-ink)",
   border: "1px solid var(--waves-gold-border)", fontSize: 14, fontWeight: 600,
 };
 
-// Equal widths while they fit; the phone bar scrolls when they do not.
-const editorBarAction = { ...editorAction, flex: "1 0 0", minWidth: "max-content", whiteSpace: "nowrap" };
-
-function AppointmentSections() {
-  const jump = (button, key) => {
-    const header = button.closest("[data-editor-header]");
-    const pane = header.parentElement;
-    const heading = pane.querySelector(`[data-editor-section="${key}"]`);
-    if (!heading) return;
-    heading.focus({ preventScroll: true });
-    pane.scrollTop += heading.getBoundingClientRect().top - header.getBoundingClientRect().bottom - 12;
-  };
-  return (
-    <nav aria-label="Appointment sections" className="flex gap-1 mt-1">
-      {editorSections.map(([key, text]) => (
-        <button key={key} type="button" className="min-h-11 flex-1 rounded-lg text-14 font-medium u-focus-ring"
-          style={{ background: "var(--waves-ice, #E3F5FD)", color: "var(--waves-ocean, #065A8C)", border: "1px solid var(--waves-ice-border, #B8E3FA)", padding: "0 4px" }} onClick={event => jump(event.currentTarget, key)}>
-          {text}
-        </button>
-      ))}
-    </nav>
-  );
-}
-
-const EDIT_MODAL_COMPLETE_BLOCKED = new Set(["completed", "cancelled", "canceled", "skipped", "no_show"]);
-
-function EditModalCompleteButton({ service, onComplete, busy, confirmLeave, className = "font-medium flex-1 md:flex-initial", style }) {
-  if (!onComplete || EDIT_MODAL_COMPLETE_BLOCKED.has(String(service?.status || ""))) return null;
-  const disabled = Boolean(busy?.saving || busy?.newPayerSaving);
-  return (
-    <button
-      type="button"
-      onClick={async (event) => {
-        event.currentTarget.focus({ preventScroll: true });
-        if (await confirmLeave()) onComplete(service);
-      }}
-      disabled={disabled}
-      className={className}
-      style={{
-        ...editorAction,
-        ...style,
-        cursor: disabled ? "wait" : "pointer",
-        opacity: disabled ? 0.6 : 1,
-        whiteSpace: "nowrap",
-      }}
-    >
-      Complete visit
-    </button>
-  );
-}
-
+import { CancelAppointmentButton, EditBottomBar, EditHeader } from "../../components/schedule/edit-appointment/EditFrame";
 import { CardSetupButton, useDiscountEntry, useJobCostRetry, useLeaveEditor } from "../../components/schedule/AppointmentDialogs";
 
 export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete, onAddressChanged }) {
@@ -4878,6 +4824,13 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     );
   };
 
+  const saveHeld = stackingUnconfirmedBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered;
+  const editActions = {
+    service, saving, onComplete, confirmLeave, busy: saving || newPayerSaving,
+    hold: { payment: saveHeld || takePaymentBlocksSave, save: saveHeld || moneyPreviewBlocksSave },
+    onTakePayment: () => linkedEdit.ask(handleSave, { takePayment: true }), onSave: () => linkedEdit.ask(handleSave),
+  };
+
   return createPortal(
     <div
       ref={editorRef}
@@ -4913,176 +4866,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
         data-testid="edit-appointment-body"
         style={{ height: "100%", overflow: "auto" }}
       >
-        <div
-          data-editor-header="" className={isMobile ? "flex flex-col gap-1" : "flex flex-col gap-3 md:flex-row md:items-center md:justify-between md:gap-4"}
-          style={{
-            position: "sticky",
-            top: 0,
-            zIndex: 3,
-            background: D.card,
-            borderBottom: `1px solid ${D.border}`,
-            boxShadow: "var(--waves-shadow-bar)",
-            padding: isMobile ? "12px 16px" : "14px 20px",
-            // Standalone/home-screen mode: keep the title/buttons below the
-            // iOS status bar (viewport-fit=cover lets content run under it).
-            paddingTop: isMobile ? "calc(12px + env(safe-area-inset-top, 0px))" : "calc(14px + env(safe-area-inset-top, 0px))",
-          }}
-        >
-          {" "}
-          <div className="min-w-0 flex-1">
-            {" "}
-            <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 12 }}>
-              <h2 id="edit-appointment-title" style={{ fontSize: isMobile ? 20 : 22, fontWeight: 700, color: D.heading, margin: 0 }}>
-                Edit appointment
-              </h2>
-              {isMobile && (
-                <button
-                  type="button"
-                  onClick={closeEditor}
-                  disabled={saving || newPayerSaving}
-                  style={{
-                    width: 44,
-                    height: 44,
-                    borderRadius: 'var(--corner-control, 4px)',
-                    background: "transparent",
-                    color: D.text,
-                    border: "none",
-                    fontSize: 22,
-                    lineHeight: 1,
-                    cursor: "pointer",
-                    flex: "0 0 auto",
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "center",
-                  }}
-                  aria-label="Close"
-                >
-                  ×
-                </button>
-              )}
-            </div>{" "}
-            <div
-              style={{
-                display: "flex",
-                alignItems: "center",
-                flexWrap: "wrap",
-                gap: 6,
-                marginTop: 4,
-                fontSize: 14,
-              }}
-            >
-              {" "}
-              <span
-                data-testid="edit-appointment-status"
-                style={{
-                  color: (service.status === "cancelled" || service.status === "canceled" || service.status === "no_show") ? D.red : D.teal,
-                  fontSize: 14,
-                  fontWeight: 700,
-                }}
-              >
-                {formatEditStatusLabel(service.status)}
-              </span>{" "}
-              <span style={{ color: D.muted }} aria-hidden="true">·</span>
-              <span
-                style={{
-                  color: D.text,
-                  fontSize: 14,
-                  overflowWrap: "anywhere",
-                  minWidth: 0,
-                }}
-              >
-                {customerName}
-              </span>{" "}
-              <ToldBadgeLegacy told={service.told} currentDate={service.scheduledDate} colors={D} />{" "}
-            </div>{" "}
-          </div>{" "}
-          {isMobile ? <AppointmentSections /> : (
-            <div
-              className="w-full md:w-auto"
-              style={{
-                display: "flex",
-                alignItems: "center",
-                gap: 8,
-                flexWrap: "wrap",
-                justifyContent: "flex-end",
-              }}
-            >
-              <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, newPayerSaving }} confirmLeave={confirmLeave} />{" "}
-              {canCancelAppointment && (
-                <button
-                  onClick={(event) => {
-                    event.currentTarget.focus({ preventScroll: true });
-                    setCancelOpen(true);
-                  }}
-                  disabled={saving}
-                  className="font-medium flex-1 md:flex-initial"
-                  style={{
-                    minHeight: 44,
-                    padding: "10px 14px",
-                    borderRadius: 'var(--corner-control, 4px)',
-                    background: "transparent",
-                    color: D.red,
-                    border: `1px solid ${D.alertBorder}`,
-                    fontSize: 14,
-                    cursor: saving ? "wait" : "pointer",
-                    opacity: saving ? 0.6 : 1,
-                    whiteSpace: "nowrap",
-                  }}
-                >
-                  Cancel appointment
-                </button>
-              )}{" "}
-              <button
-                onClick={() => linkedEdit.ask(handleSave, { takePayment: true })}
-                disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
-                className="font-medium flex-1 md:flex-initial"
-                style={{
-                  ...editorAction,
-                  cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
-                  opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {saving ? "Saving..." : "Save & take payment"}
-              </button>{" "}
-              <button
-                onClick={() => linkedEdit.ask(handleSave)}
-                disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
-                className="font-medium flex-1 md:flex-initial"
-                style={{
-                  ...editorAction,
-                  cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
-                  opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
-                  whiteSpace: "nowrap",
-                }}
-              >
-                {saving ? "Saving..." : "Save"}
-              </button>{" "}
-              <button
-                onClick={closeEditor}
-                disabled={saving || newPayerSaving}
-                className="font-medium"
-                style={{
-                  width: 44,
-                  height: 44,
-                  borderRadius: 'var(--corner-control, 4px)',
-                  background: "transparent",
-                  color: D.muted,
-                  border: "none",
-                  fontSize: 22,
-                  lineHeight: 1,
-                  cursor: "pointer",
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                }}
-                aria-label="Close"
-              >
-                ×
-              </button>{" "}
-            </div>
-          )}{" "}
-        </div>
+        <EditHeader
+          isMobile={isMobile} statusLabel={formatEditStatusLabel(service.status)} customerName={customerName}
+          badge={<ToldBadgeLegacy told={service.told} currentDate={service.scheduledDate} colors={D} style={{ border: "none", padding: 0 }} />}
+          onClose={closeEditor} onCancel={canCancelAppointment ? () => setCancelOpen(true) : null} actions={editActions}
+        />
         {saveError && <div ref={saveErrorRef} tabIndex={-1} role="alert" style={{ padding: "16px 20px", color: D.red, background: D.alertBg, borderBottom: `1px solid ${D.alertBorder}`, fontSize: 14 }}>{saveError}</div>}
         <div
           className="grid grid-cols-1 md:[grid-template-columns:340px_1fr]"
@@ -6476,79 +6264,11 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   Booked on {new Date(service.createdAt).toLocaleString()}
                 </div>
               )}
-              {isMobile && canCancelAppointment && (
-                <div style={{ marginTop: 20 }}>
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.currentTarget.focus({ preventScroll: true });
-                        setCancelOpen(true);
-                    }}
-                    disabled={saving}
-                    style={{
-                      width: "100%",
-                      minHeight: 44,
-                      padding: "0 14px",
-                      borderRadius: 'var(--corner-control, 4px)',
-                      background: "transparent",
-                      color: D.red,
-                      border: `1px solid ${D.alertBorder}`,
-                      fontSize: 14,
-                      fontWeight: 700,
-                      cursor: saving ? "wait" : "pointer",
-                      opacity: saving ? 0.6 : 1,
-                    }}
-                  >
-                    Cancel appointment
-                  </button>
-                </div>
-              )}
+              {isMobile && canCancelAppointment && <div className="mt-5"><CancelAppointmentButton className="w-full" onCancel={() => setCancelOpen(true)} saving={saving} /></div>}
             </section>{" "}
           </div>{" "}
         </div>{" "}
-        {isMobile && (
-          <div
-            data-testid="edit-mobile-bottom-bar"
-            className="flex u-scroll-strip [&>button]:outline-offset-[-2px]"
-            style={{
-              position: "sticky",
-              bottom: 0,
-              zIndex: 3,
-              background: D.card,
-              borderTop: `1px solid ${D.border}`,
-              padding: "12px 16px",
-              paddingBottom: "calc(12px + env(safe-area-inset-bottom, 0px))",
-              gap: 8,
-            }}
-          >
-            <button
-              type="button"
-              onClick={() => linkedEdit.ask(handleSave, { takePayment: true })}
-              disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
-              style={{
-                ...editorBarAction,
-                cursor: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
-                opacity: (saving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
-              }}
-            >
-              {saving ? "Saving..." : "Save & take payment"}
-            </button>
-            <button
-              type="button"
-              onClick={() => linkedEdit.ask(handleSave)}
-              disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
-              style={{
-                ...editorBarAction,
-                cursor: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? "wait" : "pointer",
-                opacity: (saving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) ? 0.6 : 1,
-              }}
-            >
-              {saving ? "Saving..." : "Save"}
-            </button>
-            <EditModalCompleteButton service={service} onComplete={onComplete} busy={{ saving, newPayerSaving }}
-              confirmLeave={confirmLeave} className="" style={editorBarAction} />
-          </div>
-        )}
+        {isMobile && <EditBottomBar actions={editActions} />}
       </div>{" "}
       {linkedEdit.question(handleSave)}
       {cancelOpen && (

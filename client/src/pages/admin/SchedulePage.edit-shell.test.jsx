@@ -595,9 +595,9 @@ it('jumps to the matching phone editor section without saving or losing focus', 
   vi.stubGlobal('innerWidth', 320);
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
-  const nav = screen.getByRole('navigation', { name: 'Appointment sections' });
+  const nav = screen.getByRole('tablist', { name: 'Appointment sections' });
   for (const [tab, heading] of [['Time', 'Date and time'], ['Notes', 'Notes'], ['Address', 'Location'], ['Services', 'Services and items']]) {
-    fireEvent.click(within(nav).getByRole('button', { name: tab }));
+    fireEvent.click(within(nav).getByRole('tab', { name: tab }));
     expect(screen.getByRole('heading', { name: heading })).toHaveFocus();
   }
   expect(writes()).toHaveLength(0);
