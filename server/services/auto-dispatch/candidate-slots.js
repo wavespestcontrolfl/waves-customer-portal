@@ -65,7 +65,6 @@ const {
   PACK_CLOSE_MIN,
   canShareHour,
   isHardConflictRow,
-  allSameCustomer,
   isSamePremiseSameHourPartner,
   coVisitSpillsIntoBlock,
   packingPolicyForTech,
@@ -75,7 +74,6 @@ const dryTime = require('./dry-time');
 const { serviceFamilyTieBreak, combineServiceTypes } = require('./service-category');
 const { loadStoredAddonsForIds, resolveCatalogFamilyLabel, attachStopCatalogFamilies } = require('../scheduling/family-tie-break');
 const mowingDays = require('./mowing-days');
-const southDayKept = require('./south-day-kept');
 const territory = require('../territory');
 const logger = require('../logger');
 
@@ -650,7 +648,7 @@ function sharedSlotFit(placement, overlaps, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return null;
   const { service, geo, cand, dayStopList, home, departureMin, shift } = sharedCtx;
   if (!cand?.technician_id || !geo || service?.visit_id != null) return null;
-  if (!allSameCustomer(overlaps, service.customer_id) || overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
+  if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
   const w = placement.windows[0];
   const ramp = sharedCtx.rampExtraMinutes;
   const candidateStop = withRamp({
@@ -1453,9 +1451,6 @@ async function movingUnitIds(service, ctx) {
 //     Lawn Care Service unit never lands on or next to a mowing day.
 //   wet_day (rain-term.js wetLandingDates, owner 2026-12-21): an outdoor visit never moves onto a
 //     forecast-wet day that is wetter than the day it leaves. A visit in conflict has to move, so it may still.
-//   south_day_kept (GATE_SOUTH_ZONE_DAY_FUNNEL, south-day-kept.js): a visit outside the
-//     funneled far-south zones never moves onto another DATE that holds a far-south stop
-//     (with GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of the slot's technician, or an unassigned one).
 //   other_tech (GATE_AUTO_DISPATCH_KEEP_TECH, ctx.keepTech): a visit that has
 //     a technician stays with that technician. An unassigned visit is not
 //     filtered.
@@ -1477,7 +1472,6 @@ const HARD_FILTERS = [
   ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs, h.ctx)],
   ['mowing_day', (slot, h) => mowingDays.blocksDay(slot.date, h.mowing)],
   ['wet_day', (slot, h) => !!h.wetDates && h.wetDates.has(slot.date)],
-  ['south_day_kept', (slot, h) => southDayKept.blocks(slot.date, h.south, slotTechId(slot))],
   ['other_tech', (slot, h) => h.ctx.keepTech === true && !!h.service.technician_id && String(slotTechId(slot)) !== String(h.service.technician_id)],
   ['other_territory', (slot, h) => !!h.territoryTechId && !isTerritoryHolder(slotTechId(slot), h)],
 ];
@@ -1921,8 +1915,6 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
   // The unit's mowing rule (mowing-days.js), or null when no member of the
   // unit is a Lawn Care Service visit.
   const mowing = await unitMowingRule(service, prefs, ctx);
-  // Far-south days stay far-south: null (rule off, a far-south visit, zone unresolved) = no filter.
-  const south = await southDayKept.ruleFor(service, ctx);
 
   const { dateFrom, dateTo } = searchWindow(service, ctx);
   if (dateFrom > dateTo) {
@@ -2007,7 +1999,6 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
     ...(ctx.keepTech === true ? { other_tech: 0 } : {}),
     ...(territoryTechId ? { other_territory: 0 } : {}),
     ...(mowing ? { mowing_day: 0 } : {}),
-    ...(south ? { south_day_kept: 0 } : {}),
   };
   // The current placement is read first: a visit in overlap also gets every
   // free same-day hour (conflictSameDaySlots), through the same filters.
@@ -2022,7 +2013,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
   ]);
   const admitted = flexRules.admit(slots.concat(sameDayConflictSlots, partnerStartSlots), drops);
   const hard = {
-    service, prefs, ctx, category, siblingDates, drops, territoryTechId, territoryCoverId: ctx.territoryCoverId || null, mowing, south, wetDates,
+    service, prefs, ctx, category, siblingDates, drops, territoryTechId, territoryCoverId: ctx.territoryCoverId || null, mowing, wetDates,
   };
   const candidates = admitted.map((slot) => candidateFromSlot(slot, hard)).filter(Boolean);
 

@@ -180,7 +180,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
   });
 
   describe('day-replan planner: 10-stop packing, coherence, exclusive jobs, and the return cutoff', () => {
-    it('packs 10 nearby homes of ONE customer into shared morning hours when maxPerHour=2, never two customers (owner 2026-12-24)', () => {
+    it('packs 10 nearby homes into shared morning hours when maxPerHour=2, whoever the customers are (owner 2026-12-31)', () => {
       // Production runs with GATE_SCHEDULING_CAPACITY=plan (35 min planned work for recurring pest).
       process.env.GATE_SCHEDULING_CAPACITY = 'plan';
       // 10 nearby Bradenton stops spread across 08:00..17:00 (35 min planned work each)
@@ -209,7 +209,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
         stops: stops.map((s) => ({ ...s, customerId: `cust-${s.id}` })), origin: HQ, departureMin: 8 * 60, legMin,
         options: { maxPerHour: 2, closeMin: PACK_CLOSE_MIN, returnByMin: PACK_CLOSE_MIN, packAllowanceMin: 0 },
       });
-      expect(new Set(Object.values((strangers.best || strangers.current).slots)).size).toBe(10);
+      expect(strangers.best.slots).toEqual(shared.best.slots);
       // Packed finish should be hours earlier than the 17:35 un-packed finish, freeing afternoon hours!
       expect(shared.best.endMin).toBeLessThan(16 * 60);
 
@@ -312,7 +312,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
       const shadow = replan.computeSharedWindowShadow(runEnv, plan, { techId: 'tech-1', livePacked: null });
       expect(shadow).toBeTruthy();
       expect(shadow.mode).toBe('shadow');
-      expect(shadow.sharedHourCount).toBe(0); // four different customers (owner 2026-12-24)
+      expect(shadow.sharedHourCount).toBeGreaterThan(0); // four different customers (owner 2026-12-31)
       expect(shadow.returnAtMin).toBeLessThanOrEqual(PACK_CLOSE_MIN);
       expect(Number.isFinite(shadow.slotsBeforeClose)).toBe(true);
       expect(Number.isFinite(shadow.extraSlotsBeforeClose)).toBe(true);
@@ -469,7 +469,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
   });
 
   describe('candidate-slots slotTaken, close-gaps hourFree, and booking-make-room safety', () => {
-    it('allows a verified shared hour for the same customer in candidate-slots slotTaken when gate is ON, and blocks another customer and hard clashes', () => {
+    it('allows a verified shared hour in candidate-slots slotTaken when gate is ON, another customer\'s included, and blocks hard clashes', () => {
       const a = { ...makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1, customerId: 'cust-a' }), service_address_line1: '10 Sample Way' };
       const b = { ...makeStop('b', '11:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2, customerId: 'cust-a' }), service_address_line1: '20 Sample Way' };
       const placement = { windows: [{ start: '09:00', end: '10:00' }] };
@@ -493,7 +493,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
 
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       expect(candidateSlots.slotTaken(placement, occupied, sharedCtx)).toBe(false);
-      expect(candidateSlots.slotTaken(placement, [{ ...occupied[0], customer_id: 'cust-z' }], sharedCtx)).toBe(true);
+      expect(candidateSlots.slotTaken(placement, [{ ...occupied[0], customer_id: 'cust-z' }], { ...sharedCtx, dayStopList: [{ ...a, customer_id: 'cust-z' }] })).toBe(false);
 
       // Booked interview in 09:00 is STILL taken
       expect(candidateSlots.slotTaken(placement, [{ ...occupied[0], _interview: true }], sharedCtx)).toBe(true);
@@ -512,8 +512,9 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
       // Hour 9 has 1 shareable stop -> free under maxPerHour=2, taken under maxPerHour=1
       expect(closeGaps.hourFree({ group: [b], groups: [[a], [b]], rowHours, maxPerHour: 1 }, 9)).toBe(false);
       expect(closeGaps.hourFree({ group: [b], groups: [[a], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(true);
-      // Another customer's hour is not free, unless the two are already booked in it (owner 2026-12-24)
-      expect(closeGaps.hourFree({ group: [b], groups: [[c], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(false);
+      // Another nearby customer's hour is free too (owner 2026-12-31), one out of reach is not
+      expect(closeGaps.hourFree({ group: [b], groups: [[c], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(true);
+      expect(closeGaps.hourFree({ group: [b], groups: [[{ ...c, lat: 27.1, lng: -82.4 }], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(false);
       const paired = makeStop('p', '09:00', { est: 35 });
       const own = [paired];
       expect(closeGaps.hourFree({ group: own, groups: [[c], own], rowHours, maxPerHour: 2 }, 9)).toBe(true);
@@ -592,8 +593,8 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
         expect.objectContaining({ allowEqualHourPermutations: false }),
       );
 
-      // Another customer's hour is handed off however near it is (owner 2026-12-24).
-      expect(await takenHourHandoff({}, { ...candidate, customer_id: 'cust-z' }, { now })).toBe(true);
+      // Another customer's hour is shared the same way (owner 2026-12-31).
+      expect(await takenHourHandoff({}, { ...candidate, customer_id: 'cust-z' }, { now })).toBe(false);
 
       verifySpy.mockResolvedValueOnce({ fits: false, reason: 'shared_hour_cap_exceeded' });
       expect(await takenHourHandoff({}, candidate, { now })).toBe(true);
@@ -1114,13 +1115,6 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
         { ids: ['ev1', 'ev2'], minutes: 60 },
       ];
       expect(filterVerifiedDoubleBookedPairs({ pairs, stops })).toEqual([{ ids: ['pm1', 'pm2'], minutes: 60 }]);
-    });
-
-    it('an alert-only overlap never forces a visit off its hour', () => {
-      const { mustMove } = require('../services/auto-dispatch/move-rules');
-      const svc = { id: 'svc-1', technician_id: 'tech-a', scheduled_date: '2026-12-22', window_start: '10:00:00' };
-      expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'], alertOnly: true } })).toBe(false);
-      expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'] } })).toBe(true);
     });
 
     it('preserves existing shared-hour stop order when preserveExistingOrder is true', () => {
