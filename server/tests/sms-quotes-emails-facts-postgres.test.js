@@ -41,6 +41,9 @@ postgres('quotes and emails a suggested reply can see', () => {
     ['one not opened', { status: 'sent', sent_at: at(11) }, 'was sent on December 11 and has not been opened'],
     ['one opened', { status: 'viewed', sent_at: at(11), viewed_at: at(12) }, 'they opened it on December 12'],
     ['one past its date', { status: 'sent', sent_at: at(11), expires_at: at(15) }, 'has expired'],
+    ['a failed send past its date', { status: 'send_failed', expires_at: at(15) }, 'did NOT go out'],
+    ['one closed without being sent', { status: 'expired', expires_at: at(15) }, 'was NEVER sent to them'],
+    ['one closed after being sent', { status: 'expired', sent_at: at(11), expires_at: at(15) }, 'was sent on December 11 and has expired'],
     ['a draft past its date', { status: 'draft', expires_at: at(15) }, 'has NOT been sent to them yet'],
     ['one accepted', { status: 'accepted', sent_at: at(11), accepted_at: at(13) }, 'was accepted on December 13'],
   ])('%s reads as it is', async (_label, fields, expected) => {

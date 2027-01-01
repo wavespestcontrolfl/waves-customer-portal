@@ -9,6 +9,7 @@ const logger = require('./logger');
 const { phoneIdentityKey } = require('../utils/phone');
 const { formatETDate } = require('../utils/datetime-et');
 const { gateEnvValue } = require('../config/feature-gates');
+const { expiredDispositionFor } = require('./estimate-disposition');
 
 const LOOKBACK_DAYS = 120;
 const EMAIL_LINES = 6;
@@ -26,11 +27,14 @@ const QUOTE_STATE = {
   accepted: (q) => `was accepted${on(q.accepted_at)}`,
   declined: (q) => `was declined${on(q.declined_at)}`,
   expired: (q) => `was sent${on(q.sent_at)} and has expired`,
+  expired_unsent: () => 'was NEVER sent to them, and it has expired',
 };
 
+const OUT = ['sent', 'viewed'];
 function quoteLine(quote, { rich, now }) {
-  const status = quote.sent_at || !['draft', 'scheduled'].includes(quote.status) ? rich.resolveEstimateStatus(quote, now) : quote.status;
-  const state = QUOTE_STATE[status];
+  // A draft or a failed send whose date has passed still never went out, and a quote the expiry job closed may never have been sent.
+  const status = OUT.includes(quote.status) ? rich.resolveEstimateStatus(quote, now) : quote.status;
+  const state = QUOTE_STATE[status === 'expired' && expiredDispositionFor(quote) === 'expired_unsent' ? 'expired_unsent' : status];
   if (!state) return '';
   const services = rich.extractEstimateServiceNames(quote).map((name) => rich.screenUntrustedLine(name, 60)).filter(Boolean).join(', ');
   return `- The quote${services ? ` for ${services}` : ''} started${on(quote.created_at)} ${state(quote)}.`;
