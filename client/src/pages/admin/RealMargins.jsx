@@ -162,6 +162,19 @@ function Ads({ ads, billed }) {
   );
 }
 
+/** Paid hours with no work in them. They are in no service. Not known is said as it is, never as $0. */
+function EmptyTime({ time: { reason, paidHours, emptyHours, cost } }) {
+  return (
+    <Card role="group" aria-label="Empty paid time" className="flex max-w-[720px] items-center justify-between gap-3 py-3 pl-4 pr-12">
+      <span>
+        <span className="block text-16 font-medium text-ink-primary">Empty paid time</span>
+        <span className="u-nums mt-1 block text-14 text-ink-secondary">{reason || `${Math.round(emptyHours)} of ${plural(Math.round(paidHours), "paid hour")}`}</span>
+      </span>
+      {reason ? <span className="shrink-0 text-14 text-ink-secondary">Not known</span> : <span className="u-nums shrink-0 text-16 font-semibold text-ink-primary">{money(cost)}</span>}
+    </Card>
+  );
+}
+
 function FreeVisits({ rows, driveMinutes }) {
   return (
     <Card role="group" aria-label="Cost of free visits" className="max-w-[720px] overflow-hidden">
@@ -182,6 +195,7 @@ function Margins({ value, old }) {
         {office && <Exhibit headline={office}><BarRows rows={office.rows} /></Exhibit>}
       </ChartSlides>
       <PlannedMargins services={value.planned} target={value.targetPct} />
+      {value.emptyTime && <EmptyTime time={value.emptyTime} />}
       <Ads ads={value.ads} billed={value.total.billed} />
       <FreeVisits rows={value.free} driveMinutes={value.plannedDriveMinutes} />
     </div>
