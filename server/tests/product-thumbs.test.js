@@ -205,7 +205,6 @@ test.each([
 // Supplies and hand tools, by the names on their rows (owner 2026-12-25).
 test.each([
   ['3M half-face respirator with pink/yellow cartridges', '3m-half-face-respirator-pink-yellow-cartridges'],
-  ['65-Gallon Fresh Water Tank', '65-gallon-fresh-water-tank'],
   ['AIDY-PRO hardware case (screws and anchors)', 'aidy-pro-hardware-case'],
   ['ASI 502 silicone sealant (10.2 oz)', 'asi-502-silicone-sealant'],
   ['Adjustable wrench (gray and orange grip)', 'adjustable-wrench-gray-and-orange-grip'],
@@ -455,7 +454,7 @@ test.each([
   ['Waves blank hat, Foremost 6526 perforated snapback', 'waves-blank-hat-foremost-6526'],
 ])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
-test.each(['Acelepryn G', 'Dismiss South', 'Termidor HE', '', null])('%s has no picture', (name) => {
+test.each(['65-Gallon Fresh Water Tank', 'Acelepryn G', 'Dismiss South', 'Termidor HE', '', null])('%s has no picture', (name) => {
   expect(productThumb(name)).toBeNull();
 });
 
