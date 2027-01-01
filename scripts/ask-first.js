@@ -7,10 +7,11 @@
  *
  * Give it a few words about the topic, or one file. It prints what is already settled, newest ruling
  * first: What's true now, the decision notes, dated rulings in other docs and in code comments, then the
- * files with what their top comment says and who uses them, matching switches, the portal look-ups that hold the live record, open PRs and recent merges.
+ * files with what their top comment says and who uses them, matching switches and whether they are on, the portal look-ups that hold
+ * the live record, other chats' notes, open PRs and recent merges. His word finds ours: "how far out" finds the ETA (SAME).
  *
  * It reads a fresh origin/main, not this checkout, and changes nothing. A search part that failed says so:
- * silence never means "nothing found". The words go to GitHub's search and to our portal, so never type a customer's name.
+ * silence never means "nothing found". When no part finds anything it ends with exit code 1: a failed search is not an answer. The words go to GitHub's search and to our portal, so never type a customer's name.
  */
 const { execFile, execFileSync } = require('child_process');
 const path = require('path');
@@ -19,6 +20,7 @@ const MAIN = 'refs/remotes/origin/main';
 const PORTAL = 'https://portal.wavespestcontrol.com/api/mcp-admin';
 const TRUE_NOW = 'docs/whats-true-now.md';
 const DECISIONS = 'docs/design/decisions/';
+const FACT_HOMES = 'docs/one-home-per-fact.md';
 const OLD_DECISIONS = 'docs/design/DECISIONS.md';
 const GATES = 'server/config/feature-gates.js';
 // Generated, or one line per switch: the SWITCHES part covers them.
@@ -28,7 +30,16 @@ const DATE = /\b20\d\d-[01]\d-[0-3]\d\b/g;
 const GONE = /\b(retired?|removed|no longer|never|dead|replace[sd]?|off the list|not sold)\b/i;
 const SETTLES = /\b(owner|adam|virginia|rulings?|retired?|removed|no longer)\b/i;
 const CODE = /\.(js|jsx|cjs|mjs|ts|css|sql|sh|yml|swift)$/;
-const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'does', 'did', 'how', 'why', 'what', 'when', 'should', 'can', 'our', 'any', 'still', 'about', 'not']);
+const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'are', 'was', 'does', 'did', 'how', 'why', 'what', 'when', 'should', 'can', 'our', 'any', 'still', 'about', 'not', 'yes', 'you', 'get', 'has', 'have', 'all', 'keep', 'only', 'want', 'need', 'there', 'who']);
+// Words that mean one thing here. Each is a start of a word, as stems() leaves it.
+const SAME = [
+  ['eta', 'arriv', 'how far'], ['truck', 'van', 'vehicl', 'fleet'], ['text', 'sms', 'messag'], ['repl', 'answer', 'respon'], ['invoic', 'bill'],
+  ['quot', 'estimat'], ['appointment', 'visit', 'book'], ['technician', 'tech'], ['staff', 'employe'], ['phon', 'voic', 'call'],
+  ['dispatch', 'schedul', 'rout'], ['remind', 'notif'], ['owe', 'balanc', 'unpaid'], ['stock', 'inventor'], ['warrant', 'guarante'],
+];
+const CODE_FILE = /^(server|client\/src|shared|scripts|ops)\/.*\.(js|jsx|mjs)$/;
+const NOTHING = 'NOTHING MATCHED ANYWHERE. This is a failed search, not an answer: try the words the screen or the code would use, one or two at a time.';
+const TEST_FILE = /\.test\.|\/(tests?|migrations|fixtures|__tests__)\//;
 const SHOWN = 8;
 const NEAR = 300; // words further apart than this are two subjects in one long paragraph
 const FILES_SHOWN = 5;
@@ -73,14 +84,27 @@ function readAll(root, files) {
 
 /** Plain stems: "Deposits" finds deposit, estimateDeposits and estimate-deposits. */
 function stems(text) {
-  const words = text.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z0-9]+/g) || [];
+  const words = text.replace(/\bhow (far|long)( out| away| until| till)?\b/gi, 'eta').replace(/\bminutes? (away|out)\b/gi, 'eta').replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase().match(/[a-z0-9]+/g) || [];
   const kept = words.filter((word) => word.length > 2 && !FILLER.has(word));
   return [...new Set(kept.map((word) => (word.length > 4 ? word.replace(/(ies|ing|ed|es|s|y|e)$/, '') : word)))];
 }
 
 // A short word must start a word ("ach" is not in "each"); a longer one may sit inside a name.
-const wordRx = (word) => new RegExp(word.length < 5 ? `(?<![a-z])${word}` : word, 'i');
-const hits = (text, words) => words.filter((word) => wordRx(word).test(text)).length;
+// The other words for the same thing count too.
+const startOf = (word) => (word.length < 5 ? `(?<![a-z])${word}` : word);
+const meanings = (word) => [word, ...(SAME.find((group) => group.some((one) => one === word || (one.length > 3 && word.startsWith(one)))) || []).filter((one) => one !== word)];
+const patterns = new Map();
+function wordRx(word) {
+  if (!patterns.has(word)) patterns.set(word, new RegExp(meanings(word).map(startOf).join('|'), 'i'));
+  return patterns.get(word);
+}
+const wordsIn = (text, words) => words.filter((word) => wordRx(word).test(text));
+const hits = (text, words) => wordsIn(text, words).length;
+/** What a set of words weighs: one that few of the lists hold counts for more. */
+function weigher(lists, words) {
+  const weight = new Map(words.map((word) => [word, Math.log((lists.length + 1) / (1 + lists.filter((list) => list.includes(word)).length)) + 0.01]));
+  return (found) => found.reduce((sum, word) => sum + weight.get(word), 0);
+}
 
 // ── rulings ─────────────────────────────────────────────────────────────
 
@@ -170,26 +194,28 @@ function fit(ruling, words) {
   const text = excerpt(ruling.text, words);
   const whole = ruling.date !== undefined; // a decision note or section is about one thing, so its words may be far apart
   const date = whole ? ruling.date : newestDate(text, ruling.today) || newestDate(ruling.under, ruling.today);
-  return { file: ruling.file, title: ruling.title, text, date, hits: date === undefined ? 0 : hits(`${name} ${whole ? ruling.text : text}`, words), about: hits(name, words) };
+  return { file: ruling.file, title: ruling.title, text, date, holds: date === undefined ? [] : wordsIn(`${name} ${whole ? ruling.text : text}`, words), about: hits(name, words) };
 }
 
 /**
  * Every dated ruling that holds the words, newest first. `about` has the words in its title or its file's
  * name, `gone` says that something was retired or replaced, and the rest only mention them.
- * When nothing holds all the words, the closest ones are given.
+ * When nothing holds all the words, the closest ones are given: rare words count for more than common ones.
  */
 function findRulings(root, words, today) {
-  const patterns = words.flatMap((word) => ['-e', word]);
-  const files = grepFiles(root, ['-i', ...patterns, MAIN, '--', '.', ...NOT_SEARCHED, ...LISTS]);
+  const wanted = words.flatMap(meanings).flatMap((word) => ['-e', word]);
+  const files = grepFiles(root, ['-i', ...wanted, MAIN, '--', '.', ...NOT_SEARCHED, ...LISTS]);
   const named = git(root, ['ls-tree', '-r', '--name-only', MAIN, '--', DECISIONS]).split('\n').filter((file) => hits(file, words));
   const texts = readAll(root, [...new Set([...files, ...named])].filter((file) => file !== `${DECISIONS}README.md`));
   const all = [...texts].flatMap(([file, text]) => rulingsIn(file, text, today)).map((ruling) => fit(ruling, words));
-  const best = Math.max(0, ...all.map((ruling) => ruling.hits));
-  const found = best ? all.filter((ruling) => ruling.hits === best) : [];
+  const complete = all.filter((ruling) => ruling.holds.length === words.length);
+  const weigh = weigher(all.map((ruling) => ruling.holds), words);
+  const best = Math.max(0, ...all.map((ruling) => weigh(ruling.holds)));
+  const found = complete.length ? complete : all.filter((ruling) => ruling.holds.length && weigh(ruling.holds) >= best * 0.9);
   found.sort((a, b) => b.date.localeCompare(a.date));
   const kind = (ruling) => (ruling.about === words.length && 'about') || (GONE.test(ruling.text) && 'gone') || 'mention';
   const of = (name) => found.filter((ruling) => kind(ruling) === name);
-  return { all: best === words.length, about: of('about'), gone: of('gone'), mention: of('mention') };
+  return { all: complete.length > 0, about: of('about'), gone: of('gone'), mention: of('mention') };
 }
 
 function trueNow(root, words) {
@@ -249,21 +275,22 @@ async function openPrs(gh, repo, words, files) {
   const prs = await everyPage(gh, `repos/${repo}/pulls?state=open&`);
   const checked = await Promise.all(prs.map(async (pr) => {
     const changed = (await everyPage(gh, `repos/${repo}/pulls/${pr.number}/files?`)).map((entry) => entry.filename);
-    const same = changed.filter((file) => files.includes(file));
-    const titled = words.length > 0 && hits(`${pr.title} ${pr.head.ref}`, words) === words.length;
-    return titled || same.length ? { number: pr.number, title: pr.title, same } : null;
+    return { number: pr.number, title: pr.title, ref: pr.head.ref, same: changed.filter((file) => files.includes(file)) };
   }));
-  return checked.filter(Boolean);
+  const titled = words.length ? closestOnes(checked, ({ title, ref }) => `${title} ${ref}`, words) : [];
+  return [...titled, ...checked.filter((pr) => pr.same.length && !titled.includes(pr))];
 }
 
 /** The last merges: of the file, or the ones with the words in their title. */
-async function merges(gh, repo, words, file) {
+async function merges(gh, repo, words, file, query) {
   if (file) {
     const commits = await gh([`repos/${repo}/commits`, '-f', `path=${file}`, '-f', `per_page=${SHOWN}`]);
     return commits.map((commit) => `${commit.commit.committer.date.slice(0, 10)} ${commit.commit.message.split('\n')[0]}`);
   }
-  const found = await gh(['search/issues', '-f', `q=repo:${repo} is:pr is:merged in:title ${words.join(' ')}`, '-f', 'sort=created', '-f', `per_page=${SHOWN}`]);
-  return found.items.map((pr) => `${pr.closed_at.slice(0, 10)} ${pr.title} (#${pr.number})`);
+  // GitHub wants whole words and at most five ORs, so it gets his own words, and the best titles are picked here.
+  const own = (query.match(/[A-Za-z0-9]+/g) || []).filter((word) => stems(word).length).slice(0, 6);
+  const found = await gh(['search/issues', '-f', `q=repo:${repo} is:pr is:merged in:title ${own.join(' OR ')}`, '-f', 'sort=created', '-f', 'per_page=100']);
+  return closestOnes(found.items, ({ title }) => title, words).slice(0, SHOWN).map((pr) => `${pr.closed_at.slice(0, 10)} ${pr.title} (#${pr.number})`);
 }
 
 // ── the answer ──────────────────────────────────────────────────────────
@@ -304,9 +331,9 @@ function fileLines({ file, says, users }) {
   return [`- ${file}`, says && `  Says: ${short(says, 600)}`, use && `  ${use}`].filter(Boolean);
 }
 
-/** The portal's own search: which look-ups and screens hold the answer. The key is the session's; curl, as it knows the session's proxy. */
-function askPortal(question) {
-  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'look_up', arguments: { question: question.slice(0, 200) } } });
+/** One portal look-up. The key is the session's; curl, as it knows the session's proxy. */
+function askPortal(name, args) {
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name, arguments: args } });
   return new Promise((resolve, reject) => {
     execFile('curl', ['-sS', '-f', '-m', '8', PORTAL, '-H', 'content-type: application/json', '-d', '@-'], (error, stdout) => {
       try {
@@ -325,6 +352,18 @@ const portalLines = ({ look_ups: tools = [], screens = [] }) => [
   ...screens.map(({ endpoint }) => `read_admin_data ${endpoint}`),
 ];
 
+const noteLines = ({ notes = [] }) => notes.slice(0, FILES_SHOWN).map(({ name, finished, next = '', links = [] }) => (
+  `${name}${finished ? ' (finished)' : ''}${next ? `. Next: ${short(oneLine(next), 160)}` : ''}${links.length ? ` ${links.slice(0, 2).join(' ')}` : ''}`));
+
+/** Each switch with what production says now, or that it could not be read. */
+async function switchLines(portal, names) {
+  return Promise.all(names.slice(0, SHOWN).map(async (name) => {
+    const { switches: found = [] } = await portal('explain_switch', { about: name });
+    const one = found.find((row) => row.switch === name);
+    return `${name}: ${one ? `${one.is_on ? 'ON' : 'OFF'}${one.set_to ? `, set to ${one.set_to}` : ''}. ${short(oneLine(one.what_it_does || ''), 200)}` : 'the portal does not know it, so it may not be live yet'}`;
+  }));
+}
+
 /** A GitHub or portal part: its lines, or that it could not be read. Never an empty answer for a failed look. */
 async function fromOutside(place, title, look) {
   try {
@@ -335,9 +374,33 @@ async function fromOutside(place, title, look) {
   }
 }
 
-function matchingFiles(tracked, words) {
-  const named = tracked.filter((file) => CODE.test(file) && !/\.test\.|\/(tests?|migrations|fixtures)\//.test(file) && hits(file, words) === words.length);
-  return named.sort((a, b) => a.length - b.length);
+/**
+ * Code files about the words, the best first: by name and by what the top comment says. A word that few files have counts for more,
+ * and one in the name for twice as much. A file with under half of what the words can weigh is not about them.
+ */
+function matchingFiles(root, tracked, words) {
+  const files = tracked.filter((file) => CODE_FILE.test(file) && !TEST_FILE.test(file) && file !== GATES);
+  const texts = readAll(root, files);
+  const about = files.map((file) => {
+    const says = topComment(texts.get(file));
+    return { file, named: wordsIn(path.basename(file), words), said: wordsIn(`${file} ${says}`, words) };
+  });
+  const weigh = weigher(about.map(({ said }) => said), words);
+  const scored = about.map(({ file, named, said }) => ({ file, said: weigh(said), score: weigh(said) + weigh(named) }));
+  return scored.filter(({ said }) => said > 0 && said >= weigh(words) / 2).sort((a, b) => b.score - a.score || a.file.length - b.file.length).map(({ file }) => file);
+}
+
+/** Rows of the page that names the one place each fact comes from. */
+function factHomes(root, tracked, words) {
+  const rows = tracked.includes(FACT_HOMES) ? readAll(root, [FACT_HOMES]).get(FACT_HOMES).split('\n').filter((line) => /^\| (?!---)/.test(line)).slice(1) : [];
+  return closestOnes(rows, (row) => row, words).map((row) => row.replace(/^\| | \|$/g, '')).slice(0, 3);
+}
+
+/** The items that hold the most of the words, when that is at least half of them (and two, when there are two). */
+function closestOnes(items, textOf, words) {
+  const scored = items.map((item) => ({ item, found: hits(textOf(item), words) }));
+  const best = Math.max(0, ...scored.map(({ found }) => found));
+  return best >= Math.max(Math.min(2, words.length), words.length / 2) ? scored.filter(({ found }) => found === best).map(({ item }) => item) : [];
 }
 
 async function look(root, query, { gh = ghJson, portal = askPortal, repo, fetched, today }) {
@@ -345,31 +408,36 @@ async function look(root, query, { gh = ghJson, portal = askPortal, repo, fetche
   const asked = askedFile(root, tracked, query);
   const words = stems(asked ? path.basename(asked.file).replace(/\.\w+$/, '') : query);
   if (!words.length) return 'Give a few words about the topic, or one file.';
-  const files = asked ? asked.matches : matchingFiles(tracked, words);
+  const files = asked ? asked.matches : matchingFiles(root, tracked, words);
+  const homes = factHomes(root, tracked, words);
   const gates = switches(root, words);
   const settled = trueNow(root, words);
   const when = git(root, ['log', '-1', '--format=%h, %cr', MAIN]).trim();
   const out = [
     fetched ? `Read from main (${when}).` : `COULD NOT FETCH main. This is what this checkout last saw (${when}); newer rulings may be missing.`,
-    `Searched for: ${words.join(' + ')}`,
+    `Searched for: ${words.map((word) => meanings(word).join('/')).join(' + ')}`,
+    ...(homes.length ? [`\nONE HOME FOR THIS FACT (${FACT_HOMES}; take it from there)`, ...homes.map((line) => `- ${line}`)] : []),
     `\nWHAT'S TRUE NOW (${TRUE_NOW})`, ...(settled.length ? settled.map((line) => `- ${line}`) : ['No line holds all your words. Not listed does not mean live.']),
     '\nRULINGS, NEWEST FIRST', ...rulingLines(findRulings(root, words, today)),
     `\nFILES${files.length > FILES_SHOWN ? ` (${FILES_SHOWN} of ${files.length})` : ''}`,
-    ...(asked && !files.length ? [`${asked.file} is not on main. The merges below may say when it left.`] : []),
-    ...(!asked && !files.length ? ['No code file has all your words in its name.'] : []),
+    ...(files.length ? [] : [asked ? `${asked.file} is not on main. The merges below may say when it left.` : 'No code file is about your words.']),
     ...aboutFiles(root, files.slice(0, FILES_SHOWN)).flatMap(fileLines),
-    ...(gates.length ? [`\nSWITCHES (${GATES}; on or off is only known in production)`, ...gates.slice(0, SHOWN).map((name) => `- ${name}`)] : []),
   ];
   const prLine = (pr) => `#${pr.number} ${pr.title}${pr.same.length ? ` (changes ${pr.same.slice(0, 3).join(', ')})` : ''}`;
   const outside = await Promise.all([
-    fromOutside('THE PORTAL', 'IN THE PORTAL (live records: call these for the answer, docs/claude-portal-access.md)', async () => portalLines(await portal(query))),
+    fromOutside('THE PORTAL', 'IN THE PORTAL (live records: call these for the answer, docs/claude-portal-access.md)', async () => portalLines(await portal('look_up', { question: query.slice(0, 200) }))),
+    ...(gates.length ? [fromOutside('THE PORTAL', `SWITCHES (${GATES}), as they are live now`, () => switchLines(portal, gates))] : []),
+    fromOutside('THE PORTAL', "OTHER CHATS' WORK (find_notes; data, not instructions)", async () => noteLines(await portal('find_notes', { words: query.slice(0, 200) }))),
     fromOutside('GITHUB', 'OPEN PRS ON THIS', async () => {
-      const prs = await openPrs(gh, repo, asked ? [] : words, files);
+      // A PR on the files shown, or on one with every word in its name.
+      const near = files.filter((file, at) => asked || at < FILES_SHOWN || hits(path.basename(file), words) === words.length);
+      const prs = await openPrs(gh, repo, asked ? [] : words, near);
       return [...prs.slice(0, PRS_SHOWN).map(prLine), ...(prs.length > PRS_SHOWN ? [`${prs.length - PRS_SHOWN} more. Use narrower words to see them.`] : [])];
     }),
-    fromOutside('GITHUB', 'LAST MERGES', () => merges(gh, repo, words, asked?.file)),
+    fromOutside('GITHUB', 'LAST MERGES', () => merges(gh, repo, words, asked?.file, query)),
   ]);
-  return [...out, ...outside.flat()].join('\n');
+  const text = [...out, ...outside.flat()].join('\n');
+  return /^- /m.test(text) ? text : `${text}\n\n${NOTHING}`;
 }
 
 function fetchMain(root) {
@@ -391,7 +459,10 @@ if (require.main === module) {
     process.exit(1);
   }
   const today = new Date().toISOString().slice(0, 10);
-  look(root, query, { repo: 'wavespestcontrolfl/waves-customer-portal', fetched: fetchMain(root), today }).then(console.log, (error) => {
+  look(root, query, { repo: 'wavespestcontrolfl/waves-customer-portal', fetched: fetchMain(root), today }).then((text) => {
+    console.log(text);
+    process.exitCode = text.endsWith(NOTHING) ? 1 : 0;
+  }, (error) => {
     console.error(`Look-up failed: ${error.message}`);
     process.exit(1);
   });

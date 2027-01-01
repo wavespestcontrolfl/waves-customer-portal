@@ -312,12 +312,18 @@ function validateInput(name, input, scope) {
     return { error: 'Your current role or feature access does not permit this capability', code: 'permission_denied' };
   }
   const validate = name === DISCOVERY_TOOL.name ? validateDiscovery : action.validate;
-  if (!validate(input)) return {
+  return inputProblem(validate, input);
+}
+
+function inputProblem(validate, input) {
+  return validate(input) ? null : {
     error: 'Tool arguments do not match the required inputs', code: 'invalid_input',
     fields: (validate.errors || []).map(e => ({ path: e.instancePath, rule: e.keyword })),
   };
-  return null;
 }
+
+/** The same check for a tool that is not in this registry (the portal's own tools for Claude, routes/mcp-admin.js). */
+const schemaProblem = (schema, input) => inputProblem(ajv.compile(schema), input);
 
 // Full definitions one search may load, how far down the ranking it looks for them, and how many more names it lists.
 // A loaded definition is new text the next model turn has to read: 12 of them, with every description repeated in
@@ -492,4 +498,4 @@ function execute(name, input, { role, context, techContext, actionContext = {} }
   return action.executor(name, executionInput, ...(TECH_MODULES.has(action.module) ? [{ ...techContext }, actionContext] : [actionContext]));
 }
 
-module.exports = { actions, policyErrors, rankCapabilities, DISCOVERY_TOOL, EVERY_PAGE_TOOL_NAMES, initialTools, discover, validateInput, allowed, execute };
+module.exports = { actions, policyErrors, rankCapabilities, DISCOVERY_TOOL, EVERY_PAGE_TOOL_NAMES, initialTools, discover, validateInput, schemaProblem, allowed, execute };
