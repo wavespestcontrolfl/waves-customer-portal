@@ -1075,8 +1075,16 @@ function atItsRate(row, lawnSqft) {
 
 // A product put down on grubs goes by its grub rate, over the chinch bug rate the program and this visit's mix sheet have for it.
 const atPestRate = (row) => (row.forGrubs && row.plannedGrubRatePer1000
-  ? { ...row, pestRate: row.plannedGrubRatePer1000, plannedRatePer1000: row.plannedGrubRatePer1000, planRate: row.planRate && { ...row.planRate, rate: row.plannedGrubRatePer1000 } }
+  ? { ...row, onChinch: { pestRate: null, plannedRatePer1000: row.plannedRatePer1000, planRate: row.planRate }, pestRate: row.plannedGrubRatePer1000, plannedRatePer1000: row.plannedGrubRatePer1000, planRate: row.planRate && { ...row.planRate, rate: row.plannedGrubRatePer1000 } }
   : row);
+
+// The change that turns a product to grubs, or back. An amount kept as worked out (`amountCarried`) follows the new rate; one typed stays.
+function otherPest(row) {
+  const forGrubs = !row.forGrubs;
+  const turned = forGrubs ? atPestRate({ ...row, forGrubs }) : { ...row, ...row.onChinch, forGrubs };
+  const times = strengthOf(turned)?.per1000 / strengthOf(row)?.per1000;
+  return { forGrubs, ...(row.amountCarried && row.totalAmount > 0 && times > 0 && { totalAmount: Number((row.totalAmount * times).toPrecision(6)), amountCarried: true }) };
+}
 
 // The rows as the sheet shows, checks and sends them: what was entered for each tank, and the rest worked out from it.
 export function workedRows(stored, { lawnSqft, wholeLawn, spotRules, weedMix }) {
@@ -2320,9 +2328,9 @@ export function ProductsSection({ ctx, request, newSod = null, weedMix, gov, row
   // Each mound takes its own ounces, whatever water they went in. With none, the row is back to its other use.
   const onMounds = ({ row }, mounds) => updateRow(row.productId, {
     mounds, totalAmount: mounds > 0 ? mounds * row.plannedFlOzPerMound : '', amountUnit: 'fl_oz', amountPicked: mounds > 0,
-    treatedSqft: '', sprayedGallons: '', gallonsOther: false, ownMix: false, entered: '', ...(mounds > 0 && { entering: 'amount' }),
+    treatedSqft: '', sprayedGallons: '', gallonsOther: false, ownMix: false, entered: '', ...(mounds > 0 && { entered: 'amount', entering: 'amount' }),
   });
-  const onGrubs = ({ row }) => updateRow(row.productId, { forGrubs: !row.forGrubs });
+  const onGrubs = ({ row }) => updateRow(row.productId, otherPest(row));
   // The server left the surfactant out of this visit's mix, for the heat.
   const surfactantNote = (row) => (shown && weedMix?.surfactant?.included === false && sameId(row.productId, weedMix.surfactant.productId) ? weedMix.surfactant.note : '');
   const notesOf = (row) => [...new Set([...rowNotes(row, { ctx, newSod, gov, rows, shown }), ...(row.gateNotes || []), surfactantNote(row)].filter(Boolean))];

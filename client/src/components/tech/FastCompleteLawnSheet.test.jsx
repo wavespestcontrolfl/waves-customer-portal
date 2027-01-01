@@ -1098,6 +1098,22 @@ describe('products', () => {
     expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
   });
 
+  test('mounds entered after both amounts of a tank were typed stand, and the other product keeps its own', async () => {
+    const spot = { applicationMethod: 'spot_treatment', amount: null, amountUnit: null, rateUnit: 'fl oz' };
+    await openSheet({
+      request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', month: 6, items: [
+        { ...spot, productId: P_TALAK, name: 'Talak 7.9%', ratePer1000: 0.5, carrierGalPer1000: 2, flOzPerMound: 1 }, { ...spot, productId: 'mate', name: 'Other bug spray', ratePer1000: 0.2, carrierGalPer1000: 4 },
+      ] } }) }),
+      props: { catalog: [...MOUND_CATALOG, { ...MOUND_CATALOG[0], id: 'mate', name: 'Other bug spray' }] },
+    });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?'); // opens its section
+    typeAmount('Talak 7.9%', '3');
+    typeAmount('Other bug spray', '5');
+    typeMounds('2');
+    expect(cardAmount('Talak 7.9%')).toBe('2 fl oz');
+    expect(cardAmount('Other bug spray')).toBe('5 fl oz');
+  });
+
   const openGrubs = (spotTargets) => openSheet({
     request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, spotTargets, plannedProducts: { source: 'plan', month: 6, items: [
       { productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, ratePer1000: 0.2, rateUnit: 'fl oz', carrierGalPer1000: 4, grubRatePer1000: 0.3 },
@@ -1116,6 +1132,29 @@ describe('products', () => {
     expect(cardAmount('Talak 7.9%')).toBe('0.3 fl oz');
     fireEvent.click(grubs());
     expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+  });
+
+  test('with another product typed in its tank, an amount nobody typed still goes by the pest, and a typed one stays', async () => {
+    const MATE = 'Other bug spray';
+    const spot = { applicationMethod: 'spot_treatment', amount: null, amountUnit: null, rateUnit: 'fl oz', carrierGalPer1000: 4 };
+    await openSheet({
+      request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', month: 6, items: [
+        { ...spot, productId: P_TALAK, name: 'Talak 7.9%', ratePer1000: 0.2, grubRatePer1000: 0.3 }, { ...spot, productId: 'mate', name: MATE, ratePer1000: 0.5 },
+      ] } }) }),
+      props: { catalog: [...RATED, { ...RATED[0], id: 'mate', name: MATE }] },
+    });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?'); // opens its section
+    fourGallons();
+    typeAmount(MATE, '3');
+    expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.3 fl oz');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+    typeAmount('Talak 7.9%', '0.5');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
+    expect(cardAmount(MATE)).toBe('3 fl oz');
   });
 
   test('a grub spray is recorded at the grub rate and for white grubs, whatever strength the mix sheet was left at', async () => {
