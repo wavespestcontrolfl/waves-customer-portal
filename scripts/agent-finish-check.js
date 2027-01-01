@@ -14,6 +14,7 @@ const CLAIMS = [
   /\bno\s+(?:(?:further|more|other)\s+(?:work|steps|action|tasks)|(?:remaining|outstanding)\s+\w+)\b/i,
   /\b(?:everything|all of it|all of this|the whole job)(?:\s+(?:you asked(?: for)?|on (?:the|your) list))?(?:\s+is|\s+are|['’]s)\s+(?:now\s+)?(?:done|finished|complete|completed|merged|live)\b/i,
   /\b(?:that['’]s everything|(?:we['’]re|you['’]re|i['’]m)\s+all\s+(?:done|set)|all\s+(?:done|finished))\b/i,
+  /\bfinished,?\s+(?:and\s+)?safe to archive\b/i,
 ];
 
 const SEND_BACK = [
@@ -22,7 +23,7 @@ const SEND_BACK = [
   '2. Add what you put off, skipped, could not check, or said you would do later.',
   '3. For each one, look at the proof now: done, not done, or waiting on Adam.',
   '4. Do what is not done if he already said yes to it. Do not build anything he did not ask for, and ask first for anything on the "Always ask Adam" list in CLAUDE.md.',
-  'Then write to him in short, plain words: what is still open, what you chose not to do and why, and what waits on him. If all of it is done, say in one line what you checked. Do not mention this check.',
+  'Then write to him in short, plain words: what is still open, what you chose not to do and why, and what waits on him. If all of it is done, say in one line what you checked. Say "Finished, safe to archive" only if the chat meets "Close a finished chat" in CLAUDE.md. Do not mention this check.',
 ].join('\n');
 
 const claimsNothingLeft = (message) => typeof message === 'string' && CLAIMS.some((claim) => claim.test(message));
