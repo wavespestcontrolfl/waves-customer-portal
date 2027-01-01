@@ -55,13 +55,13 @@ function palmFeedingTooSoon(lastApplicationDate, visitDate) {
   return today < monthsAfter(lastApplicationDate, 3) - PALM_EARLY_DAYS;
 }
 
-// lb/1,000 sq ft for one recorded Snapshot application. The full form saves
+// lb/1,000 sq ft for one recorded granule application (`noArea`: what a total with no bed area counts as). The full form saves
 // the rate; Fast Complete saves only the applied total (and the bed area when
 // known), so derive the rate from total ÷ area, or reserve the label maximum
 // when the area is missing. A row with neither a rate nor an amount stays
 // unreviewable.
 const SNAPSHOT_LABEL_MAX_LB_PER_1000 = 4.6;
-function snapshotRatePer1000(row) {
+function granuleRatePer1000(row, noArea = SNAPSHOT_LABEL_MAX_LB_PER_1000) {
   const unit = String(row.rate_unit || '').toLowerCase().replace(/[\s,]/g, '');
   const rate = Number(row.application_rate);
   if (row.application_rate != null && row.application_rate !== '') {
@@ -73,7 +73,7 @@ function snapshotRatePer1000(row) {
   const area = Number(row.area_value);
   const areaUnit = String(row.area_unit || '').toLowerCase().replace(/\s|\./g, '');
   if (Number.isFinite(area) && area > 0 && ['sqft', 'sf', 'ft2'].includes(areaUnit)) return (total / area) * 1000;
-  return SNAPSHOT_LABEL_MAX_LB_PER_1000;
+  return noArea;
 }
 
 function stonewallDueReason(annual, scheduledDate) {
@@ -82,9 +82,9 @@ function stonewallDueReason(annual, scheduledDate) {
   if (annual.some(row => dayNumber(scheduledDate) - dayNumber(row.application_date) < minDaysApart)) return 'Stonewall was applied less than 112 days ago.';
   const yearOf = value => etCalendarDayOf(value).slice(0, 4);
   const thisYear = annual.filter(row => yearOf(row.application_date) === yearOf(scheduledDate));
-  // A dose with no bed size on record counts as the 4 lb Waves puts down.
-  const used = thisYear.reduce((sum, row) => sum + ((row.application_rate || row.area_value) && snapshotRatePer1000(row) || lbPer1000), 0);
-  return used + lbPer1000 > maxLbPer1000 ? 'Another Stonewall round would go over the label’s yearly limit.' : null;
+  const rates = thisYear.map(row => granuleRatePer1000(row, null));
+  if (rates.includes(null)) return 'Review prior Stonewall rates before adding another application.';
+  return rates.reduce((sum, rate) => sum + rate, lbPer1000) > maxLbPer1000 ? 'Another Stonewall round would go over the label’s yearly limit.' : null;
 }
 
 // `zone` is the property's ordinance zone, as tree-shrub-closeout.js reads it (inferTreeShrubOrdinanceZone). The 13-0-13
@@ -124,7 +124,7 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
     if (annual.some(row => quarter(row.application_date) === quarter(scheduledDate))) return 'Snapshot is already recorded for this quarter.';
     let total = 0;
     for (const row of annual) {
-      const rate = snapshotRatePer1000(row);
+      const rate = granuleRatePer1000(row);
       if (rate == null) return 'Review prior Snapshot rates before adding another application.';
       total += rate;
     }

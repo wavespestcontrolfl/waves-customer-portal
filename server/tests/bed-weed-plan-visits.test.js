@@ -128,7 +128,7 @@ describe('the Complete sheet on a plan visit', () => {
 
 test('Stonewall waits 112 days, goes down twice a year, and stays under the label\'s yearly pounds', () => {
   const { treeShrubDueReason } = require('../services/tree-shrub-completion-defaults');
-  const put = (date, more = {}) => ({ product_name: STONEWALL, application_date: date, property_id: 'home', ...more });
+  const put = (date, more = {}) => ({ product_name: STONEWALL, application_date: date, property_id: 'home', total_amount: 7.2, amount_unit: 'lb', area_value: 1800, area_unit: 'sqft', ...more });
   const due = (rows, day) => treeShrubDueReason('stonewall', rows, day, 'home');
   expect(due([], '2027-02-10')).toBeNull();
   expect(due([put('2027-01-12')], '2027-02-10')).toMatch(/less than 112 days/);
@@ -138,6 +138,10 @@ test('Stonewall waits 112 days, goes down twice a year, and stays under the labe
   expect(due([put('2027-01-12'), put('2027-09-14')], '2028-01-11')).toBeNull();
   const heavy = put('2027-01-12', { application_rate: 5, rate_unit: 'lb' });
   expect([due([heavy], '2027-09-14'), due([put('2027-09-14', { application_rate: 5, rate_unit: 'lb' })], '2028-01-11')]).toEqual([expect.stringMatching(/yearly limit/), null]);
+  // An earlier dose nobody can read is checked, never taken for 4 lb.
+  for (const unread of [{ application_rate: 80, rate_unit: 'oz' }, { area_value: null }, { total_amount: null }]) {
+    expect(due([put('2027-01-12', unread)], '2027-09-14')).toMatch(/Review prior Stonewall rates/);
+  }
   // Another home, or another Stonewall bag on the lawn, does not count.
   expect(due([put('2027-01-12', { property_id: 'other' }), { ...put('2027-01-12'), product_name: 'LESCO Stonewall 0.37% 18-0-10' }], '2027-02-10')).toBeNull();
 });
