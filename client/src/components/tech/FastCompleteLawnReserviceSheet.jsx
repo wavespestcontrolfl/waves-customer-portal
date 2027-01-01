@@ -691,6 +691,7 @@ export function LawnForm({ stop, ctx, service, request, submission, locked, dict
     onPick: products.addProduct,
   });
 
+  const reading = locked || voice.filling;
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const missingReason = previewGuard.missingReason(withAsksHold(missingRequirement({
     rows, ctx, dictationPending,
@@ -720,7 +721,7 @@ export function LawnForm({ stop, ctx, service, request, submission, locked, dict
       {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}
     </>
   );
-  const productsSection = <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={stop ? null : { open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />;
+  const productsSection = <ProductsSection ctx={ctx} products={products} locked={reading} fullForm={stop ? null : { open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />;
   const work = useVisitWork({ products, asks });
   useStopPart(stop, { missing: missingReason, touched: work.touched, barAction: null, buildBody, setForm });
   if (stop) {
@@ -735,7 +736,7 @@ export function LawnForm({ stop, ctx, service, request, submission, locked, dict
         <fieldset className="tech-visit-form" disabled={locked}>
           <HandoffAndMessages enabled={ctx.fastCompletePhase1 === true} ctx={ctx} hideReported={asks.shows} />
           {told}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked || voice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={onDictationPending} serviceId={service?.id} locked={reading} onClip={noteClip.onClip} noteClip={noteClip} micInside />
           <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} locked={locked} /><VisitPhotoReview visit={service} locked={locked} />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
