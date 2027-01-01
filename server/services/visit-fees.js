@@ -15,6 +15,7 @@
  * clearing, or a bill that says it was paid by card and has no charge behind it (a payer's statement).
  */
 const { lineOwnVisitId, PREPAY_UNCOUNTED_VISIT_STATUSES } = require('./job-costing');
+const { siblingInvoiceCoverageVerdict } = require('./billing-lane');
 const { ledgerInvoiceId } = require('./payment-failed-allocation');
 const { OFF_STRIPE_PAYMENT_METHODS } = require('./accounting/stripe-gap-guard');
 
@@ -76,19 +77,27 @@ function feesByInvoice(invoices, charges) {
   }));
 }
 
-/** The visits on a bill: the one it is for, and each one its lines name. */
-function visitsOn(invoice, visitByRecord, firstBilled) {
+/** The visits a bill names: the one it is for, and each one on its lines. */
+function visitsOn(invoice, visitByRecord) {
   const lines = Array.isArray(invoice.line_items) ? invoice.line_items.filter(Boolean) : [];
-  const ids = [invoice.scheduled_service_id, visitByRecord.get(invoice.service_record_id), ...lines.flatMap((line) => [lineOwnVisitId(line), visitByRecord.get(line.service_record_id)]),
-    ...listOf(firstBilled, invoice.id).map(({ id }) => id)];
+  const ids = [invoice.scheduled_service_id, visitByRecord.get(invoice.service_record_id), ...lines.flatMap((line) => [lineOwnVisitId(line), visitByRecord.get(line.service_record_id)])];
   return new Set(ids.filter(Boolean));
 }
 
+/** The visits that billed money, are on no bill by name and share the first bill of their estimate, by that bill (billing-lane.js decides). */
+async function onFirstBill(db, visits, named) {
+  const shared = [];
+  for (const visit of visits) {
+    if (named.has(visit.id) || visit.annual_prepay_term_id || !visit.source_estimate_id || !(cents(visit.billed) > 0)) continue;
+    const { invoice } = await siblingInvoiceCoverageVerdict(visit, db);
+    if (invoice) shared.push({ id: visit.id, invoiceId: invoice.id });
+  }
+  return Map.groupBy(shared, ({ invoiceId }) => invoiceId);
+}
+
 /** Each bill with the visits that share its fee. `whole` is what a paid year is divided by: every visit it was sold with. */
-function sharesOf(invoices, { visits, terms, visitByRecord }) {
-  const counted = visits.filter((visit) => !PREPAY_UNCOUNTED_VISIT_STATUSES.includes(visit.status));
+function sharesOf(invoices, { counted, terms, named, firstBilled }) {
   const byTerm = Map.groupBy(counted, (visit) => visit.annual_prepay_term_id);
-  const firstBilled = Map.groupBy(counted, (visit) => visit.first_application_invoice_id);
   const byId = new Map(counted.map((visit) => [visit.id, visit]));
   const termOf = new Map(terms.map((term) => [term.prepay_invoice_id, term]));
   return invoices.map((invoice) => {
@@ -97,11 +106,11 @@ function sharesOf(invoices, { visits, terms, visitByRecord }) {
       const own = listOf(byTerm, term.id);
       return { invoice, whole: Math.max(own.length, Number(term.coverage_visit_count) || 0), parts: own.map(({ id }) => ({ id, weight: 1 })) };
     }
-    return { invoice, whole: null, parts: [...visitsOn(invoice, visitByRecord, firstBilled)].map((id) => byId.get(id)).filter(Boolean).map(({ id, billed }) => ({ id, weight: cents(billed) })) };
+    return { invoice, whole: null, parts: [...named.get(invoice.id), ...listOf(firstBilled, invoice.id).map(({ id }) => id)].map((id) => byId.get(id)).filter(Boolean).map(({ id, billed }) => ({ id, weight: cents(billed) })) };
   });
 }
 
-/** The fee of each finished visit of job_costs `rows`, as { cents, known }, by scheduled service. */
+/** The fee of each finished visit of job_costs `rows`, as { cents, known }, by cost row. A row can name its visit or only the record of it. Of two rows for one visit, one holds the fee. */
 async function feesByVisit(db, rows) {
   const customerIds = [...new Set(rows.map((row) => row.customer_id).filter(Boolean))];
   if (!customerIds.length) return new Map();
@@ -110,18 +119,27 @@ async function feesByVisit(db, rows) {
   const terms = await db('annual_prepay_terms').whereIn('customer_id', customerIds).select('id', 'prepay_invoice_id', 'coverage_visit_count');
   // A visit that is not costed yet takes its share of a bill by its price.
   const visits = await db('scheduled_services as ss').leftJoin('job_costs as jc', 'jc.scheduled_service_id', 'ss.id').whereIn('ss.customer_id', customerIds).groupBy('ss.id').orderBy(['ss.scheduled_date', 'ss.id'])
-    .select('ss.id', 'ss.status', 'ss.annual_prepay_term_id', 'ss.first_application_invoice_id', db.raw('COALESCE(MAX(jc.revenue), MAX(ss.estimated_price), 0) AS billed'));
+    .select('ss.id', 'ss.status', 'ss.annual_prepay_term_id', 'ss.customer_id', 'ss.source_estimate_id', 'ss.scheduled_date', db.raw('COALESCE(MAX(jc.revenue), MAX(ss.estimated_price), 0) AS billed'));
   const visitByRecord = new Map((await db('service_records').whereIn('customer_id', customerIds).whereNotNull('scheduled_service_id').select('id', 'scheduled_service_id')).map((row) => [row.id, row.scheduled_service_id]));
+  const counted = visits.filter((visit) => !PREPAY_UNCOUNTED_VISIT_STATUSES.includes(visit.status));
+  const named = new Map(invoices.map((invoice) => [invoice.id, visitsOn(invoice, visitByRecord)]));
+  const firstBilled = await onFirstBill(db, counted, new Set([...named.values()].flatMap((ids) => [...ids])));
   const fees = feesByInvoice(invoices, await chargesOf(db, customerIds, invoices));
   const byVisit = new Map();
-  for (const { invoice, whole, parts } of sharesOf(invoices, { visits, terms, visitByRecord })) {
+  for (const { invoice, whole, parts } of sharesOf(invoices, { counted, terms, named, firstBilled })) {
     const fee = fees.get(invoice.id);
     for (const share of split(fee || 0, parts, whole)) {
       const own = byVisit.get(share.id) || { cents: 0, known: true };
       byVisit.set(share.id, { cents: own.cents + share.cents, known: own.known && fee != null });
     }
   }
-  return new Map(rows.filter((row) => row.scheduled_service_id).map(({ scheduled_service_id: id, revenue }) => [id, byVisit.get(id) || { cents: 0, known: !(cents(revenue) > 0) }]));
+  const placed = new Set();
+  return new Map(rows.toSorted((a, b) => Boolean(b.scheduled_service_id) - Boolean(a.scheduled_service_id)).map((row) => {
+    const visitId = row.scheduled_service_id || visitByRecord.get(row.service_record_id);
+    if (placed.has(visitId)) return [row.id, { cents: 0, known: true }];
+    if (visitId) placed.add(visitId);
+    return [row.id, byVisit.get(visitId) || { cents: 0, known: !(cents(row.revenue) > 0) }];
+  }));
 }
 
 module.exports = { feesByVisit, split };

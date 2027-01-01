@@ -102,8 +102,8 @@ async function lawnPlans(db, recordIds) {
 
 /** Each lawn visit with a lawn size on file and a plan, at the step of its round, else its month: whole cents of products for that lawn, or
  * null when one of them cannot be priced. `plans` tells the visits a year of a visit's plan where the caller knows them. */
-async function lawnSteps(db, visitIds, plans = new Map()) {
-  const program = visitIds.length ? await pricedLawnProgram(db) : null;
+async function lawnSteps(db, visitIds, plans = new Map(), priced = null) {
+  const program = visitIds.length ? priced || await pricedLawnProgram(db) : null;
   if (!program) return [];
   const lawns = await db('scheduled_services as ss').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', visitIds)
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
@@ -113,7 +113,7 @@ async function lawnSteps(db, visitIds, plans = new Map()) {
     const month = engine.roundRouting(row, TRACK)?.month || row.month;
     const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, plans.get(row.id) || null, { trackKey: TRACK });
     const { per1000, missing } = program.steps.get(stepKey(step));
-    visits.push({ ...row, month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });
+    visits.push({ ...row, month, calendarMonth: row.month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });
   }
   return visits;
 }

@@ -44,11 +44,11 @@ postgres('the fee of a visit (live Postgres)', () => {
   const visit = async (date, billed, scheduled = {}) => {
     const id = randomUUID();
     await trx('scheduled_services').insert({ id, customer_id: customerId, scheduled_date: date, service_type: PEST, status: 'completed', ...scheduled });
-    await trx('job_costs').insert({
+    const [{ id: cost }] = await trx('job_costs').insert({
       scheduled_service_id: id, customer_id: customerId, service_date: date, service_type: PEST,
       products_cost: 0, labor_cost: 0, drive_cost: 0, total_cost: 0, revenue: billed, products_used: '[]',
-    });
-    rows.push({ scheduled_service_id: id, customer_id: customerId, revenue: billed });
+    }).returning('id');
+    rows.push({ id: cost, scheduled_service_id: id, customer_id: customerId, revenue: billed });
     return id;
   };
   const bill = async (over = {}) => {
@@ -77,7 +77,7 @@ postgres('the fee of a visit (live Postgres)', () => {
   };
   const read = async () => {
     const fees = await feesByVisit(trx, rows);
-    return rows.map(({ scheduled_service_id: id }) => { const { cents, known } = fees.get(id); return known ? cents : 'not known'; });
+    return rows.map(({ id }) => { const { cents, known } = fees.get(id); return known ? cents : 'not known'; });
   };
 
   beforeAll(async () => {
@@ -136,6 +136,28 @@ postgres('the fee of a visit (live Postgres)', () => {
     const fees = await read();
     expect(fees).toEqual([153, 153, 305]);
     expect(fees.reduce((total, fee) => total + fee, 0)).toBe(611);
+  });
+
+  it('a first bill that covers two visits shares its fee, though it names only one', async () => {
+    const [{ id: estimate }] = await trx('estimates').insert({ customer_id: customerId, token: next('est'), status: 'accepted' }).returning('id');
+    const sold = { source_estimate_id: estimate, is_recurring: true };
+    const [first, beside] = [await visit('2026-12-02', 50, sold), await visit('2026-12-02', 100, sold)];
+    const shared = await bill({ scheduled_service_id: first });
+    await trx('scheduled_services').whereIn('id', [first, beside]).update({ first_application_invoice_id: shared.id });
+    const own = await visit('2026-12-09', 80, sold); // a later visit of the same estimate, on its own bill
+    await pay([[shared, 150]], { fee: 4.5 });
+    await pay([[await bill({ scheduled_service_id: own }), 80]], { fee: 2.62 });
+    expect(await read()).toEqual([150, 300, 262]);
+  });
+
+  it('a cost that names only the record of its visit has the fee, once', async () => {
+    const id = await visit('2026-12-01', 100);
+    const [{ id: record }] = await trx('service_records').insert({ customer_id: customerId, scheduled_service_id: id, service_date: '2026-12-01', service_type: PEST, status: 'completed' }).returning('id');
+    await pay([[await bill({ scheduled_service_id: id }), 100]], { fee: 3.2 });
+    const byRecord = { id: randomUUID(), service_record_id: record, customer_id: customerId, revenue: 100 };
+    const both = await feesByVisit(trx, [byRecord, ...rows]);
+    expect([both.get(byRecord.id).cents, both.get(rows[0].id).cents]).toEqual([0, 320]);
+    expect((await feesByVisit(trx, [byRecord])).get(byRecord.id)).toEqual({ cents: 320, known: true });
   });
 
   it('a paid year is spread over every visit it was sold with', async () => {

@@ -98,7 +98,8 @@ postgres('planned margins (live Postgres)', () => {
     await visits(1, 69, LAWN);
     await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
     const sample = await plan('lawn_12');
-    expect((await row('lawn_12')).should).toEqual(sample.should); // no lawn size on file yet
+    expect(await row('lawn_12')).toMatchObject({ should: sample.should, made: { visits: 3, noGoal: 3 } }); // no lawn size on file yet
+    expect(await row('lawn_12')).not.toHaveProperty('forOwnLawns');
     const [small, large] = await trx('job_costs').pluck('customer_id');
     const turf = (customer_id, lawn_sqft) => trx('customer_turf_profiles').insert({ customer_id, lawn_sqft, active: true, grass_type: 'st_augustine' });
     await turf(small, 8545);
@@ -113,6 +114,23 @@ postgres('planned margins (live Postgres)', () => {
     expect(both.should.price).toBeGreaterThan(sample.should.price);
     expect(both.made.noGoal).toBe(1);
     expect(both.months).toEqual(sample.months);
+  });
+
+  it('takes the spot spray of a nine-visit lawn from the calendar, not from its round', async () => {
+    const LAWN = 'Every 6 Weeks Lawn Care Service';
+    await visits(1, 69, LAWN);
+    await trx('customer_turf_profiles').insert({ customer_id: (await trx('job_costs').first('customer_id')).customer_id, lawn_sqft: 8545, active: true, grass_type: 'st_augustine' });
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'lawn_rounds_9', scheduled_date: '2026-02-10' });
+    const sample = await plan('lawn_9');
+    const sprayOf = (month) => sample.months.find((visit) => visit.month === month).items.at(-1).cost;
+    const own = async () => (await row('lawn_9')).should.products;
+    const before = await own();
+    const [celsius, arena] = [await idOf('Celsius WG'), await idOf('Arena 50 WDG')];
+    await trx('products_catalog').where({ id: arena }).update({ cost_per_unit: trx.raw('cost_per_unit * 3'), best_price: trx.raw('best_price * 3') }); // April's spray
+    expect(await own()).toBe(before);
+    await trx('products_catalog').where({ id: celsius }).update({ cost_per_unit: trx.raw('cost_per_unit * 3'), best_price: trx.raw('best_price * 3') }); // February's
+    expect(await own()).toBeGreaterThan(before);
+    expect(sprayOf(2)).toBeGreaterThan(0);
   });
 
   it('counts a visit with only a yard sign as missing its products', async () => {

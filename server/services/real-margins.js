@@ -252,7 +252,7 @@ function priceVisit(visit, context) {
   const time = timeOf(visit, context);
   const products = toCents(visit.products_cost);
   const listed = inCents([...visit.products_used, ...(context.uncosted.get(visit.service_record_id) || [])]);
-  const fee = context.fees.get(visit.scheduled_service_id);
+  const fee = context.fees.get(visit.id);
   return {
     ...time,
     id: visit.id,
