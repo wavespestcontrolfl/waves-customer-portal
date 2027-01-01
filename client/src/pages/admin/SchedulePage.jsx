@@ -29,7 +29,11 @@ import {
   StationSelectedControls,
   StationZoomStack,
 } from "../../components/StationMarkingControls";
-import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
+import ActionSlider from "../../components/admin/ActionSlider";
+import { EditSection } from "../../components/schedule/edit-appointment/EditSection";
+import { ServiceLine } from "../../components/schedule/edit-appointment/ServiceLine";
+import { PrepaidRow, VisitDiscount } from "../../components/schedule/edit-appointment/VisitDiscount";
+import { MoneyNotices, VisitTotals } from "../../components/schedule/edit-appointment/VisitTotals";
 import LateProducts from "../../components/schedule/LateProducts";
 import { initialEditableServiceNotes } from "../../components/schedule/ScheduleAppointmentNoteField";
 import { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload } from "../../components/schedule/OnSiteContactFields";
@@ -1650,20 +1654,6 @@ const btnBase = {
 
 /* ── Edit Service Modal ───────────────────────────────── */
 
-const EDIT_CATEGORY_LABELS = {
-  recurring: "Recurring Services",
-  one_time: "One-Time Treatments",
-  assessment: "Assessments",
-  pest_control: "Pest Control",
-  lawn_care: "Lawn Care",
-  mosquito: "Mosquito",
-  termite: "Termite",
-  rodent: "Rodent",
-  tree_shrub: "Tree & Shrub",
-  inspection: "Inspections",
-  specialty: "Specialty",
-  other: "Other",
-};
 const EDIT_CATEGORY_EMOJI = {
   recurring: "",
   one_time: "",
@@ -1960,12 +1950,6 @@ function formatEditStatusLabel(raw) {
   return key.replace(/_/g, " ").replace(/\b\w/g, (c) => c.toUpperCase());
 }
 
-const editorAction = {
-  minHeight: 44, padding: "10px 12px", borderRadius: 10, cursor: "pointer",
-  background: "var(--waves-gold)", color: "var(--waves-gold-ink)",
-  border: "1px solid var(--waves-gold-border)", fontSize: 14, fontWeight: 600,
-};
-
 import { CancelAppointmentButton, EditBottomBar, EditHeader } from "../../components/schedule/edit-appointment/EditFrame";
 import { useDiscountEntry, useJobCostRetry, useLeaveEditor } from "../../components/schedule/AppointmentDialogs";
 
@@ -1978,7 +1962,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     text: "var(--text-primary)", muted: "var(--text-secondary)", heading: "var(--waves-navy)",
     teal: "var(--waves-ocean)", ice: "var(--waves-ice)", iceBorder: "var(--waves-ice-border)",
     green: "var(--waves-tint-success-ink)", amber: "var(--waves-tint-warn-ink)", red: "var(--waves-ring-alert)",
-    successBg: "var(--waves-tint-success-bg)", successBorder: "var(--waves-tint-success-border)",
     alertBg: "var(--waves-tint-alert-bg)", alertBorder: "var(--waves-tint-alert-border)",
   };
   // Deploy-wide release gate (GATE_DISCOUNT_STACKING), read before any state
@@ -4246,7 +4229,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   };
   const displaySubtotal =
     displayPrimaryGross + serviceLines.reduce((sum, _l, i) => sum + displayAddonGrossAt(i), 0);
-  // Per-line dollars for renderServiceLine's own display box (index-aligned
+  // Per-line dollars for each add-on's line discount (index-aligned
   // to serviceLines).
   const lineDiscountDollarsAt = (idx) => {
     const row = previewAddonAt(idx);
@@ -4300,43 +4283,6 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     ? { street: [selectedProperty.address_line1, selectedProperty.address_line2].filter(Boolean).join(" "), city: selectedProperty.city || "", state: selectedProperty.state || "" }
     : { street: service.address || customer.address?.line1 || "", city: service.city || customer.address?.city || "", state: service.state || customer.address?.state || "Florida" };
 
-  const labelStyle = {
-    fontSize: 14,
-    color: D.muted,
-    marginBottom: 6,
-    display: "block",
-    fontWeight: 500,
-  };
-  const inputStyle = {
-    width: "100%",
-    minHeight: 44,
-    padding: "10px 12px",
-    borderRadius: 10,
-    background: D.card,
-    color: D.text,
-    border: `1px solid ${D.inputBorder}`,
-    fontSize: 16,
-    outline: "none",
-    boxSizing: "border-box",
-  };
-  const sectionStyle = {
-    background: D.card,
-    border: `1px solid ${D.border}`,
-    borderRadius: 14,
-    boxShadow: "var(--waves-shadow-panel)",
-    padding: 18,
-    marginBottom: 16,
-  };
-  const editorAlert = {
-    background: D.alertBg, border: `1px solid ${D.alertBorder}`, color: D.red,
-    borderRadius: 10, padding: 10, marginBottom: 14, fontSize: 14,
-  };
-  const sectionTitleStyle = {
-    fontSize: 18,
-    fontWeight: 600,
-    color: D.heading,
-    margin: "0 0 14px",
-  };
   const weekendRuleValue = skipWeekends ? weekendShift : "allow";
   const updateWeekendRule = (value) => {
     if (value === "allow") {
@@ -4368,441 +4314,25 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     technicianId: (slot.pickTech || !f.technicianId) && slot.technicianId ? slot.technicianId : f.technicianId,
   }));
 
-  // Renders one service line (the primary service or an additional add-on).
-  // `pickerId` keys this line's service picker; `onField(key, value)` writes
-  // back to the owning state; `onRemove` (when provided) deletes the line.
-  const renderServiceLine = ({
-    pickerId,
-    serviceType,
-    technicianId,
-    estimatedDuration,
-    price,
-    onField,
-    onRemove,
-    label,
-    showStaff = false,
-    showSeriesScope = false,
-    lineDiscount = null,
-    onLineDiscount = null,
-    lineDiscountOptions = [],
-    lineDiscountDollars = 0,
-    // GATE_DISCOUNT_STACKING (#4657 round 12, Codex P0 @ :2349): true when
-    // this line's true gross is unknown (a legacy net-only stamp) — the
-    // picker is replaced with a plain notice instead of rendering as if no
-    // discount exists at all.
-    lineDiscountLocked = false,
-    // GitHub Codex round 23 P2 (#4657, :4994): true when removing this
-    // line is itself a discount-term change the server would refuse
-    // (LEGACY_PRIMARY_GROSS_UNKNOWN) — the button stays visible but
-    // disabled, with the reason, instead of a confirmed-looking removal
-    // that only fails at the PUT.
-    removeLocked = false,
-    // The STORED catalog key and label of THIS line (codex r26/r27 on
-    // #4786): a retired-for-sale row stays listed only for the line that is
-    // on it — the primary's key must not unlock the retired row on every
-    // add-on line's picker, nor hide it from the add-on line that actually
-    // is on it. A legacy row with no key snapshot is matched by its label
-    // against the row's name or short name, the way the server's holder
-    // lookup recognizes it.
-    lineServiceKey = null,
-    lineStoredLabel = null,
-  }) => {
-    const picking = pickerKey === pickerId;
-    const normLabel = (v) => String(v || "").trim().toLowerCase();
-    const ownRetiredRow = (svc) => (lineServiceKey
-      ? svc.serviceKey === lineServiceKey
-      : !!normLabel(lineStoredLabel)
-        && [svc.name, svc.shortName].some((n) => normLabel(n) === normLabel(lineStoredLabel)));
-    return (
-      <div
-        style={{
-          border: `1px solid ${D.border}`,
-          borderRadius: 6,
-          overflow: "hidden",
-          marginBottom: 12,
-        }}
-      >
-        {(label || onRemove) && (
-          <div
-            style={{
-              display: "flex",
-              alignItems: "center",
-              justifyContent: "space-between",
-              padding: "8px 14px",
-              background: D.subtle,
-              borderBottom: `1px solid ${D.border}`,
-            }}
-          >
-            <span style={{ fontSize: 14, fontWeight: 500, color: D.muted }}>
-              {label || "Additional service"}
-            </span>
-            {onRemove && (
-              <button
-                type="button"
-                onClick={onRemove}
-                disabled={removeLocked}
-                title={removeLocked
-                  ? "This visit carries a legacy discount and its original price was never recorded, so lines can't be removed here. Set the primary service's price and save first, then remove it."
-                  : undefined}
-                className="font-medium"
-                style={{
-                  minHeight: 44,
-                  padding: "6px 10px",
-                  borderRadius: 'var(--corner-control, 4px)',
-                  background: "transparent",
-                  color: D.red,
-                  border: `1px solid ${D.alertBorder}`,
-                  fontSize: 14,
-                  cursor: removeLocked ? "not-allowed" : "pointer",
-                  opacity: removeLocked ? 0.5 : 1,
-                }}
-              >
-                Remove
-              </button>
-            )}
-          </div>
-        )}
-        <div
-          style={{
-            display: "grid",
-            gridTemplateColumns: "repeat(auto-fit, minmax(150px, 1fr))",
-            gap: 12,
-            alignItems: "start",
-            padding: 14,
-            background: D.subtle,
-          }}
-        >
-          <div className="min-w-0 max-sm:col-span-full">
-            <label style={labelStyle}>Service</label>
-            {!picking ? (
-              <div
-                style={{ display: "flex", alignItems: "center", gap: 10 }}
-              >
-                <div style={{ flex: 1, minWidth: 0, overflowWrap: "anywhere", fontSize: 14, color: D.text }}>
-                  {serviceType || "Select service"}
-                </div>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPickerKey(pickerId);
-                    setExpandedCategory(null);
-                  }}
-                  disabled={saving}
-                  className="font-medium"
-                  style={editorAction}
-                >
-                  Change
-                </button>
-              </div>
-            ) : (
-              <div
-                style={{
-                  maxHeight: 260,
-                  overflowY: "auto",
-                  border: `1px solid ${D.inputBorder}`,
-                  borderRadius: 'var(--corner-control, 4px)',
-                  padding: 6,
-                  background: D.card,
-                }}
-              >
-                {serviceGroups.map((rawGroup) => {
-                  // Retired-for-sale rows (quarterly T&S) stay listed only as
-                  // this line's own current service; the server refuses a
-                  // switch to one for a customer not on that plan.
-                  const group = {
-                    ...rawGroup,
-                    items: rawGroup.items.filter(
-                      (svc) => !svc.retiredForSale || ownRetiredRow(svc),
-                    ),
-                  };
-                  if (!group.items.length) return null;
-                  const isOpen = expandedCategory === group.category;
-                  return (
-                    <div key={group.category} style={{ marginBottom: 4 }}>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setExpandedCategory(isOpen ? null : group.category)
-                        }
-                        disabled={saving}
-                        className="font-medium"
-                        style={{
-                          width: "100%",
-                          textAlign: "left",
-                          padding: "8px 10px",
-                          borderRadius: 'var(--corner-control, 4px)',
-                          background: isOpen ? D.ice : D.card,
-                          border: `1px solid ${isOpen ? D.iceBorder : D.border}`,
-                          color: D.text,
-                          fontSize: 14,
-                          cursor: "pointer",
-                          display: "flex",
-                          justifyContent: "space-between",
-                          alignItems: "center",
-                        }}
-                      >
-                        <span>
-                          {EDIT_CATEGORY_LABELS[group.category] ||
-                            group.category}{" "}
-                          <span style={{ color: D.muted }}>
-                            ({group.items.length})
-                          </span>
-                        </span>
-                        <span style={{ color: D.muted, fontSize: 14 }}>
-                          {isOpen ? "v" : ">"}
-                        </span>
-                      </button>
-                      {isOpen && (
-                        <div
-                          style={{
-                            display: "flex",
-                            flexDirection: "column",
-                            gap: 3,
-                            padding: 6,
-                          }}
-                        >
-                          {group.items.map((svc, si) => (
-                            <button
-                              key={si}
-                              type="button"
-                              onClick={() => {
-                                onField("serviceType", svc.name);
-                                if (svc.duration || svc.default_duration_minutes) {
-                                  onField(
-                                    "estimatedDuration",
-                                    svc.duration || svc.default_duration_minutes,
-                                  );
-                                }
-                                // A catalog item carries its identity; a
-                                // static-fallback item (dropdown unavailable)
-                                // carries none — post serviceId null so the
-                                // server recovers the identity by name and the
-                                // replaced line's key/exclusion never linger.
-                                onField("serviceId", svc.id || null);
-                                onField(
-                                  "excludedFromPercentDiscount",
-                                  svc.excludedFromPercentDiscount === null
-                                    ? null
-                                    : svc.excludedFromPercentDiscount === true,
-                                );
-                                onField("serviceKey", svc.serviceKey || null);
-                                // Static-fallback items carry no category of
-                                // their own; the group's is the catalog
-                                // category a category-scoped preset compares.
-                                onField(
-                                  "serviceCategory",
-                                  svc.serviceCategory || group.category || null,
-                                );
-                                setPickerKey(null);
-                                setExpandedCategory(null);
-                              }}
-                              disabled={saving}
-                              className="font-medium"
-                              style={{
-                                padding: "8px 10px",
-                                background: D.card,
-                                border: `1px solid ${D.border}`,
-                                borderRadius: 'var(--corner-control, 4px)',
-                                color: D.text,
-                                fontSize: 14,
-                                cursor: "pointer",
-                                textAlign: "left",
-                              }}
-                            >
-                              {svc.name}
-                            </button>
-                          ))}
-                        </div>
-                      )}
-                    </div>
-                  );
-                })}
-              </div>
-            )}
-          </div>
-          {showStaff && (
-            <div>
-              <label style={labelStyle}>Staff</label>
-              <select
-                value={technicianId}
-                onChange={(e) => onField("technicianId", e.target.value)}
-                className="font-medium"
-                style={inputStyle}
-              >
-                <option value="">Unassigned</option>
-                {(technicians || []).map((t) => (
-                  <option key={t.id} value={t.id}>
-                    {t.name}
-                  </option>
-                ))}
-              </select>
-              {serviceHasSeries && !comboTogether &&
-                technicianId !== (service.technicianId || "") && (
-                  <div style={{ marginTop: 10 }}>
-                    <label style={labelStyle}>Apply staff change to</label>
-                    <select
-                      value={assignmentScope}
-                      onChange={(e) => setAssignmentScope(e.target.value)}
-                      className="font-medium"
-                      style={inputStyle}
-                    >
-                      <option value="this_only">This appointment only</option>
-                      <option value="following">
-                        This and following appointments
-                      </option>
-                      <option value="series">All appointments in series</option>
-                    </select>
-                  </div>
-                )}
-            </div>
-          )}
-          <div>
-            <label style={labelStyle}>Duration</label>
-            <input
-              type="number"
-              value={estimatedDuration}
-              onChange={(e) => onField("estimatedDuration", e.target.value)}
-              className="font-medium"
-              style={inputStyle}
-            />
-            <BigJobDurationWarning
-              serviceType={serviceType}
-              fallbackServiceType={lineStoredLabel}
-              durationMinutes={estimatedDuration}
-            />
-          </div>
-          <div>
-            <label style={labelStyle}>Price</label>
-            <input
-              type="number"
-              min={0}
-              step={0.01}
-              value={price}
-              onChange={(e) => onField("price", e.target.value)}
-              placeholder="0.00"
-              disabled={saving}
-              className="font-medium"
-              style={inputStyle}
-            />
-            {showSeriesScope && (
-              <div style={{ marginTop: 10 }}>
-                <label style={labelStyle}>
-                  Apply price &amp; service change to
-                </label>
-                <select
-                  value={priceServiceScope}
-                  onChange={(e) => setPriceServiceScope(e.target.value)}
-                  className="font-medium"
-                  style={inputStyle}
-                >
-                  <option value="this_only">This appointment only</option>
-                  <option value="following">
-                    This and following appointments
-                  </option>
-                </select>
-                <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
-                  Also covers visits the plan adds later. Applies to the main
-                  service line only.
-                  {serviceIsRecurringTemplate
-                    ? " Add-on changes saved on this first visit still carry into visits the plan adds later."
-                    : " Add-on lines stay per-appointment."}
-                </div>
-              </div>
-            )}
-          </div>
-          {(onLineDiscount || lineDiscountLocked) && (
-            <div>
-              <label style={labelStyle}>Line discount</label>
-              {lineDiscountLocked ? (
-                // GATE_DISCOUNT_STACKING (#4657 round 12, Codex P0 @ :2349):
-                // this line's true gross is unknown (a legacy net-only
-                // stamp) — no picker at all, so a replacement pick can never
-                // post the stored net as a fresh discount's basePrice and
-                // double-discount the line. 14px floor (AGENTS.md/CLAUDE.md).
-                <div style={{ fontSize: 14, color: D.muted }}>
-                  Discount can't be changed on this legacy line until its
-                  price is re-entered.
-                </div>
-              ) : lineDiscount ? (
-                <div style={{ display: "flex", alignItems: "center", gap: 10 }}>
-                  <div style={{ flex: 1, fontSize: 14, color: D.text, minWidth: 0 }}>
-                    <div style={{ overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
-                      {lineDiscount.name || "Discount"}
-                    </div>
-                    {/* Codex pre-push audit P1 (round 1, #4657): routine
-                        financial info, not a warning — the page's neutral
-                        muted tone, matching the guidance text below it,
-                        never the alert-fg red reserved for genuine warnings
-                        (AGENTS.md / CLAUDE.md). */}
-                    <div style={{ fontSize: 14, color: D.muted }}>
-                      {
-                        // GitHub Codex round 16 P2 (#4657, :4245): a chosen
-                        // free_service preset discounts the WHOLE line — read
-                        // "Free" here exactly like presetOptionLabel and the
-                        // stored-stamp summary do, never the dollar branch
-                        // ("$0.00" misstates a full-service credit).
-                        lineDiscount.discount_type === "free_service"
-                          ? "Free"
-                          : lineDiscount.discount_type === "percentage" || lineDiscount.discount_type === "variable_percentage"
-                          ? `${Number(lineDiscount.amount)}%`
-                          : `$${Number(lineDiscount.amount || 0).toFixed(2)}`
-                      }
-                      {" · "}(${Number(lineDiscountDollars || 0).toFixed(2)})
-                    </div>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onLineDiscount("")}
-                    aria-label="Remove line discount"
-                    disabled={saving}
-                    className="font-medium"
-                    style={{
-                      padding: "8px 10px",
-                      borderRadius: 'var(--corner-control, 4px)',
-                      background: "transparent",
-                      color: D.red,
-                      border: `1px solid ${D.alertBorder}`,
-                      fontSize: 14,
-                      cursor: "pointer",
-                    }}
-                  >
-                    Remove
-                  </button>
-                </div>
-              ) : (
-                <select
-                  value=""
-                  onChange={(e) => onLineDiscount(e.target.value)}
-                  disabled={saving}
-                  className="font-medium"
-                  style={inputStyle}
-                  aria-label={`Line discount for ${serviceType || "service"}`}
-                >
-                  <option value="">None</option>
-                  {lineDiscountOptions.map((d) => (
-                    <option key={d.id} value={d.id}>
-                      {presetOptionLabel(d)}
-                    </option>
-                  ))}
-                </select>
-              )}
-              {!lineDiscountLocked && !lineDiscount && (
-                // Codex pre-push audit P2 (round 1, #4657): the portal's
-                // 14px readability floor (AGENTS.md / CLAUDE.md) — this text
-                // explains a real money-entry contract change (Price becomes
-                // "before discount"), so it must not be the hardest-to-read
-                // line on the screen, especially on mobile.
-                <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-                  Picking one treats the Price above as the amount before this
-                  discount.
-                </div>
-              )}
-            </div>
-          )}
-        </div>
-      </div>
-    );
+  const linePicker = (key) => ({
+    groups: serviceGroups,
+    open: pickerKey === key,
+    category: expandedCategory,
+    onCategory: setExpandedCategory,
+    onOpen: () => { setPickerKey(key); setExpandedCategory(null); },
+    onClose: () => { setPickerKey(null); setExpandedCategory(null); },
+  });
+  // A line whose price before discount is unknown, or a visit locked for the same reason, never gets a discount
+  // picker: no path can post its stored net as a new discount's base price.
+  const addonDiscountAt = (line, idx) => stackingEnabled && {
+    locked: lineGrossUnknownAt(idx) || visitDiscountsLocked,
+    discount: effectiveLineDiscount(line),
+    dollars: lineDiscountDollarsAt(idx),
+    options: lineDiscountOptionsFor(line),
+    optionLabel: presetOptionLabel,
+    onChange: (presetId) => setLineDiscount(line._key, presetId),
   };
+  const hasPrepaid = service.prepaidAmount != null && Number(service.prepaidAmount) > 0;
 
   const saveHeld = stackingUnconfirmedBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered;
   const editActions = {
@@ -4873,103 +4403,59 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             <LocationSection address={{ ...shownAddress, known: customerLoad === "ready" }} homes={addressOptions} homesLoad={addressState} selectedId={selectedPropertyId}
               onSelect={setSelectedPropertyId} disabled={saving || newPayerSaving} hasSeries={serviceHasSeries}
               ask={{ visitId: service.id, customerId: service.customerId, status: service.status, onChanged: onAddressChanged, disabled: saving }} />
-            <section style={{ ...sectionStyle, order: 1 }}>
-              {" "}
-              <h2 data-editor-section="services" tabIndex={-1} style={sectionTitleStyle}>Services and items</h2>{" "}
-              {renderServiceLine({
-                pickerId: "primary",
-                serviceType: form.serviceType,
-                technicianId: form.technicianId,
-                estimatedDuration: form.estimatedDuration,
-                price: form.price,
-                onField: update,
-                onRemove: null,
-                showStaff: true,
-                showSeriesScope: priceServiceScopeActive,
-                // GATE_DISCOUNT_STACKING (#4657 round 12, Codex P0 @ :2349):
-                // this slice has no picker for the primary line's OWN
-                // stored discount (read-only, restated by :3620's note) —
-                // nothing here can post the stored net as a fresh
-                // basePrice. But an unknown-gross stamp must still not be
-                // SILENTLY invisible: surface the same explanatory notice
-                // an add-on line shows, so the operator can see this line
-                // carries a legacy discount neither this control nor any
-                // other in this modal can touch.
-                lineDiscountLocked: primaryGrossUnknown,
-                lineServiceKey: service.serviceKey || null,
-                lineStoredLabel: service.serviceType || null,
-                label: serviceLines.length > 0 ? "Primary service" : null,
-              })}
-              {serviceLines.map((line, idx) =>
-                <div key={line._key}>
-                  {renderServiceLine({
-                    pickerId: line._key,
-                    serviceType: line.serviceType,
-                    lineServiceKey: line._storedServiceKey || null,
-                    lineStoredLabel: line._storedServiceType || null,
-                    estimatedDuration: line.estimatedDuration,
-                    price: line.price,
-                    onField: (k, v) => updateLine(line._key, k, v),
-                    onRemove: () => removeServiceLine(line._key),
-                    lineDiscount: effectiveLineDiscount(line),
-                    // GATE_DISCOUNT_STACKING (#4657 round 12, Codex P0 @
-                    // :2349): a gross-unknown line's picker is never wired
-                    // up at all — no path can post its stored net as a
-                    // fresh discount's basePrice.
-                    onLineDiscount: stackingEnabled && !lineGrossUnknownAt(idx) && !visitDiscountsLocked
-                      ? (presetId) => setLineDiscount(line._key, presetId)
-                      : null,
-                    lineDiscountOptions: lineDiscountOptionsFor(line),
-                    lineDiscountDollars: lineDiscountDollarsAt(idx),
-                    lineDiscountLocked: stackingEnabled && (lineGrossUnknownAt(idx) || visitDiscountsLocked),
-                    // GitHub Codex round 23 P2 (#4657, :4994): under the
-                    // visit lock, deleting a row that carries a stored
-                    // discount is a term change too (the server's
-                    // discountedAddonRowDeleted requests canonical
-                    // adoption, which LEGACY_PRIMARY_GROSS_UNKNOWN refuses).
-                    // GitHub Codex round 26 P2 (#4657, :5095): since round
-                    // 26's :11100, the server refuses ANY non-preserved
-                    // reprice of this shape — removing an UNDISCOUNTED
-                    // sibling changes the composition, preservation fails,
-                    // and the PUT deterministically 422s — so every Remove
-                    // locks under the visit lock, not only discounted rows.
-                    // The unlock is the same two-step the title spells out:
-                    // set the primary price, save, then remove.
-                    removeLocked: visitDiscountsLocked,
-                  })}
-                </div>,
-              )}
-              <div
-                role="group"
-                aria-label="Service actions"
-                className="flex gap-2 u-scroll-strip [&>button]:shrink-0 [&>button]:whitespace-nowrap [&>button]:-outline-offset-2"
-                style={{ marginBottom: 14 }}
-              >
-                <button type="button" onClick={addServiceLine} className="font-medium" style={editorAction}>
-                  + Add service
-                </button>
-                {onMarkPrepaid && !(service.prepaidAmount != null && Number(service.prepaidAmount) > 0) && (
-                  <button
-                    type="button"
-                    onClick={() => onMarkPrepaid(service)}
-                    className="font-medium"
-                    style={editorAction}
-                  >
-                    Mark prepaid
-                  </button>
-                )}
-                <button
-                  type="button"
-                  onClick={() =>
-                    setDiscountPresetId(discountPresetId || "custom")
-                  }
-                  disabled={saving || visitDiscountsLocked}
-                  className="font-medium"
-                  style={editorAction}
-                >
-                  Add discount
-                </button>
-              </div>
+            <EditSection section="services" title="Services and items" className="order-1">
+              <ServiceLine
+                label={serviceLines.length > 0 ? "Primary service" : "Service"}
+                line={form}
+                onField={update}
+                picker={linePicker("primary")}
+                storedKey={service.serviceKey || null}
+                storedLabel={service.serviceType || null}
+                staff={{
+                  technicianId: form.technicianId,
+                  technicians,
+                  scope: serviceHasSeries && !comboTogether && form.technicianId !== (service.technicianId || "")
+                    ? { value: assignmentScope, onChange: setAssignmentScope }
+                    : null,
+                }}
+                priceScope={priceServiceScopeActive
+                  ? { value: priceServiceScope, onChange: setPriceServiceScope, firstVisit: serviceIsRecurringTemplate }
+                  : null}
+                // The primary line's own stored discount has no picker. When its original price was never
+                // recorded, the notice says so, so the discount is not silently invisible.
+                discount={primaryGrossUnknown && { locked: true }}
+                saving={saving}
+              />
+              {serviceLines.map((line, idx) => (
+                <ServiceLine
+                  key={line._key}
+                  label="Additional service"
+                  line={line}
+                  onField={(k, v) => updateLine(line._key, k, v)}
+                  onRemove={() => removeServiceLine(line._key)}
+                  // The server refuses any changed set of lines on a visit whose original price is unknown, so
+                  // every Remove locks, not only the discounted rows.
+                  removeLocked={visitDiscountsLocked}
+                  picker={linePicker(line._key)}
+                  storedKey={line._storedServiceKey || null}
+                  storedLabel={line._storedServiceType || null}
+                  discount={addonDiscountAt(line, idx)}
+                  saving={saving}
+                />
+              ))}
+              <ActionSlider
+                label="Service actions"
+                actions={[
+                  { key: "service", label: "+ Service", onClick: addServiceLine },
+                  onMarkPrepaid && !hasPrepaid && { key: "prepaid", label: "Mark prepaid", onClick: () => onMarkPrepaid(service) },
+                  {
+                    key: "discount",
+                    label: "+ Discount",
+                    onClick: () => setDiscountPresetId(discountPresetId || "custom"),
+                    disabled: saving || visitDiscountsLocked,
+                  },
+                ]}
+              />
               {estimateSource && (
                 <EstimateProvenanceCard
                   quotedTotal={estimateSource.quotedTotal}
@@ -4985,345 +4471,51 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   payment={estimateSource.payment}
                   lines={estimateSource.lines}
                   estimateRef={estimateSource.estimateSlug}
-                  style={{ marginBottom: 14 }}
                 />
               )}
-              {service.prepaidAmount != null && Number(service.prepaidAmount) > 0 && (
-                <div
-                  style={{
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 10,
-                    padding: "10px 12px",
-                    marginBottom: 12,
-                    background: D.successBg,
-                    border: `1px solid ${D.successBorder}`,
-                    borderRadius: 6,
-                  }}
-                >
-                  <div>
-                    <div style={{ fontSize: 14, fontWeight: 500, color: D.green }}>
-                      Prepaid ${Number(service.prepaidAmount).toFixed(2)}
-                      {service.prepaidMethod ? ` · ${String(service.prepaidMethod).replace(/_/g, " ")}` : ""}
-                    </div>
-                    {service.prepaidSeriesContext?.totalCoveredVisits > 1 && (
-                      <div style={{ fontSize: 14, color: D.green, marginTop: 2 }}>
-                        Visit {service.prepaidSeriesContext.visitNumber || "?"} of {service.prepaidSeriesContext.totalVisitsInSeries}
-                        {service.prepaidSeriesContext.futureCoveredVisits > 0
-                          ? ` · ${service.prepaidSeriesContext.futureCoveredVisits} more covered`
-                          : ""}
-                      </div>
-                    )}
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => onMarkPrepaid?.(service)}
-                    className="font-medium"
-                    style={{
-                      ...editorAction,
-                      whiteSpace: "nowrap",
-                    }}
-                  >
-                    Edit
-                  </button>
-                </div>
-              )}
-              <div
-                style={{
-                  display: "grid",
-                  gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                  gap: 12,
-                  marginBottom: 14,
-                }}
-              >
-                {" "}
-                <div>
-                  {" "}
-                  <label style={labelStyle}>Discount</label>{" "}
-                  <select
-                    value={discountPresetId || (storedAppointmentDiscount ? STORED_APPOINTMENT_DISCOUNT_OPTION : "")}
-                    onChange={(e) => applyDiscountPreset(e.target.value)}
-                    disabled={saving || visitDiscountsLocked}
-                    className="font-medium"
-                    style={inputStyle}
-                  >
-                    {" "}
-                    <option value="">None</option>
-                    {serviceHasStoredAppointmentDiscount && (
-                      <option value={STORED_APPOINTMENT_DISCOUNT_OPTION}>
-                        {storedAppointmentDiscountRow?.name || "Custom Discount"} (current) -{" "}
-                        {formatStoredDiscountAmount(service.discountType, service.discountAmount)}
-                      </option>
-                    )}
-                    {appointmentPresetOptions.map((d) => (
-                      <option key={d.id} value={d.id}>
-                        {d.name} -{" "}
-                        {d.discount_type === "percentage"
-                          ? `${Number(d.amount).toFixed(d.amount % 1 ? 2 : 0)}%`
-                          : `$${Number(d.amount).toFixed(2)}`}
-                      </option>
-                    ))}
-                    <option value="custom">Custom</option>{" "}
-                  </select>{" "}
-                  {visitDiscountsLocked && (
-                    // 14px floor (AGENTS.md/CLAUDE.md).
-                    <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-                      Discounts can't be changed on this legacy visit until its
-                      primary price is re-entered.
-                    </div>
-                  )}
-                  {storedDiscountCleared && !discountType && (
-                    <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-                      The stored discount will be removed when you save.
-                    </div>
-                  )}
-                </div>
-                {discountPresetId === "custom" && (
-                  <>
-                    {" "}
-                    <div>
-                      {" "}
-                      <label style={labelStyle}>Discount type</label>{" "}
-                      <select
-                        value={discountType}
-                        onChange={(e) => setDiscountType(e.target.value)}
-                        disabled={saving || visitDiscountsLocked}
-                        className="font-medium"
-                        style={inputStyle}
-                      >
-                        {" "}
-                        <option value="">Select</option>{" "}
-                        <option value="percentage">Percentage (%)</option>{" "}
-                        <option value="fixed_amount">Amount ($)</option>{" "}
-                      </select>{" "}
-                    </div>
-                    {discountType && (
-                      <div>
-                        {" "}
-                        <label style={labelStyle}>
-                          {discountType === "percentage"
-                            ? "Amount (%)"
-                            : "Amount ($)"}
-                        </label>{" "}
-                        <input
-                          type="number"
-                          min={0}
-                          step={discountType === "percentage" ? 1 : 0.01}
-                          value={discountAmount}
-                          onChange={(e) => setDiscountAmount(e.target.value)}
-                          disabled={saving || visitDiscountsLocked}
-                          className="font-medium"
-                          style={inputStyle}
-                        />{" "}
-                      </div>
-                    )}
-                  </>
-                )}
-              </div>{" "}
-              {stackingUnconfirmedBlocksSave && (
-                <div
-                  style={{
-                    ...editorAlert,
-                    display: "flex",
-                    alignItems: "center",
-                    justifyContent: "space-between",
-                    gap: 8,
-                  }}
-                >
-                  <span>
-                    Could not confirm how multiple discounts combine. Retry before saving.
-                  </span>
-                  <button
-                    type="button"
-                    onClick={retryStackingProbe}
-                    style={{
-                      background: "none",
-                      border: `1px solid ${D.alertBorder}`,
-                      color: D.red,
-                      borderRadius: 6,
-                      padding: "4px 10px",
-                      fontSize: 14,
-                      fontWeight: 500,
-                      cursor: "pointer",
-                      flex: "0 0 auto",
-                    }}
-                  >
-                    Retry
-                  </button>
-                </div>
-              )}
-              {!stackingUnconfirmedBlocksSave && moneyPreview?.error && (
-                <div style={editorAlert}>
-                  Could not confirm the totals this save would produce: {moneyPreview.error}.{" "}
-                  {moneyPreviewBlocksSave
-                    ? "Edit a discount field to retry, or reload before saving."
-                    : "This save changes no pricing, so it can still be saved; the stored totals are kept as they are."}
-                </div>
-              )}
-              {!stackingUnconfirmedBlocksSave && !moneyPreview?.error && moneyPreviewBlocksSave && (
-                <div
-                  style={{
-                    fontSize: 14,
-                    color: D.muted,
-                    marginBottom: 14,
-                  }}
-                >
-                  Confirming totals with the server…
-                </div>
-              )}
-              {invalidPriceEntered && (
-                <div style={editorAlert}>
-                  A price must be a number of $0 or more. Fix the price before saving.
-                </div>
-              )}
-              {appointmentDiscountPriceMissing && (
-                <div style={editorAlert}>
-                  Enter the visit price to change or remove its discount.
-                </div>
-              )}
-              {lineDiscountPriceMissing && (
-                <div style={editorAlert}>
-                  A line has a discount selected but no price. Enter a price for that line, or
-                  remove the discount, before saving.
-                </div>
-              )}
-              <div
-                style={{
-                  borderTop: `1px solid ${D.border}`,
-                  paddingTop: 12,
-                  display: "grid",
-                  gap: 6,
-                  justifyContent: "end",
-                }}
-              >
-                {" "}
-                <div
-                  style={{
-                    minWidth: 220,
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: 40,
-                    fontSize: 14,
-                  }}
-                >
-                  {" "}
-                  <span>Subtotal</span>
-                  <strong>
-                    {primaryGrossDisplayUnresolvedWithDiscount
-                      ? "—"
-                      : `$${displaySubtotal.toFixed(2)}`}
-                  </strong>{" "}
-                </div>
-                {primaryGrossDisplayUnresolvedWithDiscount && (
-                  // GitHub Codex round 19 P2 (#4657, :3768): the gross is
-                  // genuinely unknown here (neither the preview nor the
-                  // stored visit has it) while a discount is being
-                  // reported — showing a number for Subtotal would assert
-                  // a pre-discount figure this visit never recorded.
-                  // 14px floor (AGENTS.md/CLAUDE.md).
-                  <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-                    Original price not recorded
-                  </div>
-                )}
-                {/* Codex pre-push audit P1 (round 1, #4657): routine
-                    financial info, not a warning — no color override, so
-                    this inherits the same neutral tone Subtotal/Total use
-                    right above/below it, never the alert-fg red reserved
-                    for genuine warnings. */}
-                {lineDiscountRows.map((row, i) => (
-                  <div
-                    key={`line-discount-${i}`}
-                    style={{
-                      minWidth: 220,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: 40,
-                      fontSize: 14,
-                    }}
-                  >
-                    <span>{row.name}</span>
-                    <strong>(${row.dollars.toFixed(2)})</strong>
-                  </div>
-                ))}
-                {manualDiscount > 0 && (
-                  <div
-                    style={{
-                      minWidth: 220,
-                      display: "flex",
-                      justifyContent: "space-between",
-                      gap: 40,
-                      fontSize: 14,
-                      color: D.red,
-                    }}
-                  >
-                    {" "}
-                    <span>{selectedDiscountPreset?.name || storedAppointmentDiscountRow?.name || "Custom Discount"}</span>
-                    <strong>(${manualDiscount.toFixed(2)})</strong>{" "}
-                  </div>
-                )}
-                {effectiveDiscountIsPercent &&
-                  effectiveDiscountInPlay &&
-                  !catalogLive && (
-                    <div
-                      style={{
-                        minWidth: 220,
-                        fontSize: 14,
-                        color: D.muted,
-                      }}
-                    >
-                      Live service catalog unavailable. Lines whose percentage
-                      exclusion is unknown (e.g. rodent bait) are withheld from
-                      this preview. The server applies the live rules on save.
-                    </div>
-                  )}
-                {effectiveDiscountInPlay &&
-                  percentExcludedLines.length > 0 && (
-                    <div
-                      style={{
-                        minWidth: 220,
-                        fontSize: 14,
-                        color: D.muted,
-                      }}
-                    >
-                      Not discounted:{" "}
-                      {percentExcludedLines
-                        .map((l) => l.serviceType || "add-on")
-                        .join(", ")}
-                    </div>
-                  )}
-                <div
-                  style={{
-                    minWidth: 220,
-                    display: "flex",
-                    justifyContent: "space-between",
-                    gap: 40,
-                    fontSize: 16,
-                    borderTop: `1px solid ${D.border}`,
-                    paddingTop: 8,
-                  }}
-                >
-                  {" "}
-                  <span>Total</span>
-                  <strong>
-                    {appointmentTotal != null
-                      ? `$${appointmentTotal.toFixed(2)}`
-                      : moneyPreview?.error
-                        ? "—"
-                        : // GitHub Codex round 16 P2 (#4657, :5318): a
-                          // CONFIRMED preview of a legitimately unpriced
-                          // visit also returns total null — that's not the
-                          // same state as "still waiting on the server".
-                          // Distinguish the two so Save (already enabled,
-                          // since this preview IS fresh) doesn't look stuck
-                          // behind a "Confirming…" that will never resolve.
-                          moneyPreviewFresh && !moneyPreviewLoading && moneyPreview?.total == null
-                          ? "Not priced"
-                          : "Confirming…"}
-                  </strong>{" "}
-                </div>{" "}
-              </div>{" "}
-            </section>{" "}<LateProducts service={service} place="window" />
+              {hasPrepaid && <PrepaidRow service={service} onEdit={() => onMarkPrepaid?.(service)} />}
+              <VisitDiscount
+                value={discountPresetId || (storedAppointmentDiscount ? STORED_APPOINTMENT_DISCOUNT_OPTION : "")}
+                onChange={applyDiscountPreset}
+                stored={serviceHasStoredAppointmentDiscount ? {
+                  value: STORED_APPOINTMENT_DISCOUNT_OPTION,
+                  label: `${storedAppointmentDiscountRow?.name || "Custom Discount"} (current) - ${formatStoredDiscountAmount(service.discountType, service.discountAmount)}`,
+                } : null}
+                presets={appointmentPresetOptions}
+                custom={discountPresetId === "custom"
+                  ? { type: discountType, onType: setDiscountType, amount: discountAmount, onAmount: setDiscountAmount }
+                  : null}
+                locked={visitDiscountsLocked}
+                clearing={storedDiscountCleared && !discountType}
+                disabled={saving || visitDiscountsLocked}
+              />
+              <MoneyNotices
+                stackingUnconfirmed={stackingUnconfirmedBlocksSave}
+                onRetryStacking={retryStackingProbe}
+                previewError={moneyPreview?.error}
+                previewBlocksSave={moneyPreviewBlocksSave}
+                invalidPrice={invalidPriceEntered}
+                visitPriceMissing={appointmentDiscountPriceMissing}
+                linePriceMissing={lineDiscountPriceMissing}
+              />
+              <VisitTotals
+                subtotal={displaySubtotal}
+                // Unknown gross beside a reported discount: a number here would assert a pre-discount price
+                // this visit never recorded.
+                subtotalUnknown={primaryGrossDisplayUnresolvedWithDiscount}
+                discountRows={manualDiscount > 0
+                  ? [...lineDiscountRows, {
+                      name: selectedDiscountPreset?.name || storedAppointmentDiscountRow?.name || "Custom Discount",
+                      dollars: manualDiscount,
+                    }]
+                  : lineDiscountRows}
+                percentExclusionsUnknown={effectiveDiscountIsPercent && effectiveDiscountInPlay && !catalogLive}
+                notDiscounted={effectiveDiscountInPlay ? percentExcludedLines : []}
+                total={appointmentTotal}
+                previewFailed={Boolean(moneyPreview?.error)}
+                confirmedUnpriced={moneyPreviewFresh && !moneyPreviewLoading && moneyPreview?.total == null}
+              />
+            </EditSection>{" "}<LateProducts service={service} place="window" />
             <TimeSection
               service={service} saving={saving} form={form} onField={update} onStart={updateWindowStart}
               stop={comboSlotChanged ? {

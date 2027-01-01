@@ -230,7 +230,7 @@ it('the slot check is told that this save writes the length only while the form 
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   const dialog = screen.getByRole('dialog', { name: 'Edit appointment' });
   expect(slotCheckState.args).toMatchObject({ serviceId: 'fixture-visit', durationEdit: true, durationMinutes: 60 });
-  const duration = within(dialog).getByText('Duration').parentElement.querySelector('input[type="number"]');
+  const duration = within(dialog).getByLabelText('Duration (minutes)');
   fireEvent.change(duration, { target: { value: '90' } });
   expect(slotCheckState.args).toMatchObject({ durationEdit: true, durationMinutes: 90 });
   // A blank Duration: the save keeps the stored length, so the check reads the stored length.
