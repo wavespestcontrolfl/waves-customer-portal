@@ -6529,6 +6529,11 @@ With `GATE_COUNTY_FIRST_FLOOR` on (dark, 2027-01-01) the same drawing gives the
 first floor's size (`firstFloor`), also never in this response or the lead.
 With `GATE_PEST_GARAGE_PORCH` on (dark, 2027-01-01) `firstFloor` also holds the
 ground area under roof, from the parcel, with no request of its own.
+With `GATE_LAWN_HEIGHT_PRICING` on (dark, 2027-01-01) the public lookup and quote may use a lawn size measured from the
+county photo and the 2018 height survey in place of the satellite one: `enriched.estimatedTurfSf` changes,
+`enriched.turfMethod` is `county_photo_height`, and `enriched.pixelTurf` carries the size inside the lot and the street
+strip. No key is new to the response shape. `GATE_LAWN_HEIGHT_RECORD` alone changes no public response.
+
 With `GATE_COUNTY_PHOTO_LAWN` on (dark, 2026-12-30) staff lookups may save a
 suggested lawn size read from a county photo (`countyPhotoLawn`). This route
 never makes that read, and the size is never in this response or the lead.

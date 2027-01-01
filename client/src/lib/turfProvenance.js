@@ -23,17 +23,23 @@ function nonNegativeInt(value) {
   return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
 }
 
+// Sizes counted from a photo of one lot, so they hold only while the Lot box still has that lot.
+export function isCountedFromPhoto(profile) {
+  return ["manatee_aerial_pixel", "county_photo_height"].includes(profile?.turfMethod);
+}
+
 function formatPixelDetail(pixel) {
+  const source = pixel?.sourceLabel || "Manatee County aerial";
   const imageryWindow = pixel?.imageryWindow
     || (pixel?.flightYear ? `${pixel.flightYear} aerial` : "Dec 2024–Jan 2025");
   const inLot = positiveInt(pixel?.inLotSf);
   const stripNum = Number(pixel?.stripSf);
   const strip = Number.isFinite(stripNum) && stripNum > 0 ? Math.round(stripNum) : 0;
-  if (inLot === null) return `Manatee County aerial (${imageryWindow})`;
+  if (inLot === null) return `${source} (${imageryWindow})`;
   const parts = strip > 0
     ? `${inLot.toLocaleString("en-US")} in-lot + ${strip.toLocaleString("en-US")} curb strip`
     : `${inLot.toLocaleString("en-US")} in-lot`;
-  return `Manatee County aerial (${imageryWindow}) · ${parts}`;
+  return `${source} (${imageryWindow}) · ${parts}`;
 }
 
 function resolveBadgeLabel({ pixelActive, countyPriorActive, countyPhoto, aiSf, lotSf }) {
@@ -94,7 +100,7 @@ function resolveTurfModes(enrichedProfile, aiSf, lookupStale) {
   if (lookupStale || aiSf === null) {
     return { pixelActive: false, countyPriorActive: false, pixel: null };
   }
-  const pixelActive = enrichedProfile?.turfMethod === "manatee_aerial_pixel";
+  const pixelActive = isCountedFromPhoto(enrichedProfile);
   const countyPriorActive = !pixelActive && enrichedProfile?.turfSource === "county_prior";
   return {
     pixelActive,
