@@ -59,6 +59,7 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     for (const row of all) {
       const crickets = [6, 7].includes(row.month);
       expect([row.month, row.gates.trigger, row.rate_per_1000 && Number(row.rate_per_1000)]).toEqual([row.month, crickets ? 'small_mole_crickets_or_fire_ant_mounds' : 'fire_ant_mounds', crickets ? 0.5 : null]);
+      expect(row.gates.flOzPerGal).toBe(crickets ? undefined : 1);
     }
   });
 

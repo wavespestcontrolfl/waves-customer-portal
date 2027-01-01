@@ -1074,6 +1074,22 @@ describe('products', () => {
     expect(sent.lawnFast).not.toHaveProperty('spotAreas');
   });
 
+  test('a fire ant mound drench is mixed at the program\'s strength per gallon, not the catalog\'s, and is never figured on the whole lawn', async () => {
+    const ctx = context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', month: 10, items: [
+      { productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, flOzPerGal: 1 },
+    ] } });
+    await openSheet({ request: makeRequest({ ctx }), props: { catalog: [{ ...RATED[0], default_rate_per_1000: 0.125, default_unit: 'fl_oz/gal', use_site_rates: [{ serviceLines: ['lawn'], carrierGalPer1000: 4 }] }, ...RATED.slice(1)] } });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    fireEvent.click(within(screen.getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '2' }));
+    expect(cardAmount('Talak 7.9%')).toBe('2 fl oz');
+    await analyzeAndComplete();
+    const sent = completeCalls()[0].body.products.find((p) => p.productId === P_TALAK);
+    expect(sent).toMatchObject({ applicationMethod: 'spot_treatment', sprayedGallons: 2, totalAmount: 2, amountUnit: 'fl_oz' });
+    expect(sent.areaValue ?? null).toBeNull();
+    // The gallons went on mounds, so they say nothing of the square feet.
+    expect(sent.sprayEntry).toEqual({ entered: 'gallons', typed: ['gallons'], gallons: 2 });
+  });
+
   test('an amount the tech clears stays empty: the figured one does not come back, and the row is recorded without one', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');

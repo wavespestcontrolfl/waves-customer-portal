@@ -120,10 +120,14 @@ const USUAL_WATER = 2;
 const isSpread = (row) => normalizeApplicationMethod(row.method) === 'granular_broadcast';
 
 function waterOf(row) {
+  if (isMoundDrench(row)) return null;
   if (!row.carrierAssumed && Number(row.plannedCarrierGalPer1000) > 0) return Number(row.plannedCarrierGalPer1000);
   const sites = Array.isArray(row.product?.use_site_rates) ? row.product.use_site_rates : [];
   return Number(sites.find((site) => site?.serviceLines?.includes('lawn') && site.carrierGalPer1000 > 0)?.carrierGalPer1000) || null;
 }
+
+// A fire ant mound takes its own tank, and its gallons go on mounds: they never say how much lawn was treated.
+const isMoundDrench = (row) => !!row.plannedFlOzPerGal && normalizeApplicationMethod(row.method) === 'spot_treatment';
 
 // What feeds or conditions the lawn goes in one tank, and a dye goes in with the weed killers.
 const TANKS = { Dyes: 'Herbicide', Micros: 'Fertilizer', Soil: 'Fertilizer' };
@@ -132,6 +136,7 @@ const TANKS = { Dyes: 'Herbicide', Micros: 'Fertilizer', Soil: 'Fertilizer' };
 export function tankKeyOf(row) {
   if (row.tankId !== undefined) return row.tankId;
   if (isSpread(row)) return null;
+  if (isMoundDrench(row)) return 'mounds';
   const tab = tabOf(row.product || row);
   return `${TANKS[tab] || tab}:${normalizeApplicationMethod(row.method) === 'spot_treatment' ? 'spots' : 'lawn'}`;
 }

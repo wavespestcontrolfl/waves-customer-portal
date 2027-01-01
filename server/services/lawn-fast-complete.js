@@ -558,6 +558,8 @@ function programRateFor(item, programRows) {
   if (!programRows) return {};
   const row = programRows.get(String(item.product.id));
   const water = carrierFor(item, row);
+  // A mound drench has no rate per 1,000 sq ft: its strength is the row's own.
+  if (row?.gates?.flOzPerGal) return { flOzPerGal: row.gates.flOzPerGal };
   if (!row || item.mix?.ratePer1000 != null) return water;
   if (row.gates?.concentration) {
     const concentrationPct = parseConcentrationPct(row.gates.concentration);

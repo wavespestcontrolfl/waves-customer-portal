@@ -603,6 +603,12 @@ describe('buildLawnFastContext', () => {
         expect(v13ProtocolRows).toHaveBeenCalledWith({ products: [] });
       });
 
+      test('a mound drench row carries its strength per gallon and no rate per 1,000 sq ft', async () => {
+        process.env.GATE_LAWN_SPOT_RULES = 'true';
+        v13ProtocolRows.mockReturnValue(new Map([[P_LEAD, { productId: P_LEAD, ratePer1000: null, rateUnit: 'label_rate', gates: { flOzPerGal: 1 } }]]));
+        expect(rateOf(await read(), P_LEAD)).toMatchObject({ ratePer1000: null, rateUnit: null, flOzPerGal: 1 });
+      });
+
       test('a rate the plan itself gave is kept', async () => {
         process.env.GATE_LAWN_SPOT_RULES = 'true';
         const plan = PLAN();

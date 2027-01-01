@@ -42,7 +42,7 @@ const DYLOX_ROW = Object.freeze({
 });
 const crosscheckUse = (month) => (CRICKET_MONTHS.includes(Number(month))
   ? { rate_per_1000: 0.5, rate_unit: 'fl oz', carrier_gal_per_1000: 2, gates: { trigger: CRICKETS_TRIGGER, minDistanceFromWaterFt: 25 } }
-  : { rate_per_1000: null, rate_unit: 'label_rate', carrier_gal_per_1000: null, gates: { trigger: MOUNDS_TRIGGER, minDistanceFromWaterFt: 25 } });
+  : { rate_per_1000: null, rate_unit: 'label_rate', carrier_gal_per_1000: null, gates: { trigger: MOUNDS_TRIGGER, minDistanceFromWaterFt: 25, flOzPerGal: 1 } });
 // Staff words that named a product now off the plan.
 const TEXT = Object.freeze([
   ['optional scouted Tetrino, chinch bug, weed and dry spots', 'chinch bug, weed and dry spots'],

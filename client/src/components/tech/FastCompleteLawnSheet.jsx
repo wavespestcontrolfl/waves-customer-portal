@@ -1005,15 +1005,17 @@ const sameId = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLow
 const positiveNumber = (value) => (Number(value) > 0 ? Number(value) : null);
 const plannedSurfactantFields = (planned, mixed) => ({
   plannedConcentrationPct: positiveNumber(planned?.concentrationPct),
+  plannedFlOzPerGal: positiveNumber(planned?.flOzPerGal),
   // The water its rate goes down in: this visit's own mix sheet, else the program's.
   plannedCarrierGalPer1000: positiveNumber(mixed?.carrier) || positiveNumber(planned?.carrierGalPer1000),
   carrierAssumed: !positiveNumber(mixed?.carrier) && !!planned?.carrierAssumed,
 });
 
 // What goes in each gallon of a spot spray: its rate per 1,000 sq ft over the water it goes down in, else the strength it is kept at
-// per gallon (this visit's mix sheet, or the catalog). Null for a granule, or when no water rate is on file: never a guessed one. The
+// per gallon (the program's fire ant mound drench, this visit's mix sheet, or the catalog). Null for a granule, or when no water rate is on file: never a guessed one. The
 // rate per 1,000 sq ft goes on the record, for the annual-limit checks.
 function gallonRateOf(row) {
+  if (row.plannedFlOzPerGal) return { amount: row.plannedFlOzPerGal, unit: 'fl_oz', rate: null };
   const figured = figuringRate(row);
   const unit = figured && measureUnit(figured.base, row.dimension);
   if (unit === 'lb') return null;
@@ -1856,7 +1858,7 @@ function useSodHolds({ ctx, service, request, base, reconcilePlanned }) {
   return { newSod: sodFresh !== undefined ? sodFresh : ctx.newSod, liveCtx, rereads, confirmSodRooted, sodWait: sodBusy ? SOD_BUSY_MESSAGE : sodStale };
 }
 
-// The product a saved scouting decision adds: for chinch bugs the one the program gives this lawn (Arena, then Tetrino), else Tetrino.
+// The product a saved scouting decision adds: for chinch bugs the one the program gives this lawn (Arena, then its backup), else Tetrino.
 function scoutItemOf(next, target, tetrinoId) {
   if (target === 'chinch' && next.chinch) return next.chinch.item;
   return [...(next.planned || []), ...(next.addOns || [])].find((entry) => sameId(entry.productId, tetrinoId));
