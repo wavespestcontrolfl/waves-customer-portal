@@ -150,7 +150,7 @@ postgres('the fee of a visit (live Postgres)', () => {
     expect(await read()).toEqual([150, 300, 262]);
   });
 
-  it('finds the first bill of many visits in two reads, and the same one the lookup of a single visit finds', async () => {
+  it('finds the first bill of many visits in rows already read, and the same one the lookup of a single visit finds', async () => {
     const { findFirstApplicationInvoiceForEstimateService: one, findFirstApplicationInvoicesForVisits: many } = require('../services/estimate-first-application-invoice');
     const accepted = { title: 'First application', notes: 'Auto-generated from accepted estimate #1. Customer selected pay per application.' };
     const estimateOf = async () => (await trx('estimates').insert({ customer_id: customerId, token: next('est'), status: 'accepted' }).returning('id'))[0].id;
@@ -177,16 +177,35 @@ postgres('the fee of a visit (live Postgres)', () => {
     await visit('2026-12-02', 70); // no estimate
 
     const visits = await trx('scheduled_services').where({ customer_id: customerId }).orderBy(['scheduled_date', 'id']);
-    const queries = [];
-    const count = ({ sql }) => queries.push(sql);
-    trx.on('query', count);
-    const found = await many(visits.map(({ id }) => id), trx);
-    trx.removeListener('query', count);
-    expect(queries).toHaveLength(2);
+    const invoices = await trx('invoices').where({ customer_id: customerId }).orderBy('id');
+    const found = many(visits, { visits, invoices });
     const idsOf = (result) => result && [result.invoice, result.liveBeside, result.canceledSetupFee].map((invoice) => invoice?.id || null);
     const nothing = { invoice: null, liveBeside: null };
     for (const row of visits) expect(idsOf(found.get(row.id) || nothing)).toEqual(idsOf(await one(row, trx)));
     expect(visits.filter((row) => found.get(row.id)?.invoice)).toHaveLength(8); // by day, moved, voided and refunded, two visits each
+  });
+
+  it('a disputed saved-card payment whose bill was opened again is found by the bill the dispute wrote down', async () => {
+    const shared = await bill({ scheduled_service_id: await visit('2026-12-01', 100), status: 'sent', payment_method: null });
+    await pay([[shared, 100]], { fee: 3.2, status: 'disputed' });
+    await trx('payments').where({ customer_id: customerId }).update({ metadata: JSON.stringify({ dispute_invoice_id: shared.id }) });
+    expect(await read()).toEqual([320]);
+  });
+
+  it('reads the bills and the visits of the customers once, a first bill and a statement included', async () => {
+    const [{ id: estimate }] = await trx('estimates').insert({ customer_id: customerId, token: next('est'), status: 'accepted' }).returning('id');
+    const sold = { source_estimate_id: estimate, is_recurring: true };
+    const first = await visit('2026-12-02', 50, sold);
+    await visit('2026-12-02', 100, sold);
+    const [{ id: payer }] = await trx('payers').insert({ display_name: 'Sample Payer' }).returning('id');
+    const [{ id: statement }] = await trx('payer_statements').insert({ payer_id: payer, token: next('stmt'), period_start: '2026-12-01', period_end: '2026-12-31', terms_snapshot: 30, status: 'paid', payment_method: 'card' }).returning('id');
+    await bill({ scheduled_service_id: first, payer_statement_id: statement });
+    const queries = [];
+    const note = ({ sql }) => queries.push(sql);
+    trx.on('query', note);
+    await feesByVisit(trx, rows);
+    trx.removeListener('query', note);
+    for (const table of ['invoices', 'scheduled_services']) expect(queries.filter((sql) => sql.includes(`from "${table}"`))).toHaveLength(1);
   });
 
   it('asks no more of the database when there are more visits to match', async () => {
