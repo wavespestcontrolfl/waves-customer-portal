@@ -16,6 +16,7 @@ const ActionRegistry = require('./intelligence-bar/action-registry');
 const { areasFor, labelOf } = require('./claude-access-areas');
 const ScreenChanges = require('./claude-screen-changes');
 const AgentChecks = require('./agent-checks');
+const ChatNotes = require('./chat-notes');
 const PendingActions = require('./intelligence-bar/pending-actions');
 const VoiceWaiting = require('./intelligence-bar/voice-waiting');
 const ApprovalsBell = require('./intelligence-bar/approvals-bell');
@@ -247,6 +248,6 @@ const MAKE = [
   ...ScreenChanges.TOOLS,
 ];
 
-const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE), ...AgentChecks.TOOLS, ...SuggestedFixes.TOOLS, ...ClaudeJobs.TOOLS, ...(actor.only ? ClaudeAnswers.TOOLS : [])];
+const toolsFor = (actor) => [...FIND, ...(actor.asksFirst ? ASK : MAKE), ...AgentChecks.TOOLS, ...ChatNotes.TOOLS, ...SuggestedFixes.TOOLS, ...ClaudeJobs.TOOLS, ...(actor.only ? ClaudeAnswers.TOOLS : [])];
 
 module.exports = { toolsFor, canAsk, suggestChange, wantsDifferent };
