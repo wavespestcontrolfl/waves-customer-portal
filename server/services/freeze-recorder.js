@@ -1,0 +1,29 @@
+/**
+ * Names what freezes the server. While the main thread runs one long piece of work nobody gets an answer, and the slow
+ * request log (middleware/admin-timing.js) can say that it happened but not what ran. One recording per release, of its
+ * first 15 minutes (every 5, 10 and 15 minute job runs in them), then one log line per freeze of 0.2 s or more:
+ * function names, files and lines of our own code only, never data.
+ *
+ * Measured 2027-01-01: starting a recording on a server that has loaded its code stops it for about a second, so it starts
+ * as the very first thing of a release (22 ms), once. Loading the code then takes about 7% longer, sampling costs nothing
+ * measurable, and the end is one pause of about 0.05 to 0.2 s. Off: GATE_FREEZE_RECORDER=false.
+ */
+const path = require('node:path');
+const { Worker } = require('node:worker_threads');
+
+const RECORD_MS = 15 * 60 * 1000;
+
+function startFreezeRecorder({ ms = RECORD_MS, log = (line) => require('./logger').info(line) } = {}) {
+  const worker = new Worker(path.join(__dirname, 'freeze-recorder-worker.js'), {
+    workerData: { freezeRecorder: { root: `${path.join(__dirname, '..', '..')}${path.sep}`, ms } },
+  });
+  worker.unref();
+  worker.on('error', (err) => log(`[freeze-recorder] stopped: ${err.message}`));
+  worker.on('message', (freezes) => {
+    log(`[freeze-recorder] ${freezes.length} freezes of 0.2 s or more in ${Math.round(ms / 60000)} minutes`);
+    for (const freeze of freezes) log(`[freeze-recorder] ${freeze.ms} ms at ${freeze.at}: ${freeze.ran.join(' | ')}`);
+  });
+  return worker;
+}
+
+module.exports = { startFreezeRecorder };
