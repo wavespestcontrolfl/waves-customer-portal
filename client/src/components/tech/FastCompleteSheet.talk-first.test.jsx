@@ -79,6 +79,14 @@ test('opens on the usual mix, sized for the home, with nothing to tap and nothin
   expect(request.reads()).toHaveLength(0);
 });
 
+test('saying a Taurus bottle was used takes the prefilled Navigator off, so it is never recorded beside it', async () => {
+  const products = [...CATALOG, { id: 'bottle', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' }];
+  const box = await open(makeRequest({ products: [{ ...said('bottle', 'Taurus'), amount: 2, unit: 'fl_oz' }], context: { products } }));
+  say(box, 'Used 2 fluid ounces of Taurus outside.');
+  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  expect(mixOn()).toEqual([]);
+});
+
 test('words that name part of the mix take the rest off, and the usual brings it back', async () => {
   const box = await open(makeRequest({ products: [said('taurus', 'Taurus')] }));
   say(box, 'Sprayed Taurus outside.');
