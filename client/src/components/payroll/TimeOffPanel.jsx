@@ -93,6 +93,7 @@ function EntriesTable({ heading, title, entries, onEdit, onRemove, busy }) {
   // A card for each day off up to 1100px (payroll-records.css), the same table on wider screens.
   if (entries.length === 0) return null;
   return <div className="grid gap-1">
+    {confirmDialog}
     <h4 className="m-0 text-ui-body font-medium">{heading}</h4>
     <Table aria-label={title} layout="records" containerClassName="payroll-list-records">
     <THead><TR>
