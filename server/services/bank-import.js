@@ -15,6 +15,7 @@
 const crypto = require('crypto');
 const { parse } = require('csv-parse/sync');
 const db = require('../models/db');
+const { etDateString } = require('../utils/datetime-et');
 const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const payrollMatch = require('./payroll-bank-match');
@@ -1477,6 +1478,8 @@ async function loadPayrollMatchContext(conn = db) {
     .whereRaw("COALESCE(f.status, '') <> 'skipped'")
     .whereNull('bt.id')
     .whereRaw('coalesce(f.amount_paid, f.amount_due) is not null')
+    // a deposit scheduled for a later day has not left the bank, so no line can be it
+    .whereRaw("(f.paid_date is null or f.status <> 'paid' or f.paid_date <= ?::date)", [etDateString()])
     .select('f.id', 'f.source_key', 'f.title', 'f.amount_due', 'f.amount_paid', conn.raw("to_char(f.due_date, 'YYYY-MM-DD') as due_date, to_char(f.paid_date, 'YYYY-MM-DD') as paid_date"));
   const peerRows = await conn('bank_transactions')
     .where({ status: 'unmatched', direction: 'debit', account_type: 'bank' })
