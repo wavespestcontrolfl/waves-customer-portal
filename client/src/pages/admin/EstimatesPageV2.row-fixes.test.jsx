@@ -199,9 +199,9 @@ it("turning invoice mode on asks first, then the list asks the server again and 
   await rowShown(container, "inv-1");
   const menu = await openMenu(container, "inv-1");
   expect(within(menu).getByRole("button", { name: "Send booking link" })).toBeInTheDocument();
-  fireEvent.click(within(menu).getByRole("switch", { name: "Invoice mode" }));
+  fireEvent.click(within(menu).getByRole("switch", { name: "Bill by invoice, due when they accept" }));
   const reads = listReads();
-  fireEvent.click(await screen.findByRole("button", { name: "Turn on invoice mode" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Turn on" }));
   await waitFor(() => expect(requests).toContainEqual({
     method: "PATCH",
     path: "/api/admin/estimates/inv-1",
@@ -210,18 +210,18 @@ it("turning invoice mode on asks first, then the list asks the server again and 
   await waitFor(() => expect(listReads()).toBeGreaterThan(reads));
   // The menu stays open and its slider moves once the save is in.
   const after = screen.getByRole("dialog", { name: "Actions" });
-  await waitFor(() => expect(within(after).getByRole("switch", { name: "Invoice mode" })).toBeChecked());
+  await waitFor(() => expect(within(after).getByRole("switch", { name: "Bill by invoice, due when they accept" })).toBeChecked());
   expect(within(after).queryByRole("button", { name: "Send booking link" })).not.toBeInTheDocument();
 });
 
-it("1× Option slides once it is saved; a refused save leaves it off, closes the menu and says why", async () => {
+it("Offer one-time option slides once it is saved; a refused save leaves it off, closes the menu and says why", async () => {
   listRows = [quote("one-1", "Option Customer", { status: "viewed", viewedAt: ago(DAY) })];
   const { container } = renderPage(1440);
   await rowShown(container, "one-1");
   const serve = globalThis.fetch.getMockImplementation();
   globalThis.fetch.mockImplementation(async (url, init = {}) =>
     (init.method === "PATCH" ? response({ error: "Save refused" }, false) : serve(url, init)));
-  const option = (menu) => within(menu).getByRole("switch", { name: "1× Option" });
+  const option = (menu) => within(menu).getByRole("switch", { name: "Offer one-time option" });
   fireEvent.click(option(await openMenu(container, "one-1")));
   expect(await screen.findByText("Failed to update one-time option: Save refused")).toBeInTheDocument();
   await waitFor(() => expect(screen.queryByRole("dialog", { name: "Actions" })).not.toBeInTheDocument());

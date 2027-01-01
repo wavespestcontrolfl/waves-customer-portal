@@ -1,5 +1,7 @@
 # 2027-01-01: Margins has one row for every service
 
+**Changed the same day:** the headings, order, names, words and which visits Actual counts are in [Recurring and One-time](2027-01-01-margins-recurring-and-one-time.md).
+
 **Decided:** Pricing > Margins is one flat list with a row for every service by its plain name (owner: "just be real granular with it and have every service. WDO, pre-treat, everything"). There are no groups and no "Specialty". Only the plans of one service share a row: Pest has quarterly, bi-monthly, monthly and semiannual ("should just be pest"), Lawn has 9 and 12 visits. "Bi-monthly" replaces "Every other month".
 
 - The rows come from the live service list and the names visits were booked under (`server/services/margin-rows.js`). A new service has its own row by itself, and a goal as soon as `planned-margins.js` has one.

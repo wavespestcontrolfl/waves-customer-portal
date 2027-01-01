@@ -87,7 +87,7 @@ function GrassField({ item, entry, grassChoices, pickedGrass, onEntry }) {
       label="Grass"
       id={`estimate-areaAddOn-${item.key}-grass`}
       required
-      help={chosen && chosen === pickedGrass ? "From the Grass Type / Track box on this screen. Change it here if the grass differs." : undefined}
+      help={chosen && chosen === pickedGrass ? "From the Grass type / track box on this screen. Change it here if the grass differs." : undefined}
       className="mb-4"
     >
       <Select value={chosen} onChange={(e) => onEntry({ ...entry, grassType: e.target.value })}>

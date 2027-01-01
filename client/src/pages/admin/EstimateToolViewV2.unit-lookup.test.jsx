@@ -42,14 +42,14 @@ describe('unit-address lookup — trenching perimeter (codex r5 P2 #4862)', () =
   it('offers no "estimate from footprint" for one unit, and restores it when staff retype the property', async () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     fireEvent.click(screen.getByRole('switch', { name: 'Termite Trenching Service', exact: true }));
-    fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
     await screen.findByRole('region', { name: 'Property lookup results' });
 
     expect(screen.queryByRole('switch', { name: 'Estimate trenching perimeter from footprint' })).not.toBeInTheDocument();
     expect(screen.getByText('One unit in a building: enter the measured perimeter LF.')).toBeInTheDocument();
     expect(screen.getByText('Trenching needs measured perimeter LF before pricing.')).toBeInTheDocument();
 
-    fireEvent.change(screen.getByLabelText('Property Type'), { target: { value: 'Single Family' } });
+    fireEvent.change(screen.getByLabelText('Property type'), { target: { value: 'Single Family' } });
     expect(screen.getByRole('switch', { name: 'Estimate trenching perimeter from footprint' })).toBeInTheDocument();
   });
 });

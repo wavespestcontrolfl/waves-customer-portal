@@ -5,7 +5,7 @@ jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/real-margins', () => ({ PERIODS: [3, 12], getRealMargins: (...args) => mockGetRealMargins(...args) }));
 jest.mock('../services/planned-margins', () => ({ plannedServices: async () => ['goals'], besideMade: async (_db, ...args) => args }));
-jest.mock('../services/margin-rows', () => ({ offeredServices: async () => ['Flea Control Service'] }));
+jest.mock('../services/margin-rows', () => ({ offeredServices: async () => ({ names: ['Flea Control Service'] }) }));
 jest.mock('../middleware/admin-auth', () => ({
   ...jest.requireActual('../middleware/admin-auth'),
   adminAuthenticate: (req, _res, next) => { req.techRole = mockRole; req.technician = { role: mockRole }; next(); },
@@ -27,7 +27,7 @@ beforeEach(() => { mockRole = 'admin'; mockGetRealMargins.mockReset().mockResolv
 
 it('reads three months unless twelve are asked for', async () => {
   expect((await get()).status).toBe(200);
-  expect((await get('?months=12')).body).toEqual({ services: [], targetPct: 45, planned: [['goals'], { byName: { Flea: { visits: 4 } } }, ['Flea Control Service']] });
+  expect((await get('?months=12')).body).toEqual({ services: [], targetPct: 45, planned: [['goals'], { byName: { Flea: { visits: 4 } } }, { names: ['Flea Control Service'] }] });
   expect(mockGetRealMargins.mock.calls.map(([, options]) => options)).toEqual([{ months: 3 }, { months: 12 }]);
 });
 

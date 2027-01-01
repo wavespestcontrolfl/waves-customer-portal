@@ -192,14 +192,16 @@ function WorkspaceStatus({ status }) {
 }
 
 // Pages with no menu entry still name themselves in the phone top bar.
-const UNLISTED_PAGE_TITLES = { "/admin/accounting": "Ledger", "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test" };
+const UNLISTED_PAGE_TITLES = { "/admin/accounting": "Ledger", "/admin/agent-estimate": "Agent estimate", "/admin/tool-health": "Tool health", "/admin/mic-test": "Mic test", "/admin/walkup-estimate": "Estimates" };
+// One estimate carries its id in the address, under the list it came from.
+const listPath = (pathname) => pathname.replace(/^(\/admin\/walkup-estimate)\/.+/, "$1");
 
 function useWorkspaceViewport(location) {
   const isMobile = useIsMobile();
   if (!isMobile) return { isMobile, phoneTitle: "" };
   const phoneTitle = location.pathname === "/admin/more"
     ? ADMIN_NAV_ITEMS.more.label
-    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || UNLISTED_PAGE_TITLES[location.pathname] || "";
+    : ADMIN_NAV_ITEMS[getAdminWorkspaceSelection(location).itemId]?.label || UNLISTED_PAGE_TITLES[listPath(location.pathname)] || "";
   return { isMobile, phoneTitle };
 }
 

@@ -260,10 +260,11 @@ const { savepointRead } = require('./savepoint-read');
 // True when this visit already took DAY_MOVE_CAP customer moves today (ET).
 // Gate off, or an unreadable history: false (a cap only hands the customer to
 // the office, so a missed cap costs less than a wrong refusal).
-async function dayCapReached(svc, { database, now = new Date() } = {}) {
+async function dayCapReached(svc, { database, now = new Date(), history } = {}) {
   if (!moveCapAllEnabled() || !svc?.id) return false;
   try {
     const since = parseETDateTime(`${etDateString(now)}T00:00`);
+    if (history) return history.filter((row) => row.initiated_by === SELF_SERVE_INITIATOR && new Date(row.created_at) >= since && slotChanged(row)).length >= DAY_MOVE_CAP;
     return (await savepointRead(database, (dbh) => customerMovesSinceTime(svc, { database: dbh, since }))).length >= DAY_MOVE_CAP;
   } catch (err) {
     logUnreadable('daily move cap', svc, err);
@@ -286,15 +287,33 @@ async function repeatMoveInWindow(svc, { database, now = new Date() } = {}) {
   }
 }
 
+// The move history of several visits in one read, oldest first. Unreadable: none, so each limit reads its own and decides.
+async function moveHistories(ids, database) {
+  const rows = await database('reschedule_log').whereIn('scheduled_service_id', ids).orderBy('created_at', 'asc')
+    .select('scheduled_service_id', 'initiated_by', 'original_date', 'new_date', 'original_window', 'new_window', 'created_at').catch(() => null);
+  return (id) => rows?.filter((row) => String(row.scheduled_service_id) === String(id));
+}
+
+// Whether this customer has a completed visit, asked at most once. A failed read is asked again.
+function completedVisitOf(customerId, database) {
+  let answer;
+  return async () => {
+    answer ??= Boolean(await database('scheduled_services').where({ customer_id: customerId, status: 'completed' }).first('id'));
+    return answer;
+  };
+}
+
 // { dueDate, lastDate, firstVisitBlocked } for this visit, or null when no
 // limit applies (gate off, missed visit, unreadable history).
 //   lastDate: the last date the picker offers, or null (no plan allowance).
 //   firstVisitBlocked: the page hands the customer to the office.
-async function loadMoveLimit(svc, { database, missed = false, now = new Date() } = {}) {
+// `history`: the visit's rows from moveHistories, when the caller has read them.
+// `hasCompleted`: one completedVisitOf for several visits of one customer.
+async function loadMoveLimit(svc, { database, missed = false, now = new Date(), history, hasCompleted } = {}) {
   if (!moveLimitsEnabled() || missed || !svc?.id) return null;
   try {
     return await savepointRead(database, async (dbh) => {
-      const rows = await dbh('reschedule_log')
+      const rows = history || await dbh('reschedule_log')
         .where({ scheduled_service_id: svc.id })
         .orderBy('created_at', 'asc')
         .select('initiated_by', 'original_date', 'new_date', 'original_window', 'new_window', 'created_at');
@@ -313,10 +332,7 @@ async function loadMoveLimit(svc, { database, missed = false, now = new Date() }
         const correcting = starts.length === FIRST_VISIT_ONLINE_MOVES
           && now.getTime() - starts[starts.length - 1] <= CORRECTION_MINUTES * 60 * 1000;
         if (!correcting) {
-          const completed = await dbh('scheduled_services')
-            .where({ customer_id: svc.customer_id, status: 'completed' })
-            .first('id');
-          firstVisitBlocked = !completed;
+          firstVisitBlocked = !await (hasCompleted || completedVisitOf(svc.customer_id, dbh))();
         }
       }
       return { dueDate, lastDate, firstVisitBlocked };
@@ -406,7 +422,9 @@ module.exports = {
   moveLimitsEnabled,
   moveCapAllEnabled,
   dayCapReached,
+  moveHistories,
   repeatMoveInWindow,
+  completedVisitOf,
   loadMoveLimit,
   lateLimitApplies,
   applyLimit,

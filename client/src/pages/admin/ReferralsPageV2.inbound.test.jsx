@@ -155,7 +155,7 @@ describe("Referrals queue: inbound referrals", () => {
 
   it("no cards waiting: no section and no count", async () => {
     inboundBody = { items: [] };
-    await openQueue(/Queue \(0\)/);
+    await openQueue("Queue");
     expect(screen.queryByText(/Needs confirmation/)).not.toBeInTheDocument();
   });
 });

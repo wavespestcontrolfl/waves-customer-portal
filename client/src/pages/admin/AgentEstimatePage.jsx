@@ -4,10 +4,6 @@ import {
   Bot,
   CheckCircle2,
   ChevronDown,
-  ExternalLink,
-  RefreshCw,
-  Send,
-  Sparkles,
   X,
 } from "lucide-react";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
@@ -171,7 +167,7 @@ function LeadPicker({ selectedId, leads, value, loading, disabled, onValueChange
                     {[lead.service_interest, lead.address || lead.city].filter(Boolean).join(" · ") || "No service details"}
                   </div>
                 </div>
-                <span className="shrink-0 rounded-full bg-zinc-100 px-2 py-1 text-ui-body text-zinc-600">
+                <span className="inline-block shrink-0 text-ui-body text-zinc-600 first-letter:uppercase">
                   {String(lead.status || "new").replaceAll("_", " ")}
                 </span>
               </div>
@@ -189,10 +185,8 @@ function EvidencePanel({ context }) {
   const sms = context.sms_thread || [];
   return (
     <div className="divide-y divide-zinc-200">
-      {[...quoteFields, ...calls, ...sms].length > 0 && <div className="grid grid-cols-3 gap-3 p-4">
-        <TinyFact label="Quote fields" value={String(quoteFields.length)} />
-        <TinyFact label="Calls / transcripts" value={`${calls.length} / ${calls.filter((call) => call.transcript).length}`} />
-        <TinyFact label="SMS messages" value={context.shared_phone_history_suppressed ? "Hidden" : String(sms.length)} />
+      {[...quoteFields, ...calls, ...sms].length > 0 && <div className="px-4 py-3 text-ui-body text-zinc-700">
+        {`Quote fields: ${quoteFields.length} · Calls: ${calls.length} · Transcripts: ${calls.filter((call) => call.transcript).length} · Texts: ${context.shared_phone_history_suppressed ? "hidden" : sms.length}`}
       </div>}
       {context.shared_phone_history_suppressed && (
         <div className="bg-zinc-50 px-4 py-3 text-ui-body leading-5 text-zinc-700">
@@ -271,7 +265,7 @@ export function CustomerAccountPanel({ account, profile }) {
             <CheckCircle2 size={18} aria-hidden="true" /> Existing customer recognized
           </div>
         </div>
-        <span className="inline-flex items-center gap-2 rounded-full border border-zinc-200 bg-white px-3 py-1 text-ui-body text-zinc-900">
+        <span className="inline-flex items-center gap-2 text-ui-body text-zinc-900">
           {tier ? <TierMark tier={tier} /> : account.active_plan ? "Active plan" : "No active plan"}
           {Number(account.current_discount_pct) > 0 && <span>{account.current_discount_pct}% current discount</span>}
         </span>
@@ -426,12 +420,9 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
   );
   return (
     <div className="space-y-4 p-4">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="inline-flex items-center gap-2 rounded-full border border-zinc-300 bg-white px-3 py-1 text-ui-body font-medium text-zinc-800">
-          <span className={cn("h-2 w-2 rounded-full", laneDot(draft.lane))} />
-          {draft.lane === "yellow" ? "AI Draft · Review" : "AI Draft"}
-        </span>
-        <span className="rounded-full bg-zinc-100 px-3 py-1 text-ui-body text-zinc-600">{draft.status || "draft"}</span>
+      <div className="flex items-center gap-2 text-ui-body font-medium text-zinc-800">
+        <span className={cn("h-2 w-2 shrink-0 rounded-full", laneDot(draft.lane))} />
+        {["AI draft", draft.lane === "yellow" && "Review", draft.status !== "draft" && draft.status?.replaceAll("_", " ")].filter(Boolean).join(" · ")}
       </div>
       <div className="grid grid-cols-3 gap-3 rounded-sm bg-zinc-50 p-3">
         <TinyFact label="Monthly" value={money(draft.monthly_total)} />
@@ -460,11 +451,11 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
       <Button
         type="button"
         onClick={onPreview}
-        className="flex w-full items-center justify-center gap-2 hover:bg-zinc-50"
+        className="w-full"
       >
-        <ExternalLink size={18} aria-hidden="true" /> Preview customer estimate
+        Preview customer estimate
       </Button>
-      {(canSend || retryChannels.length > 0) && (
+      {(canSend || retryChannels.length > 0) && (<>
         <div className="rounded-sm bg-zinc-50 p-3 text-ui-body leading-5 text-zinc-700">
           <div className="font-medium text-zinc-900">Delivers to the contact saved on this draft</div>
           <div>{recipientPhone || "No phone on draft"} · {recipientEmail || "No email on draft"}</div>
@@ -475,19 +466,16 @@ function DraftSummary({ draft, contact, account, onPreview, onSendOutcome, sendM
             </div>
           )}
         </div>
-      )}
-      {(canSend || retryChannels.length > 0) && (
         <Button
           variant="primary"
           type="button"
           disabled={(!recipientPhone && !recipientEmail) || recipientMismatch || sending}
           onClick={handleSend}
-          className="flex w-full items-center justify-center gap-2"
+          className="w-full"
         >
-          <Send size={18} aria-hidden="true" />
           {retryChannels.length > 0 ? "Review & retry send" : "Review & send"}
         </Button>
-      )}
+      </>)}
       {sending && <div className="text-ui-body text-zinc-600">Reviewing send…</div>}
       {sendMessage && <div role="status" className="rounded-sm bg-zinc-100 p-3 text-ui-body text-zinc-800">{sendMessage}</div>}
     </div>
@@ -540,20 +528,14 @@ export function LearningPanel({ leadId, user, memories, onReload }) {
 
   return (
     <div className="space-y-4 p-4">
-      <Textarea
-        aria-label="Learning rule"
-        value={rule}
-        onChange={(event) => setRule(event.target.value)}
-        placeholder="Example: For this HOA, verify irrigated turf area separately from common-area parcel size."
-        className="w-full min-h-24"
-      />
-      <Input
-        aria-label="Rationale (optional)"
-        value={rationale}
-        onChange={(event) => setRationale(event.target.value)}
-        placeholder="Why this should become a repeatable rule (optional)"
-        className="w-full"
-      />
+      <label className="block text-ui-body font-medium text-zinc-900">
+        Rule
+        <Textarea value={rule} onChange={(event) => setRule(event.target.value)} className="mt-1 w-full min-h-24 font-normal" />
+      </label>
+      <label className="block text-ui-body font-medium text-zinc-900">
+        Reason
+        <Input value={rationale} onChange={(event) => setRationale(event.target.value)} className="mt-1 w-full font-normal" />
+      </label>
       <Button
         type="button"
         disabled={saving || rule.trim().length < 12}
@@ -801,10 +783,9 @@ export default function AgentEstimatePage() {
             ? [
                 {
                   key: "refresh",
-                  label: contextLoading ? "Refreshing…" : "Refresh evidence",
+                  label: contextLoading ? "Refreshing…" : "Refresh",
                   size: "sm",
                   variant: "ghost",
-                  icon: RefreshCw,
                   disabled: contextLoading,
                   onClick: () => {
                     // A refresh means the operator wants decisions made on CURRENT
@@ -863,9 +844,8 @@ export default function AgentEstimatePage() {
                     type="button"
                     disabled={askDisabled}
                     onClick={() => intelligence.submit(context.suggested_prompt || BUILD_PROMPT)}
-                    className="flex w-full items-center justify-center gap-2"
+                    className="w-full"
                   >
-                    <Sparkles size={20} aria-hidden="true" />
                     {intelligence.loading ? "Building and checking…" : draft?.editable_here ? "Review or revise draft" : "Build estimate"}
                   </Button>
 
@@ -875,22 +855,15 @@ export default function AgentEstimatePage() {
                     onClick={() => setPasteOpen((open) => !open)}
                     className="w-full"
                   >
-                    Paste customer text…
+                    Paste customer text
                   </Button>
 
                   {pasteOpen && (
                     <div className="space-y-2 rounded-sm border border-zinc-300 bg-zinc-50 p-3">
-                      <div className="text-ui-body font-medium text-zinc-800">Paste customer text</div>
-                      <div className="text-ui-body leading-5 text-zinc-600">
-                        An email, forwarded text, or note from this customer. The estimator reads it
-                        as customer-supplied context for the selected lead. It still verifies
-                        contact and address against the lead record before using them.
-                      </div>
                       <Textarea
                         aria-label="Customer text"
                         value={pasteText}
                         onChange={(event) => setPasteText(event.target.value)}
-                        placeholder="Paste the customer's email, text message, or notes here…"
                         className="w-full leading-6 min-h-28"
                       />
                       <div className="flex gap-2">
@@ -938,7 +911,6 @@ export default function AgentEstimatePage() {
                         onKeyDown={(event) => {
                           if (event.key === "Enter" && (event.metaKey || event.ctrlKey) && !askDisabled) intelligence.submit();
                         }}
-                        placeholder="Ask a property question, change scope, or tell AI what to double-check…"
                         className="ask-bar__input"
                       />
                       <AskBarTools shown hasText={false} attaching={askDisabled || intelligence.attachmentsLoading}
@@ -965,9 +937,9 @@ export default function AgentEstimatePage() {
                   <Button variant="primary" type="button"
                     disabled={!intelligence.prompt.trim() || askDisabled || intelligence.attachmentsLoading}
                     onClick={() => intelligence.submit()}
-                    className="flex w-full items-center justify-center gap-2"
+                    className="w-full"
                   >
-                    <Bot size={18} aria-hidden="true" /> Ask AI
+                    Ask AI
                   </Button>
 
                   {intelligence.loading && (
@@ -1048,9 +1020,8 @@ export default function AgentEstimatePage() {
       </div>
 
       <Dialog open={previewOpen && !!previewUrl} onClose={() => setPreviewOpen(false)} size="lg" className="h-[calc(100dvh-2rem)] max-w-6xl overflow-hidden">
-        <DialogHeader className="flex items-center justify-between gap-3">
+        <DialogHeader onClose={() => setPreviewOpen(false)}>
           <DialogTitle>Customer preview</DialogTitle>
-          <Button variant="ghost" type="button" onClick={() => setPreviewOpen(false)} aria-label="Close preview" className="ui-icon-action flex items-center justify-center"><X size={20} /></Button>
         </DialogHeader>
         <DialogBody className="h-[calc(100%-77px)] p-0">
           {previewUrl && <iframe title="Full customer estimate preview" src={previewUrl} className="h-full w-full bg-white" />}

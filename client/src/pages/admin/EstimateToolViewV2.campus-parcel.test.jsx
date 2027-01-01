@@ -54,8 +54,8 @@ afterEach(() => {
 describe("campus parcel reaches the lookup panel", () => {
   it("shows the parcel's buildings from the server's meta", async () => {
     render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
-    fireEvent.change(screen.getByPlaceholderText("Start typing an address..."), { target: { value: ADDRESS } });
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup" }));
+    fireEvent.change(screen.getByLabelText("Service address"), { target: { value: ADDRESS } });
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup" }));
     await waitFor(() => expect(screen.getByText(/Buildings on the county parcel at 900 EXAMPLE PARK BLVD/)).toBeInTheDocument());
     expect(screen.getByText(/3 × Office Building · 9,504 sq ft · 1 story/)).toBeInTheDocument();
   });

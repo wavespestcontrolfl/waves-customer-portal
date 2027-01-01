@@ -82,7 +82,7 @@ it("deep-links the 4 PPC tabs and call-bridge sub-view while preserving query an
   expect(screen.getByTestId("location")).toHaveTextContent(
     "?source=audit&tab=call-bridge#evidence",
   );
-  expect(await screen.findByText("Bridge queue")).toBeInTheDocument();
+  expect(await screen.findByText("Call matching")).toBeInTheDocument();
   expect(screen.getByRole("button", { name: "Dashboard" })).toHaveAttribute(
     "aria-current",
     "page",
@@ -94,7 +94,7 @@ it("deep-links the 4 PPC tabs and call-bridge sub-view while preserving query an
   );
   fireEvent.click(screen.getByRole("button", { name: "Browser Back" }));
   await waitFor(() =>
-    expect(screen.getByText("Bridge queue")).toBeInTheDocument(),
+    expect(screen.getByText("Call matching")).toBeInTheDocument(),
   );
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   expect(await screen.findByText("Existing PPC dashboard")).toBeInTheDocument();

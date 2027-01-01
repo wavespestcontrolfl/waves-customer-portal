@@ -51,10 +51,12 @@ describe("Tech-voice review texts panel", () => {
     // The visit day reads as a date, not as the stored value.
     expect(screen.getByText("Text 1 · Adam · Pest Control · visit Oct 1")).toBeInTheDocument();
     expect(screen.getByText(/I flagged moisture under the sink\. A Google review helps: \[review link\]/)).toBeInTheDocument();
-    expect(screen.getByText(/from the record: "Moisture under the sink"/)).toBeInTheDocument();
-    expect(screen.getByText(/the review request/)).toBeInTheDocument();
+    expect(screen.getByText("From the record: “Moisture under the sink”")).toBeInTheDocument();
+    // the draft is shown once: its sentences are not listed again under it
+    expect(screen.getAllByText(/I flagged moisture under the sink/)).toHaveLength(1);
+    expect(screen.queryByText(/Not in the record/)).not.toBeInTheDocument();
     expect(screen.getByText(/repeats text 1: .How are the ants doing./)).toBeInTheDocument();
-    expect(screen.getByText(/this step uses the fixed text: the fact check could not be reached\./)).toBeInTheDocument();
+    expect(screen.getByText("The fact check could not be reached")).toBeInTheDocument();
     expect(screen.getByText(/Drafted .* · sent /)).toBeInTheDocument();
     expect(screen.getAllByText(/not sent yet/)).toHaveLength(1);
     expect(screen.getByText("Held for payment")).toBeInTheDocument();
@@ -63,9 +65,9 @@ describe("Tech-voice review texts panel", () => {
     expect(screen.getByText(/· text 2 ·/)).toBeInTheDocument();
     // a dropped payment hold stays listed with what it saw
     expect(screen.getByText("Dropped: payment hold")).toBeInTheDocument();
-    expect(screen.getByText(/the payment hold \(overdue bill\) outlasted its 3-day window/)).toBeInTheDocument();
+    expect(screen.getByText(/The payment hold \(overdue bill\) outlasted its 3-day window/)).toBeInTheDocument();
     expect(screen.getByText("Held: recent complaint/billing")).toBeInTheDocument();
-    expect(screen.getByText(/recent billing dispute or complaint in the last 72 hours/)).toBeInTheDocument();
+    expect(screen.getByText(/Billing dispute or complaint in the last 72 hours/)).toBeInTheDocument();
     // more texts than are listed is said so
     expect(screen.getByText(/Showing the newest 5 in this window/)).toBeInTheDocument();
     expect(screen.getByText(/Showing the newest 2 held for payment\. More are held and not listed/)).toBeInTheDocument();
@@ -89,7 +91,7 @@ describe("Tech-voice review texts panel", () => {
       paymentHolds: [],
     })));
     render(<ReviewDraftsPanel />);
-    expect(await screen.findByText(/would not fit with the full link, so this step uses the fixed text/)).toBeInTheDocument();
+    expect(await screen.findByText("The draft did not fit with the full review link")).toBeInTheDocument();
     // the draft is never claimed delivered, and the fixed text only once its own request sent
     expect(screen.getByText(/not sent, replaced by the fixed text/)).toBeInTheDocument();
     expect(screen.getAllByText(/not sent yet/)).toHaveLength(1);
@@ -106,9 +108,27 @@ describe("Tech-voice review texts panel", () => {
     expect(await screen.findByText("Marta R")).toBeInTheDocument();
     fireEvent.change(screen.getByLabelText("Time window"), { target: { value: "60" } });
     expect(screen.queryByText("Marta R")).not.toBeInTheDocument();
-    expect(await screen.findByText(/Could not load the texts/)).toBeInTheDocument();
+    expect(await screen.findByText("Texts could not be loaded.")).toBeInTheDocument();
     await waitFor(() => expect(fetch.mock.calls[1][0]).toContain("days=60"));
     expect(screen.queryByText("Marta R")).not.toBeInTheDocument();
+  });
+
+  it("warns of a sentence the record does not back, and never shows a stored reason", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => response({
+      days: 14,
+      drafts: [
+        { id: 1, customerName: "Marta R", step: 0, channel: "sms", outcome: "drafted", reason: null, body: "Hi Marta. The gate was open.", sentences: [
+          { sentence: "Hi Marta.", quotes: [], ask_only: false, greeting_only: true },
+          { sentence: "The gate was open.", quotes: [], ask_only: false, greeting_only: false },
+        ], repeat: null, createdAt: "2026-10-02T15:00:00Z" },
+        { id: 2, customerName: "Ana P", step: 0, channel: "sms", outcome: "fallback", reason: "brand_new_reason", body: null, sentences: [], repeat: null, createdAt: "2026-10-02T15:00:00Z" },
+      ],
+      paymentHolds: [],
+    })));
+    const { container } = render(<ReviewDraftsPanel />);
+    expect(await screen.findByText("Not in the record: “The gate was open.”")).toBeInTheDocument();
+    expect(screen.queryByText(/Not in the record: “Hi Marta/)).not.toBeInTheDocument();
+    expect(container.textContent).not.toMatch(/brand.new.reason/);
   });
 
   it("a load for the last window that lands after the window changed is not shown", async () => {
