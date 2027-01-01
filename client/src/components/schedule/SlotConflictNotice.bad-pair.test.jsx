@@ -12,6 +12,8 @@ const mockSlot = vi.hoisted(() => ({
   badPairWarning: null,
 }));
 
+// The linked-jobs read has its own tests (RescheduleConfirmModal.linked.test.jsx): no linked job here.
+vi.mock('./linkedJobs', async (original) => ({ ...await original(), useLinkedJobs: () => ({ together: null }) }));
 vi.mock('./useSlotConflicts', () => ({
   useSlotConflicts: () => mockSlot,
 }));

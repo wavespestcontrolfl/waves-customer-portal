@@ -7787,15 +7787,18 @@ router.get('/:serviceId/move-together', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 // "Move both": this visit and the jobs linked with it that day, all or none. Body: { stamp } from the GET, newDate, newWindow
-// ({ start }), notifyCustomer, reasonCode and the lock choice. 409 with the reason when nothing moved.
+// ({ start } or "HH:MM-HH:MM"), notifyCustomer, reasonCode, the lock choice and, from a drag onto another lane, technicianId for
+// every job the opened one's technician has. 409 with the reason when nothing moved.
 router.post('/:serviceId/move-together', async (req, res, next) => {
   try {
     const refusal = await techMoveRefusal(req);
     if (refusal) return res.status(refusal.status).json(refusal.payload);
     const newDate = validScheduleDate(req.body?.newDate);
     if (!newDate || pastRescheduleDateError(req.body.newDate)) return res.status(400).json({ error: 'Pick a current or future date.' });
-    const { stamp, newWindow, notifyCustomer, reasonCode, technicianId: _technician, ...body } = req.body;
-    const done = await require('../services/linked-visits-move').moveTogether(req, req.params.serviceId, { stamp, newDate, newWindow, notifyCustomer, reasonCode, body });
+    const { stamp, newWindow, notifyCustomer, reasonCode, technicianId, ...body } = req.body;
+    const done = await require('../services/linked-visits-move').moveTogether(req, req.params.serviceId, {
+      stamp, newDate, newWindow: { start: parseRawWindowBounds(newWindow).windowStart }, notifyCustomer, reasonCode, technicianId, body,
+    });
     return res.json({ success: true, ...done });
   } catch (err) {
     if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
