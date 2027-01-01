@@ -198,9 +198,6 @@ function failedPaymentSentence(f) {
   const { p, total, date, tender } = f;
   if (p?.superseded_by_payment_id != null) return null; // a retry collected it
   const baseText = `A ${money(total)}${tender ? ` ${tender}` : ''} payment attempt on ${dateText(date)} did not go through.`;
-  if (!require('../config/feature-gates').paymentDeclineDiagnosisLive()) {
-    return { kind: 'payment_failed', text: baseText };
-  }
   const meta = paymentMetadata(p);
   if (!meta.stripe_decline) return { kind: 'payment_failed', text: baseText };
   const { classifyStripeDecline } = require('./payment-decline-diagnosis');

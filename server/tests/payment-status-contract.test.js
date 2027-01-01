@@ -1060,13 +1060,7 @@ describe('a copied Zelle offer is on target only for Zelle or a generic how-to-p
   });
 });
 
-describe('GATE_PAYMENT_DECLINE_DIAGNOSIS — dark by default, deterministic Class A/B/C sentences when live', () => {
-  const prev = process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
-  afterEach(() => {
-    if (prev === undefined) delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
-    else process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = prev;
-  });
-
+describe('payment decline diagnosis: deterministic Class A/B/C sentences', () => {
   const failedWalletRow = row({
     id: 'p-wallet',
     amount: 55.02,
@@ -1083,9 +1077,9 @@ describe('GATE_PAYMENT_DECLINE_DIAGNOSIS — dark by default, deterministic Clas
     },
   });
 
-  test('gate OFF keeps legacy payment_failed sentence byte-identical', () => {
-    delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
-    const out = c.renderPaymentStatusSentences({ billing: billing({ recentPayments: [failedWalletRow] }) }, { today: '2026-12-04' });
+  test('a failed payment with no saved Stripe decline keeps the plain payment_failed sentence', () => {
+    const plainRow = { ...failedWalletRow, metadata: {} };
+    const out = c.renderPaymentStatusSentences({ billing: billing({ recentPayments: [plainRow] }) }, { today: '2026-12-04' });
     const failed = out.find((s) => s.kind.startsWith('payment_failed'));
     expect(failed).toEqual({
       kind: 'payment_failed',
@@ -1093,8 +1087,7 @@ describe('GATE_PAYMENT_DECLINE_DIAGNOSIS — dark by default, deterministic Clas
     });
   });
 
-  test('gate ON renders Class A wallet diagnosis, masks Class C and insufficient_funds to Class B, round-trips SHAPES, and enforces verbatim copy', () => {
-    process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = 'true';
+  test('renders Class A wallet diagnosis, masks Class C and insufficient_funds to Class B, round-trips SHAPES, and enforces verbatim copy', () => {
     const rendered = c.renderPaymentStatusSentences({ billing: billing({ recentPayments: [failedWalletRow] }) }, { today: '2026-12-04' });
     const diag = rendered.find((s) => s.kind === 'payment_failed_diagnosed');
     expect(diag).toBeDefined();

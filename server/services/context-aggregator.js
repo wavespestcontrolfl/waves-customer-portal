@@ -48,7 +48,6 @@ function parseFailedRowDecline(row) {
 
 function escalateClassCDeclinesIfLive(customerId, recentWindow, billingUnavailable) {
   if (billingUnavailable || !customerId || !Array.isArray(recentWindow)) return;
-  if (!require('../config/feature-gates').paymentDeclineDiagnosisLive()) return;
   const { classifyStripeDecline, notifyClassCDeclineAlert } = require('./payment-decline-diagnosis');
   for (const row of recentWindow) {
     const decline = parseFailedRowDecline(row);
