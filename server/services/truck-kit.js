@@ -168,7 +168,7 @@ const FOCUSED_KITS = [
   { restrict: { pest: ['cobweb_duster'] }, key: /web_sweep/i, name: /\bweb\s*sweep\b/i },
   { restrict: { tree_shrub: ['backpack_sprayer'] }, key: /hardscape_weed/i, name: /\b(hardscape\s*weed|paver\s*weed)\b/i },
   { restrict: { tree_shrub: ['backpack_sprayer'] }, key: /lawn_insect_spot/i, name: /\blawn\s*insect\s*spot\b/i },
-  { restrict: { tree_shrub: ['hand_spreader'] }, key: /bed_pre_emergent/i, name: /\bbed\s*(?:pre-?emergent|weed control)\b/i },
+  { restrict: { tree_shrub: ['backpack_sprayer', 'hand_spreader'] }, key: /bed_pre_emergent/i, name: /\bbed\s*(?:pre-?emergent|weed control)\b/i },
   { restrict: { lawn: ['push_spreader'] }, key: /lawn_insect_preventive/i, name: /\blawn\s*insect\s*preventive\b/i },
   // Fire ant work (the catalog's fire_ant service and the yard add-on) is
   // broadcast bait plus a mound drench: the spreader, not the pest kit.

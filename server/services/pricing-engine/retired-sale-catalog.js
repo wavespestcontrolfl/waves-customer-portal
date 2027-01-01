@@ -210,7 +210,8 @@ const TOP_DRESSING_RE = /\btop[\s_-]*dress/i;
 const DETHATCHING_RE = /\bde-?thatch|\bdehatch|\bthatch[\s-]+remov|\bpower[\s-]?rak/i;
 const namesRetiredLawnWork = (text) => TOP_DRESSING_RE.test(text || '') || DETHATCHING_RE.test(text || '');
 const RETIRED_SALE_LABEL_MATCHERS = {
-  area_addon_bed_pre_emergent: (text) => /^one-time bed weed control(?: service)?$/i.test(text.trim()), // while GATE_BED_WEEDS is off
+  // While GATE_BED_WEEDS is off: today's name, and the one it was sold under before.
+  area_addon_bed_pre_emergent: (text) => /^(?:one-time bed weed control|bed pre-emergent weed control)(?: service)?$/i.test(text.trim()),
   ...Object.fromEntries(Object.keys(REMOVED_SERVICES).map((key) => [key, (text) => removedServiceKey(text) === key])),
   tree_shrub_quarterly: (text) => TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text)),
   tree_shrub_6week: (text) => TREE_SHRUB_LABEL_RE.test(text) && NINE_VISIT_CADENCE_RE.test(text),

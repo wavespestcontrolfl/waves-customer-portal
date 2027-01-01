@@ -300,7 +300,7 @@ describe('replay: a sent estimate keeps the knobs it was priced with', () => {
     expect(bedPrice(signal({ ...before, ownVisitPrices: [155, 185, 225], addedPrices: [101, 131, 171] }))).toBe(155);
     const withPrices = (patch) => config.normalizeAreaAddOnPricingConfig({ ...seed(), items: { ...seed().items, bed_pre_emergent: { ...seed().items.bed_pre_emergent, ...patch } } });
     expect(withPrices({})).toMatchObject({ ok: true });
-    for (const patch of [{ ownVisitPrices: [149, 179] }, { addedPrices: [99, 129, 0] }, { tiers: [1000, 2000] }]) expect(withPrices(patch)).toMatchObject({ ok: false });
+    for (const patch of [{ ownVisitPrices: [149, 179] }, { addedPrices: [99, 129, 0] }, { addedPrices: null }, { tiers: [1000, 2000] }]) expect(withPrices(patch)).toMatchObject({ ok: false });
     expect(config.normalizeAreaAddOnPricingConfig({ ...seed(), items: { web_sweep: { addedPrices: [1] } } })).toMatchObject({ ok: false });
   });
 

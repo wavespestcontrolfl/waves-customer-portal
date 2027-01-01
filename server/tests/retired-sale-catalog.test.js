@@ -52,7 +52,7 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
       expect(retiredSaleKeyForLabel('One-Time Bed Weed Control')).toBeNull();
     } finally { delete process.env.GATE_BED_WEEDS; }
     expect(retiredSaleServiceKeys().has('area_addon_bed_pre_emergent')).toBe(true);
-    expect(retiredSaleKeyForLabel('One-Time Bed Weed Control Service')).toBe('area_addon_bed_pre_emergent');
+    for (const name of ['One-Time Bed Weed Control Service', 'Bed Pre-Emergent Weed Control']) expect(retiredSaleKeyForLabel(name)).toBe('area_addon_bed_pre_emergent');
   });
 
   test('honors LAWN_TIERS.standard.hidden reactivation for lawn_care_recurring while keeping 4x and german_roach_initial retired', () => {

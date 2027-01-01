@@ -58,7 +58,7 @@ function checkPrices(key, item, strict, errors) {
   for (const field of PRICE_FIELDS) {
     if (!defaults[field]) {
       if (item[field] !== undefined && strict) errors.push(`items.${key} has no set prices`);
-    } else if (!isPriceList(item[field] ?? defaults[field], tiers.length)) {
+    } else if (!isPriceList(item[field] === undefined ? defaults[field] : item[field], tiers.length)) {
       errors.push(`items.${key}.${field} must be ${tiers.length} prices up to ${PRICE_MAX}, one for each size`);
     }
   }
