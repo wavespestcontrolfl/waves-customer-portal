@@ -13,6 +13,9 @@
  * into rescheduleSeries on a DATE delta); seriesPolicy:'single' is pinned
  * anyway, defense in depth.
  *
+ * Linked jobs (one visit, GATE_LINKED_VISITS_TOGETHER): a technician who can take all of them is tried first, and once one
+ * has moved the others are tried on that technician first. If nobody can take both, each is still placed on its own.
+ *
  * Sends NO customer communication of any kind. SmartRebooker.reschedule
  * itself never touches SMS/email/reminders — every customer-facing text
  * (reschedule confirmation, reminder resync) is composed by the ROUTE layer
@@ -40,7 +43,7 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { gateEnvValue } = require('../config/feature-gates');
+const { gateEnvValue, linkedVisitsTogetherLive } = require('../config/feature-gates');
 const SmartRebooker = require('./rebooker');
 const { LIVE_TRACK_STATES } = require('./cancellation-eligibility');
 const { OFFICE_REVIEW_PENDING_SOURCE_ACTIONS } = require('./call-booking-source-actions');
@@ -63,6 +66,41 @@ const FIT_EXCLUDE_STATUSES = [...DEFAULT_EXCLUDE_STATUSES, 'completed'];
 // Up to this many fitting candidates get a real move attempt (best detour
 // first) before an alert gives up and stays parked for a human.
 const MAX_MOVE_ATTEMPTS = 3;
+
+/**
+ * The jobs that are one visit with `stop` (linked-visit.js): { ids, waiting, taker }. `waiting`: those still on the absent
+ * technician. `taker`: who has one already, from its card (a first move ends the link by technician) or from the office's Link.
+ * A failed read places the stop on its own, as before.
+ */
+async function goesWith(stop, absentTechId, linkedWith) {
+  const alone = { ids: [], waiting: [], taker: null };
+  if (!linkedVisitsTogetherLive()) return alone;
+  try {
+    const mates = (await require('./linked-visits-cancel').openLinkedJobs(db, stop.id)).filter((job) => String(job.id) !== String(stop.id));
+    const waiting = mates.filter((job) => String(job.technician_id) === String(absentTechId)).map((job) => job.id);
+    const placed = mates.find((job) => job.technician_id && !waiting.includes(job.id));
+    return {
+      ids: [...new Set([...mates.map((job) => job.id), ...(linkedWith?.job_ids || [])])].filter((id) => id !== stop.id),
+      waiting, taker: placed?.technician_id || linkedWith?.technician_id || null,
+    };
+  } catch (err) {
+    logger.warn(`[tech-out-auto-move] linked jobs of ${stop.id} not read: ${err.message}`);
+    return alone;
+  }
+}
+
+/** One technician for linked jobs when one can take them (owner 2026-12-30): an order, never a refusal. */
+async function togetherFirst(ranked, { ids, waiting, taker }, absentTechId, date) {
+  if (ranked.length < 2) return ranked;
+  const takes = new Map(ranked.map(({ tech }) => [tech.id, tech.id === taker ? 1 : 0]));
+  for (const jobId of waiting) {
+    const mate = { ...await readStop(jobId), linkedIds: ids };
+    for (const { tech } of await eligibleRankedCandidates(mate, absentTechId, date)) {
+      if (takes.has(tech.id)) takes.set(tech.id, takes.get(tech.id) + 1);
+    }
+  }
+  return [...ranked].sort((a, b) => takes.get(b.tech.id) - takes.get(a.tech.id));
+}
 
 function autoMoveEnabled() {
   return gateEnvValue('GATE_TECH_OUT_AUTO_MOVE') && gateEnvValue('GATE_TECH_OUT_REDISTRIBUTE');
@@ -112,6 +150,8 @@ async function fitsWindow(stop, tech, date, conn = db) {
   const startMin = timeToMinutes(windowStart);
   const endMin = timeToMinutes(stop.window_end) ?? (startMin + durationMinutes);
   const windowEnd = stop.window_end || minutesToTime(endMin);
+  // Linked jobs never clash with each other: two may share an hour.
+  const ownIds = [stop.id, ...(stop.linkedIds || [])];
 
   if (arrivalWindowRoutingEnabled()) {
     const fit = await checkArrivalPlacement({
@@ -121,7 +161,7 @@ async function fitsWindow(stop, tech, date, conn = db) {
       serviceId: stop.id,
       date,
       technicianId: tech.id,
-      excludeServiceIds: [stop.id],
+      excludeServiceIds: ownIds,
       windowStart,
       windowEnd,
       durationMinutes,
@@ -133,7 +173,7 @@ async function fitsWindow(stop, tech, date, conn = db) {
   } else {
     const others = await require('./visit-hold').excludeHeld(conn('scheduled_services')
       .where({ scheduled_date: date, technician_id: tech.id })
-      .whereNot('id', stop.id)
+      .whereNotIn('id', ownIds)
       // Same status set as the rebooker's commit probe: a finished visit
       // occupies nothing (never stricter than the commit, Codex r9 P2).
       .whereNotIn('status', FIT_EXCLUDE_STATUSES), 'scheduled_services')
@@ -326,7 +366,7 @@ const COMPLETION_IN_FLIGHT = 'TECH_OUT_COMPLETION_IN_FLIGHT';
  * only other lock is the ABSENT tech-day fence, which the mover does not
  * take), so the wait cannot cycle.
  */
-function makeStillParkedGuard({ alertId, absentTechId, date, stopId, toTechId, actorId }) {
+function makeStillParkedGuard({ alertId, absentTechId, date, stopId, toTechId, actorId, linkedIds = [] }) {
   return async (trx) => {
     // A completion already claimed this visit (the claim touches none of the
     // expect-pinned fields, and the single-row mover has no claim guard):
@@ -376,6 +416,11 @@ function makeStillParkedGuard({ alertId, absentTechId, date, stopId, toTechId, a
     // resolution, not a manual dismiss (same convention as clearTechOut).
     await mergePayload(trx, alertId, { auto_moved: { to_technician_id: toTechId, at: new Date().toISOString() } });
     await resolveAlert({ id: alertId, resolvedBy: actorId || null, trx, auto: true });
+    if (!linkedIds.length) return;
+    // The cards of the jobs linked with this one remember who has it: they are tried on that technician first.
+    await trx('dispatch_alerts').where({ type: ALERT_TYPE, tech_id: absentTechId }).whereNull('resolved_at').whereIn('job_id', linkedIds)
+      .whereRaw("payload->>'date' = ?", [date])
+      .update({ payload: trx.raw("COALESCE(payload, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ linked_with: { technician_id: toTechId, job_ids: [stopId, ...linkedIds] } })]) });
   };
 }
 
@@ -383,7 +428,7 @@ function makeStillParkedGuard({ alertId, absentTechId, date, stopId, toTechId, a
  * Load the alert + its stop and decide whether there is anything for the
  * chokepoint to even ATTEMPT. Returns one of:
  *   { done: <the chokepoint's own return value> }  — skip/refuse, already annotated if needed
- *   { stop, date, absentTechId }                    — movable; caller ranks candidates and attempts the move
+ *   { stop, date, absentTechId, linkedWith }        — movable; caller ranks candidates and attempts the move
  * Split out of autoAssignParkedAlert to keep its own complexity readable —
  * every branch here is a scope exclusion or an idempotency check, never a
  * move attempt.
@@ -484,7 +529,7 @@ async function loadMovableStop(alertId) {
 
   // Any other refusal (scope exclusion) is worth telling a dispatcher about.
   if (staleCheck) return { done: await refuseOrClose(alertId, staleCheck.reason, jobId, absentTechId, date) };
-  return { stop, date, absentTechId };
+  return { stop, date, absentTechId, linkedWith: payload.linked_with };
 }
 
 /**
@@ -563,6 +608,7 @@ async function attemptMoves({ alertId, actorId, stop, date, absentTechId, window
           // not enough.
           visitPolicy: 'single',
           actorId: actorId || null,
+          ...(stop.linkedIds.length ? { excludeServiceIds: stop.linkedIds } : {}),
           // Schedule-quality refresh is collected, not run per move — the
           // caller flushes every touched date once (qualityDates contract).
           qualityDates,
@@ -589,7 +635,7 @@ async function attemptMoves({ alertId, actorId, stop, date, absentTechId, window
           },
           moveGuard: makeMoveGuard(stop, date),
           beforeMove: makeStillParkedGuard({
-            alertId, absentTechId, date, stopId: stop.id, toTechId: candidate.tech.id, actorId,
+            alertId, absentTechId, date, stopId: stop.id, toTechId: candidate.tech.id, actorId, linkedIds: stop.linkedIds,
           }),
         },
       );
@@ -641,7 +687,9 @@ async function autoAssignParkedAlert({ alertId, actorId, qualityDates = null } =
 
   const loaded = await loadMovableStop(alertId);
   if (loaded.done) return loaded.done;
-  const { stop, date, absentTechId } = loaded;
+  const { date, absentTechId } = loaded;
+  const linked = await goesWith(loaded.stop, absentTechId, loaded.linkedWith);
+  const stop = { ...loaded.stop, linkedIds: linked.ids };
 
   // The mover's commit probe, read-only and with the SAME options the move
   // passes below: selection never certifies a move the commit would refuse.
@@ -657,11 +705,11 @@ async function autoAssignParkedAlert({ alertId, actorId, qualityDates = null } =
   // block a free candidate — attemptMoves checks the chosen destination tech
   // inside its move transaction (P1-12).
   if (!require('./scheduling/occupancy').techScopedConfirmActive()) {
-    const conflicts = await SmartRebooker.previewMoveConflicts(stop.id, date, window, { occupancyTechBlind: true });
+    const conflicts = await SmartRebooker.previewMoveConflicts(stop.id, date, window, { occupancyTechBlind: true, ...(linked.ids.length ? { excludeServiceIds: linked.ids } : {}) });
     if (conflicts.length) return refuseOrClose(alertId, 'window_occupied', stop.id, absentTechId, date);
   }
 
-  const ranked = await eligibleRankedCandidates(stop, absentTechId, date);
+  const ranked = await togetherFirst(await eligibleRankedCandidates(stop, absentTechId, date), linked, absentTechId, date);
   if (!ranked.length) return refuseOrClose(alertId, 'no_eligible_candidate', stop.id, absentTechId, date);
 
   const outcome = await attemptMoves({
