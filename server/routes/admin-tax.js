@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
+const { depositPlan, scheduleDeposits, removeDeposit } = require('../services/payroll-deposit-plan');
 const { recordAuditEvent } = require('../services/audit-log');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etParts, etDateString, validCalendarDate, addETDays } = require('../utils/datetime-et');
@@ -721,10 +722,9 @@ router.delete('/expenses/:id', async (req, res, next) => {
 
 // IRS deposits scheduled ahead (payroll-deposit-plan.js), under GATE_PAYROLL_TAX_CALENDAR like the rows they are.
 const depositPlanOn = () => featureGates.payrollTaxCalendarLive();
-const depositPlans = () => require('../services/payroll-deposit-plan');
 
 // A failed estimate never hides the filings.
-const shownDeposits = () => depositPlans().depositPlan().catch((err) => {
+const shownDeposits = () => depositPlan().catch((err) => {
   logger.error(`[tax] deposit plan failed: ${err.message}`);
   return null;
 });
@@ -738,8 +738,8 @@ const depositRoute = (run) => async (req, res, next) => {
   }
 };
 
-router.post('/deposits', depositRoute((req) => depositPlans().scheduleDeposits(req.body?.deposits, req.technicianId)));
-router.delete('/deposits/:id', depositRoute((req) => depositPlans().removeDeposit(req.params.id, req.technicianId)));
+router.post('/deposits', depositRoute((req) => scheduleDeposits(req.body?.deposits, req.technicianId)));
+router.delete('/deposits/:id', depositRoute((req) => removeDeposit(req.params.id, req.technicianId)));
 
 router.get('/filings', async (req, res, next) => {
   try {
