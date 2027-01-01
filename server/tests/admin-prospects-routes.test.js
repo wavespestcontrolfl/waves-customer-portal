@@ -9,6 +9,8 @@ const mockList = jest.fn();
 const mockPermits = jest.fn();
 const mockRestaurants = jest.fn();
 const mockPoolCustomers = jest.fn();
+const mockAssociations = jest.fn();
+const mockManaged = jest.fn();
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../middleware/admin-auth', () => {
@@ -33,6 +35,11 @@ jest.mock('../services/prospects/pool-customers', () => ({ listPoolCustomers: (.
 jest.mock('../services/prospects/restaurant-list', () => ({
   PERIODS: [30, 90],
   listRestaurants: (...args) => mockRestaurants(...args),
+}));
+jest.mock('../services/prospects/association-list', () => ({
+  VIEWS: ['managers', 'communities'],
+  listAssociations: (...args) => mockAssociations(...args),
+  managerAssociations: (...args) => mockManaged(...args),
 }));
 
 const express = require('express');
@@ -169,5 +176,31 @@ describe('GET /pool-customers', () => {
     mockPoolCustomers.mockRejectedValue(Object.assign(new Error('Ann Sample'), { code: '42P01' }));
     expect((await get('/api/admin/prospects/pool-customers')).status).toBe(500);
     expect(logger.error).toHaveBeenLastCalledWith('[admin-prospects] pool customers failed (42P01)');
+  });
+});
+
+describe('GET /associations', () => {
+  beforeEach(() => { mockAssociations.mockReset(); mockManaged.mockReset(); });
+
+  it('opens on managers and passes the search on', async () => {
+    mockAssociations.mockResolvedValue({ rows: [] });
+    expect((await get('/api/admin/prospects/associations')).status).toBe(200);
+    expect(mockAssociations).toHaveBeenLastCalledWith({ view: 'managers', q: '', page: 1 });
+    await get('/api/admin/prospects/associations?view=communities&q=sample%20oaks&page=3');
+    expect(mockAssociations).toHaveBeenLastCalledWith({ view: 'communities', q: 'sample oaks', page: 3 });
+  });
+
+  it('opens one manager', async () => {
+    mockManaged.mockResolvedValue([{ id: 'a' }]);
+    expect((await get('/api/admin/prospects/associations/managed?manager=100%20SAMPLE%7C34202')).body).toEqual({ rows: [{ id: 'a' }] });
+    expect(mockManaged).toHaveBeenCalledWith('100 SAMPLE|34202');
+  });
+
+  it('refuses a bad view, no manager, and a technician', async () => {
+    expect((await get('/api/admin/prospects/associations?view=all')).status).toBe(400);
+    expect((await get('/api/admin/prospects/associations/managed')).status).toBe(400);
+    mockRole = 'technician';
+    expect((await get('/api/admin/prospects/associations')).status).toBe(403);
+    expect(mockAssociations).not.toHaveBeenCalled();
   });
 });

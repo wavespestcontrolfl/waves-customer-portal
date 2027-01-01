@@ -663,12 +663,18 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
 
 /** Asks the model once about this text and saves the verdict on it. It is marked 'unknown' first, so no other server pays to ask, and a check cut off by a restart holds the text. */
 async function askPersonCheck(smsLogId, body, earlier, joinedIds = []) {
-  if (!(await require('./sms-draft-spend').takeCheck())) return 'unknown';
-  if (await db('sms_log').where({ id: smsLogId }).whereNull('person_check').update({ person_check: 'unknown' })) {
-    const verdict = await require('./sms-person-check').personCheck(body, earlier);
-    for (const id of joinedIds) await db('sms_log').where({ id }).whereNull('person_check').update({ person_check: verdict });
-    await db('sms_log').where({ id: smsLogId }).update({ person_check: verdict });
-    return verdict;
+  const { takeCheck, finishCheck } = require('./sms-draft-spend');
+  const takenOn = await takeCheck();
+  if (!takenOn) return 'unknown';
+  try {
+    if (await db('sms_log').where({ id: smsLogId }).whereNull('person_check').update({ person_check: 'unknown' })) {
+      const verdict = await require('./sms-person-check').personCheck(body, earlier);
+      for (const id of joinedIds) await db('sms_log').where({ id }).whereNull('person_check').update({ person_check: verdict });
+      await db('sms_log').where({ id: smsLogId }).update({ person_check: verdict });
+      return verdict;
+    }
+  } finally {
+    await finishCheck(takenOn);
   }
   return (await db('sms_log').where({ id: smsLogId }).first('person_check'))?.person_check || 'unknown';
 }
@@ -694,7 +700,7 @@ async function heldForPerson({ customer, smsLogId, body: given, joinedIds = [] }
   return verdict !== 'no' || handOffWords(body);
 }
 
-/** Whether a draft may be written at all: nobody has to answer it in person, no photo came with it, and today's limit has room. */
+/** Whether a draft may be written at all: nobody has to answer it in person, no photo came with it, and today's limit has room. The day it was taken from, or false. */
 async function admitDraft({ customer, smsLogId, body, joinedIds }) {
   // The person check runs first even with a photo: its answer also holds the customer's later texts.
   const held = (await heldForPerson({ customer, smsLogId, body, joinedIds })) || (await photoJustSent({ customer, smsLogId }));
@@ -764,9 +770,11 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     return null;
   }
   if (noReplyNeeded(decision, recentSmsThread, body)) return null;
+  let takenOn = null;
   try {
     // First: reading the context can look up a live drive time, which is paid for too.
-    if (!(await admitDraft({ customer, smsLogId, body, joinedIds }))) return null;
+    takenOn = await admitDraft({ customer, smsLogId, body, joinedIds });
+    if (!takenOn) return null;
     const drafter = require('./sms-shadow-drafter');
     const ContextAggregator = require('./context-aggregator');
     const { hasSchedulingIntent } = require('./sms-intent');
@@ -775,7 +783,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     // generateGroundedDraft below) — one of the two SMS drafting paths that
     // actually surfaces the LIVE ETA fact — so it opts in explicitly rather
     // than relying on getContextForCustomer's default (no LIVE ETA lookup).
-    const context = await ContextAggregator.getContextForCustomer(customer, { includeLiveEta: gateEnvValue('GATE_SMS_REAL_ANSWERS'), includeVisitLoops: true });
+    const context = await ContextAggregator.getContextForCustomer(customer, drafter.draftContextOptions(body, gateEnvValue('GATE_SMS_REAL_ANSWERS')));
 
     const Anthropic = require('@anthropic-ai/sdk');
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
@@ -863,6 +871,8 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
   } catch (err) {
     logger.warn(`[estimate-conversion-agent] LLM review draft failed (${err.message})`);
     return null;
+  } finally {
+    await require('./sms-draft-spend').finishDraft(takenOn);
   }
 }
 

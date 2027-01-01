@@ -7,7 +7,6 @@
 import { fastCompleteSheetFor } from './dispatchCompletionRouting';
 import { wrapUpSheetFields } from './completion-billing-facts';
 import { isFastCompleteReportEligible, reportFlowFields } from './pest-fast-complete';
-import { isChargeableSkipOutcome } from './fast-complete-wrap-up';
 import { stationStatusLabel } from './station-checks';
 
 const pick = (row, ...keys) => keys.map((key) => row?.[key]).find((value) => value != null) ?? null;
@@ -49,9 +48,9 @@ export function baitVisitsFor(row, rows, options) {
 
 // What the sheet's cards call this visit's own: by its kind only when both kinds are on the sheet.
 function titlesOf(type, several) {
-  if (!several) return { outcomeTitle: 'Bait station visit' };
+  if (!several) return {};
   const { word } = STATION_VISITS[type];
-  return { outcomeTitle: `${word} bait station visit`, stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` };
+  return { stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` };
 }
 
 /** `alsoFinish` for the pest visit's sheet: each bait station visit as its own sheet is given it, or nothing. */
@@ -107,9 +106,9 @@ export function splitBothBodies({ alsoFinish, ...own }) {
   const skip = (can) => (can && skipCardCharge ? { skipCardCharge } : {});
   return {
     own: { ...rest, ...(hostPayLinkOff ? { includePayLink: false } : {}), ...skip(canSkipCard), products: own.products.filter((product) => !isBait(product)) },
-    baits: visits.map(({ canSkipCard: baitCanSkip, visitIdentity, baitIds, noPesticide, fields, outcomeTextFields }) => ({
+    baits: visits.map(({ canSkipCard: baitCanSkip, visitIdentity, baitIds, noPesticide, fields }) => ({
       ...Object.fromEntries(SHARED_FIELDS.filter((key) => key in own).map((key) => [key, own[key]])),
-      ...skip(baitCanSkip && isChargeableSkipOutcome(fields.visitOutcome || 'completed')),
+      ...skip(baitCanSkip),
       ...(visitIdentity ? { expectedVisit: visitIdentity } : {}),
       products: own.products.filter(isOf(baitIds)),
       areasServiced: [],
@@ -118,9 +117,7 @@ export function splitBothBodies({ alsoFinish, ...own }) {
       requestReview: false,
       ...noPesticide,
       ...fields,
-      ...outcomeTextFields,
-      // A declined check has no results to put on the pest report.
-      ...(fields.visitOutcome === 'customer_declined' ? {} : { finishedWith: hostId }),
+      finishedWith: hostId,
     })),
   };
 }

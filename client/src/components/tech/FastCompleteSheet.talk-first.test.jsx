@@ -244,25 +244,18 @@ test.each([
   expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
 });
 
-test('the customer line fills in from the note, a tap wins over it, and it is what is saved', async () => {
+test('whether the customer was home comes from the note alone, and it is what is saved', async () => {
   const request = makeRequest({ products: SPRAYS });
   const box = await open(request);
-  const customer = () => within(line('Customer home?')).getAllByRole('button')[0];
-  expect(customer().textContent).toBe('Customer home?Not answered');
+  expect(line('Customer home?')).toBeNull();
   say(box, 'Sprayed Taurus and Crosscheck. Nobody home, gate was locked.');
-  await waitFor(() => expect(customer().textContent).toBe('Customer home?Not home, partial access'));
-  fireEvent.click(customer());
-  fireEvent.click(screen.getByRole('button', { name: /^Not home — full access/ }));
-  expect(customer().textContent).toBe('Customer home?Not home, full access');
-  say(box, 'Sprayed Taurus and Crosscheck. Customer was home, spoke with them.');
-  expect(customer().textContent).toBe('Customer home?Not home, full access');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
   await screen.findByText('Report the customer will see');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Send and finish' }).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true));
-  expect(request.calls.find((c) => c.path.endsWith('/complete')).body.customerInteraction).toBe('not_home_full_access');
+  expect(request.calls.find((c) => c.path.endsWith('/complete')).body.customerInteraction).toBe('not_home_partial_access');
 });
 
 test('nothing said about the customer holds nothing and saves no answer', async () => {
@@ -332,7 +325,6 @@ test('taking the words back takes the answer back from the next sheet too', asyn
   await waitFor(() => expect(stop.answer).toBe('customer_not_home'));
   say(box, 'Nobody home last time.');
   await waitFor(() => expect(stop.answer).toBe('tech_home_no_answer'));
-  expect(line('Customer home?').textContent).toContain("Home, didn't speak with them");
 });
 
 test('a note that could not be read is one red line: Retry reads it again, Skip leaves the products to the technician', async () => {

@@ -4,7 +4,7 @@
 // and after it saves.
 import React from 'react';
 import { afterEach, describe, expect, test, vi } from 'vitest';
-import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 
 // The map tool itself is covered by StationMarkingStep.test.jsx.
 vi.mock('../../pages/admin/SchedulePage', () => ({
@@ -222,18 +222,6 @@ describe('an install visit whose stations AI planned', () => {
     await screen.findByTestId('map');
     tap('remove 1');
     expect(screen.getAllByRole('button', { name: /^remove / }).map((el) => el.textContent)).toEqual(['remove 1', 'remove 2']);
-  });
-
-  test('inspection only or declined: nothing is sent or counted, and nothing says it was installed', async () => {
-    const view = await mount([planOf(spots(0.3, 0.6))]);
-    for (const outcome of ['inspection_only', 'customer_declined']) {
-      act(() => view.checks.setOutcome(outcome));
-      expect(view.checks.entries()).toEqual([]);
-      expect(view.checks.currentChecks()).toBeNull();
-      expect(view.checks.counts.stations_checked).toBe('0');
-      expect(view.checks.gate.complete).toBe('');
-      expect(screen.getByRole('status').textContent).toBe('No station is recorded as installed.');
-    }
   });
 
   test('a home that has stations ignores a plan', async () => {

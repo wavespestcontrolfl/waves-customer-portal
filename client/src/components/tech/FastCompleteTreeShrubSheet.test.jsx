@@ -11,11 +11,11 @@ import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { ProductWarningsProvider } from '../ProductWarnings';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-queue';
-import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import serverSlots from '../../../../server/config/tree-shrub-photo-slots.js';
 
-const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
-const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+// Whether the customer was home is only ever said in the note.
+const SAID = { 'Home — spoke with them': 'Customer was home, spoke with them.', "Home — didn't speak with them": "Customer was home, no answer at the door.", 'Not home — full access': 'Nobody home, full access.', 'Not home — partial access': 'Nobody home, gate was locked.' };
+const pickCustomer = (name) => { const note = screen.getByLabelText('Tell me about the visit'); fireEvent.change(note, { target: { value: `${note.value} ${SAID[name]}`.trim() } }); };
 
 // The canvas downscale needs a browser; the slot only needs what it returns.
 vi.mock('../../lib/completion-photo', () => ({
@@ -740,20 +740,20 @@ describe('blocked states', () => {
 
 // The lawn sheet's 2026-10-05 screen rulings (#5951), applied here.
 describe('the lawn screen rulings', () => {
-  test('Customer is preset to the shared default (home, spoke with them: owner 2026-10-04, #5889) and rides /complete as customerInteraction', async () => {
+  test('whether the customer was home comes from the note and rides /complete as customerInteraction', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    expect(screen.getByRole('group', { name: 'Customer home?' }).textContent).toBe('Customer home?Home, spoke with them');
+    expect(screen.queryByText('Customer home?')).toBeNull();
     pickCustomer('Not home — full access');
     const body = await completeBody(request);
     expect(body.customerInteraction).toBe('not_home_full_access');
   });
 
-  test('a visit with no tap on Customer sends the shared preset', async () => {
+  test('a note that says nothing of the customer records nothing', async () => {
     const request = makeRequest();
     await readyVisit(request);
     const body = await completeBody(request);
-    expect(body.customerInteraction).toBe(DEFAULT_CUSTOMER_HOME);
+    expect(body.customerInteraction).toBe('');
   });
 
   test('the mic sits inside the note box and the hint text is gone', async () => {
@@ -828,7 +828,8 @@ describe('suspended behind the appointment details sheet', () => {
 
 describe('13-0-13 treated square feet (the county cap needs an area)', () => {
   const withOrn = (bedSqft) => ({ ...CONTEXT, ...(bedSqft === undefined ? {} : { bedSqft }), monthProducts: [...CONTEXT.monthProducts, { productId: 'orn', method: 'granular_broadcast' }] });
-  const areaField = () => within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).getByLabelText('Treated square feet');
+  const areaField = () => within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).queryByLabelText('Treated square feet');
+  const ornOf = (body) => body.products.find((p) => p.productId === 'orn');
   const ready = async (context) => {
     const request = makeRequest({ context });
     await readyVisit(request);
@@ -836,19 +837,15 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     return request;
   };
 
-  test('the property\'s bed square feet prefill the row, and the tech can edit it', async () => {
+  test('the bed square feet on file are recorded without asking; the box appears only when there are none', async () => {
     await ready(withOrn(1200));
-    expect(areaField().value).toBe('1200');
+    expect(areaField()).toBeNull();
+    cleanup();
+    const request = await ready(withOrn(null));
+    expect(areaField().value).toBe('');
     fireEvent.change(areaField(), { target: { value: '1500' } });
     expect(areaField().value).toBe('1500');
-  });
-
-  test('a size no one reviewed says it is an estimate until the tech types one', async () => {
-    await ready({ ...withOrn(1200), bedSqftEstimated: true });
-    const estimate = within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).getByLabelText('Treated square feet (estimate)');
-    expect(estimate.value).toBe('1200');
-    fireEvent.change(estimate, { target: { value: '1500' } });
-    expect(areaField().value).toBe('1500');
+    expect(ornOf(await completeBody(request))).toMatchObject({ totalAmount: 11.25, areaValue: 1500, sprayEntry: { entered: 'sqft', typed: ['sqft'] } });
   });
 
   test('numeric areaValue and areaUnit sqft ride the 13-0-13 row, and only that row', async () => {
@@ -862,47 +859,41 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(body.products.find((p) => p.productId === 'iron')).not.toHaveProperty('areaValue');
   });
 
-  test('an edited area is what is sent', async () => {
-    const request = await ready(withOrn(1200));
-    enterAmount('LESCO 13-0-13 60% PolyPlus Landscape', 9);
-    fireEvent.change(areaField(), { target: { value: '800' } });
-    const body = await completeBody(request);
-    expect(body.products.find((p) => p.productId === 'orn')).toMatchObject({ areaValue: 800, areaUnit: 'sqft' });
-  });
-
-  test('the pounds work out the square feet and they the pounds; past the beds it warns, and worked-out feet are marked', async () => {
+  test('the pounds work out the square feet; past the beds it warns, and worked-out feet are marked', async () => {
     const orn = 'LESCO 13-0-13 60% PolyPlus Landscape';
     const request = await ready(withOrn(1200));
-    const pounds = () => within(editorFor(orn)).getByLabelText('How much?').value;
-    enterAmount(orn, 6);
-    expect([areaField().value, areaField().placeholder]).toEqual(['', 'about 800']);
-    fireEvent.change(areaField(), { target: { value: '1000' } });
-    expect(pounds()).toBe('7.5');
-    // Another unit for pounds the square feet worked out: the square feet stand.
-    fireEvent.click(within(editorFor(orn)).getByRole('button', { name: 'oz' }));
-    expect([pounds(), areaField().value]).toEqual(['120', '1000']);
-    fireEvent.click(within(editorFor(orn)).getByRole('button', { name: 'lb' }));
-    expect([pounds(), areaField().value]).toEqual(['7.5', '1000']);
     enterAmount(orn, 10);
     expect(within(editorFor(orn)).getByText('The beds are 1,200 sq ft.')).toBeTruthy();
     expect(within(editorFor(orn)).getByText(/over the county limit/)).toBeTruthy();
     enterAmount(orn, 6);
     expect(within(editorFor(orn)).queryByText(/over the county limit/)).toBeNull();
-    const [sent] = (await completeBody(request)).products.filter((p) => p.productId === 'orn');
+    const sent = ornOf(await completeBody(request));
     expect(sent).toMatchObject({ totalAmount: 6, areaValue: 800, sprayEntry: { entered: 'amount', typed: ['amount'], estimatedSqft: 800 } });
+  });
+
+  test('pounds typed over square feet typed: both stay, and another unit changes neither', async () => {
+    const orn = 'LESCO 13-0-13 60% PolyPlus Landscape';
+    const request = await ready(withOrn(null));
+    const pounds = () => within(editorFor(orn)).getByLabelText('How much?').value;
+    fireEvent.change(areaField(), { target: { value: '1000' } });
+    expect(pounds()).toBe('7.5');
+    fireEvent.click(within(editorFor(orn)).getByRole('button', { name: 'oz' }));
+    expect([pounds(), areaField().value]).toEqual(['120', '1000']);
+    fireEvent.click(within(editorFor(orn)).getByRole('button', { name: 'lb' }));
+    enterAmount(orn, 5);
+    expect([pounds(), areaField().value]).toEqual(['5', '1000']);
+    expect(ornOf(await completeBody(request))).toMatchObject({ totalAmount: 5, areaValue: 1000 });
   });
 
   test('no recorded bed area: the pounds alone work one out, marked for the office to check; square feet of 0 hold Complete', async () => {
     const request = await ready(withOrn(null));
-    enterAmount('LESCO 13-0-13 60% PolyPlus Landscape', 9);
-    expect(areaField().placeholder).toBe('about 1,200');
-    expect(completeButton().disabled).toBe(false);
     fireEvent.change(areaField(), { target: { value: '0' } });
     expect(completeButton().disabled).toBe(true);
-    fireEvent.change(areaField(), { target: { value: '1000' } });
+    fireEvent.change(areaField(), { target: { value: '' } });
+    enterAmount('LESCO 13-0-13 60% PolyPlus Landscape', 9);
+    expect(areaField()).toBeNull();
     expect(completeButton().disabled).toBe(false);
-    const body = await completeBody(request);
-    expect(body.products.find((p) => p.productId === 'orn')).toMatchObject({ areaValue: 1000, areaUnit: 'sqft' });
+    expect(ornOf(await completeBody(request))).toMatchObject({ totalAmount: 9, areaValue: 1200, areaUnit: 'sqft', sprayEntry: { estimatedSqft: 1200 } });
   });
 
   test('with product warnings off an amount over the county limit says nothing', async () => {
@@ -923,14 +914,6 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     enterAmount(orn, 12);
     expect(line().textContent).toBe(`${orn} rate 10 lb/1k is over the county limit of 7.5 lb/1k (0.75 lb per 100 sq ft). It will be recorded and the office will review it.`);
     expect(line().textContent).not.toMatch(/label max/);
-    // At a rate of its own the pounds and the square feet stand apart: a smaller area raises the rate, a larger one clears it.
-    fireEvent.click(within(editorFor(orn)).getByRole('switch', { name: 'Different rate' }));
-    fireEvent.change(areaField(), { target: { value: '2000' } });
-    expect(line()).toBeNull();
-    fireEvent.change(areaField(), { target: { value: '1000' } });
-    expect(line().textContent).toContain('rate 12 lb/1k');
-    fireEvent.change(areaField(), { target: { value: '1200' } });
-    enterAmount(orn, 12);
     expect(completeButton().disabled).toBe(false);
     const body = await completeBody(request);
     expect(body.products.find((p) => p.productId === 'orn')).toMatchObject({ totalAmount: 12, amountUnit: 'lb', areaValue: 1200 });
@@ -987,12 +970,13 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).queryByText(/last time/)).toBeNull();
   });
 
-  test('a 13-0-13 the tech adds by hand gets the same area field, prefilled', async () => {
+  test('a 13-0-13 the tech adds by hand goes by the bed size on file, with the county limit beside it', async () => {
     const request = makeRequest({ context: { ...CONTEXT, bedSqft: 900 } });
     await openSheet(request);
     fireEvent.change(screen.getByLabelText('Search products'), { target: { value: '13-0-13' } });
     fireEvent.click(within(screen.getByRole('group', { name: 'Matching products' })).getByRole('button', { name: /LESCO 13-0-13/ }));
-    expect(areaField().value).toBe('900');
+    expect(areaField()).toBeNull();
+    expect(within(editorFor('LESCO 13-0-13 60% PolyPlus Landscape')).getByText(/^County limit: 0.75 lb/)).toBeTruthy();
   });
 });
 
@@ -1044,9 +1028,8 @@ describe('one-tap product helpers', () => {
     const ornGroup = screen.getByRole('group', { name: 'LESCO 13-0-13 60% PolyPlus Landscape' });
     expect(within(ornGroup).getByLabelText('How much?').value).toBe('');
     expect(within(ornGroup).getByRole('button', { name: 'Use 15 lb · 0.75 lb/100 sq ft max · 2,000 sq ft' })).toBeTruthy();
-    fireEvent.change(within(ornGroup).getByLabelText('Treated square feet (estimate)'), { target: { value: '800' } });
-    fireEvent.click(within(ornGroup).getByRole('button', { name: 'Use 6 lb · 0.75 lb/100 sq ft max · 800 sq ft' }));
-    expect(within(ornGroup).getByLabelText('How much?').value).toBe('6');
+    fireEvent.click(within(ornGroup).getByRole('button', { name: 'Use 15 lb · 0.75 lb/100 sq ft max · 2,000 sq ft' }));
+    expect(within(ornGroup).getByLabelText('How much?').value).toBe('15');
 
     fireEvent.click(tile('LESCO 8-0-12 Palm & Tropical'));
     const palmGroup = screen.getByRole('group', { name: 'LESCO 8-0-12 Palm & Tropical' });
@@ -1088,11 +1071,10 @@ describe('a spray entered in gallons', () => {
     expect(sent).toMatchObject({ productId: 'tank', applicationMethod: 'foliar_spray', sprayedGallons: 4, totalAmount: 2, amountUnit: 'fl_oz' });
   });
 
-  test('an amount entered works out the gallons, never recorded as sprayed', async () => {
+  test('an amount typed works out the gallons, never recorded as sprayed', async () => {
     const request = await open();
     const type = (value) => fireEvent.change(within(editorFor('Tank Spray')).getByLabelText('How much?'), { target: { value } });
     const picked = (label) => within(screen.getByRole('group', { name: 'Gallons of Tank Spray sprayed' })).getByRole('button', { name: label }).getAttribute('aria-pressed');
-    pick('4');
     type('1');
     expect([picked('2'), picked('4')]).toEqual(['true', 'false']);
     const [first] = (await completeBody(request)).products.filter((row) => row.productId === 'tank');
@@ -1100,32 +1082,22 @@ describe('a spray entered in gallons', () => {
     expect(first).not.toHaveProperty('sprayedGallons');
   });
 
-  test('Different mix sends the amount and the gallons as entered', async () => {
-    const request = await open();
-    fireEvent.click(screen.getByRole('switch', { name: 'Different mix: Tank Spray' }));
-    pick('4');
-    fireEvent.change(within(editorFor('Tank Spray')).getByLabelText('How much?'), { target: { value: '3' } });
-    const sent = (await completeBody(request)).products.find((row) => row.productId === 'tank');
-    expect(sent).toMatchObject({ totalAmount: 3, sprayedGallons: 4, sprayEntry: { entered: 'mix', typed: ['amount', 'gallons'] } });
-    expect(sent.rate).toBeFalsy();
+  test('an amount typed and gallons picked both stay, whichever came first', async () => {
+    const type = () => fireEvent.change(within(editorFor('Tank Spray')).getByLabelText('How much?'), { target: { value: '3' } });
+    for (const steps of [[() => pick('4'), type], [type, () => pick('4')]]) {
+      const request = await open();
+      steps.forEach((step) => step());
+      const sent = (await completeBody(request)).products.find((row) => row.productId === 'tank');
+      expect(sent).toMatchObject({ totalAmount: 3, sprayedGallons: 4, sprayEntry: { entered: 'mix', typed: ['amount', 'gallons'] } });
+      expect(sent.rate).toBeFalsy();
+      cleanup();
+    }
   });
 
-  test('Different mix does not call a worked-out amount typed', async () => {
+  test('other gallons work an amount nobody typed out again', async () => {
     const request = await open();
     pick('4');
-    // On, off and on again.
-    for (let taps = 0; taps < 3; taps += 1) fireEvent.click(screen.getByRole('switch', { name: 'Different mix: Tank Spray' }));
-    const sent = (await completeBody(request)).products.find((row) => row.productId === 'tank');
-    expect(sent.sprayEntry).toEqual({ entered: 'mix', typed: ['gallons'] });
-  });
-
-  test('gallons picked after a different mix is switched off work the amount out again', async () => {
-    const request = await open();
-    const mix = () => fireEvent.click(screen.getByRole('switch', { name: 'Different mix: Tank Spray' }));
-    pick('4');
-    mix();
     pick('Other');
-    mix();
     pick('2');
     expect((await completeBody(request)).products.find((row) => row.productId === 'tank')).toMatchObject({ sprayedGallons: 2, totalAmount: 1 });
   });

@@ -226,15 +226,13 @@ const saidOf = ({ bait }, line) => (line && bait.stationsTitle ? `${bait.station
 
 function completeHoldOf({ visit, state }, rows, holdsOf) {
   if (state.stationGate.complete) return saidOf(visit, state.stationGate.complete);
-  if (state.visitOutcome === 'customer_declined') return '';
   const held = holdsOf({ active: rows, draft: null, record: state.record, typedSchema: state.schema }).find(([holds]) => holds);
   return saidOf(visit, held?.[1] || '');
 }
 
 function observationsOf({ visit, state }, filled) {
-  const { stationChecks, stationInspectionOnly } = state.inputs(filled, null).writerExtras;
-  const total = stationInspectionOnly ? (stationChecks || []).length : state.stationTotal;
-  return stationObservations(stationChecks, total, state.stationsNew, visit.type === 'termite_bait_station' ? 'termite' : 'rodent');
+  const { stationChecks } = state.inputs(filled, null).writerExtras;
+  return stationObservations(stationChecks, state.stationTotal, state.stationsNew, visit.type === 'termite_bait_station' ? 'termite' : 'rodent');
 }
 
 // What one bait station visit's completion is built from (splitBothBodies).
@@ -247,7 +245,6 @@ function completionPartOf({ visit, state }, rows) {
     baitIds: rows.map((row) => String(row.productId)),
     noPesticide: rodentBaitNoPesticideExtra(completionExtras.structuredFindings, rows),
     fields: completionExtras,
-    outcomeTextFields: state.textFields,
   };
 }
 
@@ -269,7 +266,7 @@ const cardsOf = (parts, render) => <>{parts.map((part) => <React.Fragment key={p
 
 /**
  * The bait station visits' records beside a pest visit's facts. `parts` pairs each visit with its typed record; the pest
- * visit keeps its own mode (none), its own note read, its own billing and its own outcome.
+ * visit keeps its own mode (none), its own note read and its own billing.
  */
 export function withBaitVisits(parts, { ctx, active, service, request, factsOf, holdsOf }) {
   const rowsOf = ({ visit }) => active.filter((row) => row.forBaitVisit === visit.type);
@@ -279,8 +276,6 @@ export function withBaitVisits(parts, { ctx, active, service, request, factsOf, 
     mode: null,
     schema: null,
     record: byType(({ state }) => state.record),
-    inspectionOnly: false,
-    visitOutcome: 'completed',
     stationBaits: parts.map(({ visit, state }) => ({ type: visit.type, title: visit.bait.baitTitle, stationBait: visit.stationBait, record: state.record })),
     stationGate: {
       generate: parts.map(({ visit, state }) => saidOf(visit, state.stationGate.generate)).find(Boolean) || '',

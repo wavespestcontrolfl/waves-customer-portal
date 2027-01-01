@@ -821,8 +821,8 @@ function toggleProductAreaValue(currentValue, area, orderedChoices) {
     : orderedChoices.filter((a) => selected.includes(a) || a === area);
   return next.join(", ");
 }
-// A fresh completion opens on "home — spoke with them" (owner 2026-10-04; the
-// Fast Complete sheets' DEFAULT_CUSTOMER_HOME is the same value). The tech
+// A fresh completion opens on "home — spoke with them" (owner 2026-10-04).
+// The Fast Complete sheets read it from the note instead. The tech
 // changes it only when it was not so.
 const DEFAULT_CUSTOMER_INTERACTION = "tech_home_spoke_with_them";
 const CUSTOMER_INTERACTION_OPTIONS = [
@@ -23624,6 +23624,7 @@ const PRODUCT_DESCRIPTIONS = {
     "pre-emergent that stops crabgrass and weeds before they sprout",
   prodiamine: "pre-emergent that stops crabgrass and weeds before they sprout",
   "lesco 24-0-11": "slow-release nitrogen fertilizer for steady green-up",
+  "lesco 24-0-10": "slow-release nitrogen fertilizer for steady green-up",
   "lesco 24-2-11":
     "slow-release fertilizer with phosphorus for root development",
   "lesco 0-0-18": "potassium + magnesium for winter root strength",

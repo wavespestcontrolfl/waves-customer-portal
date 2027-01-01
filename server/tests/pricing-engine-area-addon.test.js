@@ -5,6 +5,8 @@ const {
   estimateAreaAddOnsGated,
 } = require('../services/pricing-engine/v1-legacy-mapper');
 const { AREA_ADDONS, GLOBAL } = require('../services/pricing-engine/constants');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 // Owner rulings 2026-10-08: one cost-plus add-on pricer, 60% target at the
 // top of each area tier, own visit by default, no recurring-customer perk.
