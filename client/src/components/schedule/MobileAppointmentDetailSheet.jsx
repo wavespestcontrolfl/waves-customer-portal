@@ -4,7 +4,7 @@
 //   X · Edit header · Review & checkout CTA · Customer (chevron to Customer 360)
 //   · Services and items · Date and time · Location (map deep-link) ·
 //   Appointment note (editable) · Booked on <date> footer ·
-//   Cancel appointment / No treatment needed / Move / Book.
+//   Cancel appointment / No treatment needed / Move / Book next.
 //
 // Review & checkout  → opens MobileCheckoutSheet (pricing review
 //                      → MobilePaymentSheet → Tap to Pay / Cash / etc.).
@@ -1206,7 +1206,7 @@ export default function MobileAppointmentDetailSheet({
               className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
               style={{ padding: '14px 12px', fontSize: 15 }}
             >
-              Book
+              Book next
             </button>
           )}
         </section>

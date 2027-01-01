@@ -140,11 +140,11 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
   it('a technician login gets no Edit or Book next (both save through admin-only routes)', () => {
     const { unmount } = render(<MobileAppointmentDetailSheet service={baseService} onClose={() => {}} />);
     expect(screen.getByLabelText('Edit appointment')).toBeTruthy();
-    expect(screen.getByText('Book')).toBeTruthy();
+    expect(screen.getByText('Book next')).toBeTruthy();
     unmount();
     render(<MobileAppointmentDetailSheet service={baseService} adminActions={false} onClose={() => {}} />);
     expect(screen.queryByLabelText('Edit appointment')).toBeNull();
-    expect(screen.queryByText('Book')).toBeNull();
+    expect(screen.queryByText('Book next')).toBeNull();
   });
 
   it('offers the three scopes on a recurring visit and defaults to this_only', async () => {
