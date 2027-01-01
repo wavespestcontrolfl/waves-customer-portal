@@ -16,6 +16,9 @@ const { randomUUID } = require('node:crypto');
 const { getRealMargins } = require('../services/real-margins');
 const { besideMade, plannedServices } = require('../services/planned-margins');
 const { lineOf, marginLines, offeredServices } = require('../services/margin-rows');
+const logger = require('../services/logger');
+const pricingEngine = require('../services/pricing-engine');
+const { RODENT, SPECIALTY } = require('../services/pricing-engine/constants');
 
 jest.setTimeout(60000);
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
@@ -78,7 +81,7 @@ postgres('planned margins (live Postgres)', () => {
         total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
     }
   };
-  const lines = async () => besideMade(trx, await plannedServices(trx, { now: NOW }), (await getRealMargins(trx, { now: NOW })).byName, await offeredServices(trx));
+  const lines = async () => besideMade(trx, await plannedServices(trx, { now: NOW }), await getRealMargins(trx, { now: NOW }), await offeredServices(trx));
   const row = async (key) => (await lines()).find((service) => service.key === key);
 
   it('takes every goal from the price, the target minutes, the planned drive and the plan, never from a visit', async () => {
@@ -102,7 +105,7 @@ postgres('planned margins (live Postgres)', () => {
     await visits(1, 69, LAWN);
     await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
     const sample = await plan('lawn_12');
-    expect(await row('lawn_12')).toMatchObject({ should: sample.should, made: { visits: 3, noGoal: 3 } }); // no lawn size on file yet
+    expect(await row('lawn_12')).toMatchObject({ should: sample.should, planned: null, made: { visits: 3, noGoal: 3 } }); // no lawn size on file yet
     expect(await row('lawn_12')).not.toHaveProperty('forOwnLawns');
     const [small, large] = await trx('job_costs').pluck('customer_id');
     const turf = (customer_id, lawn_sqft) => trx('customer_turf_profiles').insert({ customer_id, lawn_sqft, active: true, grass_type: 'st_augustine' });
@@ -111,6 +114,22 @@ postgres('planned margins (live Postgres)', () => {
     const own = await row('lawn_12');
     expect(own.should).toMatchObject({ price: sample.should.price, minutes: december.minutes, products: december.products });
     expect(own.made).toMatchObject({ visits: 3, noGoal: 2 });
+    // The shortfall is of that one visit: what the two others kept, and a return one of them caused, are not in it.
+    const { planned } = own;
+    expect(planned).toMatchObject({ visits: 1, returns: 0 });
+    await trx('job_costs').whereNot({ customer_id: small }).update({ revenue: 10 });
+    const comeBack = async (customer_id) => {
+      const { scheduled_service_id } = await trx('job_costs').where({ customer_id }).first('scheduled_service_id');
+      const id = randomUUID();
+      await trx('scheduled_services').insert({ id, customer_id, service_type: 'Lawn Care Re-Service', status: 'completed', scheduled_date: '2026-12-20', is_callback: true, corrects_visit_id: scheduled_service_id, corrects_visit_set_by: 'office' });
+      await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_date: '2026-12-20', service_type: 'Lawn Care Re-Service', revenue: 0, labor_cost: 0, drive_cost: 14, products_cost: 9,
+        total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
+    };
+    await comeBack(large);
+    expect(await row('lawn_12')).toMatchObject({ planned, made: { visits: 3, returns: 1 } });
+    await comeBack(small);
+    expect((await row('lawn_12')).planned).toMatchObject({ visits: 1, returns: 1, price: planned.price });
+    await trx('job_costs').where({ service_type: 'Lawn Care Re-Service' }).del();
     await turf(large, 17090); // twice the lawn: the whole-lawn products double, the spot spray does not
     const both = await row('lawn_12');
     const spot = december.items.at(-1).cost;
@@ -331,6 +350,13 @@ postgres('planned margins (live Postgres)', () => {
     expect(nest.should.price).toBeGreaterThan(100);
   });
 
+  /** A live price setting for one test, put back after it. */
+  const withSetting = async (home, name, value, check) => {
+    const saved = home[name];
+    home[name] = value;
+    try { await check(); } finally { home[name] = saved; }
+  };
+
   /** A product at a made-up package price, in place of the one on file. */
   const product = async (name, over) => {
     await trx('products_catalog').where({ name }).update({ name: `Old ${name}` });
@@ -381,16 +407,66 @@ postgres('planned margins (live Postgres)', () => {
 
   it('plans a dead rodent within reach with the supplies of the quote, and nothing while it is not sold', async () => {
     expect(await plan('dead_rodent')).toMatchObject({ items: [], should: { price: 199, minutes: 45, products: 12 } });
-    process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
-    const all = await plannedServices(trx, { now: NOW });
-    expect(all.some(({ key }) => key === 'dead_rodent')).toBe(false);
-    expect(all.some(({ should }) => should)).toBe(true);
+    process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false'; // the quote refuses it then
+    const without = await plan('dead_rodent');
+    expect(without).toMatchObject({ waiting: 'No price' });
+    expect(without.should).toBeUndefined();
+  });
+
+  it('plans the first visit of a rodent station plan at its application alone when the setup fee is $0', async () => {
+    await product('EVO Express Rodent Bait Station', { cost_per_unit: 20, cost_unit: 'each' });
+    await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Rodent Bait', product_id: await idOf('Taurus SC'), usage_amount: 10, usage_unit: 'fl_oz' });
+    const [quarterly, before] = [await plan('rodent_bait'), await plan('rodent_bait_setup')];
+    await withSetting(RODENT, 'baitSetupFee', 0, async () => {
+      const { should, items } = await plan('rodent_bait_setup');
+      expect(should).toMatchObject({ price: quarterly.should.price, minutes: 30, products: before.should.products });
+      expect(items).toEqual(before.items);
+    });
+  });
+
+  it('costs a trench with the product its quote chose', async () => {
+    await product('Termidor SC', { best_price: 156, unit_size_oz: 78 }); // $2 an ounce
+    await withSetting(SPECIALTY.trenching, 'defaultProductKey', 'termidor_sc', async () => {
+      const { items: [used, ...others] } = await plan('trenching');
+      expect(others).toEqual([]);
+      expect(used.name).toBe('Termidor SC');
+      expect(used.cost).toBeCloseTo(used.amount * 2, 1);
+    });
+  });
+
+  it.each([
+    ['the quote throws', () => { throw new Error('refused'); }],
+    ['the quote has no line for it', () => ({ lineItems: [] })],
+    ['its line lacks what the goal reads', () => ({ lineItems: [{ price: 100, perVisit: 100 }] })],
+  ])('keeps the other goals, and logs the one it lacks, when %s', async (_what, answer) => {
+    const before = await plannedServices(trx, { now: NOW });
+    const generate = pricingEngine.generateEstimate;
+    const broken = ['termiteBait', 'trenching'];
+    const quotes = jest.spyOn(pricingEngine, 'generateEstimate').mockImplementation((input) => (broken.some((name) => input.services[name]) ? answer() : generate(input)));
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const after = await plannedServices(trx, { now: NOW });
+      const lacking = ['termite_bait', 'termite_setup', 'trenching'];
+      for (const key of lacking) {
+        const goal = after.find((service) => service.key === key);
+        expect(goal).toMatchObject({ waiting: expect.any(String) });
+        expect(goal.should).toBeUndefined();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`No goal for ${key}:`));
+      }
+      const others = (all) => all.filter(({ key }) => !lacking.includes(key));
+      expect(others(after)).toEqual(others(before));
+    } finally {
+      quotes.mockRestore();
+      warn.mockRestore();
+    }
   });
 
   it('puts an extra trap check beside its own goal, not beside the trapping job', async () => {
     await visits(2, 350, 'Rodent Trapping Service');
     await visits(1, 95, 'Rodent Trap Check - Additional');
-    expect((await row('rodent_trap_check')).made).toMatchObject({ visits: 1, price: 95 });
+    await trx('job_costs').where({ service_type: 'Rodent Trap Check - Additional' }).update({ products_cost: 0, total_cost: 14 }); // its goal has no product either
+    expect((await row('rodent_trap_check')).made).toMatchObject({ visits: 1, price: 95, noProducts: 0 });
     expect((await row('rodent_trapping')).made).toMatchObject({ visits: 2, price: 350 });
   });
 

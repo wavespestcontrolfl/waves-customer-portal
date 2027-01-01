@@ -129,6 +129,23 @@ postgres('the fee of a visit (live Postgres)', () => {
     expect(await read()).toEqual([94, 'not known']);
   });
 
+  it('a fee Stripe reported once is not counted for two bank payments of the same amount', async () => {
+    const own = await bill({ scheduled_service_id: await visit('2026-12-01', 100), payment_method: 'us_bank_account' });
+    await pay([[own, 100]], { fee: 0.8, type: 'payment', linked: false, status: 'disputed' });
+    await pay([[own, 100]], { fee: null, status: 'processing' }); // collected again after the dispute, and not reported yet
+    expect(await read()).toEqual(['not known']);
+    await trx('stripe_payout_transactions').insert({ stripe_txn_id: next('txn'), type: 'payment', amount: 100, fee: 0.8, description: `Invoice ${own.invoice_number} — on file` });
+    expect(await read()).toEqual([160]);
+  });
+
+  it('a fee that could be of either of two payments is known for neither', async () => {
+    const [one, other] = [await visit('2026-12-01', 160), await visit('2026-12-02', 40)];
+    const [both, second] = [await bill({ scheduled_service_id: one, payment_method: 'us_bank_account' }), await bill({ scheduled_service_id: other, payment_method: 'us_bank_account' })];
+    await pay([[both, 100]], { fee: 0.8, type: 'payment', linked: false });
+    await pay([[both, 60], [second, 40]], { fee: null }); // one payment of the same amount, over two bills
+    expect(await read()).toEqual(['not known', 'not known']);
+  });
+
   it('one charge over two bills, and one bill over two visits, add up to the fee', async () => {
     const [alone, first, second] = [await visit('2026-12-01', 50), await visit('2026-12-02', 50), await visit('2026-12-02', 100)];
     const shared = await bill({ scheduled_service_id: first, line_items: [{ description: 'Pest', amount: 50, scheduled_service_id: first }, { description: 'Lawn', amount: 100, scheduled_service_id: second }] });

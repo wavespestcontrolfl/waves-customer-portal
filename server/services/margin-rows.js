@@ -95,15 +95,14 @@ function marginLines(planned, byName, offered) {
     const { work } = lineOf(booked);
     made.set(work, made.has(work) ? added(made.get(work), own) : own);
   }
+  const placed = new Set();
   const lines = planned.map(({ booked, ...line }) => {
-    const own = booked.map(workOf).filter((work) => made.has(work)).map((work) => {
-      const visits = made.get(work);
-      made.delete(work);
-      return visits;
-    });
+    const works = booked.map(workOf).filter((work) => made.has(work) && !placed.has(work));
+    works.forEach((work) => placed.add(work));
+    const own = works.map((work) => made.get(work));
     return { ...line, visitIds: own.flatMap(({ visitIds }) => visitIds), made: own.length ? madeOf(own.reduce(added)) : null };
   });
-  for (const [booked, own] of made) lines.push({ key: booked, ...lineOf(booked), noPlan: true, made: madeOf(own) });
+  for (const [booked, own] of made) if (!placed.has(booked)) lines.push({ key: booked, ...lineOf(booked), noPlan: true, made: madeOf(own) });
   const rows = new Set(lines.map(({ of }) => of));
   const idle = new Map(offered.map(lineOf).filter(({ of }) => !rows.has(of)).map(({ of }) => [of, { key: of, of, name: of, noPlan: true, made: null }]));
   return [...lines, ...idle.values()];
@@ -115,4 +114,4 @@ async function offeredServices(db) {
   return names.filter((name) => !isAlwaysFreeServiceType(name) && !isConsultationServiceType(name));
 }
 
-module.exports = { lineOf, marginLines, offeredServices };
+module.exports = { lineOf, madeOf, marginLines, offeredServices };
