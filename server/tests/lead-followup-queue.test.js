@@ -50,7 +50,7 @@ function chain({ result = [], first = null, returning = [] } = {}) {
   const q = {};
   [
     'where', 'whereRaw', 'whereIn', 'whereNot', 'whereNotIn', 'whereNull', 'whereNotNull',
-    'whereNotExists', 'orWhere', 'orWhereRaw', 'join', 'leftJoin', 'on', 'orOn',
+    'whereNotExists', 'orWhere', 'orWhereRaw', 'join', 'joinRaw', 'leftJoin', 'on', 'orOn',
     'orderBy', 'limit', 'select', 'insert', 'onConflict', 'merge', 'forUpdate', 'max', 'count',
   ].forEach((m) => { q[m] = jest.fn(() => q); });
   q.first = jest.fn(async () => first);

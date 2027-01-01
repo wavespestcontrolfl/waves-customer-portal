@@ -215,14 +215,18 @@ async function loadHotClicksBucket(conn, now) {
   return rankTech2First(items);
 }
 
+// The estimates of each lead (linked to it, or stamped with its id), each found by its key. As one OR join, every draft's
+// whole estimate_data was unpacked once for every open lead (seconds a run).
+const LEAD_ESTIMATE_IDS_SQL = `CROSS JOIN LATERAL (
+  SELECT linked.id FROM estimates linked WHERE linked.id = l.estimate_id
+  UNION SELECT stamped.id FROM estimates stamped WHERE stamped.estimate_data->>'lead_id' = l.id::text) tied`;
+
 async function loadStaleDraftsBucket(conn, now) {
   const olderThan = new Date(now.getTime() - STALE_DRAFT_MIN_HOURS * 3600 * 1000);
   const newerThan = new Date(now.getTime() - STALE_DRAFT_MAX_DAYS * 24 * 3600 * 1000);
   const rows = await conn('leads as l')
-    .join('estimates as e', function joinDraft() {
-      this.on('e.id', '=', 'l.estimate_id')
-        .orOn(conn.raw("e.estimate_data->>'lead_id' = l.id::text"));
-    })
+    .joinRaw(LEAD_ESTIMATE_IDS_SQL)
+    .join('estimates as e', 'e.id', 'tied.id')
     .whereNull('l.deleted_at')
     .whereNull('l.converted_at')
     .whereRaw(`COALESCE(l.is_commercial, false) = false AND NOT ${leadCustomerLeftSql('l', 'e.created_at')}`)
