@@ -95,14 +95,17 @@ export function labelUseItemFor(response, productId) {
 // The visit card's own tank rate for this product (response.cardRates: the bed bug cards' Antapex at 20 g per gallon, catalog
 // band 10-30), or null. It covers every line of the card, also one the visit does not seed (the bed bug follow-up).
 function cardRateFor(response, product) {
-  const tested = testedBandRate(response?.pestBand, product);
-  if (tested) return tested;
-  if (!Array.isArray(response?.cardRates) || isOwnedElsewhereProgram(response)) return null;
-  return response.cardRates.find((row) => String(row?.id) === String(product.id)) || null;
+  return cardRateOf(isOwnedElsewhereProgram(response) ? null : response?.cardRates, response?.pestBand, product);
+}
+
+// A blank rate (the card mixes the product at two strengths) stands over the house spray's own.
+export function cardRateOf(cardRates, band, product) {
+  const own = Array.isArray(cardRates) ? cardRates.find((row) => String(row?.id) === String(product.id)) : null;
+  return own?.cardStartRate === '' ? own : testedBandRate(band, product) || own || null;
 }
 
 // Crosscheck's own rate at a tested sprayer's output on the pest band (server/services/pest-band-sprayer.js), or null.
-export function testedBandRate(band, product) {
+function testedBandRate(band, product) {
   return isTested(band) && houseMixKey(product.name) === 'crosscheck' ? { cardStartRate: band.crosscheckPerGal } : null;
 }
 

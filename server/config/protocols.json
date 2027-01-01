@@ -2297,7 +2297,7 @@
             ],
             "completionApplicationMethod": "spot_treatment",
             "tankRatePerGallon": { "amount": 1, "unit": "fl_oz" },
-            "sharedRate": true
+            "noOneRate": true
           }
         },
         "material_cost": "inventory",
@@ -2469,7 +2469,7 @@
       "Trapping: attic only. The number of traps fits the attic and the signs, 8 at most; the most rats caught on one job is 6 (owner 2026-12-24). Spread them apart, never bunched. The catching traps point to the entry side (owner 2026-11-23).",
       "Trap checks only on the customer's report of a sound or a dead-rat smell (owner 2026-11-23). When sealing is sold, seal first and trap on the same visit. If trapping came first, the traps stay in after sealing. The final check, about a week after sealing, removes every trap once there are no catches or fresh signs (owner 2026-12-24).",
       "Homes: Tomcat Bromethalin in a locked EVO station. Contrac Blox (second-generation; kills owls and pets that eat the rats): commercial sites only.",
-      "Refer wildlife out (raccoons, opossums, squirrels, bats). Waves does the seal-up after the animal is gone."
+      "Refer wildlife out (raccoons, opossums, squirrels, bats, moles, armadillos). Waves does the seal-up after the animal is gone."
     ],
     "safety_rules": [
       "Nitrile gloves for every trap and every rat: leptospirosis, rat-bite fever, and hantavirus in Florida cotton rats.",
