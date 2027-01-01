@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// The sheet of the truck check and of the truck photos: the truck's name, Save on top, and what to say while there is no truck.
+// The sheet of the truck check, of the truck photos and of the insurance card, which has nothing to save: the truck's name, Save on top, and what to say while there is no truck.
 import { ActionFeedback, Button, CloseButton, Sheet, SheetBody, SheetHeader, UiSurface } from '../../../components/ui';
 import { useConfirmDialog } from '../../../components/ui/ConfirmDialog';
 import { useUnsavedLeaveGuard } from '../../../hooks/useUnsavedLeaveGuard';
@@ -15,7 +15,7 @@ function NoTruck({ kit }) {
 
 // `unsaved`: the question asked before what is not saved is left behind, by the sheet's own X as by leaving the page.
 // `kit`: the answer of useTruckKit. `children` is a function, called once there is a truck.
-export default function TruckSheet({ title, kit, save, preparing, onSave, onClose, unsaved, children }) {
+export default function TruckSheet({ title, kit, save = {}, preparing, onSave, onClose, unsaved, children }) {
   const ready = !kit.loading && !kit.error && Boolean(kit.data?.truck);
   // What is being saved is not left behind: a failure has to be seen.
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -32,7 +32,7 @@ export default function TruckSheet({ title, kit, save, preparing, onSave, onClos
           </div>
           <CloseButton onClick={close} disabled={save.busy} />
         </SheetHeader>
-        {ready && (
+        {ready && onSave && (
           // Save stays in reach while the list scrolls.
           <div className="shrink-0 space-y-3 bg-[var(--surface-page)] px-5 pb-2 pt-5">
             <Button className="w-full" loading={save.busy === true} disabled={preparing} onClick={onSave}>Save</Button>

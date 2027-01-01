@@ -96,4 +96,26 @@ describe('Edit document dialog', () => {
     expect(props.showToast).toHaveBeenCalledWith('Document updated');
     expect(props.onSaved).toHaveBeenCalledTimes(1);
   });
+
+  it('an insurance file picks its vehicle, and a file of another category sends none', async () => {
+    adminFetch.mockImplementation(async (path) => (path.startsWith('/admin/equipment/') ? { equipment: [{ id: 'v1', name: 'Sample van', status: 'active' }, { id: 'v2', name: 'Sold van', status: 'sold' }] } : {}));
+    const doc = { id: 'd1', title: 'Card', category: 'general', description: null, technician_id: null, expiration_date: null };
+    render(<EditDocumentDialog doc={doc} techs={TECHS} onClose={vi.fn()} onSaved={vi.fn()} showToast={vi.fn()} />);
+    expect(screen.queryByLabelText('Vehicle')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'insurance' } });
+    expect(await screen.findByRole('option', { name: 'Sample van' })).toBeInTheDocument();
+    expect(screen.queryByRole('option', { name: 'Sold van' })).toBeNull();
+    fireEvent.change(screen.getByLabelText('Vehicle'), { target: { value: 'v1' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith('/admin/timetracking/documents/d1', expect.objectContaining({ method: 'PUT' })));
+    expect(JSON.parse(adminFetch.mock.lastCall[1].body)).toMatchObject({ category: 'insurance', vehicleId: 'v1' });
+  });
+
+  it('keeps the saved vehicle when the list does not hold it', async () => {
+    adminFetch.mockResolvedValue({ equipment: [] });
+    const doc = { id: 'd1', title: 'Card', category: 'insurance', equipment_id: 'v9', vehicle_name: 'Old van' };
+    render(<EditDocumentDialog doc={doc} techs={TECHS} onClose={vi.fn()} onSaved={vi.fn()} showToast={vi.fn()} />);
+    expect(screen.getByLabelText('Vehicle')).toHaveValue('v9');
+    expect(screen.getByRole('option', { name: 'Old van' })).toBeInTheDocument();
+  });
 });

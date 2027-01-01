@@ -580,6 +580,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/timetracking/weekly` | tech-timetracking |
 | GET | `/api/tech/truck-check` | tech-truck-check |
 | POST | `/api/tech/truck-check` | tech-truck-check |
+| GET | `/api/tech/truck-check/insurance` | tech-truck-check |
 | POST | `/api/tech/truck-check/photos` | tech-truck-check |
 | GET | `/api/tech/truck-day` | tech-truck-day |
 | POST | `/api/tech/truck-day/count` | tech-truck-day |
