@@ -18,9 +18,8 @@ const MONTH_LIMIT = 900;
 const SHOWN = 3;
 const TIMEOUT_MS = 6000;
 const MAX_LINE_STOPS = 10; // more is a dearer Google price
-// What a station costs the day: a fill (a Ford Transit holds about 25 gallons, and is at a quarter or less when asked), and a minute
-// of a technician and a truck.
-const FILL_GALLONS = 20;
+// What a station costs the day: what the tank needs (a Ford Transit holds about 25 gallons), and a minute of a technician and a truck.
+const TANK_GALLONS = 25;
 const DOLLARS_PER_MINUTE = 0.5;
 const OLD_PRICE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -71,28 +70,32 @@ function regularPrice(place, now) {
   return price > 0 && now.getTime() - pricedAt < OLD_PRICE_MS ? { price, pricedAt: new Date(pricedAt).toISOString() } : null;
 }
 
-const costOf = (station) => station.price * FILL_GALLONS + station.addedMin * DOLLARS_PER_MINUTE;
+const gallonsToFill = (percent) => Math.round(TANK_GALLONS * (1 - percent / 100));
+const costOf = (station, gallons) => station.price * gallons + station.addedMin * DOLLARS_PER_MINUTE;
 
 // Open, and inside the service area: truck-stops.js adds no other.
 const canAdd = ({ id, location, businessStatus = 'OPERATIONAL' }) => Boolean(id && location) && businessStatus === 'OPERATIONAL'
   && isInServiceAreaBox(location.latitude, location.longitude);
 
 /** Google's places as at most three stations that fit the day, best first. Those with no price come only when none has one. */
-function rankStations(places, day, now) {
+function rankStations(places, day, { now, gallons }) {
   const fits = places.filter(canAdd).map((place) => {
     const at = { lat: place.location.latitude, lng: place.location.longitude };
     const slot = bestSlot(day, { ...at, hours: null });
     return slot && { placeId: place.id, name: place.displayName?.text || 'Gas station', ...at, ...slot, ...(regularPrice(place, now) || { price: null, pricedAt: null }) };
   }).filter(Boolean);
   const priced = fits.filter((station) => station.price);
-  return (priced.length ? priced.sort((a, b) => costOf(a) - costOf(b)) : fits.sort((a, b) => a.addedMin - b.addedMin)).slice(0, SHOWN);
+  return (priced.length ? priced.sort((a, b) => costOf(a, gallons) - costOf(b, gallons)) : fits.sort((a, b) => a.addedMin - b.addedMin)).slice(0, SHOWN);
 }
 
-async function findStations(day, { now = new Date(), conn = db } = {}) {
+/** `percent`: what is left in the tank. With no reading there is no fill to price, so Google is not asked. */
+async function findStations(day, { percent, now = new Date(), conn = db } = {}) {
   if (!available()) throw stopError('Gas prices are off.', 404);
+  if (!(percent > 0)) throw stopError('The gas level did not load. Try again.', 502);
+  const gallons = gallonsToFill(percent);
   await takeLookup(conn, now);
   try {
-    return rankStations(await stationsAlong(await routeLine(day)), day, now);
+    return { gallons, stations: rankStations(await stationsAlong(await routeLine(day)), day, { now, gallons }) };
   } catch (err) {
     logger.warn(`[gas-stations] not read: ${err.message}`);
     throw stopError('Gas prices did not load. Try again.', 502);

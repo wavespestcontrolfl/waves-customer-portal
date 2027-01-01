@@ -1,9 +1,10 @@
 /**
  * GET /api/tech/truck-day?date=: what each truck is short of for that day, else for the next route (services/truck-day.js).
  *
- * POST /api/tech/truck-day/gas: gas stations near a technician's route (one paid lookup, GATE_GAS_STATIONS).
+ * POST /api/tech/truck-day/gas: the gallons the tank needs and gas stations near a technician's route (one paid lookup, GATE_GAS_STATIONS).
  * POST /api/tech/truck-day/count: how much of a product is on a truck now (services/truck-stock.js).
  * POST /api/tech/truck-day/stops: adds gas or a SiteOne branch to a technician's day (services/truck-stops.js).
+ * POST /api/tech/truck-day/stops/preview: when that stop would go, adding nothing.
  * GET /api/tech/truck-day/ready: how many SiteOne orders wait to be picked up (services/procurement/siteone-ready.js).
  * POST /api/tech/truck-day/picked-up: someone has one of them. Whoever is nearest collects it, so it is not one technician's own.
  *
@@ -13,7 +14,7 @@
 const express = require('express');
 const router = express.Router();
 const { adminAuthenticate, requireTechOrAdmin } = require('../middleware/admin-auth');
-const { truckDay } = require('../services/truck-day');
+const { truckDay, gasByTechnician } = require('../services/truck-day');
 const { gasFor, addStop, canPlan } = require('../services/truck-stops');
 const { recordTruckCount } = require('../services/truck-stock');
 const { waitingOrders, keptUntil, pickUp } = require('../services/procurement/siteone-ready');
@@ -64,15 +65,20 @@ router.post('/count', forTechnician((technicianId, req) => {
   if (!UUID.test(productId || '')) throw Object.assign(new Error('No product'), { isOperational: true });
   return recordTruckCount({ technicianId, truckId, productId, quantity, unit, actor: { id: req.technicianId, role: req.techRole } });
 }));
-router.post('/gas', planning(async (day) => ({ stations: await gasFor(day) })));
+router.post('/gas', planning(async (day) => {
+  const { [day.technicianId]: gas } = await gasByTechnician([day.technicianId]);
+  return gasFor({ ...day, percent: gas?.percent });
+}));
 // `number`: the ready order it is for, if any.
-router.post('/stops', planning((day, req) => {
+const stopFor = (preview) => planning((day, req) => {
   const { stopKey, station, number } = req.body;
   return addStop({
-    ...day, stopKey, station, keptUntil: (trx) => keptUntil(stopKey, { number, conn: trx }),
+    ...day, stopKey, station, preview, keptUntil: (trx) => keptUntil(stopKey, { number, conn: trx }),
     actor: { id: req.technicianId, role: req.techRole, name: req.technician?.name || '' },
   });
-}));
+});
+router.post('/stops', stopFor(false));
+router.post('/stops/preview', stopFor(true));
 router.get('/ready', answer(async () => ({ count: (await waitingOrders()).length })));
 router.post('/picked-up', answer((req) => pickUp({ number: req.body?.number, technicianId: req.technicianId })));
 
