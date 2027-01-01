@@ -85,7 +85,7 @@ describe('GET pest-recap/context carries the Wrap-up key', () => {
     expect(PestRecap.buildRecapContext.mock.calls[0][2]).toEqual({ includeCommonProducts: true, productColumns: expect.arrayContaining(['target_pests', 'hrac_group', 'use_site_rates']) });
     expect(Object.keys(both.body.products[0])).toEqual(expect.arrayContaining(['dial_rates', 'spot_water', 'treats']));
     await invoke('get', CONTEXT_PATH, { params, query: { include: 'common_products' } });
-    expect(PestRecap.buildRecapContext.mock.calls[1][2]).toEqual({ includeCommonProducts: true, productColumns: [] });
+    expect(PestRecap.buildRecapContext.mock.calls[1][2]).toEqual({ includeCommonProducts: true });
   });
 
   test('a refused context carries no wrapUp, and a technician cannot read another technician\'s visit', async () => {

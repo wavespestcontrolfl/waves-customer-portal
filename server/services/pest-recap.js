@@ -482,7 +482,7 @@ function onSiteAtField(svc) {
   return value ? { onSiteAt: value } : {};
 }
 
-async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false, productColumns = [] } = {}) {
+async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false, productColumns } = {}) {
   const { ok, reason, svc, profile, eligible } = await resolveEligibility(serviceId, knex);
   if (!ok) return { ok: false, reason };
 

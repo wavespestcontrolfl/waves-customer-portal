@@ -4283,19 +4283,20 @@ router.get('/:serviceId/customer-messages', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// What ?include= adds to the pest sheet's context: the picker's most-used list, and at a stop with a lawn visit also what its lawn
+// page reads of a product, so one sheet reads the products once.
+const CONTEXT_INCLUDES = {
+  common_products: { includeCommonProducts: true },
+  'common_products,lawn_products': { includeCommonProducts: true, productColumns: FORM_CATALOG_FIELDS, shown: withLawnFacts },
+};
+
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
-// ?include=common_products adds the Fast Complete picker's most-used list; `lawn_products` beside it, what the lawn page of the same
-// stop reads of a product, so one sheet reads the products once.
 router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
-    const include = String(req.query.include || '').split(',');
-    const forLawn = include.includes('lawn_products');
+    const { shown, ...include } = { shown: (product) => product, ...CONTEXT_INCLUDES[req.query.include] };
     // The stock is read here, never after the ownership check that lets the customer's messages through.
-    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, {
-      includeCommonProducts: include.includes('common_products'),
-      productColumns: forLawn ? FORM_CATALOG_FIELDS : [],
-    }));
+    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, include));
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
     const gates = require('../config/feature-gates');
     // GATE_ONE_TAP_REPORT: the pest report sheet runs the one-tap flow. The key exists only while the gate is live, and
@@ -4319,7 +4320,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     const safeHandoff = await stripRecentCommsIfReassigned(req, ctx, handoff);
     res.json({
       ...ctx,
-      ...(forLawn ? { products: ctx.products.map(withLawnFacts) } : {}),
+      products: ctx.products.map(shown),
       ...(taurusYearly ? { taurusYearly } : {}),
       ...topchoice,
       ...require('../services/closeout-handoff').phase1ContextField(),

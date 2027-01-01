@@ -9,13 +9,14 @@ import { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
 // The stop's sheet has the note, the closeout, the contact block and the one report.
 const ofStop = (ctx) => ({ ...ctx, oneBreathCloseout: false, wrapUp: false, fastCompletePhase1: false });
 
-/** `catalog`: the products the stop's sheet already read. The lawn visit as one page of a pest visit's sheet (FastCompleteBothVisits.jsx useLawnPage). */
-export function LawnStopPage({ service, request, catalog, submission, locked, isMobile, dictationPending, onDictationPending, onOverlay, ...stop }) {
+/** `products`: what the stop's sheet already read, none when that read failed. The lawn visit as one page of a pest visit's sheet (FastCompleteBothVisits.jsx useLawnPage). */
+export function LawnStopPage({ service, request, products, submission, locked, isMobile, dictationPending, onDictationPending, onOverlay, ...stop }) {
   const ctx = useLawnFastContext({ base: `/admin/dispatch/${service.id}`, request, service });
   const stopCtx = useMemo(() => ofStop(ctx), [ctx]);
   const troubleAnchor = useLawnTroubleAnchor(ctx, request);
   const propertyAreas = usePropertyAreaLifecycle();
   const savedRef = useRef(false);
+  const catalog = products?.length ? products : null;
   const waiting = waitingView(ctx, catalog, 'The product list did not load.');
   const cannot = !ctx.loading && [ctx.handoff, ctx.blockedReason, ctx.loadError, !catalog].some(Boolean);
   const { onPart } = stop;

@@ -10,14 +10,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 // The lawn page's own form is tested in FastCompleteLawnSheet.test.jsx; here, what the stop's sheet does with its answers.
 vi.mock('./FastCompleteLawnStopPage', () => ({
-  LawnStopPage: ({ onPart, bodyRef, note, catalog }) => {
+  LawnStopPage: ({ onPart, bodyRef, note, products }) => {
     const [gallons, setGallons] = React.useState('');
     bodyRef.current = () => ({ technicianNotes: note, products: [{ productId: 'celsius' }], sendCompletionSms: true, requestReview: true });
     return (
       <>
         <button type="button" onClick={() => onPart({ touched: true, missing: 'Confirm photos', action: { label: 'Confirm photos', disabled: false, onAction: () => onPart({ touched: true, missing: '', action: null }) } })}>Lawn photos</button>
         <label>Gallons<input value={gallons} onChange={(event) => setGallons(event.target.value)} /></label>
-        <output aria-label="Lawn products">{catalog?.length}</output>
+        <output aria-label="Lawn products">{products?.length}</output>
         <button type="button" onClick={() => onPart({ touched: true, missing: 'Add products.', action: null })}>No products</button>
       </>
     );

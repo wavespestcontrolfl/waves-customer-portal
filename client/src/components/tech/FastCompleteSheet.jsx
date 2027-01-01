@@ -714,8 +714,6 @@ export function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     contact: data?.contact || null,
     onSiteAt: data?.onSiteAt || null,
     products,
-    // The products as read, for the lawn's page: this visit's own label rates are not the lawn's. Null when the read failed.
-    stopCatalog: data?.catalogLoadFailed ? null : data?.products || null,
     commonProducts: commonProductsFrom(data, cardDefaults),
     rows: initialRows,
     ...protocolContextFields({
@@ -777,7 +775,8 @@ function useFastCompleteContext({
           request(`${base}/default-products`).catch(() => null),
         ]);
         if (!active) return;
-        setCtx({ materials: data?.materials, ...buildFastCompleteContext(data, ratingContract, cardDefaults, {
+        // stopCatalog: the products as read, for the lawn's page. This visit's own label rates are not the lawn's.
+        setCtx({ materials: data?.materials, stopCatalog: data?.products, ...buildFastCompleteContext(data, ratingContract, cardDefaults, {
           serviceType, reportFlow, laneKey, typedType, boraCareFlow, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey,
         }) });
       } catch (err) {
@@ -2442,7 +2441,7 @@ function ReportFlowForm({
   // A lane or typed visit's own record (or none: a pest visit).
   const recordState = useVisitRecord(service, request, form.note, { ctx, active });
   const { lane, mode, record } = recordState;
-  const stopSheet = useStopSheet({ ctx, recordState, service, note: form.note, lawn: { catalog: ctx.stopCatalog, request, submission: submission.lawn, isMobile, dictationPending, onDictationPending, onOverlay } });
+  const stopSheet = useStopSheet({ ctx, recordState, service, note: form.note, lawn: { products: ctx.stopCatalog, request, submission: submission.lawn, isMobile, dictationPending, onDictationPending, onOverlay } });
   const { stop } = stopSheet;
   const { stationBaits, baitAutoAdded } = useStationBaitAutoAdd({
     recordState, ctx, autoAddBaitRow: products.autoAddBaitRow,
