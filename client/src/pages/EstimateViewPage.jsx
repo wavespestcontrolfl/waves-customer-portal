@@ -62,7 +62,7 @@ import WebsiteCallbackButton from '../components/estimate/WebsiteCallbackButton'
 import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimate/WebsiteEstimateFlow';
 import WhatYouPayBox, { whatYouPayForSelection } from '../components/estimate/WhatYouPayBox';
 import PaymentPreferenceButtons, { CARD_SURCHARGE_DISCLOSURE, confirmStepFirstVisitAmount, firstVisitTotalPreview, setupFeeBilledWithFirstVisit, standardInvoiceShape } from '../components/estimate/PaymentPreferenceButtons';
-import ConfirmBookingButton, { confirmNeeds } from '../components/estimate/ConfirmBookingButton';
+import ConfirmBookingButton, { busyWords, confirmNeeds, confirmWords } from '../components/estimate/ConfirmBookingButton';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
 import { EXPRESS_WALLET_OPTIONS, runDepositExpressConfirm } from '../lib/expressCheckout';
 import { FUNNEL_EVENTS, track } from '../lib/analytics/events';
@@ -8976,6 +8976,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     setInlineCardState((prev) => (
       prev.ready === st.ready && prev.agreed === st.agreed && !!prev.loadFailed === !!st.loadFailed
         && (prev.methodType || 'card') === (st.methodType || 'card')
+        && prev.saving === st.saving && prev.savedNow === st.savedNow
         ? prev
         : st
     ));
@@ -9045,6 +9046,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     && serviceMode !== 'one_time'
     && !prepayOutsideCardLaneView
     && effectiveRecurringCardPolicy?.required === true;
+  // The inline payment form's state, null while that form is not on screen.
+  const inlineCapture = inlineAutoPayActive && inlineCardIntent
+    ? { ...inlineCardState, saved: !!inlineCardIntent.capturedMethodType || inlineCardState.savedNow } : null;
 
   // Pre-mint the Auto Pay SetupIntent as the review renders so the Payment
   // Element is interactive by the time the customer reads the card. A mint
@@ -10584,7 +10588,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
                 onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
-                prepay={paymentPreference === 'prepay_annual'} billingDetails={{ name: estimate.customerName, email: estimate.customerEmail }} bankLinkedNote="Bank linked. One step left: check the box, then tap Confirm booking."
+                prepay={paymentPreference === 'prepay_annual'} billingDetails={{ name: estimate.customerName, email: estimate.customerEmail }} autoSaveBank bankLinkedNote="Bank linked. One step left: check the box, then confirm below."
                 prepayAfterVisit={prepayAfterVisit}
                 {...captureTiming}
               />
@@ -10618,24 +10622,20 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 disabled={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
               />
             ) : null}
-            confirmLabelOverride={inlineAutoPayActive && inlineCardIntent
-              ? (paymentPreference === 'prepay_annual'
-                ? (prepayAfterVisit ? 'Confirm the 12-month plan' : 'Confirm & pay the 12-month plan')
-                : (inlineCardState.methodType === 'us_bank_account' ? 'Confirm booking & save bank account' : 'Confirm booking & save card'))
-              : null}
+            confirmLabelOverride={confirmWords({ capture: inlineCapture, prepay: paymentPreference === 'prepay_annual', prepayAfterVisit })}
             confirmDisabled={consumerNoticeBlocked
               || !!prepayChargeQuote
               // While the exact-total quote card is up, ITS button is the
               // only confirm — the underlying review CTA stays disabled so
               // a plain confirm can't race the payment authorization
               // (pre-push Codex P0 r2).
-              || (inlineAutoPayActive && inlineCardIntent ? !inlineCardState.ready : false)}
+              || (inlineCapture ? !inlineCapture.ready : false)}
             needs={confirmNeeds({
-              capture: inlineAutoPayActive && inlineCardIntent ? { ...inlineCardState, saved: !!inlineCardIntent.capturedMethodType } : null,
+              capture: inlineCapture,
               phoneMissing: contactPhoneGap, firstNameMissing: contactFirstNameMissing,
               lastNameMissing: contactLastNameMissing, emailInvalid: contactEmailInvalid,
             })}
-            submittingLabel={seamlessAutoPay && !invoiceOnlyAccept ? 'Booking your visit…' : null}
+            submittingLabel={seamlessAutoPay && !invoiceOnlyAccept ? busyWords(inlineCapture) : null}
             prefSwitch={seamlessAutoPay && !existingAppointment && serviceMode !== 'one_time'
               && !estimate.billByInvoice && !estimate.siteConfirmationHold
               // Tier-aware: the stored setupFee flag reflects the default

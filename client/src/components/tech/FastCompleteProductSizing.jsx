@@ -148,6 +148,7 @@ export function dosageCtxFor(ctx, stationBaits) {
     visitReason: ctx.visitReason,
     dosageHints: ctx.dosageHints,
     pickerProducts: ctx.pickerProducts,
+    ratedProductIds: ctx.cardDefaults?.ratedProductIds,
     stationBaits,
     houseMix: ctx.houseMix === true,
     blankStart: ctx.blankStart === true,

@@ -220,6 +220,13 @@ async function followThrough(req, id, plans, results, { newDate, notify }) {
   return { current, left };
 }
 
+// Every check before the move, saving nothing. Throws like moveTogether.
+async function planTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, technicianId, body }) {
+  const jobs = await movableJobs(db, req, id);
+  if (!jobs.length || stampOf(jobs) !== stamp) throw changed();
+  return planEach(req, id, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notifyCustomer !== false, technicianId, body });
+}
+
 /**
  * POST /admin/dispatch/:serviceId/move-together. Throws (code jobs_changed, no_fit or the move's own) with nothing moved.
  */
@@ -229,19 +236,31 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   if (await doneBefore(req, id, stamp, { newDate, newWindow, technicianId })) {
     return { ids: [], warnings: [], ...(notify ? { notificationSent: false, notificationError: 'These jobs had already moved. Check that the customer was texted.' } : {}) };
   }
-  const jobs = await movableJobs(db, req, id);
-  if (!jobs.length || stampOf(jobs) !== stamp) throw changed();
-  const plans = await planEach(req, id, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notify, technicianId, body });
+  const plans = await planTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, technicianId, body });
+  const ids = plans.map(({ job }) => job.id);
   // Addresses are looked up here, never while the days are locked.
-  if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, jobs.map((job) => job.id));
+  if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, ids);
   const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
   // Saved by now: nothing below may answer that the jobs did not move.
   const { current, left } = await followThrough(req, id, plans, results, { newDate, notify });
   const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });
   return {
-    ids: jobs.map((job) => job.id), warnings: [...new Set([...results.flatMap((r) => r.warnings || []), ...left])],
+    ids, warnings: [...new Set([...results.flatMap((r) => r.warnings || []), ...left])],
     ...(notice ? { notificationSent: notice.sent, notificationError: notice.error } : {}),
   };
 }
 
-module.exports = { moveOffer, moveTogether };
+// "Move both" in Edit appointment: everything is checked before the details save, then the jobs move. That save may change what
+// the opened job is (its service, lock or repeat), never where a job is or whose it is.
+async function planMoveAfterEdit(req, id, move) {
+  if (!linkedVisitsTogetherLive()) throw changed();
+  await planTogether(req, id, move);
+  const placeOf = (stamp) => stamp.split(';').map((job) => { const part = job.split('|'); return same(part[0], id) ? [...part.slice(0, 5), ...part.slice(-4)].join('|') : job; }).join(';');
+  return async () => {
+    const stamp = stampOf(await movableJobs(db, req, id));
+    if (placeOf(stamp) !== placeOf(move.stamp)) throw changed();
+    return moveTogether(req, id, { ...move, stamp });
+  };
+}
+
+module.exports = { moveOffer, moveTogether, planMoveAfterEdit };

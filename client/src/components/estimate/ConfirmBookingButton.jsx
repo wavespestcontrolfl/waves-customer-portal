@@ -17,6 +17,22 @@ export function confirmNeeds({ capture = null, phoneMissing, firstNameMissing, l
   return null;
 }
 
+// The final button's words. `capture` is the inline payment form's state, null
+// when that form is not on screen. A method saved before the tap (a wallet, or
+// a linked bank) leaves only the booking to confirm.
+export function confirmWords({ capture, prepay, prepayAfterVisit }) {
+  if (!capture) return null;
+  if (prepay) return prepayAfterVisit ? 'Confirm the 12-month plan' : 'Confirm & pay the 12-month plan';
+  if (capture.saved) return 'Confirm booking';
+  return `Confirm booking & save ${capture.methodType === 'us_bank_account' ? 'bank account' : 'card'}`;
+}
+
+// While a method is being saved nothing is booked yet, so the button must not say so.
+export function busyWords(capture) {
+  if (!capture?.saving) return 'Booking your visit…';
+  return `Saving your ${capture.methodType === 'us_bank_account' ? 'bank account' : 'card'}…`;
+}
+
 // The review card's final button. A tap with something missing books nothing and
 // says what is left, right above the button.
 export default function ConfirmBookingButton({ needs = null, onConfirm, submitting, disabled, style, children }) {

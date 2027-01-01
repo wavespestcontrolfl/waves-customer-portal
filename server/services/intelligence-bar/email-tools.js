@@ -85,7 +85,7 @@ Use for: "find the SiteOne invoice from last week", "emails from Henderson", "sh
   },
   {
     name: 'get_email_thread',
-    description: `Get a full email conversation thread. Shows all messages in order with bodies and delivery_status ("received", "sent" for SENT mail with external recipients, "unknown" when recipient capture is incomplete, or "draft_snapshot" for a historical Gmail draft snapshot). Never report is_draft=true or "unknown" rows as confirmed sent replies, and do not claim a draft_snapshot is still sitting pending in Gmail Drafts because discarded or superseded drafts retain their stored DRAFT label.
+    description: `Get a full email conversation thread. Shows all messages in order with bodies (body_cut=true: the message is longer than what is shown) and delivery_status ("received", "sent" for SENT mail with external recipients, "unknown" when recipient capture is incomplete, or "draft_snapshot" for a historical Gmail draft snapshot). Never report is_draft=true or "unknown" rows as confirmed sent replies, and do not claim a draft_snapshot is still sitting pending in Gmail Drafts because discarded or superseded drafts retain their stored DRAFT label.
 Use for: "show me the conversation with Henderson", "pull up that SiteOne thread", "what did we say to the customer who asked about lawn care?"`,
     input_schema: {
       type: 'object',
@@ -403,6 +403,9 @@ function classifyEmailDeliveryStatus(labelIds, row = null) {
   return { is_draft: isDraft, delivery_status: deliveryStatus };
 }
 
+// Many senders (stores, vendors) fill in only the designed version, so its words stand in for a missing plain text.
+const emailText = (row) => row.body_text?.trim() || htmlToPlainText(row.body_html) || row.snippet || '';
+
 async function getEmailThread({ thread_id, from_name, from_email, subject_search }, customerIds = []) {
   try {
     let threadId = thread_id;
@@ -422,7 +425,7 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
       .where('gmail_thread_id', threadId)
       .orderBy('received_at', 'asc')
       .select('id', 'from_name', 'from_address', 'to_address', 'cc_address', 'bcc_address', 'subject',
-        'body_text', 'received_at', 'classification', 'has_attachments', 'customer_id', 'label_ids', 'auto_action');
+        'body_text', 'body_html', 'snippet', 'received_at', 'classification', 'has_attachments', 'customer_id', 'label_ids', 'auto_action');
     const targetFailure = await emailReadTargetFailure(messages, customerIds);
     if (targetFailure) return targetFailure;
 
@@ -432,12 +435,16 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
       ? await db('email_attachments').whereIn('email_id', emailIds).select('email_id', 'filename', 'mime_type', 'size_bytes')
       : [];
 
+    // One message is read almost whole; a long thread shares the room, never under 2,000 characters a message.
+    const room = Math.max(2000, Math.min(12000, Math.floor(60000 / messages.length)));
     const enriched = messages.map(m => {
-      const { cc_address: _cc, bcc_address: _bcc, ...publicMsg } = m;
+      const { cc_address: _cc, bcc_address: _bcc, body_html: _html, snippet: _snippet, ...publicMsg } = m;
+      const text = emailText(m);
       return {
         ...publicMsg,
         ...classifyEmailDeliveryStatus(m.label_ids, m),
-        body_text: (m.body_text || '').substring(0, 2000),
+        body_text: text.slice(0, room),
+        body_cut: text.length > room,
         attachments: attachments.filter(a => a.email_id === m.id),
       };
     });
@@ -521,7 +528,7 @@ function conversationText(thread, email) {
   return thread.filter((row) => !row.unsent).map((row) => [
     `FROM: ${row.from_name || row.from_address} (${new Date(row.received_at).toLocaleDateString('en-US', { timeZone: 'America/New_York' })})${row.id === email.id ? ' — REPLY TO THIS ONE' : ''}`,
     `SUBJECT: ${row.subject || '(no subject)'}`,
-    (row.body_text?.trim() || htmlToPlainText(row.body_html) || row.snippet || '').slice(0, row.id === email.id ? 6000 : 1500),
+    emailText(row).slice(0, row.id === email.id ? 6000 : 1500),
   ].join('\n')).join('\n---\n');
 }
 

@@ -98,6 +98,7 @@ const { isLaterPackageVisit } = require('./protocol-package-stage');
 const { filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
 const { completionRateFields, cardStartRateFields } = require('../utils/protocol-label-rate');
+const { ratedProductIds } = require('./one-pest-products');
 
 // -- name parsing / dedupe (pure) --------------------------------------
 
@@ -206,25 +207,23 @@ function lineFactsByName(visit, names) {
   return { methodsByName, labelRateMetaByName };
 }
 
-// The catalog product hints the cards of a visit's booked add-ons list, lower-case; null when the add-ons could not be read.
-async function addonCardHints(db, serviceId, protocols) {
+// The cards of a visit's booked add-ons; null when the add-ons could not be read.
+async function addonCards(db, serviceId, protocols) {
   try {
     const rows = await db('scheduled_service_addons as a')
       .leftJoin('services as s', 'a.service_id', 's.id')
       .where({ 'a.scheduled_service_id': serviceId })
       .select('a.service_name', db.raw('COALESCE(a.service_key_snapshot, s.service_key) as service_key'));
-    const hints = new Set();
-    for (const row of rows) {
-      const card = matchServiceProtocol(protocols, String(row.service_name || ''), { serviceKey: row.service_key || null })?.matchedVisit;
-      for (const meta of Object.values(card?.lineMeta || {})) {
-        for (const hint of meta?.catalogProductHints || []) hints.add(String(hint).toLowerCase());
-      }
-    }
-    return hints;
+    return rows.map((row) => matchServiceProtocol(protocols, String(row.service_name || ''), { serviceKey: row.service_key || null }) || {});
   } catch {
     return null;
   }
 }
+
+// The catalog product hints those cards list, lower-case.
+const hintsOf = (cards) => cards && new Set(cards.flatMap((card) => Object.values(card.matchedVisit?.lineMeta || {}))
+  .flatMap((meta) => meta?.catalogProductHints || []).map((hint) => String(hint).toLowerCase()));
+const addonCardHints = async (db, serviceId, protocols) => hintsOf(await addonCards(db, serviceId, protocols));
 
 // A line's meta, marked sharedRate when a booked add-on's card lists one of its products (that card may mix it at another rate)
 // or the add-ons are unknown: completionRateFields then starts its rate blank. A line with no label rate passes through.
@@ -543,11 +542,8 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
 
     const rateLines = resolved.cardRateLines;
     const pickerNames = resolved.pickerNames;
-    if (resolved.entries.length + rateLines.length + pickerNames.length + resolved.sprayerRows.length === 0) {
-      return { serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit, source: resolved.source, products: [], unresolved: [], holds };
-    }
-
-    const hints = await addonCardHints(db, serviceId, protocolSet);
+    const addons = await addonCards(db, serviceId, protocolSet);
+    const hints = hintsOf(addons);
     resolved.labelRateMetaByName = Object.fromEntries(
       Object.entries(resolved.labelRateMetaByName).map(([name, meta]) => [name, labelRateFor(meta, hints)]),
     );
@@ -558,12 +554,14 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
     const cardRates = cardRatesFor(rateLines, catalogRows, hints);
     const cardSprayers = cardSprayersFor(resolved.sprayerRows, catalogRows);
     const pickerProducts = resolvePickerProducts(pickerNames, resolved, catalogRows, cardRates);
+    const rated = ratedProductIds({ card: { programKey: resolved.programKey, reason: resolved.matchedVisit.reason }, addons, catalogRows });
     return {
       serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit,
       source: resolved.source, products, unresolved, holds,
       ...(cardRates.length && { cardRates }),
       cardSprayers,
       ...(pickerProducts.length && { pickerProducts }),
+      ratedProductIds: rated,
     };
   } catch (err) {
     return { ...empty, error: err?.message || 'completion_product_defaults_failed' };

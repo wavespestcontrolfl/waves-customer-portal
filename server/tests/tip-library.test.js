@@ -1095,3 +1095,18 @@ describe('interesting tips (owner 2026-12-24: 50 approved)', () => {
     }
   });
 });
+
+// A cockroach treatment opened on a spider post (owner 2026-12-31).
+describe('a visit sold for one pest starts with its own tips', () => {
+  const visit = (serviceKey) => tipsForVisit({ serviceLine: 'pest', serviceKey, date: '2026-12-31' });
+  test('a roach, flea or bed bug visit says so; a general pest visit and one with no service do not', () => {
+    expect(['german_roach', 'cockroach_control', 'flea_tick', 'bed_bug_treatment'].map((key) => visit(key).ownTipsOnly)).toEqual([true, true, true, true]);
+    expect(['pest_general_quarterly', 'pest_initial_palmetto_knockdown', null].map((key) => visit(key).ownTipsOnly)).toEqual([undefined, undefined, undefined]);
+    expect(tipsForVisit({ serviceLine: 'lawn', date: '2026-12-31' }).ownTipsOnly).toBeUndefined();
+  });
+  test('a German roach tip names the German roach post', () => {
+    const own = visit('german_roach').groups[0];
+    expect(own.id).toBe('for_service');
+    expect(TIPS.filter((tip) => own.tips.some((t) => t.id === tip.id) && tip.blog?.path).map((tip) => tip.blog.path)).toContain('/pest-control/get-rid-of-german-cockroaches/');
+  });
+});
