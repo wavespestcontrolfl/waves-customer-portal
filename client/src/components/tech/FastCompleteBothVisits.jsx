@@ -18,6 +18,7 @@ import { ActionFeedback, Button } from '../ui';
 import { GuidedQueueClearer } from './FastCompletePhotoSlots';
 import { CollectPayment, SentSummary } from './FastCompleteReport';
 import { useClearLawnDraftOnSave } from './useLawnFastDraft';
+import { NO_PART } from './useStopPart';
 
 const nameOf = (visit) => visit?.serviceType || 'Bait Stations';
 // One visit, a list, or none: a completion saved on the device before the sheet took two holds just the one.
@@ -273,9 +274,6 @@ function stopOf(ctx, done) {
 
 /** The pest visit's side of a stop sent together. */
 const hostFields = (service, ctx) => ({ hostId: service.id, hostPayLinkOff: isReserviceVisit(ctx.visit), canSkipCard: canSkipCard(service), visits: [] });
-
-// Until the page's form is up there is no completion to send, so Done waits for it.
-const NO_PART = { missing: 'Loading…', touched: false, action: null, cannot: false };
 
 /**
  * A visit of the stop that has its own form, beside `stop` and `pages` (those before it). Its page is its own sheet's form (`render`). It is

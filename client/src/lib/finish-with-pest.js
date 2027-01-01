@@ -7,6 +7,7 @@
 import { fastCompleteSheetFor } from './dispatchCompletionRouting';
 import { wrapUpSheetFields } from './completion-billing-facts';
 import { isFastCompleteReportEligible, reportFlowFields } from './pest-fast-complete';
+import { saysTrapWork } from './rodent-trapping-short-form';
 import { stationStatusLabel } from './station-checks';
 import { lawnSheetService } from '../pages/tech/lawnSheetService';
 import { shortFormSheetService } from '../pages/tech/shortFormSheetService';
@@ -43,7 +44,7 @@ export const TREE_SHRUB = 'tree_shrub';
 const FORM_VISITS = {
   rodent_trapping: {
     word: 'Trapping', serviceOf: shortFormSheetService, sentAs: { serviceLine: 'rodent' },
-    named: /\b(?:snap ?traps?|traps?|trapp(?:ed|ing))\b/i,
+    named: { test: saysTrapWork },
   },
   termite_treatment: {
     word: 'Termite treatment', serviceOf: shortFormSheetService, sentAs: { serviceLine: 'termite' },
@@ -82,8 +83,12 @@ const NAMED = {
   termite_bait_station: /\b(?:termites?|trelona)\b/i,
   ...Object.fromEntries(Object.entries(FORM_VISITS).map(([type, { named }]) => [type, named])),
 };
-// "Fertilized the palms" names no lawn.
-const saidFor = (type, sentence) => (type === LAWN ? sentence.replace(NAMED[TREE_SHRUB], '') : sentence);
+// "Fertilized the palms" names no lawn, and a rat in a trap is not the bait stations'.
+const TRAP_TALK = /traps?\b|\btrapp(?:ed|ing)\b|\bcaught\b/i;
+function saidFor(type, sentence) {
+  if (type === LAWN) return sentence.replace(NAMED[TREE_SHRUB], '');
+  return type === 'rodent_bait_station' && TRAP_TALK.test(sentence) ? sentence.replace(/\b(?:rodents?|rats?|mice|mouse)\b/gi, '') : sentence;
+}
 const STATIONS = /\bstations?\b/i;
 const NOT_DONE = /\b(?:did ?n[o'’]?t|could ?n[o'’]?t|could not)\s+(?:do|get to|finish|service)\b|\bskip(?:ped|ping)?\b|\bnot done\b/i;
 

@@ -215,7 +215,7 @@ export function TermiteStopPage({ contextPath, contextExtra, form: Form, service
   }
   const touch = () => draft?.touch();
   return (
-    <div onInputCapture={touch} onChangeCapture={touch} onClickCapture={touch}>
+    <div onPointerDownCapture={touch} onInputCapture={touch} onChangeCapture={touch} onClickCapture={touch}>
       <SheetDraftContext.Provider value={draft}>
         <VisitPhotoIdentityContext.Provider value={visitIdentity}>
           <Form stop={stop} service={service} request={request} tipRequest={NO_READ} ctx={stopCtx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} isMobile={isMobile} onWrapChecking={noop} onMapOpen={noop} />
@@ -254,9 +254,10 @@ function completionPhotosOf(slots, list) {
 
 // The sheet's own save that has to land before the visit is sent (`saveFirst`: the trap map): saves, waits for the sheet to
 // read what was saved, then runs `next`. `save()` answers whether it saved; `version` changes with each new read; a read that
-// failed (`ready` false) stops there, with the sheet's own Retry.
-function useSaveFirst(saveFirst, next) {
+// failed (`ready` false) stops there, with the sheet's own Retry. `onFailed` opens the page that says what went wrong.
+function useSaveFirst(saveFirst, next, onFailed) {
   const [saved, setSaved] = useState(null); // the read the save was made from, while waiting for a newer one
+  const savingRef = useRef(false);
   const nextRef = useRef(next);
   nextRef.current = next;
   const { version, loading, ready } = saveFirst || {};
@@ -264,13 +265,33 @@ function useSaveFirst(saveFirst, next) {
     if (!saved || loading || version === saved) return;
     setSaved(null);
     if (ready) nextRef.current({ afterSave: true });
+    else onFailed();
   }, [saved, version, loading, ready]);
-  return { waiting: !!saved, save: async () => { if (await saveFirst.save()) setSaved(version); } };
+  const save = async () => {
+    if (savingRef.current) return;
+    savingRef.current = true;
+    setSaved(version);
+    const landed = await saveFirst.save();
+    savingRef.current = false;
+    if (landed) return;
+    setSaved(null);
+    onFailed();
+  };
+  return { waiting: !!saved, save };
+}
+
+// The same save on a page of a stop's sheet, whose completion is taken when the lead's is sent: a step of its own on the stop's
+// button, and until it is saved and read again the page is not ready.
+const SAVE_STEP = 'Save the trap map first.';
+function saveStepOf(saveFirst, first, missing) {
+  if (first.waiting) return { missing: SAVE_STEP, barAction: { label: 'Saving…', disabled: true } };
+  if (missing || !saveFirst?.needed) return { missing, barAction: null };
+  return { missing: SAVE_STEP, barAction: { label: 'Save map', onClick: first.save } };
 }
 
 // What Complete waits for, and what it sends: the sheet's own `missing` hold and
 // `record()` fields, joined to the photos, wrap-up, add-ons and preview check.
-function useTermiteCompletion({ sheet, service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, applicationsRecorded = false, reentryProducts, tipAndPost, saveFirst, slotRef }) {
+function useTermiteCompletion({ sheet, service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, applicationsRecorded = false, reentryProducts, tipAndPost, saveFirst, slotRef, stop }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
   // An empty named photo takes a picture found in the video or photos.
@@ -311,8 +332,8 @@ function useTermiteCompletion({ sheet, service, request, ctx, submission, locked
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     submission.submit(() => sheet.field(buildBody()), summary);
   };
-  const first = useSaveFirst(saveFirst, submit);
-  return { photos, takeSlot, previewGuard, addonCheck, wrapUp, missingReason, held, buildBody, submit };
+  const first = useSaveFirst(saveFirst, stop ? noop : submit, () => (stop ? stop.onOpen() : sheet.setPage(sheet.list[0].key)));
+  return { ...saveStepOf(saveFirst, first, missingReason), photos, takeSlot, previewGuard, addonCheck, wrapUp, held, buildBody, submit };
 }
 
 /**
@@ -326,11 +347,11 @@ function useTermiteCompletion({ sheet, service, request, ctx, submission, locked
 export function TermiteVisitForm({ kind, stop, touched = false, lawnCatalog, operatorId, onOverlay, tipRequest, placeholder, state, reminder, picker = null, capture, captureElsewhere, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, onDictationPending, slots } = props;
   const { form, setForm } = state;
-  const sheet = useStopSheet({ first: firstPageOf(kind), ctx, recordState: {}, service, note: form.note, setForm, forms: { products: lawnCatalog, request, operatorId, submissions: submission.forms, isMobile: props.isMobile, dictationPending, onDictationPending, onOverlay } });
+  const sheet = useStopSheet({ first: stop ? undefined : firstPageOf(kind), ctx, recordState: {}, service, note: form.note, setForm, forms: { products: lawnCatalog, request, operatorId, submissions: submission.forms, isMobile: props.isMobile, dictationPending, onDictationPending, onOverlay } });
   const tipAndPost = useTipAndPost({ service, request: tipRequest, form, setForm });
-  const completion = useTermiteCompletion({ ...props, sheet, form, tipAndPost });
-  const { photos, takeSlot, previewGuard, addonCheck, missingReason, buildBody } = completion;
-  useStopPart(stop, { missing: missingReason, touched: touched || photos.list.length > 0, barAction: null, buildBody, setForm });
+  const completion = useTermiteCompletion({ ...props, stop, sheet, form, tipAndPost });
+  const { photos, takeSlot, previewGuard, addonCheck, missing, barAction, buildBody } = completion;
+  useStopPart(stop, { missing, touched: touched || photos.list.length > 0, barAction, buildBody, setForm });
   const work = (
     <>
       <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
