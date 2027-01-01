@@ -1,6 +1,6 @@
 # Sweep notes — registry for the weekly automated code sweep
 
-This file is read by the scheduled cloud audit routine ("Weekly code sweep", Saturdays)
+This file is read by the [weekly code sweep](claude-jobs/weekly-code-sweep.md) (Thursdays)
 before every run. The sweep must never re-flag anything listed here. Humans and
 sessions append entries whenever a finding is rebutted, a behavior is confirmed
 by-design, or a lane is closed by the owner — one line per entry, with the
