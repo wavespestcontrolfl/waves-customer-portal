@@ -15,6 +15,7 @@ import RoachCard from "./RoachCard";
 import RodentSealCard from "./RodentSealCard";
 import SoilTestCard from "./SoilTestCard";
 import TermiteBaitCard from "./TermiteBaitCard";
+import TermiteBondCard from "./TermiteBondCard";
 import TermiteFoamCard from "./TermiteFoamCard";
 import TermiteInspectionCard from "./TermiteInspectionCard";
 import TreeShrubCard from "./TreeShrubCard";
@@ -38,6 +39,7 @@ const CARDS = {
   beeWasp: BeeWaspCard,
   rodentSeal: RodentSealCard,
   boraCare: BoraCareCard,
+  termiteBond: TermiteBondCard,
   termiteInspection: TermiteInspectionCard,
   wdo: WdoCard,
   plugging: PluggingCard,
