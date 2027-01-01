@@ -3105,9 +3105,8 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     setLinkedEstimate(estimate);
   };
   useEffect(() => {
-    const customerId = selectedCustomer?.id;
     const auto = pickAutoScheduleEstimate({
-      customerId,
+      customerId: selectedCustomer?.id,
       estimates: quotesForBooking,
       // A form opened from a quote books that one.
       openQuoteId: defaultEstimateId ? null : openQuoteForAddress()?.estimateId,
