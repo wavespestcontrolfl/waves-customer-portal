@@ -1035,29 +1035,29 @@ describe('chinch bug trigger wording (owner 2026-10-08: the edge of a damaged pa
     const chinch = ['Apr', 'May', 'Jun'].map((m) => lines(v13.st_augustine.visits.find((v) => v.month === m).secondary).find((l) => l.startsWith('Arena 50 WDG')));
     const tail = ', 6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year (SiteOne: Arena S.E., Florida only)';
     expect(chinch).toEqual([
-      `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
-      `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
-      `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first)${tail}`,
+      `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (look first)${tail}`,
+      `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (look first)${tail}`,
+      `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (look first)${tail}`,
     ]);
     expect(JSON.stringify(migration.PRODUCTS)).toContain('chinch_20_to_25_per_sqft');
   });
 });
 
-describe('chinch count line and sugarcane mosaic virus line (owner 2026-10-22)', () => {
-  const COUNT = require('../config/lawn-chinch-count').chinchCountNote();
-  const LITERAL_COUNT = 'Chinch bugs: always count before treating. Push a bottomless can 3 in into the soil at 4 spots on the edge of the damage, fill with water, count for 5 minutes, and write the count in the visit notes. Big-eyed bugs (wide head, bulging eyes) are predators: do not count them. Recheck a treated area at 5 and 12 days.';
+describe('chinch check line (owner 2026-12-31) and sugarcane mosaic virus line (owner 2026-10-22)', () => {
+  const CHECK = require('../config/lawn-chinch-count').chinchCheckNote();
+  const LITERAL_CHECK = 'Chinch bugs: always look before treating. One spot is enough: the sunny, dry edge by the driveway, or the strip between the sidewalk and the road, where yellow grass meets green. Part the grass and look at the soil. None showing: flood the spot with plain water from the hose or the truck and watch for 5 minutes. Look for small black bugs with white wings, or orange-red young ones with a white stripe. Still none, but the damage looks like chinch bugs: check one more spot. Write found or not found in the visit notes. Big-eyed bugs (wide head, bulging eyes) eat chinch bugs: leave them. Recheck a treated area at 5 and 12 days.';
   // Owner 2026-11-01 (YouTube lawn-problems read, change 3): the sample is taken in any month, with roots.
   const VIRUS = 'Sugarcane mosaic virus (lethal viral necrosis) is confirmed in Sarasota, Manatee and Charlotte. Yellow streaks between the veins on Floratam or ProVista, in any month (most often September to January), with no chinch bugs: photo, note and call the office; Waves sends live streaked leaves with their roots to the UF Plant Diagnostic Center at its own cost (roots too, because take-all can come with the virus). Do not sell a fungicide or insecticide for it (UF: pesticides do not work). Mow or walk suspect lawns last. For new sod, recommend Palmetto or CitraBlue, never Floratam or ProVista.';
-  test('the shared constant builds the owner\'s count line word for word, and the Fast Complete card text from the same facts', () => {
-    expect(COUNT).toBe(LITERAL_COUNT);
-    expect(require('../config/lawn-chinch-count').chinchCardCheck()).toBe('Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). Write the count in the notes.');
+  test('the shared constant builds the owner\'s check line word for word, and the Fast Complete card text from the same facts', () => {
+    expect(CHECK).toBe(LITERAL_CHECK);
+    expect(require('../config/lawn-chinch-count').chinchCardCheck()).toBe('Check first: at one sunny spot where yellow grass meets green, part the grass and look at the soil. None showing: flood it with plain water from the hose or the truck and watch for 5 minutes. Look for small black bugs with white wings, or orange-red young ones with a white stripe, not big-eyed bugs (wide head, bulging eyes). Write found or not found in the notes.');
   });
 
-  test.each(V13_GRASSES)('%s: the chinch note opens with the count line, keeps the Arena text, and the virus line is its own note once', (grass) => {
+  test.each(V13_GRASSES)('%s: the chinch note opens with the check line, keeps the Arena text, and the virus line is its own note once', (grass) => {
     const notes = v13[grass].notes;
     const chinch = notes.filter((n) => n.startsWith('Chinch bugs'));
     expect(chinch).toHaveLength(1);
-    expect(chinch[0].startsWith(`${COUNT} Where chinch bugs are found`)).toBe(true);
+    expect(chinch[0].startsWith(`${CHECK} Where chinch bugs are found`)).toBe(true);
     expect(chinch[0]).toContain('Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs)');
     // The recheck sits on the Arena chinch lines the way the caterpillar line carries "recheck in 7 days".
     const arenaLines = v13[grass].visits.flatMap((visit) => lines(visit.secondary)).filter((l) => l.startsWith('Arena 50 WDG \u2014 chinch'));

@@ -122,6 +122,7 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
     const customers = [customerId, ...made];
     await database('reschedule_log').whereIn('scheduled_service_id', visits().select('id')).del();
     await database('messaging_audit_log').whereIn('customer_id', customers).del();
+    await database('tech_schedule_blocks').where({ technician_id: techId }).del();
     await visits().del();
     await database('estimates').where({ id: estimate.id }).del();
     await database('customers').whereIn('id', customers).del();
@@ -361,6 +362,46 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
     expect(await row(scheduledServiceId)).toMatchObject({ customer_id: customerId, window_start: '12:00:00' });
   });
 
+  describe('a route check that cannot run never costs a customer the time they hold', () => {
+    // The told-window read fails, as a database hiccup would make it.
+    const unread = () => jest.spyOn(require('../services/auto-dispatch/told-visits'), 'loadPromiseFacts')
+      .mockImplementation((conn) => conn.raw('SELECT no_such_column FROM scheduled_services'));
+    let scheduledServiceId;
+    let expiry;
+    beforeEach(async () => {
+      ({ scheduledServiceId } = await reserve((await list()).get('12:00')));
+      expiry = (await row(scheduledServiceId)).reservation_expires_at;
+    });
+    const extend = () => holds().extendReservation({ scheduledServiceId, estimateId: estimate.id, holdMinutes: 30 });
+
+    test('the extend keeps the hold as it was, and the next one extends it', async () => {
+      const spy = unread();
+      try {
+        const err = await extend().catch((e) => e);
+        expect(err).toBeInstanceOf(Error);
+        expect(err.code).toBeUndefined();
+      } finally { spy.mockRestore(); }
+      expect((await row(scheduledServiceId)).reservation_expires_at).toEqual(expiry);
+      const { expiresAt } = await extend();
+      expect(new Date(expiresAt).getTime()).toBeGreaterThan(new Date(expiry).getTime());
+    });
+    test('the accept books nothing and says nothing about the hour, and the next one books it', async () => {
+      const spy = unread();
+      try {
+        const err = await accept(scheduledServiceId).catch((e) => e);
+        expect(err).toBeInstanceOf(Error);
+        expect(err.code).toBeUndefined();
+      } finally { spy.mockRestore(); }
+      expect(await row(scheduledServiceId)).toMatchObject({ customer_id: null, reservation_expires_at: expiry });
+      await expect(accept(scheduledServiceId)).resolves.toMatchObject({ customer_id: customerId });
+    });
+    test('an hour the check did read and refuse is still given up', async () => {
+      await stop('late', 5, 12, at(-0.325, 0));
+      await expect(extend()).rejects.toMatchObject({ code: 'SLOT_UNAVAILABLE' });
+      expect(await row(scheduledServiceId)).toBeUndefined();
+    });
+  });
+
   describe('make room for a stop that already has its 24-hour text', () => {
     const prove = () => slotsApi().verifyMakeRoomOffer({
       conn: mockConn, estimate, coords: PIN, date: DAY, windowStart: '12:00:00', techId, durationMinutes: 60, candidateExpectedMinutes: 45,
@@ -393,6 +434,14 @@ maybeDescribe('route-proven booking times on real PostgreSQL', () => {
       // Driven inside the window it was told (12 to 2 PM): before anything later in the day.
       expect((await row(ids.noon)).route_order).toBeLessThan((await row(ids.one)).route_order);
       expect(sentAnything()).toEqual([]);
+    });
+
+    test('a told stop never slides 2 hours, which would leave it no minute to spare; one not told an hour may', async () => {
+      // The technician is blocked at 1 PM, so the noon stop can only slide on to 2 PM.
+      await mockConn('tech_schedule_blocks').insert({ technician_id: techId, date: DAY, start_time: '13:00', end_time: '14:00', block_type: 'personal', title: 'Synthetic block' });
+      expect(await prove()).toMatchObject({ moves: [{ id: ids.noon, from: '12:00', to: '14:00', widthMin: 60 }] });
+      await told('noon', 12);
+      expect(await prove()).toEqual({ reason: expect.any(String) });
     });
 
     test('a text that is still due stays due and carries the new hour', async () => {

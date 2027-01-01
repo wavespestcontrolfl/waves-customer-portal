@@ -328,6 +328,8 @@ describe("role scoping (adminOnly)", () => {
     expect(isPathAdminOnly("/admin/customers/some-customer-id")).toBe(false);
     expect(isPathAdminOnly("/admin/banking")).toBe(true);
     expect(isPathAdminOnly("/admin/invoices/123")).toBe(true);
+    // Only a technician who handles billing opens the Invoices page.
+    expect(["/admin/invoices", "/admin/banking"].map((path) => [isPathAdminOnly(path), isPathAdminOnly(path, { canManageBilling: true })])).toEqual([[true, false], [true, true]]);
     expect(isPathAdminOnly("/admin/seo")).toBe(true);
     expect(isPathAdminOnly("/admin/pricing-logic")).toBe(true);
     expect(isPathAdminOnly("/admin/estimates/est-1/proposal")).toBe(true);

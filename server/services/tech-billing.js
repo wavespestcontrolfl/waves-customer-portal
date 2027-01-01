@@ -26,6 +26,10 @@ const customerOfInvoice = customerIdFrom('invoices', (req) => req.params.id);
 const customerOfVisit = customerIdFrom('scheduled_services', (req) => req.params.id);
 const customerOfVisitQuery = customerIdFrom('scheduled_services', (req) => req.query.scheduledServiceId);
 
+// A customer the office archived is off every technician's route, however recent the visit.
+const isLive = async (conn, customerId) => Boolean(await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id'));
+const onTheirRoute = async (req, customerId) => await technicianServicesCustomer(req, customerId) && isLive(db, customerId);
+
 // Route guard in place of requireAdmin. `customerOf` names the customer the request is about;
 // a technician off that customer's route gets a 404, so an id seen elsewhere confirms nothing.
 function billingAccess(customerOf) {
@@ -33,7 +37,7 @@ function billingAccess(customerOf) {
     if (!techHandlesBilling(req)) return require('../middleware/admin-auth').requireAdmin(req, res, next);
     try {
       const customerId = await customerOf(req);
-      if (!customerId || !(await technicianServicesCustomer(req, customerId))) {
+      if (!customerId || !(await onTheirRoute(req, customerId))) {
         return res.status(404).json({ error: 'Not found' });
       }
       return next();
@@ -45,8 +49,10 @@ function billingAccess(customerOf) {
 
 // True = this technician holds a visit matching `visitWhere`, which stays locked until `trx` ends, so it cannot be
 // given to someone else before the money is written. noWait: answer visit_busy instead of waiting for an open edit.
-async function lockTechVisit(trx, req, visitWhere, { noWait = false } = {}) {
-  let query = technicianCurrentVisitFilter(req, trx('scheduled_services').where(visitWhere)).forUpdate();
+// share: a send keeps the visit from being given away while its own steps can still read-lock it.
+async function lockTechVisit(trx, req, visitWhere, { noWait = false, share = false } = {}) {
+  let query = technicianCurrentVisitFilter(req, trx('scheduled_services').where(visitWhere));
+  query = share ? query.forShare() : query.forUpdate();
   if (noWait && typeof query.noWait === 'function') query = query.noWait();
   try {
     return !!(await query.first('scheduled_services.id'));
@@ -64,22 +70,34 @@ const noteCommitted = (tech, invoice) => { if (tech) tech.committed = invoice; }
 
 // billingAccess checked the route before the write began. The writers call this last inside their transaction, so a
 // customer moved to another technician in between rolls the whole write back. noWait: it never adds to a deadlock.
-async function fenceTechRoute(trx, tech, customerId) {
-  if (!tech || await lockTechVisit(trx, tech, { customer_id: customerId }, { noWait: true })) return;
+async function fenceTechRoute(trx, tech, customerId, { share = false } = {}) {
+  if (!tech || (await isLive(trx, customerId) && await lockTechVisit(trx, tech, { customer_id: customerId }, { noWait: true, share }))) return;
   throw Object.assign(new Error('This customer is no longer on your route.'), { statusCode: 404, isOperational: true });
 }
 
 // A bill that belongs to a third-party payer stays with the office: billed to one, on a payer's statement, withdrawn to one, or
 // owned by the payer now set on the customer, the visit or any visit it bills together. Not known = refused.
-async function refusePayerInvoice(conn, tech, invoice) {
-  if (!tech) return;
-  const { invoicePayerOwnership } = require('./invoice-payer-ownership');
-  const owner = await invoicePayerOwnership(invoice, conn);
-  if (owner === 'payer_unverifiable') throw new Error('Cannot void: who pays this invoice could not be checked. Try again, or ask the office.');
-  if (owner || await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id, conn)) {
-    throw new Error('Cannot void an invoice billed to a third party. Ask the office.');
-  }
+async function payerOwnsNow(invoice, conn = db) {
+  const owner = await require('./invoice-payer-ownership').invoicePayerOwnership(invoice, conn);
+  return owner || (await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id, conn) ? 'payer_owned' : null);
 }
+// So does one held for a review: a chemical add-on's price, or a send nobody could confirm.
+const refusal = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
+async function refusePayerInvoice(conn, tech, invoice, act = 'void') {
+  if (!tech) return;
+  const { invoiceHeldForChemicalReview, isStaleClaimReviewHold } = require('./invoice-helpers');
+  if (invoiceHeldForChemicalReview(invoice) || isStaleClaimReviewHold(invoice)) throw refusal(`Cannot ${act} an invoice held for the office to review.`);
+  const owner = await payerOwnsNow(invoice, conn);
+  if (owner === 'payer_unverifiable') throw refusal(`Cannot ${act}: who pays this invoice could not be checked. Try again, or ask the office.`);
+  if (owner) throw refusal(`Cannot ${act} an invoice billed to a third party. Ask the office.`);
+}
+// A payment is refused the same way, except that money in hand is still taken when only the invoice's delivery is in doubt.
+async function fenceTechPayment(trx, tech, invoice) {
+  const deliveryOnly = require('./invoice-helpers').isStaleClaimReviewHold(invoice);
+  await refusePayerInvoice(trx, tech, deliveryOnly ? { ...invoice, scheduled_send_error: null } : invoice, 'record a payment on');
+  await fenceTechRoute(trx, tech, invoice.customer_id);
+}
+const refuseTechPayment = (tech, invoice) => db.transaction((trx) => fenceTechPayment(trx, tech, invoice));
 
 // The same proof for money that leaves through Stripe: `send` runs while the technician's visit is locked, so the customer
 // cannot be moved until Stripe answers. Refused or busy = `send` never ran (neverSent). Anyone else's `send` just runs.
@@ -118,9 +136,8 @@ const staffName = async (req) => req.technician?.name
 //   paymentId: the payment or refund it is about, when there is one: a retry stays quiet, a second one always rings.
 //              Without one, the same action on the same invoice rings again only once its bell is closed.
 // About an invoice, or (a refund: the payment may have none) about `customerId`.
-// `eventId`: a payment or an estimate, so each one rings. Without it, one open alert stands for the customer or invoice.
-async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId, estimateId, office = false }) {
-  const eventId = paymentId || estimateId;
+// `eventId`: a payment, an estimate or one act (a send), so each one rings. Without it, one open alert stands for the customer or invoice.
+async function alertTechBilling(req, { invoice, customerId = invoice?.customer_id, what, did, paymentId, estimateId, eventId = paymentId || estimateId, office = false }) {
   if (!office && !isTechnicianRequest(req)) return;
   const about = invoice
     ? { on: ` on invoice ${invoice.invoice_number || 'with no number'}`, link: `/admin/invoices?invoice=${invoice.id}`, subject: { type: 'invoice', id: String(invoice.id) } }
@@ -222,5 +239,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, refusePayerInvoice, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, onTheirRoute, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, refuseTechPayment, fenceTechPayment, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };

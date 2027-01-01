@@ -1844,13 +1844,20 @@ async function preferencesChanged(pm, conn = db) {
   return moveCheck.preferencesPrint(now) !== moveCheck.preferencesPrint(pm.prefs);
 }
 
+// The save's own route check refused the new time: the write rolled back and the visit stays, so the run did not fail
+// (owner 2027-01-01). A grouped visit that moved in part is still a failure.
+function routeCheckRefusal(err) {
+  if (!err || err.code !== 'ROUTE_ORDER_CHANGED' || err.movedCount) return null;
+  return { reason_code: err.code, reason_description: `Kept in place: ${err.message}` };
+}
+
 // A move that the write refused for an ordinary reason, not a failure: the one
 // approved slot was taken (a proofread move has no fallback slot), the visit
 // changed while the model read, a technician's start address changed after
 // the move was scored, or the keep-technician rule would be broken. Nothing
 // moved; the next run tries again.
 function ordinaryRefusal(attempt, err) {
-  return moveCheck.approvedSlotTaken(attempt.checked, err) || startPointRefusal(err) || techChangeRefusal(err);
+  return moveCheck.approvedSlotTaken(attempt.checked, err) || startPointRefusal(err) || techChangeRefusal(err) || routeCheckRefusal(err);
 }
 
 async function logOrdinaryRefusal(pm, attempt, run, reason) {

@@ -200,7 +200,7 @@ describe('Phase 2B-2a scheduling engine fixes', () => {
     }));
   });
 
-  test('P1-10b: booking-make-room throws inside savepointRead on getReminderPrefs { unavailable: true } so savepoint rolls back and maps to reminders_off', async () => {
+  test('P1-10b: booking-make-room throws inside savepointRead on getReminderPrefs { unavailable: true } so savepoint rolls back and maps to prefs_unreadable', async () => {
     const { _internals } = require('../services/scheduling/booking-make-room');
     const sp = { name: 'sp' };
     const trx = Object.assign(jest.fn(), {
@@ -221,7 +221,7 @@ describe('Phase 2B-2a scheduling engine fixes', () => {
         techId: 'tech-1',
       },
     );
-    expect(reason).toBe('reminders_off');
+    expect(reason).toBe('prefs_unreadable');
     expect(trx.transaction).toHaveBeenCalledTimes(1);
     expect(getReminderPrefs).toHaveBeenCalledWith('cust-1', { scheduledServiceId: 'svc-1', conn: sp });
   });

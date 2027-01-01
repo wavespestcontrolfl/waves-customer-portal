@@ -246,10 +246,14 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
   };
 }
 
-function arrivalFollowUpOpts(service) {
+function arrivalVisitOpts(service) {
   return {
     ...(service && service.followup_included === true ? { followupIncluded: true } : {}),
     ...(service && service.notes ? { notes: service.notes } : {}),
+    // The home's measured sizes (and the services inside the visit), attached by loadGroupContext: the save's own route check
+    // plans the visit from them, so a search without them offers hours the save then refuses (a big lawn read as 25 minutes).
+    ...(service && service.property_sizing ? { propertySizing: service.property_sizing } : {}),
+    ...(service && service.is_new_visit === true ? { isNewVisit: true } : {}),
   };
 }
 
@@ -1972,7 +1976,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
       providerTravel: false,
       ...(service.is_recurring === true ? { isRecurring: true } : {}),
       ...(service.is_callback === true ? { isCallback: true } : {}),
-      ...arrivalFollowUpOpts(service),
+      ...arrivalVisitOpts(service),
     } : {}),
     ...(ctx.arrivalSearch === true && ctx.groupContext && canPlaceInRoute(ctx.groupContext.siblings) ? { arrivalInsert: true } : {}),
     // GATE_AUTO_DISPATCH_DAY_RULES (config.dayRules, carried on ctx by

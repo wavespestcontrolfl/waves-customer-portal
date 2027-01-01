@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
+import { CARD_SURCHARGE_DISCLOSURE } from '../estimate/PaymentPreferenceButtons';
 
 // Reusable Apple Pay & Google Pay card-saving button for SetupIntent flows
 // (Estimates, Secure Appointment links, and Customer Portal Add Card).
@@ -28,10 +29,12 @@ export function bindPaymentTabChange(paymentElement, initialType, setMethodType,
   });
 }
 
-export function buildWalletSaveExpressOptions() {
+// `books`: the page books the visit right after the save, so the button says so.
+export function buildWalletSaveExpressOptions(books) {
+  const type = books ? 'book' : 'plain';
   return {
     buttonTheme: { applePay: 'black', googlePay: 'black' },
-    buttonType: { applePay: 'plain', googlePay: 'plain' },
+    buttonType: { applePay: type, googlePay: type },
     buttonHeight: 48,
     paymentMethodOrder: ['applePay', 'googlePay'],
     paymentMethods: { applePay: 'auto', googlePay: 'auto', link: 'never' },
@@ -106,11 +109,11 @@ async function runWalletSaveConfirm({ event, stripe, elements, refs, setConfirmi
   }
 }
 
-function mountWalletExpress({ mountNode, stripe, elements, refs, setAvailable, setConfirming }) {
+function mountWalletExpress({ books, mountNode, stripe, elements, refs, setAvailable, setConfirming }) {
   let cancelled = false;
   let express;
   try {
-    express = elements.create('expressCheckout', buildWalletSaveExpressOptions());
+    express = elements.create('expressCheckout', buildWalletSaveExpressOptions(books));
     express.on('ready', (ev) => {
       if (!cancelled) setAvailable(walletAvailableFromReady(ev));
     });
@@ -135,8 +138,8 @@ function mountWalletExpress({ mountNode, stripe, elements, refs, setAvailable, s
 export default function WalletCardSaveButton(props) {
   const {
     enabled, hideWallets, blocked, busy, stripe, elements,
-    returnUrl, onBeforeConfirm, onSaved, onError, onConfirmingChange, consentHint,
-  } = props;
+    returnUrl, onBeforeConfirm, onSaved, onError, onConfirmingChange, consentHint, books,
+  } = { consentHint: DEFAULT_CONSENT_HINT, ...props };
   const visible = props.visible !== false;
   const agreed = props.agreed === true && visible && !blocked;
   const mountRef = useRef(null);
@@ -161,6 +164,7 @@ export default function WalletCardSaveButton(props) {
       return undefined;
     }
     return mountWalletExpress({
+      books,
       mountNode: mountRef.current,
       stripe,
       elements,
@@ -168,23 +172,24 @@ export default function WalletCardSaveButton(props) {
       setAvailable,
       setConfirming,
     });
-  }, [allowed, stripe, elements, refs]);
+  }, [allowed, books, stripe, elements, refs]);
 
   if (!allowed) return null;
 
   const ready = visible && available;
   const showButton = ready && agreed;
-  const showConsentPrompt = ready && !agreed;
+  // Ticked, a tap that books skips the Confirm button, where the surcharge sentence usually sits.
+  const note = agreed ? books && CARD_SURCHARGE_DISCLOSURE : consentHint;
   const lockStyle = confirming || busy ? { opacity: 0.65, pointerEvents: 'none' } : { opacity: 1, pointerEvents: 'auto' };
 
   return (
-    <div data-testid="wallet-card-save-wrapper" style={{ marginBottom: ready ? 12 : 0 }}>
-      {showConsentPrompt && (
+    <div data-testid="wallet-card-save-wrapper">
+      {ready && note && (
         <div
           data-testid="wallet-card-save-consent-hint"
-          style={{ fontSize: 14, color: '#3E5B73', lineHeight: 1.45, marginBottom: 6 }}
+          style={{ fontSize: 14, color: '#3E5B73', lineHeight: 1.45, marginBottom: 12 }}
         >
-          {consentHint || DEFAULT_CONSENT_HINT}
+          {note}
         </div>
       )}
       <div
@@ -193,7 +198,7 @@ export default function WalletCardSaveButton(props) {
         style={{ display: showButton ? 'block' : 'none', ...lockStyle }}
       />
       {showButton && (
-        <div style={{ fontSize: 14, color: '#52677A', textAlign: 'center', marginTop: 8 }}>
+        <div style={{ fontSize: 14, color: '#52677A', textAlign: 'center', margin: '8px 0 12px' }}>
           Or enter card details below
         </div>
       )}
