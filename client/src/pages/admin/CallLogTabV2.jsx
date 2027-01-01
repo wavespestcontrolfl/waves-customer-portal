@@ -836,11 +836,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const voicemailList = useVoicemailList(view, active, calls);
   const checks = useChecksList(view, active, calls);
   const waiting = useWaitingCalls(!OWN_LISTS.includes(view) && active !== false);
-  const syncedSegmentsById = useMemo(
-    () => syncSegments(view === "voicemail" ? voicemailList.rows
-      : [...checks.rows, ...waiting.rows, ...waiting.promisedRows, ...(callsError ? [] : calls), ...(callsError ? [] : sortedHistory?.rows || [])]),
-    [view, calls, sortedHistory, callsError, voicemailList.rows, checks.rows, waiting.rows, waiting.promisedRows],
-  );
+  const syncedSegmentsById = useMemo(() => syncSegments(view === "voicemail" ? voicemailList.rows
+    : [...checks.rows, ...waiting.rows, ...waiting.promisedRows, ...(callsError ? [] : calls), ...(callsError ? [] : sortedHistory?.rows || [])]),
+  [view, calls, sortedHistory, callsError, voicemailList.rows, checks.rows, waiting.rows, waiting.promisedRows]);
   // Evidence "Jump": the intelligence panel hands a verbatim quote to the
   // transcript, which opens and marks it so the office can check a promise
   // against the words in seconds instead of replaying the audio.
