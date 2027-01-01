@@ -103,9 +103,9 @@ function buildSendChoices(intake) {
   const canSms = intake.smsAllowed === true && intake.typedByTech !== true && remaining > 0;
   const canEmail = intake.emailAllowed === true && remaining > 0;
   const choices = [];
-  if (canSms && canEmail) choices.push({ channel: 'both', label: 'Send text and email' });
-  if (canSms) choices.push({ channel: 'sms', label: 'Send by text' });
-  if (canEmail) choices.push({ channel: 'email', label: 'Send by email' });
+  if (canSms) choices.push({ channel: 'sms', label: 'Text' });
+  if (canEmail) choices.push({ channel: 'email', label: 'Email' });
+  if (canSms && canEmail) choices.push({ channel: 'both', label: 'Both' });
   return { choices, remaining };
 }
 
@@ -121,34 +121,18 @@ function WalkupSendButtons({ intake, sending, disabled = false, onSend }) {
   if (choices.length === 0) {
     return <ActionFeedback error>{intake.clientEstimate ? 'No mobile number or email on this estimate.' : 'No send channel is available for this intake.'}</ActionFeedback>;
   }
-  if (choices.length === 3) {
-    const [primary, ...pair] = choices;
-    return (
-      <div className="space-y-2">
-        <Button type="button" variant="primary" loading={sending} disabled={sending || disabled}
-          className="w-full min-h-[48px] text-16 font-semibold" onClick={() => onSend(primary.channel)}>
-          {primary.label}
-        </Button>
-        <div className="grid grid-cols-2 gap-2">
-          {pair.map((c) => (
-            <Button key={c.channel} type="button" variant="primary" loading={sending} disabled={sending || disabled}
-              className="w-full min-h-[48px] text-14 font-semibold" onClick={() => onSend(c.channel)}>
-              {c.label}
-            </Button>
-          ))}
-        </div>
-      </div>
-    );
-  }
   return (
-    <div className={choices.length === 2 ? 'grid grid-cols-2 gap-2' : 'grid grid-cols-1 gap-2'}>
-      {choices.map((c) => (
-        <Button key={c.channel} type="button" variant="primary" loading={sending} disabled={sending || disabled}
-          className="w-full min-h-[48px] text-16 font-semibold" onClick={() => onSend(c.channel)}>
-          {c.label}
-        </Button>
-      ))}
-    </div>
+    <section aria-label="Send by" className="space-y-2">
+      <div className="text-14 font-medium text-[var(--text-primary)]">Send by</div>
+      <div className="flex gap-2">
+        {choices.map((c) => (
+          <Button key={c.channel} type="button" variant="primary" loading={sending} disabled={sending || disabled}
+            className="min-h-[48px] min-w-0 flex-1 text-16 font-semibold" onClick={() => onSend(c.channel)}>
+            {c.label}
+          </Button>
+        ))}
+      </div>
+    </section>
   );
 }
 
@@ -185,7 +169,7 @@ function GroupHomes({ group }) {
   if (group.state === 'failed') return <ActionFeedback error onRetry={group.load}>The estimate did not load.</ActionFeedback>;
   if (!(group.homes?.length > 1)) return null;
   return (
-    <section aria-label="Homes on this estimate" className="rounded-[14px] border border-[var(--border-subtle)] p-3.5 text-14 space-y-2">
+    <section aria-label="Homes on this estimate" className="text-14 space-y-2">
       <div className="font-medium text-[var(--text-primary)]">Sending {group.homes.length} homes</div>
       {group.homes.map((home) => (
         <div key={home.id}>
@@ -289,7 +273,7 @@ function WalkupSendDialog({ open, intake, estimateId = '', warning = '', expecte
         <DialogTitle>Send estimate</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
-        <div className="rounded-[14px] border border-[var(--border-subtle)] bg-[var(--surface-hover)] p-3.5 text-14 space-y-1">
+        <div className="text-14 space-y-1">
           <div className="font-medium text-[var(--text-primary)]">{intake.customerName}</div>
           <div className="text-[var(--text-secondary)]">{intake.address}</div>
           {intake.phone && <div className="text-[var(--text-secondary)]">Mobile: {formatPhone(intake.phone)}</div>}

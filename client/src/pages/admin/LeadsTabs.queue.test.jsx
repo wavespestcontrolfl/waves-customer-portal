@@ -388,7 +388,7 @@ describe('Pipeline queue navigation', () => {
     mount('/admin/pipeline', { newLeadRequest: 1 });
     expect(screen.getByRole('dialog', { name: 'New lead' })).toBeInTheDocument();
     expect(screen.getByLabelText('Phone')).toBeInTheDocument(); expect(screen.getByLabelText('Notes')).toBeInTheDocument();
-    expect(screen.getByText('Property and intake details (optional)').closest('details')).not.toHaveAttribute('open');
+    expect(screen.getByText('Property and intake details').closest('details')).not.toHaveAttribute('open');
   });
   it('shows contact-match candidates without creating or merging a lead', async () => {
     const base = fetch.getMockImplementation();
