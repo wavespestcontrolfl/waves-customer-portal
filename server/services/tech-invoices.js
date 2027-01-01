@@ -349,6 +349,7 @@ const techInvoiceSchedule = (req, res, next) => {
 const scheduleTheirs = (req, update) => onTheirInvoice(req, 'schedule', async (trx) => {
   const refusal = trx && await refuseSend(trx, billingTech(req), await invoiceRow(req.params.id, trx));
   if (refusal) throw refused(refusal);
+  if (await trx?.('payment_plans').where({ invoice_id: req.params.id, status: 'active' }).first('id')) throw refused('This invoice is on a payment plan. Cancel the plan first.');
   return update(trx || db);
 });
 

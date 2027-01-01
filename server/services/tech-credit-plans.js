@@ -8,6 +8,7 @@ const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech
 const { lockedInvoiceCheck, ring } = require('./tech-invoices');
 const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
 const { invoiceAmountDue } = require('./invoice-helpers');
+const { lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
 const { AUTO_CLEARABLE_REASON } = require('./billing-pause');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
@@ -21,10 +22,17 @@ async function refuseWhileSending(trx, { id, status }) {
   if (reminder?.touch_claimed_at > new Date(Date.now() - TOUCH_CLAIM_TTL_MS)) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
 }
 
+// An accepted estimate can leave two bills, one visit or the whole year, and only one of them is ever paid.
+async function refuseCredit(trx, invoice) {
+  await refuseWhileSending(trx, invoice);
+  await assertPlanChoiceCounterpartPayable(trx, invoice, { inspectStripe: true });
+}
+
 // A plan is for money still owed: not for a bill set to go out later, which asks for all of it, or a card charge not yet settled.
 async function refusePlan(trx, invoice) {
+  if (invoice.stripe_payment_intent_id) throw refused(OPEN_CARD);
   if (invoice.status === 'scheduled' || invoice.scheduled_send_at) throw refused('This invoice is set to go out later. Ask the office to change that first.');
-  await refuseWhileSending(trx, invoice);
+  await refuseCredit(trx, invoice);
   await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx, { readOnly: true })
     .catch((err) => { throw err.code ? refused(OPEN_CARD) : err; });
 }
@@ -40,7 +48,7 @@ function refuseStale(invoice, { customerId, due }) {
 // nothing.
 const ACTIONS = {
   credit: {
-    act: 'apply credit to', body: ['customerId', 'note', 'amountDue'], seen: 'amountDue', answer: ['ok', 'applied', 'fully_covered', 'balance'], also: refuseWhileSending,
+    act: 'apply credit to', body: ['customerId', 'note', 'amountDue'], seen: 'amountDue', answer: ['ok', 'applied', 'fully_covered', 'balance'], also: refuseCredit,
     bell: ({ cover }) => (cover ? { what: `${money(cover)} account credit`, did: 'paid with the customer\'s credit' } : null),
   },
   plan: {
@@ -60,8 +68,9 @@ const techInvoiceAction = (name) => (req, res, next) => {
   const theirs = lockedInvoiceCheck(req, act);
   req.techHold = async (trx, id) => {
     // All of it at once: the save changes the customer too, and two taps that each shared the row would wait for one another.
-    const invoice = await trx('invoices').where({ id }).first('customer_id');
+    const invoice = await trx('invoices').where({ id }).first();
     if (!invoice) throw refused('This invoice is gone. Reload the page.');
+    await lockPlanChoicePair(trx, invoice);
     await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
     const locked = await theirs(trx, id);
     if (seen) refuseStale(locked, { customerId: req.body.customerId, due: req.body[seen] });

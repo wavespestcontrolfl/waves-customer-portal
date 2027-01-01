@@ -29,6 +29,7 @@ const express = require('express');
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const { testPhone } = require('./helpers/test-phone');
+const { prepayInvoiceNote } = require('../services/pay-plan-choice');
 const { staleStoredCopyReason } = require('../constants/email-replay-exclusions');
 const { STALE_SEND_PARK_ERROR } = require('../services/invoice-helpers');
 
@@ -852,6 +853,13 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await reminders(leaving, { touch_claimed_at: new Date() });
     expect((await pay(leaving)).body.error).toMatch(/reminder for this invoice is going out/);
     expect(await creditOf(leaving)).toBe(200);
+    // The year's bill, while the one for a single visit that it replaces is being paid.
+    const visitBill = await bill(me.id, {}, { account_credits: 200 });
+    const yearBill = await bill(me.id);
+    await db('invoices').where({ id: yearBill.id }).update({ customer_id: visitBill.customer_id, notes: prepayInvoiceNote(visitBill.invoice_number) });
+    await db('invoices').where({ id: visitBill.id }).update({ status: 'processing' });
+    expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/other billing option is currently processing/) } });
+    expect(await creditOf(visitBill)).toBe(200);
     // Merged to another customer of theirs while the pop-up was open: that one's credit is not taken.
     const [shown, other] = [await bill(me.id, {}, { account_credits: 200 }), await bill(me.id, {}, { account_credits: 200 })];
     await db('invoices').where({ id: shown.id }).update({ customer_id: other.customer_id });
@@ -884,6 +892,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await make({ totalBalance: 100 })).status).toBe(409);
     expect((await make({ customerId: (await bill(me.id)).customer_id })).body.error).toMatch(/another customer now/);
     expect((await make({ paymentAmount: 0.001 })).status).toBe(400);
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect((await make()).body).toEqual({ error: expect.stringMatching(/card payment open/) });
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
     // A bill set to go out later still asks for all of it, and a charge not yet settled may have paid it.
     await db('invoices').where({ id: mine.id }).update({ status: 'scheduled', scheduled_send_at: new Date(Date.now() + 86400000) });
     expect((await make()).body.error).toMatch(/set to go out later/);
@@ -907,7 +918,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await make()).status).toBe(409);
     const open = async () => (await call('GET', `/invoices/${mine.id}?full=1`)).body;
     expect(await db('invoice_followup_sequences').where({ invoice_id: mine.id }).first()).toMatchObject({ status: 'stopped' });
-    // A bill on a plan is not edited.
+    // A bill on a plan is not set to go out, or edited.
+    expect((await call('POST', `/invoices/${mine.id}/schedule-send`, { scheduledFor: `${days(2)}T10:00` })).body.error).toMatch(/on a payment plan/);
+    expect((await row('invoices', mine.id)).scheduled_send_at).toBeNull();
     expect((await call('PUT', `/invoices/${mine.id}`, { notes: 'Changed' })).status).toBe(409);
     expect((await call('GET', `/invoices?customerId=${mine.customer_id}`)).body.invoices).toMatchObject([{ can_edit: false, active_payment_plan: { id: saved.id } }]);
     const cancel = (body) => call('POST', `/invoices/${mine.id}/payment-plan/cancel`, body);
