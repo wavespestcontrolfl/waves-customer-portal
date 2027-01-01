@@ -152,7 +152,7 @@ function Ads({ ads, billed }) {
   if (!spent) return null;
   return (
     <Card className="max-w-[720px] overflow-hidden">
-      <PricingRow name="Ads" facts={share && `${share < 1 ? "Under 1" : Math.round(share)}% of sales`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
+      <PricingRow name="Ads" facts={share && `${share < 1 ? "Under 1" : Math.round(share)}% of revenue`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
         <div className="pb-4 pl-4 pr-12">
           {ads.map(({ name, spend }) => <div key={name} className="flex justify-between gap-3 py-1 text-14 text-ink-primary"><span>{name}</span><span className="u-nums">{cents(spend)}</span></div>)}
         </div>

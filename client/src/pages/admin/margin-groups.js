@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-// Pricing > Margins: one row a service under the heading of its group, with its plans under it. Pure.
+// Pricing > Margins: one row a service under Recurring or One-time, with its plans under it. Pure.
 import { row } from "../../components/dashboard/slide-parts";
 import { CHART_BAR, CHART_SUCCESS } from "../../components/dashboard/chartPrimitives";
 import { PLENTY, money } from "./margin-heads";
@@ -29,9 +29,7 @@ export function shortOf({ should, planned }) {
   return Math.round(dollars) > 0 ? dollars : null;
 }
 
-/** Recurring work first, then the one-time job, then A to Z. */
-const rank = ({ recurring, name }) => (recurring ? 0 : name.startsWith("One-time") ? 1 : 2);
-const inOrder = (services) => [...services].sort((a, b) => rank(a) - rank(b) || (a.label || a.name).localeCompare(b.label || b.name, "en", { numeric: true }));
+const inOrder = (services) => [...services].sort((a, b) => (a.label || a.name).localeCompare(b.label || b.name, "en", { numeric: true }));
 
 const madeBy = (lines, side) => (lines.length ? { ...average(lines, side), ...Object.fromEntries(COUNTS.map((part) => [part, total(lines, (line) => line[side][part])])) } : null);
 
@@ -52,8 +50,7 @@ function combined(name, lines) {
   return {
     key: name.toLowerCase(),
     name,
-    group: lines[0].group,
-    recurring: lines[0].recurring,
+    heading: lines[0].heading,
     lines: [...inOrder(visited), ...lines.filter(({ made }) => !made?.visits)],
     waiting: missing && `${missing.name}: ${missing.waiting}`,
     should: aimed.length ? average(aimed, "should", "made") : null,
@@ -63,29 +60,33 @@ function combined(name, lines) {
   };
 }
 
-/** The total of a group of two rows or more, when every visit in it has a target and no row lacks its products or time. Else null. */
-const totalOf = (name, rows) => (rows.length > 1 && rows.every(({ should, made, outside }) => should && !outside && !/products|time/.test(lacking(made))) ? combined(name, rows) : null);
-
-/** The name of a row without the words its heading says: "Recurring pest" is "Recurring", "Rodent trapping" is "Trapping". */
-function labelOf({ name, group }) {
-  const short = name.replace(new RegExp(`^(Recurring |One-time )?${group}(?: |$)`, "i"), "$1").trim();
-  return short ? short.charAt(0).toUpperCase() + short.slice(1) : name;
+/** The total of the rows with visits under a heading, when every visit has a target and no row lacks its products or time. Else null. */
+function totalOf(name, rows) {
+  const visited = rows.filter(({ made }) => made?.visits);
+  return visited.length > 1 && visited.every(({ should, made, outside }) => should && !outside && !/products|time/.test(lacking(made))) ? combined(name, visited) : null;
 }
 
-/** The rows under the heading of their group (margin-rows.js), A to Z, those of no group last. */
-function headed(rows) {
-  const last = ({ name }) => name === "Other";
-  return [...Map.groupBy(rows, ({ group }) => group || "Other")].map(([name, own]) => ({ name, rows: inOrder(own.map((row) => ({ ...row, label: labelOf(row) }))), total: totalOf(name, own) }))
-    .sort((a, b) => last(a) - last(b) || a.name.localeCompare(b.name));
+/** The name of a row without the word its heading says: "Recurring pest" is "Pest". */
+function labelOf({ name }) {
+  const short = name.replace(/^(Recurring|One-time) /, "");
+  return short.charAt(0).toUpperCase() + short.slice(1);
 }
 
-/** The rows of the screen, in their groups too, and the services with no visit, by name. A service with one line is that line, under the name of the service. */
+const HEADINGS = ["Recurring", "One-time", "Other"];
+const ALWAYS = ["Lawn", "Mosquito", "Pest", "Tree and shrub"]; // a row under each heading we sell it under, visits or not
+
+/** `rows` have visits, `groups` are the headings with theirs (the server names each, margin-rows.js), and `idle` is what nobody had. A service with one line is that line, under the name of the service. */
 export function marginRows(services) {
-  const byService = new Map();
-  for (const line of services) byService.set(line.of, [...(byService.get(line.of) || []), sameVisits(line)]);
-  const all = [...byService].map(([name, lines]) => (lines.length === 1 ? { ...lines[0], name, single: true } : combined(name, lines)));
+  const byService = Map.groupBy(services.map(sameVisits), ({ of }) => of);
+  const all = [...byService].map(([name, lines]) => (lines.length === 1 ? { ...lines[0], name, single: true } : combined(name, lines))).map((row) => ({ ...row, label: labelOf(row) }));
   const rows = all.filter(({ made }) => made?.visits);
-  return { rows, groups: headed(rows), idle: all.filter(({ made }) => !made?.visits).map((service) => ({ ...service, idle: true })).sort((a, b) => a.name.localeCompare(b.name)) };
+  const listed = all.filter(({ made, label }) => made?.visits || ALWAYS.includes(label));
+  const groups = HEADINGS.map((name) => ({ name, rows: inOrder(listed.filter(({ heading }) => heading === name)) })).filter((group) => group.rows.length);
+  return {
+    rows,
+    groups: groups.map((group) => ({ ...group, total: totalOf(group.name, group.rows) })),
+    idle: all.filter((row) => !listed.includes(row)).map((row) => ({ ...row, label: null, idle: true })).sort((a, b) => a.name.localeCompare(b.name)),
+  };
 }
 
 /** A service whose margin can be judged: plenty of visits, and under a third of them with no product cost or no time. */
@@ -97,7 +98,7 @@ export function underPlan(services, months) {
   if (!short.length) return null;
   return {
     say: `${short[0].name} is ${money(short[0].dollars)} below target`,
-    sub: `Below target, ${months} months`,
+    sub: `${months} months`,
     rows: short.map(({ key, name, dollars }) => row(key, name, dollars, CHART_BAR, money(dollars))),
   };
 }

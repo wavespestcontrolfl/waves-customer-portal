@@ -111,9 +111,10 @@ const Made = ({ made, target }) => {
   return gap ? <span className="text-14 font-normal text-alert-fg">{gap}</span> : <Percent value={made.marginPct} target={target} />;
 };
 
-const Figure = ({ service: { should, made, idle }, target }) => (
+/** Plans nobody had leave the target to each of them. */
+const Figure = ({ service: { should, made, idle, lines }, target }) => (
   <span className="grid shrink-0 grid-cols-[62px_80px] items-baseline gap-x-3 whitespace-nowrap text-right text-16 font-medium text-ink-primary">
-    {should ? <Percent value={should.marginPct} target={target} /> : <span className="text-14 font-normal text-ink-secondary">No target</span>}{idle ? <span /> : <Made made={made} target={target} />}
+    {should ? <Percent value={should.marginPct} target={target} /> : <span className="text-14 font-normal text-ink-secondary">{lines && !made ? "" : "No target"}</span>}{idle ? <span /> : <Made made={made} target={target} />}
   </span>
 );
 
@@ -145,14 +146,14 @@ function Service({ service, target }) {
   );
 }
 
-/** With no goal and no visit there is nothing to open. */
-const Named = ({ service: { name, waiting } }) => (
-  <div className="flex min-h-14 items-center gap-3 py-3 pl-4 pr-12 text-16 font-medium text-ink-primary"><span className="min-w-0 flex-1">{name}{waiting && <span className="mt-1 block text-14 font-normal text-alert-fg">{waiting}</span>}</span><span className="text-14 font-normal text-ink-secondary">No target</span></div>
+/** With no target and no visit there is nothing to open. */
+const Named = ({ service, target }) => (
+  <div className="flex min-h-14 items-center gap-3 py-3 pl-4 pr-12"><span className="min-w-0 flex-1 text-16 font-medium text-ink-primary">{service.label || service.name}{service.waiting && <span className="mt-1 block text-14 font-normal text-alert-fg">{service.waiting}</span>}</span><Figure service={service} target={target} /></div>
 );
 
 function Row({ service, target }) {
   if (service.lines) return <Lines service={service} target={target} />;
-  return service.should || service.made ? <Service service={service} target={target} /> : <Named service={service} />;
+  return service.should || service.made ? <Service service={service} target={target} /> : <Named service={service} target={target} />;
 }
 
 /** A service with several plans: where its shortfall comes from, then each of them. */

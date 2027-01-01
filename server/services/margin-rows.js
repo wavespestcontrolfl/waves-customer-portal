@@ -38,26 +38,14 @@ const ROWS = Object.fromEntries(Object.entries({
   'Bee and wasp': ['Bee / Wasp Nest Removal'],
   'Rodent bait stations': ['Rodent Bait Station', 'Rodent Bait Station Setup Fee'],
   'Rodent trapping': ['Rodent Trapping', 'Rodent Trapping Follow-Up Visit', 'Rodent Trap Check - Additional'],
-  'Trap-only retainer': ['Trap-Only Retainer'],
+  'Rodent trap-only retainer': ['Trap-Only Retainer'],
   'Termite bait stations': ['Termite Active Bait Station', 'Termite Bait Station', 'Termite Installation Setup'],
-  'Slab pre-treat': ['Slab Pre-Treat Termite'],
-  Trenching: ['Termite Trenching'],
+  'Rodent removal': ['Dead Rodent Removal'],
+  'Rodent removal and sanitation': ['Dead Rodent Removal & Sanitation'],
+  'Termite slab pre-treat': ['Slab Pre-Treat Termite'],
+  'Termite trenching': ['Termite Trenching'],
   'Bora-Care': ['Bora-Care Wood Treatment'],
 }).flatMap(([row, names]) => names.map((name) => [name, row])));
-
-/** The group of a row, by the first of these its name has. A name with none is in "Other", last on the screen. */
-const GROUPS = [
-  ['Mosquito', /mosquito/i],
-  ['Termite', /termite|wdo|slab pre-treat|trenching|bora-care|beetle/i],
-  ['Rodent', /rodent|trap-only|wildlife|bird box/i],
-  ['Tree and shrub', /tree|shrub|palm/i],
-  ['Lawn', /lawn/i],
-  ['Pest', /pest|roach|flea|tick|bed bug|\bbee\b|wasp|\bants?\b|dauber|web sweep/i],
-];
-const groupOf = (row) => GROUPS.find(([, words]) => words.test(row))?.[0] || 'Other';
-
-/** Work that comes back on a schedule. It is never in one row with one-time work. */
-const RECURRING = /^Recurring |bait stations$|^Termite (?:bond|monitoring|warranty renewal)$|^Trap-only retainer$|service plan$/;
 
 /** Plans, terms and sizes of one service are lines of its row. */
 const CADENCE = /^(Every 6 Weeks|Bi-Monthly|Semiannual|Quarterly|Monthly|Seasonal|Annual|Standard|Plus) /;
@@ -82,7 +70,7 @@ function lineOf(booked) {
   const cadence = work.match(CADENCE);
   const service = work.replace(VERSION, '').replace(CADENCE, '');
   const of = ROWS[service] || (cadence ? `Recurring ${plain(service).replace(/^./, (first) => first.toLowerCase())}` : plain(service));
-  return { work, of, group: groupOf(of), recurring: RECURRING.test(of), name: plain(cadence?.[1] || version?.[1] || version?.[2] || service) };
+  return { work, of, name: plain(cadence?.[1] || version?.[1] || version?.[2] || service) };
 }
 
 const round = (value) => Math.round(value * 100) / 100;
@@ -104,8 +92,11 @@ const added = (one, two) => ({
   visitIds: [...one.visitIds, ...two.visitIds],
 });
 
+/** The heading of a row: how its service is billed on the service list, else what its own name says. "Other", last, is work neither of them tells. */
+const headingOf = (of, headings) => headings.get(of) || of.match(/^(Recurring|One-time) /)?.[1] || 'Other';
+
 /** The lines of the screen: every goal beside its own visits, then the visits with no goal, then the services nobody had. Each visit is on one line. */
-function marginLines(planned, byName, offered) {
+function marginLines(planned, byName, { names, headings }) {
   const made = new Map();
   for (const [booked, own] of Object.entries(byName)) {
     const { work } = lineOf(booked);
@@ -120,14 +111,23 @@ function marginLines(planned, byName, offered) {
   });
   for (const [booked, own] of made) if (!placed.has(booked)) lines.push({ key: booked, ...lineOf(booked), noPlan: true, made: madeOf(own) });
   const rows = new Set(lines.map(({ of }) => of));
-  const idle = new Map(offered.map(lineOf).filter(({ of }) => !rows.has(of)).map(({ of, group, recurring }) => [of, { key: of, of, group, recurring, name: of, noPlan: true, made: null }]));
-  return [...lines, ...idle.values()];
+  const idle = new Map(names.map(lineOf).filter(({ of }) => !rows.has(of)).map(({ of }) => [of, { key: of, of, name: of, noPlan: true, made: null }]));
+  return [...lines, ...idle.values()].map((line) => ({ ...line, heading: headingOf(line.of, headings) }));
 }
 
-/** The services sold today. One that is retired shows only with visits. Free returns, looks and appointments have rows of their own. */
+/** `names`: the services sold today. One that is retired shows only with visits. Free returns, looks and appointments have rows of their own.
+ * `headings`: each row of the service list, past ones too, and whether it is billed as recurring. One recurring service makes its row so: a setup is in the row of its plan. */
 async function offeredServices(db) {
-  const names = await db('services').where({ is_active: true, is_archived: false }).whereNotIn('service_key', [...retiredSaleServiceKeys()]).orderBy('name').pluck('name');
-  return names.filter((name) => !isAlwaysFreeServiceType(name) && !isConsultationServiceType(name));
+  const services = await db('services').orderBy('name').select('name', 'service_key', 'billing_type', 'is_active', 'is_archived');
+  const retired = new Set(retiredSaleServiceKeys());
+  const headings = new Map();
+  for (const { name, billing_type: billed } of services) {
+    const { of } = lineOf(name);
+    if (billed === 'recurring') headings.set(of, 'Recurring');
+    else if (billed === 'one_time' && !headings.has(of)) headings.set(of, 'One-time');
+  }
+  const names = services.filter((one) => one.is_active && !one.is_archived && !retired.has(one.service_key)).map(({ name }) => name);
+  return { names: names.filter((name) => !isAlwaysFreeServiceType(name) && !isConsultationServiceType(name)), headings };
 }
 
 module.exports = { lineOf, madeOf, marginLines, offeredServices };
