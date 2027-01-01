@@ -138,17 +138,32 @@ function waitingDrafts(q) {
   return require('../sms-rich-lead-drafter').excludeGatedRichLeadDrafts(out, 'ad');
 }
 
-// What staff did with every suggested reply of the last `days` days, by kind of text, the kind with the most first. `as_written_percent`
-// is of the ones staff decided on (sent, edited or ignored): one retired by a newer text says nothing about the draft.
+// The lanes whose drafts staff see in the composer. Automatic sends and the unanswered-text trial copy a draft into rows of their own.
+function staffDraftWorkflows() {
+  const inbox = require('../estimate-conversion-agent');
+  return [suggest().SUGGEST_WORKFLOW, inbox.WORKFLOW, inbox.SERVICE_SCHEDULING_WORKFLOW, inbox.CUSTOMER_SMS_TRIAGE_WORKFLOW, require('../sms-rich-lead-drafter').WORKFLOW];
+}
+
+// What staff did with every suggested reply of the last `days` days, by kind of text, the kind with the most first. Sent means a text
+// that left with this draft's id on it: the review page can also mark a draft accepted or corrected without sending (reviewed_not_sent).
+// `as_written_percent` is of the ones staff decided on by replying (sent, edited or ignored).
 async function suggestionScores(days) {
-  const count = (statuses, as) => db.raw(`COUNT(*) FILTER (WHERE status IN (${statuses.map(() => '?').join(', ')}))::int AS ??`, [...statuses, as]);
-  const rows = await db('agent_decisions').where('source_channel', 'sms')
-    .whereRaw("NULLIF(TRIM(suggested_message), '') IS NOT NULL")
-    .where('created_at', '>=', new Date(Date.now() - days * 24 * 60 * 60 * 1000))
-    .groupByRaw("COALESCE(detected_intent, 'unknown')")
-    .select(db.raw("COALESCE(detected_intent, 'unknown') AS kind"), db.raw('COUNT(*)::int AS suggested'),
-      count(['accepted'], 'sent_as_written'), count(['corrected'], 'edited_and_sent'), count(['ignored'], 'ignored'),
-      count(['superseded', 'expired', 'dismissed'], 'retired'), count(['pending_review', 'scheduled'], 'waiting'))
+  const since = new Date(Date.now() - days * 24 * 60 * 60 * 1000);
+  const sent = db('sms_log').distinct(db.raw("metadata->>'agent_decision_id' AS decision_id"))
+    .where('direction', 'outbound').whereIn('status', ['queued', 'sent', 'delivered']).where('created_at', '>=', since)
+    .whereRaw("metadata->>'agent_decision_id' IS NOT NULL").as('sent');
+  const count = (condition, as) => db.raw(`COUNT(*) FILTER (WHERE ${condition})::int AS ??`, [as]);
+  const rows = await db('agent_decisions as ad').leftJoin(sent, db.raw('sent.decision_id = ad.id::text'))
+    .where('ad.source_channel', 'sms').whereIn('ad.workflow', staffDraftWorkflows())
+    .whereRaw("NULLIF(TRIM(ad.suggested_message), '') IS NOT NULL").where('ad.created_at', '>=', since)
+    .groupByRaw("COALESCE(ad.detected_intent, 'unknown')")
+    .select(db.raw("COALESCE(ad.detected_intent, 'unknown') AS kind"), db.raw('COUNT(*)::int AS suggested'),
+      count("ad.status = 'accepted' AND sent.decision_id IS NOT NULL", 'sent_as_written'),
+      count("ad.status = 'corrected' AND sent.decision_id IS NOT NULL", 'edited_and_sent'),
+      count("ad.status = 'ignored'", 'ignored'),
+      count("ad.status IN ('accepted', 'corrected') AND sent.decision_id IS NULL", 'reviewed_not_sent'),
+      count("ad.status IN ('superseded', 'expired', 'dismissed')", 'retired'),
+      count("ad.status IN ('pending_review', 'scheduled')", 'waiting'))
     .orderByRaw('COUNT(*) DESC, 1');
   return rows.map((row) => {
     const decided = row.sent_as_written + row.edited_and_sent + row.ignored;

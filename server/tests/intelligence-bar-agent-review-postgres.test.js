@@ -330,13 +330,22 @@ const TEXT = 'Yes, Thursday works. See you then!';
   test('score_days adds what staff did with the replies, by kind of text, in that window only', async () => {
     const kind = `kind_${randomUUID().slice(0, 8)}`;
     const c = await customer();
-    const add = async (status, fields = {}) => db('agent_decisions').where({ id: await decision(c, await inbound(c)) }).update({ detected_intent: kind, status, ...fields });
-    for (const status of ['accepted', 'accepted', 'corrected', 'ignored', 'superseded', 'pending_review']) await add(status);
-    await add('accepted', { created_at: new Date(Date.now() - 20 * 24 * 60 * 60 * 1000) });
+    const add = async (status, { sent = false, ...fields } = {}) => {
+      const id = await decision(c, await inbound(c), fields.workflow ? { workflow: fields.workflow } : {});
+      await db('agent_decisions').where({ id }).update({ detected_intent: kind, status, ...fields });
+      if (!sent) return;
+      await inbound(c, { direction: 'outbound', from_phone: OFFICE, to_phone: PHONE, status: 'delivered', metadata: JSON.stringify({ agent_decision_id: id }),
+        ...(fields.created_at ? { created_at: fields.created_at } : {}) });
+    };
+    for (const status of ['accepted', 'accepted', 'corrected']) await add(status, { sent: true });
+    for (const status of ['ignored', 'superseded', 'pending_review']) await add(status);
+    await add('accepted'); // marked right on the review page: nothing was sent
+    await add('accepted', { sent: true, created_at: new Date(Date.now() - 20 * 24 * 60 * 60 * 1000) });
     await add('ignored', { suggested_message: null }); // left to a person: nothing was suggested
+    for (const workflow of ['sms_unanswered_shadow', 'sms_house_voice_auto_send']) await add('accepted', { workflow, sent: true }); // not staff drafts
     const score = async (score_days) => (await executeAgentReviewTool('list_agent_review_drafts', { score_days }, ADMIN)).scores_by_kind?.find((r) => r.kind === kind);
-    expect(await score(7)).toEqual({ kind, suggested: 6, sent_as_written: 2, edited_and_sent: 1, ignored: 1, retired: 1, waiting: 1, as_written_percent: 50 });
-    expect(await score(30)).toMatchObject({ suggested: 7, sent_as_written: 3 });
+    expect(await score(7)).toEqual({ kind, suggested: 7, sent_as_written: 2, edited_and_sent: 1, ignored: 1, reviewed_not_sent: 1, retired: 1, waiting: 1, as_written_percent: 50 });
+    expect(await score(30)).toMatchObject({ suggested: 8, sent_as_written: 3 });
     expect(await score(undefined)).toBeUndefined();
   });
 
