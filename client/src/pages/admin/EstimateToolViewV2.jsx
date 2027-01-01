@@ -55,7 +55,7 @@ import LinePriceOverridesCard from "../../components/admin/LinePriceOverridesCar
 import "../../styles/estimate-workflow.css";
 import { addressAskQuery, formatPickedAddress } from "../../lib/addressAsks";
 import AddressAskBox from "../../components/schedule/AddressAskBox";
-import { countyPhotoSuggestion, describeTurfProvenance, turfPreviewSf } from "../../lib/turfProvenance";
+import { countyPhotoSuggestion, describeTurfProvenance, isCountedFromPhoto, turfPreviewSf } from "../../lib/turfProvenance";
 import { TurfProvenanceDetail, TurfProvenanceCallouts } from "../../components/estimates/TurfProvenanceNotice";
 import { useAutoPropertyLookup, useQuoteDraftAutosave } from "../../lib/quoteDraftAutosave";
 import EstimateViews from "../../components/estimates/EstimateViews";
@@ -741,7 +741,7 @@ function lookupDimsChanged(lookupProfile, dims) {
 function lookupTurfIsStale(lookupProfile, dims) {
   const changed = lookupDimsChanged(lookupProfile, dims);
   if (lookupProfile?.turfSource === "county_prior") return changed.lot || changed.building;
-  if (lookupProfile?.turfCappedToParcel === true || lookupProfile?.turfMethod === "manatee_aerial_pixel") return changed.lot;
+  if (lookupProfile?.turfCappedToParcel === true || isCountedFromPhoto(lookupProfile)) return changed.lot;
   return false;
 }
 
