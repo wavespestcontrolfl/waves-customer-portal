@@ -109,7 +109,7 @@ describe('the Tree & Shrub packet', () => {
     expect(result.content.property).toEqual(expect.objectContaining({ turfType: null, programLabel: 'One program for every landscape' }));
     expect(result.meta).toEqual(expect.objectContaining({
       serviceLine: 'tree_shrub',
-      contentLibraryVersion: 'ts-v1-copy-2',
+      contentLibraryVersion: 'ts-v1-copy-3',
       protocolVersion: PROTOCOLS.tree_shrub.version,
     }));
     expect(result.inputSnapshot.serviceLine).toBe('tree_shrub');

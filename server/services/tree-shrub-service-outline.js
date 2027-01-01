@@ -36,7 +36,7 @@ const { etDateString } = require('../utils/datetime-et');
 const PROTOCOLS = require('../config/protocols.json');
 
 const SERVICE_LINE = 'tree_shrub';
-const TS_CONTENT_LIBRARY_VERSION = 'ts-v1-copy-2';
+const TS_CONTENT_LIBRARY_VERSION = 'ts-v1-copy-3';
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 const FULL_MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
 
