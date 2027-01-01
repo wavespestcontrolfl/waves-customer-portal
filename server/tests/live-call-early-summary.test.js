@@ -94,12 +94,6 @@ jest.mock('../models/db', () => {
     q.whereNull = jest.fn(() => q);
     q.whereRaw = jest.fn(() => q);
     q.limit = jest.fn(() => q);
-    q.first = jest.fn(async () => {
-      if (q.excludeId) {
-        return (state.sharedPhoneCustomers || []).find((c) => c.id !== q.excludeId) || null;
-      }
-      return (state.customers || []).find((c) => !q.filterId || c.id === q.filterId) || null;
-    });
     q.select = jest.fn(async () => state.sharedPhoneCustomers || []);
     return q;
   }
@@ -450,27 +444,25 @@ describe('the alert after an office call', () => {
     expect(mockRaise.mock.calls[0][2].metadata).toEqual({ callSid: SID, customerId: 'cust-9' });
   });
 
-  test('uses exact CRM customer name when linked on a non-shared phone, falls back to new caller on shared phones, and suppresses duplicate when a lead/callback bell is open', async () => {
+  test('uses exact CRM customer name when linked on a non-shared phone, shows the number on shared phones, and suppresses duplicate when a lead/callback bell is open', async () => {
     // 1. Unique CRM customer name
     setCall({ acceptance: staffAnswer });
     db.__state.call.customer_id = 'cust-1';
     db.__state.call.from_phone = '+19415550199';
-    db.__state.customers = [{ id: 'cust-1', first_name: 'Jane', last_name: 'Doe', phone: '+19415550199' }];
-    db.__state.sharedPhoneCustomers = [{ id: 'cust-1' }];
+    db.__state.sharedPhoneCustomers = [{ first_name: 'Jane', last_name: 'Doe' }];
     reply(JSON.stringify(JSON_REPLY));
     await early.writeEarlySummary(SID, { now: NOW });
     expect(mockRaise.mock.calls[0][1].action).toBe("next step on Virginia's call (Jane Doe)");
 
-    // 2. Shared phone across 2 live customers -> fail closed to "new caller"
+    // 2. Shared phone across 2 live customers -> the number, never one of the two names
     mockRaise.mockClear();
     setCall({ acceptance: staffAnswer });
     db.__state.call.customer_id = 'cust-1';
     db.__state.call.from_phone = '+19415550199';
-    db.__state.customers = [{ id: 'cust-1', first_name: 'Jane', last_name: 'Doe', phone: '+19415550199' }];
-    db.__state.sharedPhoneCustomers = [{ id: 'cust-1' }, { id: 'cust-2' }];
+    db.__state.sharedPhoneCustomers = [{ first_name: 'Jane', last_name: 'Doe' }, { first_name: 'Sam', last_name: 'Other' }];
     reply(JSON.stringify(JSON_REPLY));
     await early.writeEarlySummary(SID, { now: NOW });
-    expect(mockRaise.mock.calls[0][1].action).toBe("next step on Virginia's call (new caller)");
+    expect(mockRaise.mock.calls[0][1].action).toBe("next step on Virginia's call (caller ***0199)");
 
     // 3. Existing open lead/callback bell for the same call -> suppress duplicate next-step bell, still save summary
     mockRaise.mockClear();

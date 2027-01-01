@@ -279,3 +279,27 @@ test('a failed ledger read leaves the recorded products without a quantity and t
   expect(result.ok).toBe(true);
   expect(result.existingRecord.products[0]).not.toHaveProperty('ledger_rows');
 });
+
+test('the independent look-ups of an opening sheet are under way together', async () => {
+  const { knex } = contextDb();
+  const started = new Set();
+  let release;
+  const held = new Promise((resolve) => { release = resolve; });
+  const tables = ['job_status_history', 'products_catalog', 'service_records'];
+  // Each of the three answers only once all three were asked.
+  const together = jest.fn((table) => {
+    const q = knex(table);
+    if (!tables.includes(table)) return q;
+    const wait = (answer) => (...args) => {
+      started.add(table);
+      if (started.size === tables.length) release();
+      return held.then(() => answer(...args));
+    };
+    return Object.assign(q, { select: wait(q.select), first: wait(q.first) });
+  });
+  Object.assign(together, { schema: knex.schema, raw: knex.raw });
+
+  const result = await Promise.race([buildRecapContext(visit.id, together), new Promise((resolve) => { setTimeout(resolve, 2000, 'one by one'); })]);
+
+  expect(result).toMatchObject({ ok: true, timeline: [], products: [], existingRecord: null, catalogLoadFailed: false, existingRecordLoadFailed: false });
+});
