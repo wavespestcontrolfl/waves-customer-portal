@@ -73,8 +73,10 @@ const { randomBytes } = require('crypto');
     for (let i = 0; i < 40; i += 1) await estimate({ lead_id: (await lead()).id });
     await trx.raw('ANALYZE leads');
     await trx.raw('ANALYZE estimates');
-    // 240 leads by 40 drafts was 9,600 unpackings, several pages each.
-    expect(await pagesRead(/draft_created_at/, () => loadStaleDraftsBucket(trx, new Date()))).toBeLessThan(9600);
+    // Without this plan an OR between the two keys reads the whole table for every lead, as Postgres sometimes chose by itself.
+    await trx.raw('SET LOCAL enable_bitmapscan = off');
+    // 240 leads by 40 drafts was 9,600 unpackings, several pages each; the whole table per lead is 4,000 to 21,000 pages.
+    expect(await pagesRead(/draft_created_at/, () => loadStaleDraftsBucket(trx, new Date()))).toBeLessThan(2000);
   });
 
   test('the estimates sent to these leads, whatever shape their saved data has, each unpacked once', async () => {
