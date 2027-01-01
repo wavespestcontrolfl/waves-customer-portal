@@ -60,14 +60,15 @@ async function orderReadDue({ conn = db, now = new Date() } = {}) {
   return rows.some(isOpen) ? 'open' : null;
 }
 
-// Which orders' own pages to open: one that is open (its pick-up day can move), and one whose products we still need to name.
+// Which orders' own pages to open: one that is open (its pick-up day can move), and one whose products we still need to name. Those never
+// read come first, so with more than one look takes, each gets its turn.
 async function pagesWanted(conn, orders, now) {
   const { waitingOrders } = require('./siteone-ready');
   const waiting = (await waitingOrders({ conn, now })).map(({ number }) => number);
   const read = new Set(await conn('siteone_orders').whereNotNull('items').pluck('order_number'));
   return orders.filter(({ placedOn }) => placedOn >= since(now, LOOK_BACK_DAYS))
     .filter(({ number, status }) => isOpen(status) || (!read.has(number) && (isCanceled(status) || waiting.includes(number))))
-    .map(({ number }) => number).slice(0, MAX_PAGES);
+    .map(({ number }) => number).sort((a, b) => read.has(a) - read.has(b)).slice(0, MAX_PAGES);
 }
 
 // What the order's own page said, else what it said before. A canceled order's page says none of each product, so what was read while it was open stays.

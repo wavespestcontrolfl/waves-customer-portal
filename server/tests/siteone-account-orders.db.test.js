@@ -127,6 +127,14 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await mockTrx('job_health').where({ job_name: READ_JOB }).first('last_status', 'last_error')).toEqual({ last_status: 'failed', last_error: 'SiteOne answered 403' });
   });
 
+  test('with more open orders than one look takes, the ones never read come first', async () => {
+    const all = Array.from({ length: 8 }, (_, index) => order(`M90000000${index + 1}`));
+    await save(all.slice(0, 6).map((one) => ({ ...one, details: { items: [item('SKU-A')], poNumber: null, pickupOn: null } })));
+    let wanted;
+    await readAccountOrders({ conn: mockTrx, now: NOW, readPages: async ({ wants }) => { wanted = await wants(all); return all; } });
+    expect(wanted).toEqual(['M900000007', 'M900000008', 'M900000001', 'M900000002', 'M900000003', 'M900000004']);
+  });
+
   test('one placed on siteone.com is ready with its real products and branch; what we do not carry has its own name; nothing says a price', async () => {
     const productId = await product('SKU-A');
     await ready('M900000001', at('08T14:00:00'));
