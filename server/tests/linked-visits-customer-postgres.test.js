@@ -179,12 +179,58 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
   });
 
   test("two technicians' jobs at one hour do not take each other's room", async () => {
-    const other = await technician();
-    const group = randomUUID();
-    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00', technician_id: other.id });
-    await trx('linked_day_choices').insert([lawn, pest].map(({ id }) => ({ scheduled_service_id: id, service_date: day, visit_group: group })));
+    await onTwoRoutes({ window_start: '09:00', window_end: '10:00' });
     await neighbor('15:00');
     expect((await both(lawn, '13:00')).status).toBe(200);
+  });
+
+  // Two technicians' jobs, linked by the office's own Link.
+  async function onTwoRoutes(change) {
+    const other = await technician();
+    const group = randomUUID();
+    await trx('scheduled_services').where({ id: pest.id }).update({ technician_id: other.id, ...change });
+    await trx('linked_day_choices').insert([lawn, pest].map(({ id }) => ({ scheduled_service_id: id, service_date: day, visit_group: group })));
+    return other;
+  }
+
+  test("two technicians' jobs that both go to one of them must fit that technician's day", async () => {
+    const other = await onTwoRoutes({ window_start: '09:00', window_end: '10:00' });
+    const last = (await call(lawn)).body.availability.days.find(({ date }) => date === next).slots.at(-1).start_time;
+    await trx('technicians').where({ id: other.id }).update({ active: false, field_dispatchable: false });
+    expect(await both(lawn, last)).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+    expect(await places()).toEqual([STAYED[0], STAYED[0]]);
+    await trx('technicians').where({ id: other.id }).update({ active: true, field_dispatchable: true });
+    expect((await both(lawn, last)).status).toBe(200);
+  });
+
+  test('jobs at two homes need the drive between them', async () => {
+    const [{ id: far }] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '90 Test Pine Rd', city: 'Parrish', state: 'FL', zip: '34219', active: true, latitude: 27.5900, longitude: -82.4200 }).returning('id');
+    await trx('linked_day_choices').insert([lawn, pest].map(({ id }) => ({ scheduled_service_id: id, service_date: day, visit_group: customerId })));
+    await trx('scheduled_services').where({ id: pest.id }).update({ property_id: far, lat: 27.5900, lng: -82.4200 });
+    const asked = jest.spyOn(require('../services/rebooker'), 'probeMoveConflicts');
+    await both(lawn, '13:00');
+    const [{ target }] = asked.mock.calls.map(([one]) => one).filter((one) => one.target.id === lawn.id);
+    asked.mockRestore();
+    expect(target.windowStart).toBe('13:00');
+    expect(target.windowEnd > '15:00').toBe(true);
+  });
+
+  test("a move the customer's own limits refuse keeps that answer", async () => {
+    const internals = require('../routes/reschedule-public')._internals;
+    const limit = jest.spyOn(internals, 'assertMoveLimitAllows').mockRejectedValue(Object.assign(new Error('Text or call us.'), { statusCode: 409, code: 'MOVE_LIMIT' }));
+    const refused = await both(lawn, '13:00');
+    limit.mockRestore();
+    expect(refused).toMatchObject({ status: 409, body: { code: 'MOVE_LIMIT', error: 'Text or call us.' } });
+    expect(await places()).toEqual(STAYED);
+  });
+
+  test('the same request again, when another job of theirs is beside them on that day', async () => {
+    const request = pick('13:00', { linked_choice: 'both', linked_stamp: (await call(lawn)).body.linkedJobs.stamp });
+    expect((await call(lawn, request)).status).toBe(200);
+    // Booked beside them: now the three are one visit.
+    await visit('Mosquito', '14:00', { scheduled_date: next });
+    expect(await call(lawn, request)).toMatchObject({ status: 200, body: { success: true, linkedJobs: [{ service: 'Lawn Care', start: '13:00' }, { service: 'Pest Control', start: '14:00' }] } });
+    expect(mockTexts).toHaveLength(1);
   });
 
   test('the time they already have: nothing is written and nobody is told', async () => {
