@@ -8,6 +8,7 @@ import { fastCompleteSheetFor } from './dispatchCompletionRouting';
 import { wrapUpSheetFields } from './completion-billing-facts';
 import { isFastCompleteReportEligible, reportFlowFields } from './pest-fast-complete';
 import { stationStatusLabel } from './station-checks';
+import { lawnSheetService } from '../pages/tech/lawnSheetService';
 
 const pick = (row, ...keys) => keys.map((key) => row?.[key]).find((value) => value != null) ?? null;
 const stopOf = (row) => [
@@ -32,6 +33,26 @@ const STATION_VISITS = {
   },
 };
 export const STATION_VISIT_TYPES = Object.keys(STATION_VISITS);
+/** The stop's lawn visit on a pest visit's sheet (owner 2027-01-01): its own page, completion, record, price and invoice. */
+export const LAWN = 'lawn';
+/** A station visit's name on its page of the sheet. */
+export const stationWord = (type) => STATION_VISITS[type].word;
+
+// What a technician says of each kind, and of a visit that was not done.
+const NAMED = {
+  rodent_bait_station: /\b(?:rodents?|rats?|mice|mouse|contrac|bait (?:box(?:es)?|blocks?))\b/i,
+  termite_bait_station: /\b(?:termites?|trelona)\b/i,
+  [LAWN]: /\b(?:lawn|turf|sedge|weeds?|fertili[sz]\w*)\b/i,
+};
+const STATIONS = /\bstations?\b/i;
+const NOT_DONE = /\b(?:did ?n[o'’]?t|could ?n[o'’]?t|could not)\s+(?:do|get to|finish|service)\b|\bskip(?:ped|ping)?\b|\bnot done\b/i;
+
+/** Whether the note says this visit was done. "Station 3" with no kind named is about every station visit there. */
+export function noteNamesVisit(type, note) {
+  const others = STATION_VISIT_TYPES.filter((other) => other !== type);
+  return String(note || '').split(/[.!?\n]+/).some((sentence) => !NOT_DONE.test(sentence)
+    && (NAMED[type].test(sentence) || (type !== LAWN && STATIONS.test(sentence) && !others.some((other) => NAMED[other].test(sentence)))));
+}
 
 /** Rodent bait goes on the rodent bait station visit, termite bait on the termite one. */
 export const isStationProduct = (type, product) => STATION_VISITS[type].takes(product);
@@ -46,6 +67,13 @@ export function baitVisitsFor(row, rows, options) {
     .filter((ofKind) => ofKind.length === 1).map(([bait]) => bait);
 }
 
+/** The open lawn visit a pest visit's sheet also finishes (two at one stop: neither). */
+export function lawnVisitFor(row, rows, options) {
+  if (!isFastCompleteReportEligible(row)) return null;
+  const found = (rows || []).filter((other) => other.id !== row.id && sameStop(row, other) && !other.activeStagedHold && fastCompleteSheetFor(other, options) === 'lawn');
+  return found.length === 1 ? found[0] : null;
+}
+
 // What the sheet's cards call this visit's own: by its kind only when both kinds are on the sheet.
 function titlesOf(type, several) {
   if (!several) return {};
@@ -53,17 +81,19 @@ function titlesOf(type, several) {
   return { stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` };
 }
 
-/** `alsoFinish` for the pest visit's sheet: each bait station visit as its own sheet is given it, or nothing. */
+/** `alsoFinish` for the pest visit's sheet: each other visit of the stop as its own sheet is given it, or nothing. */
 export function alsoFinishFields(row, rows, options) {
   const visits = baitVisitsFor(row, rows, options);
-  if (!visits.length) return {};
+  const lawn = lawnVisitFor(row, rows, options);
+  if (!visits.length && !lawn) return {};
   return {
-    alsoFinish: visits.map((bait) => ({
+    alsoFinish: [...visits.map((bait) => ({
       ...wrapUpSheetFields(bait),
       ...reportFlowFields(bait, options),
       id: bait.id,
       serviceType: pick(bait, 'service_type', 'serviceType'),
-      // How this visit ended, beside a pest visit that ends its own way.
+      // Its map is open on its own page.
+      mapInPage: true,
       ...titlesOf(bait.completionProfile.findingsType, visits.length > 1),
       // Checked against the live visit, as the pest visit is: a row that moved must not be finished here.
       routedCustomerId: pick(bait, 'customerId', 'customer_id'),
@@ -73,7 +103,7 @@ export function alsoFinishFields(row, rows, options) {
       routedServiceType: bait.serviceTypeRaw ?? null,
       routedServiceKey: bait.completionProfile.serviceKey || null,
       completionInvoiceAlreadySent: !!bait.completionInvoiceAlreadySent,
-    })),
+    })), ...(lawn ? [{ ...lawnSheetService(lawn), typedType: LAWN }] : [])],
   };
 }
 
@@ -91,13 +121,20 @@ export function stationObservations(checks, total, installed = false, program = 
 // The customer's text and pay link choices are made once, for every visit.
 const SHARED_FIELDS = ['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction', 'visitOutcome'];
 
+/** The lawn visit's own body, with who was home and the text, pay link and card choices made once for the stop. The review ask and the tip are the pest visit's. */
+function lawnBodyOf(own, { canSkipCard, body }, skip) {
+  const { reviewTiming: _timing, techTips: _tips, ...lawn } = body;
+  const shared = Object.fromEntries(['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction'].filter((key) => key in own).map((key) => [key, own[key]]));
+  return { ...lawn, ...shared, ...skip(canSkipCard), requestReview: false };
+}
+
 /**
  * The one body the sheet builds, as those the server takes: `own` the pest visit's, `baits` one for each bait station
- * visit. `alsoFinish` is what the sheet recorded for them; a sheet with none sends its body unchanged.
+ * visit, `lawn` the lawn visit's. `alsoFinish` is what the sheet recorded for them; a sheet with none sends its body unchanged.
  */
 export function splitBothBodies({ alsoFinish, ...own }) {
   if (!alsoFinish) return { own, baits: [] };
-  const { hostId, canSkipCard, hostPayLinkOff, visits } = alsoFinish;
+  const { hostId, canSkipCard, hostPayLinkOff, visits, lawn = null } = alsoFinish;
   const isOf = (ids) => (product) => ids.includes(String(product.productId));
   const isBait = isOf(visits.flatMap(({ baitIds }) => baitIds));
   const text = own.reportNote?.text || own.technicianNotes;
@@ -119,5 +156,6 @@ export function splitBothBodies({ alsoFinish, ...own }) {
       ...fields,
       finishedWith: hostId,
     })),
+    lawn: lawn && lawnBodyOf(own, lawn, skip),
   };
 }

@@ -4191,6 +4191,8 @@ const FORM_CATALOG_FIELDS = [
   'use_site_rates', 'target_pests', 'service_lines', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold', 'unit_weight_oz',
 ];
 
+const withLawnFacts = (product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) });
+
 // GET /api/admin/dispatch/products/catalog (?fields=form: only FORM_CATALOG_FIELDS of each product; else the whole row)
 router.get('/products/catalog', async (req, res, next) => {
   try {
@@ -4201,7 +4203,7 @@ router.get('/products/catalog', async (req, res, next) => {
       .select(req.query.fields === 'form' ? FORM_CATALOG_FIELDS : '*');
     const isAdminRequest = req.techRole === 'admin';
     const shown = isAdminRequest ? products : (await closeoutStock(req, { products })).products.map(stripCatalogOwnerPricing);
-    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) })) });
+    res.json({ products: shown.map(withLawnFacts) });
   } catch (err) { next(err); }
 });
 
@@ -4281,16 +4283,22 @@ router.get('/:serviceId/customer-messages', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// What ?include= adds to the pest sheet's context: the picker's most-used list, and at a stop with a lawn visit also what its lawn
+// page reads of a product, so one sheet reads the products once.
+const CONTEXT_INCLUDES = {
+  common_products: { includeCommonProducts: true },
+  'common_products,lawn_products': { includeCommonProducts: true, productColumns: FORM_CATALOG_FIELDS, shown: withLawnFacts },
+};
+
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
-// ?include=common_products adds the Fast Complete picker's most-used list.
 router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
+    const { shown, ...include } = { shown: (product) => product, ...CONTEXT_INCLUDES[req.query.include] };
     // The stock is read here, never after the ownership check that lets the customer's messages through.
-    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, {
-      includeCommonProducts: req.query.include === 'common_products',
-    }));
+    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, include));
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
+    ctx.products = ctx.products.map(shown);
     const gates = require('../config/feature-gates');
     // GATE_ONE_TAP_REPORT: the pest report sheet runs the one-tap flow. The key exists only while the gate is live, and
     // only for a visit of a recurring series or a re-service (the pest re-service, or a free callback booked under a

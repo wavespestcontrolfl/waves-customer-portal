@@ -11154,7 +11154,7 @@ export function StationMarkingStep({
         </svg>
         <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
-          <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 14, fontWeight: 500, pointerEvents: "none" }}>
+          <div className="station-zoom-level" style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 14, fontWeight: 500, pointerEvents: "none" }}>
             {Math.round(10 / viewScale) / 10}× · drag to pan
           </div>
         ) : null}
@@ -11175,9 +11175,9 @@ export function StationMarkingStep({
             setSelectedKey(null);
             setMoveHint("");
           }}
-          style={chipStyle(addMode, accent)}
+          className="station-add" style={chipStyle(addMode, accent)}
         >
-          {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : `Add ${programUi.noun}s`}
+          {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : `+ ${programUi.noun[0].toUpperCase()}${programUi.noun.slice(1)}`}
         </button>
         {selected && !addMode && (
           <StationSelectedControls noun={programUi.noun}

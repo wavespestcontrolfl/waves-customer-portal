@@ -15,6 +15,7 @@ vi.mock('../../lib/service-photo-recovery', async (original) => ({
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { amountBlock, amountField, cardAmount, howSelect, lawnNotes, lawnSizeRead, onLawnVisit, pickProduct, productCard, productNames, searchProducts, surfactantBox, tapCard, typeAmount, lawnSizeBox, sqftTreated } from './productLinesTestKit';
 import FastCompleteLawnSheet, { plainRefusalMessage } from './FastCompleteLawnSheet';
+import { LawnStopPage } from './FastCompleteLawnStopPage';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { PROJECT_TYPES } from '../../../../server/services/project-types.js';
@@ -4139,5 +4140,44 @@ describe('the finished screen', () => {
     await analyzeAndComplete();
     await screen.findByTestId('fast-complete-sent');
     expect(document.querySelectorAll('.tech-visit-card .tech-visit-status--warn')).toHaveLength(0);
+  });
+});
+
+// Owner 2027-01-01: a page for each service of a stop. What is done on the lawn's page is the lawn visit being done.
+describe('the lawn’s page on a stop’s sheet', () => {
+  const openPage = async ({ request = makeRequest(), ...props } = {}) => {
+    const part = { onPart: vi.fn(), onNote: vi.fn(), onOverlay: vi.fn(), bodyRef: { current: null } };
+    render(<LawnStopPage service={SERVICE} request={request} products={CATALOG} submission={{ error: '' }} note="Ghost ants." onDictationPending={vi.fn()} {...part} {...props} />);
+    await screen.findByRole('heading', { name: 'Lawn photos' });
+    await lawnSizeRead(request);
+    await waitFor(() => expect(part.onPart).toHaveBeenCalled());
+    return { ...part, touched: () => part.onPart.mock.lastCall[0].touched };
+  };
+
+  test('nothing entered leaves the lawn untouched; a lawn size typed there counts', async () => {
+    const { touched } = await openPage();
+    expect(touched()).toBe(false);
+    fireEvent.change(lawnSizeBox(), { target: { value: '6200' } });
+    await waitFor(() => expect(touched()).toBe(true));
+  });
+
+  test('a saved treatment zone counts', async () => {
+    const { touched, onOverlay } = await openPage();
+    fireEvent.click(screen.getByRole('button', { name: 'Outline' }));
+    act(() => onOverlay.mock.lastCall[0].props.onSaved({ id: 'zone-1' }));
+    await waitFor(() => expect(touched()).toBe(true));
+  });
+
+  test('what its photos say joins the stop’s note, not one of its own', async () => {
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue({ drawImage: vi.fn() });
+    vi.spyOn(HTMLCanvasElement.prototype, 'toDataURL').mockReturnValue('data:image/jpeg;base64,cGhvdG8=');
+    const base = makeRequest();
+    const request = vi.fn(async (path, options) => {
+      if (!path.includes('/visit-captures/')) return base(path, options);
+      return path.includes('/photos') ? { capture: { id: 'c1', status: 'ready', note: 'Dollarweed by the drive.', places: [], pictures: [], stills: {} } } : { enabled: true, video: true, pictures: {} };
+    });
+    const { onNote } = await openPage({ request });
+    fireEvent.change(await screen.findByLabelText('Photos file'), { target: { files: [new File(['a'], 'front.jpg', { type: 'image/jpeg' })] } });
+    await waitFor(() => expect(onNote).toHaveBeenCalledExactlyOnceWith('Dollarweed by the drive.'), { timeout: 5000 });
   });
 });
