@@ -79,7 +79,7 @@ describe("KpiTile target-store integration", () => {
   it("small samples fade the tile, note the n, and never paint a verdict tone", () => {
     const { container } = render(
       <KpiTile
-        label="Collection Rate"
+        label="Collection rate"
         metricKey="collection_rate"
         targets={null}
         n={2}
@@ -100,7 +100,7 @@ describe("KpiTile target-store integration", () => {
   it("a MET target shows green on the number for tiles with no ring/bar to carry it", () => {
     render(
       <KpiTile
-        label="Revenue / Job"
+        label="Revenue per job"
         metricKey="revenue_per_job"
         metricValue={130}
         targets={{ revenue_per_job: { target: 100, lowerIsBetter: false, amberBandPct: 10 } }}
@@ -143,7 +143,7 @@ describe("KpiTile target-store integration", () => {
   it("a near-miss shows amber on the number for tiles with no ring/bar to carry it", () => {
     render(
       <KpiTile
-        label="Revenue / Job"
+        label="Revenue per job"
         metricKey="revenue_per_job"
         metricValue={96}
         targets={{ revenue_per_job: { target: 100, lowerIsBetter: false, amberBandPct: 10 } }}
@@ -170,7 +170,7 @@ describe("KpiTile layout on narrow panes", () => {
   it("wraps a gauge caption under the ring instead of squeezing it beside", () => {
     render(
       <KpiTile
-        label="Autopay Coverage"
+        label="On autopay"
         value="40%"
         sub="70 of 173 customers"
         chart={{ kind: "gauge", value: 40, max: 100 }}

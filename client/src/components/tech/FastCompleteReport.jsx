@@ -538,7 +538,7 @@ function withLine(photoCount, traced) {
 // and nobody picked; Change is the tech's own pick. The report and the completion are written from
 // this record.
 export const EMPTY_LANE_RECORD = Object.freeze({ areas: [], values: {}, actions: [], picked: [] });
-const LANE_TITLES = {
+export const LANE_TITLES = {
   bed_bug_treatment: 'Bed bug',
   fire_ant: 'Fire ant',
   tick_control: 'Tick',

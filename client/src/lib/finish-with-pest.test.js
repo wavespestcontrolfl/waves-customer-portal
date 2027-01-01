@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { alsoFinishFields, baitVisitsFor, formVisitsFor, isStationProduct, lawnBesideTreeShrub, noteNamesVisit, splitBothBodies, stationObservations } from './finish-with-pest';
+import { alsoFinishFields, baitVisitsFor, formVisitsFor, isStationProduct, visitsBeside, noteNamesVisit, splitBothBodies, stationObservations } from './finish-with-pest';
 
 const OPTIONS = { stationSheetOn: true };
 const STOP = { customerId: 'c1', technicianId: 't1', scheduledDate: '2026-12-24', propertyId: 'p1', status: 'confirmed' };
@@ -121,7 +121,7 @@ describe('the same stop’s tree and shrub visit', () => {
     expect(alsoFinishFields(PEST, [PEST, LAWN, TREE, BAIT], OPTIONS).alsoFinish.map(({ id, typedType }) => [id, typedType])).toEqual([['bait', 'rodent_bait_station'], ['ts', 'tree_shrub'], ['lawn', 'lawn']]);
   });
   test('leads the stop’s lawn when there is no pest visit; with one, that sheet has both', () => {
-    const beside = (...rows) => (lawnBesideTreeShrub(TREE, [TREE, LAWN, ...rows], OPTIONS).alsoFinish || []).map(({ id, typedType }) => [id, typedType]);
+    const beside = (...rows) => (visitsBeside(TREE, [TREE, LAWN, ...rows], OPTIONS).alsoFinish || []).map(({ id, typedType }) => [id, typedType]);
     expect(beside()).toEqual([['lawn', 'lawn']]);
     expect(beside(PEST)).toEqual([]);
     expect(beside({ ...LAWN, id: 'lawn-2' })).toEqual([]);

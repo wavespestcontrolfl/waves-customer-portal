@@ -296,15 +296,15 @@ function OvertimeTable({ trend }) {
     <Section title="Weekly overtime" empty={empty}>
       <Table aria-label="Weekly overtime" layout="records">
         <THead>
-          <TR><TH>Tech</TH><TH>Week of</TH><TH align="right">OT hours</TH><TH>Flag</TH></TR>
+          <TR><TH>Tech</TH><TH>Week of</TH><TH align="right">Overtime hours</TH><TH>Flag</TH></TR>
         </THead>
         <TBody>
           {rows.map((r, i) => (
             <TR key={`${r.name}-${i}`}>
               <TD className="font-medium">{r.name}</TD>
               <TD data-label="Week of">{dayWords(r.week)}</TD>
-              <NumCell label="OT hours" tone={r.ot > 5 ? "alert" : "warn"}>{r.ot.toFixed(1)}</NumCell>
-              <TD data-label="Flag"><Badge tone={r.ot > 5 ? "alert" : "warn"}>{r.ot > 5 ? "High OT" : "OT"}</Badge></TD>
+              <NumCell label="Overtime hours" tone={r.ot > 5 ? "alert" : "warn"}>{r.ot.toFixed(1)}</NumCell>
+              <TD data-label="Flag"><Badge tone={r.ot > 5 ? "alert" : "warn"}>{r.ot > 5 ? "High overtime" : "Overtime"}</Badge></TD>
             </TR>
           ))}
         </TBody>

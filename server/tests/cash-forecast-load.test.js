@@ -202,6 +202,25 @@ describe('payment events', () => {
     expect(_private.payEvents({ id: 'i2', paid_day: '2026-10-09', settled: 100 }, parts)).toEqual([{ day: '2026-10-09', amount: 100 }]);
   });
 
+  test('an IRS deposit scheduled ahead leaves out the tax its projected paychecks already count', async () => {
+    const database = fakeDb({
+      raw: [
+        [/FROM tax_filing_calendar/, [
+          { due_day: '2027-01-15', amount_due: 1000, scheduled_month: '2026-12' }, // four or five Fridays of pay still to come
+          { due_day: '2027-01-15', amount_due: 200, scheduled_month: '2026-12' },
+          { due_day: '2026-12-15', amount_due: 300, scheduled_month: '2026-10' }, // that month is paid out
+          { due_day: '2027-01-15', amount_due: 250, scheduled_month: null },
+        ]],
+        [/FROM payroll_checks pc[\s\S]*payroll_payments/, []],
+        [/FROM payroll_checks pc/, [{ technician_id: 't1', pay_day: '2026-10-30', net_cents: 80000, full_cents: 110000, deposit_cents: 27500 }]],
+      ],
+    });
+    const input = await loadForecastInput({ database, now: NOW, readCashBalances: cashOk, readStripeBalance: async () => ({}) });
+    expect(input.payroll.filter((p) => p.payDay.startsWith('2026-12'))).toEqual(['04', '11', '18', '25'].map((d) => ({ payDay: `2026-12-${d}`, cashCostUsd: 1100 })));
+    // four paychecks of $275.00 of federal tax: $1,000 from the first deposit, the last $100 from the second
+    expect(input.taxRows.map((t) => t.amountUsd)).toEqual([0, 100, 300, 250]);
+  });
+
   test('applied scheduled-service prepayment reduces final settlement and invoiceCohort value without counting as post-send cash', async () => {
     const prepayParts = new Map([['i-pre', [
       { paid_day: '2026-10-15', amount: 50, source: 'scheduled_service_prepaid' },
@@ -272,7 +291,8 @@ describe('loadForecastInput', () => {
     expect(owed.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM payroll_payments pp WHERE pp\.check_id = pc\.id AND pp\.state IN \('sent', 'paper'\)\)/);
     const tax = database.calls.find((c) => /FROM tax_filing_calendar/.test(c.sql));
     expect(tax.sql).toMatch(/filing_type <> 'payroll_941'/);
-    expect(tax.bindings).toEqual(['2025-10-01', '2027-01-31']); // unpaid rows 400 days back stay owed
+    // unpaid rows 400 days back stay owed; an IRS deposit scheduled ahead counts from tomorrow on
+    expect(tax.bindings).toEqual(['2025-10-01', '2027-01-31', '2026-11-05', '2027-01-31']);
     // a payer bills the visit only while it is active (payer.js resolveForInvoice); else it is self-pay
     expect(visits.sql).toMatch(/FROM payers p\s+WHERE p\.id = COALESCE\(ss\.payer_id, CASE WHEN COALESCE\(ss\.self_pay_override, false\) THEN NULL ELSE c\.payer_id END\)\s+AND p\.active IS DISTINCT FROM false/);
   });
