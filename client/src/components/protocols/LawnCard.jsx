@@ -115,7 +115,7 @@ function Bring({ ways, rows, weeds, gear, pictures, chinch, layer }) {
   return <>
     {ways.length > 0 && <RowCard title="Whole lawn">
       <Whole rows={rows} />
-      {weeds?.onLawn && weeds.mix.map(({ name, picture, addOn }) => <Product key={name} url={picture} name={name} note={addOn && "Add-on"} />)}
+      {weeds?.onLawn && weeds.mix.map(({ name, picture, when }) => <Product key={name} url={picture} name={name} note={when} />)}
       {piece("lawn_rig")}
       {ways.includes("Spray") && <Item url={pictures.gun} name="LESCO lawn spray gun" />}
       {piece("lawn_gun_tip", { name: "Yellow tip", note: "2 gal/min" })}
@@ -202,7 +202,7 @@ const Spread = ({ rows, gear, onStop }) => <>
   <SheetRows title="After" lines={["Sweep granules back onto the lawn, off every hard surface"]} />
 </>;
 
-// The weed mix in one tank, and what a one-time visit may add to it.
+// The weed mix in one tank, and what goes in it only for some weeds.
 const mixTanks = ({ mix }, title) => [[title, mix.filter(({ addOn }) => !addOn)], ["Add-on, same tank", mix.filter(({ addOn }) => addOn)]].filter(([, products]) => products.length);
 const WeedRules = ({ how }) => <>
   <SheetRows title="How" lines={how} />
@@ -214,9 +214,9 @@ function SprayWeeds({ weeds, rateFor, lawnSqft }) {
   const { gal } = rateFor(weeds.mix[0].name, weeds.mix[0].rate, "Weeds");
   const water = lawnSqft && (gal * lawnSqft) / 1000;
   const tank = (title, gallons) => mixTanks(weeds, title).map(([heading, products]) => <RowCard key={heading} title={heading}>
-    {products.map(({ name, picture, rate }) => {
+    {products.map(({ name, picture, rate, when }) => {
       const own = rateFor(name, rate, "Weeds");
-      return <Product key={name} url={picture} name={name} note={own.note} value={inTank(own, gallons, { cup: name === "Celsius WG" })} />;
+      return <Product key={name} url={picture} name={name} note={[when, own.note].filter(Boolean).join(". ") || null} value={inTank(own, gallons, { cup: name === "Celsius WG" })} />;
     })}
     {heading === title && <OpenRow name="Water" value={`${Number(gallons.toFixed(1))} gal`} />}
   </RowCard>);
@@ -236,7 +236,7 @@ function Weeds({ weeds, rateFor }) {
   };
   const { gal } = rateFor(weeds.mix[0].name, weeds.mix[0].rate, "Weeds");
   return <>
-    {mixTanks(weeds, `FlowZone #1, ${PACK_GAL} gal, ${sqftText((PACK_GAL / gal) * 1000)}`).map(([title, products]) => <RowCard key={title} title={title}>{products.map((each) => row(each))}</RowCard>)}
+    {mixTanks(weeds, `FlowZone #1, ${PACK_GAL} gal, ${sqftText((PACK_GAL / gal) * 1000)}`).map(([title, products]) => <RowCard key={title} title={title}>{products.map((each) => row(each, each.when))}</RowCard>)}
     <WeedRules how={weeds.how} />
     {weeds.blindside && <RowCard title="Celsius used up this year">{row(weeds.blindside, "4 gal, by itself. Once a year.")}</RowCard>}
   </>;

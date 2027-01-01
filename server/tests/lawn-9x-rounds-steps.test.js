@@ -91,9 +91,9 @@ describe('the round -> step map', () => {
 
 // ── The recipe ───────────────────────────────────────────────────────────────────────────────────────────────────────────────────
 describe('the v13 recipe carries the rounds-only February variant', () => {
-  const VARIANT_PRIMARY = 'LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader';
+  const VARIANT_PRIMARY = 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader';
 
-  test.each(TRACKS)('%s: the February step has roundVariants.lawn_rounds_9 (24-0-11, 3.1 lb, 0.75 lb N)', (track) => {
+  test.each(TRACKS)('%s: the February step has roundVariants.lawn_rounds_9 (24-0-10, 3.1 lb, 0.75 lb N)', (track) => {
     const feb = stepOf(track, 2);
     const variant = feb.roundVariants.lawn_rounds_9;
     expect(variant.primary).toBe(VARIANT_PRIMARY);
@@ -105,7 +105,7 @@ describe('the v13 recipe carries the rounds-only February variant', () => {
 
   test.each(TRACKS)('%s: the February step itself is 0.5 lb N (light early-Feb color) and April\'s 9x variant stays 0.5 lb N', (track) => {
     const feb = stepOf(track, 2);
-    expect(feb.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 2.1 lb per 1,000 sq ft (0.5 lb N), spreader');
+    expect(feb.primary).toBe('LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag — 2.1 lb per 1,000 sq ft (0.5 lb N), spreader');
     expect(engine.parseVisitNutrientTargets(feb.notes).targetNPer1000).toBe(0.5);
     expect(Object.keys(stepOf(track, 4).cadenceVariants)).toEqual(['9']);
     expect(stepOf(track, 4).cadenceVariants['9'].primary).toContain('4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O)');
@@ -139,17 +139,17 @@ describe('visitForPlan gives each round its step', () => {
     if (!['2', '3'].includes(round)) expect(visit.primary).toBe(stepOf('st_augustine', MAP[round]).primary);
   });
 
-  test('round 2 is the 9x April bag: Dimension 18-0-10, 4.04 lb, 0.73 lb N', async () => {
+  test('round 2 is the 9x April bag: Stonewall 18-0-10, 4.04 lb, 0.73 lb N', async () => {
     const { visit } = await forRound('2027-02-10');
-    expect(visit.primary).toContain('LESCO Dimension 0.21% 18-0-10');
+    expect(visit.primary).toContain('LESCO Stonewall 0.37% 18-0-10');
     expect(visit.primary).toContain('4.04 lb per 1,000 sq ft (0.73 lb N, 0.4 lb K2O)');
     expect(engine.parseVisitNutrientTargets(visit.notes).targetNPer1000).toBe(0.73);
   });
 
-  test('round 3 is February\'s 24-0-11 at the rounds rate: 3.1 lb, 0.75 lb N', async () => {
+  test('round 3 is February\'s 24-0-10 at the rounds rate: 3.1 lb, 0.75 lb N', async () => {
     const { visit, branch } = await forRound('2027-03-20');
     expect(branch).toBe('lawn_rounds_9');
-    expect(visit.primary).toBe('LESCO 24-0-11 with PolyPlus OPTI — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
+    expect(visit.primary).toBe('LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag — 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
     expect(visit.notes.startsWith('N rate: 0.75 lb N.')).toBe(true);
     expect(engine.parseVisitNutrientTargets(visit.notes).targetNPer1000).toBe(0.75);
   });
@@ -258,16 +258,14 @@ const WINDOW_KEYS = {
   6: 'jun_v13_hose_blackout', 8: 'aug_v13_hose_blackout', 9: 'sep_v13_hose_blackout', 10: 'oct_v13_spreader_fall', 11: 'nov_v13_spreader_feeding', 12: 'dec_v13_spreader_feeding',
 };
 const NAMES = {
-  F24: 'LESCO 24-0-11 with PolyPlus OPTI',
-  DIM: 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer',
-  STW: 'LESCO Stonewall 0.37% 18-0-10', // October's bag since owner 2026-11-21 (April's 9x step stays Dimension)
+  F24: 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag',
+  STW: 'LESCO Stonewall 0.37% 18-0-10', // October's bag, and the 9x April step's since owner 2027-01-01
   CEL: 'Celsius WG', CER: 'Certainty Turf Herbicide', NIS: 'LESCO 90/10 Nonionic Surfactant', BLI: 'Blindside Herbicide',
   ART: 'Artavia 2 SC (Azoxy)', NT: 'LESCO Nutra-TECH T&O Micronutrient Package', K20: 'LESCO Nutra-TECH 0-0-20 K-Acetate Turfgrass Liquid Fertilizer',
   VEL: 'Velista', DYL: 'Dylox 6.2 G Granular Insecticide', K24: 'LESCO Black Out 0-0-24 AM Spar-TECH',
 };
 const CATALOG = [
-  { id: 'p-f24', name: NAMES.F24, category: 'fertilizer', analysis_n: 24, analysis_p: 0, analysis_k: 11, formulation: 'Granular', default_rate_per_1000: 4.17, rate_unit: 'lb', active: true, label_verified_at: new Date('2026-10-01'), inventory_on_hand: 1000, inventory_unit: 'lb' },
-  { id: 'p-dim', name: NAMES.DIM, category: 'fertilizer', analysis_n: 18, analysis_p: 0, analysis_k: 10, formulation: 'Granular', default_rate_per_1000: 2.78, rate_unit: 'lb', active: true, label_verified_at: new Date('2026-10-01'), inventory_on_hand: 1000, inventory_unit: 'lb' },
+  { id: 'p-f24', name: NAMES.F24, category: 'fertilizer', analysis_n: 24, analysis_p: 0, analysis_k: 10, formulation: 'Granular', default_rate_per_1000: 4.17, rate_unit: 'lb', active: true, label_verified_at: new Date('2026-10-01'), inventory_on_hand: 1000, inventory_unit: 'lb' },
   { id: 'p-stw', name: NAMES.STW, category: 'herbicide', analysis_n: 18, analysis_p: 0, analysis_k: 10, formulation: 'Granular', default_rate_per_1000: 4.04, rate_unit: 'lb', active: true, label_verified_at: new Date('2026-10-01'), inventory_on_hand: 1000, inventory_unit: 'lb' },
   { id: 'p-cel', name: NAMES.CEL, category: 'herbicide', default_rate_per_1000: 0.085, rate_unit: 'oz', active: true, label_verified_at: new Date('2026-10-01'), inventory_on_hand: 100, inventory_unit: 'oz' },
   { id: 'p-cer', name: NAMES.CER, category: 'herbicide', default_rate_per_1000: 0.028, rate_unit: 'oz', active: true, label_verified_at: new Date('2026-10-01'), inventory_on_hand: 100, inventory_unit: 'oz' },
@@ -298,15 +296,15 @@ function protocolTables(track = 'st_augustine') {
   ];
   const products = [
     row(1, NAMES.NT, { default_in_plan: true, rate_per_1000: 6, rate_unit: 'fl oz', carrier_gal_per_1000: 1 }),
-    // February: the 24-0-11 (rate derived from the visit's N target) and Celsius ALONE (green-up: no Certainty, no surfactant, no Blindside).
+    // February: the 24-0-10 (rate derived from the visit's N target) and Celsius ALONE (green-up: no Certainty, no surfactant, no Blindside).
     row(2, NAMES.F24, { role: 'nutrition', default_in_plan: true, rate_unit: 'lb_n', gates: { targetN: '0.75 lb N/1000', blackoutSensitive: true } }),
     spot(2, NAMES.CEL, { annualCounter: 'celsius_oz_per_1000' }),
     // March: the full weed mix.
     row(3, NAMES.NT, { default_in_plan: true, rate_per_1000: 6, rate_unit: 'fl oz', carrier_gal_per_1000: 1 }),
     ...weedMix(3),
-    // April: the 12x polymer bag is not in the fixture; the 9x Dimension row and spots are.
-    // The stored gate is the April month's (North Port bans N and P Apr 1 to Sep 30), copied onto the 9x Dimension row.
-    row(4, NAMES.DIM, { role: 'nutrition', default_in_plan: true, rate_per_1000: 4.04, rate_unit: 'lb', gates: { targetN: '0.73 lb N/1000', targetK2O: '0.4 lb K2O/1000', planVisitsPerYear: 9, northPortBlocked: true } }),
+    // April: the 12x polymer bag is not in the fixture; the 9x Stonewall row and spots are.
+    // The stored gate is the April month's (North Port bans N and P Apr 1 to Sep 30), copied onto the 9x Stonewall row.
+    row(4, NAMES.STW, { role: 'nutrition', default_in_plan: true, rate_per_1000: 4.04, rate_unit: 'lb', gates: { targetN: '0.73 lb N/1000', targetK2O: '0.4 lb K2O/1000', planVisitsPerYear: 9, northPortBlocked: true } }),
     row(4, NAMES.ART, { role: 'fungicide_spot', application_mode: 'spot', rate_unit: 'label_rate', gates: { trigger: 'mapped_take_all_spring_2' }, sort_order: 20 }),
     row(8, NAMES.NT, { default_in_plan: true, rate_per_1000: 12, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: { requiresZeroNP: true } }),
     row(8, NAMES.K20, { role: 'potassium', default_in_plan: true, rate_per_1000: 5, rate_unit: 'fl oz', carrier_gal_per_1000: 1, gates: { requiresZeroNP: true, northPortProductWindow: true } }),
@@ -353,20 +351,20 @@ describe('getProtocolWindowContext with a rounds step', () => {
     const context = await read(data('st_augustine'), { date: '2027-03-10', rest: { roundStep: { round: 2, month: 4 } } });
     expect(context.window.window_key).toBe(WINDOW_KEYS[4]);
     expect(context.spotWindow.window_key).toBe(WINDOW_KEYS[2]);
-    expect(productNames(context)).toEqual([NAMES.DIM, NAMES.CEL]);
+    expect(productNames(context)).toEqual([NAMES.STW, NAMES.CEL]);
   });
 
   test('round 2 on Mar 10, bermuda or zoysia: the exception is St. Augustine\'s, so March\'s weed rows', async () => {
     for (const track of ['bermuda', 'zoysia']) {
       const context = await read(data(track), { date: '2027-03-10', rest: { roundStep: { round: 2, month: 4 } } });
       expect(context.spotWindow.window_key).toBe(WINDOW_KEYS[3]);
-      expect(productNames(context)).toEqual([NAMES.DIM, NAMES.CEL, NAMES.CER, NAMES.NIS, NAMES.BLI]);
+      expect(productNames(context)).toEqual([NAMES.STW, NAMES.CEL, NAMES.CER, NAMES.NIS, NAMES.BLI]);
     }
   });
 
   test('round 2 on Feb 10: February\'s as-needed rows by the plain real-date rule', async () => {
     const context = await read(data(), { date: '2027-02-10', rest: { roundStep: { round: 2, month: 4 } } });
-    expect(productNames(context)).toEqual([NAMES.DIM, NAMES.CEL]);
+    expect(productNames(context)).toEqual([NAMES.STW, NAMES.CEL]);
   });
 
   // The disease and insect spots follow the real date like the weed spots; the planned rows (a trouble swap's bag included) stay the round's.
@@ -436,7 +434,7 @@ describe('getProtocolWindowContext with a rounds step', () => {
 
   test('weed rows are classified by product name, and a bermuda removal row is not a weed row', () => {
     for (const name of [NAMES.CEL, NAMES.CER, NAMES.NIS, NAMES.BLI, 'Dismiss 64 oz']) expect(program.isWeedSpotRow({ product_name: name })).toBe(true);
-    for (const name of [NAMES.F24, NAMES.DIM, NAMES.ART, 'Velista', 'Tetrino Insecticide', 'Recognition Post Emergent Herbicide']) expect(program.isWeedSpotRow({ product_name: name })).toBe(false);
+    for (const name of [NAMES.F24, NAMES.STW, NAMES.ART, 'Velista', 'Tetrino Insecticide', 'Recognition Post Emergent Herbicide']) expect(program.isWeedSpotRow({ product_name: name })).toBe(false);
     expect(program.isWeedSpotRow({ product_name: NAMES.NIS, gates: { bermudaRemoval: true } })).toBe(false);
   });
 
@@ -500,7 +498,7 @@ const lineNamesOf = (plan) => [...plan.protocol.base, ...plan.protocol.condition
 const itemFor = (plan, name) => [...plan.protocol.base, ...plan.protocol.conditional].find((item) => (item.product?.name || '') === name);
 
 describe('buildPlanForService on a rounds visit', () => {
-  test('round 3 (Mar 20): the 24-0-11 at 3.125 lb per 1,000 (0.75 lb N); the plan\'s window is February\'s', async () => {
+  test('round 3 (Mar 20): the 24-0-10 at 3.125 lb per 1,000 (0.75 lb N); the plan\'s window is February\'s', async () => {
     const plan = await planFor({ date: '2027-03-20' });
     expect(plan.propertyGate.blocks).toEqual([]);
     expect(plan.protocol.structured.window.key).toBe(WINDOW_KEYS[2]);
@@ -511,10 +509,10 @@ describe('buildPlanForService on a rounds visit', () => {
     expect(bag.mix.amount).toBeCloseTo(31.25, 1);
   });
 
-  test('round 2 (Feb 10): Dimension 18-0-10 at 4.04 lb (0.73 lb N) from the April window', async () => {
+  test('round 2 (Feb 10): Stonewall 18-0-10 at 4.04 lb (0.73 lb N) from the April window', async () => {
     const plan = await planFor({ date: '2027-02-10' });
     expect(plan.protocol.structured.window.key).toBe(WINDOW_KEYS[4]);
-    const bag = plan.mixCalculator.items.find((item) => item.product?.name === NAMES.DIM);
+    const bag = plan.mixCalculator.items.find((item) => item.product?.name === NAMES.STW);
     expect(bag.mix.ratePer1000).toBeCloseTo(4.04, 2);
     expect(bag.mix.rateSource).toBe('protocol_rate');
   });
@@ -538,7 +536,7 @@ describe('buildPlanForService on a rounds visit', () => {
     const weedGreenUp = lineNamesOf(greenUp).filter((n) => [NAMES.CEL, NAMES.CER, NAMES.NIS, NAMES.BLI].includes(n));
     expect(weedGreenUp).toEqual([NAMES.CEL]);
     // The Celsius row is the February window's own; no Certainty or Blindside row is offered, and April's take-all row is not either.
-    expect(greenUp.protocol.structured.products.map((p) => p.protocolProductName)).toEqual([NAMES.DIM, NAMES.CEL]);
+    expect(greenUp.protocol.structured.products.map((p) => p.protocolProductName)).toEqual([NAMES.STW, NAMES.CEL]);
   });
 
   test('round 2 on Mar 10 for a bermuda lawn: March\'s weed mix (the green-up exception is St. Augustine\'s)', async () => {
@@ -601,9 +599,9 @@ describe('completion attribution on a rounds visit', () => {
   }
 
   test.each(['2027-02-20', '2027-03-10'])('St. Augustine round 2 on %s: Celsius attributes to FEBRUARY\'s spot row; the April program bag still attributes', async (date) => {
-    const actuals = await attribute({ date }, [NAMES.CEL, NAMES.DIM]);
+    const actuals = await attribute({ date }, [NAMES.CEL, NAMES.STW]);
     expect(actuals[NAMES.CEL]).toMatchObject({ protocol_product_id: rowId(2, NAMES.CEL), status: 'applied' });
-    expect(actuals[NAMES.DIM]).toMatchObject({ protocol_product_id: rowId(4, NAMES.DIM), status: 'applied' });
+    expect(actuals[NAMES.STW]).toMatchObject({ protocol_product_id: rowId(4, NAMES.STW), status: 'applied' });
   });
 
   test('bermuda round 2 on Mar 10: the weed rows are March\'s (Certainty is a protocol row), Celsius is March\'s', async () => {
@@ -666,7 +664,7 @@ describe('a 12x or legacy 9x visit is planned exactly as before', () => {
 });
 
 describe('North Port holds the round-3 nitrogen bag from April 1', () => {
-  test('Apr 5, North Port: the 24-0-11 is held, with a warning that names the ban', async () => {
+  test('Apr 5, North Port: the 24-0-10 is held, with a warning that names the ban', async () => {
     const plan = await planFor({ date: '2027-04-05', city: 'North Port' });
     expect(plan.protocol.structured.window.key).toBe(WINDOW_KEYS[2]);
     const bag = itemFor(plan, NAMES.F24);
@@ -699,19 +697,19 @@ describe('North Port holds the round-3 nitrogen bag from April 1', () => {
 
   const notesOf = (plan, name) => (itemFor(plan, name).gateNotes || []).map((note) => note.key);
 
-  test.each(['2027-02-20', '2027-03-10'])('North Port, round 2 on %s: the Dimension bag is planned with NO North Port note (the ban starts Apr 1)', async (date) => {
+  test.each(['2027-02-20', '2027-03-10'])('North Port, round 2 on %s: the Stonewall bag is planned with NO North Port note (the ban starts Apr 1)', async (date) => {
     const plan = await planFor({ date, city: 'North Port' });
-    const bag = itemFor(plan, NAMES.DIM);
+    const bag = itemFor(plan, NAMES.STW);
     expect(bag.selected).toBe(true);
     expect(bag.mix.ratePer1000).toBeCloseTo(4.04, 2);
-    expect(notesOf(plan, NAMES.DIM)).not.toContain('northPortBlocked');
+    expect(notesOf(plan, NAMES.STW)).not.toContain('northPortBlocked');
     expect(plan.propertyGate.warnings.map((w) => w.code)).not.toContain('lawn_rounds_north_port_nitrogen');
     expect(JSON.stringify(plan.propertyGate.warnings)).not.toMatch(/Not allowed in North Port/);
   });
 
   test('a legacy 9x (custom 42 days) North Port visit on Apr 9 keeps the stored gate note, as before', async () => {
     const plan = await planFor({ date: '2027-04-09', city: 'North Port', pattern: 'custom', interval: 42 });
-    expect(notesOf(plan, NAMES.DIM)).toContain('northPortBlocked');
+    expect(notesOf(plan, NAMES.STW)).toContain('northPortBlocked');
   });
 
   test('the ban test is one helper: the stored-gate note and the round-3 hold read the same months', () => {
