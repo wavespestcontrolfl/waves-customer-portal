@@ -11,9 +11,14 @@ const { LAYER, cellFeatures, extreme, grassChance, heightGrids } = require('./la
 const { boxMeanStd, polygonAreaSqFt, rasterizeRings } = require('./manatee-pixel-turf-math');
 
 const BUILDING_CLASS = 6;
-const STRIP_FT = 18;
 const ROAD_TRACT_SQFT = 80000; // A lot this large beside a home is a road or common tract, which can hold the strip.
 const MIN_ROAD_SQFT = 600;
+const ROAD_WIDTH_FT = 13; // Wider than a sidewalk or a path.
+const STREET_REACH_FT = 45; // How far past the lot line to look for the road. lawn-height-sources.js reads this far.
+const EXTRA_EDGE_FT = 30; // The photo reaches 52 ft past the lot; the model was trained on photos reaching 22.
+const STREET_SIDE_SHARE = 0.35; // A road seen along less of a lot side than this is a driveway or a road beyond a corner.
+const SMOOTH_FT = 30;
+const HIDDEN_ROAD_STRIP_FT = 12;
 const CORNER_DEGREES = 35;
 const EPS_FT = 0.01;
 const WATER_RETURNS = 0.3; // Water sends almost no laser pulse back.
@@ -73,29 +78,61 @@ function turnDegrees(before, at, after) {
   return Math.abs(Math.atan2(ax * by - ay * bx, ax * bx + ay * by) * (180 / Math.PI));
 }
 
-/** True for cells within the strip's width of a lot side, leaving out the wedge beyond a sharp corner. */
-function besideLot(lot, w, h) {
+/** The lot line from corner to corner: its sides, and the straight or curved pieces each one is made of. */
+function lotSides(lot) {
   const ring = lot.filter((p, i) => i === 0 || Math.hypot(p[0] - lot[i - 1][0], p[1] - lot[i - 1][1]) > EPS_FT);
   if (Math.hypot(ring[0][0] - ring.at(-1)[0], ring[0][1] - ring.at(-1)[1]) <= EPS_FT) ring.pop();
-  const sharp = ring.map((p, i) => turnDegrees(ring.at(i - 1), p, ring[(i + 1) % ring.length]) > CORNER_DEGREES);
-  const sides = ring.map((p, i) => {
+  const sharpAt = (i) => turnDegrees(ring.at(i - 1), ring[i], ring[(i + 1) % ring.length]) > CORNER_DEGREES;
+  const first = Math.max(0, ring.findIndex((_, i) => sharpAt(i)));
+  const sides = [];
+  for (let n = 0; n < ring.length; n += 1) {
+    const i = (first + n) % ring.length;
     const j = (i + 1) % ring.length;
-    return { p, dx: ring[j][0] - p[0], dy: ring[j][1] - p[1], sharpStart: sharp[i], sharpEnd: sharp[j] };
-  });
-  return Uint8Array.from({ length: w * h }, (_, i) => {
-    const x = (i % w) + 0.5;
-    const y = Math.floor(i / w) + 0.5;
-    let best = Infinity;
-    let wedge = false;
-    for (const { p, dx, dy, sharpStart, sharpEnd } of sides) {
-      const along = ((x - p[0]) * dx + (y - p[1]) * dy) / (dx * dx + dy * dy);
-      const t = Math.min(1, Math.max(0, along));
-      const away = Math.hypot(x - p[0] - t * dx, y - p[1] - t * dy);
-      if (away >= best) continue;
-      best = away;
-      wedge = (along < 0 && sharpStart) || (along > 1 && sharpEnd);
+    if (!n || sharpAt(i)) sides.push({ length: 0, pieces: [] });
+    const side = sides.at(-1);
+    const [dx, dy] = [ring[j][0] - ring[i][0], ring[j][1] - ring[i][1]];
+    const length = Math.hypot(dx, dy);
+    side.pieces.push({ p: ring[i], dx, dy, length, start: side.length, sharpStart: sharpAt(i), sharpEnd: sharpAt(j) });
+    side.length += length;
+  }
+  return sides;
+}
+
+/** For one cell: the nearest lot side, how far along it and how far away. Null in the wedge beyond a sharp corner. */
+function nearestSide(sides, x, y) {
+  let best = { away: Infinity };
+  for (const [side, { pieces }] of sides.entries()) {
+    for (const { p, dx, dy, length, start, sharpStart, sharpEnd } of pieces) {
+      const t = ((x - p[0]) * dx + (y - p[1]) * dy) / (length * length);
+      const on = Math.min(1, Math.max(0, t));
+      const away = Math.hypot(x - p[0] - on * dx, y - p[1] - on * dy);
+      if (away >= best.away) continue;
+      best = { side, away, along: start + on * length, wedge: (t < 0 && sharpStart) || (t > 1 && sharpEnd) };
     }
-    return best <= STRIP_FT && !wedge ? 1 : 0;
+  }
+  return best.wedge ? null : best;
+}
+
+/** The cells outside the lot within reach of the street, grouped by the lot side they lie beside. */
+function cellsBySide(lot, inside, w) {
+  const sides = lotSides(lot).map(({ length, pieces }) => ({ pieces, feet: Math.floor(length), cells: [] }));
+  for (let i = 0; i < inside.length; i += 1) {
+    const at = inside[i] ? null : nearestSide(sides, (i % w) + 0.5, Math.floor(i / w) + 0.5);
+    if (!at || at.away >= STREET_REACH_FT) continue;
+    const side = sides[at.side];
+    side.cells.push({ i, away: at.away, foot: Math.min(side.feet - 1, Math.floor(at.along)) });
+  }
+  return sides.filter(({ feet }) => feet >= 8);
+}
+
+/** Feet from each foot of a lot side to the road, smoothed past driveways and trees. Null where no road runs along it. */
+function roadDistance({ feet, cells }, road) {
+  const seen = new Array(feet).fill(Infinity);
+  for (const { i, away, foot } of cells) if (road[i]) seen[foot] = Math.min(seen[foot], away);
+  if (seen.filter(Number.isFinite).length < feet * STREET_SIDE_SHARE) return null;
+  return seen.map((_, f) => {
+    const near = seen.slice(Math.max(0, f - SMOOTH_FT), f + SMOOTH_FT + 1).filter(Number.isFinite).sort((p, q) => p - q);
+    return near.length ? near[Math.floor((near.length - 1) * 0.7)] : 0;
   });
 }
 
@@ -117,27 +154,38 @@ function otherLots(lots, inside, w, h) {
   return { home, any };
 }
 
+/** Wide gray flat ground outside the lots people live on, away from a shore, whose sand looks the same. */
+function findRoad({ layers, chance, open, byWater, useHeight }, w, h) {
+  const smooth = (grid) => boxMeanStd(grid, w, h, 3, false).mean;
+  const [grass, green, bright] = [chance, layers[LAYER.green], layers[LAYER.bright]].map(smooth);
+  const height = useHeight ? smooth(layers[LAYER.heightMean]) : null;
+  const gray = (i) => grass[i] < 0.4 && Math.abs(green[i]) < 0.05 && bright[i] > 70;
+  const paved = Float32Array.from(open, (v, i) => (v && gray(i) && !(height && height[i] >= 3) ? 1 : 0));
+  const wide = extreme(extreme(paved, w, h, ROAD_WIDTH_FT, -1), w, h, ROAD_WIDTH_FT, 1);
+  const { of, sizes } = groupCells(wide, w);
+  return Uint8Array.from(of, (group, i) => (sizes[group] >= MIN_ROAD_SQFT && !byWater[i] ? 1 : 0));
+}
+
 /** The mowed strip between the lot and the street, in square feet. Zero where no street is seen beside the lot. */
-function streetStrip({ county, chance, layers, inside, lots, frame, returns, useHeight }) {
+function streetStrip({ county, chance, layers, inside, open, any, frame, returns, useHeight }) {
   const { w, h } = frame;
-  const { home, any } = otherLots(lots, inside, w, h);
-  const open = inside.map((v, i) => (v || home[i] ? 0 : 1));
-  const flat = (i) => !useHeight || layers[LAYER.heightMean][i] < 3;
-  const gray = (i) => Math.abs(layers[LAYER.green][i]) < 0.03 && layers[LAYER.bright][i] > 90;
-  const paved = open.map((v, i) => (v && chance[i] < 0.4 && gray(i) && flat(i) ? 1 : 0));
-  const { of, sizes } = groupCells(paved, w);
-  const road = Float32Array.from(of, (group) => (sizes[group] >= MIN_ROAD_SQFT ? 1 : 0));
-  const byRoad = extreme(road, w, h, 2 * STRIP_FT + 1, 1);
-  // Charlotte draws no lot over its road land, which is wider than the photo's edge, so open dry land there counts too.
   const wet = boxMeanStd(returns.map((v) => (v < WATER_RETURNS ? 1 : 0)), w, h, 15, false).mean;
   const byWater = extreme(wet.map((v) => (v > 0.5 ? 1 : 0)), w, h, 51, 1);
-  const roadLand = (i) => county === 'charlotte' && !any[i] && !byWater[i];
-  const beside = besideLot(frame.lot, w, h);
-  let cells = 0;
-  for (let i = 0; i < open.length; i += 1) {
-    if (open[i] && beside[i] && chance[i] > 0.5 && (byRoad[i] || roadLand(i))) cells += 1;
-  }
-  return cells;
+  const road = findRoad({ layers, chance, open, byWater, useHeight }, w, h);
+  const sides = cellsBySide(frame.lot, inside, w);
+  const toRoad = sides.map((side) => roadDistance(side, road));
+  const hidden = county !== 'manatee' && toRoad.every((d) => !d);
+  // Sarasota and Charlotte draw no lot over a street, so open dry land there is one even when trees hide the road.
+  const streetLand = ({ cells }) => {
+    const near = cells.filter(({ away }) => away < HIDDEN_ROAD_STRIP_FT);
+    return near.filter(({ i }) => !any[i] && !byWater[i]).length > near.length * 0.6;
+  };
+  let strip = 0;
+  sides.forEach((side, s) => {
+    const edge = toRoad[s] || (hidden && streetLand(side) ? new Array(side.feet).fill(HIDDEN_ROAD_STRIP_FT) : null);
+    if (edge) strip += side.cells.filter(({ i, away, foot }) => open[i] && chance[i] > 0.5 && away < edge[foot]).length;
+  });
+  return strip;
 }
 
 /** The share of the home's building that the lot line leaves outside. */
@@ -175,12 +223,14 @@ async function measureLawn({ county, rgb, tiles, lots, frame, yearBuilt }) {
   if (!height.top) return { status: 'fallback', reason: 'no_height_here' };
   // Heights from before the house was built describe another lot, so a newer home is read from the photo alone.
   const useHeight = !(yearBuilt > SURVEY_YEAR);
-  const layers = cellFeatures({ rgb, height: useHeight ? height : null, w, h });
-  const chance = grassChance(layers, model);
+  const layers = cellFeatures({ rgb, height: useHeight ? height : null, w, h, trim: EXTRA_EDGE_FT });
   const inside = rasterizeRings(w, h, [frame.lot]);
+  const { home, any } = otherLots(lots, inside, w, h);
+  const open = inside.map((v, i) => (v || home[i] ? 0 : 1));
+  const chance = grassChance(layers, model, inside.map((v, i) => v || open[i]));
   const returns = boxMeanStd(height.count, w, h, 5, false).mean;
   const inLot = chance.reduce((sum, v, i) => sum + (inside[i] ? v : 0), 0);
-  const strip = streetStrip({ county, chance, layers, inside, lots, frame, returns, useHeight });
+  const strip = streetStrip({ county, chance, layers, inside, open, any, frame, returns, useHeight });
   const size = inLot + strip;
   const reasons = doubts({ size, inLot, chance, layers, inside, frame, height, returns, yearBuilt });
   const [low, high] = reasons.length ? RANGE.doubt : RANGE.sure;

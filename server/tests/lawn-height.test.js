@@ -1,6 +1,6 @@
 /**
  * Lawn size from the county photo and the height survey, on a made-up home in open water: a 100 by 120 foot lot with a
- * 50 by 40 foot house, a 10 foot strip and then a road along its south side. Nothing here is a real place.
+ * 50 by 40 foot house, a 10 foot strip and then a 24 foot road along its south side. Nothing here is a real place.
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
@@ -30,12 +30,14 @@ const HOME = { parcelId: 'SYNTHETIC-1', county: 'Sarasota', polygon: [LOT] };
 const PROFILE = { propertyType: 'Single Family', yearBuilt: 2005, lotSqFt: 12000, estimatedTurfSf: 7000, turfSource: 'vision' };
 
 const HARD_TO_TELL = [120, 122, 104];
-const COLORS = { grass: [104, 116, 82], road: [150, 150, 150], roof: [196, 190, 186] };
+const COLORS = { grass: [98, 122, 74], road: [150, 150, 150], roof: [196, 190, 186] };
 
 function groundAt(east, north) {
   if (east > 25 && east < 75 && north > 40 && north < 80) return 'roof';
-  return north < -10 ? 'road' : 'grass';
+  return north < -10 && north > -34 ? 'road' : 'grass';
 }
+const box = (west, south, east, north) => [at(west, south), at(east, south), at(east, north), at(west, north), at(west, south)];
+const NEIGHBORS = [[box(-100, 0, 0, 120)], [box(100, 0, 200, 120)], [box(0, 120, 100, 240)]];
 
 /** Paints the photo the county would return for the asked frame. */
 function paintPhoto(query, colors, ground) {
@@ -46,14 +48,14 @@ function paintPhoto(query, colors, ground) {
   for (let i = 0; i < w * h; i += 1) {
     const east = left + ((i % w) + 0.5) / 2 - x0;
     const north = top - (Math.floor(i / w) + 0.5) / 2 - y0;
-    const shade = ((i * 7919) % 13) - 6;
+    const shade = ((i * 7919) % 25) - 12; // Grain, as a real photo has.
     colors[ground(east, north)].forEach((c, band) => { bytes[i * 3 + band] = c + shade; });
   }
   expect(top - bottom).toBeCloseTo(h / 2, 3);
   return sharp(bytes, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
 }
 
-function fakeSources({ colors = COLORS, lots = [[LOT]], ground = groundAt } = {}) {
+function fakeSources({ colors = COLORS, lots = [[LOT], ...NEIGHBORS], ground = groundAt } = {}) {
   const json = (body) => ({ ok: true, json: async () => body });
   return jest.fn(async (url) => {
     const { pathname, searchParams } = new URL(url);
@@ -110,9 +112,42 @@ describe('measuring a home', () => {
     expect(reading.highSf).toBeGreaterThan(reading.totalSf);
   }, 30000);
 
-  test('a neighbor lot beside the home adds no strip', async () => {
-    const neighbor = [at(0, 0), at(0, -60), at(100, -60), at(100, 0), at(0, 0)];
-    expect((await measure({}, {}, { lots: [[LOT], [neighbor]] })).stripSf).toBe(0);
+  test('the strip runs to the edge of the road, however wide it is', async () => {
+    const wide = (east, north) => (north < 0 && north > -32 ? 'grass' : north <= -32 && north > -56 ? 'road' : groundAt(east, north));
+    const { stripSf } = await measure({}, {}, { ground: wide });
+    expect(stripSf).toBeGreaterThan(2700);
+    expect(stripSf).toBeLessThan(3500); // 100 by 32 feet.
+  }, 30000);
+
+  test('a driveway across the strip is left out and does not shorten it', async () => {
+    const drive = (east, north) => (east > 40 && east < 60 && north < 10 && north > -34 ? 'road' : groundAt(east, north));
+    const [whole, cut] = [(await measure()).stripSf, (await measure({}, {}, { ground: drive })).stripSf];
+    expect(cut).toBeGreaterThan(whole * 0.65);
+    expect(cut).toBeLessThan(whole * 0.9);
+  }, 30000);
+
+  test('with no road in sight, Sarasota land that is on no lot is a street and Manatee land is not', async () => {
+    const noRoad = (east, north) => (north < 0 ? 'grass' : groundAt(east, north));
+    const { stripSf } = await measure({}, {}, { ground: noRoad });
+    expect(stripSf).toBeGreaterThan(1000);
+    expect(stripSf).toBeLessThan(1300); // 100 by 12 feet, on the one side without a neighbor.
+    expect((await measure({}, { county: 'Manatee' }, { ground: noRoad })).stripSf).toBe(0);
+  }, 30000);
+
+  test('what lies far past the lot line does not change how the lawn is read', async () => {
+    const far = (east, north) => (east < -26 || east > 126 || north < -36 || north > 146 ? 'roof' : groundAt(east, north));
+    expect((await measure({}, {}, { ground: far })).inLotSf).toBe((await measure()).inLotSf);
+  }, 30000);
+
+  test('gray ground beside open water is a shore, not a road', async () => {
+    const shore = (east, north) => (north > 135 && north < 160 ? 'road' : groundAt(east, north)); // No survey points past 160.
+    const lots = [[LOT], NEIGHBORS[0], NEIGHBORS[1]];
+    expect((await measure({}, {}, { lots, ground: shore })).stripSf).toBe((await measure()).stripSf);
+  }, 30000);
+
+  test('a neighbor lot beside the home adds no strip, even with a road beyond it', async () => {
+    const lots = [[LOT], ...NEIGHBORS, [box(0, -10, 100, 0)]];
+    expect((await measure({}, {}, { lots })).stripSf).toBe(0);
   }, 30000);
 
   test('a home built after the height survey is read from the photo alone, and can still be trusted', async () => {
