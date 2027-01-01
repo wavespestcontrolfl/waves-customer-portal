@@ -711,9 +711,10 @@ export function canSubmitAppointments({
   bookingPropertyState,
   alreadySubmitting,
   addressAskPending = false,
+  homeMinutesPending = false,
   timeChosen = true,
 }) {
-  if (!timeChosen || alreadySubmitting || addressAskPending) return false;
+  if (!timeChosen || alreadySubmitting || addressAskPending || homeMinutesPending) return false;
   return !!selectedCustomer && services.length > 0 && bookingPropertyState !== 'loading';
 }
 
@@ -2360,7 +2361,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimatesLoading, setScheduleEstimatesLoading] = useState(false);
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
   const [linkedEstimate, setLinkedEstimate] = useLinkedEstimate(setServices);
-  useHomeMinutes(services, setServices, selectedCustomer, selectedBookingProperty);
+  const homeMinutesPending = useHomeMinutes(services, setServices, selectedCustomer, selectedBookingProperty);
   const autoAppliedScheduleEstimateRef = useRef(null);
   const autoLinkedOpenQuoteRef = useRef(null);
 
@@ -5449,7 +5450,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Header, footer and second-program CTA share one synchronous lock. React
   // state alone can admit two taps before the first render marks us saving.
-  const bookingFields = { selectedCustomer, services, bookingPropertyState, addressAskPending, timeChosen };
+  const bookingFields = { selectedCustomer, services, bookingPropertyState, addressAskPending, homeMinutesPending, timeChosen };
   const handleSubmit = async (separateProgram) => {
     // Codex pre-push audit P1 (round 4): the disabled attribute on the
     // primary Save button is not the only path to this handler (the
