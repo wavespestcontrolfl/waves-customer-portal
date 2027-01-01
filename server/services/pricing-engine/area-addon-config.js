@@ -113,7 +113,8 @@ function rebaseAreaAddOns(target = AREA_ADDONS) {
   target.targetMargin = DEFAULTS.targetMargin;
   target.adminPerJob = DEFAULTS.adminPerJob;
   for (const [key, defaults] of Object.entries(DEFAULTS.items)) {
-    Object.assign(target.items[key], { materialPer1000: defaults.materialPer1000, setupMin: defaults.setupMin, minPer1000: defaults.minPer1000, tiers: defaults.tiers ? [...defaults.tiers] : null }, setPrices(defaults));
+    Object.assign(target.items[key], { materialPer1000: defaults.materialPer1000, setupMin: defaults.setupMin, minPer1000: defaults.minPer1000, tiers: defaults.tiers ? [...defaults.tiers] : null });
+    for (const field of PRICE_FIELDS) if (defaults[field]) target.items[key][field] = [...defaults[field]];
   }
 }
 
