@@ -132,7 +132,7 @@ async function doneBefore(jobs, id, date, start) {
     if (last?.initiated_by !== 'customer_self_serve') return null;
     moves.add(new Date(last.created_at).getTime());
   }
-  return moves.size === 1 ? { jobs: shown(jobs, id), window: { start, end: clock(opened.window_end) }, repeated: true } : null;
+  return moves.size === 1 ? { jobs: shown(jobs, id), ids: jobs.map((job) => job.id), window: { start, end: clock(opened.window_end) }, texted: false } : null;
 }
 
 // What the single move does after its save, for each job, and one line for the office about them all. Nothing here can undo the move.
@@ -168,7 +168,7 @@ function forCustomer(err, count) {
 }
 
 /**
- * Moves this visit and its linked jobs, or none: { jobs: [{ service, start, opened }], window, repeated }. The opened one lands on
+ * Moves this visit and its linked jobs, or none: { jobs: [{ service, start, opened }], ids, window, texted }. The opened one lands on
  * `start`, the others keep their distance. Throws SCOPE_CHANGED (ask again) or LINKED_NO_FIT with nothing moved. `guard(trx)`: the
  * caller's own check once the jobs are locked.
  */
@@ -193,7 +193,7 @@ async function customerMoveTogether(svc, { stamp, date, start, onlySamePeople = 
   plans.sort((a, b) => a.window.start.localeCompare(b.window.start));
   await afterMove(svc, plans, { date, moved });
   const landed = plans.map(({ job, window }) => ({ ...job, window_start: window.start }));
-  return { jobs: shown(landed, svc.id), window: plans.find(({ job }) => same(job.id, svc.id)).window, repeated: false };
+  return { jobs: shown(landed, svc.id), window: plans.find(({ job }) => same(job.id, svc.id)).window, ids: moved.ids, texted: moved.notificationSent === true };
 }
 
 async function moveFromPage(svc, { date, start, stamp }) {

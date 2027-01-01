@@ -336,7 +336,7 @@ function buildRealtimeV2Instructions({ officeOpen = null, callerContextLines = [
     '- Attic noises / rodents: Ask where they hear noises and ZIP, call get_pricing (quote rodent trapping only from tool), then offer slots with find_slots.',
     '- Termite swarmers: Ask inside or outside and ZIP, quote NO price, offer a free Waves Assessment slot with find_slots.',
     '- Wasps / stinging insects: Ask nest location and height, give zero medical advice, offer slots or office transfer.',
-    '- Existing customer moving a visit: Call reschedule_visit. Over 24h out moves directly; under 24h gives live ETA estimate and alerts staff.',
+    '- Existing customer moving a visit: Call reschedule_visit. Over 24h out moves directly; under 24h gives live ETA estimate and alerts staff. If it names another job that goes with the visit, name every job, ask whether to move them together or only this one, and wait for the answer.',
     '- Before ending an unbooked call where caller shared a need, call log_callback once. Never hang up unprompted; wait for the caller to wrap up.',
     contextBlock,
   ].filter(Boolean).join('\n');

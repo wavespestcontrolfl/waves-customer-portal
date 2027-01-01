@@ -118,7 +118,7 @@ class RealtimeV2Bridge {
     this.markSeq = 0; this.activeItemId = null; this.activeContentIndex = 0; this.itemAudioSentMs = 0; this.itemAudioPlayedMs = 0;
     this.startedAt = this.deps.now(); this.turnIndex = 0; this.outboundGainDb = null; this.callerCtx = null; this.fromPhone = null;
     this.spokenAgentTurns = []; this.toolResults = []; this.openingAudio = []; this.writeOutcomes = { confirmedBookingAtTurn: null, confirmedRescheduleAtTurn: null, bookingPending: false };
-    this.slotRefs = new Map(); this.slotRefsByKey = new Map(); this.visitRefs = new Map();
+    this.slotRefs = new Map(); this.slotRefsByKey = new Map(); this.visitRefs = new Map(); this.linkedAsks = new Map(); this.callerTurns = 0;
     this.bookedState = false; this.pendingBooked = false; this.rescheduledState = false; this.capturedState = false; this.callbackSuppressed = false; this.spamClassified = false; this.callbackPhone = null; this.transferDone = false; this.pendingHandoff = null;
     this.capTimer = null; this.startTimer = null; this.silenceTimer = null; this.disconnectTimer = null; this.transferTimer = null;
     this._closing = false; this._finalizing = null; this.admissionPromise = this.admitCall();
@@ -281,7 +281,7 @@ class RealtimeV2Bridge {
       transport_open: () => { if (ev.sent) this.startSent = true; },
       session_ready: () => this.onSessionReady(),
       barge_in: () => this.handleBargeIn(),
-      speech_stopped: () => this.handleSpeechStopped(),
+      speech_stopped: () => { this.callerTurns += 1; this.handleSpeechStopped(); },
       response_created: () => {
         this.hasInFlightResponse = true; this.activeResponseId = ev.response?.id || this.activeResponseId;
         if (this.speechActive) { this.ignoreInterruptedAudio = true; this.adapter?.cancelResponse?.(); } else { this.ignoreInterruptedAudio = false; }
@@ -350,6 +350,7 @@ class RealtimeV2Bridge {
       resolveSlotRef: (k) => this.slotRefs.get(String(k || '').trim().toUpperCase()) || null, revokeAccountSlots: () => this.revokeSlotOwnership(),
       rememberVisit: (v) => { const k = `V${this.visitRefs.size + 1}`; this.visitRefs.set(k, v); return k; },
       resolveVisitRef: (k) => this.visitRefs.get(String(k || '').trim().toUpperCase()) || null,
+      linkedAsks: this.linkedAsks, callerTurns: this.callerTurns,
       bookingRequested: () => this.bookedState || this.pendingBooked,
       markBookingRequested: (_id, info = {}) => {
         if (info.confirmed === true) { this.bookedState = true; this.writeOutcomes.confirmedBookingAtTurn = this.turnIndex; state.confirmed = true; state.status = 'ok'; }
