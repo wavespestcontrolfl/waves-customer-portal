@@ -45,6 +45,8 @@ async function moveAll({ svc, offer, date, start, ctx }) {
     for (const id of done.ids) ctx.markRescheduled?.(id, { confirmed: true });
     return `Visits rescheduled to ${date}: ${named(done.jobs)}. Tell the caller each arrival window clearly.${done.texted ? ' A text with the new time was sent.' : ''}`;
   } catch (err) {
+    // That answer is used up: another time needs the caller to speak again.
+    askedOn(ctx).set(svc.id, { stamp: offer.stamp, turn: ctx.callerTurns });
     if (err.code === 'LINKED_NO_FIT') return `That time does not fit ${countWord(offer.jobs)} jobs, so nothing moved. Tell the caller, then offer another time from find_slots, or ask if only the ${svc.service_type} should move.`;
     if (err.code !== 'SCOPE_CHANGED') throw err;
     askedOn(ctx).delete(svc.id);
@@ -59,6 +61,8 @@ async function moveAll({ svc, offer, date, start, ctx }) {
 async function moveWithLinked({ svc, args, date, start, ctx, isLive, moveOne }) {
   const { VERIFIED_CALLER, customerOffer } = require('../linked-visits-customer');
   const offer = linkedVisitsTogetherLive() ? await customerOffer(svc, VERIFIED_CALLER) : null;
+  // "Both" never becomes one: the other job changed since the caller was asked.
+  if (args.linked === 'both' && !offer?.together) return `Nothing has moved. The other job can no longer move with the ${svc.service_type}. Tell the caller, and ask whether to move only the ${svc.service_type}. If yes, call reschedule_visit again with linked "one"; otherwise offer log_callback.`;
   if (!offer) return moveOne('');
   const stays = ` Also tell the caller: ${named(offer.jobs.filter((job) => !job.opened))} on ${dateOnlyString(svc.scheduled_date)} did not move.`;
   if (!offer.together) return moveOne(`${stays} To move that too, offer log_callback or transfer_to_office.`);

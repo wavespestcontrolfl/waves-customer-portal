@@ -573,6 +573,32 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       expect(ctx.markRescheduled).not.toHaveBeenCalled();
     });
 
+    test('after a time that did not fit, another time waits for the caller to speak again', async () => {
+      await neighbor('15:00');
+      await say();
+      callerAnswers();
+      await say('both');
+      const earlier = { resolveSlotRef: () => ({ date: next, startMinutes: 12 * 60, duration: 60 }) };
+      expect(await say('both', earlier)).toMatch(/Nothing has moved yet/);
+      expect(await say('one', earlier)).toMatch(/Nothing has moved yet/);
+      expect(await places()).toEqual(STAYED);
+      callerAnswers();
+      expect(await say('both', earlier)).toMatch(/^Visits rescheduled to/);
+    });
+
+    test.each([
+      ['was cancelled', { status: 'cancelled' }],
+      ['can no longer go along', { window_end: null }],
+    ])('"both" never moves only one: the other job %s since the question', async (_what, change) => {
+      await say();
+      callerAnswers();
+      await trx('scheduled_services').where({ id: pest.id }).update(change);
+      expect(await say('both')).toMatch(/^Nothing has moved\..*ask whether to move only the Lawn Care/);
+      expect((await places())[0]).toBe(STAYED[0]);
+      expect(await say('one')).toMatch(/^Visit rescheduled to/);
+      expect((await places())[0]).toBe(MOVED[0]);
+    });
+
     test('jobs that changed since the question are asked about again', async () => {
       await say();
       callerAnswers();
