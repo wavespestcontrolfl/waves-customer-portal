@@ -1240,5 +1240,8 @@ module.exports = {
   place,
   quoteOrder,
   RefusedError,
+  // For the look-only order reader (siteone-order-pages.js): a page of our own in this Chrome, and the signed-out check.
+  openPageInOwnerChrome,
+  assertSignedIn,
   _internals: { PRICE_JUMP_LIMIT_PERCENT, SELECTORS, URLS, PATHS, confirmationCodeOf, parseMoney, itemNumberAfterColon, orderNumberIn, numberTokens, hasToken, hasEveryToken, isDryRun, isLocalCdpUrl },
 };

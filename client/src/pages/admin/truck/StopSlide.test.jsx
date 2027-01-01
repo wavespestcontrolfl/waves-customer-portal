@@ -178,3 +178,14 @@ it('it opens as well once it is on a route, mine or someone else\'s', () => {
   expect(screen.queryByRole('button', { name: /Add stop/ })).toBeNull();
   expect(openOrder().getByRole('button', { name: 'Picked up' })).toBeTruthy();
 });
+
+it('one the store is still making is a stop as before, and a tap shows its number and what is in it, with nothing to confirm', () => {
+  noTime();
+  show({ ...store, key: 'M900000001', store: { ...store.store, order: { number: 'M900000001', products: [{ productId: null, name: 'Synthetic Gasket', amountText: 'Quantity 1' }] } } });
+  expect(screen.getByRole('button', { name: 'Add stop: Stop at SiteOne (Sarasota)' })).toBeTruthy();
+  fireEvent.click(screen.getByRole('button', { name: 'Stop at SiteOne (Sarasota)' }));
+  const order = within(screen.getByRole('dialog'));
+  expect(order.getByRole('heading', { name: 'SiteOne #M900000001' })).toBeTruthy();
+  expect(order.getByRole('listitem').textContent).toBe('Synthetic GasketQuantity 1');
+  expect(order.queryByRole('button', { name: 'Picked up' })).toBeNull();
+});
