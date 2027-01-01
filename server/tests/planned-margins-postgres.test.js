@@ -98,9 +98,11 @@ postgres('planned margins (live Postgres)', () => {
     };
     for (const step of steps) await book('Monthly Lawn Care Service', { recurring_pattern: 'monthly' }, step);
     for (const day of ['2026-02-02', '2026-03-02', '2026-04-02']) await trx('company_financials').insert({ effective_date: day, loaded_labor_rate: 30 });
+    await trx('service_product_usage').where({ service_type: 'Cockroach Treatment' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Cockroach Treatment', product_id: micros, usage_amount: 2, usage_unit: 'fl_oz', notes: '[usage:once_per_package]' });
     for (let i = 0; i < 2; i += 1) {
-      const first = await book('German Roach Cleanout', { recurring_ongoing: false });
-      await book('German Roach Cleanout', { recurring_ongoing: false, recurring_parent_id: first });
+      const first = await book('Cockroach Treatment Service', { recurring_ongoing: false });
+      await book('Cockroach Treatment Service', { recurring_ongoing: false, recurring_parent_id: first });
     }
     const asked = [];
     const note = ({ sql }) => asked.push(sql);
@@ -109,7 +111,7 @@ postgres('planned margins (live Postgres)', () => {
     const screen = await besideMade(trx, await plannedServices(trx, { now: NOW, known: margins }), margins, await offeredServices(trx));
     trx.removeListener('query', note);
     const times = (pattern) => asked.filter((sql) => pattern.test(sql)).length;
-    expect([/from "company_financials"/, /from "pricing_config"/, /from "product_aliases" where "product_id" in/, /FROM service_product_usage spu/, /from "scheduled_services" as "ps"/].map(times)).toEqual([1, 1, 1, 1, 1]);
+    expect([/from "company_financials"/, /from "pricing_config" where "config_key" = \$1 limit/, /from "product_aliases" where "product_id" in/, /FROM service_product_usage spu/, /from "scheduled_services" as "ps"/].map(times)).toEqual([1, 1, 1, 1, 1]);
     expect(screen).toEqual(await lines());
   });
 
