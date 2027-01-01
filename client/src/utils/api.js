@@ -237,12 +237,17 @@ export class ApiClient {
     });
   }
 
-  async takeFromHomeOpening(path) {
+  // One read or write. A Home read that is waiting on the opening request takes its answer from there.
+  send(path, url, options) {
+    return this.homeOpening && (options.method || 'GET') === 'GET'
+      ? this.sendFromHomeOpening(path, url, options) : this.fetchRaw(url, options);
+  }
+
+  async sendFromHomeOpening(path, url, options) {
     const requestSession = tokenSessionIdentity(this.token);
-    if (!requestSession) return null;
-    const response = await this.homeOpening.take(path);
-    this.assertSameSession(requestSession);
-    return response;
+    const opened = requestSession && await this.homeOpening.take(path);
+    if (requestSession) this.assertSameSession(requestSession);
+    return opened || this.fetchRaw(url, options);
   }
 
   async request(path, options = {}) {
@@ -265,8 +270,7 @@ export class ApiClient {
     };
 
     const execute = async () => {
-      const opened = this.homeOpening && method === 'GET' ? await this.takeFromHomeOpening(path) : null;
-      const response = opened || await this.fetchRaw(url, { ...options, headers });
+      const response = await this.send(path, url, { ...options, headers });
 
       if (!response.ok) {
         const contentType = response.headers.get('content-type') || '';
