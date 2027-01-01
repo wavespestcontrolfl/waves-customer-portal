@@ -347,6 +347,12 @@ async function customerKnownByNumber(customerId, to) {
 }
 
 async function findSingleCustomerForPhone(phone) {
+  return (await findSingleCustomersForPhones([phone])).get(phone) || null;
+}
+
+// The one customer behind each number, read together: Map(phone → customer). A number with no match, or with more than
+// one, is left out.
+async function findSingleCustomersForPhones(phones) {
   // Full-digit match on every stored format the number could plausibly be
   // ('+19415551234', '9415551234', '(941) 555-1234' all match the same
   // NANP line), via the same NANP-vs-international candidate set the
@@ -355,20 +361,27 @@ async function findSingleCustomerForPhone(phone) {
   // resolve to an unrelated US customer that merely shared its last ten
   // digits (codex #4213 P2; the wrong-customer-attach incident this rule
   // exists to prevent).
-  const candidates = phoneMatchDigits(phone);
-  if (!candidates.length) return null;
+  const candidates = new Map(phones.map((phone) => [phone, phoneMatchDigits(phone)]));
+  const wanted = [...new Set([...candidates.values()].flat())];
+  const found = new Map();
+  if (!wanted.length) return found;
 
-  const matches = await db('customers')
+  const rows = await db('customers')
     .whereNull('deleted_at')
-    .whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY (?::text[])", [candidates])
-    .orderBy('updated_at', 'desc')
-    .limit(2);
-
-  if (matches.length === 1) return matches[0];
-  if (matches.length > 1) {
-    logger.warn(`[admin-call] ${matches.length} customers share outbound phone ${maskPhone(phone)}; require selected customerId to link call_log`);
+    .whereRaw("regexp_replace(COALESCE(phone, ''), '[^0-9]', '', 'g') = ANY (?::text[])", [wanted]);
+  const byDigits = new Map();
+  for (const row of rows) {
+    const digits = String(row.phone).replace(/[^0-9]/g, '');
+    byDigits.set(digits, [...(byDigits.get(digits) || []), row]);
   }
-  return null;
+  for (const [phone, digits] of candidates) {
+    const matches = [...new Set(digits)].flatMap((d) => byDigits.get(d) || []);
+    if (matches.length === 1) found.set(phone, matches[0]);
+    if (matches.length > 1) {
+      logger.warn(`[admin-call] ${matches.length} customers share outbound phone ${maskPhone(phone)}; require selected customerId to link call_log`);
+    }
+  }
+  return found;
 }
 
 function customerDisplayName(customer) {
@@ -405,11 +418,11 @@ async function resolveSmsLogCustomerFallbacks(rows) {
   const { resolveSavedHouseholdSmsContactsBatch } = require('../services/sms-household-link');
   const resolved = new Map();
   const householdPhones = new Map();
-  await Promise.all([...unlinkedPhones.entries()].map(async ([key, phone]) => {
-    const customer = await findSingleCustomerForPhone(phone);
-    if (customer) resolved.set(key, customer);
+  const customers = await findSingleCustomersForPhones([...unlinkedPhones.values()]);
+  for (const [key, phone] of unlinkedPhones) {
+    if (customers.has(phone)) resolved.set(key, customers.get(phone));
     else householdPhones.set(key, phone);
-  }));
+  }
   for (const [key, phone] of linkedOtherPhones.entries()) {
     if (!unlinkedPhones.has(key)) householdPhones.set(key, phone);
   }
