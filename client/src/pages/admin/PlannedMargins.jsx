@@ -160,7 +160,7 @@ function Lines({ service, target }) {
   const [open, setOpen] = useState(false);
   return (
     <PricingRow name={service.label || service.name} facts={notesOf(service)} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={service} target={target} />}>
-      <div className="border-b border-hairline pb-4">
+      <div className="border-b border-[color:var(--border-default)] pb-4">
         <Why why={whyUnder(service)} />
         <Visits made={service.made} />
         {service.lines.map((line) => <Row key={line.key} service={line} target={target} />)}
@@ -172,7 +172,7 @@ function Lines({ service, target }) {
 /** A heading with the total of its rows, and the rows. It opens nothing. */
 function Group({ group: { name, rows, total }, target }) {
   return (
-    <section aria-label={name} className="border-t border-hairline pb-1 [&>div:last-child_.border-b]:border-b-0">
+    <section aria-label={name} className="border-t border-[color:var(--border-default)] pb-1 [&>div:last-child_.border-b]:border-b-0">
       <div className={cn(COLUMNS, "pt-3 text-14 font-semibold text-ink-secondary")}>
         <h3 className="m-0 text-14 font-semibold">{name}</h3>
         <span className="text-right">{total && <Percent value={total.should.marginPct} target={target} />}</span>
@@ -205,7 +205,7 @@ export default function PlannedMargins({ services, target }) {
     <Card role="group" aria-label="Contribution margin" className="max-w-[720px] overflow-hidden">
       <Heads>Contribution margin</Heads>
       {groups.map((group) => <Group key={group.name} group={group} target={target} />)}
-      {idle.length > 0 && <div className="border-t border-hairline"><Idle services={idle} target={target} /></div>}
+      {idle.length > 0 && <div className="border-t border-[color:var(--border-default)]"><Idle services={idle} target={target} /></div>}
     </Card>
   );
 }
