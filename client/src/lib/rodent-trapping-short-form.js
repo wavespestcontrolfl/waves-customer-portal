@@ -9,6 +9,7 @@
 import shortForm from '../../../shared/rodent-trapping-short-form.json';
 import { SETUP_INCOMPATIBLE_TRAP_ACTIONS } from './typed-findings-rules';
 import { stationAutoCounts, stationCheckEntry } from './station-checks';
+import { ownPartOf } from './shared-note';
 import { DENIED_BEFORE, OTHER_DAY, clausesOf, namesStated, reportLines, sentencesOf } from './termite-short-form';
 
 export const RODENT_TRAPPING_TYPE = 'rodent_trapping';
@@ -136,9 +137,10 @@ export const saysTrapWork = (sentence) => sentence.replace(DAY_FIRST, '$1').spli
 const OTHER_VISITS = /\b(?:ants?|(?:cock)?roach(?:es)?|spiders?|webs?|wasps?|bees?|fleas?|ticks?|silverfish|earwigs?|millipedes?|insects?|bugs?|mosquito(?:e?s)?|termites?|stations?|lawn|turf|grass|weeds?|sedge|palms?|trees?|shrubs?|hedges?|(?:glue|sticky)\s+(?:traps?|boards?))\b/i;
 const RODENT = /\b(?:rats?|mouse|mice|rodents?)\b/i;
 
-/** readTrappingNote for a note that is also about the stop's other visits: their sentences are left out. */
-export const readTrappingStopNote = (note) => readTrappingNote(sentencesOf(note)
-  .filter((sentence) => !OTHER_VISITS.test(sentence) || RODENT.test(sentence) || TRAPS.test(sentence)).join('. '));
+const THIS_VISIT = new RegExp(`${RODENT.source}|${TRAPS.source}`, 'i');
+
+/** readTrappingNote for a note that is also about the stop's other visits: what is about them is left out. */
+export const readTrappingStopNote = (note) => readTrappingNote(ownPartOf(note, { own: THIS_VISIT, others: OTHER_VISITS }));
 
 /** The trap work this visit can record: traps going out today cannot have been reset or moved. */
 export const workFor = (visit, work) => (visit === 'set' ? work.filter((name) => !SETUP_INCOMPATIBLE_TRAP_ACTIONS.includes(name)) : work);

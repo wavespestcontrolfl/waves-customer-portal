@@ -285,7 +285,7 @@ const isElsewhere = (part) => ELSEWHERE.test(part.replace(/\bbath\s+traps?\b/i, 
 const TERMITE_WORK = /\b(?:termites?|subterraneans?|formosans?|drywoods?|frass|(?:mud|shelter)\s+(?:tubes?|tubing)|trench(?:ed|ing)?|rodded)\b/i;
 // What any visit does: this one's only where the same part names it.
 const ANY_VISIT = /\b(?:treated|sprayed|applied|dusted|swept)\b/i;
-const QUALIFIERS = new RegExp(`${DENIED_BEFORE.source}|${OTHER_DAY.source}`, 'gi');
+export const QUALIFIERS = new RegExp(`${DENIED_BEFORE.source}|${OTHER_DAY.source}`, 'gi');
 
 /** Of a stop's note, what is about the termite treatment. What is taken out leaves its "no" and "next week", so those still count. */
 export function treatmentPartOf(note) {
@@ -354,7 +354,7 @@ function splitAdvice(sentence) {
   const [before, ...advice] = sentence.split(ADVICE_START);
   return DENIED_BEFORE.test(before) || QUALIFIED.test(before) ? [sentence] : [before, advice.join('')];
 }
-const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
+export const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
 const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|activity|infestations?|galler(?:y|ies))\b/i;
 // Words the server's customer-copy screen (customerCopyViolations) refuses on a report. A
 // line with one is left off, and the sheet names the word so the tech can reword it.
@@ -494,7 +494,7 @@ export function readInspectionNote(note) {
 }
 
 // On a stop's shared note: behind a hedge or under a station is a place, not that visit's work.
-const PLACED_BY = /\b(?:behind|under|near|beside|past|around|along|next\s+to|blocked\s+by)\s+(?:the\s+|an?\s+)?(?:\w+\s+)?(?:trees?|shrubs?|palms?|hedges?|irrigation|sprinklers?|stations?|traps?|drains?|lawn|grass)\b/gi;
+export const PLACED_BY = /\b(?:behind|under|near|beside|past|around|along|next\s+to|blocked\s+by)\s+(?:the\s+|an?\s+)?(?:\w+\s+)?(?:trees?|shrubs?|palms?|hedges?|irrigation|sprinklers?|stations?|traps?|drains?|lawn|grass)\b/gi;
 const TERMITE_WORD = /\b(?:termites?|subterraneans?|formosans?|drywoods?|dampwoods?)\b/i;
 const OF_STATIONS = /\b(?:stations?|bait\w*|trelona)\b/i;
 const TERMITE_SIGN = /\b(?:swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|galler(?:y|ies))\b/i;

@@ -10,6 +10,7 @@ import { submittedAmount } from './measure-units';
 import { hasAmount } from './fast-complete-products';
 import { floor2, gallonsRecord } from './amount-gallons';
 import { GALLON_CHOICES, gallonsOf } from './lawn-weed-gallons';
+import { ownPartOf } from './shared-note';
 import { OTHER_DAY, REPORTED, clausesOf, namesStated, placeClauses, reportLines, sentencesOf } from './termite-short-form';
 
 export const MOSQUITO_SHORT_FORM = 'mosquito';
@@ -171,10 +172,12 @@ export function readMosquitoNote(note) {
 }
 
 // On a stop's shared note: "sprayed the lanai for ants" is the pest visit's, and its places are not where mosquitoes were treated.
-const OTHER_VISITS = /\b(?:ants?|(?:cock)?roach(?:es)?|spiders?|webs?|wasps?|bees?|hornets?|fleas?|ticks?|silverfish|earwigs?|millipedes?|termites?|rodents?|rats?|mice|mouse|traps?|bait\w*|weeds?|sedge|fungus|fertili[sz]\w*|trenched|rodded)\b/i;
+const OTHER_VISITS = /\b(?:pests?|ants?|(?:cock)?roach(?:es)?|spiders?|webs?|wasps?|bees?|hornets?|fleas?|ticks?|flies|silverfish|earwigs?|millipedes?|termites?|rodents?|rats?|mice|mouse|traps?|bait\w*|weeds?|sedge|fungus|fertili[sz]\w*|trenched|rodded|white\s?fl(?:y|ies)|aphids?|mealy\s?bugs?|scale|mites?|chinch\s?bugs?|grubs?)\b/i;
 const MOSQUITO_VISIT = /\bmosquito(?:e?s)?\b/i;
-/** readMosquitoNote for a note that is also about the stop's other visits: their sentences are left out. */
-export const readMosquitoStopNote = (note) => readMosquitoNote(sentencesOf(note).filter((sentence) => !OTHER_VISITS.test(sentence) || MOSQUITO_VISIT.test(sentence)).join('. '));
+// Water dumped, or anything that names no place, puts nothing in the wrong place.
+const isHarmless = (words) => ABOUT_WATER.test(words) || !PLACE_PHRASES.some(([, phrase]) => phrase.test(words));
+/** readMosquitoNote for a note that is also about the stop's other visits: what is about them is left out. */
+export const readMosquitoStopNote = (note) => readMosquitoNote(ownPartOf(note, { own: MOSQUITO_VISIT, others: OTHER_VISITS, keeps: isHarmless }));
 
 // ── the record ──────────────────────────────────────────────────────────────
 const TARGETS = ['Mosquitoes'];

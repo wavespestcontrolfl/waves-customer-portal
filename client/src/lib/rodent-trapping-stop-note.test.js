@@ -41,3 +41,13 @@ test('the trapping record leaves out what the note says of the other visits', ()
     found: ['Roof rat droppings in the attic.', 'Moved 2 traps.'], advice: ['Recommend sealing the roof gap.'],
   });
 });
+
+describe('one sentence about two visits gives the trapping report only its own part', () => {
+  test.each([
+    ['Roach droppings in the kitchen, set two rat traps in the attic.', { evidence: [], found: ['Set two rat traps in the attic.'] }],
+    ['Sprayed the kitchen for ants and found rat droppings in the attic.', { evidence: ['Droppings'], found: ['Found rat droppings in the attic.'] }],
+    ['No ants inside, found rat droppings in the attic.', { evidence: ['Droppings'], found: ['Found rat droppings in the attic.'] }],
+    ['Rat droppings near the trees, sprayed for spiders.', { evidence: ['Droppings'], found: ['Rat droppings near the trees.'] }],
+    ['Set two rat traps in the attic, recommend trimming the trees.', { advice: ['Recommend trimming the trees.'] }],
+  ])('"%s"', (note, read) => expect(readTrappingStopNote(note)).toMatchObject(read));
+});

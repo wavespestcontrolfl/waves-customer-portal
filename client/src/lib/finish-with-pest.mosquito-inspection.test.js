@@ -58,8 +58,25 @@ test.each([
   ['tree_shrub', 'Recommend fertilizing the palms.'], ['tree_shrub', 'Trees and shrubs will be fed next week.'], ['tree_shrub', 'Customer asked about trees and shrubs.'],
 ])('work still to come does not finish the %s visit: "%s"', (type, note) => expect(noteNamesVisit(type, note)).toBe(false));
 
-test('a mosquito record takes no place treated for another visit', () => {
-  expect(readMosquitoStopNote('Sprayed the lanai for ants. Sprayed the fence line for mosquitoes.').zones).toEqual(['Fence lines']);
+describe('a mosquito record takes no place treated for another visit', () => {
+  test.each([
+    ['Sprayed the lanai for ants. Sprayed the fence line for mosquitoes.', ['Fence lines']],
+    // One sentence can be about two visits.
+    ['Sprayed the lanai for ants, and sprayed the fence line for mosquitoes.', ['Fence lines']],
+    ['Sprayed the fence line for mosquitoes and treated the lanai for spiders.', ['Fence lines']],
+    ['Treated the shrubs for whiteflies, sprayed the patio for mosquitoes.', ['Patio / outdoor furniture areas']],
+    ['Sprayed the lanai for ants, sprayed the shrubs, fence line and back yard for mosquitoes.', ['Shrubs & ornamentals', 'Fence lines']],
+    ['Sprayed the shrubs, the fence, and treated the lanai for ants and mosquitoes.', ['Shrubs & ornamentals', 'Fence lines', 'Lanai exterior']],
+    ['Treated the patio for fleas and mosquitoes.', ['Patio / outdoor furniture areas']],
+    ['No ants inside, fogged the fence line for mosquitoes.', ['Fence lines']],
+    // Whose the patio is cannot be told, so it stays out.
+    ['Sprayed the lanai for ants, sprayed the patio, sprayed the fence line for mosquitoes.', ['Fence lines']],
+    ['Next week spray for ants and treated the fence line for mosquitoes.', ['Fence lines']],
+  ])('"%s"', (note, zones) => expect(readMosquitoStopNote(note).zones).toEqual(zones));
+  test('water dumped between two visits\u2019 work still counts', () => {
+    expect(readMosquitoStopNote('Sprayed the fence line for mosquitoes, dumped two buckets of water, and sprayed the lanai for ants.'))
+      .toMatchObject({ zones: ['Fence lines'], sources: ['Buckets'], water: 'dumped' });
+  });
 });
 
 describe('a termite inspection reads only its own part of a stop\u2019s note', () => {
