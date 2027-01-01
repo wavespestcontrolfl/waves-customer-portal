@@ -8,23 +8,6 @@ export const plural = (n, noun) => `${n.toLocaleString("en-US")} ${noun}${n === 
 
 export const PLENTY = 30; // under this many visits a margin says that they are few, and leads no chart
 
-/** A service whose margin can be judged: plenty of visits, and under a third of them with no product cost or no time. */
-const sure = ({ visits, noProducts, noTime }) => visits >= PLENTY && Math.max(noProducts, noTime) * 3 < visits;
-
-/** The services that keep the most points less than they should, largest gap first, by the Should and Made their rows show. One with few visits is not judged. */
-export function underPlan(services) {
-  const points = (basis) => Math.round(basis.marginPct);
-  const short = services.filter(({ should, made }) => should && made?.marginPct != null && sure(made))
-    .map((service) => ({ ...service, gap: points(service.should) - points(service.made) })).filter(({ gap }) => gap > 0).sort((a, b) => b.gap - a.gap).slice(0, 4);
-  if (!short.length) return null;
-  const [{ name, should, made }] = short;
-  return {
-    say: `${name} earns ${points(made)}% against a ${points(should)}% target`,
-    sub: "Points below target",
-    rows: short.map((service) => row(service.key, service.name, service.gap, CHART_BAR, String(service.gap))),
-  };
-}
-
 /** What the office bills took out of what one month's visits kept. */
 export function afterOffice({ month, bills, buyer }) {
   if (!buyer) return null;
@@ -37,7 +20,6 @@ export function afterOffice({ month, bills, buyer }) {
     rows: [
       row("kept", "Contribution profit", Math.max(0, buyer.kept), CHART_BAR, money(buyer.kept)),
       row("bills", "Office overhead", bills, CHART_BAR_SOFT, money(bills)),
-      row("after", "After office overhead", Math.max(0, buyer.after), CHART_BAR, money(buyer.after)),
     ],
   };
 }

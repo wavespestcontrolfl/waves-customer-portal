@@ -62,7 +62,7 @@ function Year({ value, old }) {
         <div className="max-w-[720px]">
           <Line name="Revenue" from={plural(total.visits, "visit")} value={money(total.billed)} />
           <Line name="Cost" from={total.ahead > 0 ? `${plural(total.ahead, "booked visit")} at plan, no callbacks` : "Labor, driving, products"} value={money(total.cost)} />
-          <Line name="Contribution profit" strong from="Before office overhead" value={money(total.kept)} />
+          <Line name="Contribution profit" strong value={money(total.kept)} />
           <Line name="Discounts given" value={money(total.discounts)} />
           {unbilled.customers > 0 && <Line name="Never billed" from={`${plural(unbilled.customers, "customer")}, in the cost above`} value={money(unbilled.cost)} />}
         </div>

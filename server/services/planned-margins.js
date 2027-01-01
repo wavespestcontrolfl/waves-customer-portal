@@ -53,9 +53,9 @@ const SERVICES = [
   { key: 'pest_monthly', plan: 'Monthly', booked: 'Monthly Pest Control Service', services: { pest: { frequency: 'monthly' } }, list: 'Monthly Pest Control', area: 'home' },
   // Owner 2026-12-30: a one-time visit is the same as a plan's first one. It bills about twice as much, so it is no part of Pest.
   { key: 'one_time_pest', booked: 'One-Time Pest Control Service', services: { oneTimePest: {} }, list: 'Quarterly Pest Control', area: 'home' },
-  { key: 'lawn_9', plan: '9 visits', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
-  { key: 'lawn_12', plan: '12 visits', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
-  { key: 'tree_shrub', plan: '6 visits', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
+  { key: 'lawn_9', plan: '9 a year', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
+  { key: 'lawn_12', plan: '12 a year', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
+  { key: 'tree_shrub', plan: '6 a year', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
   { key: 'mosquito', plan: 'Monthly', booked: 'Monthly Mosquito Control Service', services: { mosquito: { tier: 'monthly12' } }, list: 'Mosquito Treatment - Monthly Plan', area: 'lot' },
   { key: 'rodent_bait', plan: 'Quarterly', booked: 'Quarterly Rodent Bait Station Service', services: { rodentBait: {} }, list: 'Rodent Bait', area: 'home' },
   { key: 'termite_bait', plan: 'Yearly', booked: 'Annual Termite Active Bait Station Service', services: { termiteBait: NEW_TERMITE_BAIT_OFFER }, products: termiteBaitProducts },

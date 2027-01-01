@@ -8,8 +8,8 @@ import SmoothLine from "../../components/dashboard/SmoothLine";
 import { BesideProductPhoto, ProductPhotoById } from "../../components/ProductPhoto";
 import PricingRow from "../../components/admin/PricingRow";
 import { longMonth } from "../../components/dashboard/slide-parts";
-import { PLENTY, money, monthProduct, plannedProduct, plural, problem, underPlan } from "./margin-heads";
-import { lacking, marginRows, whyUnder } from "./margin-groups";
+import { PLENTY, money, monthProduct, plannedProduct, plural, problem } from "./margin-heads";
+import { lacking, marginRows, underPlan, whyUnder } from "./margin-groups";
 
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_62px_80px] items-baseline gap-x-3 pl-4 pr-12"; // the arrow's room stays free, so figures line up
 const cents = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
@@ -28,14 +28,23 @@ function Count({ of, part, what, alert }) {
   return <p className={cn("u-nums m-0 px-4 pb-1 text-14", (alert ?? of[part] * 3 >= of.visits) ? "text-alert-fg" : "text-ink-secondary")}>{`${of[part]} of ${of.visits} ${what}`}</p>;
 }
 
-const Visits = ({ made }) => made && <Line name={made.visits < PLENTY ? "Visits, low volume" : "Visits"} made={made.visits.toLocaleString("en-US")} />;
+/** The visits that Actual is of, and how many more have no target to hold them to. */
+const Visits = ({ made, outside }) => made && (
+  <>
+    <Line name={made.visits < PLENTY ? "Visits, low volume" : "Visits"} made={made.visits.toLocaleString("en-US")} />
+    {outside > 0 && <p className="u-nums m-0 px-4 pb-1 text-14 text-ink-secondary">{`${outside} more without a lawn size or plan`}</p>}
+  </>
+);
+
+const Heads = ({ children }) => <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span className="whitespace-nowrap">{children}</span><span className="text-right">Target</span><span className="text-right">Actual</span></div>;
 
 function Costs({ should, made, trips }) {
   const both = (part, show) => ({ should: should && show(should[part]), made: made && show(made[part]) });
   return (
     <div>
-      <Line name={trips > 1 ? "Revenue a visit" : "Revenue"} {...both("price", cents)} />
-      <Count of={made} part="noGoal" what="without a lawn size or plan, not in Target" />
+      <Heads>Average visit</Heads>
+      <Line name="Revenue" {...both("price", cents)} />
+      <Count of={made} part="noGoal" what="without a lawn size or plan" />
       <Count of={made} part="unbilled" what="visits billed $0" alert={!(trips > 1)} />
       <Line name="Time on site" {...both("minutes", minutes)} />
       <Count of={made} part="estimatedTime" what="estimated" alert={false} />
@@ -50,7 +59,6 @@ function Costs({ should, made, trips }) {
       {Boolean(made?.fees || made?.feesUnknown) && <Line name="Payment fees" made={cents(made.fees)} />}
       <Count of={made} part="feesUnknown" what="with a fee not known" alert={false} />
       <Line name="Contribution profit" strong {...both("kept", cents)} />
-      <Visits made={made} />
     </div>
   );
 }
@@ -118,8 +126,8 @@ function notesOf({ made, waiting }) {
 
 const Why = ({ why }) => why && <Exhibit card={false} className="px-4 pb-3 pt-3" headline={why}><BarRows rows={why.rows} /></Exhibit>;
 
-/** The job a goal is for. The price is for the whole job, as it is sold. */
-const Goal = ({ service: { should, size, trips = 1 } }) => should && size && <p className="u-nums m-0 px-4 pb-1 text-14 text-ink-secondary">{`Target: ${money(should.price * trips)}, ${size}`}</p>;
+/** The job a target is for, with the price of the whole job where it takes more than one visit: the table has the price of one. */
+const Goal = ({ service: { should, size, trips = 1 } }) => should && size && <p className="u-nums m-0 px-4 pb-1 text-14 text-ink-secondary">{`Target: ${trips > 1 ? `${money(should.price * trips)}, ` : ""}${size}`}</p>;
 
 function Service({ service, target }) {
   const { name, label, single, should, made, months, sampleLawn, items, trips = 1 } = service;
@@ -128,7 +136,7 @@ function Service({ service, target }) {
     <PricingRow name={label || name} facts={notesOf(service)} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={service} target={target} />}>
       <div className="space-y-3 pb-4">
         {single && <Why why={whyUnder(service)} />}
-        <Goal service={service} />
+        <div><Goal service={service} /><Visits made={made} outside={service.outside} /></div>
         <Costs should={should} made={made} trips={trips} />
         {months && <Months months={months} lawn={sampleLawn} target={target} />}
         {items?.length > 0 && <div>{items.map((product) => <Product key={product.id} product={product} />)}</div>}
@@ -152,7 +160,7 @@ function Lines({ service, target }) {
   const [open, setOpen] = useState(false);
   return (
     <PricingRow name={service.label || service.name} facts={notesOf(service)} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={service} target={target} />}>
-      <div className="border-b border-zinc-200 pb-4">
+      <div className="border-b border-hairline pb-4">
         <Why why={whyUnder(service)} />
         <Visits made={service.made} />
         {service.lines.map((line) => <Row key={line.key} service={line} target={target} />)}
@@ -164,11 +172,11 @@ function Lines({ service, target }) {
 /** A heading with the total of its rows, and the rows. It opens nothing. */
 function Group({ group: { name, rows, total }, target }) {
   return (
-    <section aria-label={name} className="border-t border-zinc-200 pb-2 [&>div:last-child_.border-b]:border-b-0">
-      <div className={cn(COLUMNS, "pb-1 pt-4 text-18 font-semibold text-ink-primary")}>
-        <h3 className="m-0 text-18 font-semibold">{name}</h3>
-        <span className="text-right text-16">{total && <Percent value={total.should.marginPct} target={target} />}</span>
-        <span className="text-right text-16">{total && <Made made={total.made} target={target} />}</span>
+    <section aria-label={name} className="border-t border-hairline pb-1 [&>div:last-child_.border-b]:border-b-0">
+      <div className={cn(COLUMNS, "pt-3 text-14 font-semibold text-ink-secondary")}>
+        <h3 className="m-0 text-14 font-semibold">{name}</h3>
+        <span className="text-right">{total && <Percent value={total.should.marginPct} target={target} />}</span>
+        <span className="text-right">{total && <Made made={total.made} target={target} />}</span>
       </div>
       {rows.map((service) => <Row key={service.key} service={service} target={target} />)}
     </section>
@@ -185,9 +193,9 @@ function Idle({ services, target }) {
   );
 }
 
-/** How far the visits stay under their targets, largest first. Null when none does. */
-export function UnderPlan({ services }) {
-  const head = underPlan(marginRows(services).rows);
+/** How many dollars the visits stay under their targets, largest first. Null when none does. */
+export function UnderPlan({ services, months }) {
+  const head = underPlan(marginRows(services).rows, months);
   return head && <Exhibit headline={head}><BarRows rows={head.rows} /></Exhibit>;
 }
 
@@ -195,9 +203,9 @@ export default function PlannedMargins({ services, target }) {
   const { groups, idle } = marginRows(services);
   return (
     <Card role="group" aria-label="Contribution margin" className="max-w-[720px] overflow-hidden">
-      <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span className="whitespace-nowrap">Contribution margin</span><span className="text-right">Target</span><span className="text-right">Actual</span></div>
+      <Heads>Contribution margin</Heads>
       {groups.map((group) => <Group key={group.name} group={group} target={target} />)}
-      {idle.length > 0 && <div className="border-t border-zinc-200"><Idle services={idle} target={target} /></div>}
+      {idle.length > 0 && <div className="border-t border-hairline"><Idle services={idle} target={target} /></div>}
     </Card>
   );
 }
