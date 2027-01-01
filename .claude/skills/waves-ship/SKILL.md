@@ -88,6 +88,7 @@ status being green.
   use it only when those effects and that base match the authorized task.
 
 ### 2. Before every commit
+- Portal code: the change follows [the speed rules](../../../docs/speed-rules.md), and the before and after numbers are ready for the PR body.
 - `git branch --show-current` — auto-applied CLAUDE.md edits and parallel sessions can silently flip HEAD.
 - Stage explicit paths. Never `git add -A` (the external Codex process leaves stray files, and a live-edit fetch-stub under `client/public/__stub/` is REAL prod payload — a stub once reached the public repo and forced a token rotation; gitignore `client/public/__stub/` in every worktree that uses the rig BEFORE the first commit).
 - Write the commit message from a FILE (`git commit -F`), never reconstructed from `git log` — squash-merge uses the COMMIT MESSAGE, not the PR title, so this text is what lands on main.
