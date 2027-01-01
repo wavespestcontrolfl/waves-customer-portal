@@ -13,7 +13,7 @@ jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../
 const { raiseAdminAlert, composeAdminAlert } = require('../services/admin-alert-compose');
 const logger = require('../services/logger');
 const { READ_JOB, orderReadDue, saveOrders, readAccountOrders, accountOrders } = require('../services/procurement/siteone-account-orders');
-const { readyOrders, openOrders, readyLines } = require('../services/procurement/siteone-ready');
+const { readyOrders, openOrders, readyLines, endCollectedStops } = require('../services/procurement/siteone-ready');
 const { returnCanceledOrders } = require('../services/procurement/siteone-canceled');
 const { readPickups } = require('../services/truck-day');
 const { buildOrderCart } = require('../services/procurement/order-cart');
@@ -233,6 +233,18 @@ const SKIP = !process.env.DATABASE_URL;
       await save([order('M900000002', { status: 'Canceled' })]);
       await pass();
       expect(await status()).toBe('dismissed');
+    });
+
+    test('a canceled one that had been ready does not end the stop of another still being made there, in the order the pass runs', async () => {
+      const sam = await insert('technicians', { name: 'Sam Sample', email: `${randomUUID()}@example.invalid`, role: 'technician', active: true });
+      const stop = await insert('calendar_reminders', { kind: 'reminder', title: 'Stop at SiteOne (Sarasota)', reminder_date: '2027-01-11', reminder_time: '13:00', duration_minutes: 15, assigned_to_id: sam, created_by_id: sam, status: 'active', stop_key: 'siteone:9', lat: 27.4, lng: -82.4, created_at: at('08T12:00:00') });
+      const both = async () => { await endCollectedStops({ conn: mockTrx, now: NOW }); await pass(); return (await mockTrx('calendar_reminders').where({ id: stop }).first('status')).status; };
+      await ready('M900000001', at('08T13:00:00'));
+      await save([order('M900000001'), order('M900000002')]);
+      await save([order('M900000001', { status: 'Canceled' }), order('M900000002')]);
+      expect(await both()).toBe('active');
+      await save([order('M900000002', { status: 'Canceled' })]);
+      expect(await both()).toBe('dismissed');
     });
 
     test('what was canceled before the first look is old news, and a pass that fails is done again', async () => {

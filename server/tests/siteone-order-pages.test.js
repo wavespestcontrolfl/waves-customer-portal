@@ -78,7 +78,7 @@ test('the list: a PO line, no invoice and an unknown status are all read', () =>
 });
 
 test('a row it cannot read is left out and told; another account, or no row at all, stops the read', () => {
-  const skipped = jest.fn();
+  const skipped = jest.fn(() => ({ a: 'logger, which Winston answers with' }));
   expect(parseOrderList(LIST.replace('January 8, 2027', 'Soon'), ACCOUNT, skipped).map(({ number }) => number)).toEqual(['M900000003', 'M900000002']);
   expect(skipped).toHaveBeenCalledTimes(1);
   expect(() => parseOrderList(LIST, '7654321')).toThrow('not our account');
@@ -136,6 +136,10 @@ test.each([
   await expect(readOrderPages({ env, connect, tryMs: 0, wants: async () => [] })).rejects.toThrow(message);
   expect(opened).toHaveLength(1);
   expect(page.close).toHaveBeenCalledTimes(1);
+});
+
+test('with no stand-in, it connects to the Chrome at that address itself', async () => {
+  await expect(readOrderPages({ env: { ...env, SITEONE_CDP_URL: 'http://127.0.0.1:9' }, wants: async () => [] })).rejects.toThrow(/Chrome is not reachable on http:\/\/127\.0\.0\.1:9: .*ECONNREFUSED/s);
 });
 
 test('nothing in it can click, type or reach the cart', () => {
