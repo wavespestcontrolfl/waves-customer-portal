@@ -3,6 +3,7 @@ import { AlertTriangle, CheckCircle2 } from "lucide-react";
 import { ActionFeedback, Button, Card, Field, Select, cn, CardBody } from "../../../components/ui";
 import {
   codeWords,
+  checkWords,
   Section,
   formatDate,
   formatDay,
@@ -112,7 +113,7 @@ function ContentDecisions({ selected, view, reviewNote, setReviewNote, loading, 
   );
 }
 
-const listed = (codes) => (codes || []).join(", ");
+const listed = (codes) => (codes || []).map(checkWords).join(", ");
 
 function uniquenessResult(gate) {
   if (!gate.uniqueness_failures?.length && gate.uniqueness_ok === false) return "failed";
@@ -132,7 +133,7 @@ function scoreResult({ quality_score: score, quality_min_score: minimum }) {
 function Finding({ finding }) {
   return (
     <div className="text-alert-fg">
-      <span className="font-medium">{[finding.severity, finding.code].filter(Boolean).join(" ")}</span>: {finding.message}
+      <span className="font-medium">{[finding.severity, checkWords(finding.code)].filter(Boolean).join(" ")}</span>: {finding.message}
     </div>
   );
 }
@@ -152,8 +153,8 @@ function GateSummary({ selected }) {
     >
       <div className="grid gap-1 text-14 text-ink-secondary">
         <div>Score: <span className="tabular-nums text-ink-primary">{scoreResult(gate)}</span></div>
-        <GateLine label="Hard" value={listed(gate.hard_failures)} />
-        <GateLine label="Soft" value={listed(gate.soft_failures)} failed={false} />
+        <GateLine label="Failed" value={listed(gate.hard_failures)} />
+        <GateLine label="Failed, not blocking" value={listed(gate.soft_failures)} failed={false} />
         <GateLine label="Uniqueness" value={uniquenessResult(gate)} />
         <GateLine label="Topic targeting" value={gate.topic_ok === false && "failed"} />
         {(gate.topic_findings || []).map((finding, i) => <Finding key={`topic-${i}`} finding={finding} />)}
@@ -189,7 +190,7 @@ function SeoCompletion({ seoCompletion }) {
                 className={cn("text-14 leading-snug", finding.severity === "P0" ? "text-alert-fg" : "text-ink-secondary")}
               >
                 <span className="font-medium">
-                  {finding.severity} {finding.code}
+                  {finding.severity} {checkWords(finding.code)}
                 </span>
                 : {finding.message}
               </div>

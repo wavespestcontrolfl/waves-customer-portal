@@ -474,7 +474,7 @@ export default function PortalInboxTabV2({ onCount, onMutate }) {
           replies: d.replies === true, answerByText: d.answerByText === true,
         });
       })
-      .catch((err) => { if (seq === loadSeq.current) setLoadError(isRateLimitError(err) ? RATE_LIMITED : "Failed to load."); });
+      .catch((err) => { if (seq === loadSeq.current) setLoadError(isRateLimitError(err) ? RATE_LIMITED : "Could not load this list."); });
   }, []);
 
   useEffect(() => { load(); }, [load]);
