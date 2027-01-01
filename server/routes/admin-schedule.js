@@ -17039,6 +17039,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // The edited visit's add-ons are judged at the destination as the save will leave them (its rows are replaced below).
       // (It rides the plan: `editedVisit`, read by appointment-address assertAreaAddOnLimitsAtDestination.)
       if (addressPlan) addressPlan.editedVisit = { id: req.params.id, ownKey: updates.service_key_snapshot, scheduledDate: updates.scheduled_date, rowKeys: Array.isArray(replaceAddons) ? replaceAddons.map((line) => line && line.serviceKey) : undefined };
+      await require('../services/linked-left-behind').keepOldSlot(trx, req.params.id, updates, req.technicianId);
       if (addressPlan) addressUpdatedIds = await applyAppointmentAddress(trx, addressPlan, req.technicianId);
 
       if (reassignSeenVisitId !== undefined) await assertStillUnsharedForReassign(trx, req.params.id, reassignSeenVisitId);
@@ -17626,7 +17627,6 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         await assertAreaAddOnEdit(trx, req.params.id, { updates, replaceAddons, addressPlan });
         await assertRefillPropertyCurrent(trx, req.params.id, { replaceAddons, updates });
         await areaAddOnRows.clearOwnAreaAddOnScopeOnServiceChange(trx, req.params.id, updates);
-        await require('../services/linked-left-behind').keepOldSlot(trx, req.params.id, updates, req.technicianId);
         await trx('scheduled_services').where({ id: req.params.id }).update(updates);
         if (pkgDateBefore && dateOnly(pkgDateBefore.scheduled_date) !== dateOnly(updates.scheduled_date)) {
           await trx('reschedule_log').insert({

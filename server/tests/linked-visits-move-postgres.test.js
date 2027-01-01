@@ -780,6 +780,16 @@ postgres('moving linked jobs together', () => {
       expect(await trx('reschedule_log').where({ customer_id: customerId }).count({ n: '*' }).first()).toEqual(before);
     });
 
+    test('Edit keeps the home and technician the job had, when one save changes those and the date', async () => {
+      const [{ id: other }] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '9 Example Ln', city: 'Bradenton', state: 'FL', zip: '34208', active: true }).returning('id');
+      const body = { scheduledDate: next, windowStart: '13:00', windowEnd: '14:00', propertyId: other, technicianId: (await staff('technician')).id, notifyCustomer: false };
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/s/${lawn.id}/update-details`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      expect({ status: res.status, body: await res.json() }).toMatchObject({ status: 200 });
+      expect(await trx('scheduled_services').where({ id: lawn.id }).first('property_id', 'technician_id')).toEqual({ property_id: other, technician_id: body.technicianId });
+      const { metadata } = await trx('audit_log').where({ resource_id: lawn.id, action: 'visit.date_edited' }).first();
+      expect(metadata).toMatchObject({ original_date: day, occurrence_property_id: homeId, occurrence_technician_id: lawn.technician_id });
+    });
+
     test('three jobs two hours apart: only those that were one visit', async () => {
       const noon = await visit('Mosquito', '10:00', { scheduled_date: day });
       await trx('scheduled_services').where({ id: noon.id }).update({ window_start: '11:00', window_end: '12:00', created_at: addETDays(new Date(), -1) });

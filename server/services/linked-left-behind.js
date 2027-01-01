@@ -21,7 +21,7 @@ const TECHNICIAN_KEPT_SINCE = new Date('2027-01-01T05:00:00Z');
 // It keeps the old slot here instead, shaped like one.
 const DATE_EDITED = 'visit.date_edited';
 
-/** In Edit's own transaction, before it saves: the slot the visit leaves when its day changes. */
+/** In Edit's own transaction, before it writes the address, technician or date: the slot the visit leaves when its day changes. */
 async function keepOldSlot(trx, id, { scheduled_date: day }, actorId) {
   const row = day && await trx('scheduled_services').where({ id }).first('scheduled_date', 'window_start', 'window_end', 'technician_id', 'property_id');
   if (!row || dateOnlyString(row.scheduled_date) === dateOnlyString(day)) return;
