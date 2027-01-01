@@ -113,14 +113,14 @@ const refused = (message) => Object.assign(new Error(message), { statusCode: 409
 const invoiceRow = (id, conn = db) => conn('invoices').where({ id }).first();
 
 // Refuses (409) a technician who may not `act` on this invoice as it is now. In a transaction their visit stays held until it ends.
-async function proveOrRefuse(conn, tech, invoiceId, act) {
-  const refusal = await proveTheirs(conn, tech, await invoiceRow(invoiceId, conn), act);
+async function proveOrRefuse(conn, tech, invoice, act) {
+  const refusal = await proveTheirs(conn, tech, invoice, act);
   if (refusal) throw refused(refusal);
 }
 async function checkTheirInvoice(req, act) {
   const tech = billingTech(req);
   if (!tech) return undefined;
-  return proveOrRefuse(db, tech, req.params.id, act);
+  return proveOrRefuse(db, tech, await invoiceRow(req.params.id), act);
 }
 
 // In front of a read that only serves such an action, and of an upload.
@@ -141,7 +141,7 @@ async function holdTheirs(trx, tech, invoiceId, act) {
   // Moved to another customer or visit before its row was locked: what is held is no longer what says who pays it.
   const locked = await trx('invoices').where({ id: invoiceId, ...held }).forUpdate().first();
   if (!locked) throw refused('This invoice changed. Open it again.');
-  await proveOrRefuse(trx, tech, invoiceId, act);
+  await proveOrRefuse(trx, tech, locked, act);
   return locked;
 }
 

@@ -21,6 +21,14 @@ async function refuseWhileSending(trx, { id, status }) {
   if (reminder?.touch_claimed_at > new Date(Date.now() - TOUCH_CLAIM_TTL_MS)) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
 }
 
+// A plan is for money still owed: not for a bill set to go out later, which asks for all of it, or a card charge not yet settled.
+async function refusePlan(trx, invoice) {
+  if (invoice.status === 'scheduled' || invoice.scheduled_send_at) throw refused('This invoice is set to go out later. Ask the office to change that first.');
+  await refuseWhileSending(trx, invoice);
+  await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx, { readOnly: true })
+    .catch((err) => { throw err.code ? refused(OPEN_CARD) : err; });
+}
+
 // The box names whose invoice it showed and what was due: a bill merged to somebody else, or changed, is not the one they meant.
 function refuseStale(invoice, { customerId, due }) {
   if (customerId !== invoice.customer_id) throw refused('This invoice belongs to another customer now. Open it again.');
@@ -36,7 +44,7 @@ const ACTIONS = {
     bell: ({ cover }) => (cover ? { what: `${money(cover)} account credit`, did: 'paid with the customer\'s credit' } : null),
   },
   plan: {
-    act: 'set up a payment plan for', body: ['customerId', 'totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'], also: refuseWhileSending,
+    act: 'set up a payment plan for', body: ['customerId', 'totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'], also: refusePlan,
     bell: () => ({ what: 'payment plan', did: 'set up a payment plan' }),
   },
   cancelPlan: {

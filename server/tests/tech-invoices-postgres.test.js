@@ -884,6 +884,13 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await make({ totalBalance: 100 })).status).toBe(409);
     expect((await make({ customerId: (await bill(me.id)).customer_id })).body.error).toMatch(/another customer now/);
     expect((await make({ paymentAmount: 0.001 })).status).toBe(400);
+    // A bill set to go out later still asks for all of it, and a charge not yet settled may have paid it.
+    await db('invoices').where({ id: mine.id }).update({ status: 'scheduled', scheduled_send_at: new Date(Date.now() + 86400000) });
+    expect((await make()).body.error).toMatch(/set to go out later/);
+    await db('invoices').where({ id: mine.id }).update({ status: 'sent', scheduled_send_at: null });
+    const [charge] = await db('stripe_orphan_charges').insert({ invoice_id: mine.id, customer_id: mine.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 120, original_db_error: 'x' }).returning('id');
+    expect((await make()).body).toEqual({ error: expect.stringMatching(/card payment open/) });
+    await db('stripe_orphan_charges').where({ id: charge.id }).del();
     // A reminder already going out asks for the whole bill.
     const claimed = (at) => db('invoice_followup_sequences').where({ invoice_id: mine.id }).update({ touch_claimed_at: at });
     await claimed(new Date());
