@@ -33,7 +33,8 @@ export function StopPage({ ctx, service, operatorId, submission, onPart, form })
   useEffect(() => { if (cannot) onPart({ cannot, touched: false, missing: '', action: null }); }, [cannot, onPart]);
   const touch = () => draft?.touch();
   return ctx.loading || cannot ? <PageMessage ctx={ctx} why={why} /> : (
-    <div onInputCapture={touch} onChangeCapture={touch} onClickCapture={touch}>
+    // A pin that is only dragged is a pointer, not a click.
+    <div onPointerDownCapture={touch} onInputCapture={touch} onChangeCapture={touch} onClickCapture={touch}>
       <SheetDraftContext.Provider value={draft}>
         <VisitPhotoIdentityContext.Provider value={visitIdentity}>{form(stopCtx)}</VisitPhotoIdentityContext.Provider>
       </SheetDraftContext.Provider>

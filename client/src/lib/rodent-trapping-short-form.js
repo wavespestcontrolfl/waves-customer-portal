@@ -99,6 +99,30 @@ export function readTrappingNote(note) {
   return { rodents: namesStated(statements, RODENTS), evidence: namesStated(statements, EVIDENCE), work, found, advice, refused };
 }
 
+// ── a note the stop's visits share ──────────────────────────────────────────
+// A pest visit's monitors and a plumber's trap are not rodent traps.
+const NOT_RODENT = 'glue|glue\\s?boards?|sticky|(?:cock)?roach(?:es)?|ants?|(?:fruit\\s)?fly|flies|gnats?|insects?|(?:bed\\s?)?bugs?|spiders?|moths?|pheromone|monitor(?:ing)?|mosquito(?:es)?|wasps?|fleas?|ticks?|light|p|drain|grease|sink|lint';
+const TRAPS = new RegExp([
+  `(?<!\\b(?:${NOT_RODENT})[\\s-]+)\\b(?:snap\\s?)?traps?\\b(?!\\s+for\\s+(?:the\\s+)?(?:\\w+\\s+)?(?:${NOT_RODENT})\\b)`,
+  '\\btrapp(?:ed|ing)\\b(?!\\s+(?:moisture|water|air|heat|debris))',
+].join('|'), 'i');
+const NO_TRAP_WORK = /\b(?:(?:did|could|was|were)\s?n[o'’]?t|unable\s+to|no\s+time\s+(?:to|for))\b|\bnot\s+(?:checked|set|reset|placed|done)\b|\bno\s+(?:\w+\s+)?traps?\s+(?:set|placed|out|needed|checked)\b/i;
+const NOT_TODAY_BEFORE = /\b(?:recommend\w*|suggest\w*|should|will|plan(?:s|ned|ning)?|needs?|wants?|asked|quot\w*|discuss\w*|next\s+(?:visit|time|week)|(?:customer|homeowner|owner|tenant)s?\s+(?:has|had|have|set|put|bought|uses?))\b/i;
+
+/** Whether the sentence says this visit's traps were worked on: not ones skipped, planned or the customer's own, nor an insect's. */
+export const saysTrapWork = (sentence) => sentence.split(/,|\bbut\b/i).some((clause) => {
+  const match = TRAPS.exec(clause);
+  return !!match && !NO_TRAP_WORK.test(clause) && !NOT_TODAY_BEFORE.test(clause.slice(0, match.index));
+});
+
+// The stop's other visits: a roach's droppings are not a rodent's, and the trapping report does not quote them.
+const OTHER_VISITS = /\b(?:ants?|(?:cock)?roach(?:es)?|spiders?|webs?|wasps?|bees?|fleas?|ticks?|silverfish|earwigs?|millipedes?|insects?|bugs?|mosquito(?:e?s)?|termites?|stations?|lawn|turf|grass|weeds?|sedge|palms?|trees?|shrubs?|hedges?|(?:glue|sticky)\s+(?:traps?|boards?))\b/i;
+const RODENT = /\b(?:rats?|mouse|mice|rodents?)\b/i;
+
+/** readTrappingNote for a note that is also about the stop's other visits: their sentences are left out. */
+export const readTrappingStopNote = (note) => readTrappingNote(sentencesOf(note)
+  .filter((sentence) => !OTHER_VISITS.test(sentence) || RODENT.test(sentence) || TRAPS.test(sentence)).join('. '));
+
 /** The trap work this visit can record: traps going out today cannot have been reset or moved. */
 export const workFor = (visit, work) => (visit === 'set' ? work.filter((name) => !SETUP_INCOMPATIBLE_TRAP_ACTIONS.includes(name)) : work);
 

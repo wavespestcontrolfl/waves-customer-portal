@@ -67,7 +67,7 @@ export function useStopSheet({ service, first = pestPageOf(service), ctx, record
       const Page = FORM_PAGES[type];
       return (
         <Suspense fallback={<p className="tech-visit-muted">Loading…</p>}>
-          <Page {...shared} {...page} submission={submissions?.[type]} service={visit} note={note} onNote={onNote} />
+          <Page {...shared} {...page} submission={submissions?.[type]} service={visit} note={note} onNote={onNote} onOpen={() => setPage(type)} />
         </Suspense>
       );
     },

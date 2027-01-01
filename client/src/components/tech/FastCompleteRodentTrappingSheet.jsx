@@ -14,7 +14,7 @@
 // inventory, below zero when some go back (owner 2026-12-24: "do minus on it, -3").
 import React, { useContext, useEffect, useId, useRef } from 'react';
 import {
-  RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, trapVisitFor, trappingFindings, trapsUsedLabel,
+  RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, readTrappingStopNote, trapVisitFor, trappingFindings, trapsUsedLabel,
   trapsUsedOf, trapsUsedText,
 } from '../../lib/rodent-trapping-short-form';
 import useTrapMap from '../../hooks/useTrapMap';
@@ -33,8 +33,10 @@ const NO_ANSWERS = { counts: {} };
 const trappingContext = (data) => ({ trapsOut: data?.trapsOut === true });
 
 // The first answer Complete still waits for, or ''.
-function missingAnswer({ visit, counts, traps, savesMap }) {
+function missingAnswer({ visit, counts, traps, savesMap, onPage }) {
   const { map } = traps;
+  // A page's completion is taken with the lead's, so it waits for the traps it names.
+  if (onPage && traps.state === 'loading') return 'Loading the traps…';
   if (map.open && savesMap) {
     if (map.retiring) return `Keep or retire trap ${map.retiring.number} first.`;
     return map.unplaced.length ? `Place trap ${map.unplaced[0].number} on the map, or remove it.` : '';
@@ -44,6 +46,11 @@ function missingAnswer({ visit, counts, traps, savesMap }) {
   if (traps.state === 'loading') return 'Loading the traps…';
   return traps.map.image ? 'Add the traps to the map, or enter how many you set.' : 'How many traps did you set?';
 }
+
+// Whether the tech did anything here: what finishes the visit on a stop's sheet. A save clears the map's edits, and one that failed may too.
+const workedOn = ({ map, statuses }, counts) => [
+  map.open, map.saved, map.error, Object.keys(statuses).length, Object.values(counts).some(Boolean),
+].some(Boolean);
 
 // What is worth a second look: never a hold.
 function reminderFor({ visit, counts, heard, traps }) {
@@ -62,7 +69,7 @@ export const TrappingStopPage = (props) => <TermiteStopPage {...props} contextPa
 
 function TrappingForm(props) {
   const { service, request, ctx, locked, onMapOpen } = props;
-  const state = useTermiteForm({ stop: props.stop, service, initial: NO_ANSWERS, readNote: readTrappingNote });
+  const state = useTermiteForm({ stop: props.stop, service, initial: NO_ANSWERS, readNote: props.stop || service?.alsoFinish ? readTrappingStopNote : readTrappingNote });
   const slotRef = useRef(() => false);
   const { form, setField, heard } = state;
   const traps = useTrapMap({ serviceId: service?.id, request });
@@ -103,7 +110,8 @@ function TrappingForm(props) {
       captureElsewhere={savesMap && offersCapture(traps)}
       saveFirst={savesMap ? { needed: traps.map.open, save: traps.map.save, version: traps.registry, loading: traps.state === 'loading', ready: traps.state === 'ready' } : undefined}
       state={state}
-      missing={missingAnswer({ visit, counts, traps, savesMap })}
+      touched={workedOn(traps, form.counts)}
+      missing={missingAnswer({ visit, counts, traps, savesMap, onPage: !!props.stop })}
       reminder={reminderFor({ visit, counts, heard, traps })}
       record={record}
       summary="Rodent trapping"
