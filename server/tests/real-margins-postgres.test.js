@@ -229,6 +229,40 @@ postgres('real margins (live Postgres)', () => {
     expect(serviceOf(await read(), 'lawn').visits).toBe(1);
   });
 
+  it("counts the truck's own minutes at a stop, never a drive past or a parked truck, and says how many are estimates", async () => {
+    // Each is costed at the owner's 30 minutes ($20 at $40 an hour) and billed $100.
+    const costs = { labor_cost: 20, total_cost: 20, revenue: 100 };
+    const stop = (gps_on_site_minutes) => ({ leg: { gps_on_site_minutes } });
+    const minutesAt = async (options, service = 'Quarterly Pest Control Service') => {
+      await trx('visit_gps_legs').del();
+      await trx('job_costs').del();
+      await visit('2026-12-01', service, costs, options);
+      const { onJobMinutes, estimatedTime, buyer, yours } = serviceOf(await read(), 'pest');
+      return { onJobMinutes, estimatedTime, labor: buyer.labor, yours: yours.labor };
+    };
+    const standard = { onJobMinutes: 30, estimatedTime: 1, labor: 15, yours: 5 };
+    expect(await minutesAt(stop(48))).toEqual({ onJobMinutes: 48, estimatedTime: 0, labor: 24, yours: 8 });
+    expect(await minutesAt(stop(5))).toMatchObject({ onJobMinutes: 5, estimatedTime: 0 });
+    expect(await minutesAt(stop(4.9))).toEqual(standard);
+    expect(await minutesAt(stop(120))).toMatchObject({ onJobMinutes: 120, estimatedTime: 0 });
+    expect(await minutesAt(stop(121))).toEqual(standard);
+    expect(await minutesAt(stop(null))).toEqual(standard);
+    expect(await minutesAt({ leg: { status: 'ambiguous', gps_on_site_minutes: 48 } })).toEqual(standard);
+    expect(await minutesAt()).toEqual(standard);
+    // A job booked for three hours can hold the truck for five.
+    expect(await minutesAt({ ...stop(300), scheduled: { estimated_duration_minutes: 180 } })).toMatchObject({ onJobMinutes: 300, estimatedTime: 0 });
+    // The office's correction stands over the truck.
+    expect(await minutesAt({ ...stop(48), scheduled: { time_on_site_adjusted_minutes: 30 } })).toMatchObject({ onJobMinutes: 30, estimatedTime: 0 });
+  });
+
+  it('leaves the stored costs of a visit as they are', async () => {
+    const id = await visit('2026-12-01', 'Quarterly Pest Control Service', { labor_cost: 20, total_cost: 20, revenue: 100 }, { leg: { gps_on_site_minutes: 48 } });
+    const stored = () => trx('job_costs').where({ scheduled_service_id: id }).first();
+    const before = await stored();
+    await read();
+    expect(await stored()).toEqual(before);
+  });
+
   it('keeps the costs of a row typed in by hand, without guessing its time, and knows a callback flagged on the record alone', async () => {
     await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Lawn Care Service', labor_cost: 11, drive_cost: 4, total_cost: 15, revenue: 50, products_used: JSON.stringify({ typed: 'by hand' }) });
     await trx('job_costs').insert({ customer_id: customerId, service_date: '2026-12-02', service_type: 'Mosquito Service', revenue: 50, products_used: JSON.stringify([{ product_id: 'typed by hand', line: 2 }, null]) });

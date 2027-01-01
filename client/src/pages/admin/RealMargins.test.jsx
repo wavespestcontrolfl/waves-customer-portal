@@ -62,8 +62,9 @@ it("opens a service to both costs, its free visits and what its records miss", a
   show();
   const pest = await screen.findByRole("button", { name: /^Quarterly pest/ });
   fireEvent.click(pest);
-  expect(pest.parentElement).toHaveTextContent("Price$110.00$100.005 of 40 visits billed $0Time on site30 min28 min2 of 40 without timeLabor cost$17.50$16.33Drive time10 min24 minDrive cost$5.83$14.00Products$1.00$7.006 of 40 without productsKept$85.67$62.67Visits40Sample spray1.25 fl oz$1.00");
+  expect(pest.parentElement).toHaveTextContent("Price$110.00$100.005 of 40 visits billed $0Time on site30 min28 min31 of 40 estimated2 of 40 without timeLabor cost$17.50$16.33Drive time10 min24 minDrive cost$5.83$14.00Products$1.00$7.006 of 40 without productsKept$85.67$62.67Visits40Sample spray1.25 fl oz$1.00");
   expect(screen.getByText("5 of 40 visits billed $0")).toHaveClass("text-alert-fg");
+  expect(screen.getByText("31 of 40 estimated")).not.toHaveClass("text-alert-fg");
   expect(screen.getByText("6 of 40 without products")).not.toHaveClass("text-alert-fg");
 });
 
