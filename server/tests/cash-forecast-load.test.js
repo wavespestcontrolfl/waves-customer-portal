@@ -272,7 +272,8 @@ describe('loadForecastInput', () => {
     expect(owed.sql).toMatch(/NOT EXISTS \(SELECT 1 FROM payroll_payments pp WHERE pp\.check_id = pc\.id AND pp\.state IN \('sent', 'paper'\)\)/);
     const tax = database.calls.find((c) => /FROM tax_filing_calendar/.test(c.sql));
     expect(tax.sql).toMatch(/filing_type <> 'payroll_941'/);
-    expect(tax.bindings).toEqual(['2025-10-01', '2027-01-31']); // unpaid rows 400 days back stay owed
+    // unpaid rows 400 days back stay owed; an IRS deposit scheduled ahead counts from tomorrow on
+    expect(tax.bindings).toEqual(['2025-10-01', '2027-01-31', '2026-11-05', '2027-01-31']);
     // a payer bills the visit only while it is active (payer.js resolveForInvoice); else it is self-pay
     expect(visits.sql).toMatch(/FROM payers p\s+WHERE p\.id = COALESCE\(ss\.payer_id, CASE WHEN COALESCE\(ss\.self_pay_override, false\) THEN NULL ELSE c\.payer_id END\)\s+AND p\.active IS DISTINCT FROM false/);
   });

@@ -393,13 +393,18 @@ function projectPayroll(rows, { today, to }) {
 // deposit, SIMPLE savings, the quarterly RT-6, the employer 2%). The quarterly Form 941 is a return that
 // the monthly deposits already paid, so it is left out.
 // Unpaid ones already past due stay owed, as the tax page keeps them (admin-tax.js), so the read reaches
-// back 400 days and the caller counts them today.
+// back 400 days and the caller counts them today. An IRS deposit scheduled ahead (payroll-deposit-plan.js) is
+// marked paid but has not left the bank: it counts on the day it will.
 const OVERDUE_TAX_LOOKBACK_DAYS = 400;
 async function readTaxRows(database, { today, to }) {
   return database.raw(`
     SELECT ${DAY('due_date')} AS due_day, filing_type, amount_due, amount_paid FROM tax_filing_calendar
     WHERE due_date BETWEEN ?::date AND ?::date AND COALESCE(status, '') NOT IN ('paid', 'filed', 'skipped')
-      AND filing_type <> 'payroll_941'`, [engine.addDays(today, -OVERDUE_TAX_LOOKBACK_DAYS), to]).then((r) => r.rows);
+      AND filing_type <> 'payroll_941'
+    UNION ALL
+    SELECT ${DAY('paid_date')}, filing_type, amount_paid, NULL FROM tax_filing_calendar
+    WHERE filing_type = 'payroll_941_deposit' AND status = 'paid' AND paid_date > ?::date AND paid_date <= ?::date`,
+  [engine.addDays(today, -OVERDUE_TAX_LOOKBACK_DAYS), to, today, to]).then((r) => r.rows);
 }
 
 async function readCash(readCashBalances) {

@@ -49,6 +49,7 @@ import SalesTaxTab from "./tax/SalesTaxTab";
 import Form1099Tab from "./tax/Form1099Tab";
 import { EditEquipment, EditExpense, EditTrip } from "./tax/TaxRecordDialogs";
 import AssetForm from "./tax/AssetForm";
+import IrsDeposits from "./tax/IrsDeposits";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
 import KeptRows from "../../components/admin/KeptRows";
 import KeptRoom from "../../components/KeptRoom";
@@ -1104,8 +1105,10 @@ export function FilingCalendarTab({ onSaved }) {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const read = useTaxRows("/admin/tax/filings", "filings");
-  const filings = read.rows;
+  const answer = useKeptRead("tax:filings-and-deposits", () => adminFetch("/admin/tax/filings"), ANY_WIDTH);
+  const filings = answer.value?.filings || NO_ROWS;
+  const deposits = answer.value?.deposits || NO_ROWS;
+  const read = { ...answer, rows: filings };
   const { ask, dialog, inform } = useAdminDialogs(filings);
   const load = () => { read.reread(); onSaved?.(); };
   const handleStatusChange = async (id, status) => {
@@ -1174,7 +1177,9 @@ export function FilingCalendarTab({ onSaved }) {
   // server's dashboard and advisor read it the same way).
   const isDone = (f) => f.status === "filed" || f.status === "paid" || f.status === "skipped";
   const upcoming = filings.filter((f) => !isDone(f));
-  const completed = filings.filter(isDone);
+  // A deposit scheduled ahead is in the IRS deposits card until its money leaves.
+  const scheduled = new Set(deposits.flatMap((m) => m.payments.map((p) => p.id)));
+  const completed = filings.filter((f) => isDone(f) && !scheduled.has(f.id));
   return (
     <div>
       {dialog}
@@ -1184,6 +1189,7 @@ export function FilingCalendarTab({ onSaved }) {
         </ActionFeedback>
       )}{" "}
       <TaxRows read={read} what="filings">
+      <IrsDeposits months={deposits} call={adminFetch} disabled={!!pendingAction || !answer.fresh} onSaved={load} />
       {upcoming.length > 0 && (
         <MoneySectionCard title="Deadlines">
           {upcoming.map((f) => (
