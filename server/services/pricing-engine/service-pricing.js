@@ -11815,8 +11815,7 @@ function priceRodentExclusionV2(options = {}) {
     advPts * advancedPointRate;
 
   const boxRates = require('./bird-box-prices').birdBoxRates({ legacy: options.legacyBirdBoxPrices });
-  const birdBoxSubtotal =
-    stdBoxes * boxRates.standard +
+  const birdBoxSubtotal = stdBoxes * boxRates.standard +
     tileBoxes * boxRates.tileHighAccess +
     custBoxes * boxRates.customOversized;
 

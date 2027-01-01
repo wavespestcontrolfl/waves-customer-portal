@@ -1738,6 +1738,7 @@ const spotRepairPrice = (form, saved, live) => (form.exclSealScope === "whole_ho
 const keptSpotPrice = (saved, id, form) => (saved && saved.id === id && form.svcExclusion ? { sealSpotPrice: saved.sealSpotPrice } : {});
 // What each bird box costs, from the server: the saved quote's own prices, else a new quote's.
 const keptBoxRates = (saved, id, form) => (saved && saved.id === id && form.svcExclusion ? { birdBoxRates: saved.birdBoxRates } : {});
+const quotedBoxRates = (saved, live) => saved?.birdBoxRates ?? live;
 const perBox = (rates, key, more = "") => (rates ? `$${rates[key]}${more}` : "price not loaded");
 const perSpot = (spotPrice, older) => (spotPrice === false ? "price not loaded" : `$${spotPrice || older}/pt`);
 const exclusionStandardLabel = (spotPrice) => `Standard: ${perSpot(spotPrice, 75)}`;
@@ -4602,8 +4603,7 @@ function EstimateToolViewV2({
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
   const [exclusionWholeHomeAvailable, setExclusionWholeHomeAvailable] = useState(false);
   const [roofReadAvailable, setRoofReadAvailable] = useState(false);
-  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(); const spotPrice = spotRepairPrice(form, editMode, sealSpotPrice);
-  const [liveBoxRates, setLiveBoxRates] = useState(); const boxRates = editMode?.birdBoxRates ?? liveBoxRates;
+  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(); const spotPrice = spotRepairPrice(form, editMode, sealSpotPrice); const [liveBoxRates, setLiveBoxRates] = useState(); const boxRates = quotedBoxRates(editMode, liveBoxRates);
   const [lawnStandardSold, setLawnStandardSold] = useState(() => isLawnStandardSold());
   useEffect(() => {
     let active = true;
@@ -4704,8 +4704,8 @@ function EstimateToolViewV2({
         const r = await adminFetch(`${pricingConfigPrefix}/${key}`);
         if (r.status === 404) return { ok: true, data: null };
         if (!r.ok) return { ok: false, data: null };
-        const body = await r.json();
-        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true, exclusionPricingV2: body?.exclusionPricingV2 === true, sealSpotPrice: Number(body?.sealSpotPrice) || null, birdBoxRates: body?.birdBoxRates };
+        const body = (await r.json()) || {};
+        return { ok: true, data: body.data ?? null, effective: body.effective ?? null, boraCareAtticV2: body.boraCareAtticV2 === true, wholeHome: body.exclusionWholeHome === true, roofRead: body.roofEntryRead === true, roofStyle: body.exclusionRoofStyle === true, exclusionPricingV2: body.exclusionPricingV2 === true, sealSpotPrice: Number(body.sealSpotPrice) || null, birdBoxRates: body.birdBoxRates };
       } catch {
         return { ok: false, data: null };
       }
