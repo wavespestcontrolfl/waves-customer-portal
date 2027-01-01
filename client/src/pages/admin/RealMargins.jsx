@@ -67,7 +67,7 @@ function Basis({ service: { visits, noProducts, noTime, yours, buyer } }) {
   );
 }
 
-/** What the 10-minute drive would cost for these visits, beside what they did, at the buyer's rate. */
+/** What the planned drive would cost for these visits, beside what they did, at the buyer's rate. */
 function BesidePlan({ service: { trips, plan, buyer }, driveMinutes }) {
   if (!trips) return null;
   return (
