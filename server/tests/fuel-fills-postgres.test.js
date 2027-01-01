@@ -100,6 +100,29 @@ describeDb('fill-ups and their charges', () => {
     expect(states(found)).toEqual({ 60: 'matched', 6: 'no_fill', 24: 'no_fill' });
   });
 
+  test('a fill known only as "at least" is not given the store purchase when a whole tank could be the other charge', async () => {
+    await begin();
+    await trip('2031-07-08', 50);
+    await trip('2031-07-08', 70, { hour: 15, from: STATION }); // a trip between was missed: 5 gallons or more
+    await end();
+    await charge('2031-07-09', 20);
+    await charge('2031-07-09', 80);
+    const found = await read();
+    expect(found.fills[0]).toMatchObject({ gallons: 5, atLeast: true, status: 'unknown', charge: null });
+  });
+
+  test('the days asked for never change what is certain', async () => {
+    await begin();
+    const day = (n) => new Date(Date.UTC(2031, 6, n)).toISOString().slice(0, 10);
+    for (let n = 1; n <= 31; n += 3) await fill(day(n));
+    for (let n = 2; n <= 35; n += 3) await charge(day(n), 60); // one more charge than fills, each fill within reach of two
+    await end();
+    const whole = (await read()).fills.find((one) => one.day === '2031-07-16');
+    const [alone] = (await read({ from: '2031-07-16', to: '2031-07-16' })).fills;
+    expect(whole.status).toBe('unknown');
+    expect(alone).toEqual(whole);
+  });
+
   test('two charges that could each be the one leave the fill unknown', async () => {
     await begin();
     await fill('2031-07-08');

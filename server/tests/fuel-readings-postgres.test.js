@@ -15,7 +15,7 @@ const ended = (over = {}) => ({ eventType: 'tripEnd', imei: IMEI, transactionId:
 const gauge = (fuelLevel, lastUpdated = ENDED) => [{ imei: 'another', fuelLevel: 90, lastUpdated }, { imei: IMEI, fuelLevel, lastUpdated }];
 
 describe('which reading belongs to a trip', () => {
-  test('the gauge of that vehicle, read at the end of the trip or later', () => {
+  test('the gauge of that vehicle, read within minutes of the end of the trip', () => {
     expect(readingOf(ended(), gauge(41.5))).toEqual({
       vehicle_imei: IMEI, bouncie_trip_id: 'fuel-trip-1', trip_ended_at: new Date(ENDED), fuel_percent: 41.5, gauge_read_at: new Date(ENDED),
     });
@@ -24,6 +24,7 @@ describe('which reading belongs to a trip', () => {
 
   test.each([
     ['a gauge read before the trip ended', ended(), gauge(41.5, '2026-12-30T14:40:00.000Z')],
+    ['a gauge read long after the trip, when the event came late', ended(), gauge(41.5, '2026-12-31T15:00:00.000Z')],
     ['no gauge', ended(), gauge(null)],
     ['a gauge over 100', ended(), gauge(140)],
     ['no gauge time', ended(), gauge(41.5, null)],

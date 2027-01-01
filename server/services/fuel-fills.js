@@ -23,7 +23,6 @@ const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-
 
 const FILL_PERCENT = 15;
 const POST_DAYS = 5;
-const PAD_DAYS = 14; // fills and charges just outside the days asked for compete for the ones inside
 const MIN_PRICE = 2;
 const MAX_PRICE = 6;
 const HOLD_DOLLARS = 1;
@@ -32,9 +31,8 @@ const SAME_PLACE_METERS = 300;
 const round = (value, places = 2) => Math.round(value * 10 ** places) / 10 ** places;
 const shift = (day, days) => etDateString(addETDays(parseETDateTime(`${day}T12:00`), days));
 
-const readings = (conn, { from, to }) => conn('vehicle_fuel_readings as r')
+const readings = (conn) => conn('vehicle_fuel_readings as r')
   .leftJoin('mileage_log as m', (join) => join.on('m.bouncie_trip_id', 'r.bouncie_trip_id').andOn('m.vehicle_id', 'r.vehicle_imei'))
-  .where('r.trip_ended_at', '>=', parseETDateTime(`${from}T00:00`)).where('r.trip_ended_at', '<', parseETDateTime(`${shift(to, 1)}T00:00`))
   .orderBy(['r.vehicle_imei', 'r.trip_ended_at', 'r.id'])
   .select('r.id', 'r.vehicle_imei', 'r.trip_ended_at', 'm.vehicle_name', 'm.end_address', conn.raw(`r.fuel_percent::float AS percent, m.fuel_consumed_gal::float AS burned,
     m.start_lat::float AS start_lat, m.start_lng::float AS start_lng, m.end_lat::float AS end_lat, m.end_lng::float AS end_lng`));
@@ -62,7 +60,8 @@ const fillsOf = (rows) => rows.slice(1).map((row, i) => (row.vehicle_imei === ro
 
 const inWindow = (fill, charge) => charge.day >= fill.day && charge.day <= shift(fill.lastDay, POST_DAYS);
 const priceOf = (fill, charge) => charge.cost / fill.gallons;
-const believable = (fill, charge) => priceOf(fill, charge) >= MIN_PRICE && priceOf(fill, charge) <= MAX_PRICE;
+/** A fill known only as "at least" can be up to a whole tank, so a charge that buys a full one at MAX_PRICE still may be its. */
+const believable = (fill, charge) => priceOf(fill, charge) >= MIN_PRICE && charge.cost <= MAX_PRICE * (fill.atLeast ? Math.max(fill.gallons, TANK_GALLONS) : fill.gallons);
 
 /** The most fills that can each have a charge of their own, as fill -> charge (positions). `without` is one pair not allowed. */
 function pairUp(options, without) {
@@ -115,15 +114,14 @@ function matchFills(fills, all, { readTo, today }) {
 /**
  * The fill-ups and station charges from `from` to `to` (Eastern days, both counted), newest first. Office only: it holds bank
  * charges. `since` is the first day the gauge was kept. A charge that may have posted for a fill before it is left out.
+ * Everything since then is matched, whatever days are asked for: a fill far outside them can decide whether one inside is certain.
  */
 async function fuelFills({ from, to, now = new Date() }, conn = db) {
-  const wide = { from: shift(from, -PAD_DAYS), to: shift(to, PAD_DAYS) };
-  const [rows, paid, ends] = await Promise.all([
-    readings(conn, wide), fuelCharges(wide, conn), conn('vehicle_fuel_readings').min('trip_ended_at as first').max('trip_ended_at as last').first(),
-  ]);
+  const ends = await conn('vehicle_fuel_readings').min('trip_ended_at as first').max('trip_ended_at as last').first();
   if (!ends.first) return { tankGallons: TANK_GALLONS, since: null, fills: [], charges: [] };
   const since = etDateString(ends.first);
-  const charges = paid.filter(({ day, cost }) => day >= since && cost > HOLD_DOLLARS).sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id));
+  const [rows, paid] = await Promise.all([readings(conn), fuelCharges({ from: since }, conn)]);
+  const charges = paid.filter(({ cost }) => cost > HOLD_DOLLARS).sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id));
   const matched = matchFills(fillsOf(rows), charges, { readTo: etDateString(ends.last), today: etDateString(now) });
   const asked = ({ day }) => day >= from && day <= to;
   const newest = (a, b) => b.day.localeCompare(a.day);
