@@ -77,6 +77,7 @@ import ProductsHead from './ProductsHead';
 import { CollectPayment } from './FastCompleteReport';
 import { useCustomerFromNote } from './TalkVisitLines';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
+import { useStopPart } from './useStopPart';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
 import { CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
@@ -361,7 +362,7 @@ const EMPTY_CONTEXT = {
   visitIdentity: null, visit: null, lastVisit: {}, lastPalms: null, lastVisitPhotos: {},
 };
 
-function useTreeShrubContext({ base, request, service }) {
+export function useTreeShrubContext({ base, request, service }) {
   const [ctx, setCtx] = useState(EMPTY_CONTEXT);
   // Bumped by Try again: the same read, run once more.
   const [attempt, setAttempt] = useState(0);
@@ -403,6 +404,9 @@ const addedRow = (product, ctx, lastAmounts) => productRow(product, {
   method: catalogMethod(product), last: lastAmounts[String(product.id)] || null, added: true, bedSqft: ctx.bedSqft, bedSqftEstimated: ctx.bedSqftEstimated,
   heldReason: ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || flagsOf(product).nutriRootHoldReason || '',
 });
+
+// What a tap or a keystroke changes on a row. A month product can start on, so a row that is on says nothing by itself.
+const enteredOn = (rows) => JSON.stringify(rows.map((row) => [row.productId, row.active, row.totalAmount, row.amountUnit, row.method, row.areaValue]));
 
 // The tech's own taps on the sheet's products. One product, one row.
 function useProductRows(ctx, form) {
@@ -447,7 +451,7 @@ function useProductRows(ctx, form) {
     atSprayedGallons({ ...row, gallonRate: gallonRateOf(row, visitId) }),
     suggestedTreeShrubDose(row, { bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes }),
   )), [rows, visitId, bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes]);
-  return { rows: shown, updateRow, addProduct, removeRow, applyStock };
+  return { rows: shown, edited: enteredOn(rows) !== enteredOn(ctx.rows), updateRow, addProduct, removeRow, applyStock };
 }
 
 const sameSet = (analyzed, photos) => analyzed.length === photos.length && analyzed.every((data, index) => data === photos[index].data);
@@ -675,7 +679,11 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
   );
 }
 
-function TreeShrubForm({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
+// On a stop's sheet the tip and the blog post are the pest visit's, so they are not read for this one.
+const NO_READ = async () => null;
+
+/** `stop`: this visit is one page of a stop's sheet (FastCompleteTreeShrubStopPage.jsx), which has the note, the closeout and the button. */
+export function TreeShrubForm({ stop, service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
   const base = `/admin/dispatch/${service?.id}`;
   const phase1 = ctx.fastCompletePhase1 === true;
   const [form, setForm] = useDraftState('form', () => ({
@@ -691,10 +699,11 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   useCustomerFromNote({ note: form.note, service, setForm });
   // Each dictated chunk joins what is already in the box.
   const dictating = useDictationSources(onDictationPending);
-  const appendNote = useCallback((text) => {
+  const ownNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
-  const tipAndPost = useTipAndPost({ service, request, form, setForm });
+  const appendNote = stop?.onNote || ownNote;
+  const tipAndPost = useTipAndPost({ service, request: stop ? NO_READ : request, form, setForm });
   const photos = usePhotoSlots({ base, request });
   const picker = useProductPicker({
     products: ctx.products, line: 'tree_shrub',
@@ -733,16 +742,46 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   };
   // The Wrap-up: the full form's bottom section (the clock above the note, the options below the tips).
   const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const buildBody = () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipFields: tipAndPost.fields(), customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
-    submission.submit(
-      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipFields: tipAndPost.fields(), customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
-      names || 'Inspection',
-    );
+    submission.submit(buildBody, names || 'Inspection');
   };
+
+  const work = (
+    <>
+      <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} service={service} request={request} onNote={appendNote} withClip={!stop} />
+      <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
+      {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
+      <TreatmentAddonsSection check={addonCheck} locked={locked} />
+    </>
+  );
+  const warnings = advisoryWarnings.length > 0 && (
+    <div className="tech-visit-choice-section" data-testid="tree-shrub-closeout-warnings">
+      {advisoryWarnings.map((warning) => (
+        <p key={warning} className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>
+      ))}
+    </div>
+  );
+  const stockCheck = stockRow && !locked && (
+    <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
+  );
+  const touched = [photoList.length, form.palmCount, form.palmLarge, products.edited].some(Boolean);
+  useStopPart(stop, { missing: missingReason, touched, barAction: null, buildBody, setForm });
+  if (stop) {
+    return (
+      <div {...picker.coverProps}>
+        <fieldset className="tech-visit-form" disabled={locked}>{work}</fieldset>
+        {warnings}
+        {previewGuard.control}
+        {stockCheck}
+        {picker.sheet}
+      </div>
+    );
+  }
 
   return (
     <div className="tech-visit-form-area">
@@ -757,21 +796,12 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
           <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
           <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} service={service} request={request} onNote={appendNote} />
-          <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
-          {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
-          <TreatmentAddonsSection check={addonCheck} locked={locked} />
+          {work}
           <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
         </fieldset>
-        {advisoryWarnings.length > 0 && (
-          <div className="tech-visit-choice-section" data-testid="tree-shrub-closeout-warnings">
-            {advisoryWarnings.map((warning) => (
-              <p key={warning} className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>
-            ))}
-          </div>
-        )}
+        {warnings}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </VisitBody>
@@ -783,9 +813,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
         onSubmit={submit}
         coverProps={picker.coverProps}
       >
-        {stockRow && !locked && (
-          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
-        )}
+        {stockCheck}
       </CompleteFooter>
       {picker.sheet}
     </div>
@@ -851,7 +879,7 @@ function usePhotoSlots({ base, request }) {
   return { ...photos, ...read, takeSlot };
 }
 
-function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, request, onNote }) {
+function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, request, onNote, withClip }) {
   const capture = useVisitCapture({ serviceId: service?.id, request, work: 'tree_shrub', onNote, onSlot: photos.takeSlot });
   const shown = slotsToShow(PHOTO_SLOTS, photos, capture.enabled);
   const count = photos.list.length;
@@ -864,7 +892,7 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, re
           {count > 0 && <span className="tech-visit-muted">{`${count} added`}</span>}
         </div>
       )}
-      <CaptureButtons capture={capture} locked={locked} />
+      <CaptureButtons capture={capture} locked={locked} withClip={withClip} />
       <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
         {shown.map((slot) => (
           <PhotoSlot

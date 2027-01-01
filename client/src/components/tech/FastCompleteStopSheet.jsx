@@ -5,30 +5,36 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { lazyPanel } from '../LazyPanel';
 import { hasAmount } from '../../lib/fast-complete-products';
-import { LeaveOpen, useLawnPage } from './FastCompleteBothVisits';
+import { LAWN, TREE_SHRUB } from '../../lib/finish-with-pest';
+import { LeaveOpen, useFormPages } from './FastCompleteBothVisits';
 import { StepFooter } from './FastCompleteReport';
 import ServicePages, { pageAt } from './FastCompleteServicePages';
 
 const LawnStopPage = lazyPanel(() => import('./FastCompleteLawnStopPage').then((m) => ({ default: m.LawnStopPage })));
+const TreeShrubStopPage = lazyPanel(() => import('./FastCompleteTreeShrubStopPage').then((m) => ({ default: m.TreeShrubStopPage })));
+const FORM_PAGES = { [LAWN]: LawnStopPage, [TREE_SHRUB]: TreeShrubStopPage };
 const PEST = { key: 'pest', label: 'Pest' };
 
 /**
- * The visits Send finishes (`stop`: those noted or tapped), their pages and the open one. `holds` puts what the lawn still needs
- * first; `field` adds the lawn's completion. `lawn`: what the lawn page shares with the sheet.
+ * The visits Send finishes (`stop`: those noted or tapped), their pages and the open one. `holds` puts what those two still need
+ * first; `field` adds their completions. `forms`: what the lawn's and the tree and shrub's pages share with the sheet.
  */
-export function useStopSheet({ ctx, recordState, service, note, setForm, lawn }) {
+export function useStopSheet({ ctx, recordState, service, note, setForm, forms: { submissions, ...shared } }) {
   const [page, setPage] = useState(PEST.key);
   const onNote = useCallback(
     (text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })),
     [setForm],
   );
-  const { pages, hold, ...sheet } = useLawnPage({
+  const { pages, hold, ...sheet } = useFormPages({
     ctx, stop: recordState.stop || ctx, pages: recordState.pages, service, note,
-    render: ({ visit, locked, bodyRef, onPart }) => (
-      <Suspense fallback={<p className="tech-visit-muted">Loading…</p>}>
-        <LawnStopPage {...lawn} service={visit} note={note} onNote={onNote} bodyRef={bodyRef} onPart={onPart} locked={locked} />
-      </Suspense>
-    ),
+    render: ({ type, visit, ...page }) => {
+      const Page = FORM_PAGES[type];
+      return (
+        <Suspense fallback={<p className="tech-visit-muted">Loading…</p>}>
+          <Page {...shared} {...page} submission={submissions?.[type]} service={visit} note={note} onNote={onNote} />
+        </Suspense>
+      );
+    },
   });
   const list = [PEST, ...(pages || [])];
   return { ...sheet, onNote, several: !!pages, list, at: pageAt(list, page), setPage, holds: (reason) => hold || reason };
