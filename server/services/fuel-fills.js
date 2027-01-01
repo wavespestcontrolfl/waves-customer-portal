@@ -12,6 +12,8 @@
  *   matched   of the ways to give the most fills one charge each at a believable price, all of them agree on this charge.
  *             Anything else is unknown, never guessed
  *   no fill   a station charge with no fill it could have paid for: most likely the store
+ *   unseen    a fill the gauge never showed can be what a charge paid for: before a truck's first reading, or after its last. Such a charge
+ *             is never given to a fill for certain. It waits while a next reading can still show the fill, and is unknown otherwise
  *
  * The gauge is good to about 1.5 gallons a fill, so a price a gallon here is for comparing. The bank's dollars are exact.
  */
@@ -83,15 +85,16 @@ function place(fill, options, payer, tried) {
   });
 }
 
-/** The pairs (fill -> charge, by position) that are in every one of the largest pairings. Pure. */
-function certainPairs(fills, charges) {
-  const options = fills.map((fill) => charges.flatMap((charge, i) => (inWindow(fill, charge) && believable(fill, charge) ? [i] : [])));
+/** The pairs (fill -> charge, by position) that are in every one of the largest pairings. `unseen` is the charges a fill not on file could have taken: each has one. Pure. */
+function certainPairs(fills, charges, unseen = []) {
+  const options = [...fills.map((fill) => charges.flatMap((charge, i) => (inWindow(fill, charge) && believable(fill, charge) ? [i] : []))), ...unseen.map((charge) => [charge])];
   const payer = new Map();
   options.forEach((_, fill) => place(fill, options, payer, new Set()));
   const paid = new Set(payer.values());
   const unpaid = options.flatMap((own, fill) => (own.length && !paid.has(fill) ? [fill] : []));
   // A pair is certain when, without it, no other pairing is as large: neither its own fill nor one left over can take up the slack.
   return [...payer].map(([charge, fill]) => [fill, charge]).filter(([fill, charge]) => {
+    if (fill >= fills.length) return false;
     const rest = new Map(payer);
     rest.delete(charge);
     const tried = new Set();
@@ -112,13 +115,37 @@ function fillStatus(fill, charges, readTo) {
 /** A charge too small for any fill near it is no gas. One dear enough for one of them may be its. */
 const chargeStatus = (charge, fills) => (fills.some((fill) => inWindow(fill, charge) && priceOf(fill, charge) >= MIN_PRICE) ? 'unknown' : 'no_fill');
 
-/** Fills and charges beside each other. A charge from the last day read or later waits: its fill shows only at the end of the next trip. Until then it can still be the one that paid for a fill already seen, so it counts against a certain match. Pure. */
-function matchFills(fills, charges, { readTo, today }) {
-  const waits = ({ day }) => day >= readTo;
-  const pairs = certainPairs(fills, charges).filter(([, charge]) => !waits(charges[charge]));
+/**
+ * The days a charge can be for a fill the gauge did not show, by truck: one from before its first reading, or one since its last (the fill shows
+ * only at the end of the next trip). A trip with no reading stretches both. After the newest reading of all there is no last day. Pure.
+ */
+function unseenDays(rows, missed) {
+  const read = Map.groupBy(rows, (row) => row.vehicle_imei);
+  const unread = Map.groupBy(missed, (row) => row.vehicle_id);
+  const spans = [...new Set([...read.keys(), ...unread.keys()])].flatMap((vehicle) => {
+    const own = (read.get(vehicle) || []).map((row) => etDateString(row.trip_ended_at));
+    const days = [...own, ...(unread.get(vehicle) || []).map(({ day }) => day)].sort();
+    const [from, to] = [days[0], shift(days.at(-1), POST_DAYS)];
+    if (!own.length) return [{ from, to, status: 'unknown' }];
+    return [{ from, to: shift(own[0], POST_DAYS), status: 'unknown' }, { from: own.at(-1), to, status: 'waiting' }];
+  });
+  const newest = spans.filter(({ status }) => status === 'waiting').map(({ from }) => from).sort().at(-1);
+  return [...spans, { from: newest, to: '9999-12-31', status: 'waiting' }];
+}
+
+/** Fills and charges beside each other. `unseen` is the days of unseenDays. Pure. */
+function matchFills(fills, charges, { unseen, today }) {
+  const open = charges.map(({ day }) => unseen.filter(({ from, to }) => day >= from && day <= to).map(({ status }) => status));
+  // Certain only when it holds both ways: with every fill paid by a charge here where one fits, and with an unseen fill behind each open charge.
+  const seen = new Set(certainPairs(fills, charges).map(String));
+  const pairs = certainPairs(fills, charges, open.flatMap((statuses, i) => (statuses.length ? [i] : []))).filter((pair) => seen.has(String(pair)));
   const chargeOf = new Map(pairs);
   const fillOf = new Map(pairs.map(([fill, charge]) => [charge, fill]));
-  const statusOf = (charge, i) => (fillOf.has(i) ? 'matched' : waits(charge) ? 'waiting' : chargeStatus(charge, fills));
+  const statusOf = (charge, i) => {
+    if (fillOf.has(i)) return 'matched';
+    if (open[i].length) return open[i].includes('waiting') ? 'waiting' : 'unknown';
+    return chargeStatus(charge, fills);
+  };
   return {
     fills: fills.map((fill, i) => {
       const charge = charges[chargeOf.get(i)];
@@ -131,23 +158,23 @@ function matchFills(fills, charges, { readTo, today }) {
 
 /**
  * The fill-ups and station charges from `from` to `to` (Eastern days, both counted), newest first. Office only: it holds bank
- * charges. `since` is the first day the gauge was kept. A charge that may have posted for a fill before it is left out.
+ * charges. `since` is the first day the gauge was kept.
  * Everything since then is matched, whatever days are asked for: a fill far outside them can decide whether one inside is certain.
  */
 async function fuelFills({ from, to, now = new Date() }, conn = db) {
-  const ends = await conn('vehicle_fuel_readings').min('trip_ended_at as first').max('trip_ended_at as last').first();
+  const ends = await conn('vehicle_fuel_readings').min('trip_ended_at as first').first();
   if (!ends.first) return { tankGallons: TANK_GALLONS, since: null, fills: [], charges: [] };
   const since = etDateString(ends.first);
   const [rows, missed, paid] = await Promise.all([readings(conn), missedDays(conn, since), fuelCharges({ from: since }, conn)]);
   const charges = paid.filter(({ cost }) => cost > HOLD_DOLLARS).sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id));
-  const matched = matchFills(fillsOf(rows, missed), charges, { readTo: etDateString(ends.last), today: etDateString(now) });
+  const matched = matchFills(fillsOf(rows, missed), charges, { unseen: unseenDays(rows, missed), today: etDateString(now) });
   const asked = ({ day }) => day >= from && day <= to;
   const newest = (a, b) => b.day.localeCompare(a.day);
   return {
     tankGallons: TANK_GALLONS,
     since,
     fills: matched.fills.filter(asked).sort(newest),
-    charges: matched.charges.filter(asked).filter(({ status, day }) => status !== 'no_fill' || day >= shift(since, POST_DAYS)).sort(newest),
+    charges: matched.charges.filter(asked).sort(newest),
   };
 }
 

@@ -214,14 +214,83 @@ describeDb('fill-ups and their charges', () => {
     expect((await read()).fills[0].status).toBe('no_charge');
   });
 
-  test('a charge the gauge has not reached waits, and one from before the gauge was kept is not shown', async () => {
+  test('a charge the gauge has not reached waits, one that may be for a fill before the gauge was kept is unknown, and one from before it is not shown', async () => {
     await trip('2031-07-05', 50);
     await trip('2031-07-20', 45);
     await charge('2031-07-02', 41);
     await charge('2031-07-07', 42);
     await charge('2031-07-15', 43);
     await charge('2031-07-20', 44);
-    expect(states(await read())).toEqual({ 43: 'no_fill', 44: 'waiting' });
+    expect(states(await read())).toEqual({ 42: 'unknown', 43: 'no_fill', 44: 'waiting' });
+  });
+
+  test('a charge soon after the gauge began may be for a fill it never saw, so it is not given to the first one seen', async () => {
+    await trip('2031-07-01', 50);
+    await fill('2031-07-02');
+    await end();
+    await charge('2031-07-03', 60);
+    const found = await read();
+    expect(found.fills[0]).toMatchObject({ status: 'unknown', charge: null });
+    expect(states(found)).toEqual({ 60: 'unknown' });
+  });
+
+  test('an unseen fill that may have taken one charge keeps the next one from being certain too', async () => {
+    await trip('2031-07-01', 50);
+    await fill('2031-07-04'); // $60 or, if the $60 was for a fill before July 1, the $62
+    await fill('2031-07-10', 90); // the $62 only
+    await end();
+    await charge('2031-07-05', 60);
+    await charge('2031-07-10', 62);
+    const found = await read({ now: new Date('2031-08-20T16:00:00Z') });
+    await trx('vehicle_fuel_readings').where({ fuel_percent: 50 }).andWhere('trip_ended_at', '<', '2031-07-02').update({ trip_ended_at: '2031-06-20T16:00:00Z' });
+    expect(found.fills.map(({ status }) => status)).toEqual(['matched', 'unknown']);
+    expect((await read()).fills.map(({ status }) => status)).toEqual(['matched', 'matched']);
+  });
+
+  describe('two trucks', () => {
+    const second = { imei: 'fx-fill-2' };
+    test('a newer reading of one does not settle a charge the other can still show a fill for', async () => {
+      await begin();
+      await trip('2031-07-08', 50);
+      await trip('2031-06-20', 50, second);
+      await trip('2031-07-30', 50, second);
+      await charge('2031-07-09', 60);
+      await charge('2031-07-20', 61); // the first truck has not moved for more days than a charge takes to post
+      expect(states(await read())).toEqual({ 60: 'waiting', 61: 'no_fill' });
+    });
+
+    test('its trips with no reading keep a charge waiting, and its next reading settles it', async () => {
+      await begin();
+      await trip('2031-07-08', 50);
+      await trip('2031-06-20', 50, second);
+      await trip('2031-07-30', 50, second);
+      await trx('mileage_log').insert({ vehicle_id: 'fx-fill-1', bouncie_trip_id: 'fx-fill-no-gauge', trip_date: '2031-07-18', distance_miles: 3 });
+      await charge('2031-07-20', 61);
+      expect(states(await read())).toEqual({ 61: 'waiting' });
+      await trip('2031-07-29', 45);
+      expect(states(await read())).toEqual({ 61: 'no_fill' });
+    });
+
+    test('a charge near one truck\'s fill is not certain while the other may have filled', async () => {
+      await begin();
+      await trip('2031-07-08', 50);
+      await trip('2031-06-20', 50, second);
+      await fill('2031-07-08', 90, second);
+      await trip('2031-07-30', 50, second);
+      await charge('2031-07-09', 60);
+      expect((await read()).fills[0]).toMatchObject({ status: 'unknown', charge: null });
+      await trip('2031-07-29', 45);
+      expect((await read()).fills[0]).toMatchObject({ status: 'matched' });
+    });
+
+    test('one that never gives a reading leaves the charges of its days unknown', async () => {
+      await begin();
+      await end();
+      await trx('mileage_log').insert({ vehicle_id: 'fx-fill-3', bouncie_trip_id: 'fx-fill-never', trip_date: '2031-07-18', distance_miles: 3 });
+      await charge('2031-07-10', 60);
+      await charge('2031-07-20', 61);
+      expect(states(await read())).toEqual({ 60: 'no_fill', 61: 'unknown' });
+    });
   });
 
   test('nothing kept yet: no fills, and no charge is called a store purchase', async () => {
