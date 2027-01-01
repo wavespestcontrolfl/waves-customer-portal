@@ -487,6 +487,22 @@ async function resolveForInvoice({ database = db, customerId, customer = null, s
 }
 
 /**
+ * Who pays for each of these visits, in one read: Map<visit id, payer id or null>, the same answer as resolveForInvoice's
+ * `payerId` for the visit's own customer. The visit's payer wins, then self-pay pinned on it, then the customer's payer; a payer
+ * switched off is nobody. Throws when it cannot be read.
+ */
+async function payerIdsForVisits(database, visitIds) {
+  const rows = await database('scheduled_services as s')
+    .leftJoin('customers as c', 'c.id', 's.customer_id')
+    .leftJoin('payers as p', function billTo() {
+      this.on('p.id', '=', database.raw('coalesce(s.payer_id, case when s.self_pay_override then null else c.payer_id end)'))
+        .andOn(database.raw('p.active is distinct from false'));
+    })
+    .whereIn('s.id', visitIds).select('s.id', 'p.id as payer_id');
+  return new Map(rows.map((row) => [String(row.id), row.payer_id]));
+}
+
+/**
  * Load and attach `invoice.payer` when the invoice carries a payer_id snapshot.
  * Mutates and returns the same invoice object. Never throws.
  */
@@ -618,6 +634,7 @@ function payerRecipient(payer) {
 }
 
 module.exports = {
+  payerIdsForVisits,
   PAYMENT_TERMS,
   PAYMENT_TERM_NET_DAYS,
   isNetPaymentTerm,
