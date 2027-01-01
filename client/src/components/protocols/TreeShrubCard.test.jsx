@@ -120,7 +120,7 @@ it("shows the rate and every palm size with no home behind it", () => {
   show({ home: null, spread: [{ ...snapshot, lb: null, scoops: null }, { ...palm, lb: null, scoops: null }], nextDay: undefined });
   expect(part("Spread, if due").getByText("Snapshot 2.5TG")).toBeInTheDocument();
   step("Spread");
-  expect(part("Only if due").getByText("60 days since the last, once a quarter")).toBeInTheDocument();
+  expect(part("Only if due").getByText("Plans sold before 2027 only. 60 days since the last, once a quarter")).toBeInTheDocument();
   expect(part("Only if due").getByText("3 months since the last")).toBeInTheDocument();
   expect(part("Weed barrier").getByText("1 cup per 100 sq ft")).toBeInTheDocument();
   expect(part("Palm food").getByText("½ scoop each")).toBeInTheDocument();

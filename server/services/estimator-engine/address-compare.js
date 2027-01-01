@@ -103,8 +103,15 @@ function canonicalizeLeadingUnit(s) {
 // normalized city. ONE implementation shared by sameStreetAddress and by
 // addressPremiseKey (set-wide bucketing), so a bucket key can never disagree
 // with the pairwise comparator.
+// One address always reads the same, and the duplicate lists read every customer's again and again (the bell asks every
+// half minute): about 0.1 ms each, half a second of the server's only thread for 3,000 customers. So answers are kept.
+const KEPT_ADDRESSES = 20000;
+const keptParts = new Map();
 function addressParts(raw) {
-  const a = canonicalizeLeadingUnit(raw);
+  const text = String(raw || '');
+  if (keptParts.has(text)) return keptParts.get(text);
+  const a = canonicalizeLeadingUnit(text);
+  const parsed = parseRawAddress(a);
   const normSegment = (s) => canonicalizeRouteTokens(String(s || '')
     .toLowerCase()
     .replace(/[^a-z0-9\s]/g, ' ')
@@ -112,10 +119,9 @@ function addressParts(raw) {
     .filter(Boolean))
     .map((t) => STREET_TOKEN_ALIASES[t] || t)
     .join(' ');
-  const parsed = (s) => parseRawAddress(String(s || ''));
   const streetAndUnit = (s) => {
     const firstSeg = String(s || '').split(',')[0].trim();
-    let line = parsed(s).line1 || firstSeg;
+    let line = parsed.line1 || firstSeg;
     // parseRawAddress on a comma-free address treats a leading 5-digit
     // house number as the ZIP and strips it from line1 ("12345 Example
     // Trl" → line1 "Example Trl", zip "12345"). Restore the house number
@@ -133,7 +139,7 @@ function addressParts(raw) {
     // trailing ZIP lands in .zip, never here; alphabetic cities are
     // untouched. Bare trailing unit numbers shift to the conservative
     // no-match direction, which the duplicate guard tolerates.)
-    const parsedCity = String(parsed(s).city || '').trim();
+    const parsedCity = String(parsed.city || '').trim();
     if (/^\d{1,4}$/.test(parsedCity)) {
       line = `${line} ${parsedCity}`;
     } else if (BARE_DIRECTIONAL_CITY.has(parsedCity.toLowerCase())) {
@@ -169,8 +175,8 @@ function addressParts(raw) {
   // formatting-dependent state/ZIP tail ("Bradenton FL 34205" when the last
   // comma is missing) — strip those tokens or the same city compares
   // unequal across formats.
-  const cityOf = (s) => {
-    const raw = String(parsed(s).city || '').trim();
+  const cityOf = () => {
+    const raw = String(parsed.city || '').trim();
     // A short pure-number "city" is a mis-split route number, and a bare
     // directional "city" is a mis-split post-directional (see the street
     // re-attach above) — never localities; comparing either against the
@@ -183,7 +189,10 @@ function addressParts(raw) {
       .filter((t) => t !== 'fl' && t !== 'florida' && !/^\d{5}(\d{4})?$/.test(t))
       .join(' ');
   };
-  return { street, unit, zip: zipOf(a), city: cityOf(a) };
+  const parts = Object.freeze({ street, unit, zip: zipOf(a), city: cityOf() });
+  if (keptParts.size >= KEPT_ADDRESSES) keptParts.clear();
+  keptParts.set(text, parts);
+  return parts;
 }
 
 // Set-wide bucketing key: house number + normalized street line + unit key,
