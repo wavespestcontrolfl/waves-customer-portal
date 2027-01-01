@@ -228,6 +228,36 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       expect(await pick('2026-06-01')).toBe(c.id);
       expect(await pick('2026-12-31')).toBe(c.id);
     });
+
+    it('a card book gives every day the rates one look-up a day gives, wage steps and a shared vehicle included', async () => {
+      const { loadCardBook, loadVisitRates } = require('../services/tech-cost-rates');
+      const other = randomUUID();
+      await trx('technicians').insert({ id: other, name: 'Sample Driver', employment_type: 'w2', employment_status: 'active', pay_rate: '24.00' });
+      await addVehicleCard({ effective_date: '2026-02-10' });
+      await addVehicleCard({ effective_date: '2026-05-01', insurance_per_year: 4800 });
+      await addTechCard({ effective_date: '2026-02-01' }); // no wage on the card: it reads the pay rate of the week
+      await addTechCard({ effective_date: '2026-06-01', created_at: '2026-06-02T10:00:00Z', hourly_wage: 26 });
+      await addTechCard({ effective_date: '2026-06-01', created_at: '2026-06-01T10:00:00Z', hourly_wage: 30 });
+      await addTechCard({ effective_date: '2026-09-01', vehicle_equipment_id: null });
+      await addTechCard({ technician_id: other, effective_date: '2026-04-01' }); // drives the same vehicle
+      await addTechCard({ technician_id: other, effective_date: '2026-07-01', kind: 'imputed', imputed_hourly_rate: 40 });
+      await addTechCard({ technician_id: other, effective_date: '2026-12-15', hourly_wage: 99 });
+      const step = (technician_id, effective_on, hourly_rate, over) => trx('payroll_rate_steps').insert({ technician_id, effective_on, hourly_rate, created_by: techId, ...over });
+      await step(techId, '2026-03-16', 21, { previous_rate: 19, applied_at: '2026-03-16T10:00:00Z' });
+      await step(techId, '2026-04-20', 23);
+      await step(other, '2026-05-11', 25, { cancelled_at: '2026-05-01T10:00:00Z' });
+      const book = await loadCardBook(trx);
+      const seen = new Set();
+      for (let at = Date.parse('2026-01-25'); at <= Date.parse('2026-11-30'); at += 3 * 86400000) {
+        const day = new Date(at).toISOString().slice(0, 10);
+        for (const id of [techId, other]) {
+          const rates = await loadVisitRates(trx, id, day);
+          expect(await loadVisitRates(trx, id, day, book)).toEqual(rates);
+          seen.add(JSON.stringify(rates));
+        }
+      }
+      expect(seen.size).toBeGreaterThan(8); // the days really differ
+    });
   });
 
   // ---------------- job costing ----------------
