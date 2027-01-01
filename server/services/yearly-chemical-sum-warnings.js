@@ -420,7 +420,7 @@ function overLawn(row, member, lawnSqft) {
   return flOz > 0 ? { share: flOz / (lawnSqft / 1000) / member.cap, estimated: false } : null;
 }
 
-function tallyShares(rows, family, propertyId, lawnSqft = null) {
+function tallyShares(rows, family, propertyId, lawn = null) {
   const entries = [];
   let unsized = 0;
   let estimated = 0;
@@ -428,7 +428,7 @@ function tallyShares(rows, family, propertyId, lawnSqft = null) {
     if (family.turfOnly && isNonTurfApplicationRow(row)) continue;
     const member = matchMember(family, row);
     if (!member) continue;
-    const sized = sizeRowForMember(row, member) || overLawn(row, member, lawnSqft);
+    const sized = sizeRowForMember(row, member) || (family.spreadOverLawn && overLawn(row, member, lawn?.sqft));
     if (!sized) {
       unsized += 1;
       continue;
@@ -649,14 +649,14 @@ async function yearlyChemicalSumWarnings({
   if (family.basis === 'lawnAmount' && !lawn) return [];
   const rows = await loadFamilyHistory({
     family, customerId, startDay, endDay: lastDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
-  }) || [];
+  });
   if (lawn) return [lawnAmountWarning({ family, member, product, rows, sqft: lawn.sqft })].filter(Boolean);
   if (family.basis === 'bandAmount') {
     return [await bandAmountWarning({ database, customerId, family, product, rows, propertyId: opts.propertyId, sizingNote })].filter(Boolean);
   }
   const { used, unsized, estimated } = family.closeoutOnly
     ? tallyForRecord(rows, family, opts.propertyId, { recordId: opts.closeout.recordId, day: endDay }, shiftDay)
-    : tallyShares(rows, family, opts.propertyId, family.spreadOverLawn ? (await lawnOf(database, customerId, opts.propertyId))?.sqft : null);
+    : tallyShares(rows, family, opts.propertyId, await lawnOf(database, customerId, opts.propertyId));
   const adds = proposedShareFor(member, opts);
   return [buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote })].filter(Boolean);
 }

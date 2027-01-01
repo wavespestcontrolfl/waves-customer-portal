@@ -1,7 +1,8 @@
 // Chinch bugs: Arena first, Tetrino the backup, in any month (owner 2026-12-29; migration 20261229040000), through PostgreSQL: the
-// staged rows, the ladder that reads them, and the way back. Self-skips without DATABASE_URL.
+// staged rows and the way back. Both products changed again on 2027-01-01 (20270101090000). Self-skips without DATABASE_URL.
 const { randomUUID } = require('node:crypto');
 const migration = require('../models/migrations/20261229040000_lawn_v13_chinch_arena_then_tetrino');
+const bugList = require('../models/migrations/20270101090000_lawn_v13_liquid_bug_list');
 const later = require('../models/migrations/20261230070000_tetrino_mixes_stonewall_number');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 
@@ -24,6 +25,7 @@ describeDb('v13 chinch bugs: Arena, then Tetrino (20261229040000) through Postgr
   // The migrated database already holds the new rows: each test starts from the rows before them and rolls back.
   beforeEach(async () => {
     trx = await db.transaction();
+    await bugList.down(trx);
     await later.down(trx); // its Tetrino rows come from this migration's
     await migration.down(trx);
   });
@@ -51,16 +53,6 @@ describeDb('v13 chinch bugs: Arena, then Tetrino (20261229040000) through Postgr
     const [october] = inWindow(rows, 'oct_v13_spreader_fall', 'LESCO Crosscheck');
     expect([july.gates.trigger, july.rate_per_1000, july.rate_unit]).toEqual([migration.CATERPILLAR_TRIGGER, null, 'label_rate']);
     expect([october.gates.trigger, october.rate_per_1000, october.rate_unit]).toEqual([july.gates.trigger, july.rate_per_1000, july.rate_unit]);
-  });
-
-  test('the ladder reads them: Arena, then Tetrino; no bifenthrin', async () => {
-    await migration.up(trx);
-    const protocol = await trx('lawn_protocols').where({ version: LAWN_V13_VERSION, grass_track: 'st_augustine' }).first('id');
-    const { chinchLadderSets } = require('../services/lawn-treatment-guide');
-    const { ladder, only } = await chinchLadderSets({ structured: { id: protocol.id, version: LAWN_V13_VERSION }, knex: trx });
-    const names = new Map((await trx('products_catalog').whereIn('id', ladder).select('id', 'name')).map((row) => [String(row.id), row.name]));
-    expect(ladder.map((id) => names.get(String(id)).split(' ')[0])).toEqual(['Arena', 'Tetrino', 'Suprado']);
-    expect(only.map((id) => names.get(String(id)).split(' ')[0])).toEqual(['Arena']);
   });
 
   test('down puts every row back; a changed row or a visit on v13 leaves everything as it is', async () => {

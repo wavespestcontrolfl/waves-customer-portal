@@ -45,6 +45,14 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     expect(Number((await trx('products_catalog').where({ name: DYLOX }).first()).default_rate_per_1000)).toBe(6.9);
   });
 
+  test('the treatment guide offers Arena, then Dylox 420 SL, and neither counts as chinch bugs by itself', async () => {
+    const protocol = await trx('lawn_protocols').where({ version: V13_VERSION, grass_track: 'st_augustine' }).first('id');
+    const { ladder, only } = await require('../services/lawn-treatment-guide').chinchLadderSets({ structured: { id: protocol.id, version: V13_VERSION }, knex: trx });
+    const names = new Map((await trx('products_catalog').whereIn('id', ladder).select('id', 'name')).map((row) => [row.id, row.name]));
+    expect(ladder.map((id) => names.get(String(id)))).toEqual([ARENA, DYLOX]);
+    expect(only).toEqual([]);
+  });
+
   test('Crosscheck is in every month once: crickets and mounds in June and July, mounds alone in the others', async () => {
     const all = await live({ 'p.product_name': CROSSCHECK });
     for (const month of MONTHS) expect([month, count(all, month)]).toEqual([month, await programs()]);
