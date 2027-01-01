@@ -84,7 +84,7 @@ describe("customer switching while revising (F3)", () => {
     result: { recurring: { grandTotal: 0, serviceCount: 0, services: [] }, oneTime: { total: 0, items: [] }, results: {}, totals: { year1: 0 } },
     token: "synthetic-preview-token",
   };
-  it("turns the customer search off and says a different customer needs a new estimate", async () => {
+  it("takes the customer search away and offers a new estimate instead", async () => {
     vi.stubGlobal("fetch", vi.fn((url) => {
       if (String(url).endsWith("/edit-source")) return json(source);
       if (String(url).includes("/discounts")) return json([]);
@@ -92,13 +92,14 @@ describe("customer switching while revising (F3)", () => {
     }));
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId={source.id} /></MemoryRouter>);
     await screen.findByDisplayValue("QA Member");
-    expect(input()).toBeDisabled();
-    expect(screen.getByText(/To quote a different customer, start a new estimate/)).toBeInTheDocument();
+    expect(screen.queryByRole("searchbox", { name: /Search customers/ })).not.toBeInTheDocument();
+    expect(screen.getByLabelText(/Search customers/)).toBeDisabled();
+    expect(screen.getByRole("button", { name: "New estimate" })).toBeInTheDocument();
   });
 
   it("leaves the customer search on for a new estimate", () => {
     render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
     expect(input()).toBeEnabled();
-    expect(screen.queryByText(/start a new estimate/)).not.toBeInTheDocument();
+    expect(input()).toBeVisible();
   });
 });

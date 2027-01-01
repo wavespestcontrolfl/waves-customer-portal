@@ -72,7 +72,7 @@ export function FieldMasthead({ licenseLine = WAVES_FL_LICENSE_LINE, variant = '
   return (
     <header className={staff ? `${FIELD_DOCUMENT_CLASSES.masthead} field-document-masthead--staff` : FIELD_DOCUMENT_CLASSES.masthead}>
       <div className="field-document-brand">
-        <img src="/waves-logo.png" alt="Waves Pest Control" />
+        <img src="/waves-logo-small.png" alt="Waves Pest Control" />
         <div>
           <div className="field-document-brand-name">Waves Pest Control</div>
           <div className="field-document-license">{staff ? 'Controlled staff document' : licenseLine}</div>

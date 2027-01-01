@@ -96,16 +96,20 @@ function rateForWeek(currentRate, steps, weekStart) {
   return due ? due.hourly_rate : currentRate;
 }
 
-// The pay run's technician rows with pay_rate replaced by that week's rate: ONE query for all of them.
-// A technician with no step keeps the same row object, so a run with no steps is unchanged.
-async function withWeekRates(conn, rows, weekStart) {
-  const ids = [...new Set(rows.map((row) => row.technician_id))];
-  if (!ids.length) return rows;
+/** Each technician's steps that count, in one read. A reader of many days hands it to payRatesOn for each of them. */
+async function loadRateSteps(conn, ids) {
   const steps = await conn('payroll_rate_steps').whereIn('technician_id', ids).whereNull('cancelled_at')
     .select('technician_id', 'hourly_rate', 'previous_rate', 'applied_at', conn.raw("to_char(effective_on, 'YYYY-MM-DD') as effective_on"));
-  if (!steps.length) return rows;
-  const byTech = new Map();
-  for (const step of steps) byTech.set(step.technician_id, [...(byTech.get(step.technician_id) || []), step]);
+  return Map.groupBy(steps, (step) => step.technician_id);
+}
+
+// The pay run's technician rows with pay_rate replaced by that week's rate: ONE query for all of them.
+// A technician with no step keeps the same row object, so a run with no steps is unchanged.
+async function withWeekRates(conn, rows, weekStart, steps = null) {
+  const ids = [...new Set(rows.map((row) => row.technician_id))];
+  if (!ids.length) return rows;
+  const byTech = steps || await loadRateSteps(conn, ids);
+  if (!byTech.size) return rows;
   return rows.map((row) => {
     const mine = byTech.get(row.technician_id);
     return mine ? { ...row, pay_rate: rateForWeek(row.pay_rate, mine, weekStart) } : row;
@@ -114,9 +118,9 @@ async function withWeekRates(conn, rows, weekStart) {
 
 // technicians.pay_rate as it stood in the pay week that holds `day`, for technician rows ({ id, pay_rate }):
 // a Map of id -> rate. Job costing prices a visit with the rate of the visit's own week.
-async function payRatesOn(conn, technicians, day) {
+async function payRatesOn(conn, technicians, day, steps = null) {
   const rows = technicians.map((tech) => ({ technician_id: tech.id, pay_rate: tech.pay_rate }));
-  const dated = await withWeekRates(conn, rows, staffWeekStartForWorkDate(day));
+  const dated = await withWeekRates(conn, rows, staffWeekStartForWorkDate(day), steps);
   return new Map(dated.map((row) => [row.technician_id, row.pay_rate]));
 }
 
@@ -258,5 +262,5 @@ async function cancelStep(stepId, actor, conn = db) {
 }
 
 module.exports = {
-  rateForWeek, withWeekRates, payRatesOn, hasDueSteps, applyDueSteps, applyDueStepsDaily, suggestedDay90Monday, listSteps, createStep, cancelStep,
+  rateForWeek, withWeekRates, payRatesOn, loadRateSteps, hasDueSteps, applyDueSteps, applyDueStepsDaily, suggestedDay90Monday, listSteps, createStep, cancelStep,
 };

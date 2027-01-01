@@ -105,7 +105,7 @@ export default function SmsReportPreview({ data }) {
       `}</style>
       <div className="sms-preview-card">
         <div className="sms-preview-header">
-          <img src="/waves-logo.png" alt="" />
+          <img src="/waves-logo-small.png" alt="" />
           <div>
             <div className="sms-preview-kicker">Waves service report</div>
             <div className="sms-preview-date">{formatDate(data.serviceDate)}</div>

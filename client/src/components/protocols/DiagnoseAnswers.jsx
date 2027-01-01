@@ -61,7 +61,7 @@ export default function DiagnoseAnswers() {
   const linesOf = (section) => answers.filter((one) => one.section === section);
   const failed = error && <ActionFeedback error onRetry={load}>{error}</ActionFeedback>;
   return <>
-    {!open && failed}
+    {!open && failed && <div className="mb-4">{failed}</div>}
     {sections.length > 0 && <RowCard title="Diagnose answers" className="mb-4">
       {sections.map((section) => <OpenRow key={section} name={section} value={`${linesOf(section).filter(({ approved }) => approved).length} of ${linesOf(section).length} approved`} onOpen={() => setOpen(section)} />)}
     </RowCard>}

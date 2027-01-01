@@ -14,7 +14,7 @@ const { raiseAdminAlert } = require('./admin-alert-compose');
 const LINK = '/admin/pricing-logic?area=margins&view=check';
 const SAID_FOR_DAYS = 100; // then a price that is still off is said again
 const WORDS = { high: 'too high', low: 'too low' };
-const nameOf = ({ name, per }) => `${name.toLowerCase()}${per === 'once' ? ', one time,' : ''}`;
+const nameOf = ({ name }) => (/^[A-Z]{2}/.test(name) ? name : name.charAt(0).toLowerCase() + name.slice(1));
 const whyOf = (off) => {
   const said = off.slice(0, 2).map((one) => `${nameOf(one)} looks ${WORDS[one.verdict]}`).join(' and ');
   return `${said.charAt(0).toUpperCase()}${said.slice(1)} after 12 months of estimates.`;

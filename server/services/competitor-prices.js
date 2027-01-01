@@ -8,6 +8,7 @@
 const { extractAttributedCompetitorPrice } = require('./call-profile-enrichment');
 const { oneServiceOf } = require('./estimate-one-service');
 const { SERVICE_LINE_LABELS } = require('./estimate-service-lines');
+const { KINDS } = require('./margin-rows');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { etDateString, parseETDateTime } = require('../utils/datetime-et');
@@ -60,7 +61,7 @@ async function getCompetitorPrices(db, { from, now }) {
     return true;
   }).map(({ at, ...one }) => ({
     ...one,
-    service: SERVICE_LINE_LABELS[one.service] || null,
+    service: KINDS[one.service] || SERVICE_LINE_LABELS[one.service] || null,
     day: etDateString(new Date(at)),
     perMonth: MONTHS_IN[one.unit] ? Math.round((one.price / MONTHS_IN[one.unit]) * 100) / 100 : null,
     ours: (one.service && ours.get(`${one.customerId}:${one.service}`)) || null,
