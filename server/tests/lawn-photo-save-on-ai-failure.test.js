@@ -235,6 +235,37 @@ describe('POST /api/admin/lawn-assessment/assess photo preservation on AI failur
     expect(dispatchWithFallback).toHaveBeenCalledTimes(1);
   });
 
+  test('the files go to storage three at a time; each row keeps its own file and its place, and a file that fails leaves its row pending', async () => {
+    dispatchWithFallback.mockResolvedValue({ ok: false, reason: 'timeout', failures: [] });
+    const { putPhotoBuffer } = require('../services/photos');
+    const contents = {};
+    let underWay = 0;
+    let most = 0;
+    putPhotoBuffer.mockImplementation(async (key, buffer) => {
+      underWay += 1;
+      most = Math.max(most, underWay);
+      const index = Number(key.match(/lawn_(\d)/)[1]);
+      await new Promise((resolve) => { setTimeout(resolve, (6 - index) * 10); }); // the first file is the slowest
+      underWay -= 1;
+      if (index === 1) throw new Error('storage unavailable');
+      contents[key] = buffer.toString();
+    });
+    try {
+      const res = await postAssess({
+        customerId: 'cust-1',
+        serviceId: 'svc-1',
+        photos: [0, 1, 2, 3, 4].map((n) => ({ data: Buffer.from(`photo ${n}`).toString('base64'), mimeType: n === 3 ? 'image/png' : 'image/jpeg' })),
+      });
+      expect(res.body).toMatchObject({ success: true, photosStored: 5, photoIds: [0, 1, 2, 3, 4].map((index) => ({ id: `photo-${index + 1}`, index })) });
+    } finally {
+      putPhotoBuffer.mockImplementation(async (key) => { uploadedS3Keys.push(key); });
+    }
+    expect(most).toBe(3);
+    expect(insertedPhotos.map((row) => row.photo_order)).toEqual([0, 1, 2, 3, 4]);
+    expect(insertedPhotos.map((row) => contents[row.s3_key] || row.s3_key.split('/')[0])).toEqual(['photo 0', 'pending', 'photo 2', 'photo 3', 'photo 4']);
+    expect(insertedPhotos[3].s3_key).toMatch(/lawn_3\.png$/);
+  });
+
   test('still rejects empty/invalid photo payloads with 400 rather than swallowing validation errors', async () => {
     const res = await postAssess({ customerId: 'cust-1', serviceId: 'svc-1', photos: [] });
     expect(res.status).toBe(400);
