@@ -4,7 +4,7 @@
 // Video and Photos on a Complete service sheet (GATE_VISIT_CAPTURE): the technician films one lap while talking, or takes
 // photos, and AI fills in the note, the named photos and the map (hooks/useVisitCapture.js). Clip is the social video's
 // (GATE_SOCIAL_VIDEOS). A gate that is off takes its buttons away.
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { ActionFeedback, Button } from '../ui';
 import { VisitClip, useVisitClip } from './SocialClipSection';
 import useVisitCapture from '../../hooks/useVisitCapture';
@@ -30,8 +30,8 @@ function Pick({ label, busyLabel = 'Reading', accept, multiple, busy, disabled, 
 }
 
 /** Video, Photos and Clip, for a capture the sheet already holds (useVisitCapture). `offered`: whether this visit films its work. */
-export function CaptureButtons({ capture, locked, offered = capture.enabled }) {
-  const clip = useVisitClip(capture.visit);
+export function CaptureButtons({ capture, locked, offered = capture.enabled, withClip = true }) {
+  const clip = useVisitClip(capture.visit, withClip);
   const picksClip = clip.clip === null;
   if (!offered && clip.clip === undefined) return null;
   return (
@@ -51,6 +51,16 @@ export function CaptureButtons({ capture, locked, offered = capture.enabled }) {
   );
 }
 
-export default function VisitCapture({ service, locked, ...props }) {
-  return <CaptureButtons capture={useVisitCapture({ serviceId: service?.id, ...props })} locked={locked} />;
+// A capture of nothing but the visit itself, so only its clip shows.
+const NO_CAPTURE = { enabled: false, busy: '', error: '', retry: null };
+
+/** The clip alone, where the sheet asks for it apart from the visit's video and photos. */
+export function VisitClipButton({ service, request, locked }) {
+  const visit = useMemo(() => ({ serviceId: service.id, request }), [service.id, request]);
+  return <CaptureButtons capture={{ ...NO_CAPTURE, visit }} locked={locked} />;
+}
+
+/** `withClip` off: the clip is asked for somewhere else on the sheet. */
+export default function VisitCapture({ service, locked, withClip, ...props }) {
+  return <CaptureButtons capture={useVisitCapture({ serviceId: service?.id, ...props })} locked={locked} withClip={withClip} />;
 }

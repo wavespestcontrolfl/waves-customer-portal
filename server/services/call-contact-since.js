@@ -42,13 +42,15 @@ async function contactSince(conn, calls) {
   const out = new Map();
   if (!calls.length) return out;
   try {
-    const { contacts, requests } = await loadEvents(conn, {
-      customerIds: [...new Set(calls.map((call) => call.customer_id).filter(Boolean))],
-      phones: [...new Set(calls.map(callerPhone).filter(Boolean))],
-      from: new Date(Math.min(...calls.map((call) => new Date(call.created_at).getTime()))),
-    });
-    const { latestCancelCall } = require('./call-cancel-guard');
-    const canceled = await Promise.all(calls.map((call) => latestCancelCall(call.customer_id, { phone: callerPhone(call) })));
+    const { latestCancelCalls } = require('./call-cancel-guard');
+    const [{ contacts, requests }, canceled] = await Promise.all([
+      loadEvents(conn, {
+        customerIds: [...new Set(calls.map((call) => call.customer_id).filter(Boolean))],
+        phones: [...new Set(calls.map(callerPhone).filter(Boolean))],
+        from: new Date(Math.min(...calls.map((call) => new Date(call.created_at).getTime()))),
+      }),
+      latestCancelCalls(calls.map((call) => ({ customerId: call.customer_id, phone: callerPhone(call) }))),
+    ]);
     for (const [i, call] of calls.entries()) {
       const later = (event) => new Date(event.at) > new Date(call.created_at)
         && ((call.customer_id && event.customer_id === call.customer_id) || (event.phone && event.phone === callerPhone(call)));

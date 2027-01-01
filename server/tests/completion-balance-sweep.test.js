@@ -98,6 +98,8 @@ jest.mock('../models/db', () => {
       } else if (table === 'estimates') {
         if (mockVisitState.estimatesError) return Promise.reject(mockVisitState.estimatesError).then(onOk, onErr);
         rows = mockVisitState.estimates.filter((row) => ids.map(String).includes(String(row.id)));
+      } else if (table === 'payment_plans') {
+        rows = mockVisitState.plans || [];
       } else {
         rows = stoppedResults.rows;
       }
@@ -134,6 +136,7 @@ describe('completion balance sweep', () => {
     isEnabled.mockImplementation(() => true);
     openBalanceResults.rows = [];
     stoppedResults.rows = [];
+    mockVisitState.plans = [];
     mockVisitState.unperformed = new Set();
     mockVisitState.visitQueries = [];
     mockVisitState.dbError = null;
@@ -241,6 +244,14 @@ describe('completion balance sweep', () => {
     expect(result.charged).toBe(1);
     expect(mockCharge).toHaveBeenCalledTimes(1);
     expect(mockCharge.mock.calls[0][0]).toBe('old-live');
+  });
+
+  test('a bill on a payment plan is never collected, with no reminders to stop', async () => {
+    openBalanceResults.rows = ['on-plan', 'owed'].map((id) => ({ id, invoice_number: id, subtotal: '60.00', total: '60.00', scheduled_service_id: null, service_date: '2020-01-01' }));
+    mockVisitState.plans = [{ invoice_id: 'on-plan' }];
+    const result = await runCompletionBalanceSweep(baseArgs);
+    expect(result).toMatchObject({ skipped: 1, charged: 1, failed: 0 });
+    expect(mockCharge.mock.calls.map(([id]) => id)).toEqual(['owed']);
   });
 
   test('an in-flight (processing) outcome stops the sweep before later invoices', async () => {

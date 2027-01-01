@@ -77,17 +77,18 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
       },
     });
 
-    expect(viaAreaAddOns.summary.oneTimeTotal).toBe(178);
-    expect(mixedStandalone.summary.oneTimeTotal).toBe(178);
-    expect(mixedSameTrip.summary.oneTimeTotal).toBe(178);
+    // Fire ants carry the trip ($129); the beds cost their added price ($99), never the own-trip $149.
+    expect(viaAreaAddOns.summary.oneTimeTotal).toBe(228);
+    expect(mixedStandalone.summary.oneTimeTotal).toBe(228);
+    expect(mixedSameTrip.summary.oneTimeTotal).toBe(228);
 
     const bedStandalone = mixedStandalone.lineItems.find((line) => line.addOnKey === 'bed_pre_emergent');
     expect(bedStandalone.carriesVisitDrive).toBe(false);
     expect(bedStandalone.carriesJobAdmin).toBe(false);
-    expect(bedStandalone.price).toBe(49);
+    expect(bedStandalone.price).toBe(99);
     expect(mixedStandalone.pricingMetadata.shareFireAntVisitCharges).toBe(true);
 
-    // Post-change saved estimate replays at the shared $178 total.
+    // Post-change saved estimate replays at the shared $228 total.
     const savedNew = { result: mapV1ToLegacyShape(mixedStandalone), engineResult: mixedStandalone };
     const replayedNew = generateEstimate({
       ...MEASURED,
@@ -98,9 +99,9 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
       },
       ...areaAddOnReplayOverrides(savedNew),
     });
-    expect(replayedNew.summary.oneTimeTotal).toBe(178);
+    expect(replayedNew.summary.oneTimeTotal).toBe(228);
 
-    // Pre-change saved estimate (no shareFireAntVisitCharges stamp, bed add-on carried drive/admin at $99)
+    // Pre-change saved estimate (no shareFireAntVisitCharges stamp, bed add-on carried drive/admin at the formula's $99)
     // preserves its original $228 quoted total on replay.
     const savedLegacy = JSON.parse(JSON.stringify(savedNew));
     delete savedLegacy.result.pricingMetadata.shareFireAntVisitCharges;
@@ -108,6 +109,10 @@ describe('Turf Specialties & Area Add-Ons PR 1 zero-price bug fixes', () => {
     for (const row of savedLegacy.result.oneTime.items) {
       if (row.addOnKey === 'bed_pre_emergent') {
         row.price = 99;
+        // Priced by the cost formula then, on the old product's cost: no set prices.
+        row.pricingKnobs.materialPer1000 = 10.32;
+        delete row.pricingKnobs.ownVisitPrices;
+        delete row.pricingKnobs.addedPrices;
         row.carriesVisitDrive = true;
         row.carriesJobAdmin = true;
       }

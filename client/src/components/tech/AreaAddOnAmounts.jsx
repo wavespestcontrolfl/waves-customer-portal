@@ -42,12 +42,13 @@ function AddOnProduct({ row, rate, governed, locked, onChange }) {
 
 export default function AreaAddOnAmounts({ own, active, rateOf, locked, onChange }) {
   if (!isChemicalAreaAddOnKey(own?.key)) return null;
+  const rows = active.filter(({ spotSpray }) => !spotSpray);
   return (
     <section className="tech-visit-choice-section">
       <h3 className="tech-visit-section-title">Area treated</h3>
       {own.governed?.productNote && <p className="tech-visit-muted tech-visit-status--warn" role="status">{own.governed.productNote}</p>}
-      {!active.length && <p className="tech-visit-muted">Add the product you applied.</p>}
-      {active.map((row) => (
+      {!rows.length && <p className="tech-visit-muted">Add the product you applied.</p>}
+      {rows.map((row) => (
         <AddOnProduct key={row.productId} row={row} rate={addOnRateOf(row, rateOf(row))} governed={own.governed} locked={locked} onChange={(patch) => onChange(row.productId, patch)} />
       ))}
     </section>

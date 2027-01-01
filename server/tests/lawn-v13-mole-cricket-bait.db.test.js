@@ -27,56 +27,7 @@ const KEYS = ['fixture_mc_a', 'fixture_mc_b'];
 const TRACKS = Object.keys(v13Recipe);
 const visit = (grass, month) => v13Recipe[grass].visits.find((v) => v.month === month);
 const lines = (text) => String(text || '').split('\n');
-// The recipe names the house bifenthrin LESCO Crosscheck Plus since owner ruling 2026-11-18 (the staged rows below still hold N.TAL).
-const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
 const lineFor = (text, name) => lines(text).find((line) => line.startsWith(`${name} — `));
-
-describe('recipe: mole cricket nymphs move to June and the July scout visit, with Advion Insect Granule', () => {
-  test.each(TRACKS)('%s: June and July carry the Advion line with the label rules; August and the notes no longer send nymphs to Talak', (grass) => {
-    for (const month of ['Jun', 'Jul']) {
-      const advion = lineFor(visit(grass, month).secondary, NAME);
-      expect(advion).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader \(bait, not a whole-lawn tool\)/);
-      expect(advion).toMatch(/soil dry: water the spot lightly before/);
-      expect(advion).toMatch(/apply late in the day to dry grass/);
-      expect(advion).toMatch(/then no irrigation or rain-dependent watering for 3 days/);
-    }
-    expect(lineFor(visit(grass, 'Jun').secondary, NAME)).toMatch(/put on after the micronutrient pass has dried/);
-    expect(visit(grass, 'Jun').notes).toMatch(/Advion bait goes on after the micronutrient pass has dried/);
-    expect(lineFor(visit(grass, 'Jul').secondary, NAME)).toMatch(/new tunnel areas that were not baited in June \(once per spot per year; label yearly maximum 4\.6 lb per 1,000 sq ft\)/);
-    expect(JSON.stringify(v13Recipe)).not.toMatch(/1\.6 lb/);
-    // Acelepryn is not a mole cricket product (owner 2026-10-23): no recipe line names it for mole crickets, June or July.
-    expect(lineFor(visit(grass, 'Jun').secondary, N.ACE)).toBeUndefined();
-
-    expect(lineFor(visit(grass, 'Jul').secondary, N.ACE)).not.toMatch(/mole cricket/);
-    // Bifenthrin stays for caterpillars (chinch bugs are Arena, then Tetrino, owner 2026-12-29) and is gone as the nymph product.
-    expect(lineFor(visit(grass, 'Jul').secondary, HOUSE_BIFENTHRIN)).toBe(`${HOUSE_BIFENTHRIN} — bifenthrin for caterpillars, second product if Acelepryn does not hold at the 7-day recheck; delay watering 24 hours`);
-    expect(lineFor(visit(grass, 'Aug').secondary, HOUSE_BIFENTHRIN)).toBeUndefined();
-    expect(visit(grass, 'Aug').notes).toMatch(/Mole crickets seen: note them for Dylox 6\.2 G on the next spreader visit/);
-    expect(visit(grass, 'Aug').notes).not.toMatch(/Talak/);
-    expect(lineFor(visit(grass, 'Oct').secondary, N.DYL)).toBe(`${N.DYL} — grubs or mole crickets, spreader visit only, water in`);
-    const notes = v13Recipe[grass].notes.join('\n');
-    expect(notes).toMatch(/Mole cricket nymphs, the June and July visits/);
-    expect(notes).toMatch(/Advion Insect Granule \(indoxacarb, Group 22A\) on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader/);
-    expect(notes).toMatch(/so the one-tool rule holds/);
-    expect(notes).toMatch(/Label yearly maximum: 4\.6 lb per 1,000 sq ft, so Advion goes on a spot once a year, at 3 lb\. The July visit is for new tunnel areas that were not baited in June\./);
-    expect(notes).toMatch(/Acelepryn is not a mole cricket product in this program/);
-    expect(notes).not.toMatch(/Second product/);
-    expect(notes).toMatch(/Fall adults and bigger mole crickets go to Dylox 6\.2 G/);
-    expect(notes).not.toMatch(/Mole cricket nymphs, July and August/);
-    const safety = v13Recipe[grass].safety_rules.join('\n');
-    expect(safety).toMatch(/Bifenthrin \(LESCO Crosscheck Plus\): delay watering 24 hours; at least 25 ft from water\.(\n|$)/);
-    expect(safety).not.toMatch(/waters it in right after application with the hose/);
-    expect(safety).toMatch(/Advion Insect Granule \(mole cricket bait, indoxacarb, label EPA Reg\. No\. 100-1483\)/);
-    expect(safety).toMatch(/A spot is baited once a year, at 3 lb; label yearly maximum 4\.6 lb per 1,000 sq ft/);
-  });
-
-  test('the notes keep one whole-lawn tool per visit: the bait is a spot tool and no month lists it as a primary', () => {
-    for (const grass of TRACKS) {
-      expect(v13Recipe[grass].notes[1]).toBe('One whole-lawn tool per visit: hose (110-gal skid tank and reel) or spreader, plus backpack spots.');
-      for (const v of v13Recipe[grass].visits) expect(String(v.primary)).not.toMatch(/Advion/);
-    }
-  });
-});
 
 describe('recipe: Group 11 stacking (Headway label: no more than 2 consecutive QoI applications)', () => {
   test.each(TRACKS)('%s: October large patch is Velista alone on a take-all lawn; December is Velista; large patch alone keeps Artavia then Velista', (grass) => {

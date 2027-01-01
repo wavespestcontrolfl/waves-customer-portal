@@ -29,6 +29,8 @@ const express = require('express');
 const db = require('../models/db');
 const { etDateString } = require('../utils/datetime-et');
 const { testPhone } = require('./helpers/test-phone');
+const { prepayInvoiceNote } = require('../services/pay-plan-choice');
+const { staleStoredCopyReason } = require('../constants/email-replay-exclusions');
 const { STALE_SEND_PARK_ERROR } = require('../services/invoice-helpers');
 
 jest.setTimeout(120000);
@@ -121,6 +123,21 @@ postgres('the Invoices page of a technician who handles billing', () => {
   const CREATE = (i) => ['POST', '/invoices', newBill(i.customer_id)];
   const MONEY = [(i) => ['POST', `/invoices/${i.id}/void`, {}], (i) => ['POST', `/invoices/${i.id}/record-payment`, { method: 'cash', totalSeen: 120 }]];
   const COMBINED = [(i) => ['POST', `/customers/${i.customer_id}/dunning-schedule/pause`, {}], (i) => ['POST', `/customers/${i.customer_id}/dunning-schedule/resume`, {}]];
+  const days = (n) => etDateString(new Date(Date.now() + n * 86400000));
+  const plan = (fields = {}) => ({ totalBalance: 120, paymentAmount: 40, paymentFrequency: 'monthly', planStartDate: days(0), nextPaymentDate: days(30), ...fields });
+  const CREDIT = [
+    (i) => ['POST', `/invoices/${i.id}/apply-credit`, {}],
+    (i) => ['POST', `/invoices/${i.id}/payment-plan`, plan()],
+    (i) => ['POST', `/invoices/${i.id}/payment-plan/cancel`, { paymentPlanId: randomUUID() }],
+  ];
+  const PAUSE = (i) => ['POST', `/customers/${i.customer_id}/resume-service`];
+  const plansOf = (invoice) => db('payment_plans').where({ invoice_id: invoice.id }).orderBy('created_at');
+  const creditOf = async (invoice) => Number((await row('customers', invoice.customer_id)).account_credits);
+  // A change that lands once the route has let the request in, just before the save takes its locks.
+  const meanwhile = (change) => jest.spyOn(require('../services/invoice'), 'lockInvoiceOwnershipRows').mockImplementationOnce(async (trx, id) => {
+    await change();
+    return require('../services/invoice').lockInvoiceOwnershipRows(trx, id);
+  });
   const statuses = async (routes, invoice, attachment) => {
     const out = [];
     for (const route of routes) out.push((await call(...route(invoice, attachment))).status);
@@ -178,7 +195,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const theirs = await bill((await person('technician')).id);
     await reminders(theirs);
     const attachment = await file(theirs);
-    const all = [...READS, ...WRITES, ...MONEY, ...COMBINED, CREATE];
+    const all = [...READS, ...WRITES, ...MONEY, ...COMBINED, ...CREDIT, PAUSE, CREATE];
     expect(await statuses(all, theirs, attachment)).toEqual(all.map(() => 404));
     await untouched(theirs, attachment);
 
@@ -236,6 +253,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
         // A receipt is refused for not being paid first.
         expect(await statuses(WRITES, invoice, attachment)).toEqual(WRITES.map((_, i) => (i === 2 ? 400 : 409)));
         if (invoice !== unconfirmed) expect(await statuses(MONEY, invoice)).toEqual([409, 409]);
+        await db('customers').where({ id: invoice.customer_id }).update({ account_credits: 500 });
+        // The office's own check answers 400 for a plan on a bill with its payer written on it, or one held for its price.
+        expect(await statuses(CREDIT, invoice)).toEqual([409, [stamped, held].includes(invoice) ? 400 : 409, 409]);
+        expect([await creditOf(invoice), await plansOf(invoice)]).toEqual([500, []]);
         await untouched(invoice, attachment);
       }
       for (const invoice of [stamped, assignedLater]) {
@@ -385,11 +406,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
       spy.mockRestore();
       await left(last);
       expect(Number((await row('customers', last.customer_id)).account_credits)).toBe(500);
-      // Credit that is not drawn beside a payment plan leaves the bill to be sent.
+      // A message asks for the whole bill, which a payment plan is paying.
       const planned = await bill(me.id, {}, { account_credits: 500, auto_apply_account_credit: true });
       await db('payment_plans').insert({ invoice_id: planned.id, customer_id: planned.customer_id, status: 'active', next_payment_date: etDateString(), plan_start_date: etDateString(), payment_amount: 20, payment_frequency: 'monthly', total_balance: 120 });
-      expect((await call('POST', `/invoices/${planned.id}/send`, { resend: true })).body).toMatchObject({ ok: true });
-      sent = [];
+      expect((await call('POST', `/invoices/${planned.id}/send`, { resend: true })).body.error).toMatch(/on a payment plan/);
+      await left(planned);
       // Part of it drawn, then the visit is called off before either message leaves: the credit goes back.
       const off = await bill(me.id, { status: 'draft', sent_at: null }, { account_credits: 50, auto_apply_account_credit: true });
       await db('scheduled_services').insert({ customer_id: off.customer_id, technician_id: me.id, scheduled_date: etDateString(), service_type: 'Lawn Care', status: 'confirmed' });
@@ -789,6 +810,247 @@ postgres('the Invoices page of a technician who handles billing', () => {
       expect(await row('invoices', invoice.id)).toMatchObject({ status: invoice.status, scheduled_send_at: null });
     }
     expect(await bells(2)).toHaveLength(1);
+    expect(sent).toEqual([]);
+  });
+
+  test('the customer\'s own credit pays their bill, all of it, once, and not when they are moved meanwhile', async () => {
+    const mine = await bill(me.id, {}, { account_credits: 200 });
+    await reminders(mine);
+    // What the pop-up shows: the balance their Billing tab already reads.
+    expect((await call('GET', `/customers/${mine.customer_id}/credits`)).body.balance).toBe(200);
+    expect((await call('GET', `/customers/${mine.customer_id}/credits?only=balance`)).body).toMatchObject({ balance: 200, ledger: [] });
+    const pay = (invoice, body = {}) => call('POST', `/invoices/${invoice.id}/apply-credit`, { customerId: invoice.customer_id, amountDue: 120, ...body });
+    // Moved just before the credit is taken.
+    const Invoices = require('../services/invoice');
+    const lock = Invoices.lockInvoiceOwnershipRows;
+    const moved = jest.spyOn(Invoices, 'lockInvoiceOwnershipRows').mockImplementationOnce(async (...args) => { await giveAway(mine); return lock(...args); });
+    expect(await pay(mine)).toMatchObject({ status: 409 });
+    expect(moved).toHaveBeenCalledTimes(1);
+    moved.mockRestore();
+    expect([await creditOf(mine), (await row('invoices', mine.id)).status]).toEqual([200, 'sent']);
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
+    // The bill is not what their box showed.
+    for (const amountDue of [100, undefined]) expect((await pay(mine, { amountDue })).status).toBe(409);
+    // The customer's open card payment is never ended by a technician's tap, and no answer names a Stripe id.
+    const openCard = { status: 409, body: { error: 'The customer has a card payment open on this invoice. Ask the office.' } };
+    const retire = jest.spyOn(require('../services/invoice-manual-payment'), 'retireOpenPaymentIntentBeforeSettlement');
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect(await pay(mine)).toEqual(openCard);
+    expect(retire).not.toHaveBeenCalled();
+    retire.mockRestore();
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
+    const [orphan] = await db('stripe_orphan_charges').insert({ invoice_id: mine.id, customer_id: mine.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 120, original_db_error: 'x' }).returning('id');
+    expect(await pay(mine)).toEqual(openCard);
+    await db('stripe_orphan_charges').where({ id: orphan.id }).del();
+    // Waiving a setup fee is the office's.
+    expect(await pay(mine, { note: 'Asked for it', waiveSetupFee: true })).toEqual({ status: 200, body: { ok: true, applied: 120, fully_covered: true, balance: 80 } });
+    expect([await creditOf(mine), await row('invoices', mine.id)]).toMatchObject([80, { status: 'prepaid', setup_fee_waived: false }]);
+    expect((await pay(mine)).status).toBe(400);
+    expect(await creditOf(mine)).toBe(80);
+    // A bill or a reminder on its way out still asks for the money.
+    const leaving = await bill(me.id, { status: 'sending' }, { account_credits: 200 });
+    expect((await pay(leaving)).status).toBe(409);
+    await db('invoices').where({ id: leaving.id }).update({ status: 'sent' });
+    await reminders(leaving, { touch_claimed_at: new Date() });
+    expect((await pay(leaving)).body.error).toMatch(/reminder for this invoice is going out/);
+    expect(await creditOf(leaving)).toBe(200);
+    // Cash recorded on its visit that the bill does not show yet.
+    const cash = await bill(me.id, {}, { account_credits: 200 });
+    const cashVisit = await visitOf(cash);
+    await db('invoices').where({ id: cash.id }).update({ scheduled_service_id: cashVisit });
+    await db('scheduled_services').where({ id: cashVisit }).update({ prepaid_method: 'cash', prepaid_amount: 40 });
+    expect(await pay(cash)).toEqual({ status: 409, body: { error: expect.stringMatching(/payment recorded that this invoice does not show/) } });
+    expect(await creditOf(cash)).toBe(200);
+    // A deposit from their estimate, not taken off this bill yet.
+    const deposited = await bill(me.id, {}, { account_credits: 200 });
+    const [quote] = await db('estimates').insert({ customer_id: deposited.customer_id, status: 'accepted', token: randomUUID() }).returning('id');
+    await db('estimate_deposits').insert({ estimate_id: quote.id, customer_id: deposited.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 49, status: 'received', received_at: db.fn.now() });
+    await db('invoices').where({ id: deposited.id }).update({ notes: `Auto-generated from accepted estimate #${quote.id}` });
+    expect(await pay(deposited)).toEqual({ status: 409, body: { error: expect.stringMatching(/paid a deposit/) } });
+    expect(await creditOf(deposited)).toBe(200);
+    // A card dispute that may still put an earlier payment back.
+    const disputed = await bill(me.id, {}, { account_credits: 200 });
+    await db('payments').insert({ customer_id: disputed.customer_id, amount: 120, status: 'disputed', payment_date: days(0), metadata: { invoice_id: disputed.id } });
+    expect(await pay(disputed)).toEqual({ status: 409, body: { error: expect.stringMatching(/dispute that is not settled/) } });
+    expect(await creditOf(disputed)).toBe(200);
+    // The year's bill, while the one for a single visit that it replaces is being paid.
+    const visitBill = await bill(me.id, {}, { account_credits: 200 });
+    const yearBill = await bill(me.id);
+    await db('invoices').where({ id: yearBill.id }).update({ customer_id: visitBill.customer_id, notes: prepayInvoiceNote(visitBill.invoice_number) });
+    await db('invoices').where({ id: visitBill.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/open on the other bill/) } });
+    await db('invoices').where({ id: visitBill.id }).update({ stripe_payment_intent_id: null });
+    const [otherPlan] = await db('payment_plans').insert({ invoice_id: visitBill.id, customer_id: visitBill.customer_id, total_balance: 120, payment_amount: 60, payment_frequency: 'monthly', plan_start_date: days(0), next_payment_date: days(7), status: 'active' }).returning('id');
+    expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/other bill for this work is on a payment plan/) } });
+    await db('payment_plans').where({ id: otherPlan.id }).del();
+    await db('invoices').where({ id: visitBill.id }).update({ status: 'processing' });
+    expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/other billing option is currently processing/) } });
+    expect(await creditOf(visitBill)).toBe(200);
+    // Merged to another customer of theirs while the pop-up was open: that one's credit is not taken.
+    const [shown, other] = [await bill(me.id, {}, { account_credits: 200 }), await bill(me.id, {}, { account_credits: 200 })];
+    await db('invoices').where({ id: shown.id }).update({ customer_id: other.customer_id });
+    expect((await pay(shown)).body.error).toMatch(/another customer now/);
+    expect([await creditOf(shown), await creditOf(other)]).toEqual([200, 200]);
+    // Two taps at once: one pays, the other is told so, and neither waits for the other.
+    const twice = await bill(me.id, {}, { account_credits: 300 });
+    const both = (await Promise.all([pay(twice), pay(twice)])).map(({ status }) => status).sort();
+    expect(both[0]).toBe(200);
+    expect(both[1]).toBeGreaterThanOrEqual(400);
+    expect(both[1]).toBeLessThan(500);
+    expect(await creditOf(twice)).toBe(180);
+    // Not enough of it: nothing is taken.
+    const short = await bill(me.id, {}, { account_credits: 50 });
+    expect((await pay(short)).status).toBe(400);
+    expect(await creditOf(short)).toBe(50);
+    expect(await bells(2)).toEqual([expect.stringMatching(/\$120\.00 account credit/), expect.stringMatching(/\$120\.00 account credit/)]);
+    expect(sent).toEqual([]);
+  });
+
+  test('a payment plan: the form\'s own fields, emailed once, and cancelled by its own id', async () => {
+    const mine = await bill(me.id);
+    await reminders(mine);
+    const make = (fields) => call('POST', `/invoices/${mine.id}/payment-plan`, plan({ customerId: mine.customer_id, ...fields }));
+    const moved = meanwhile(() => giveAway(mine));
+    expect(await make()).toMatchObject({ status: 409 });
+    moved.mockRestore();
+    expect([await plansOf(mine), sent]).toEqual([[], []]);
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
+    expect((await make({ totalBalance: 100 })).status).toBe(409);
+    expect((await make({ customerId: (await bill(me.id)).customer_id })).body.error).toMatch(/another customer now/);
+    expect((await make({ paymentAmount: 0.001 })).status).toBe(400);
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect((await make()).body).toEqual({ error: expect.stringMatching(/card payment open/) });
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
+    // A bill set to go out later still asks for all of it, and a charge not yet settled may have paid it.
+    await db('invoices').where({ id: mine.id }).update({ status: 'scheduled', scheduled_send_at: new Date(Date.now() + 86400000) });
+    expect((await make()).body.error).toMatch(/set to go out later/);
+    await db('invoices').where({ id: mine.id }).update({ status: 'sent', scheduled_send_at: null });
+    const [text] = await db('sms_log').insert({ customer_id: mine.customer_id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550101', message_body: 'x', status: 'scheduled', scheduled_for: new Date(Date.now() + 86400000), metadata: { invoice_id: mine.id, entry_point: 'invoice_send_deferred' } }).returning('id');
+    expect((await make()).body.error).toMatch(/waiting to go out/);
+    await db('sms_log').where({ id: text.id }).del();
+    // A prepaid year's bill that only the year itself names.
+    const [year] = await db('annual_prepay_terms').insert({ customer_id: mine.customer_id, prepay_invoice_id: mine.id, plan_label: 'Synthetic', term_start: etDateString(), term_end: '2099-01-01', prepay_amount: 120, status: 'payment_pending' }).returning('id');
+    expect((await make()).body.error).toMatch(/prepaid year/);
+    await db('annual_prepay_terms').where({ id: year.id }).del();
+    // Its visit, besides the one that keeps them on the route: still to come, which can charge the card as it is finished, or called off.
+    const [itsVisit] = await db('scheduled_services').insert({ customer_id: mine.customer_id, technician_id: me.id, scheduled_date: days(1), service_type: 'Lawn Care', status: 'confirmed' }).returning('id');
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: itsVisit.id });
+    for (const [status, says] of [['confirmed', /Finish the visit first/], ['cancelled', /called off/]]) {
+      await db('scheduled_services').where({ id: itsVisit.id }).update({ status });
+      expect((await make()).body.error).toMatch(says);
+    }
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
+    await db('scheduled_services').where({ id: itsVisit.id }).del();
+    const [charge] = await db('stripe_orphan_charges').insert({ invoice_id: mine.id, customer_id: mine.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 120, original_db_error: 'x' }).returning('id');
+    expect((await make()).body).toEqual({ error: expect.stringMatching(/card payment open/) });
+    await db('stripe_orphan_charges').where({ id: charge.id }).del();
+    // A reminder already going out asks for the whole bill.
+    const claimed = (at) => db('invoice_followup_sequences').where({ invoice_id: mine.id }).update({ touch_claimed_at: at });
+    await claimed(new Date());
+    expect((await make()).body.error).toMatch(/reminder for this invoice is going out/);
+    // One whose sender stopped is not waited for.
+    await claimed(new Date(Date.now() - 11 * 60 * 1000));
+    expect(await plansOf(mine)).toEqual([]);
+    // A saved card is not theirs to name.
+    const made = await make({ paymentMethodId: randomUUID(), notes: 'Paid monthly' });
+    expect(made).toEqual({ status: 201, body: { ok: true, email: expect.objectContaining({ ok: true }) } });
+    const [saved] = await plansOf(mine);
+    expect(saved).toMatchObject({ customer_id: mine.customer_id, status: 'active', payment_method_id: null, notes: 'Paid monthly', payment_amount: '40.00' });
+    expect(sent).toEqual(['email']);
+    expect((await make()).status).toBe(409);
+    const open = async () => (await call('GET', `/invoices/${mine.id}?full=1`)).body;
+    expect(await db('invoice_followup_sequences').where({ invoice_id: mine.id }).first()).toMatchObject({ status: 'stopped' });
+    // Nor is it chased, though it never had reminders.
+    await db('invoice_followup_sequences').where({ invoice_id: mine.id }).del();
+    const { loadEligibleInvoices } = require('../services/collections/contact-policy');
+    expect(await loadEligibleInvoices(mine.customer_id)).toEqual([]);
+    // Nor the lead bill of a combined reminder, nor a link for the whole amount as its visit is finished.
+    const { resolveDunnableSet } = require('../services/customer-dunning/balance-set');
+    const { payLinkUnlessOnPlan } = require('../services/collections/collection-hold');
+    expect(await resolveDunnableSet(mine.customer_id)).toMatchObject({ kind: 'empty', reason: 'all_excluded', excluded: { stopped: [mine.id] } });
+    expect(await payLinkUnlessOnPlan(mine, 'link')).toBe(null);
+    const planVisit = await visitOf(mine);
+    await db('scheduled_services').where({ id: planVisit }).update({ is_recurring: true });
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: planVisit, due_date: days(-30) });
+    const { overdueRecurringInvoices } = require('../services/previsit-balance-reminder');
+    expect(await overdueRecurringInvoices(mine.customer_id)).toEqual([]);
+    await db('payment_plans').where({ invoice_id: mine.id, status: 'active' }).update({ status: 'cancelled' });
+    expect((await overdueRecurringInvoices(mine.customer_id)).map(({ id }) => id)).toEqual([mine.id]);
+    expect((await loadEligibleInvoices(mine.customer_id)).map(({ id }) => id)).toEqual([mine.id]);
+    expect(await payLinkUnlessOnPlan(mine, 'link')).toBe('link');
+    expect((await resolveDunnableSet(mine.customer_id)).anchor.id).toBe(mine.id);
+    await db('payment_plans').where({ invoice_id: mine.id }).update({ status: 'active' });
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
+    // A bill on a plan is not set to go out, or edited.
+    expect((await call('POST', `/invoices/${mine.id}/schedule-send`, { scheduledFor: `${days(2)}T10:00` })).body.error).toMatch(/on a payment plan/);
+    expect((await row('invoices', mine.id)).scheduled_send_at).toBeNull();
+    expect((await call('PUT', `/invoices/${mine.id}`, { notes: 'Changed' })).status).toBe(409);
+    expect((await call('GET', `/invoices?customerId=${mine.customer_id}`)).body.invoices).toMatchObject([{ can_edit: false, active_payment_plan: { id: saved.id } }]);
+    const cancel = (body) => call('POST', `/invoices/${mine.id}/payment-plan/cancel`, body);
+    expect((await cancel({ paymentPlanId: randomUUID() })).status).toBe(409);
+    const gone = meanwhile(() => giveAway(mine));
+    expect((await cancel({ paymentPlanId: saved.id })).status).toBe(409);
+    gone.mockRestore();
+    expect((await plansOf(mine))[0].status).toBe('active');
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
+    expect(await cancel({ paymentPlanId: saved.id, reason: 'x' })).toEqual({ status: 200, body: { ok: true } });
+    expect((await plansOf(mine))[0].status).toBe('cancelled');
+    // Sent again: nothing more is saved, so nobody is told again.
+    expect((await cancel({ paymentPlanId: saved.id })).status).toBe(200);
+    expect(await open()).toMatchObject({ can_edit: false, active_payment_plan: null });
+    expect(await bells(2)).toHaveLength(2);
+    expect(sent).toEqual(['email']);
+  });
+
+  test('a plan for a customer moved as it is saved is kept, and nothing is emailed', async () => {
+    const mine = await bill(me.id);
+    const real = require('../services/invoice').lockInvoiceOwnershipRows;
+    let asked = 0;
+    const spy = jest.spyOn(require('../services/invoice'), 'lockInvoiceOwnershipRows').mockImplementation(async (trx, id) => {
+      asked += 1;
+      if (asked === 2) await giveAway(mine);
+      return real(trx, id);
+    });
+    expect((await call('POST', `/invoices/${mine.id}/payment-plan`, plan({ customerId: mine.customer_id }))).body).toMatchObject({ ok: true, email: { ok: false, skipped: true, error: expect.stringMatching(/could not be checked again/) } });
+    spy.mockRestore();
+    expect(await plansOf(mine)).toHaveLength(1);
+    // The customer moved, paid, or changed their billing address while the email was being made.
+    const paidNow = (later) => db('invoices').where({ id: later.id }).update({ status: 'paid', paid_at: new Date() });
+    for (const change of [giveAway, paidNow, (later) => db('customers').where({ id: later.customer_id }).update({ email: 'other@example.invalid' })]) {
+      const later = await bill(me.id);
+      let left = false;
+      mockEmail.mockImplementationOnce((input) => input.withProviderHandoff(async (_dispatch, lastCheck) => { await change(later); await lastCheck(); left = true; })
+        .then(() => ({ sent: true }), (err) => ({ sent: false, blocked: err.providerBoundaryBlocked })));
+      expect((await call('POST', `/invoices/${later.id}/payment-plan`, plan({ customerId: later.customer_id }))).body).toMatchObject({ ok: true, email: { ok: false } });
+      expect([left, (await plansOf(later)).length]).toEqual([false, 1]);
+      // No stored copy of it is sent later either.
+      expect(staleStoredCopyReason(mockEmail.mock.calls.at(-1)[0].categories)).toMatch(/the plan, who owes it/);
+    }
+    expect(sent).toEqual([]);
+  });
+
+  test('the pause Auto Pay put on can be cleared, and one the office set cannot', async () => {
+    const paused = (reason) => ({ service_paused_at: new Date(Date.now() - 86400000), service_pause_reason: reason });
+    const mine = await bill(me.id, {}, paused('autopay_final_failure'));
+    const clear = async (invoice, at) => call(...PAUSE(invoice), { servicePausedAt: at ?? (await row('customers', invoice.customer_id)).service_paused_at });
+    const facts = async (invoice) => (await call('GET', `/customers/${invoice.customer_id}`)).body.customer;
+    expect(await facts(mine)).toMatchObject({ servicePausedOn: days(-1), servicePauseReason: 'autopay_final_failure' });
+    // Another pause went on since the page opened.
+    expect((await clear(mine, new Date(Date.now() - 2 * 86400000))).body.error).toMatch(/paused again since/);
+    expect((await call(...PAUSE(mine))).status).toBe(409);
+    expect(await clear(mine)).toEqual({ status: 200, body: { success: true, resumed: true } });
+    expect(await row('customers', mine.customer_id)).toMatchObject({ service_paused_at: null, service_pause_reason: null });
+    expect(await db('audit_log').where({ resource_id: mine.customer_id, action: 'customer.billing_pause_cleared' }).first()).toMatchObject({ actor_type: 'technician', actor_id: me.id });
+    expect((await clear(mine)).body).toMatchObject({ resumed: false });
+    const office = await bill(me.id, {}, paused('owner_request'));
+    expect((await facts(office)).servicePauseReason).toBe(null);
+    expect((await clear(office)).status).toBe(409);
+    expect((await row('customers', office.customer_id)).service_pause_reason).toBe('owner_request');
+    // Without the switch, a pause is not shown.
+    await db('technicians').where({ id: me.id }).update({ can_manage_billing: false });
+    mockStaff = { ...me, can_manage_billing: false };
+    expect(await facts(office)).not.toHaveProperty('servicePausedAt');
+    expect(await bells(1)).toHaveLength(1);
     expect(sent).toEqual([]);
   });
 

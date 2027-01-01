@@ -72,6 +72,20 @@ export const SERVICE_COPY = {
       dayLine: "That's about {amount}/day for this plan.",
     },
   },
+  // Bed Weed Control, the plan (owner 2027-01-01). Same card words as the one-time job (estimate-one-time-copy.json).
+  bed_weed_control: {
+    aiEyebrow: 'Waves AI',
+    aiTitle: 'Priced from the size of your beds',
+    aiBody: 'Your price is set by the size of your landscape beds.',
+    askChips: [
+      'What precautions should I follow for pets and children?',
+      'How often do you come out?',
+      'When am I charged?',
+    ],
+    priceWording: {
+      dayLine: "That's about {amount}/day for this plan.",
+    },
+  },
   termite_bait: {
     headline: "Hey {first}, choose your termite protection option.",
     aiEyebrow: 'Waves AI',

@@ -384,6 +384,37 @@ describe('yearly-chemical-sum-warnings (strictly warn-only, never blocking)', ()
     });
   });
 
+  describe('the lawn size is read for a family spread over the lawn, when a row needs it, and once for a visit', () => {
+    const SIZE = ['customer_properties', 'customer_turf_profiles'];
+    const reads = async (product, familyHistory, times = 1) => {
+      mockCheckDb({ product, familyHistory });
+      const base = db.getMockImplementation();
+      const seen = [];
+      db.mockImplementation((table) => {
+        seen.push(table);
+        if (table === SIZE[0]) return chain({ first: { id: 'prop-1', is_primary: true } });
+        return table === SIZE[1] ? chain({ first: { lawn_sqft: 5000 } }) : base(table);
+      });
+      const opts = { propertyId: 'prop-1', lawnReads: new Map() };
+      for (let n = 0; n < times; n += 1) await applicationLimits.checkLimits('cust-1', product.id, new Date('2026-10-15T16:00:00Z'), db, opts);
+      return seen.filter((table) => SIZE.includes(table));
+    };
+    const crosscheck = { id: 'p-cc', name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', category: 'insecticide', moa_group: null };
+    const row = (extra) => ({ application_date: '2026-06-01', property_id: 'prop-1', name: crosscheck.name, epa_reg_number: crosscheck.epa_reg_number, ...extra });
+    const mound = row({ sp_total_amount: 1, sp_amount_unit: 'fl_oz' });
+
+    test('a mound in ounces reads it once for three products of the visit', async () => {
+      expect(await reads(crosscheck, [mound], 3)).toEqual(SIZE);
+    });
+
+    test('a spot with its own rate, an empty year, and a family that is not spread read nothing', async () => {
+      expect(await reads(crosscheck, [row({ application_rate: '0.5', rate_unit: 'fl_oz' })])).toEqual([]);
+      expect(await reads(crosscheck, [])).toEqual([]);
+      const acelepryn = { id: 'p-ace', name: 'Acelepryn Insecticide', epa_reg_number: '100-1489', category: 'insecticide', moa_group: null };
+      expect(await reads(acelepryn, [{ ...mound, name: acelepryn.name, epa_reg_number: acelepryn.epa_reg_number }])).toEqual([]);
+    });
+  });
+
   test.each([
     ['Tenacity Herbicide', '100-1267', 'Torocity Herbicide', '91234-75', 0.184, 'fl_oz'],
     ['Heritage WDG', '100-1093', 'Azoxy 50WDG Select', '89442-35', 1.9, 'oz'],

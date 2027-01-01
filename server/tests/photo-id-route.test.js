@@ -1275,6 +1275,15 @@ describe('next_step branches', () => {
     });
   });
 
+  test.each([[['lawn'], 'reservice'], [['pest'], 'reservice'], [[], 'request']])('pest: fire ants, plan %j -> %s (owner 2027-01-01: the lawn plan covers them)', async (lanes, kind) => {
+    mockIdentifyPest.mockResolvedValue(pestResultFor('fire-ant'));
+    mockReserviceAccess.mockResolvedValue({ token: 'tok-fa', lanes });
+    await withServer(async (base) => {
+      const body = await (await post(base, '/api/photo-id/pest', photoBody())).json();
+      expect(body.next_step.kind).toBe(kind);
+    });
+  });
+
   test('pest: a lawn-targeting pest (chinch bugs) with NO lawn coverage prefills "lawn_concern", not "pest_issue" (codex GH r2-cloud P1)', async () => {
     // requests.js derives ITS OWN lane from this category
     // (category==='pest_issue' -> 'pest', else 'lawn') to decide whether to

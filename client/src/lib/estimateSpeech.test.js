@@ -105,7 +105,7 @@ describe('what the estimate box understands', () => {
 describe('the list under the box', () => {
   const names = (text, flags) => searchServices(text, offeredServices(flags)).map((service) => service.label);
   it('shows every service we offer while the box is empty, and hides the ones that are switched off or no longer sold', () => {
-    const shown = names('', { misting: true, deadAnimal: true });
+    const shown = names('', { misting: true, deadAnimal: true, bedWeeds: true });
     expect(shown).toHaveLength(ESTIMATE_SERVICES.length - 3);
     expect(shown).toContain('Termite trenching');
     expect(shown).not.toContain('Trap-only monitoring');
@@ -113,6 +113,7 @@ describe('the list under the box', () => {
     expect(shown).not.toContain('Tick control');
     expect(shown).not.toContain('Fire ant yard treatment');
     expect(names('')).not.toContain('Mosquito misting system');
+    expect(names('')).not.toContain('Bed weed control');
   });
   it('finds a service by its name or by an everyday word', () => {
     expect(names('law')).toContain('Recurring lawn care');

@@ -316,9 +316,8 @@ function groundExtraction(parsed, { message, properties = [], captureCommitments
   if (stringifySmsEvidence(parsed) !== JSON.stringify(parsed)) throw new Error('sms_operations_sensitive_output');
   // Obligation grounding's whole-message length ceiling, per channel: an
   // email body runs far longer than a text (coordinator correction #7,
-  // 2026-09-29). Facts stay fixed at BODY_LIMIT.sms below — email capture
-  // never uses facts (plan scope: obligations only) — so leaving that gate
-  // untouched changes nothing observable for either channel.
+  // 2026-09-29). Facts stay fixed at BODY_LIMIT.sms below for both channels:
+  // a fact is the whole message, and the profile note it becomes holds 600.
   const obligationLimit = BODY_LIMIT[channel] || BODY_LIMIT.sms;
   const body = normalize(message.message_body);
   // An email's subject is part of the grounded source (email channel only —
