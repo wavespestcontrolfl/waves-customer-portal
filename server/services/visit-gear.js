@@ -64,7 +64,7 @@ const GEAR = {
   wall_sealant: { name: 'DAP Concrete sealant, walls', machine: 'DAP Concrete sealant, gray (tube)' },
   metal_sealant: { name: 'ASI 502 silicone, metal', machine: 'ASI 502 silicone sealant (10.2 oz)' },
   // Bird boxes are cut from it (owner 2027-01-01).
-  sheet_metal: { name: 'Galvanized steel, 24 gauge', machine: 'Galvanized steel, 24 gauge, 12 x 16 in pieces' },
+  sheet_metal: { name: 'Galvanized steel, 24 gauge', machine: 'Galvanized steel, 24 gauge, 12 x 16 in' },
   mortar: { name: 'Mortar mix, tile eaves', machine: 'mortar-mix-bag' },
   hex_screws: { name: 'Stainless hex screws', machine: 'stainless-hex-head-self-drilling-screws' },
   // Flat and wide: they hold wire mesh. The rubber-backed ones are for metal covers (owner 2027-01-01).

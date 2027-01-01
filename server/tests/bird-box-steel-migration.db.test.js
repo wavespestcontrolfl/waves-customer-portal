@@ -19,7 +19,7 @@ const SKIP = !process.env.DATABASE_URL;
     await migration.up(trx);
     await migration.up(trx);
     const rows = await found();
-    expect(rows.map(({ name }) => name)).toEqual(['Fender washers, 1-1/4 in', 'Galvanized steel, 24 gauge, 12 x 16 in pieces']);
+    expect(rows.map(({ name }) => name)).toEqual(['Fender washers, 1-1/4 in', 'Galvanized steel, 24 gauge, 12 x 16 in']);
     expect(rows.every((row) => row.active && row.inventory_on_hand === null && row.customer_visibility === 'internal_only')).toBe(true);
     const { sheetMaterials } = require('../services/visit-stock-usage');
     const lines = await sheetMaterials(trx, { serviceKey: 'rodent_exclusion' });
@@ -31,7 +31,7 @@ const SKIP = !process.env.DATABASE_URL;
   test('keeps an item the office already lists, with its taps', async () => {
     await trx('products_catalog').insert({ name: 'Our fender washers', category: 'supplies', active: true });
     await migration.up(trx);
-    expect((await found()).map(({ name }) => name)).toEqual(['Galvanized steel, 24 gauge, 12 x 16 in pieces', 'Our fender washers']);
+    expect((await found()).map(({ name }) => name)).toEqual(['Galvanized steel, 24 gauge, 12 x 16 in', 'Our fender washers']);
     const { sheetMaterials } = require('../services/visit-stock-usage');
     const line = (await sheetMaterials(trx, { serviceKey: 'rodent_exclusion' })).find(({ label }) => label === 'Fender washers');
     expect(line?.productIds).toEqual([(await found())[1].id]);

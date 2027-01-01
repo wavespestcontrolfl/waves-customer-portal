@@ -2,17 +2,18 @@
  * What a bird box and a mesh repair use joins Inventory (owner 2027-01-01: "let's do the fender washers and keep rubber back ones for metal
  * covers and add those to inventory", "the steel stocks taps").
  *
- * Steel is counted in 12 x 16 in pieces, what an 8 x 12 in opening takes with its folds: a 16 x 36 in sheet is 3. Counts and prices stay blank
+ * Steel is counted by the 12 x 16 in piece, what an 8 x 12 in opening takes with its folds: a 16 x 36 in sheet is 3. Counts and prices stay blank
  * until the office counts what was bought. An item is added only when no row, active or not, already looks like it. down() is a no-op: a row
  * can hold stock or edits by then. The rodent truck checklist names both, when its line is still worded as below.
  */
 const { recordAuditEvent } = require('../../services/audit-log');
 
 const MIGRATION = '20270101150000_bird_box_steel_and_fender_washers';
-// `same`: a name matching this pattern, in any letter case, is the same item.
+// `same`: a name matching this pattern, in any letter case, is the same item. visit-stock-usage.js finds it by the same pattern. The name leaves out
+// "pieces": a dictated count such as "plimsoll dust, 6 pieces" would match it.
 const PRODUCTS = [
   { name: 'Fender washers, 1-1/4 in', same: 'fender.*washer' },
-  { name: 'Galvanized steel, 24 gauge, 12 x 16 in pieces', container_size: '12 x 16 in piece (3 to a 16 x 36 in sheet)', same: 'galvanized.*(24[ -]?(ga|gauge)|sheet)' },
+  { name: 'Galvanized steel, 24 gauge, 12 x 16 in', container_size: '12 x 16 in piece (3 to a 16 x 36 in sheet)', same: 'galvanized steel, 24 gauge, 12 x 16' },
 ];
 const OLD_LINE = '1/4-in galvanized hardware cloth, tin snips, screws & washers';
 const NEW_LINE = '1/4-in galvanized hardware cloth, 24-gauge steel, tin snips, screws, fender & rubber-backed washers';

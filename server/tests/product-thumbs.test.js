@@ -435,7 +435,7 @@ test.each([
   ['YAGJIA copper mesh for rodent exclusion', 'yagjia-copper-mesh-for-rodent-exclusion'],
   ['Self-tapping screw assortment', 'self-tapping-screw-assortment'], ['Rhodes American steel wool, grade #2', 'rhodes-american-steel-wool-grade-2'],
   ['Rubber-backed sealing washers', 'rubber-backed-sealing-washers'], ['Fender washers, 1-1/4 in', 'fender-washers-1-1-4-in'],
-  ['Galvanized steel, 24 gauge, 12 x 16 in pieces', 'galvanized-steel-24-gauge-12-x-16-in-pieces'],
+  ['Galvanized steel, 24 gauge, 12 x 16 in', 'galvanized-steel-24-gauge-12-x-16-in'],
   ['Milwaukee INKZALL marker, black, fine point', 'milwaukee-inkzall-marker-black-fine-point'],
   ['Ferroxx Slug & Snail Bait', 'ferroxx-slug-snail-bait'], ['Avenue South Broadleaf Herbicide', 'avenue-south-broadleaf-herbicide'],
  

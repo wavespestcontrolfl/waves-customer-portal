@@ -275,7 +275,7 @@ postgres('what a small service takes off stock', () => {
 
   // Fails if steel is counted by the sheet: 2 pieces would be 2 sheets.
   test('a bird box takes its steel by the 12 x 16 piece and fender washers by the ten, once', async () => {
-    for (const [product, amount, left] of [['Galvanized steel, 24 gauge, 12 x 16 in pieces', 2, 7], ['Fender washers, 1-1/4 in', 10, 30]]) {
+    for (const [product, amount, left] of [['Galvanized steel, 24 gauge, 12 x 16 in', 2, 7], ['Fender washers, 1-1/4 in', 10, 30]]) {
       const visit = await stockAfterVisit({ serviceKey: 'rodent_exclusion_only', product, stock: left + amount, unit: 'each', body: exclusion((item) => [{ productId: item.id, amount }]) });
       expect([visit.left, visit.lines, visit.movements.length]).toEqual([left, [], 1]);
     }
