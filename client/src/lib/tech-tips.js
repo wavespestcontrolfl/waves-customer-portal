@@ -109,8 +109,9 @@ export function techTipSourceLabels(tip) {
 // by today's findings, so there the server's order already places the interesting ones. Never one whose words claim
 // work this visit may not have done (`namesWork`) or one covered by the customer's settings (`condition`). Ones this
 // customer already had go last. A visit sold for one pest (`ownTipsOnly`, owner 2026-12-31) starts only with its service's own
-// tips, so a cockroach treatment never opens on a spider tip or post.
-function tipsForService(library) {
+// tips, so a cockroach treatment never opens on a spider tip or post. One that speaks of the roach bait (`needsBait`) waits until gel
+// bait is on the visit (`gelBait`, owner 2026-12-31).
+function tipsForService(library, { gelBait = false } = {}) {
   const groups = rotatedTipGroups(library);
   const tipsIn = (pick) => groups.filter(pick).flatMap((group) => group.tips || []);
   const service = tipsIn((group) => group.id === 'for_service');
@@ -119,13 +120,13 @@ function tipsForService(library) {
   const ordered = [
     ...service.filter(hasPost), ...service.filter((tip) => !hasPost(tip)),
     ...(library?.ownTipsOnly ? [] : [...tipsIn(isLine), ...tipsIn((group) => group.id !== 'for_service' && !isLine(group))]),
-  ].filter((tip) => !tip.namesWork && !tip.condition);
+  ].filter((tip) => !tip.namesWork && !tip.condition && (gelBait || !tip.needsBait));
   const tips = library?.line === 'lawn' ? ordered : [...ordered.filter((tip) => tip.hook), ...ordered.filter((tip) => !tip.hook)];
   return unsentTipsFirst(tips, library?.lastSent);
 }
 
 /** The tip a sheet starts with, or ''. */
-export const suggestedTipId = (library) => tipsForService(library)[0]?.id || '';
+export const suggestedTipId = (library, visit) => tipsForService(library, visit)[0]?.id || '';
 
 /**
  * The post that goes with the starting tip: its own, else the first one this service's tips link to. One this customer

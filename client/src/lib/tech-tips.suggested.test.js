@@ -56,6 +56,11 @@ describe('what a sheet starts with', () => {
     expect([suggestedTipId(roach), suggestedPost(roach)]).toEqual(['bait', null]);
     expect(suggestedPost({ ...roach, blogPosts: { bait: { id: 'post-roach' }, spider: { id: 'post-spider' } } })).toEqual({ id: 'post-roach' });
   });
+  test('a tip that speaks of the roach bait waits until gel bait is on the visit', () => {
+    const roach = library({ line: 'pest', ownTipsOnly: true, blogPosts: {}, groups: [{ id: 'for_service', tips: [tip('bait', { needsBait: true }), tip('boxes')] }] });
+    expect(suggestedTipId(roach)).toBe('boxes');
+    expect(suggestedTipId(roach, { gelBait: true })).toBe('bait');
+  });
   test('no library, nothing', () => {
     expect([suggestedTipId(null), suggestedPost(null)]).toEqual(['', null]);
   });

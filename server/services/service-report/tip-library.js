@@ -889,14 +889,14 @@ const TIPS = Object.freeze([
     // German roach services only. A Cockroach Treatment treats either roach:
     // roach-kind.js roachTipKey asks for german_roach when it is German and
     // cockroach_control (the native tips) when it is native.
-    id: 'gr_bait_spots', group: 'roaches', label: "Clean around the bait spots",
+    id: 'gr_bait_spots', needsBait: true, group: 'roaches', label: "Clean around the bait spots",
     aftercare: true, keywords: ["bait", "gel", "cabinet", "wipe", "cleaner"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
     sources: [{ fact: 'fact-tip-gr-bait-spots', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1190' }],
     copy: "The small dots of bait in the cabinet corners and hinges are doing the work. UF/IFAS says a repellent product used near bait makes it ineffective, so for the next few weeks clean around those spots instead of over them, and skip the spray can.",
   },
   {
-    id: 'gr_no_store_spray', group: 'roaches', label: "No store-bought roach spray",
+    id: 'gr_no_store_spray', needsBait: true, group: 'roaches', label: "No store-bought roach spray",
     keywords: ["spray", "fogger", "raid", "store", "over the counter"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
     sources: [{ fact: 'fact-tip-gr-no-store-spray', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1190' }],
@@ -904,7 +904,7 @@ const TIPS = Object.freeze([
     copy: "Store sprays and foggers scatter german roaches into the walls and teach them to avoid the bait. If you see one, a paper towel and the trash is the better move while the bait works through the colony.",
   },
   {
-    id: 'gr_dry_at_night', group: 'roaches', label: "Counters and sink dry at bedtime",
+    id: 'gr_dry_at_night', needsBait: true, group: 'roaches', label: "Counters and sink dry at bedtime",
     keywords: ["sink", "counter", "dishes", "water", "night"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
     copy: "German roaches can't go long without water. Wiping the counters and sink dry before bed, with no dishes left soaking, takes away what they come out for at night and leaves the bait as their easiest meal.",
@@ -1278,7 +1278,7 @@ const TIPS = Object.freeze([
     copy: "Most of what I put down works over days, not minutes. Insects cross it and carry it back to where they hide, and the activity drops over the next couple of weeks. If you still see steady activity after that, let me know.",
   },
   {
-    id: 'vr_no_food', group: 'roaches', label: "No food in the car for two weeks",
+    id: 'vr_no_food', needsBait: true, group: 'roaches', label: "No food in the car for two weeks",
     aftercare: true, keywords: ["car", "crumbs", "wrappers", "trash", "food"], lines: ["pest"], season: 'all',
     services: ["vehicle_german_roach", "vehicle_roach_addon"],
     copy: "Roaches stay in a car for the crumbs under the seats and the wrappers in the door pockets. For the next two weeks, keep food out of the car and empty the trash at the end of every day, so the bait is the only meal they can find.",
@@ -1290,7 +1290,7 @@ const TIPS = Object.freeze([
     copy: "Roaches usually ride into a car in a box, a grocery bag, or a backpack. Shake bags out before they go in, and do not leave cardboard boxes in the trunk or on the back seat overnight.",
   },
   {
-    id: 'vr_no_fogger', group: 'roaches', label: "Skip the bug bomb",
+    id: 'vr_no_fogger', needsBait: true, group: 'roaches', label: "Skip the bug bomb",
     keywords: ["car", "fogger", "bug bomb", "vacuum", "floor mats"], lines: ["pest"], season: 'all',
     services: ["vehicle_german_roach", "vehicle_roach_addon"],
     copy: "A fogger in a car pushes roaches deeper into the dash and the door panels, where nothing reaches them, and it coats the surfaces you touch. Leave the bait to do the work, and vacuum the seat seams and floor mats every few days.",
