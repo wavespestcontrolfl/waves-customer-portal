@@ -54,7 +54,7 @@ function buildSlotUrl(slot, customerId, propertyId = null, { picked, service } =
   // With no customer, or for a picked service, the time never pins a technician who may not do the job.
   if (slot.technician_id && customerId && !service) p.set('techId', slot.technician_id);
   setAddress(p, picked);
-  if (service) p.set('service', service.name);
+  if (service) { p.set('service', service.name); p.set('servicePicked', '1'); }
   return `/admin/dispatch?${p.toString()}`;
 }
 function buildQuoteUrl(detail, addressText) {

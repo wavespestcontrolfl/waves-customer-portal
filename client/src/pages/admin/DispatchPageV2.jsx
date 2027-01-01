@@ -446,7 +446,7 @@ function modalCustomerFrom(record) {
   };
 }
 
-const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng", "service"];
+const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng", "service", "servicePicked"];
 
 // The address picked on the call card for a caller with no customer record.
 function bookingLinkAddress(searchParams) {
@@ -475,6 +475,7 @@ function parseBookingLinkQuery(searchParams) {
     linkedTechId: searchParams.get("techId") || undefined,
     linkedAddress: customerId ? undefined : bookingLinkAddress(searchParams),
     linkedService: searchParams.get("service")?.trim() || undefined,
+    servicePicked: searchParams.get("servicePicked") === "1",
   };
 }
 
@@ -486,7 +487,7 @@ function buildBookingLinkDefaults(link, customer, openKey) {
     ...(link.linkedPropertyId ? { propertyId: link.linkedPropertyId } : {}),
     ...(link.linkedTechId ? { techId: link.linkedTechId } : {}),
     ...(link.linkedAddress ? { address: link.linkedAddress } : {}),
-    ...(link.linkedService ? { serviceName: link.linkedService } : {}),
+    ...(link.linkedService ? { serviceName: link.linkedService, servicePicked: link.servicePicked } : {}),
     customer,
     ...(customer && link.chooseTime && !link.linkedWindow ? { requireTimeChoice: true } : {}),
   };
@@ -1754,7 +1755,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
             defaultCustomer={newApptDefaults?.customer} defaultAddress={newApptDefaults?.address}
-            defaultInternalNotes={newApptDefaults?.internalNotes} defaultServiceName={newApptDefaults?.serviceName} defaultPayer={newApptDefaults?.payer}
+            defaultInternalNotes={newApptDefaults?.internalNotes} defaultServiceName={newApptDefaults?.serviceName} defaultServicePicked={newApptDefaults?.servicePicked} defaultPayer={newApptDefaults?.payer}
             // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
             defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}
             // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.

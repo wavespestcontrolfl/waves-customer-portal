@@ -9,3 +9,5 @@
 **Revisit if:** most services stop fitting in an hour.
 
 **Later on 2027-01-01, the customer's card too:** The owner saw the same box on a customer's card, under Visits and above Best times, and said it looks good. The card still opens with its one-hour times. Picking a service searches the same home again, at another home if staff pick one, and the X brings the one-hour times back.
+
+In New Appointment, the service picked on the card comes before an open or accepted quote for something else. A quote that covers the picked service still fills in with its own price.

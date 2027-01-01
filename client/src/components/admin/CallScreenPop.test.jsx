@@ -841,7 +841,7 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       const searches = await open();
       fireEvent.click(await screen.findByText('Tue, Jan 9, 1 PM'));
       expect(searches).toEqual([{ lat: '27.5', lng: '-82.5', serviceId: service.id }]);
-      expect(booked()).toMatchObject({ customer: 'cust-1', propertyId: 'prop-1', date: '2035-01-09', windowStart: '13:00', service: service.name });
+      expect(booked()).toMatchObject({ customer: 'cust-1', propertyId: 'prop-1', date: '2035-01-09', windowStart: '13:00', service: service.name, servicePicked: '1' });
       expect(booked().techId).toBeUndefined();
     });
 

@@ -22,7 +22,7 @@ const QUOTE = {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function open({ catalog = [ROACH], estimates = [], serviceName = 'cockroach treatment service', customer = CUSTOMER } = {}) {
+function open({ catalog = [ROACH], estimates = [], serviceName = 'cockroach treatment service', customer = CUSTOMER, picked } = {}) {
   const searches = [];
   vi.stubGlobal('fetch', vi.fn(async (raw) => {
     const url = String(raw);
@@ -33,7 +33,7 @@ function open({ catalog = [ROACH], estimates = [], serviceName = 'cockroach trea
   }));
   render(
     <MemoryRouter>
-      <CreateAppointmentModal defaultCustomer={customer} defaultDate={etDateString()} defaultWindowStart="16:00" defaultServiceName={serviceName} onClose={vi.fn()} onCreated={vi.fn()} />
+      <CreateAppointmentModal defaultCustomer={customer} defaultDate={etDateString()} defaultWindowStart="16:00" defaultServiceName={serviceName} defaultServicePicked={picked} onClose={vi.fn()} onCreated={vi.fn()} />
     </MemoryRouter>,
   );
   return searches;
@@ -71,6 +71,20 @@ it('an accepted quote keeps its own services', async () => {
   await new Promise((resolve) => { setTimeout(resolve, 50); });
   expect(searches).toHaveLength(0);
   expect(screen.queryByText('Cockroach Treatment Service')).toBeNull();
+});
+
+it('a service picked on the call card comes before a quote for something else', async () => {
+  open({ estimates: [QUOTE], picked: true });
+  expect(await screen.findAllByText('Cockroach Treatment Service')).toHaveLength(1);
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  expect(screen.queryByText('Quarterly Pest Control')).toBeNull();
+});
+
+it('a quote for the picked service fills in with its own price', async () => {
+  const searches = open({ estimates: [{ ...QUOTE, lines: [{ ...QUOTE.lines[0], name: ROACH.name, price: 275, cadence: 'one_time' }] }], picked: true });
+  expect(await screen.findByDisplayValue('275')).toBeInTheDocument();
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  expect(searches).toHaveLength(0);
 });
 
 it('booster months are sliders that stay open while months are picked', async () => {
