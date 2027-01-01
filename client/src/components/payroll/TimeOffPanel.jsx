@@ -2,6 +2,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { useConfirmDialog } from '../ui/ConfirmDialog';
 import { Field } from '../ui/Field';
 import { SwitchRow } from '../ui/FormParts';
 import { Input } from '../ui/Input';
@@ -84,6 +85,11 @@ function BankPayout({ name, payout, weekStart, busy, onSet }) {
 }
 
 function EntriesTable({ heading, title, entries, onEdit, onRemove, busy }) {
+  const [confirm, confirmDialog] = useConfirmDialog();
+  async function askRemove(entry) {
+    const question = `Remove ${plainHours(entry.hours)} hours of ${kindWord(entry.kind).toLowerCase()} for ${entry.name} on ${dayLabel(entry.workDate)}?`;
+    if (await confirm(question, { confirmLabel: 'Remove' })) onRemove(entry);
+  }
   // A card for each day off up to 1100px (payroll-records.css), the same table on wider screens.
   if (entries.length === 0) return null;
   return <div className="grid gap-1">
@@ -102,7 +108,7 @@ function EntriesTable({ heading, title, entries, onEdit, onRemove, busy }) {
         <TD>
           <div className="flex gap-2">
             <Button disabled={busy} onClick={() => onEdit(entry)} aria-label={`Edit time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Edit</Button>
-            <Button variant="ghost" disabled={busy} onClick={() => onRemove(entry)} aria-label={`Remove time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Remove</Button>
+            <Button variant="ghost" disabled={busy} onClick={() => askRemove(entry)} aria-label={`Remove time off for ${entry.name} on ${dayLabel(entry.workDate)}`}>Remove</Button>
           </div>
         </TD>
       </TR>)}

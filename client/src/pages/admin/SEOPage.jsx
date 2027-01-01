@@ -4497,6 +4497,7 @@ function useAgentLists() {
 }
 function BacklinkAgentPanel() {
   const { stats, queue, profiles, targets, read, known, held, loadError, loadData, setPressError } = useAgentLists();
+  const { ask, dialog } = useAdminDialogs();
   // one refresh key for the Registry card and the Owner queue: a mutation in either reloads both
   const [linkRefresh, setLinkRefresh] = useState(0);
   const bumpLinkRefresh = () => setLinkRefresh((n) => n + 1);
@@ -4580,12 +4581,10 @@ function BacklinkAgentPanel() {
       setNewTarget("");
     });
   };
-  const handleDeleteTarget = (id) =>
-    change(() =>
-      adminFetch(`/admin/backlink-agent/targets/${id}`, {
-        method: "DELETE",
-      }),
-    );
+  const handleDeleteTarget = async (target) => {
+    if (!(await ask(`Remove @${target.x_username}? Waves stops checking its posts for links.`, { confirmLabel: "Remove" }))) return;
+    change(() => adminFetch(`/admin/backlink-agent/targets/${target.id}`, { method: "DELETE" }));
+  };
   const handlePoll = () => change(() => adminPost("/admin/backlink-agent/poll", {}));
   const handleVerifyEmails = () => change(() => adminPost("/admin/backlink-agent/verify-emails", {}));
   const statusColor = {
@@ -4598,6 +4597,7 @@ function BacklinkAgentPanel() {
   };
   return (
     <div className="flex flex-col [gap:16px]">
+      {dialog}
       {/* Stats */}
       {stats?.total > 0 && <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
         {" "}
@@ -4688,7 +4688,7 @@ function BacklinkAgentPanel() {
                     </div>{" "}
                   </div>{" "}
                   <Button
-                    onClick={() => handleDeleteTarget(target.id)}
+                    onClick={() => handleDeleteTarget(target)}
                     className="text-alert-fg"
                     variant="ghost"
                   >
