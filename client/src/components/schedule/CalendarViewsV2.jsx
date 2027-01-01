@@ -15,6 +15,7 @@ import {
   useDroppable,
   pointerWithin,
 } from '@dnd-kit/core';
+import { saveMove } from './linkedJobs';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
 import useKeptRead from '../../hooks/useKeptRead';
@@ -309,7 +310,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
     });
   }, [data, optimistic]);
 
-  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target }) => {
+  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target, stamp }) => {
     if (!pending) return;
     const { svc } = pending;
     // A time tapped in the confirm's open-times list replaces the drop.
@@ -317,21 +318,19 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
     setBusy(true);
     try {
       const notifyCustomer = notificationType === 'sms';
-      const result = await adminFetch(`/admin/dispatch/${svc.id}/reschedule`, {
-        method: 'POST',
-        body: JSON.stringify({
-          newDate: toDate,
-          newWindow,
-          reasonCode: 'dispatch_drag',
-          reasonText: 'Rescheduled via drag-and-drop on month grid',
-          notifyCustomer,
-          ...lockFields,
-          scope: scope || 'this_only',
-          // Collective-move ack (GATE_ADMIN_COLLECTIVE_MOVE): the modal showed the
-          // previewed set; the server binds this move to it.
-          ...(seriesAck === true ? { seriesAck: true, seriesAckIds } : {}),
-        }),
-      });
+      const result = await saveMove(svc.id, {
+        newDate: toDate,
+        newWindow,
+        reasonCode: 'dispatch_drag',
+        reasonText: 'Rescheduled via drag-and-drop on month grid',
+        notifyCustomer,
+        ...lockFields,
+        scope: scope || 'this_only',
+        // Collective-move ack (GATE_ADMIN_COLLECTIVE_MOVE): the modal showed the
+        // previewed set; the server binds this move to it.
+        ...(seriesAck === true ? { seriesAck: true, seriesAckIds } : {}),
+        ...(stamp ? { stamp } : {}),
+      }, (body) => adminFetch(`/admin/dispatch/${svc.id}/reschedule`, { method: 'POST', body: JSON.stringify(body) }));
       if (notifyCustomer && result?.notificationSent === false) {
         showScheduleSaveNotice(`Appointment moved, but SMS notification failed: ${result.notificationError || 'customer was not notified'}`);
       }
@@ -349,6 +348,7 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
       // re-renders it and stays open; nothing moved, nothing to revert.
       if (parseSeriesAckError(err)?.code === SERIES_ACK_REQUIRED) throw err;
       showScheduleSaveNotice('Reschedule failed: ' + apiErrorMessage(err));
+      if (err.code === 'jobs_changed') void reread();
       setOptimistic(null);
       setPending(null);
     } finally {
@@ -356,10 +356,11 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
     }
   }, [pending, reread]);
 
-  const cancelReschedule = useCallback(() => {
+  const cancelReschedule = useCallback((stale) => {
     setOptimistic(null);
     setPending(null);
-  }, []);
+    if (stale === true) void reread();
+  }, [reread]);
 
   const blank = useMemo(() => blankMonth(yearMonth), [yearMonth]);
   const viewData = optimistic || data || blank;
