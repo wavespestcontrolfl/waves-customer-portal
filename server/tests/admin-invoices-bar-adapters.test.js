@@ -130,7 +130,7 @@ describe('the approved recipients reach each send leg (source contract)', () => 
     expect(fn).toContain('...(emailOnly && expectedVersion?.emailDigest ? {');
     expect(fn).toContain('expectedRecipientEmail: expectedRecipients?.email,');
     // Both re-entries (the zero-due retry and the renewal gate) keep the pins.
-    expect(fn.slice(0, fn.indexOf('let packetClaim')).match(/^\s+expectedRecipients, refusalOnly, expectedVersion, channels, adoptsQueuedInvoiceSend,$/gm)).toHaveLength(2);
+    expect(fn.slice(0, fn.indexOf('let packetClaim')).match(/^\s+expectedRecipients, refusalOnly, noLaterSend, expectedVersion, channels, adoptsQueuedInvoiceSend,$/gm)).toHaveLength(2);
   });
 
   test('the send\'s closeout at finalization is handed the visit the card approved, and no other delivery call site is', () => {
@@ -144,9 +144,11 @@ describe('the approved recipients reach each send leg (source contract)', () => 
   test('refusalOnly: a held text is never queued for later and a hold refusal is never requeued as a scheduled send', () => {
     const src = require('fs').readFileSync(require.resolve('../services/invoice.js'), 'utf8');
     const fn = src.slice(src.indexOf('  async sendViaSMSAndEmail('), src.indexOf('  async sendViaSMSAndEmail(') + 60000);
-    expect(fn).toContain('if (restored && !allowClaimed && !refusalOnly && (sms.code === "COLLECTION_HOLD_DEFER" || email.code === "COLLECTION_HOLD_DEFER")) {');
-    // The one deferred-text enqueue in the wrapper (entry point invoice_send_deferred) sits behind !refusalOnly.
-    const gate = fn.indexOf('&& !refusalOnly\n      && REPLAY_HOLD_CODES.includes(sms.code)');
+    // noLaterSend follows refusalOnly unless a caller sets it alone (a technician's send).
+    expect(fn).toContain('refusalOnly, noLaterSend = refusalOnly,');
+    expect(fn).toContain('if (restored && !allowClaimed && !noLaterSend && (sms.code === "COLLECTION_HOLD_DEFER" || email.code === "COLLECTION_HOLD_DEFER")) {');
+    // The one deferred-text enqueue in the wrapper (entry point invoice_send_deferred) sits behind !noLaterSend.
+    const gate = fn.indexOf('&& !noLaterSend\n      && REPLAY_HOLD_CODES.includes(sms.code)');
     const insert = fn.indexOf('await db("sms_log").insert({');
     expect(gate).toBeGreaterThan(-1);
     expect(gate).toBeLessThan(insert);
@@ -161,7 +163,7 @@ describe('the approved recipients reach each send leg (source contract)', () => 
     expect(refuseIdx).toBeGreaterThan(-1);
     expect(refuseIdx).toBeLessThan(voidIdx);
     expect(fn.slice(refuseIdx, voidIdx)).toContain('terminalVisitVoided = false;');
-    expect(fn.match(/zeroDueWrapperOutcomeIfDetected\(invoiceId, err, allowClaimed, _zeroDueRetried \? null : retryOnce, \{ refusalOnly \}\)/g)).toHaveLength(2);
+    expect(fn.match(/zeroDueWrapperOutcomeIfDetected\(invoiceId, err, allowClaimed, _zeroDueRetried \? null : retryOnce, \{ refusalOnly, expectedVersion \}\)/g)).toHaveLength(2);
     expect(src).toContain('const voided = refusalOnly ? false : await voidTerminalZeroDueInvoice(invoiceId, outcome.scheduledServiceId);');
   });
 });

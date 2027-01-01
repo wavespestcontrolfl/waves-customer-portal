@@ -58,8 +58,10 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
   afterEach(async () => { delete process.env.GATE_TECH_BILLING; if (trx) await trx.rollback(); });
   afterAll(async () => { await database?.destroy(); });
 
+  const staff = [];
   async function technician(canManageBilling) {
     const id = randomUUID();
+    staff.push(id);
     const [row] = await trx('technicians').insert({
       id, name: 'Synthetic Tech', email: `${id}@example.invalid`, role: 'technician', can_manage_billing: canManageBilling,
     }).returning('*');
@@ -100,7 +102,8 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
   }
   const recordCash = (invoiceId) => request('POST', `/invoices/${invoiceId}/record-payment`, { method: 'cash', sendReceipt: false, totalSeen: 120 });
   const statusOf = async (id) => (await trx('invoices').where({ id }).first('status')).status;
-  const bells = () => trx('notifications').where('title', 'like', 'Billing — check%');
+  // Only this suite's: another suite's bells can be in the table at the same time.
+  const bells = () => trx('notifications').where('title', 'like', 'Billing — check%').whereRaw("metadata->>'technicianId' = ANY(?)", [staff]);
 
   test('cash on a route customer\'s invoice settles it and leaves the admins a bell', async () => {
     const invoice = await invoiceFor(mockTech.id);
@@ -270,7 +273,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect(await bells()).toEqual([]);
     await alertTechPrepay({ techRole: 'technician', technicianId: mockTech.id, technician: mockTech }, invoice, { what: 'prepay paid by account credit', did: 'covered it with account credit' });
     expect(await bells()).toHaveLength(1);
-    await trx('notifications').where('title', 'like', 'Billing — check%').del();
+    await bells().del();
     await alertTappedPrepay(tap(mockTech.id), invoice);
     expect((await bells()).map((row) => row.title)).toEqual(["Billing — check Synthetic Payer's $480.00 prepay tap"]);
   });
@@ -285,7 +288,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     expect(await bells()).toHaveLength(1);
     await ring({ paymentId: 'pi_two' });
     expect(await bells()).toHaveLength(2);
-    await trx('notifications').where('title', 'like', 'Billing — check%').update({ done_at: new Date() });
+    await bells().update({ done_at: new Date() });
     await ring({ paymentId: 'pi_one' });
     expect(await bells()).toHaveLength(2);
 
@@ -293,7 +296,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
     await ring(unconfirmed);
     await ring(unconfirmed);
     expect(await bells()).toHaveLength(3);
-    await trx('notifications').where('title', 'like', 'Billing — check%').update({ done_at: new Date() });
+    await bells().update({ done_at: new Date() });
     await ring(unconfirmed);
     expect(await bells()).toHaveLength(4);
   });
@@ -368,6 +371,7 @@ postgres('billing by a technician against migrated PostgreSQL', () => {
       const customerId = await customerOn(mockTech.id);
       const payment = await paymentFor(customerId);
       const officeId = randomUUID();
+      staff.push(officeId);
       [mockTech] = await trx('technicians').insert({ id: officeId, name: 'Synthetic Office', email: `${officeId}@example.invalid`, role: 'admin' }).returning('*');
       const officeBells = async () => (await bells()).filter((row) => row.title === 'Billing — check Synthetic Payer\'s $40.00 refund' && row.body.startsWith('Synthetic Office refunded a payment'));
       expect((await refund(customerId, payment.id)).status).toBe(200);
