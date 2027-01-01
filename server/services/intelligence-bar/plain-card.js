@@ -89,7 +89,7 @@ const COVERED = {
   book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
   change_my_cart: /^(Puts |Changes |Takes |Nothing is ordered yet)/,
   change_linked_visits: /^(For |Cancels |Moves |Only these visits|One message|No text)|The move still saves/,
-  cancel_my_visit: /^(Cancels |Skips |On |A late-cancel|The late-cancel|\$[\d,.]+ late-cancel|Next visit|Note: |No text goes|The customer|The admins)/,
+  cancel_my_visit: /^(Cancels |For |Skips |On |A late-cancel|The late-cancel|\$[\d,.]+ late-cancel|Next visit|Note: |No text goes|The customer|The admins)/,
   change_visit_price: /^(Changes |On |Price: |Reason: |Only this visit|The admins)/,
   take_visit_payment: /^(Charges |Records |Paid with|Bill: |Card fee|Account credit used|The customer gets|No receipt|The admins)/,
   order_my_cart: /^(Orders |Asks for |Product: |Pick up at |It is ordered without|The office is asked)/,
@@ -381,12 +381,23 @@ WORDS.change_linked_visits = ({ preview: card }) => {
     not_done: cancel ? 'Nothing was canceled.' : 'Nothing moved.', says: ['contact', (card.overlaps || []).length && 'overlap'],
   };
 };
-WORDS.cancel_my_visit = ({ preview: card }) => card.preview === true && {
+// Linked visits canceled together: every job is a row.
+const cancelMine = (card) => {
+  const all = require('./linked-visits-tools').howMany(card.jobs);
+  return {
+    title: `Cancel ${all} for ${card.name}?`,
+    rows: [...card.jobs.map((job) => ({ label: job.service, value: [slot(card.date, job.start), job.place].filter(Boolean).join(', ') })), ...card.fees.map((fee) => ({ label: 'Fee', value: fee })), { label: 'Note', value: card.visit_note }],
+    lines: [`${require('./tech-visit-actions').visitActions.contactOf(card)}.`],
+    button: `Cancel ${all}`, done: 'The visits are canceled.', not_done: 'Nothing was canceled.', says: ['contact', 'price'],
+  };
+};
+const cancelOne = (card) => ({
   title: `${card.skip ? 'Skip' : 'Cancel'} ${first(card.name)}'s ${visitName(card.service)}?`,
   rows: [{ label: 'When', value: slot(card.date, card.start) }, { label: 'Fee', value: card.fee }, { label: 'Next visit', value: card.next_visit && plainDay(card.next_visit) }, { label: 'Note', value: card.visit_note }],
   lines: [`${require('./tech-visit-actions').visitActions.contactOf(card)}.`],
   button: card.skip ? 'Skip visit' : 'Cancel visit', done: card.skip ? 'The visit is skipped.' : 'The visit is canceled.', not_done: 'The visit is still on.', says: ['contact', 'price'],
-};
+});
+WORDS.cancel_my_visit = ({ preview: card }) => card.preview === true && (card.jobs ? cancelMine : cancelOne)(card);
 WORDS.change_visit_price = ({ preview: card }) => {
   if (card.preview !== true) return false;
   const { money } = require('./tech-visit-actions').visitActions;
