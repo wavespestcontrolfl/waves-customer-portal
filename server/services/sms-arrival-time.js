@@ -11,6 +11,10 @@ const { gateEnvValue } = require('../config/feature-gates');
 const { minutesToHHMM } = require('./scheduling/window-rules');
 const { formatSmsTime } = require('../utils/sms-time-format');
 
+// The drafter's prompt rule, '' while the gate is off.
+const CLAUSE = ' When TODAY\'s visit line carries ARRIVAL TIME and the customer asks when we will be there, how far out we are or whether we are still coming, answer with that one sentence, copied word for word, and give no other arrival time. It is the one arrival time you may give without a LIVE ETA. ROUTE STATUS may follow it.';
+const arrivalTimeClause = () => (gateEnvValue('GATE_SMS_ARRIVAL_TIME') ? CLAUSE : '');
+
 const FACT_RE = /ARRIVAL TIME \(copy word for word\): "([^"\n]+)"/g;
 // A reply that gives its own arrival time beside ours.
 const OWN_TIME_RE = /\b(?:be|get|arrive|see you|there|make it)\b[^.!?\n]*?\b(?:around|about|by|at)\s+\d/i;
@@ -60,4 +64,4 @@ function arrivalChanged(drafted, now) {
   return now && Math.abs(now.minute - drafted.minute) <= MAX_SHIFT_MIN ? null : 'arrival_time_changed';
 }
 
-module.exports = { arrivalSentence, currentArrival, arrivalFactFor, arrivalDraftViolation, arrivalChanged, givesArrivalTime };
+module.exports = { arrivalTimeClause, arrivalSentence, currentArrival, arrivalFactFor, arrivalDraftViolation, arrivalChanged, givesArrivalTime };

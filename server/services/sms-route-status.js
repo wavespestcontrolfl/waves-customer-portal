@@ -21,6 +21,7 @@
 // sms-eta-freshness re-derives it right before every send. A changed sentence refuses the send as stale; a
 // failed read refuses it as retryable. Wording about stops that is not a verbatim fact sentence refuses too.
 const logger = require('./logger');
+const { gateEnvValue } = require('../config/feature-gates');
 const { arrivalFactFor, arrivalChanged, currentArrival } = require('./sms-arrival-time');
 
 // ROUTE WORDING, structural (one rule, not a phrase list): a reply states the visit's place on the route when,
@@ -113,6 +114,16 @@ function mentionsStopCount(text) {
   return STOP_COUNT_WORDING_RE.test(fold(text));
 }
 
+// The facts line's parts for a TODAY visit nobody is on the way to. Only a real-answers context ever carries them
+// (context-aggregator includeRouteStatus); gate-checked again here.
+function routeStatusFactParts(visit) {
+  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS')) return [];
+  return [
+    ...(visit.routeStatus ? [`ROUTE STATUS (copy word for word): "${visit.routeStatus}"`] : []),
+    ...(visit.arrivalTime ? [`ARRIVAL TIME (copy word for word): "${visit.arrivalTime}"`] : []),
+  ];
+}
+
 // Draft-time guard: stop wording only as a word-for-word copy of a ROUTE STATUS sentence the facts carry.
 const ROUTE_STATUS_FACT_RE = /ROUTE STATUS \(copy word for word\): "([^"\n]+)"/g;
 function routeStatusSentencesInFacts(factsBlock) {
@@ -185,6 +196,7 @@ module.exports = {
   routeStatusSentence,
   currentRouteStatus,
   routeStatusFactFor,
+  routeStatusFactParts,
   routeStatusDraftViolation,
   routeStatusSentencesInFacts,
   routeStatusBlockReason,
