@@ -943,6 +943,113 @@ postgres('moving linked jobs together', () => {
       expect(await slot(pest)).toBe(`${day} 09:00-10:00`);
     });
 
+    describe('the home\'s other plan within a week', () => {
+      const at = (days) => etDateString(addETDays(new Date(), 1 + days));
+      const update = (job, fields) => trx('scheduled_services').where({ id: job.id }).update(fields);
+      let laterPest;
+      // A lawn plan on `day` at 8 and a pest plan five days later at 9, each with its next visit.
+      beforeEach(async () => {
+        const both = { technician_id: lawn.technician_id, is_recurring: true };
+        await update(lawn, { is_recurring: true, recurring_pattern: 'every_6_weeks' });
+        await update(pest, { is_recurring: true, recurring_pattern: 'quarterly', scheduled_date: at(5) });
+        await visit('Lawn Care', '08:00', { ...both, recurring_pattern: 'every_6_weeks', recurring_parent_id: lawn.id, scheduled_date: at(42) });
+        laterPest = await visit('Pest Control', '09:00', { ...both, recurring_pattern: 'quarterly', recurring_parent_id: pest.id, scheduled_date: at(96) });
+      });
+
+      test('both boxes offer it, and the tap moves that one visit beside this one with one text', async () => {
+        expect(await behind(lawn)).toEqual([{ id: pest.id, title: 'Pest Control', day: at(5), bring: { day, start: '09:00', end: '10:00', stamp: expect.any(String) } }]);
+        expect(await behind(pest)).toEqual([{ id: lawn.id, title: 'Lawn Care', day, bring: { day: at(5), start: '10:00', end: '11:00', stamp: expect.any(String) } }]);
+        const done = await box(lawn, await tap());
+        expect(done).toMatchObject({ status: 200, body: { notes: [], box: { visit: { count: 2 } } } });
+        expect(done.body.box.behind).toBeUndefined();
+        expect([await slot(lawn), await slot(pest), await slot(laterPest)]).toEqual([`${day} 08:00-09:00`, `${day} 09:00-10:00`, `${at(96)} 09:00-10:00`]);
+        expect(mockTexts).toEqual([expect.objectContaining({ to: '+19415550124', body: expect.stringMatching(/pest control with Waves is now/i), metadata: expect.objectContaining({ scheduled_service_id: pest.id }) })]);
+      });
+
+      test('1 to 7 days either way, never 8', async () => {
+        for (const [days, count] of [[1, 1], [7, 1], [8, undefined]]) {
+          await update(pest, { scheduled_date: at(days) });
+          expect((await behind(lawn))?.length).toBe(count);
+          expect((await behind(pest))?.length).toBe(count);
+        }
+      });
+
+      test('never closer to its own plan\'s visits than the owner allows, a finished one included', async () => {
+        const before = await visit('Pest Control', '09:00', { technician_id: lawn.technician_id, is_recurring: true, recurring_pattern: 'quarterly', recurring_parent_id: pest.id, scheduled_date: at(-60), status: 'completed' });
+        expect(await behind(lawn)).toHaveLength(1);
+        await update(before, { scheduled_date: at(-59) });
+        expect(await behind(lawn)).toBeUndefined();
+        await update(before, { status: 'skipped' });
+        expect(await behind(lawn)).toHaveLength(1);
+        // The other way: the lawn visit would come within 30 days of its next one.
+        await trx('scheduled_services').where({ recurring_parent_id: lawn.id }).update({ scheduled_date: at(34) });
+        expect(await behind(pest)).toBeUndefined();
+      });
+
+      test('a 9-round lawn visit never leaves its round', async () => {
+        const { roundOf, LAWN_ROUNDS_9 } = require('../services/lawn-rounds');
+        const from = [...Array(60).keys()].find((n) => roundOf(at(n)).end === at(n));
+        await update(lawn, { recurring_pattern: LAWN_ROUNDS_9, scheduled_date: at(from) });
+        await trx('scheduled_services').where({ recurring_parent_id: lawn.id }).update({ scheduled_date: at(from + 50) });
+        await update(pest, { scheduled_date: at(from + 2) });
+        expect(await behind(pest)).toBeUndefined();
+        await update(pest, { scheduled_date: at(from - 2) });
+        expect(await behind(pest)).toHaveLength(1);
+      });
+
+      test.each([
+        ['the same plan', () => ({ recurring_parent_id: lawn.id })],
+        ['a second plan of the same kind', () => ({ service_type: 'Lawn Fertilization' })],
+        ['a one-time visit', () => ({ is_recurring: false, recurring_pattern: null })],
+        ['a plan whose gap is not known', () => ({ recurring_pattern: 'biweekly' })],
+        ['another technician', async () => ({ technician_id: (await staff('technician')).id })],
+        ['a visit with no home on file', () => ({ property_id: null })],
+        ['a visit under way', () => ({ track_state: 'en_route' })],
+        ['a finished visit', () => ({ status: 'completed' })],
+      ])('not for %s', async (_what, fields) => {
+        expect(await behind(lawn)).toHaveLength(1);
+        await update(pest, await fields());
+        expect(await behind(lawn)).toBeUndefined();
+      });
+
+      test('not after an Unlink, nor when it is linked with another job where it is now', async () => {
+        const other = await visit('Mosquito Control', '10:00', { technician_id: pest.technician_id, scheduled_date: at(5) });
+        expect(await behind(lawn)).toBeUndefined();
+        await update(other, { status: 'cancelled' });
+        expect(await behind(lawn)).toHaveLength(1);
+        await trx('linked_day_choices').insert({ scheduled_service_id: pest.id, service_date: at(5), unlinked: true });
+        expect(await behind(lawn)).toBeUndefined();
+      });
+
+      test('it lands after the other jobs there, else before this one, else it is not offered', async () => {
+        await visit('Mosquito Control', '09:00', { technician_id: pest.technician_id, scheduled_date: day });
+        expect((await behind(lawn))[0].bring).toMatchObject({ start: '10:00', end: '11:00' });
+        await update(lawn, { window_start: '12:00', window_end: '15:00' });
+        expect((await behind(lawn))[0].bring).toMatchObject({ start: '11:00', end: '12:00' });
+        await update(pest, { window_end: '12:00' });
+        expect(await behind(lawn)).toBeUndefined();
+      });
+
+      test('a plan visit moved closer while the locks were awaited: nothing moves, nobody is texted', async () => {
+        const asked = await tap();
+        const links = require('../services/linked-day-jobs');
+        const real = links.lockDay;
+        const lock = jest.spyOn(links, 'lockDay').mockImplementationOnce(async (...args) => { await real(...args); await update(laterPest, { scheduled_date: at(-30), status: 'completed' }); });
+        const read = jest.spyOn(require('../services/auto-dispatch/flex-tier'), 'loadSeriesNeighbors');
+        expect(await box(lawn, asked)).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+        expect(read.mock.calls.map(([, , options]) => options)).toEqual([{ lock: false }, { lock: false }, { lock: true }]); // the box, the tap, then with the plan's visits held
+        read.mockRestore();
+        lock.mockRestore();
+        expect(await slot(pest)).toBe(`${at(5)} 09:00-10:00`);
+        expect(mockTexts).toHaveLength(0);
+      });
+
+      test('a technician sees it with no button', async () => {
+        mockStaff = await trx('technicians').where({ id: lawn.technician_id }).first();
+        expect(await behind(lawn)).toEqual([{ id: pest.id, title: 'Pest Control', day: at(5) }]);
+      });
+    });
+
     test('switched off, nothing is offered', async () => {
       await moveOne(lawn, next);
       process.env.GATE_LINKED_VISITS_TOGETHER = 'false';
