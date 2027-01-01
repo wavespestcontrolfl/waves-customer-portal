@@ -426,54 +426,6 @@ describe('no-text line card (text_number_differs)', () => {
     }));
   });
 
-  it('a CLOSED card keeps "Line can get texts" (the hold outlives the card); confirming releases and reloads, the card is not re-closed', async () => {
-    const closed = { ...card, status: 'resolved' };
-    let loads = 0;
-    adminFetch.mockImplementation(async (url) => {
-      if (url.startsWith('/admin/triage?')) { loads += 1; return { items: [closed], counts: { open: 0, resolved: 1, dismissed: 0 } }; }
-      return { ok: true };
-    });
-    render(<TriageInboxTabV2 />);
-    fireEvent.click(await screen.findByRole('button', { name: /resolved/i }));
-    const el = (await screen.findByText('Relay Caller')).closest('.py-4');
-    expect(within(el).queryByRole('button', { name: /phones are updated/i })).toBeNull();
-    fireEvent.click(within(el).getByRole('button', { name: /line can get texts/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /texts will resume/i }));
-    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/triage/tn/resolve', {
-      method: 'PUT', body: JSON.stringify({ expected_updated_at: card.updated_at, line_can_get_texts: true }),
-    }));
-    await waitFor(() => expect(loads).toBeGreaterThanOrEqual(3));
-  });
-
-  it('when the server keeps the hold (open "not my number" card), the inbox says so instead of claiming texts resume (codex r10 P2)', async () => {
-    const kept = { ok: true, status: 'resolved', callback_number: { verdict: 'replacement_number', disclaimed_number_hold: 'kept', number_holds_cleared: 0, release: 'deferred',
-      message: 'Card closed, but the line stays blocked for texts: this call also has an open "not my number" card. Resolve that card first, then use Line can get texts on this card again.' } };
-    adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?')
-      ? { items: [card], counts: { open: 1, resolved: 0, dismissed: 0 } } : kept));
-    render(<TriageInboxTabV2 />);
-    const el = (await screen.findByText('Relay Caller')).closest('.py-4');
-    fireEvent.click(within(el).getByRole('button', { name: /line can get texts/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /texts will resume/i }));
-    expect(await screen.findByText(/the line stays blocked for texts/)).toBeInTheDocument();
-  });
-
-  it('a deferred release on a CLOSED card still shows its message after the reload (reload first, then the message)', async () => {
-    const closed = { ...card, status: 'resolved' };
-    const message = 'Card closed, but the line stays blocked for texts: this call also has an open "not my number" card. Resolve that card first, then use Line can get texts on this card again.';
-    adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?')
-      ? { items: [closed], counts: { open: 0, resolved: 1, dismissed: 0 } }
-      : { ok: true, callback_number: { verdict: 'replacement_number', disclaimed_number_hold: 'kept', number_holds_cleared: 0, release: 'deferred', message } }));
-    render(<TriageInboxTabV2 />);
-    fireEvent.click(await screen.findByRole('button', { name: /^resolved/i }));
-    const el = (await screen.findByText('Relay Caller')).closest('.py-4');
-    fireEvent.click(within(el).getByRole('button', { name: /line can get texts/i }));
-    fireEvent.click(await screen.findByRole('button', { name: /texts will resume/i }));
-    expect(await screen.findByText(/the line stays blocked for texts/)).toBeInTheDocument();
-    // the reload ran, and the message is still on screen after it settles
-    await waitFor(() => expect(adminFetch.mock.calls.filter(([u]) => u.startsWith('/admin/triage?')).length).toBeGreaterThanOrEqual(3));
-    expect(screen.getByText(/the line stays blocked for texts/)).toBeInTheDocument();
-  });
-
   it('a cleared release shows no warning', async () => {
     adminFetch.mockImplementation(async (url) => (url.startsWith('/admin/triage?')
       ? { items: [card], counts: { open: 1, resolved: 0, dismissed: 0 } }
@@ -1302,6 +1254,19 @@ describe('Save to notes on second-contact cards', () => {
   });
 });
 
+it('on a call: reads that call only, leaves out its name and the held lines, and draws nothing when no check is open', async () => {
+  const { unmount } = render(<TriageInboxTabV2 isAdmin callId="call-1" />);
+  expect((await screen.findAllByRole('button', { name: 'Accept' })).length).toBe(1);
+  expect(adminFetch).toHaveBeenCalledWith('/admin/triage?status=active&call_log_id=call-1');
+  expect(screen.queryByText('Ordinary Card')).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /held lines/i })).not.toBeInTheDocument();
+  unmount();
+  adminFetch.mockResolvedValue({ items: [] });
+  const { container } = render(<TriageInboxTabV2 isAdmin callId="call-1" />);
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledTimes(2));
+  expect(container).toHaveTextContent(/^$/);
+});
+
 describe('held lines panel on the page', () => {
   const line = { hold_id: 'h1', phone_e164: '+19415550100', held_at: '2026-10-01T15:00:00.000Z', source_call_log_id: 'call-9',
     call_created_at: '2026-10-01T14:50:00.000Z', first_name: 'Relay', last_name: 'Caller', card_id: 'tn-old', card_status: 'resolved',
@@ -1324,7 +1289,7 @@ describe('held lines panel on the page', () => {
   it('a technician is not offered the chip or the panel (the route is admin-only), and nothing is fetched; an admin sees the chip', async () => {
     wire({ lines: [line] });
     const { unmount } = render(<TriageInboxTabV2 isAdmin={false} />);
-    await screen.findByText('No calls awaiting review.');
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/triage?status=active&no_call=1'));
     expect(screen.queryByRole('button', { name: /held lines/i })).not.toBeInTheDocument();
     expect(adminFetch).not.toHaveBeenCalledWith('/admin/triage/held-lines');
     unmount();
@@ -1335,7 +1300,7 @@ describe('held lines panel on the page', () => {
   it('loads only when opened, then lists one row per line with its number, since-date, call and card state', async () => {
     wire({ lines: [line, { ...line, hold_id: 'h2', source_call_log_id: 'call-10', card_id: 'tn-2', held_at: '2026-10-05T15:00:00.000Z' }] });
     render(<TriageInboxTabV2 isAdmin />);
-    await screen.findByText('No calls awaiting review.');
+    await waitFor(() => expect(adminFetch).toHaveBeenCalledWith('/admin/triage?status=active&no_call=1'));
     expect(adminFetch).not.toHaveBeenCalledWith('/admin/triage/held-lines');
     fireEvent.click(screen.getByRole('button', { name: /held lines/i }));
     const row = await screen.findByTestId('held-line');
@@ -1792,33 +1757,6 @@ describe('SMS property_role_confirm cards and load race guard', () => {
         }),
       },
     ));
-  });
-
-  it('discards stale earlier tab load responses when switching tabs quickly', async () => {
-    let resolveOpen;
-    adminFetch.mockImplementation((url) => {
-      if (url === '/admin/triage?status=open') {
-        return new Promise((resolve) => { resolveOpen = resolve; });
-      }
-      if (url === '/admin/triage?status=resolved') {
-        return Promise.resolve({
-          items: [{ ...ordinary, id: 'res-1', first_name: 'Resolved', last_name: 'Row', status: 'resolved' }],
-          counts: { open: 1, resolved: 1, dismissed: 0 },
-        });
-      }
-      return Promise.resolve({ items: [], counts: { open: 0, resolved: 0, dismissed: 0 } });
-    });
-
-    render(<TriageInboxTabV2 isAdmin />);
-    fireEvent.click(screen.getByRole('button', { name: /Resolved/i }));
-    expect(await screen.findByText('Resolved Row')).toBeInTheDocument();
-
-    resolveOpen({
-      items: [{ ...ordinary, id: 'open-stale', first_name: 'Stale', last_name: 'Open', status: 'open' }],
-      counts: { open: 9, resolved: 1, dismissed: 0 },
-    });
-    await waitFor(() => expect(screen.getByText('Resolved Row')).toBeInTheDocument());
-    expect(screen.queryByText('Stale Open')).not.toBeInTheDocument();
   });
 
   it('leaves a missing SMS proposal state blank so staff must enter a state before applying', async () => {

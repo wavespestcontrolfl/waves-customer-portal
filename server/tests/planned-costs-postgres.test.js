@@ -225,10 +225,10 @@ postgres('planned costs (live Postgres)', () => {
     expect((await lawn()).plan.products).toBeNull();
   });
 
-  it('plans ten minutes of driving for each trip at the buyer\'s rate', async () => {
+  it('plans 12 minutes of driving for each trip at the buyer\'s rate', async () => {
     await trx('pricing_config').insert({ config_key: 'global_labor_rate', name: 'Labor', category: 'global', data: JSON.stringify({ value: 30 }) }).onConflict('config_key').merge(['data']);
     await visit('2026-12-10');
     await visit('2026-12-11');
-    expect((await lawn()).plan.drive).toBe(10);
+    expect((await lawn()).plan.drive).toBe(12);
   });
 });

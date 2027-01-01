@@ -1,3 +1,4 @@
+import { problemsOf } from "./lawn-problems";
 import { formatFlOzRange } from "./mix-amount";
 
 // A lawn product's amounts as a technician measures them, from the numbers the server put on the card (`lawnDose`,
@@ -43,11 +44,15 @@ export const isForGrass = ({ lawnDose, line }, grassType) => !forOtherGrass(lawn
 // The same for the other uses listed on a product's line.
 export const forThisGrass = (product, grassType) => ({ ...product, lawnDose: { ...product.lawnDose, conditions: product.lawnDose.conditions?.filter((text) => !forOtherGrass(text, GRASSES[grassType])) } });
 
+// A product for a problem its tank's leader is not for (Certainty, sedge) is its own choice. One that names no problem (the surfactant) goes with the mix.
+const ownProblem = (product, lead) => Boolean(product.lawnDose.reason) && !problemsOf(product).some((problem) => problemsOf(lead).includes(problem));
+
 // Spot products the program puts in one mix ("Tank mix with Celsius WG."), each set led by the product the others name.
 export function spotMixes(products) {
   const leadOf = (product) => {
     const named = product.lawnDose.notes.map((note) => note.match(/^Tank mix with (.+)\.$/)?.[1]).find(Boolean);
-    return (named && products.find((other) => other !== product && other.name.startsWith(named) && !other.lawnDose.notes.some((note) => note.startsWith("Tank mix with")))) || product;
+    const lead = named && products.find((other) => other !== product && other.name.startsWith(named) && !other.lawnDose.notes.some((note) => note.startsWith("Tank mix with")));
+    return lead && !ownProblem(product, lead) ? lead : product;
   };
   return products.filter((product) => leadOf(product) === product).map((lead) => products.filter((product) => leadOf(product) === lead).sort((a, b) => (b === lead) - (a === lead)));
 }

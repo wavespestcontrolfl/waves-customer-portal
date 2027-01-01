@@ -50,7 +50,7 @@
 //     hold covers is not pre-selected but listed greyed under "Held for new sod" with its reason
 //     (the technician can still add it by hand, with a warning on the row), a part-of-lawn record
 //     keeps the lines on with a "Skip the new sod" note, the October pre-emergent bag is replaced by
-//     the server's LESCO 24-0-11 line, and the banner's "Sod mowed twice and does not lift" tick
+//     the server's LESCO 24-0-10 line, and the banner's "Sod mowed twice and does not lift" tick
 //     saves the rooted day and reads the holds again. Every rule and word is the server's
 //     (lib/lawn-sod-sheet.js only reads them); what is logged is still whatever rows are selected.
 //  4. Customer home (the pest sheet's three choices, preset to not home, full
@@ -1105,7 +1105,7 @@ export function uniquePlanned(items) {
 }
 
 // The rows of the given planned items, as a fresh sheet builds them (plan quantity, method, area).
-// The server's swap bag line (LESCO 24-0-11 in place of the pre-emergent bag) carries its own rate and reason: `sodSwap`.
+// The server's swap bag line (LESCO 24-0-10 in place of the pre-emergent bag) carries its own rate and reason: `sodSwap`.
 function rowsForPlanned(items, ctx, catalog) {
   const byId = new Map((catalog || []).map((product) => [String(product.id).toLowerCase(), product]));
   return items.map((item) => ({
@@ -1761,7 +1761,7 @@ function useStockHold({ ctx, service, rows, products, request }) {
   const checkStock = async () => {
     setCheckingStock(true);
     try {
-      const data = await request('/admin/dispatch/products/catalog');
+      const data = await request('/admin/dispatch/products/catalog?fields=form');
       products.applyStock(new Map((Array.isArray(data?.products) ? data.products : []).map((product) => [String(product.id), product])));
     } catch {
       // The hold stays; the tech can check again.

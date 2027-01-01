@@ -5,13 +5,13 @@
 // 1. One yearly prodiamine cap across formulations (20261006140000): earlier
 //    applications of any prodiamine product count toward the next one.
 // 2. The 9x plan April step (20261006150000 + the recipe's cadenceVariants): the
-//    visit's plan picks Dimension 0.21% 18-0-10 (9x) or the 24-0-11 (12x), the
+//    visit's plan picks Stonewall 0.37% 18-0-10 (9x) or the 24-0-10 (12x), the
 //    same way in the plan, the completion defaults and the tank sheet.
 // 3. October is Dimension 0.21% 18-0-10 at 4.04 lb (20261007120500): the staged October
 //    row swaps in, the catalog max, the 3-a-year and 60-day limits and the yearly dithiopyr
 //    cap rows are written only where absent, and the limit reader scopes product history.
 // 4. October moves on to LESCO Stonewall 0.37% 18-0-10 at the same 4.04 lb (20261122120000): the Dimension
-//    row swaps in place, only while it is exactly what 20261007120500 wrote; the 9x April step stays Dimension.
+//    row swaps in place, only while it is exactly what 20261007120500 wrote.
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const { buildPlanForService, lawnVisitsPerYear } = require('../services/waveguard-plan-engine');
 const applicationLimits = require('../services/application-limits');
@@ -32,6 +32,8 @@ const STW_15 = 'LESCO Stonewall 0.43% 15-0-15 50% PolyPlus OPTI45 Pre-Emergent P
 const WDG = 'Prodiamine 65 WDG';
 const F24 = 'LESCO 24-0-11 with PolyPlus OPTI';
 const DIMENSION = aprilMigration.DIMENSION;
+// What the recipe plans since 20270101080000 (owner 2027-01-01); the older migrations above keep their own names.
+const { NEW_FEED, STONEWALL } = require('../models/migrations/20270101080000_lawn_v13_cheaper_spring_products');
 const DIM_2EW = octoberMigration.NAME_2EW;
 const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_COMPLETION_DEFAULTS', 'GATE_LAWN_PROPERTY_HISTORY'];
 const KEY = 'fixture_v13_preflip';
@@ -81,10 +83,10 @@ describe('the v13 dithiopyr season against the yearly cap (no database)', () => 
     expect(CAP_2EW.description).not.toMatch(/16\.38/);
   });
 
-  // June Dimension 2EW and January Stonewall 4FL retired: dithiopyr is March 2EW (22.7%) plus the 9x April granular (17.0%).
-  test('12x and 9x dithiopyr seasons stay well under the cap (22.7% and 47.4%) with two pre-emergent passes a year', () => {
+  // June Dimension 2EW, January Stonewall 4FL and the 9x April granular retired: dithiopyr is March 2EW (22.7%) on both plans.
+  test('12x and 9x dithiopyr seasons stay well under the cap (22.7%)', () => {
     expect(Math.round(season(12) * 1000) / 10).toBe(22.7);
-    expect(Math.round(season(9) * 1000) / 10).toBe(47.4);
+    expect(Math.round(season(9) * 1000) / 10).toBe(22.7);
     expect(octoberMigration.OCT_RATE).toBeLessThan(octoberMigration.MAX_LABEL);
   });
 });
@@ -103,9 +105,9 @@ describe('the v13 prodiamine season against the yearly cap (no database)', () =>
     }, total);
   }, 0);
 
-  test('October Stonewall 0.37% alone is 43.4% of the yearly cap on both plans (0.65 lb ai/ac; January 4FL retired)', () => {
+  test('Stonewall 0.37% is 43.4% of the yearly cap a bag (0.65 lb ai/ac): October on the 12x plan, round 2 and October on the 9x plan (86.9%)', () => {
     expect(Math.round(season(12) * 1000) / 10).toBe(43.4);
-    expect(Math.round(season(9) * 1000) / 10).toBe(43.4);
+    expect(Math.round(season(9) * 1000) / 10).toBe(86.9);
     expect(stonewallMigration.OCT_RATE * 0.0037 * 43.56).toBeCloseTo(0.65, 2);
   });
 });
@@ -511,14 +513,36 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
     });
   });
 
+  // April as 20270101080000 leaves it: Stonewall 18-0-10 on the 9x row, the 24-0-10 on the 12x row, each with its catalog row. Returns the undo.
+  async function springApril() {
+    const pairs = [[F24, NEW_FEED, { analysis_k: 10 }, {}],
+      [DIMENSION, STONEWALL, { active_ingredient: 'Prodiamine 0.37% + 18-0-10', default_rate_per_1000: 4.04 }, { rate_per_1000: 4.04, rate_unit: 'lb' }]];
+    const undo = [];
+    for (const [old, name, facts, rate] of pairs) {
+      const { id, ...fields } = await knex('products_catalog').where({ name: old }).first();
+      const made = await knex('products_catalog').where({ name }).first('id') || (await knex('products_catalog').insert({ ...fields, ...facts, name }).returning('id'))[0];
+      const [row] = await knex('lawn_protocol_products as p').join('lawn_protocol_windows as w', 'p.lawn_protocol_window_id', 'w.id')
+        .where({ 'w.window_key': aprilMigration.APRIL_WINDOW, 'p.product_name': old }).select('p.*');
+      await knex('lawn_protocol_products').where({ id: row.id }).update({ product_id: made.id, product_name: name, ...rate });
+      undo.push(async () => {
+        await knex('lawn_protocol_products').where({ id: row.id }).update({ product_id: id, product_name: old, rate_per_1000: row.rate_per_1000, rate_unit: row.rate_unit });
+        if (!catalog[name]) await knex('products_catalog').where({ id: made.id }).del();
+      });
+    }
+    return async () => { for (const step of undo) await step(); };
+  }
+
   describe('the April step by the visit\'s plan', () => {
-    // April 12x uses 24-0-11 at 0.75 lb N (31.25 lb on 10,000 sq ft; 44-0-0 moved to May).
+    let undoSpring;
+    // April 12x uses 24-0-10 at 0.75 lb N (31.25 lb on 10,000 sq ft; 44-0-0 moved to May), the 9x step Stonewall 18-0-10 at 4.04 lb.
     beforeAll(async () => {
       await knex('lawn_protocol_products').where({ product_name: F24 })
         .update({ gates: JSON.stringify({ targetN: '0.75 lb N/1000', blackoutSensitive: true, northPortBlocked: true, planVisitsPerYear: 12 }) });
+      undoSpring = await springApril();
     });
+    afterAll(() => undoSpring());
 
-    test.each([['Every 6 Weeks Lawn Care Service', DIMENSION, 40.556, F24], ['Monthly Lawn Care Service', F24, 31.25, DIMENSION]])(
+    test.each([['Every 6 Weeks Lawn Care Service', STONEWALL, 40.4, NEW_FEED], ['Monthly Lawn Care Service', NEW_FEED, 31.25, STONEWALL]])(
       '%s: plans %s (%s lb on 10,000 sq ft) and not %s',
       async (serviceType, expected, amount, other) => {
         setGates();
@@ -537,7 +561,7 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
       setGates();
       const { scheduled } = await visit('2026-04-14', { service_type: 'Lawn Care', service_id: nine.id });
       const result = await plan(scheduled);
-      expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([DIMENSION]);
+      expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([STONEWALL]);
     });
 
     test.each([[{ recurring_pattern: 'every_6_weeks' }], [{ recurring_pattern: 'custom', recurring_interval_days: 42 }]])(
@@ -546,7 +570,7 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
         setGates();
         const { scheduled } = await visit('2026-04-14', { service_type: 'Lawn Care', is_recurring: true, ...recurrence });
         const result = await plan(scheduled);
-        expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([DIMENSION]);
+        expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([STONEWALL]);
         expect(warningCodes(result)).not.toContain('lawn_v13_plan_cadence_unknown');
       });
 
@@ -554,17 +578,17 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
       setGates();
       const { scheduled } = await visit('2026-04-14', { service_type: 'Lawn Care', is_recurring: true, recurring_pattern: 'monthly' });
       const result = await plan(scheduled);
-      expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([F24]);
+      expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([NEW_FEED]);
       expect(warningCodes(result)).not.toContain('lawn_v13_plan_cadence_unknown');
     });
 
-    test('an unknown plan keeps the 12x step (24-0-11) and the plan says so, naming the 9x product', async () => {
+    test('an unknown plan keeps the 12x step (24-0-10) and the plan says so, naming the 9x product', async () => {
       setGates();
       const { scheduled } = await visit('2026-04-14', { service_type: 'Lawn fixture' });
       const result = await plan(scheduled);
-      expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([F24]);
+      expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([NEW_FEED]);
       const warning = result.propertyGate.warnings.find((w) => w.code === 'lawn_v13_plan_cadence_unknown');
-      expect(warning.message).toContain(DIMENSION);
+      expect(warning.message).toContain(STONEWALL);
       expect(warning.message).toMatch(/keeps the 12x step/);
     });
 
@@ -572,7 +596,7 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
       setGates();
       const { scheduled } = await visit('2026-04-14', { service_type: 'Bi-Monthly Lawn Care Service' });
       const result = await plan(scheduled);
-      expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([F24]);
+      expect(result.mixCalculator.items.filter((entry) => entry.selected && entry.product).map((entry) => entry.product.name)).toEqual([NEW_FEED]);
       expect(warningCodes(result)).not.toContain('lawn_v13_plan_cadence_unknown');
     });
 
@@ -582,9 +606,9 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
       expect(warningCodes(await plan(scheduled))).not.toContain('lawn_v13_plan_cadence_unknown');
     });
 
-    test('completion defaults prefill the plan\'s own product: Dimension on 9x, 24-0-11 on 12x', async () => {
+    test('completion defaults prefill the plan\'s own product: Stonewall on 9x, 24-0-10 on 12x', async () => {
       setGates({ completion: 'on', history: 'on' });
-      for (const [serviceType, expected] of [['Every 6 Weeks Lawn Care Service', DIMENSION], ['Monthly Lawn Care Service', F24]]) {
+      for (const [serviceType, expected] of [['Every 6 Weeks Lawn Care Service', STONEWALL], ['Monthly Lawn Care Service', NEW_FEED]]) {
         const { scheduled } = await visit('2026-04-14', { service_type: serviceType });
         const result = await plan(scheduled);
         expect(result.completionDefaults.items.map((entry) => entry.product.name)).toEqual([expected]);
@@ -891,37 +915,6 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
         expect((await check(customerId, '2026-10-20', { propertyId: propertyA })).blocks[0]).toMatchObject({ type: 'min_interval_days', current: 0 });
         expect((await check(customerId, '2026-10-21', { propertyId: propertyA })).blocks[0]).toMatchObject({ type: 'min_interval_days', current: 1 });
       });
-    });
-
-    // October no longer plans the Dimension granular (20261122120000): only the 9x April step counts against the dithiopyr cap.
-    describe('the plan counts the 9x April Dimension step against the yearly dithiopyr cap', () => {
-      test.each([
-        ['at 68.1% (1.5 fl oz)', 1.5, 'warn', /is 68\.1% of the yearly label cap; this application brings it to 92\.8%/],
-        ['at 90.7% (2.0 fl oz)', 2, 'block', /is 90\.7% of the yearly label cap; this application brings it to 115\.5% — THIS APPLICATION WOULD EXCEED IT/],
-      ])('April on the 9x plan: the DERIVED 4.06 lb (0.73 lb N / 18%, 24.8%) counts, history %s', async (label, fluidOz, outcome, message) => {
-        setGates();
-        const { scheduled, customerId } = await visit('2026-04-14', { service_type: 'Every 6 Weeks Lawn Care Service' });
-        await applied(customerId, DIM_2EW, '2026-03-10', fluidOz, 'fl oz');
-        const result = await plan(scheduled);
-        if (outcome === 'block') {
-          expect(result.propertyGate.blocks.find((b) => b.code === 'lawn_v13_annual_limit').message).toMatch(message);
-          expect(item(result, DIMENSION).mix).toBeNull();
-        } else {
-          expect(codes(result)).not.toContain('lawn_v13_annual_limit');
-          expect(result.propertyGate.warnings.find((w) => w.code === 'lawn_v13_limit_warning' && /yearly label cap/.test(w.message)).message).toMatch(message);
-          expect(item(result, DIMENSION).mix).toMatchObject({ amount: 40.556 });
-        }
-      });
-
-      test('the 12x April step (24-0-11, no dithiopyr) is not capped by dithiopyr history', async () => {
-        setGates();
-        const { scheduled, customerId } = await visit('2026-04-14', { service_type: 'Monthly Lawn Care Service' });
-        await applied(customerId, DIM_2EW, '2026-03-10', 2.2, 'fl oz');
-        const result = await plan(scheduled);
-        expect(codes(result)).not.toContain('lawn_v13_annual_limit');
-        expect(item(result, F24).mix).toMatchObject({ amount: 31.25 });
-      });
-
     });
   });
 
@@ -1579,12 +1572,19 @@ describeDb('v13 pre-flip fixes through PostgreSQL', () => {
         expect(item(resultB, STW_037).mix).toMatchObject({ amount: 40.4 });
       });
 
-      test('the 9x April step still plans the Dimension granular (dithiopyr), not Stonewall', async () => {
-        setGates();
-        const { scheduled } = await visit('2026-04-14', { service_type: 'Every 6 Weeks Lawn Care Service' });
-        const result = await plan(scheduled);
-        expect(item(result, DIMENSION).mix).toMatchObject({ amount: 40.556 });
-        expect(item(result, STW_037)).toBeUndefined();
+      // Owner 2027-01-01: round 2 of the 9x plan is the same bag, so the two share the year with any other prodiamine.
+      test('the 9x April step is the same bag: alone it is allowed, and with another prodiamine it would pass the label year', async () => {
+        const undoSpring = await springApril();
+        try {
+          setGates();
+          const { scheduled, customerId } = await visit('2026-04-14', { service_type: 'Every 6 Weeks Lawn Care Service' });
+          const first = await plan(scheduled);
+          expect(item(first, STW_037).mix).toMatchObject({ amount: 40.4 });
+          expect(codes(first)).not.toContain('lawn_v13_annual_limit');
+          await applied(customerId, WDG, '2026-02-05', 0.5, 'oz');
+          const second = await plan(scheduled);
+          expect(second.propertyGate.blocks.find((b) => b.code === 'lawn_v13_annual_limit').message).toMatch(/prodiamine across all products this year .* THIS APPLICATION WOULD EXCEED IT/);
+        } finally { await undoSpring(); }
       });
     });
 

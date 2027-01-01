@@ -841,6 +841,17 @@ describe('payment lifecycle email sender', () => {
     }));
   });
 
+  test('a plan with no card picked names no payment method', async () => {
+    setDbQueues(lifecycleQueues());
+    await PaymentLifecycleEmail.sendPaymentPlanConfirmed({
+      customerId: 'cust-1', paymentPlanId: 'plan-1',
+      plan: { total_balance: '390.00', payment_amount: '130.00', payment_frequency: 'monthly', next_payment_date: '2026-06-20' },
+    });
+    const { payload } = EmailTemplates.sendTemplate.mock.calls[0][0];
+    expect(payload).toMatchObject({ payment_amount: '$130.00' });
+    expect(Object.keys(payload).filter((key) => key.startsWith('payment_method'))).toEqual([]);
+  });
+
   test('a plan confirmation pinned to a recipient digest sends only to that recipient', async () => {
     const { approvalDigest } = require('../utils/approval-digest');
     const args = { customerId: 'cust-1', paymentPlanId: 'plan-1', paymentMethodId: 'pm-1',
