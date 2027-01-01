@@ -694,6 +694,12 @@ async function loadSupersededDeliveredEstimates(conn, since) {
     );
 }
 
+// The status of the visit a draft is tied to, or NULL. Found by the visit's key: comparing it as text unpacked the draft's
+// whole estimate_data once for every visit on file (seconds a run). Only a lower-case uuid matched as text, so only that is cast.
+const ASSESSMENT_VISIT_STATUS_SQL = `(SELECT ss.status FROM scheduled_services ss WHERE ss.id = (
+  SELECT CASE WHEN tied.id ~ '${UUID_RE.source}' THEN tied.id::uuid END
+  FROM (SELECT COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id') AS id OFFSET 0) tied))`;
+
 async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbackDays = UNSENT_DRAFT_LOOKBACK_DAYS, pricedOnly = false } = {}) {
   const cutoff24h = new Date(now.getTime() - UNSENT_DRAFT_MIN_AGE_MS);
   const lookback = new Date(now.getTime() - lookbackDays * 24 * 60 * 60 * 1000);
@@ -710,16 +716,12 @@ async function loadActionableUnsentDrafts({ now = new Date(), conn = db, lookbac
     .whereRaw(`NOT ${require('./customer-stages').quoteCustomerLeftSql('estimates')}`)
     .where(function () { this.whereNull('expires_at').orWhere('expires_at', '>', now); })
     .where(function () { this.whereNull('source').orWhereNotIn('source', UNSENT_DRAFT_EXCLUDED_SOURCES); })
-    .whereRaw(`NOT EXISTS (
-      SELECT 1 FROM scheduled_services ss
-      WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id')
-        AND ss.status NOT IN ('completed', 'cancelled', 'canceled', 'no_show', 'skipped')
-    )`)
+    .whereRaw(`COALESCE(${ASSESSMENT_VISIT_STATUS_SQL}, 'completed') IN ('completed', 'cancelled', 'canceled', 'no_show', 'skipped')`)
     .select(
       'id', 'customer_id', 'customer_name', 'customer_phone', 'customer_email',
       'property_id', 'address', 'estimate_data',
       'service_interest', 'monthly_total', 'annual_total', 'onetime_total', 'created_at', 'expires_at', 'source',
-      conn.raw("(SELECT ss.status FROM scheduled_services ss WHERE ss.id::text = COALESCE(estimates.estimate_data ->> 'scheduled_service_id', estimates.estimate_data -> 'assessment_exception' ->> 'scheduled_service_id') LIMIT 1) AS assessment_visit_status"),
+      conn.raw(`${ASSESSMENT_VISIT_STATUS_SQL} AS assessment_visit_status`),
     );
 
   if (!Array.isArray(rawDrafts) || rawDrafts.length === 0) return [];

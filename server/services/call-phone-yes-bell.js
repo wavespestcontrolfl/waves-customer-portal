@@ -44,7 +44,7 @@ const DONE_WHEN = 'phone_yes_card_closed';
 // The trigger key (notification-triggers.js) and the banner kind (bell-banners.js).
 const BANNER_KIND = 'call_phone_yes';
 // The Communications page reads its tab from the hash.
-const LINK = '/admin/communications#tab=triage';
+const LINK = '/admin/agents';
 const OPEN_CARD_STATES = ['open', 'in_progress'];
 const HOUR_MS = 3600000;
 const ESTIMATE_DUE_HOURS = 24;
