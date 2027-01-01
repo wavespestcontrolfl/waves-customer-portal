@@ -88,7 +88,7 @@ function renderNew(props = {}) {
 }
 
 async function lookUp() {
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
   await screen.findByRole("region", { name: "Property lookup results" });
 }
 
@@ -97,7 +97,7 @@ const openGroup = () => screen.findByTestId("area-addons-group");
 const box = (name) => screen.getByRole("switch", { name });
 async function generate() {
   const before = calculateBodies().length;
-  fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^(Generate|Regenerate)$/ }));
   await waitFor(() => expect(calculateBodies().length).toBe(before + 1));
   return calculateBodies()[before];
 }
@@ -214,7 +214,7 @@ describe("add-on-only quotes need no property data (Codex round 5 P2)", () => {
     await openGroup();
     fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     fireEvent.click(box("Web Sweep"));
-    fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^(Generate|Regenerate)$/ }));
     expect(await screen.findByText("Enter home sq ft or lot size.")).toBeInTheDocument();
     expect(calculateBodies()).toHaveLength(0);
   });
@@ -224,7 +224,7 @@ describe("add-on-only quotes need no property data (Codex round 5 P2)", () => {
     await openGroup();
     fireEvent.click(box("Web Sweep"));
     fireEvent.click(box("Web Sweep"));
-    fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole("button", { name: /^(Generate|Regenerate)$/ }));
     expect(await screen.findByText("Enter home sq ft or lot size.")).toBeInTheDocument();
     expect(calculateBodies()).toHaveLength(0);
   });
@@ -318,7 +318,7 @@ describe("tier pre-fill", () => {
     fireEvent.click(box("One-Time Bed Weed Control"));
     fireEvent.change(screen.getByLabelText("Bed area"), { target: { value: "3500" } });
     // The known area changes afterwards; the rep's tier stands.
-    fireEvent.change(screen.getByLabelText("Bed Area (sq ft)"), { target: { value: "300" } });
+    fireEvent.change(screen.getByLabelText("Bed area (sq ft)"), { target: { value: "300" } });
     expect(screen.getByText(/Bed area entered: about 300 sq ft of beds/)).toBeInTheDocument();
     expect(screen.getByLabelText("Bed area")).toHaveValue("3500");
   });
@@ -388,12 +388,12 @@ describe("a grass-bound add-on takes its own grass (Codex round 5 P1)", () => {
     fireEvent.click(box("Lawn Insect Spot Treatment"));
     expect(grassSelect()).toHaveValue("");
     fireEvent.click(box("Lawn Insect Spot Treatment"));
-    fireEvent.change(await screen.findByLabelText("Grass Type / Track"), { target: { value: "bermuda" } });
+    fireEvent.change(await screen.findByLabelText("Grass type / track"), { target: { value: "bermuda" } });
     fireEvent.click(box("Lawn Insect Spot Treatment"));
     expect(grassSelect()).toHaveValue("bermuda");
-    expect(screen.getByText("From the Grass Type / Track box on this screen. Change it here if the grass differs.")).toBeInTheDocument();
+    expect(screen.getByText("From the Grass type / track box on this screen. Change it here if the grass differs.")).toBeInTheDocument();
     fireEvent.change(grassSelect(), { target: { value: "zoysia" } });
-    expect(screen.queryByText(/From the Grass Type \/ Track box/)).not.toBeInTheDocument();
+    expect(screen.queryByText(/From the Grass type \/ track box/)).not.toBeInTheDocument();
   });
 
   it("reloads a saved estimate with its chosen grass, and an unchosen one as not chosen", async () => {

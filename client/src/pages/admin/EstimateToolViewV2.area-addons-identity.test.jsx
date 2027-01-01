@@ -49,7 +49,7 @@ async function openGroup() {
   return group;
 }
 async function lookUp() {
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
   await screen.findByRole("region", { name: "Property lookup results" });
 }
 // A property looked up, a bed add-on and the same-visit choice picked.
@@ -105,9 +105,9 @@ describe("area add-ons are dropped when the property changes", () => {
     expect(screen.getByText("2 selected")).toBeInTheDocument();
   });
 
-  it("Clear All", async () => {
+  it("Clear all", async () => {
     await selectedState();
-    fireEvent.click(screen.getByRole("button", { name: "Clear All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     await openGroup();
     expectCleared();
   });
@@ -122,12 +122,12 @@ describe("a lookup that reruns", () => {
     expect(screen.getByLabelText("Bed area")).toHaveValue("2000");
     // The bed area the lookup knows changes (a refreshed lookup).
     lookupEnriched = { ...lookupEnriched, estimatedBedAreaSf: 3000 };
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(screen.getByLabelText("Bed area")).toHaveValue("3500"));
     // The rep chooses a tier; a later lookup no longer moves it.
     fireEvent.change(screen.getByLabelText("Bed area"), { target: { value: "1000" } });
     lookupEnriched = { ...lookupEnriched, estimatedBedAreaSf: 450 };
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(screen.getByText(/about 450 sq ft of beds/)).toBeInTheDocument());
     expect(screen.getByLabelText("Bed area")).toHaveValue("1000");
   });
