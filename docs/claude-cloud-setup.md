@@ -18,7 +18,7 @@ At claude.ai/code, open the environment menu, add an environment (or edit the on
 bash waves-customer-portal/scripts/cloud-setup.sh || true
 ```
 
-- **The key:** in the portal, Settings > Account > Access, name a key after the account, tap Create and copy it. Save it only as the network secret, as a Bearer token. Never use one key in two places, and never put it in the script, a variable or a chat. It ends after 30 days: tap Renew on its row and save the new one here.
+- **The key:** in the portal, Settings > Account > Access, name a key after the account, tap Create and copy it. Save it only as the network secret, as a Bearer token. Never use one key in two places, and never put it in the script, a variable or a chat. When its row shows an end date, tap Renew before then and save the new one here.
 - **GitHub:** the account must be connected to GitHub with access to both repositories.
 - Use this environment only for chats that have the portal repository. Without it the line does nothing, and the machine Claude then saves has no Node 26.
 
