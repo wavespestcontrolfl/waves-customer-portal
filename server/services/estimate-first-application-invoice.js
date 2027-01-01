@@ -729,8 +729,9 @@ const FIRST_APPLICATION_READS = {
 
 // Pure: the same lookup for many visits at once, by visit id, from rows the caller has read: ALL the visits and ALL the invoices of these visits'
 // customers, whatever their status (a void stamped invoice still names its anchor visit). Read-only: a mint asks the locking lookup above.
-// It picks each visit's candidate rows by firstApplicationCandidateQuery's rules; the same classifier decides.
-function findFirstApplicationInvoicesForVisits(asked, { visits, invoices }) {
+// It picks each visit's candidate rows by firstApplicationCandidateQuery's rules; the same classifier decides. `billedAlone` are visits with a bill of their
+// own: only the invoice stamped on such a visit counts, since a match by date could be that own bill.
+function findFirstApplicationInvoicesForVisits(asked, { visits, invoices, billedAlone = new Set() }) {
   const visitById = new Map(visits.map((visit) => [visit.id, visit]));
   const byId = new Map(invoices.map((row) => [row.id, row]));
   const live = invoices.filter((row) => visitById.has(row.scheduled_service_id) && row.status !== 'void').sort((a, b) => b.created_at - a.created_at);
@@ -740,7 +741,8 @@ function findFirstApplicationInvoicesForVisits(asked, { visits, invoices }) {
   return new Map(asked.filter((visit) => visit.source_estimate_id && visit.customer_id && (visit.first_application_invoice_id || visit.scheduled_date)).map((visit) => {
     const stampId = visit.first_application_invoice_id;
     const group = stampId ? byAnchor.get(byId.get(stampId)?.scheduled_service_id) : byDay.get(dayKey(visit.customer_id, visit));
-    return [visit.id, classifyFirstApplicationMatches((group || []).filter((row) => row.customer_id === visit.customer_id), stampId || null)];
+    const match = classifyFirstApplicationMatches((group || []).filter((row) => row.customer_id === visit.customer_id), stampId || null);
+    return [visit.id, billedAlone.has(visit.id) && match.invoice?.id !== stampId ? { invoice: null, liveBeside: null } : match];
   }));
 }
 
