@@ -825,7 +825,7 @@ async function recordManualPayment(id, {
       approvedCloseoutTarget,
       approvedCloseoutVisit,
     });
-    await require('./tech-billing').fenceTechRoute(trx, billingTech, locked.customer_id);
+    await require('./tech-billing').fenceTechPayment(trx, billingTech, locked);
     if (!settled) return null;
     ({ paymentId: settledPaymentId, settledAmount, receiptQueued } = settled);
     return settled.invoice;
