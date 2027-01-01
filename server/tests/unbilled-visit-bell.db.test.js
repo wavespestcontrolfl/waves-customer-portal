@@ -42,6 +42,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
     term_end: etDateString(addETDays(new Date(`${start}T17:00:00Z`), 364)), first_visit_date: start,
     coverage_service_type: service, coverage_visit_count: 4, coverage_cadence: 'quarterly', prepay_amount: 400,
   });
+  const disposition = (kind, invoiceId = null) => mockTrx('visit_billing_dispositions').insert({ scheduled_service_id: visitId, disposition: kind, invoice_id: invoiceId });
   const bell = () => mockTrx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`unbilled-completion:${visitId}`]).first();
   const ring = async () => require('../services/series-price-guards').raiseUnbilledCompletionAlert(await mockTrx('scheduled_services').where({ id: visitId }).first());
   const sweep = () => require('../services/attention-bells').runAttentionBells({ kinds: [require('../services/unbilled-visit-bell').UNBILLED_VISIT_KIND] });
@@ -49,7 +50,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
   test.each([
     ['its bill was sent', () => invoice({ scheduled_service_id: visitId }), 'The visit was billed'],
     ['a paid year bought it, with no stamp on the visit', () => prepaidYear('paid'), "The visit is on the customer's annual prepay"],
-    ['the office marked it free', () => mockTrx('visit_billing_dispositions').insert({ scheduled_service_id: visitId, disposition: 'no_charge' }), 'The office settled it in Billing Recovery'],
+    ['the office said another bill covers it', async () => disposition('billed_elsewhere', await invoice()), 'The visit was billed'],
+    ['the office marked it free', () => disposition('no_charge'), 'The office settled it in Billing Recovery'],
   ])('closes once %s, and would not have rung after it', async (_name, settle, reason) => {
     await ring();
     await sweep();
@@ -64,6 +66,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
   test.each([
     ['a draft nobody sent', () => invoice({ scheduled_service_id: visitId, status: 'draft' })],
+    ['the draft Billing Recovery just made', async () => disposition('billed', await invoice({ status: 'draft' }))],
     ['a void bill', () => invoice({ scheduled_service_id: visitId, status: 'void' })],
     ['a bill for something else', () => invoice()],
     ['a refunded year', () => prepaidYear('refunded')],
