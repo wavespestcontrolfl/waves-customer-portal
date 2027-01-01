@@ -12,7 +12,7 @@ const fs = require('fs');
 
 const KINDS = ['did not look first', "did not know another chat's work", 'said done too early', 'hard to follow or asked again', 'misheard', 'other'];
 const NOT_ADAM = /^\s*(?:<|\[SYSTEM NOTIFICATION|Another Claude session sent a message:|\/[a-z])/;
-const EVENT = /^\s*(?:<(?:wake|task-notification|agent-message|cross-session-message)\b|\[SYSTEM NOTIFICATION|Another Claude session sent a message:)/;
+const EVENT = /^\s*(?:<system-reminder>\s*)?(?:<(?:wake|task-notification|agent-message|cross-session-message)\b|\[SYSTEM NOTIFICATION|Another Claude session sent a message:)/;
 const QUIET = [
   'Adam did not write this. An event started this turn, and what you write at its end reaches him as a message. Do the work first.',
   'Write to him only if something changed for him: it is merged or live, something broke that he would notice, it needs his answer, or all of it is done. Say only that, in short plain words.',

@@ -19,13 +19,14 @@ test('a message Adam typed gets the reminder, through the hook in the settings',
 });
 
 test.each([
-  ['a notice', '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]'],
+  ['a reminder that is no event', '<system-reminder>\nThe date changed'],
   ['a command', '/clear'],
   ['nothing', '  '],
 ])('%s gets no reminder', (_, prompt) => expect(reminderFor(prompt)).toBe(''));
 
 test.each([
   ['a review or a test result', '<wake reason="external-event"><event source="github">passed</event></wake>'],
+  ['a notice in a tag', '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]'],
   ['a notice without a tag', '[SYSTEM NOTIFICATION - NOT USER INPUT]'],
   ['a helper that finished', '<task-notification>\n<task-id>x</task-id>'],
   ['a message from another chat', '<cross-session-message from-session="x">You are wrong'],
