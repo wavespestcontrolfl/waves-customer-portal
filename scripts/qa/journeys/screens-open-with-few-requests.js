@@ -1,5 +1,5 @@
 'use strict';
-/* global localStorage */
+/* global localStorage, document */
 // Speed rules 1 and 3 (docs/speed-rules.md): a screen opens with at most 3 requests and never asks twice for the same data.
 // Every admin screen in client/src/App.jsx is opened, so a new one is checked without being listed anywhere.
 const fs = require('node:fs');
@@ -12,6 +12,8 @@ const PAGES_AT_ONCE = 4;
 // A screen is open once every read is answered and it has asked for nothing new for QUIET_MS.
 const QUIET_MS = 700;
 const LONGEST_MS = 15000;
+// What client/src/App.jsx (RouteFallback) shows until a screen's code has arrived. Nothing has been asked for yet.
+const CODE_ON_ITS_WAY = () => [...document.querySelectorAll('[role="status"]')].some((box) => /^Loading .+\.\.\.$/.test(box.textContent.trim()));
 // A screen that asks for nothing: what is sent here comes from the menu and header around every screen.
 const SHELL_ONLY = '/admin/mic-test';
 const NOT_SCREENS = new Set([SHELL_ONLY, '/admin/more' /* phones only: a desktop goes to the Dashboard */, '/admin/_design-system', '/admin/_design-system/flags']);
@@ -69,7 +71,13 @@ async function requestsOf(context, address, shell = []) {
     await page.goto(address, { waitUntil: 'load' });
     const end = Date.now() + LONGEST_MS;
     lastAt = Date.now();
-    while (Date.now() < end && (waiting.size || Date.now() - lastAt < QUIET_MS)) await page.waitForTimeout(100);
+    let loading = true;
+    while (Date.now() < end && (loading || waiting.size || Date.now() - lastAt < QUIET_MS)) {
+      await page.waitForTimeout(100);
+      loading = await page.evaluate(CODE_ON_ITS_WAY);
+      if (loading) lastAt = Date.now();
+    }
+    assert.ok(!loading, `${address} was still loading after ${LONGEST_MS / 1000} seconds`);
     assert.deepEqual([...waiting].map((request) => request.url()), [], `${address} still waits for an answer`);
     // A login page or a failed read asks for little, and must never pass as a fast screen.
     assert.equal(new URL(page.url()).pathname, new URL(address).pathname, `${address} did not open`);
@@ -128,7 +136,8 @@ async function measure(screens, results) {
 module.exports = {
   name: 'screens-open-with-few-requests',
   adminScreens, problemsOf, canLower,
-  async run({ browser, fixture, baseUrl, adminToken, customerToken, customerRefreshToken }) {
+  async run(ctx) {
+    const { browser, fixture, baseUrl, adminToken, customerToken, customerRefreshToken } = ctx;
     const admin = await signedIn(browser, baseUrl, {
       waves_admin_token: adminToken, waves_admin_user: JSON.stringify({ id: fixture.adminId, name: 'QA Admin', role: 'admin' }),
     });
@@ -141,6 +150,9 @@ module.exports = {
         ...adminScreens(source).map((name) => ({ name, context: admin, address: baseUrl + name, shell })),
         ...customerScreens(fixture).map(([name, address]) => ({ name, context: customer, address: baseUrl + address })),
       ], results);
+      // For lists-do-not-look-up-row-by-row, which sends them again.
+      ctx.adminReads = [...new Set([shell, ...Object.entries(results).filter(([name]) => name.startsWith('/admin/')).map(([, sent]) => sent)].flat())]
+        .filter((address) => address.startsWith('/api/admin/'));
       const problems = Object.entries(results).flatMap(([name, sent]) => problemsOf(name, sent, known[name]));
       assert.equal(problems.length, 0, `Speed rules (docs/speed-rules.md):\n${problems.join('\n')}`);
       return { menuRequests: shell.length, canLower: canLower(results, known), screens: Object.fromEntries(Object.entries(results).map(([name, sent]) => [name, countOf(sent)])) };
