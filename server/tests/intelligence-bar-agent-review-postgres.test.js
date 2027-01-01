@@ -327,6 +327,19 @@ const TEXT = 'Yes, Thursday works. See you then!';
     expect(all).toEqual(expect.arrayContaining([mineId, theirId]));
   });
 
+  test('score_days adds what staff did with the replies, by kind of text, in that window only', async () => {
+    const kind = `kind_${randomUUID().slice(0, 8)}`;
+    const c = await customer();
+    const add = async (status, fields = {}) => db('agent_decisions').where({ id: await decision(c, await inbound(c)) }).update({ detected_intent: kind, status, ...fields });
+    for (const status of ['accepted', 'accepted', 'corrected', 'ignored', 'superseded', 'pending_review']) await add(status);
+    await add('accepted', { created_at: new Date(Date.now() - 20 * 24 * 60 * 60 * 1000) });
+    await add('ignored', { suggested_message: null }); // left to a person: nothing was suggested
+    const score = async (score_days) => (await executeAgentReviewTool('list_agent_review_drafts', { score_days }, ADMIN)).scores_by_kind?.find((r) => r.kind === kind);
+    expect(await score(7)).toEqual({ kind, suggested: 6, sent_as_written: 2, edited_and_sent: 1, ignored: 1, retired: 1, waiting: 1, as_written_percent: 50 });
+    expect(await score(30)).toMatchObject({ suggested: 7, sent_as_written: 3 });
+    expect(await score(undefined)).toBeUndefined();
+  });
+
   test('the list shows the waiting draft with a masked number', async () => {
     const c = await customer();
     const id = await decision(c, await inbound(c));
