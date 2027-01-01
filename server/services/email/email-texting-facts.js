@@ -28,7 +28,7 @@ const BILLS = 6;
 const QUOTES = 3;
 const QUOTE_DAYS = 60;
 // The part of a visit line that tells the texting agent how to answer by text.
-const TEXTING_INSTRUCTION_RE = /\s+\u2014 (?:apologize|you may say)[\s\S]*$/;
+const TEXTING_INSTRUCTION_RE = /\s+\u2014 (?:(?:only )?when the text is about this visit, )?(?:apologize|you may say)[\s\S]*$/;
 
 const day = (value) => formatDateOnly(value, { month: 'short', day: 'numeric', year: 'numeric', fallback: '' });
 const oneLine = (value, cap) => contextAggregator.redactAccessCodes(String(value || '')).replace(/\s+/g, ' ').trim().slice(0, cap);
