@@ -57,14 +57,14 @@ function Costs({ should, made, trips }) {
 
 const amountOf = ({ amount, unit }) => `${amount.toLocaleString("en-US", { maximumFractionDigits: 3 })} ${(unit || "").replace("_", " ")}${unit === "tube" && amount !== 1 ? "s" : ""}`;
 
-// A plan's product, so its cost stands under Target.
+// A plan's product, so its cost stands under Target: 140px is the Actual column, its gap and the arrow's room.
 const Product = ({ product }) => (
-  <div className={cn(COLUMNS, "py-2 text-14 text-ink-primary")}>
-    <BesideProductPhoto productId={product.id}>
+  <div className="flex items-center gap-3 py-2 pl-4 pr-[140px] text-14 text-ink-primary">
+    <div className="min-w-0 flex-1"><BesideProductPhoto productId={product.id}>
       <span className="block break-words font-medium">{plannedProduct(product.name)}</span>
       <span className="u-nums block text-ink-secondary">{amountOf(product)}</span>
-    </BesideProductPhoto>
-    <span className="u-nums self-center text-right">{cents(product.cost)}</span>
+    </BesideProductPhoto></div>
+    <span className="u-nums shrink-0">{cents(product.cost)}</span>
   </div>
 );
 
@@ -195,7 +195,7 @@ export default function PlannedMargins({ services, target }) {
   const { groups, idle } = marginRows(services);
   return (
     <Card role="group" aria-label="Contribution margin" className="max-w-[720px] overflow-hidden">
-      <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span>Contribution margin</span><span className="text-right">Target</span><span className="text-right">Actual</span></div>
+      <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span className="whitespace-nowrap">Contribution margin</span><span className="text-right">Target</span><span className="text-right">Actual</span></div>
       {groups.map((group) => <Group key={group.name} group={group} target={target} />)}
       {idle.length > 0 && <div className="border-t border-zinc-200"><Idle services={idle} target={target} /></div>}
     </Card>
