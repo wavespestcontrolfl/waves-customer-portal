@@ -298,7 +298,7 @@ function useTermiteCompletion({ sheet, service, request, ctx, submission, locked
 export function TermiteVisitForm({ kind, stop, touched = false, lawnCatalog, operatorId, onOverlay, tipRequest, placeholder, state, reminder, picker = null, capture, captureElsewhere, children, ...props }) {
   const { service, request, ctx, submission, locked, dictationPending, onDictationPending, slots } = props;
   const { form, setForm } = state;
-  const sheet = useStopSheet({ first: firstPageOf(kind), ctx, recordState: {}, service, note: form.note, setForm, forms: { products: lawnCatalog, request, operatorId, submissions: submission.forms, isMobile: props.isMobile, dictationPending, onDictationPending, onOverlay } });
+  const sheet = useStopSheet({ first: kind && firstPageOf(kind), ctx, recordState: {}, service, note: form.note, setForm, forms: { products: lawnCatalog, request, operatorId, submissions: submission.forms, isMobile: props.isMobile, dictationPending, onDictationPending, onOverlay } });
   const tipAndPost = useTipAndPost({ service, request: tipRequest, form, setForm });
   const completion = useTermiteCompletion({ ...props, sheet, form, tipAndPost });
   const { photos, takeSlot, previewGuard, addonCheck, missingReason, buildBody } = completion;
