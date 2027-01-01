@@ -1,5 +1,5 @@
 /**
- * Account credit, payment plans and a billing pause for a technician who handles billing (owner 2026-12-30: "Yes, they can."),
+ * Account credit, payment plans, an invoice's prepaid year and a billing pause for a technician who handles billing (owner 2026-12-30: "Yes, they can."),
  * for a customer on their own route. The office's handlers do the work: in front of them, only the form's own fields are kept, and
  * `req.techHold` is what each handler asks first inside its own transaction, on locks it keeps, so a customer, a payer or a hold
  * that changed meanwhile refuses the whole change.
@@ -7,6 +7,7 @@
 const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech-billing');
 const { lockedInvoiceCheck, ring } = require('./tech-invoices');
 const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
+const { refuseMark, refuseUnmark, officeAmount } = require('./tech-annual-prepay');
 const { invoiceAmountDue, neverRanVisitStatus } = require('./invoice-helpers');
 const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
 const { unsettledDispute, onPrepayTerm } = require('./invoice-manual-payment');
@@ -45,17 +46,29 @@ async function refuseCredit(trx, invoice, _req, otherMayBeOpen = true) {
   return svc;
 }
 
+// Anything that is collecting the bill, or may have: an open card payment, a charge not yet settled, and all that stops credit.
+async function refuseBusy(trx, invoice) {
+  if (invoice.stripe_payment_intent_id) throw refused(OPEN_CARD);
+  const svc = await refuseCredit(trx, invoice, null, false);
+  await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx, { readOnly: true })
+    .catch((err) => { throw err.code ? refused(OPEN_CARD) : err; });
+  return svc;
+}
+
 // A plan is for money owed that nothing else is about to collect: not for a bill set to go out later, a card charge not yet
 // settled, a visit still to come (finishing it can charge the card or send the bill), or a prepaid year.
 async function refusePlan(trx, invoice) {
-  if (invoice.stripe_payment_intent_id) throw refused(OPEN_CARD);
+  const svc = await refuseBusy(trx, invoice);
   if (await onPrepayTerm(trx, invoice)) throw refused('This invoice is for a prepaid year. Ask the office to set up a plan.');
   if (invoice.status === 'scheduled' || invoice.scheduled_send_at) throw refused('This invoice is set to go out later. Ask the office to change that first.');
   if (await require('./invoice').queuedPayLinkText(invoice.id, { database: trx })) throw refused('A text with this invoice is waiting to go out. Ask the office to change that first.');
-  const svc = await refuseCredit(trx, invoice, null, false);
   if (svc && svc.status !== 'completed') throw refused('Finish the visit first, then set up the plan.');
-  await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx, { readOnly: true })
-    .catch((err) => { throw err.code ? refused(OPEN_CARD) : err; });
+}
+
+// A bill becoming a prepaid year, which then waits for all of it: nothing else may be collecting it either.
+async function refusePrepay(trx, invoice, req) {
+  await refuseMark(trx, invoice, req);
+  await refuseBusy(trx, invoice);
 }
 
 // The box names whose invoice it showed and what was due: a bill merged to somebody else, or changed, is not the one they meant.
@@ -80,6 +93,15 @@ const ACTIONS = {
     act: 'cancel the payment plan of', body: ['paymentPlanId'], answer: ['ok', 'alreadyCancelled', 'completedInsteadOfCancelled', 'message'],
     bell: ({ completedInsteadOfCancelled, alreadyCancelled }) => (completedInsteadOfCancelled || alreadyCancelled ? null : { what: 'payment plan', did: 'cancelled the payment plan' }),
   },
+  prepay: {
+    act: 'mark a prepaid year on', answer: ['ok'], also: refusePrepay,
+    body: ['customerId', 'termStart', 'termEnd', 'months', 'planLabel', 'prepayAmount', 'coverageServiceType', 'coverageVisitCount', 'coverageCadence'],
+    bell: (term) => (term ? { what: 'annual prepay', did: `marked a prepaid year (${money(term.prepay_amount)})` } : null),
+  },
+  unprepay: {
+    act: 'remove the prepaid year from', body: ['customerId', 'termStart'], answer: ['ok'], also: refuseUnmark,
+    bell: (refusal, amount) => (refusal ? null : { what: 'annual prepay', did: `removed the prepaid year (${money(amount)})` }),
+  },
 };
 
 const techInvoiceAction = (name) => (req, res, next) => {
@@ -87,6 +109,7 @@ const techInvoiceAction = (name) => (req, res, next) => {
   const { act, body, seen, answer, also, bell } = ACTIONS[name];
   req.body = pick(req.body, body);
   const theirs = lockedInvoiceCheck(req, act);
+  let asked;
   req.techHold = async (trx, id) => {
     // All of it at once: the save changes the customer too, and two taps that each shared the row would wait for one another.
     const invoice = await trx('invoices').where({ id }).first();
@@ -96,18 +119,18 @@ const techInvoiceAction = (name) => (req, res, next) => {
     const locked = await theirs(trx, id);
     if (planChoicePairKey(locked) !== planChoicePairKey(invoice)) throw refused('This invoice changed. Open it again.');
     if (seen) refuseStale(locked, { customerId: req.body.customerId, due: req.body[seen] });
-    await also?.(trx, locked);
+    asked = await also?.(trx, locked, req);
     return locked;
   };
   // Once for what was saved: not for a repeat, and still when a step after the save failed.
   req.techDone = (saved) => {
-    const done = bell(saved);
+    const done = bell(saved, asked);
     if (done) void ring(req, { invoiceId: req.params.id, ...done });
   };
   const send = res.json.bind(res);
   res.json = (result) => {
     if (/\bpi_/.test(result.error)) result.error = OPEN_CARD;
-    return send({ ...pick(result, [...answer, 'error', 'code']), ...(result.email ? { email: pick(result.email, ['ok', 'skipped', 'reason', 'error']) } : {}) });
+    return send({ ...pick(officeAmount(result), [...answer, 'error', 'code']), ...(result.email ? { email: pick(result.email, ['ok', 'skipped', 'reason', 'error']) } : {}) });
   };
   return next();
 };

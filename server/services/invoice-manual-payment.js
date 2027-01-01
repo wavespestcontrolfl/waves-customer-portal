@@ -171,6 +171,12 @@ const unsettledDispute = (conn, invoice) => conn('payments')
   .whereRaw("((status = 'disputed' AND metadata->>'dispute_final' IS NULL) OR metadata->>'dispute_final' IN ('won', 'warning_closed'))")
   .first('id');
 
+// A payment row for this invoice, received, on its way or disputed: a card charge's row can name it only by the dispute.
+const paymentRowOnInvoice = (conn, id) => conn('payments')
+  .whereIn('status', ['paid', 'processing', 'disputed'])
+  .whereRaw("(metadata::jsonb ->> 'invoice_id' = ? OR metadata::jsonb ->> 'dispute_invoice_id' = ? OR metadata::jsonb ->> 'waves_invoice_id' = ?)", [id, id, id])
+  .first('id');
+
 // The bill of a prepaid year, whichever side the link is kept on.
 async function onPrepayTerm(conn, invoice) {
   const { resolveInvoiceTermId } = require('./invoice-prepay');
@@ -935,6 +941,7 @@ module.exports = {
   enrollPaidInvoiceReviewWithAlert,
   partPaymentRefusal,
   unsettledDispute,
+  paymentRowOnInvoice,
   onPrepayTerm,
   retireOpenPaymentIntentBeforeSettlement,
 };
