@@ -20,7 +20,7 @@ const { lineOf, marginLines, offeredServices } = require('../services/margin-row
 jest.setTimeout(60000);
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 const NOW = new Date('2026-12-28T17:00:00Z');
-const SAVED = ['GATE_LAWN_V13', 'GATE_TECH_COST_RATES'].map((name) => [name, process.env[name]]);
+const SAVED = ['GATE_LAWN_V13', 'GATE_TECH_COST_RATES', 'GATE_DEAD_ANIMAL_REMOVAL'].map((name) => [name, process.env[name]]);
 const MICROS = 'LESCO Nutra-TECH T&O Micronutrient Package'; // the whole-lawn product of January
 const PRODUCTS = [MICROS, 'Taurus SC', 'Celsius WG', 'Arena 50 WDG', 'LESCO 90/10 Nonionic Surfactant'];
 const PEST = 'Quarterly Pest Control Service';
@@ -46,6 +46,7 @@ postgres('planned margins (live Postgres)', () => {
   beforeEach(async () => {
     process.env.GATE_LAWN_V13 = 'true';
     process.env.GATE_TECH_COST_RATES = 'false';
+    process.env.GATE_DEAD_ANIMAL_REMOVAL = 'true';
     trx = await database.transaction();
     mockConnection = trx;
     await trx('job_costs').del();
@@ -330,6 +331,69 @@ postgres('planned margins (live Postgres)', () => {
     expect(nest.should.price).toBeGreaterThan(100);
   });
 
+  /** A product at a made-up package price, in place of the one on file. */
+  const product = async (name, over) => {
+    await trx('products_catalog').where({ name }).update({ name: `Old ${name}` });
+    await trx('products_catalog').insert({ name, active: true, ...over });
+  };
+
+  it('plans the seasonal and the one-time mosquito visit', async () => {
+    await product('Adjourn SC', { best_price: 128, unit_size_oz: 128 });
+    await product('Tekko Pro IGR', { best_price: 256, unit_size_oz: 128 });
+    await trx('service_product_usage').where({ service_type: 'Mosquito Treatment - Seasonal Plan' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Mosquito Treatment - Seasonal Plan', product_id: await idOf('Adjourn SC'), usage_amount: 1, usage_unit: 'fl_oz', usage_per_1000sf: 0.1 });
+    expect((await plan('mosquito_seasonal')).should).toMatchObject({ minutes: 35, products: 1.2 }); // 0.1 fl oz for each of the 12,000 sq ft
+    const once = await plan('one_time_mosquito');
+    // A fifth of the lot is 2,400 sq ft: 1.6 gallons, each with 1.1 fl oz of Adjourn and 1 of Tekko.
+    expect(once.items.map(({ name, amount }) => [name, amount])).toEqual([['Adjourn SC', 1.76], ['Tekko Pro IGR', 1.6]]);
+    expect(once.should).toMatchObject({ minutes: 35, products: 4.96 });
+    expect(once.should.price).toBeGreaterThanOrEqual(199);
+  });
+
+  it('plans the first visit of each station plan: the price that visit bills, its minutes and the stations put in', async () => {
+    await product('EVO Express Rodent Bait Station', { cost_per_unit: 20, cost_unit: 'each' });
+    await product('Trelona ATBS Bait Station', { cost_per_unit: 25, cost_unit: 'each' });
+    await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Rodent Bait', product_id: await idOf('Taurus SC'), usage_amount: 10, usage_unit: 'fl_oz' }); // $1
+    const [quarterly, rodent, termite] = [await plan('rodent_bait'), await plan('rodent_bait_setup'), await plan('termite_setup')];
+    expect(rodent.should).toMatchObject({ price: quarterly.should.price + 99, minutes: 30, products: 101 }); // 5 stations
+    expect(rodent.items.at(-1)).toMatchObject({ amount: 5, unit: 'stations' });
+    expect(termite.should).toMatchObject({ price: 390, minutes: 69, products: 325 }); // 13 stations
+    expect(termite.items).toEqual([expect.objectContaining({ amount: 13, unit: 'stations' })]); // the cartridges come in them
+  });
+
+  it('plans the smaller tree and shrub plan, an extra trap check and recurring foam from the quote', async () => {
+    await product('Termidor Foam', { best_price: 30 });
+    const [shrubs, check, foam] = [await plan('tree_shrub_4'), await plan('rodent_trap_check'), await plan('termite_foam_recurring')];
+    expect(shrubs.should).toMatchObject({ price: 93.5, minutes: 27, products: 0 });
+    expect(check.should).toMatchObject({ price: 95, minutes: 20, products: 0 });
+    expect(foam.should).toMatchObject({ price: 164, minutes: 55, products: 30 });
+  });
+
+  it('plans a trench around the home with the termiticide the quote is priced on', async () => {
+    await product('Taurus SC', { best_price: 78, unit_size_oz: 78 });
+    const { size, items, should } = await plan('trenching');
+    expect(size).toBe('232 ft around the home');
+    expect(items).toEqual([expect.objectContaining({ name: 'Taurus SC', amount: 77.95, cost: expect.closeTo(77.95, 1) })]);
+    expect(should.minutes).toBe(509); // 45, then 1.5 a foot of soil and 3.5 a foot of concrete
+    expect(should.price).toBeGreaterThan(2000);
+  });
+
+  it('plans a dead rodent within reach with the supplies of the quote, and nothing while it is not sold', async () => {
+    expect(await plan('dead_rodent')).toMatchObject({ items: [], should: { price: 199, minutes: 45, products: 12 } });
+    process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false';
+    const all = await plannedServices(trx, { now: NOW });
+    expect(all.some(({ key }) => key === 'dead_rodent')).toBe(false);
+    expect(all.some(({ should }) => should)).toBe(true);
+  });
+
+  it('puts an extra trap check beside its own goal, not beside the trapping job', async () => {
+    await visits(2, 350, 'Rodent Trapping Service');
+    await visits(1, 95, 'Rodent Trap Check - Additional');
+    expect((await row('rodent_trap_check')).made).toMatchObject({ visits: 1, price: 95 });
+    expect((await row('rodent_trapping')).made).toMatchObject({ visits: 2, price: 350 });
+  });
+
   it('gives no figure where a price or a list is missing', async () => {
     await pestList();
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
@@ -342,8 +406,9 @@ postgres('planned margins (live Postgres)', () => {
   it('has a row for every service by its plain name, with only the plans of one service together', async () => {
     const rows = {};
     for (const { of, name } of await plannedServices(trx, { now: NOW })) (rows[of] ||= []).push(name);
-    expect(rows).toMatchObject({ Pest: ['Quarterly', 'Bi-monthly', 'Monthly'], Lawn: ['9 visits', '12 visits'] });
-    expect(Object.keys(rows)).toEqual(['Pest', 'One-time pest', 'Lawn', 'Tree and shrub', 'Mosquito', 'Rodent bait stations', 'Termite bait stations', 'Cockroach', 'Flea', 'Rodent trapping', 'Bed bug', 'Termite foam', 'Bora-Care',
+    expect(rows).toMatchObject({ Pest: ['Quarterly', 'Bi-monthly', 'Monthly'], Lawn: ['9 visits', '12 visits'], 'Tree and shrub': ['6 visits', '4 visits'], Mosquito: ['Monthly', 'Seasonal'], 'Rodent bait stations': ['Quarterly', 'Setup'],
+      'Termite bait stations': ['Yearly', 'Setup'], 'Rodent trapping': ['Rodent trapping', 'Extra check'] });
+    expect(Object.keys(rows)).toEqual(['Pest', 'One-time pest', 'Lawn', 'Tree and shrub', 'Mosquito', 'One-time mosquito', 'Rodent bait stations', 'Termite bait stations', 'Cockroach', 'Flea', 'Rodent trapping', 'Dead rodent removal', 'Bed bug', 'Termite foam', 'Recurring termite foam', 'Trenching', 'Bora-Care',
       'Rodent exclusion', 'Bee and wasp', 'WDO inspection']);
   });
 
@@ -383,7 +448,7 @@ postgres('planned margins (live Postgres)', () => {
     await trx('job_costs').where({ scheduled_service_id: caused.scheduled_service_id }).update({ customer_id: slab.customer_id });
     const { free, total } = await getRealMargins(trx, { now: NOW });
     const shown = (await lines()).filter(({ made }) => made);
-    expect(shown.filter(({ noPlan }) => noPlan).map(({ of, made }) => [of, made.visits, made.price]).sort()).toEqual([['Gutter cleaning', 1, 80], ['Pest', 5, 94], ['Rodent trapping', 1, 95], ['Slab pre-treat', 3, 400]]);
+    expect(shown.filter(({ noPlan }) => noPlan).map(({ of, made }) => [of, made.visits, made.price]).sort()).toEqual([['Gutter cleaning', 1, 80], ['Pest', 5, 94], ['Slab pre-treat', 3, 400]]);
     const add = (valueOf) => shown.reduce((sum, { made }) => sum + valueOf(made), 0);
     expect(add(({ visits: count }) => count) + add(({ returns }) => returns) + free.reduce((sum, { visits: count }) => sum + count, 0)).toBe(total.visits);
     expect(total.visits).toBe(18);
