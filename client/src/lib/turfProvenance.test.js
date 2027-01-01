@@ -30,6 +30,19 @@ describe("describeTurfProvenance", () => {
     expect(prov.pendingNote).toBeNull();
   });
 
+  test("names the county photo and height survey for a size measured that way", () => {
+    const prov = describeTurfProvenance({
+      enrichedProfile: {
+        turfMethod: "county_photo_height",
+        pixelTurf: { totalSf: 5400, inLotSf: 5000, stripSf: 400, imageryWindow: "2026", sourceLabel: "County photo and height survey" },
+      },
+      aiTurfSqFt: 5400,
+      confirmedTurfSqFt: null,
+      lotEstimateTurfSqFt: null,
+    });
+    expect(prov.sourceDetail).toBe("County photo and height survey (2026) · 5,000 in-lot + 400 curb strip");
+  });
+
   test("suppresses disagreement warning when pixel and AI are within 15% or under 750 sf, or when staff confirmed", () => {
     const close = describeTurfProvenance({
       enrichedProfile: {
