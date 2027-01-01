@@ -383,7 +383,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     const [{ id: recordId }] = await mockPg('service_records').insert({ customer_id: customerId, service_date: '2026-05-25', service_type: 'Mosquito Barrier Treatment' }).returning('id');
     await mockPg('property_application_history').insert({ customer_id: customerId, product_id: productId, service_record_id: recordId, application_date: '2026-05-25' });
     const sop = await loadVisitSop(id);
-    expect(sop).toMatchObject({ service: { visitNumber: 6 }, mosquito: { visit: 6, note: expect.stringMatching(/^PolyZone went down here on May 25/) } });
+    expect(sop).toMatchObject({ service: { visitNumber: 6 }, mosquito: { visit: 6, note: expect.stringMatching(/^Adjourn or PolyZone went down here on May 25/) } });
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[mosquito'));
     await keepRevision(mockPg, sop);
     const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');

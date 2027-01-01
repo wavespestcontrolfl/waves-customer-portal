@@ -28,7 +28,7 @@ test('a callback starts with no spray, and a plan’s single product takes a gal
   const catalog = [...CATALOG, { id: 'cross', name: 'LESCO Crosscheck Plus' }];
   expect(protocolRows(catalog, 'callback').map((row) => [row.kind, row.active])).toEqual([['dunk', false]]);
   expect(tankGallons(1600, 'callback')).toBeNull();
-  for (const [mix, name, totalAmount] of [['bifenthrin', 'LESCO Crosscheck Plus', 1.6], ['polyzone', 'Suspend Polyzone', 1.2]]) {
+  for (const [mix, name, totalAmount] of [['bifenthrin', 'LESCO Crosscheck Plus', 1.6], ['polyzone', 'Adjourn SC', 1.2]]) {
     const [spray, ...rest] = protocolRows(catalog, mix, 1600);
     expect([spray.name, rest.map((row) => row.kind)]).toEqual([name, ['dunk']]);
     expect(rowAmount(spray)).toEqual({ totalAmount, amountUnit: 'fl_oz' });

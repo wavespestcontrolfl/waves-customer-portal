@@ -459,11 +459,10 @@ function expectMosquito({ homeSqFt, stories = 1, lotSqFt, propertyType = 'single
   const annual = perVisit * visits + annualAddOns;
   const monthly = round2(annual / 12);
   // material per visit from the engine's own product assumptions
-  // planned year: 1 PolyZone + Tekko Pro visit, then bifenthrin and PolyZone in turn
-  const { start, bifenthrin, polyzone } = M.productUsage.mixes, sprayed = lotUsedSqFt * M.productUsage.sprayedLotShare, cost = M.productCosts;
-  const materialPerVisit = round2((sprayed / start.sqFtPerGallon * (start.ozPerGallon.polyzoneOz * cost.polyzoneOz + start.ozPerGallon.tekkoProOz * cost.tekkoProOz)
-    + Math.ceil((visits - 1) / 2) * sprayed / bifenthrin.sqFtPerGallon * bifenthrin.ozPerGallon.bifenthrinOz * cost.bifenthrinOz
-    + Math.floor((visits - 1) / 2) * sprayed / polyzone.sqFtPerGallon * polyzone.ozPerGallon.polyzoneOz * cost.polyzoneOz) / visits);
+  // planned year: 1 Adjourn + Tekko Pro visit, then bifenthrin
+  const { start, bifenthrin } = M.productUsage.mixes, sprayed = lotUsedSqFt * M.productUsage.sprayedLotShare, cost = M.productCosts;
+  const materialPerVisit = round2((sprayed / start.sqFtPerGallon * (start.ozPerGallon.adjournOz * cost.adjournOz + start.ozPerGallon.tekkoProOz * cost.tekkoProOz)
+    + (visits - 1) * sprayed / bifenthrin.sqFtPerGallon * bifenthrin.ozPerGallon.bifenthrinOz * cost.bifenthrinOz) / visits);
   return { footprint, hardscape, treatable, category: cat.key, pricingSqFt, base, pressure: round2(pressure), perVisit, visits, annualAddOns, annual, monthly, materialPerVisit };
 }
 

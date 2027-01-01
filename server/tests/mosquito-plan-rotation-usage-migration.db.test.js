@@ -1,17 +1,18 @@
-// Migrations 20261226090000, 20261226110000 and 20261226120000 on real Postgres. Each test runs inside a transaction that is always rolled back.
+// Migrations 20261226090000, 20261226110000, 20261226120000 and 20270101050000 on real Postgres. Each test runs inside a transaction that is always rolled back.
 const SKIP = !process.env.DATABASE_URL;
 
 (SKIP ? describe.skip : describe)('each mosquito plan has its own usage list (real PG)', () => {
   const shared = require('../models/migrations/20261226090000_mosquito_plan_rotation_usage');
   const split = require('../models/migrations/20261226110000_mosquito_plan_usage_by_visits');
   const referenceLot = require('../models/migrations/20261226120000_mosquito_plan_usage_reference_lot');
+  const adjourn = require('../models/migrations/20270101050000_mosquito_adjourn_then_crosscheck');
   const { MOSQUITO } = require('../services/pricing-engine/constants');
   const { MOSQUITO_PLAN_LISTS } = require('../services/estimate-pricing-audit');
   const { usageAmountForArea } = require('../services/product-costing');
   const { priceMosquito } = require('../services/pricing-engine/service-pricing');
   const SHARED = 'Mosquito Treatment - Monthly & Seasonal Plans';
   const LISTS = [SHARED, ...Object.values(MOSQUITO_PLAN_LISTS)];
-  const COST = { 'Suspend Polyzone': 'polyzoneOz', 'LESCO Crosscheck Plus': 'bifenthrinOz', 'Tekko Pro IGR': 'tekkoProOz' };
+  const COST = { 'Adjourn SC': 'adjournOz', 'LESCO Crosscheck Plus': 'bifenthrinOz', 'Tekko Pro IGR': 'tekkoProOz' };
   let db;
   beforeAll(() => { db = require('../models/db'); });
   afterAll(async () => { if (db) await db.destroy(); });
@@ -19,9 +20,9 @@ const SKIP = !process.env.DATABASE_URL;
   const rolledBack = async (work) => {
     const rollback = new Error('rollback');
     await expect(db.transaction(async (trx) => {
-      for (const name of Object.keys(COST)) {
+      for (const name of [...Object.keys(COST), 'Suspend Polyzone']) {
         if (!(await trx('products_catalog').where({ name, active: true }).first('id'))) {
-          await trx('products_catalog').insert({ name, category: 'insecticide', active: true });
+          await trx('products_catalog').insert({ name, category: 'insecticide', active: true, epa_reg_number: name === 'Adjourn SC' ? '91234-243' : null });
         }
       }
       await trx('service_product_usage').whereIn('service_type', LISTS).del();
@@ -31,7 +32,7 @@ const SKIP = !process.env.DATABASE_URL;
   };
   const list = (trx, types = LISTS) => trx('service_product_usage as u').join('products_catalog as p', 'p.id', 'u.product_id')
     .whereIn('u.service_type', types).select('p.name', 'u.*').orderBy('p.name');
-  const upAll = async (trx) => { await shared.up(trx); await split.up(trx); await referenceLot.up(trx); };
+  const upAll = async (trx) => { await shared.up(trx); await split.up(trx); await referenceLot.up(trx); await adjourn.up(trx); };
 
   test.each([[12, 'monthly12'], [9, 'seasonal9']])('the %i-visit list costs a visit what the quote reports', (visits, tier) => rolledBack(async (trx) => {
     await upAll(trx);
