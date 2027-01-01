@@ -706,11 +706,11 @@ function suiteStoriesAreConfirmed(form) {
   return Number(form._suiteStoriesVerified) === stories;
 }
 
-export function termiteFootprintFromHome(homeSqFt, stories, suiteSized) {
+export function termiteFootprintFromHome(homeSqFt, stories, suiteSized, drawnSqFt = null) {
   const sqft = Number(homeSqFt) || 0;
   if (sqft <= 0) return 0;
   const st = suiteSized ? 1 : Math.max(1, Number(stories) || 1);
-  return Math.round(sqft / st);
+  return drawnSqFt || Math.round(sqft / st);
 }
 
 // The dimensions the form prices — a blank box is 0 sq ft / 1 story. One
@@ -3927,8 +3927,7 @@ function EstimateToolViewV2({
       // classification.
       const suiteSized = form._suiteSizedLookup && isCommercialEstimateInput(form)
         && !suiteStoriesAreConfirmed(form);
-      const drawn = isCommercialEstimateInput(form) ? null : drawnFirstFloor(form, enrichedProfile?.firstFloor);
-      const fp = drawn || termiteFootprintFromHome(sqft, form.stories, suiteSized);
+      const fp = termiteFootprintFromHome(sqft, form.stories, suiteSized, drawnFirstFloor(form, enrichedProfile));
       setForm((f) => {
         // footprintUnknown lookup (association aggregate, story count
         // unknown): homeSqFt is the summed living area and stories a
@@ -3953,7 +3952,7 @@ function EstimateToolViewV2({
         return { ...f, ...upd, _termiteFootprintAuto: true };
       });
     }
-  }, [form.homeSqFt, form.stories, form._storiesEdited, form.svcTermiteBait, form._suiteSizedLookup, form.isCommercial, form.propertyType, form._suiteStoriesVerified, enrichedProfile?.firstFloor]);
+  }, [form.homeSqFt, form.stories, form._storiesEdited, form.svcTermiteBait, form._suiteSizedLookup, form.isCommercial, form.propertyType, form._suiteStoriesVerified, enrichedProfile]);
 
   const people = useQuotePeople({
     search: customerSearch, token, off: isWalkupScope, askLeads: !editMode?.id && !groupAnchorId && !savedId,

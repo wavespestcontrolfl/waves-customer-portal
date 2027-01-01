@@ -49,15 +49,16 @@ describe("the length line under the termite bait override box", () => {
 });
 
 describe("the first floor the county drew", () => {
-  const drawn = { sqFt: 2800, livingSqFt: 4200, stories: 2 };
+  const floor = { sqFt: 2800, livingSqFt: 4200, stories: 2 };
+  const drawn = { firstFloor: floor };
   const home = { homeSqFt: "4200", stories: "2", propertyType: "Single Family" };
 
   it("stands for the home the lookup sized, and for no other", () => {
     expect(drawnFirstFloor(home, drawn)).toBe(2800);
     expect(drawnFirstFloor(home, undefined)).toBeNull();
-    for (const changed of [{ homeSqFt: "4150" }, { stories: "1" }, { stories: "" }, { propertyType: "Townhome" }]) {
+    for (const changed of [{ homeSqFt: "4150" }, { stories: "1" }, { stories: "" }, { propertyType: "Townhome" }, { isCommercial: "YES" }]) {
       expect(drawnFirstFloor({ ...home, ...changed }, drawn)).toBeNull();
     }
-    expect(drawnFirstFloor(home, { ...drawn, sqFt: 4300 })).toBeNull();
+    expect(drawnFirstFloor(home, { firstFloor: { ...floor, sqFt: 4300 } })).toBeNull();
   });
 });
