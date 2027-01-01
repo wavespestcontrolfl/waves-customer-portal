@@ -1,0 +1,25 @@
+# Speed rules
+
+Read these before you build or change anything in the portal: admin, technician or customer screens, and the server behind them (owner 2027-01-01, [decision](design/decisions/2027-01-01-six-speed-rules-for-every-build.md)).
+
+1. **The Dec 28 limits cover customer pages too.** The frame shows at once, the last copy shows first, nothing moves, at most 3 requests sent together, at most 25 database lookups and about 0.3 seconds each ([rule 28](design/admin-ui-consistency-contract.md#phone-first-standard)).
+2. **Measure before and after with a realistic amount of data, and put both numbers in the pull request.** Live has about 1,400 estimates: a test with five rows proves nothing. No speed change? Write "no speed effect" and why.
+3. **Never ask for the same data twice, or look things up one row at a time.** Read the rows together (`whereIn`, a join), then match them in code.
+4. **Send only what the screen shows.** Name the fields. A list does not carry what only the opened row needs.
+5. **No single task may hold up everyone else for more than 0.05 seconds.** One server answers everybody, so a long calculation stops them all. Split it with `mapInTurns` or `yieldToLoop` (`server/utils/yield-to-loop.js`).
+6. **Don't keep a screen waiting more than 2.5 seconds on an outside service.** After that, show what we have and fill in the rest later (`server/services/weather-forecast.js` does this).
+
+Safety comes first: money and customer-message buttons stay locked until the data is fresh, and no check is dropped to save time.
+
+## How they are checked
+
+| Rule | Check |
+| --- | --- |
+| 1 and 3, requests | `npm run qa:e2e`, step `screens-open-with-few-requests`, in the full tests before every merge. It opens every admin screen in `client/src/App.jsx` and the main customer pages, and fails over 3 requests or a repeated one. What the admin menu asks for on every screen is not counted. |
+| 1, loading | `server/tests/loading-screen-ratchet.test.js` |
+| 1 and 5, live | The server log line `[admin-timing] slow request` names the lookups, the time and `longestStallMs`. Admin and technician requests only. |
+| The rest | The reviewer, from `AGENTS.md` |
+
+Test data is small, so these checks cannot show one lookup for each row, or a slow answer. Rule 2 is for that.
+
+**Older screens** over the limit are in `scripts/qa/screen-request-limits.json`, each with the number it sends today. Never raise a number or add a line. Lower it in the PR that makes the screen lighter; the step's result names the ones that can go down. A new customer page is added to `customerScreens` in the step.
