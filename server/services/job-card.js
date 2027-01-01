@@ -35,7 +35,7 @@ const { resolveCatalogProductForName } = require('./completion-product-defaults'
 const { reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
 const { stopReference } = require('./stop-reference');
 const { labelSections } = require('./protocol-product-documents');
-const { getHourlyRainOutlook } = require('./weather-forecast');
+const { getHourlyRainOutlookForScreen } = require('./weather-forecast');
 const { hourWords, rainWords, dryWords, sentence } = require('./weather-words');
 const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
@@ -2449,7 +2449,7 @@ async function rotationNote(dbh, facts, product) {
 async function forecastAt({ coords, scheduledDate, now = new Date(), deps = {} }) {
   const isToday = scheduledDate === etDateString(now);
   const hourly = isToday && coords?.lat != null
-    ? await (deps.getHourly || getHourlyRainOutlook)(coords.lat, coords.lng).catch(() => null)
+    ? await (deps.getHourly || getHourlyRainOutlookForScreen)(coords.lat, coords.lng).catch(() => null)
     : null;
   return { isToday, hourly };
 }
