@@ -202,7 +202,7 @@ describe('tiers mode follows the same reminder rule', () => {
 describe('the run log line', () => {
   test('describeGuardRule words the rule for the mode in force', () => {
     const { describeGuardRule } = _internals;
-    expect(describeGuardRule('flex', 'x', '2026-11-10')).toBe('flex: frozen under 25h, day moves on or after 2026-11-15');
+    expect(describeGuardRule('flex', 'x', '2026-11-10')).toBe('flex: frozen under 25h, day moves on or after 2026-11-14');
     expect(describeGuardRule('tiers', 'x', '2026-11-10')).toBe('tiers: day moves from 7 days out, frozen under 24h');
     expect(describeGuardRule('legacy', '2026-11-24', '2026-11-10')).toBe('lock>2026-11-24');
   });

@@ -404,6 +404,16 @@ describe('isPersonPlacedVisit', () => {
     expect(await isPersonPlacedVisit({ ...visit, service_type: 'General Pest Control', service_id: 'cat2' }, pest)).toEqual({ placed: false });
   });
 
+  // Owner 2027-01-01, "use the same rule": the same-day re-timers pass sameDay.
+  test('sameDay lets a Waves Assessment change its hour, but a time the customer asked for or a staff lock still holds it', async () => {
+    const assessment = { ...visit, service_type: 'Waves Assessment', service_id: null };
+    expect(await isPersonPlacedVisit(assessment, fakeDb({ log: [] }), { sameDay: true })).toEqual({ placed: false });
+    expect(await isPersonPlacedVisit({ ...assessment, customer_asked_time: true, customer_asked_time_at: new Date() }, fakeDb({ log: [] }), { sameDay: true }))
+      .toMatchObject({ placed: true, reason_code: 'CUSTOMER_ASKED_TIME' });
+    expect(await isPersonPlacedVisit({ ...assessment, auto_dispatch_locked: true }, fakeDb({ log: [] }), { sameDay: true }))
+      .toMatchObject({ placed: true, reason_code: 'MANUALLY_LOCKED' });
+  });
+
   test('a Waves Assessment is held on the apply-time refresh too', async () => {
     const renamed = fakeDb({ log: [], row: { auto_dispatch_locked: false, service_type: 'Waves Assessment', service_id: null } });
     expect(await isPersonPlacedVisit({ ...visit, customer_asked_time: null, date_exception_source: null, service_type: 'X', service_id: null },
