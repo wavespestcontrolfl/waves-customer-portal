@@ -2146,7 +2146,7 @@ function useServiceNamedOnCall(serviceName, {
   }, [ready, serviceCount, linkedEstimate, selectedCustomer?.id]);
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultAddress = null, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultAddress, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
@@ -2255,7 +2255,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [showQuickAdd, setShowQuickAdd] = useState(!!defaultAddress);
   const [quickAdd, setQuickAdd] = useState(() => ({
     firstName: '', lastName: '', phone: '', email: '', profileLabel: '',
-    address: defaultAddress?.line1 || '', city: defaultAddress?.city || '', state: defaultAddress?.state || 'FL', zip: defaultAddress?.zip || '',
+    address: '', city: '', state: 'FL', zip: '', ...defaultAddress?.fields,
   }));
   // Address-first best times (owner 2026-10-24, replacing the Dispatch
   // "Find a time" drawer): a NEW caller has no customer
@@ -2263,10 +2263,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   // alone. The target is set only when a suggestion is picked (geocoded
   // coordinates), never from half-typed text, and any hand edit to the
   // address lines drops it until the next pick.
-  const [quickAddTarget, setQuickAddTarget] = useState(() => (defaultAddress ? {
-    address: [defaultAddress.line1, defaultAddress.city, defaultAddress.state, defaultAddress.zip].filter(Boolean).join(', '),
-    lat: defaultAddress.lat, lng: defaultAddress.lng,
-  } : null));
+  const [quickAddTarget, setQuickAddTarget] = useState(() => defaultAddress?.target || null);
   // GATE_NEW_CALLER_BOOKING: the live calls Book can stamp (null = not loaded
   // yet), the one picked, and the Book request's own state.
   const [newCallerCalls, setNewCallerCalls] = useState(null);

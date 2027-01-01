@@ -455,7 +455,8 @@ function bookingLinkAddress(searchParams) {
   const lng = Number.parseFloat(searchParams.get("lng"));
   if (!line1 || !Number.isFinite(lat) || !Number.isFinite(lng)) return undefined;
   const part = (key) => searchParams.get(key)?.trim() || "";
-  return { line1, city: part("city"), state: part("state") || "FL", zip: part("zip"), lat, lng };
+  const fields = { address: line1, city: part("city"), state: part("state") || "FL", zip: part("zip") };
+  return { fields, target: { address: Object.values(fields).filter(Boolean).join(", "), lat, lng } };
 }
 
 function parseBookingLinkQuery(searchParams) {
@@ -484,7 +485,7 @@ function buildBookingLinkDefaults(link, customer, openKey) {
     ...(link.linkedPropertyId ? { propertyId: link.linkedPropertyId } : {}),
     ...(link.linkedTechId ? { techId: link.linkedTechId } : {}),
     ...(link.linkedAddress ? { address: link.linkedAddress } : {}),
-    ...(customer ? { customer } : {}),
+    customer,
     ...(customer && link.chooseTime && !link.linkedWindow ? { requireTimeChoice: true } : {}),
   };
 }
@@ -1750,7 +1751,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             defaultPropertyId={newApptDefaults?.propertyId}
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
-            defaultCustomer={newApptDefaults?.customer || null} defaultAddress={newApptDefaults?.address || null}
+            defaultCustomer={newApptDefaults?.customer} defaultAddress={newApptDefaults?.address}
             defaultInternalNotes={newApptDefaults?.internalNotes} defaultServiceName={newApptDefaults?.serviceName} defaultPayer={newApptDefaults?.payer}
             // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
             defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}

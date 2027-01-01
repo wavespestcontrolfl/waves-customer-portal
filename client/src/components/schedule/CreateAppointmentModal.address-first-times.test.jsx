@@ -136,7 +136,10 @@ describe('CreateAppointmentModal address-first best times', () => {
   });
 
   it('opens on the address picked on the call card: the block is filled and its times are searched', async () => {
-    renderModal({ defaultAddress: { line1: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 } });
+    renderModal({ defaultAddress: {
+      fields: { address: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219' },
+      target: { address: '200 Example Way, Parrish, FL, 34219', lat: 27.58, lng: -82.42 },
+    } });
     await screen.findAllByTestId('open-time-row');
     expect(screen.getByLabelText('quick-add address')).toHaveProperty('value', '200 Example Way');
     expect(screen.getByDisplayValue('34219')).toBeTruthy();
