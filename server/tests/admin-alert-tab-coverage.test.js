@@ -21,7 +21,7 @@ const ACCEPTED_PAGE_TABS = {
   'billing-recovery': new Set(['visits', 'drafts', 'unpaid', 'at-risk']),
   bids: new Set(['desk', 'kit', 'sites', 'contracts', 'builders', 'restaurants', 'mail']),
   blog: new Set(['posts', 'calendar', 'audit', 'autopilot', 'published', 'drafts', 'queued', 'ideas']),
-  communications: new Set(['need', 'sms', 'calls', 'voicemail', 'email', 'owed', 'triage', 'portal', 'templates', 'email_templates', 'call_routing', 'events']),
+  communications: new Set(['need', 'sms', 'calls', 'voicemail', 'email', 'owed', 'checks', 'portal', 'templates', 'email_templates', 'call_routing', 'events']),
   compliance: new Set(['dashboard', 'log', 'limits', 'licenses', 'credentials', 'field-ai']),
   contracts: new Set(['templates', 'requests']),
   customers: new Set(['directory', 'map', 'intelligence', 'comms', 'billing']),

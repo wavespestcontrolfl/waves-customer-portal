@@ -153,6 +153,12 @@ describe("Communications tabs by role", () => {
     expect(urls.some((url) => url.includes("/admin/notification-events"))).toBe(false);
   });
 
+  it("opens the Check filter in Calls from an old #tab=triage link, for the office", async () => {
+    mount("admin", "/admin/communications#tab=triage");
+    expect(await screen.findByRole("button", { name: "Check", pressed: true })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Calls", current: "page" })).toBeInTheDocument();
+  });
+
   it("gives the office every section as one direct tab, with no More menu and no Triage", async () => {
     mount("admin");
     expect(await screen.findByRole("button", { name: "Texts", current: "page" })).toBeInTheDocument();

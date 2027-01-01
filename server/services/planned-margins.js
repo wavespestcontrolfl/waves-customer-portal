@@ -20,8 +20,6 @@ const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
 const { PLANNED_DRIVE_MINUTES, lawnSteps, pricedLawnProgram, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { readUsageRows } = require('./tech-scorecard-siteone-use');
-const { SNAPSHOT_PROGRAM_LB_PER_1000 } = require('./tree-shrub-completion-defaults');
-const treeShrubYear = require('../../shared/tree-shrub-year.json');
 
 // The home every row is for (owner 2026-12-30). It has no trees or palms: how many a usual home has is not on file.
 const HOME = Object.freeze({ home: 2150, lot: 12000, lawn: 8545, beds: 1400 });
@@ -35,7 +33,6 @@ const CELSIUS = [['Celsius WG', 0.22, 'oz'], ['LESCO 90/10 Nonionic Surfactant',
 const ARENA = [['Arena 50 WDG', 0.22, 'oz']];
 const ARENA_MONTHS = [4, 6, 8, 10]; // Celsius in every other month
 const spotSpray = (month) => (ARENA_MONTHS.includes(month) ? ARENA : CELSIUS);
-const SNAPSHOT = 'Snapshot 2.5TG';
 const NEST_SPRAY = [['LESCO Crosscheck Plus', 2, 'fl_oz'], ['LESCO 90/10 Nonionic Surfactant', 0.125, 'fl_oz']];
 const BORA_CARE = 'Bora-Care';
 const FOAM = 'Termidor Foam';
@@ -114,12 +111,8 @@ function listedProducts(service, { usage, line }) {
   return usage.filter((row) => row.service_type === service.list).map((row) => priced(row, HOME[service.area], timesOf(row, service, line.stations)));
 }
 
-/** The year's Snapshot rounds spread over its visits. Palm food is left out with the palms. */
-function treeShrubProducts({ catalog }) {
-  const visits = Object.values(treeShrubYear['6 a year']);
-  const rounds = visits.filter((due) => due.includes('snapshot')).length;
-  return named(catalog, [[SNAPSHOT, (rounds / visits.length) * SNAPSHOT_PROGRAM_LB_PER_1000 * (HOME.beds / 1000), 'lb']]);
-}
+/** A new plan puts nothing on every home: sprays go on what is found. Palm food is left out with the palms. */
+function treeShrubProducts() { return []; }
 
 /** The cartridges the price itself plans to replace in a year, spread over its visits. */
 function termiteBaitProducts({ catalog, line }) {
@@ -220,7 +213,7 @@ async function plannedService(service, context) {
 
 /** The products the program names itself, by name. */
 async function namedCatalog(db) {
-  const products = [SNAPSHOT, CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
+  const products = [CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
   const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   return new Map(rows.map((row) => [row.name, row]));
 }
