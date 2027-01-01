@@ -568,9 +568,9 @@ export function SandyTransferCard({ handoff }) {
 
 const OWN_LISTS = ["voicemail", "checks"]; // filters with their own list, not the call list
 const NO_ROWS = []; // one array, so playback does not re-read every transcript
-// The Check filter's own list: calls with an open check (call-checks.js), however old the call. Read again when a call
-// changes (refreshKey).
-function useChecksList(view, active, refreshKey) {
+// The Check filter's own list: calls with an open check (call-checks.js), however old the call. Read when opened, and
+// again when a call changes (reload).
+function useChecksList(view, active) {
   const enabled = view === "checks" && active !== false;
   const [list, setList] = useState({ rows: null, error: false });
   const [tick, setTick] = useState(0);
@@ -581,7 +581,7 @@ function useChecksList(view, active, refreshKey) {
       .then((d) => { if (live) setList({ rows: d?.calls || [], error: false }); })
       .catch(() => { if (live) setList((prev) => ({ ...prev, error: true })); });
     return () => { live = false; };
-  }, [enabled, refreshKey, tick]);
+  }, [enabled, tick]);
   return { ...list, rows: list.rows || NO_ROWS, loading: !list.rows && !list.error, reload: () => setTick((n) => n + 1) };
 }
 
@@ -834,7 +834,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // stutter the highlight.
   const [callsError, setCallsError] = useState(false);
   const voicemailList = useVoicemailList(view, active, calls);
-  const checks = useChecksList(view, active, calls);
+  const checks = useChecksList(view, active);
   const waiting = useWaitingCalls(!OWN_LISTS.includes(view) && active !== false);
   const syncedSegmentsById = useMemo(() => syncSegments(view === "voicemail" ? voicemailList.rows
     : [...checks.rows, ...waiting.rows, ...waiting.promisedRows, ...(callsError ? [] : calls), ...(callsError ? [] : sortedHistory?.rows || [])]),
@@ -904,9 +904,9 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const listRef = useRef({});
   listRef.current = { search: callLogSearch.trim(), limit: callLimit };
   const callDone = useCallDone({}, waiting.settled);
-  const loadCalls = () => {
-    // The first list load comes with the waiting calls' own.
-    if (loadSeqRef.current > 0) waiting.reload();
+  const loadCalls = ({ returning } = {}) => {
+    // The first list load comes with the waiting calls' own. Check reads its own list when it is opened or returned to.
+    if (loadSeqRef.current > 0) { waiting.reload(); if (!returning) checks.reload(); }
     const { search, limit } = listRef.current;
     const q = callListQuery(search, limit);
     loadSeqRef.current += 1;
@@ -943,7 +943,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   useEffect(() => {
     loadCalls();
   }, []);
-  useRetainedCallsRefresh(active, loadCalls);
+  useRetainedCallsRefresh(active, () => loadCalls({ returning: true }));
   useEffect(() => { if (callLimit > CALL_PAGE) loadCalls(); }, [callLimit]);
   // A call whose summary is still being written (awaitingSummary): reload until it lands. A hidden tab skips the
   // reload but keeps checking, and a failed reload still schedules the next one.

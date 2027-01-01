@@ -44,3 +44,21 @@ it("keeps the Call question open for a call the call list does not hold", async 
   await act(async () => {});
   expect(screen.getByRole("dialog")).toHaveTextContent("Call Nora Older");
 });
+
+const checkLoads = () => fetch.mock.calls.filter(([url]) => String(url).includes("checks=1")).length;
+const page = (active) => <MemoryRouter><CallLogTabV2 active={active} view="checks" /></MemoryRouter>;
+
+it("loads the Check list once when opened, and once more on coming back to it", async () => {
+  const { rerender } = render(page(true));
+  await screen.findByRole("button", { name: /^Nora Older/ });
+  await act(async () => {});
+  expect(checkLoads()).toBe(1);
+
+  rerender(page(false));
+  await act(async () => {});
+  expect(checkLoads()).toBe(1);
+
+  rerender(page(true));
+  await act(async () => {});
+  expect(checkLoads()).toBe(2);
+});
