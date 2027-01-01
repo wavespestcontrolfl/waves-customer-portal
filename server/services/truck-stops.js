@@ -12,6 +12,7 @@ const { isInServiceAreaBox } = require('./service-area');
 const { isClosedHoliday } = require('./scheduling/holidays');
 const { STOP_MINUTES, stopError, minuteOf, loadRouteDay, bestSlot } = require('./truck-stop-plan');
 const gasStations = require('./gas-stations');
+const { DEAD_VEHICLE_STATUSES } = require('./truck-kit');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString, dateOnlyWeekday, addDateOnlyDays, formatDateOnly } = require('../utils/date-only');
 
@@ -81,11 +82,18 @@ const forgetOldPins = (conn, now) => conn('calendar_reminders').where({ stop_key
   .where('reminder_date', '<', etDateString(addETDays(now, -28))).update({ lat: null, lng: null })
   .catch((err) => logger.warn(`[truck-stops] old gas pins not cleared: ${err.message}`));
 
+// The size the truck's own record holds (Equipment, specs).
+async function tankSize(technicianId, conn) {
+  const truck = await conn('equipment').where({ category: 'vehicle', assigned_to: technicianId }).whereNotIn('status', DEAD_VEHICLE_STATUSES).orderBy('name').first('specs');
+  return Number(truck?.specs?.gas_tank_gal);
+}
+
 /** The gallons the tank needs, and up to three gas stations that fit the technician's day. One paid lookup. */
 async function gasFor({ technicianId, date, percent, now = new Date(), conn = db }) {
   if (!gasStations.available()) throw stopError('Gas prices are off.', 404);
   await forgetOldPins(conn, now);
-  return gasStations.findStations(await loadRouteDay({ technicianId, date, now, conn }), { percent, now, conn });
+  const [day, tankGallons] = [await loadRouteDay({ technicianId, date, now, conn }), await tankSize(technicianId, conn)];
+  return gasStations.findStations(day, { percent, tankGallons, now, conn });
 }
 
 // Two people at the same store at the same moment take turns.
