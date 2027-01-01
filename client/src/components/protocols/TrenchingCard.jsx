@@ -27,6 +27,7 @@ function Bring({ product, mix, parts, pictures, steps, layer }) {
       <Item url={pictures.gloves} name="Nitrile gloves" note="14 mil or thicker" />
       <Item url={pictures.glasses} name="Safety glasses" />
       {parts.concrete && <Item url={pictures.ears} name="Ear protection" note="Drilling" />}
+      {parts.concrete && <Item url={pictures.respirator} name="P100 respirator" note="Mixing cement" />}
     </RowCard>
     <RowCard title="Dig">
       {parts.soil && <Item url={pictures.spade} name="Trenching spade" />}
@@ -85,7 +86,8 @@ const Treat = ({ mix, parts, pictures }) => <>
     <OpenRow name="Amount" value={AMOUNT} />
   </RowCard>
   {parts.soil && <SheetRows title="Soil" ordered lines={["Photo before", "Move mulch and rock off the soil", "Dig against the wall, 6 in wide and at least 6 in deep. On a slope, dig it in steps", "Footing top is deeper? Rod holes in the trench, 12 in apart or less, down to it", "Pour the mix in the trench", "Mix it into the soil as you put it back", "Put the mulch and rock back"]} />}
-  {parts.concrete && <SheetRows title="Concrete" ordered lines={["Photo before", "Mark holes along the wall, 12 in apart or less", "Drill 9/16 in holes through the concrete", "Rod the mix into the soil below", "Plug and patch every hole"]} />}
+  {parts.concrete && <SheetRows title="Concrete" ordered lines={["Photo before", "Mark holes along the wall, 12 in apart or less", "Drill 9/16 in holes through the concrete", "Rod the mix into the soil below", "Plug every hole, then patch it with cement"]} />}
+  {parts.concrete && <SheetRows title="Cement" ordered lines={["Wear gloves, glasses and the respirator", "Wet the hole", "Mix 3 parts Drylok to 1 part water, like putty. Only what you can use in 3 minutes", "Press it in and smooth it flat. It sets in 3 to 5 minutes", "Throw out what is left before you mix more"]} />}
   <SheetRows title="Inside" lines={["Termites inside? Treat that spot, at least 2 ft out in two directions or more", "Attached garage: drill the slab along its inside walls, 12 in apart or less"]} />
   <SheetRows title="Stop if the mix" lines={["Pools or comes back up", "Gets inside", "Runs toward a drain or water"]} />
   <SheetRows title="Limits" lines={["Never below the footing", "Footing deeper than 4 ft? Treat 4 ft", "No gaps", "Soil will not take it all? Call the office"]} />
