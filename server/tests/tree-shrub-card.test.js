@@ -113,7 +113,7 @@ test('a find names the cheaper generic first, and says whose label opens', async
   const finds = cards.flatMap((card) => card.finds);
   const mites = finds.find(({ key }) => key === 'floramite');
   expect(mites).toMatchObject({ see: 'Mites', name: 'Bifenamite 2SC (or Floramite SC)', labelName: 'Floramite SC label', labelUrl: expect.stringMatching(/floramite\.pdf$/) });
-  expect(finds.find(({ key }) => key === 'acelepryn').name).toBe('Atticus Asenra SC (or Acelepryn Insecticide)');
+  expect(finds.find(({ key }) => key === 'merit').name).toBe('LESCO Bandit 2F (or Merit 2F)');
   expect(finds.find(({ key }) => key === 'tristar')).toMatchObject({ name: 'TriStar 8.5 SL', labelName: 'Label' });
 });
 
@@ -124,9 +124,22 @@ test('Floramite and Bifenamite warn at the same wind speed', () => {
   expect(generic).toMatchObject({ mph: brand.mph, quote: brand.quote });
 });
 
+test('caterpillars get DiPel in every month that lists them, and mealybugs get TriStar with a surfactant', async () => {
+  const cards = await Promise.all(program.visits.map(({ month }) => cardOf(month)));
+  const finds = (see) => cards.flatMap((card) => card.finds.filter((find) => find.see === see));
+  expect(finds('Caterpillars')).toHaveLength(8);
+  expect(finds('Caterpillars').every(({ key }) => key === 'dipel')).toBe(true);
+  expect(finds('Mealybugs').every(({ how }) => /Surf-AC 910/.test(how[0]))).toBe(true);
+  expect(finds('Aphids').every(({ how }) => how.length === 0)).toBe(true);
+});
+
 test('another service keeps its SOP as it is', async () => {
   const other = sop('Jan', 'pest');
   expect(await withTreeShrubCard(other, conn)).toBe(other);
+});
+
+test('both plans feed palms 3 times a year', () => {
+  expect(Object.values(YEAR).map((months) => Object.values(months).filter((spread) => spread.includes('palm')).length)).toEqual([3, 3]);
 });
 
 test('the year of each plan spreads only what the spacing rules and the yearly label limit allow', () => {

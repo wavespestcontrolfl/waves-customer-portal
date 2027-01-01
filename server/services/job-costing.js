@@ -1817,6 +1817,7 @@ module.exports = {
   deriveRevenueFromOwnSources,
   loadOwnRevenueSources,
   revenueAsBilled,
+  PREPAY_UNCOUNTED_VISIT_STATUSES,
   computeServiceRecordFinancials,
   JOB_COST_STANDARD,
   standardLaborMinutesFor,

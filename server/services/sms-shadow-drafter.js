@@ -7058,8 +7058,20 @@ function isGratitudeDraftCandidate({ isRevision, source, hasMedia, schedulingInt
     && Boolean(customer?.id) && Boolean(smsLogId) && isGratitudeOnly(inboundMessage);
 }
 
+// What every draft of a customer's text is written from, suggested reply and practice draft alike, so one never knows less than the other.
+// The staff facts (the quote's prices, prepaid visits left, prep guide, report emails, older findings) are for a real-answers draft only; gate
+// off adds no key. A text that names ONE service ("the lawn treatment") gets the prep guide of that service's upcoming visit.
+function draftContextOptions(inboundMessage, includeLiveEta) {
+  return {
+    includeLiveEta,
+    includeVisitLoops: true,
+    ...(gateEnvValue('GATE_SMS_REAL_ANSWERS') ? { includeSmsStaffFacts: true, smsPrepGuideFamily: labelFactsLib.namedServiceFamily(inboundMessage) } : {}),
+    ...(includeLiveEta ? { includeRouteStatus: true } : {}),
+  };
+}
+
 async function draftShadowReply({
-  inboundMessage, fromPhone, customer, smsLogId, intent, schedulingIntent = false,
+  inboundMessage, fromPhone, customer, smsLogId, joinedIds, intent, schedulingIntent = false,
   source = null, hasMedia = false, asOf = null, liveEta,
   draftTrigger, supersedesDraftId, skipAutoSend, serviceRecordId = null,
 }) {
@@ -7094,14 +7106,12 @@ async function draftShadowReply({
     const liveEtaForcedOff = liveEta === false;
     const includeLiveEta = !liveEtaForcedOff && gateEnvValue('GATE_SMS_REAL_ANSWERS') && !gratitudeCandidate;
     const asOfDate = asOf instanceof Date && !Number.isNaN(asOf.getTime()) ? asOf : null;
-    // the staff facts (prepaid visits left) are for a real-answers draft only; gate off adds no key, so the call stays byte-identical
-    // (texting AI gap 5) a text that names ONE service ("the lawn treatment") gets the prep guide of that service's upcoming visit
     const prepGuideFamily = labelFactsLib.namedServiceFamily(inboundMessage);
-    const staffFactsOption = gateEnvValue('GATE_SMS_REAL_ANSWERS') ? { includeSmsStaffFacts: true, smsPrepGuideFamily: prepGuideFamily } : {};
     const focusRecordOpt = serviceRecordId ? { focusServiceRecordId: serviceRecordId } : {};
-    const loadContext = (withLiveEta) => (customer
-      ? ContextAggregator.getContextForCustomer(customer, { includeLiveEta: withLiveEta, includeVisitLoops: true, ...staffFactsOption, ...focusRecordOpt, ...(withLiveEta ? { includeRouteStatus: true } : {}), ...(asOfDate ? { asOf: asOfDate } : {}) })
-      : ContextAggregator.getFullCustomerContext(fromPhone, { includeLiveEta: withLiveEta, includeVisitLoops: true, ...staffFactsOption, ...focusRecordOpt, ...(withLiveEta ? { includeRouteStatus: true } : {}), ...(asOfDate ? { asOf: asOfDate } : {}) }));
+    const loadContext = (withLiveEta) => {
+      const options = { ...draftContextOptions(inboundMessage, withLiveEta), ...focusRecordOpt, ...(asOfDate ? { asOf: asOfDate } : {}) };
+      return customer ? ContextAggregator.getContextForCustomer(customer, options) : ContextAggregator.getFullCustomerContext(fromPhone, options);
+    };
     // Unanswered-text lane (GATE_SMS_UNANSWERED_REPLY; null while it is off):
     // a fingerprint of this customer's facts that a delayed send re-derives
     // and compares (sms-unanswered-reply.factsFingerprintFor). Taken BEFORE
@@ -7205,7 +7215,7 @@ async function draftShadowReply({
       requireReview,
     });
     // A text only a person should answer gets no card and no send from this lane either.
-    const deliveryMode = await require('./estimate-conversion-agent').deliveryModeUnlessHeld(routedMode, { customer, smsLogId, body: inboundMessage });
+    const deliveryMode = await require('./estimate-conversion-agent').deliveryModeUnlessHeld(routedMode, { customer, smsLogId, body: inboundMessage, joinedIds });
 
     // Deterministic comms-lint verdict for this draft, computed once and
     // used twice: recorded as flags on every row, and consulted before the
@@ -7568,6 +7578,7 @@ async function draftShadowReply({
 }
 
 module.exports = {
+  draftContextOptions,
   draftShadowReply,
   generateGroundedDraft,
   generateDraftOnce,

@@ -33,9 +33,9 @@ const SIDE_180 = { linearFt: '180', depthFt: '1', sides: '1' };
 const BOTH_180 = { linearFt: 180, depthFt: 1, sides: 2 };
 
 test.each([
-  [SIDE_60, 24, 191, 265],
-  [SIDE_180, 72, 276, 437],
-  [BOTH_180, 144, 510, 705],
+  [SIDE_60, 24, 191, 256],
+  [SIDE_180, 72, 276, 428],
+  [BOTH_180, 144, 510, 696],
 ])('%o takes %i gal: $%i with Crosscheck Plus, $%i with Termidor, in the server and the browser', (footers, gallons, crosscheck, termidor) => {
   const { calculateEstimate } = browserEngine();
   for (const [product, price] of [['talstar_p', crosscheck], ['termidor_sc', termidor]]) {
@@ -48,7 +48,7 @@ test.each([
 
 test('the house slab size on file never prices or labels a footer job', () => {
   const { line, result } = priced(BOTH_180, 'termidor_sc', { preslabSqft: 2400 });
-  expect(line).toMatchObject({ price: 705, slabSqFt: null });
+  expect(line).toMatchObject({ price: 696, slabSqFt: null });
   const row = [...mapV1ToLegacyShape(result).oneTime.items, ...mapV1ToLegacyShape(result).oneTime.specItems].find((item) => item.service === PRESLAB);
   expect(row.detail).toMatch(/^180 ft of footer, 1 ft deep, both sides \| Termidor/);
   expect(row.detail).not.toMatch(/\bsf\b/);

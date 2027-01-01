@@ -75,11 +75,11 @@ describe('Pre-Slab Gate OFF legacy behavior', () => {
   test('small through 13,500 sf keeps legacy treatment prices, 5h labor cap, and flat $170 extended warranty', () => {
     const slabs = [100, 1000, 2500, 5000, 8600, 10000, 13500];
     expect(slabs.map((sf) => pricePreSlabTermiticide({ slabSqFt: sf }, { productKey: 'termidor_sc', labelConfirmed: true }).price))
-      .toEqual([198, 513, 1087, 2044, 3339, 3813, 4998]);
+      .toEqual([191, 504, 1078, 2035, 3330, 3804, 4989]);
     expect(slabs.map((sf) => pricePreSlabTermiticide({ slabSqFt: sf }, { productKey: 'talstar_p', labelConfirmed: true }).price))
-      .toEqual([191, 361, 510, 579, 820, 884, 1044]);
+      .toEqual([191, 361, 510, 570, 812, 875, 1035]);
     expect(slabs.map((sf) => pricePreSlabTermiticide({ slabSqFt: sf }, { productKey: 'taurus_sc', labelConfirmed: true }).price))
-      .toEqual([191, 361, 701, 1271, 2011, 2269, 2913]);
+      .toEqual([191, 361, 692, 1262, 2002, 2260, 2904]);
 
     const large = pricePreSlabTermiticide(
       { slabSqFt: 13500 },
@@ -87,8 +87,8 @@ describe('Pre-Slab Gate OFF legacy behavior', () => {
     );
     expect(large.laborHrs).toBe(5);
     expect(large.warrantyExtendedPrice).toBe(170);
-    expect(large.treatmentPrice).toBe(4998);
-    expect(large.price).toBe(5168);
+    expect(large.treatmentPrice).toBe(4989);
+    expect(large.price).toBe(5159);
     expect(large.preSlabLargeRules).toBe(false);
     expect(large.largeSlabFloorApplied).toBe(false);
   });
@@ -204,7 +204,7 @@ describe('Pre-Slab replay invariance across gate flips and staff revisions', () 
       result: saved.serverResult,
     };
 
-    expect(saved.serverResult.oneTime.total).toBe(1044 + 170); // 1,214
+    expect(saved.serverResult.oneTime.total).toBe(1035 + 170); // 1,205
     expect(preSlabLargeRulesSignalForReplay(storedEstimateData)).toBe(false);
 
     // Now flip gate ON
@@ -214,14 +214,14 @@ describe('Pre-Slab replay invariance across gate flips and staff revisions', () 
     const freshLive = await realRecompute({ engineInputs: inputs });
     expect(freshLive.serverResult.oneTime.total).toBe(1620 + 720);
 
-    // Replaying stored quote with replaySavedPricingKnobs keeps pre-gate total ($1,214)
+    // Replaying stored quote with replaySavedPricingKnobs keeps pre-gate total ($1,205)
     const replayed = await realRecompute(storedEstimateData, { replaySavedPricingKnobs: true });
-    expect(replayed.serverResult.oneTime.total).toBe(1044 + 170);
+    expect(replayed.serverResult.oneTime.total).toBe(1035 + 170);
     const replayedLine = replayed.rawEngineResult.lineItems.find((li) => li.service === 'pre_slab_termiticide');
     expect(replayedLine.preSlabLargeRules).toBe(false);
     expect(replayedLine.laborHrs).toBe(5);
     expect(replayedLine.warrantyExtendedPrice).toBe(170);
-    expect(replayedLine.treatmentPrice).toBe(1044);
+    expect(replayedLine.treatmentPrice).toBe(1035);
 
     // Client cannot forge preSlabLargeRulesReplay on a fresh unstored save
     const sanitized = sanitizeClientIdentityFields({ ...inputs, preSlabLargeRulesReplay: false });
@@ -238,14 +238,14 @@ describe('Pre-Slab replay invariance across gate flips and staff revisions', () 
       result: saved.serverResult,
     };
 
-    expect(saved.serverResult.oneTime.total).toBe(5176 + 720);
+    expect(saved.serverResult.oneTime.total).toBe(5167 + 720);
     expect(preSlabLargeRulesSignalForReplay(storedEstimateData)).toBe(true);
 
     // Roll gate back OFF
     delete process.env.GATE_PRESLAB_LARGE_RULES;
 
     const replayed = await realRecompute(storedEstimateData, { replaySavedPricingKnobs: true });
-    expect(replayed.serverResult.oneTime.total).toBe(5176 + 720);
+    expect(replayed.serverResult.oneTime.total).toBe(5167 + 720);
     const replayedLine = replayed.rawEngineResult.lineItems.find((li) => li.service === 'pre_slab_termiticide');
     expect(replayedLine.preSlabLargeRules).toBe(true);
     expect(replayedLine.laborHrs).toBe(7.7);
@@ -276,7 +276,7 @@ describe('Pre-Slab replay invariance across gate flips and staff revisions', () 
 
     process.env.GATE_PRESLAB_LARGE_RULES = 'true';
 
-    // Unrelated edit (e.g. adding wasp service): pre-slab keeps $1,214
+    // Unrelated edit (e.g. adding wasp service): pre-slab keeps $1,205
     const revisedUnchanged = applyUnchangedRevisionPricingKnobs(
       basePreSlabEngineInputs({ extraServices: { wasp: { nestCount: 1 } } }),
       storedData,
@@ -285,7 +285,7 @@ describe('Pre-Slab replay invariance across gate flips and staff revisions', () 
     expect(revisedUnchanged.preSlabLargeRulesReplay).toBe(false);
     const unchangedEngine = generateEstimate(revisedUnchanged);
     const unchangedPs = unchangedEngine.lineItems.find((li) => li.service === 'pre_slab_termiticide');
-    expect(unchangedPs.price).toBe(1044 + 170);
+    expect(unchangedPs.price).toBe(1035 + 170);
 
     // Changing slabSqFt drops pin and prices under live gate ($1,620 + $720)
     const revisedSqFt = applyUnchangedRevisionPricingKnobs(
@@ -373,7 +373,7 @@ describe('Pre-Slab replay invariance across gate flips and staff revisions', () 
     });
     const replayPs = forgedReplay.lineItems.find((li) => li.service === 'pre_slab_termiticide');
     expect(replayPs.preSlabLargeRules).toBe(false);
-    expect(replayPs.price).toBe(1044 + 170);
+    expect(replayPs.price).toBe(1035 + 170);
   });
 });
 

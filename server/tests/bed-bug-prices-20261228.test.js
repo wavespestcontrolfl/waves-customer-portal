@@ -12,6 +12,8 @@ const { applyUnchangedRevisionPricingKnobs } = require('../services/estimate-tre
 const { sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
 const { extractEngineInputs } = require('../routes/estimate-public');
 const { buildEstimateSendSnapshot } = require('../routes/admin-estimates');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const JOB = { rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' };
 const input = (bedBug, extra = {}) => ({ homeSqFt: 1500, stories: 1, lotSqFt: 7500, propertyType: 'single_family', ...extra, services: { bedBug: { ...JOB, ...bedBug } } });

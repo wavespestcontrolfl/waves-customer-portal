@@ -35,6 +35,11 @@ const AERIAL_URL = 'https://www.mymanatee.org/gisimg/rest/services/2025/AERIAL_2
 const PAO_QUERY_URL = 'https://gis.manateepao.gov/arcgis/rest/services/Website/WebLayers/MapServer/0/query';
 const WORKER_PATH = path.join(__dirname, 'manatee-pixel-turf-worker.js');
 
+// Sizes counted from a photo of one lot, with the street strip kept apart. They hold only for that lot.
+const COUNTED_METHODS = new Set(['manatee_aerial_pixel', 'county_photo_height']);
+// lawn-height.js has already sized this home, so this older Manatee count stays out of it.
+const sizedFromHeights = (enriched) => enriched.turfMethod === 'county_photo_height';
+
 let activeWorkers = 0;
 
 function isCoordPair(pt) {
@@ -469,6 +474,7 @@ function buildPixelEnrichedPatch(pixelTurf, enriched, diag) {
 function liveEligibilityReason(lookupResult) {
   if (!lookupResult?.enriched || !lookupResult?.propertyRecord?._parcel) return 'missing_parcel';
   if (lookupResult?.meta?.cache === 'hit') return 'cache_hit';
+  if (sizedFromHeights(lookupResult.enriched)) return 'sized_from_heights';
   if (lookupResult.enriched.measuredTurfSf != null) return 'measured_override';
   if (lookupResult.enriched.turfObservation === 'unobservable') return 'unobservable';
   const elig = checkEligibility({
@@ -541,7 +547,7 @@ function passesLiveSanityGuards(shadow, enriched) {
   return sanityFailureReason(shadow, enriched) === null;
 }
 
-function applyPixelTurfToEnriched(enriched, pixelTurf) {
+function applyPixelTurfToEnriched(enriched, pixelTurf, turfMethod = 'manatee_aerial_pixel') {
   const normalized = {
     ...pixelTurf,
     flightYear: pixelTurf.flightYear || FLIGHT_YEAR,
@@ -549,7 +555,7 @@ function applyPixelTurfToEnriched(enriched, pixelTurf) {
   };
   enriched.estimatedTurfSf = normalized.totalSf;
   enriched.turfSource = 'vision';
-  enriched.turfMethod = 'manatee_aerial_pixel';
+  enriched.turfMethod = turfMethod;
   enriched.turfCappedToParcel = false;
   enriched.pixelTurf = normalized;
   // In-lot area already passed the county in-lot ceiling check; include accepted curb strip
@@ -563,7 +569,7 @@ function applyPixelTurfToEnriched(enriched, pixelTurf) {
 function canReapplyStoredPixelTurf(lookupResult) {
   const stored = lookupResult?.propertyRecord?._pixelTurf;
   const enriched = lookupResult?.enriched;
-  if (!stored || !enriched) return false;
+  if (!stored || !enriched || sizedFromHeights(enriched)) return false;
   if (enriched.measuredTurfSf != null || enriched.turfObservation === 'unobservable') return false;
   if (!isStoredVersionCompatible(stored)) return false;
   if (!checkEligibility({ parcel: lookupResult.propertyRecord._parcel, enriched }).ok) return false;
@@ -727,7 +733,7 @@ function attachDeferredManateePixelTurf(address, lookupResult, prefetch, opts = 
 }
 
 function isCacheHitRecordEligibleForRetry(record, enriched) {
-  if (!record?._parcel || !enriched) return false;
+  if (!record?._parcel || !enriched || sizedFromHeights(enriched)) return false;
   if (record._pixelTurf && isStoredVersionCompatible(record._pixelTurf)) return false;
   if (enriched.measuredTurfSf != null || enriched.turfObservation === 'unobservable') return false;
   return checkEligibility({ parcel: record._parcel, enriched }).ok;
@@ -791,7 +797,7 @@ function maybeScheduleCacheHitPixelTurfRetry(address, lookupResult, options = {}
  * the requested lot differs from the lookup's measured lot.
  */
 function isPixelTurfLotStale(profile, lotSqFt) {
-  if (profile?.turfMethod !== 'manatee_aerial_pixel') return false;
+  if (!COUNTED_METHODS.has(profile?.turfMethod)) return false;
   const origLot = Number(profile.pixelTurf?.lookupLotSqFt || profile.lotSqFt);
   return origLot > 0 && Math.abs(Number(lotSqFt) - origLot) > 1;
 }
@@ -800,7 +806,7 @@ function resolvePixelTurfFieldsForEngine(profile, lotSqFt) {
   if (isPixelTurfLotStale(profile, lotSqFt)) {
     return { estimatedTurfSf: undefined, turfSource: null, pixelTurfStripSf: undefined };
   }
-  const strip = profile?.turfMethod === 'manatee_aerial_pixel' && Number(profile.pixelTurf?.stripSf) > 0
+  const strip = COUNTED_METHODS.has(profile?.turfMethod) && Number(profile.pixelTurf?.stripSf) > 0
     ? Number(profile.pixelTurf.stripSf)
     : undefined;
   return {
@@ -822,6 +828,7 @@ function applyTrustedTurfToPublicEngineInput(engineInput, trustedTurf, lot, cond
 }
 
 module.exports = {
+  applyPixelTurfToEnriched,
   checkEligibility,
   runManateePixelTurfShadow,
   scheduleManateePixelTurfShadow,

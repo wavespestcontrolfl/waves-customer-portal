@@ -528,7 +528,7 @@ describe('GET /admin/estimates outline summaries', () => {
     base('e-pest', { service_interest: 'Pest Control' }),
   ];
   const outlines = [
-    outline('ts-packet', 'tree_shrub', '2026-10-26T12:00:00Z', { content_library_version: 'ts-v1-copy-2', protocol_version: 'old-ts-protocol' }),
+    outline('ts-packet', 'tree_shrub', '2026-10-26T12:00:00Z', { content_library_version: 'ts-v1-copy-3', protocol_version: 'old-ts-protocol' }),
     outline('lawn-packet', 'lawn_care', '2026-10-25T12:00:00Z'),
   ];
 
@@ -554,7 +554,7 @@ describe('GET /admin/estimates outline summaries', () => {
       expect(byId['e-ts'].treeShrubOutlineAvailable).toBe(true);
       expect(byId['e-ts'].treeShrubServiceOutline).toEqual(expect.objectContaining({
         id: 'ts-packet',
-        currentContentLibraryVersion: 'ts-v1-copy-2',
+        currentContentLibraryVersion: 'ts-v1-copy-3',
         staleReasons: ['protocol updated'],
       }));
       expect(byId['e-pest'].treeShrubOutlineAvailable).toBe(false);

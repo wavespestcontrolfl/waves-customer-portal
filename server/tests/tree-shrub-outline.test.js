@@ -109,7 +109,7 @@ describe('the Tree & Shrub packet', () => {
     expect(result.content.property).toEqual(expect.objectContaining({ turfType: null, programLabel: 'One program for every landscape' }));
     expect(result.meta).toEqual(expect.objectContaining({
       serviceLine: 'tree_shrub',
-      contentLibraryVersion: 'ts-v1-copy-2',
+      contentLibraryVersion: 'ts-v1-copy-3',
       protocolVersion: PROTOCOLS.tree_shrub.version,
     }));
     expect(result.inputSnapshot.serviceLine).toBe('tree_shrub');
@@ -154,18 +154,18 @@ describe('the month list', () => {
   test('each month’s steps come from its protocol card', () => {
     // A protocol edit that changes a month's steps shows up here first.
     const expected = {
-      Jan: [['barrier', 'feeding'], ['insects', 'micros']],
-      Feb: [['barrier', 'feeding'], ['insects', 'micros']],
-      Mar: [['barrier', 'feeding'], ['insects', 'disease']],
-      Apr: [['barrier', 'feeding'], ['insects']],
-      May: [['barrier', 'feeding'], ['insects', 'micros']],
-      Jun: [['barrier', 'feeding'], ['insects', 'micros', 'disease']],
-      Jul: [['inspection', 'barrier', 'feeding'], ['insects']],
-      Aug: [['barrier', 'feeding'], ['insects']],
-      Sep: [['barrier', 'feeding'], ['insects', 'micros']],
-      Oct: [['barrier', 'feeding'], ['insects', 'disease']],
-      Nov: [['barrier', 'feeding'], ['insects', 'micros']],
-      Dec: [['barrier', 'feeding'], ['insects', 'micros']],
+      Jan: [['feeding'], ['insects', 'micros']],
+      Feb: [['feeding'], ['insects', 'micros']],
+      Mar: [['feeding'], ['insects', 'disease']],
+      Apr: [['feeding'], ['insects']],
+      May: [['feeding'], ['insects', 'micros']],
+      Jun: [['feeding'], ['insects', 'micros', 'disease']],
+      Jul: [['inspection', 'feeding'], ['insects']],
+      Aug: [['feeding'], ['insects']],
+      Sep: [['feeding'], ['insects', 'micros']],
+      Oct: [['feeding'], ['insects', 'disease']],
+      Nov: [['feeding'], ['insects', 'micros']],
+      Dec: [['feeding'], ['insects', 'micros']],
     };
     for (const visit of PROTOCOLS.tree_shrub.visits) {
       const [main, asNeeded] = expected[visit.month];
@@ -213,16 +213,16 @@ describe('the product list', () => {
 
   test('names with an active ingredient, no rate, price or supplier code, no deactivated Copper, and drops retired products', async () => {
     const products = section(await build(), 'products');
-    expect(products.visual.items.map((item) => item.key)).toEqual(['barrier', 'feeding', 'micros', 'insects', 'disease']);
+    expect(products.visual.items.map((item) => item.key)).toEqual(['feeding', 'micros', 'insects', 'disease']);
     const text = products.bullets.join(' ');
     expect(text).not.toMatch(/\d\s*(fl\s*)?oz\b|\d\s*lb\b|\/\s*1,?000|\$|#\d|gal\b/i);
     expect(text).not.toMatch(/dominion|organic|copper/i);
-    expect(text).toMatch(/Snapshot 2\.5TG \(trifluralin \+ isoxaben\)/);
+    expect(JSON.stringify(await build())).not.toMatch(/snapshot 2|weed barrier/i);
     expect(text).toContain('Merit 2F (imidacloprid) and Zylam (dinotefuran), root-zone only where the same pest has come back');
 
     const retiredCatalog = TS_TEST_CATALOG.map((row) => (row.name === 'Reliant Systemic Fungicide' ? { ...row, active: false } : row));
     const withoutReliant = section(await build({ catalog: retiredCatalog }), 'products');
-    expect(withoutReliant.visual.items.map((item) => item.key)).toEqual(['barrier', 'feeding', 'micros', 'insects']);
+    expect(withoutReliant.visual.items.map((item) => item.key)).toEqual(['feeding', 'micros', 'insects']);
 
     const failedRead = await build({ catalogFails: true });
     expect(section(failedRead, 'products')).toBeUndefined();

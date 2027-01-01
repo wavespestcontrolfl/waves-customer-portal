@@ -360,4 +360,4 @@ async function loadVisitBilled(db, svc, record, disposition) {
   }
 }
 
-module.exports = { loadDisposition, loadVisitBilled, splitBill, scheduledServiceKey, serviceFamilyForCosting };
+module.exports = { lineOwnVisitId, loadDisposition, loadVisitBilled, splitBill, scheduledServiceKey, serviceFamilyForCosting };
