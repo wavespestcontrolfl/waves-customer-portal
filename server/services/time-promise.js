@@ -47,7 +47,7 @@ const MOVE_NOTICE_STAMP = 'move_notice_at';
  *  that is not a day promise). */
 function promiseMetaOf(meta) {
   // A held text about several linked jobs (admin-schedule.js linkedNotice) keeps each job's own record, whatever it promised.
-  const out = meta?.linked_slots ? { digest_members: meta.digest_members, digest_service_ids: meta.digest_service_ids, linked_scheduled_service_ids: meta.linked_scheduled_service_ids, [MOVE_NOTICE_STAMP]: meta[MOVE_NOTICE_STAMP] } : {};
+  const out = meta?.linked_slots ? { digest_members: meta.digest_members, digest_service_ids: meta.digest_service_ids, linked_scheduled_service_ids: meta.linked_scheduled_service_ids, [MOVE_NOTICE_STAMP]: meta[MOVE_NOTICE_STAMP], guard_slot_ms: meta.linked_slots[0].guard_slot_ms } : {};
   if (!meta || meta.promise_level !== 'day') return out;
   for (const key of [...PROMISE_META_KEYS, MOVE_NOTICE_STAMP]) if (meta[key] !== undefined && meta[key] !== null) out[key] = meta[key];
   return out;

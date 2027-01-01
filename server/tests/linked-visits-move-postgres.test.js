@@ -285,6 +285,10 @@ postgres('moving linked jobs together', () => {
       await trx('scheduled_services').where({ id: lawn.id }).update({ window_start: '09:00', window_end: '10:00' });
       await bounce();
       expect(emailed().map(([id]) => id)).toEqual([pest.id]);
+      // Sent back for a new time: it still holds the old one, which is no longer true.
+      await trx('scheduled_services').where({ id: pest.id }).update({ status: 'rescheduled' });
+      await bounce();
+      expect(emailed()).toEqual([]);
     });
   });
 
@@ -477,6 +481,35 @@ postgres('moving linked jobs together', () => {
     expect(await moveBoth({ stamp })).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
   });
 
+  const techOf = async (job) => (await trx('scheduled_services').where({ id: job.id }).first('technician_id')).technician_id;
+  test('a drag onto another technician takes both jobs there, and sent again it is already done', async () => {
+    const { stamp } = await offer();
+    const other = (await staff('technician')).id;
+    const drag = { stamp, newDate: day, newWindow: '10:00-11:00', reasonCode: 'dispatch_drag', notifyCustomer: false, scope: 'this_only', technicianId: other };
+    expect((await call(`${lawn.id}/move-together`, drag)).body.ids).toHaveLength(2);
+    expect([await slot(lawn), await slot(pest), await techOf(lawn), await techOf(pest)]).toEqual([`${day} 10:00-11:00`, `${day} 11:00-12:00`, other, other]);
+    expect(await call(`${lawn.id}/move-together`, drag)).toMatchObject({ status: 200, body: { ids: [] } });
+    expect((await call(`${lawn.id}/move-together`, { ...drag, technicianId: null })).status).toBe(409);
+    expect(await techOf(pest)).toBe(other);
+  });
+
+  test('a job another technician has keeps them when its linked job goes to a new one', async () => {
+    const own = (await staff('technician')).id;
+    await trx('scheduled_services').where({ id: pest.id }).update({ technician_id: own });
+    const choice = { service_date: day, unlinked: false, visit_group: randomUUID(), chosen_by: mockStaff.id };
+    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ ...choice, scheduled_service_id: job.id })));
+    const other = (await staff('technician')).id;
+    expect((await moveBoth({ technicianId: other })).status).toBe(200);
+    expect([await techOf(lawn), await techOf(pest)]).toEqual([other, own]);
+  });
+
+  test('a technician who is not available moves neither job', async () => {
+    const gone = (await staff('technician')).id;
+    await trx('technicians').where({ id: gone }).update({ active: false });
+    expect(await moveBoth({ technicianId: gone })).toMatchObject({ status: 409, body: { error: 'Technician is inactive' } });
+    expect([await slot(lawn), await slot(pest)]).toEqual([`${day} 08:00-09:00`, `${day} 09:00-10:00`]);
+  });
+
   test('a reminder that already names both jobs does not name one twice', async () => {
     await trx('appointment_reminders').where({ scheduled_service_id: lawn.id }).update({ service_type: 'Lawn Care & Pest Control' });
     await moveBoth({ newDate: day });
@@ -508,7 +541,7 @@ postgres('moving linked jobs together', () => {
     const held = { scheduled_service_id: lawn.id, slot_scheduled_date: day, slot_window_start: '13:00', customer_id: customerId, to_phone: '+19415550124', replay_purpose: 'appointment_confirmation', ...metadata.linked_replay };
     expect(held.linked_scheduled_service_ids).toEqual([lawn.id, pest.id]);
     // The same notice as the text already sent, so two bounces of one move are one email.
-    expect(require('../services/time-promise').promiseMetaOf(held).move_notice_at).toBe(metadata.move_notice_at);
+    expect(require('../services/time-promise').promiseMetaOf(held)).toMatchObject({ move_notice_at: metadata.move_notice_at, guard_slot_ms: parseETDateTime(`${day}T13:00`).getTime() });
     // What the morning send records, so a bounce emails each job its own time.
     expect(require('../services/time-promise').promiseMetaOf(held).digest_members.map((one) => [one.scheduled_service_id, one.service_label])).toEqual([[lawn.id, expect.any(String)], [pest.id, expect.any(String)]]);
     expect((await recheckDeferredReplay('appointment_notice_contact_deferred', held)).reason).not.toBe('slot-moved');

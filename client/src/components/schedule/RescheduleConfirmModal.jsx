@@ -5,8 +5,9 @@
 //
 // The parent grid is responsible for optimistic UI (moving the block
 // visually) — this modal only confirms and commits via onConfirm
-// (called with { notificationType, scope, lockFields?, seriesAck?, seriesAckIds?, target? }),
-// or tells the parent to revert via onCancel.
+// (called with { notificationType, scope, lockFields?, seriesAck?, seriesAckIds?, target?, stamp? }),
+// or tells the parent to revert via onCancel(stale): true when the linked jobs are
+// no longer where the grid shows them, so it reads them again.
 //
 // A drop that only changes the technician books nothing new and texts nobody:
 // it shows no lock switch and no text choice, and carries no `lockFields`.
@@ -17,6 +18,9 @@
 // follow the tapped time, and nothing saves until the confirm button.
 // onConfirm then carries `target` ({ date, window }), which the grid saves
 // in place of the drop.
+//
+// Linked jobs (owner 2026-12-30): a move of one offers all of them or only this one. `stamp` = all, saved by linkedJobs.jsx
+// saveMove. A change of technician at the same hour stays one job.
 //
 // Collective series moves (GATE_ADMIN_COLLECTIVE_MOVE, owner ruling
 // 2026-08-28): with the gate on, a date move of a recurring visit shifts its
@@ -33,6 +37,7 @@ import { formatETDateOnly } from '../../lib/timezone';
 import { lockMoveFields, lockSeed } from './AutoDispatchLockSwitch';
 import MoveNotificationSection, { rescheduleTimePromiseBlocked } from './TimePromiseChoice';
 import { useOfficeFields } from './useHydratedOfficeService';
+import { LinkedMoveButtons, LinkedMoveLines, linkedFooter, useLinkedJobs } from './linkedJobs';
 import { useSlotConflicts } from './useSlotConflicts';
 import SlotConflictNotice from './SlotConflictNotice';
 import { useBestTimes } from './useBestTimes';
@@ -240,15 +245,24 @@ function SeriesLine({ plan }) {
   );
 }
 
-function ConfirmFooter({ labels, busy, blocked, awaiting, seriesChooser, onCancel, onSubmit }) {
+function ConfirmFooter({ labels, busy, blocked, awaiting, seriesChooser, linked, serviceId, onCancel, onSubmit }) {
+  const { together } = linked;
+  const off = busy || blocked || Boolean(linked.hold);
+  const cancel = <Button variant="ghost" onClick={onCancel} disabled={busy}>{labels.cancel}</Button>;
   return (
-    <DialogFooter>
-      <Button variant="ghost" onClick={onCancel} disabled={busy}>{labels.cancel}</Button>
-      {seriesChooser && <Button onClick={() => onSubmit('series')} disabled={busy || blocked}>Reschedule series</Button>}
-      <Button onClick={() => onSubmit('this_only')} disabled={busy || blocked || awaiting}>{labels.primary}</Button>
+    <DialogFooter className={linkedFooter(linked)}>
+      {!together && cancel}
+      {seriesChooser && <Button onClick={() => onSubmit('series')} disabled={off}>Reschedule series</Button>}
+      {together
+        ? <LinkedMoveButtons together={together} serviceId={serviceId} disabled={off || awaiting} onBoth={() => onSubmit('this_only', together.stamp)} onOne={() => onSubmit('this_only')} />
+        : <Button onClick={() => onSubmit('this_only')} disabled={off || awaiting}>{labels.primary}</Button>}
+      {together && cancel}
     </DialogFooter>
   );
 }
+
+// The slot the block was dragged from, as the linked jobs are checked against: "2027-01-04 08:00".
+const draggedFrom = (date, min) => (dateOrNull(date) && min != null ? `${date} ${hhmm(min)}` : null);
 
 function ConfirmMove({
   customerName, fromDate, fromMinutes, toDate, toMinutes, toWindow, isRecurring,
@@ -265,7 +279,9 @@ function ConfirmMove({
   const [picked, setPicked] = useState(null);
   const land = picked || { date: toDate, startMin: toMinutes, window: toWindow, unmoved: false };
   const sameSlot = land.date === fromDate && land.startMin === fromMinutes;
-  const choices = useMoveChoices(service, !!technicianChange && sameSlot);
+  const reassignOnly = !!technicianChange && sameSlot;
+  const choices = useMoveChoices(service, reassignOnly);
+  const linked = useLinkedJobs(service.id, reassignOnly ? null : 'move-together', draggedFrom(fromDate, fromMinutes));
   const plan = useSeriesPlan({ serviceId: service.id, newDate: land.date, isRecurring });
   const checks = useLandingChecks({ land, service, technicianId, durationMinutes });
 
@@ -281,7 +297,7 @@ function ConfirmMove({
     plan.setStaleAck('');
   };
 
-  const submit = async (scope) => {
+  const submit = async (scope, stamp) => {
     setBusy(true);
     try {
       await onConfirm({
@@ -290,6 +306,7 @@ function ConfirmMove({
         // The ack is bound to the previewed occurrence set; an explicit
         // "Reschedule series" needs none (scope 'series' is its own path).
         ...(scope === 'series' ? {} : seriesAckPayload(plan.preview)),
+        ...(stamp ? { stamp } : {}),
         ...(picked ? { target: { date: picked.date, window: picked.window } } : {}),
       });
     } catch (err) {
@@ -301,24 +318,25 @@ function ConfirmMove({
     }
   };
 
-  const close = busy ? undefined : onCancel;
+  const cancel = () => onCancel(linked.moved === true);
   return (
     <UiSurface density="comfortable">
-      <Dialog open className="admin-shell-v2 staff-visit-move" onClose={close} aria-label="Reschedule appointment">
+      <Dialog open className="admin-shell-v2 staff-visit-move" onClose={busy ? undefined : cancel} aria-label="Reschedule appointment">
         <DialogHeader><DialogTitle>Reschedule</DialogTitle></DialogHeader>
         <DialogBody className="space-y-4">
           <MoveSummary
             customerName={customerName} technicianChange={technicianChange}
             from={slotLabel(fromDate, fromMinutes)} to={slotLabel(land.date, land.startMin)}
           />
-          {!(technicianChange && sameSlot) && <MoveChoices office={choices.office} controls={choices.controls} busy={busy} />}
+          {!reassignOnly && <MoveChoices office={choices.office} controls={choices.controls} busy={busy} />}
+          <LinkedMoveLines linked={linked} serviceId={service.id} newDay={land.date !== fromDate} />
           <SeriesLine plan={plan} />
           <LandingChecks checks={checks} land={land} technicianId={technicianId} onPick={pickTimes && !busy ? pickTime : undefined} />
         </DialogBody>
         <ConfirmFooter
           labels={confirmButtonLabels(checks.conflicts, busy, plan.collective)}
           busy={busy} blocked={choices.blocked || land.unmoved} awaiting={plan.awaiting}
-          seriesChooser={plan.chooser} onCancel={onCancel} onSubmit={submit}
+          seriesChooser={plan.chooser} linked={linked} serviceId={service.id} onCancel={cancel} onSubmit={submit}
         />
       </Dialog>
     </UiSurface>
