@@ -119,9 +119,10 @@ async function openHour(svc, { window, room, ids, date, config }) {
 
 // The mover checks each job's own length against everybody else's visits; the room one technician's jobs need together is
 // checked here, with the days locked and on the routes they go to.
-async function assertRoomForAll(trx, planned, locked, date) {
-  // The lengths as they are now.
-  const plans = planned.map((plan) => ({ ...plan, job: locked.find((job) => same(job.id, plan.job.id)) }));
+async function assertRoomForAll(trx, plans, locked, date) {
+  // A length changed meanwhile: the day's open hours were read for the old one.
+  const lengthOf = (job) => Number(job.estimated_duration_minutes) || 0;
+  if (plans.some(({ job }) => lengthOf(locked.find((now) => same(now.id, job.id))) !== lengthOf(job))) throw listChanged();
   const excludeServiceIds = plans.map(({ job }) => job.id);
   const hhmm = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
   for (const plan of plans) {

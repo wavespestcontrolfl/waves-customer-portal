@@ -217,9 +217,8 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
 
   test('a job that got longer while it waited for the locks: nothing moves', async () => {
     await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00' });
-    await neighbor('16:00');
     const longer = () => trx('scheduled_services').where({ id: pest.id }).update({ estimated_duration_minutes: 180 });
-    expect(await asItLocks(longer, () => both(lawn, '13:00'))).toMatchObject({ status: 409 });
+    expect(await asItLocks(longer, () => both(lawn, '13:00'))).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
     expect(await places()).toEqual([STAYED[0], STAYED[0]]);
   });
 
