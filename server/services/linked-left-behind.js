@@ -33,8 +33,9 @@ async function openVisits(conn, customerId) {
 }
 
 // Minutes from `stayed` to where `gone` started before a move took it off that day, or null when they were not one visit: too far
-// apart without the office's own Link, or `stayed` was booked there or came there only after `gone` had left. Both hours are those
-// of that moment: the first change to `stayed` since then says where it was.
+// apart or with another technician without the office's own Link, or `stayed` was booked there or came there only after `gone` had
+// left. Hours and technicians are those of that moment: the first move of `stayed` since then says what it had. A row from before
+// the technician was kept (2027-01-01) does not know: the two have the same one today, and the office decides.
 function distance(gone, stayed) {
   const move = gone.left.find((one) => dateOnlyString(one.original_date) === stayed.day);
   const was = move && stayed.since <= move.created_at ? parseWindowMinutes(move.original_window) : null;
@@ -42,7 +43,8 @@ function distance(gone, stayed) {
   const since = stayed.moves.filter((one) => one.created_at > move.created_at).pop();
   const gap = was - (parseWindowMinutes(since?.original_window) ?? stayed.from);
   const byHand = Boolean(gone.visit_group) && gone.visit_group === stayed.visit_group;
-  return byHand || Math.abs(gap) <= MAX_DRIVEWAY_WINDOW_GAP_MIN ? gap : null;
+  const sameHands = same(move.occurrence_technician_id ?? gone.technician_id, since?.occurrence_technician_id ?? stayed.technician_id);
+  return byHand || (sameHands && Math.abs(gap) <= MAX_DRIVEWAY_WINDOW_GAP_MIN) ? gap : null;
 }
 
 // Hours staff may book, still ahead: the mover refuses any other.

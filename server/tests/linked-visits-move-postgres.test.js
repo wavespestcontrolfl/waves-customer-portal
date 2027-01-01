@@ -751,6 +751,15 @@ postgres('moving linked jobs together', () => {
       expect(await behind(lawn)).toBeUndefined();
     });
 
+    test('never for two jobs that had different technicians when one left', async () => {
+      const other = (await staff('technician')).id;
+      await trx('scheduled_services').where({ id: lawn.id }).update({ technician_id: other });
+      await moveOne(lawn, next);
+      await trx('scheduled_services').where({ id: lawn.id }).update({ technician_id: pest.technician_id });
+      expect(await trx('reschedule_log').where({ scheduled_service_id: lawn.id }).first('occurrence_technician_id')).toEqual({ occurrence_technician_id: other });
+      expect([await behind(lawn), await behind(pest)]).toEqual([undefined, undefined]);
+    });
+
     test('not offered at an hour staff cannot book', async () => {
       await moveOne(lawn, next, '19:00-20:00');
       expect(await behind(lawn)).toBeUndefined();
