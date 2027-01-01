@@ -572,10 +572,10 @@ function programRateFor(item, programRows) {
   return { ratePer1000: rate, rateUnit: row.rateUnit, ...water };
 }
 
-// A fire ant mound takes its own ounces, whatever water they go in.
-function moundDoseOf(item, programRows) {
-  const { flOzPerMound } = programRows?.get(String(item.product.id))?.gates || {};
-  return flOzPerMound ? { flOzPerMound } : {};
+// What a pest takes that is not the row's own rate: a fire ant mound's ounces, whatever water they go in, and Arena's rate on grubs.
+function pestDosesOf(item, programRows) {
+  const { flOzPerMound, grubRatePer1000 } = programRows?.get(String(item.product.id))?.gates || {};
+  return { ...(flOzPerMound && { flOzPerMound }), ...(grubRatePer1000 && { grubRatePer1000 }) };
 }
 
 // The water a spray's rate goes down in (owner 2026-12-26: every spray reads per gallon, amount = gallons / carrier x rate):
@@ -972,7 +972,7 @@ async function sheetPlanned({ plan, items, addOns }, knex) {
       ratePer1000: item.mix?.ratePer1000 ?? null,
       rateUnit: item.mix?.rateUnit ?? null,
       ...programRateFor(item, programRows),
-      ...moundDoseOf(item, programRows),
+      ...pestDosesOf(item, programRows),
       ...nitrogenNoteOf(item),
       approvedForReport: entry.approvedForReport,
       wateringRule: entry.rule,

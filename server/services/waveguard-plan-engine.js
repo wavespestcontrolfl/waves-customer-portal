@@ -807,6 +807,7 @@ function v13SpotReference(row, product) {
   const gates = row.gates || {};
   const perThousand = (rate, unit) => (Number(rate) > 0 ? `Label rate ${[rate, unit].filter(Boolean).join(' ')} per 1,000 sq ft` : null);
   return (gates.concentration ? `Label concentration ${gates.concentration}` : null)
+    || (gates.flOzPerMound && !row.ratePer1000 ? `${gates.flOzPerMound} fl oz on each mound` : null)
     || perThousand(row.ratePer1000, row.rateUnit)
     || (gates.rateRange ? `Label rate ${gates.rateRange}` : null)
     || perThousand(product?.default_rate_per_1000, product?.rate_unit);
@@ -2488,6 +2489,9 @@ function v13UnavailableField(line) {
   return { reason, ...(line.state === 'held' ? { kind: CITY_HOLD_KIND } : {}) };
 }
 
+// What a pest takes that is not the row's own rate: Arena's on grubs, and the ounces of a fire ant mound, whatever water they go in.
+const pestDosesOf = ({ grubRatePer1000, flOzPerMound } = {}) => ({ ...(grubRatePer1000 && { grubRatePer1000 }), ...(flOzPerMound && { flOzPerMound }) });
+
 function v13SpotField(row, product) {
   return {
     note: 'Spot: enter the area treated and the amount used.',
@@ -2495,6 +2499,7 @@ function v13SpotField(row, product) {
     ratePer1000: Number(row?.ratePer1000) > 0 ? Number(row.ratePer1000) : null,
     rateUnit: Number(row?.ratePer1000) > 0 ? row.rateUnit || null : null,
     carrierGalPer1000: Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : null,
+    ...pestDosesOf(row?.gates),
   };
 }
 
@@ -2752,9 +2757,8 @@ async function buildPlanForService(serviceId, options = {}) {
   const v13Limit = v13Active ? await v13Limits(knex, service, serviceDate, candidateItems, { strict, rows: v13Rows, targets: nutrientTargets, lawnReads }) : { capped: new Map(), warnings: [] };
   // The catch-up is settled before anything reads the lines again (settleCatchUpLines).
   const catchUp = settleCatchUpLines({ items: candidateItems, v13Active, v13Rows, v13Limit, structuredProtocol });
-  candidateItems = catchUp.items;
+  ({ items: candidateItems, protocol: structuredProtocol } = catchUp);
   plannedCandidateItems = candidateItems.filter((item) => item.selected);
-  structuredProtocol = catchUp.protocol;
   const catchUpKept = candidateItems.some(roundsCatchUp.isCatchUpItem);
   const cappedProducts = v13Limit.capped;
   const v13LineOf = (item) => (v13Active && item.product ? v13LineState(item.product, v13Rows, cappedProducts, gateContext, item) : null);

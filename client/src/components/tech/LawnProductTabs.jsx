@@ -128,8 +128,8 @@ function TankAsks({ tank, names, boxed, lawnSqft, locked, onArea, onGallons, onA
   );
 }
 
-// What the products of the open section ask (`isHere`): first the fire ant mounds one drenched, which work out its amount. A tank it shares with another section is one question, for every product in it.
-function TabAsks({ entries: all, isHere, boxed, onChange, onMounds, ...asks }) {
+// What the products of the open section ask (`isHere`): first the fire ant mounds one drenched, or whether one went on grubs: both work out its amount. A tank it shares with another section is one question, for every product in it.
+function TabAsks({ entries: all, isHere, boxed, onChange, onMounds, onGrubs, ...asks }) {
   const entries = all.filter(isHere);
   const keys = [...new Set(entries.filter((entry) => entry.byGallons).map(({ row }) => tankKeyOf(row)))];
   const tanks = keys.map((key) => all.filter((entry) => entry.byGallons && tankKeyOf(entry.row) === key));
@@ -138,6 +138,9 @@ function TabAsks({ entries: all, isHere, boxed, onChange, onMounds, ...asks }) {
     <>
       {entries.filter(({ row }) => takesMounds(row)).map((entry) => (
         <ValueRow key={entry.row.productId} label="Fire ant mounds" min="1" disabled={asks.locked} value={entry.row.mounds ?? ''} onChange={(e) => onMounds(entry, e.target.value)} />
+      ))}
+      {entries.filter(({ row }) => row.plannedGrubRatePer1000).map((entry) => (
+        <OwnMix key={entry.row.productId} label={`${fieldName(entry.row.name)} on grubs`} checked={!!entry.row.forGrubs} locked={asks.locked} onChange={() => onGrubs(entry)} />
       ))}
       {tanks.map((tank) => <TankAsks key={tankKeyOf(tank[0].row)} tank={tank} names={tanks.length > 1 && namesOf(tank)} boxed={boxed} {...asks} />)}
       {entries.filter((entry) => !entry.byGallons).map((entry) => <Amount key={entry.row.productId} entry={entry} {...asks} />)}
@@ -153,9 +156,9 @@ function TabAsks({ entries: all, isHere, boxed, onChange, onMounds, ...asks }) {
  * `heldIds`: what this lawn is held from, or for mapped take-all areas only. `lawnSize`: the lawn's own square feet, asked with the fertilizers only.
  * `notesOf(row)`: what must stay in sight while a product is on the visit, whichever tab is open.
  * `stopOf(product)`: why a product stays off this lawn, said on its own card (`ProductRow`).
- * `onOwnMix(entry, on)`, `onToggle(product)`, `onSurfactant()`, `onArea(entry, text)`, `onGallons(entry, patch)`, `onAmount(entry, patch)`, `onMounds(entry, text)`, `onChange(entry, patch)`.
+ * `onOwnMix(entry, on)`, `onToggle(product)`, `onSurfactant()`, `onArea(entry, text)`, `onGallons(entry, patch)`, `onAmount(entry, patch)`, `onMounds(entry, text)`, `onGrubs(entry)`, `onChange(entry, patch)`.
  */
-export default function LawnProductTabs({ request, catalog, monthIds, heldIds, entries, surfactant, lawnSqft, lawnSize, notesOf, stopOf, locked, onToggle, onSurfactant, onArea, onGallons, onAmount, onMounds, onOwnMix, onChange }) {
+export default function LawnProductTabs({ request, catalog, monthIds, heldIds, entries, surfactant, lawnSqft, lawnSize, notesOf, stopOf, locked, onToggle, onSurfactant, onArea, onGallons, onAmount, onMounds, onGrubs, onOwnMix, onChange }) {
   const [tab, setTab] = useState('Herbicide');
   // The boxes' surfactant, while a product on the visit has its box. One that no box shows has a row, to take it off by.
   const boxed = entries.some(({ row }) => takesSurfactant(row)) && entries.find(({ row }) => sameId(row.productId, surfactant?.id));
@@ -181,7 +184,7 @@ export default function LawnProductTabs({ request, catalog, monthIds, heldIds, e
           {tab === 'Fertilizer' && lawnSize}
           {sections.lists.map(([title, list]) => <ProductRows key={title} title={title} products={list} draw={draw} />)}
           <NotInStock products={sections.out} isOn={(product) => !!entryFor(product)} draw={draw} />
-          <TabAsks entries={entries} isHere={({ row }) => tabOf(row.product || row) === tab} boxed={boxed} lawnSqft={lawnSqft} locked={locked} onArea={onArea} onGallons={onGallons} onAmount={onAmount} onMounds={onMounds} onOwnMix={onOwnMix} onChange={onChange} />
+          <TabAsks entries={entries} isHere={({ row }) => tabOf(row.product || row) === tab} boxed={boxed} lawnSqft={lawnSqft} locked={locked} onArea={onArea} onGallons={onGallons} onAmount={onAmount} onMounds={onMounds} onGrubs={onGrubs} onOwnMix={onOwnMix} onChange={onChange} />
         </TabPanel>
       </Tabs>
       {entries.flatMap(({ row }) => notesOf(row).map((note) => <p key={`${row.productId}:${note}`} className="tech-visit-muted" role="status">{noteText(row, note)}</p>))}

@@ -1,16 +1,17 @@
-// The lawn bug list (migrations 20270101090000 and 20270101150000, owner 2027-01-01) on the migrated database, each test inside a transaction that is rolled
+// The lawn bug list (migrations 20270101090000, 20270101150000 and 20270101160000, owner 2027-01-01) on the migrated database, each test inside a transaction that is rolled
 // back. Skips without DATABASE_URL; CI runs it.
 const SKIP = !process.env.DATABASE_URL;
 const bugList = require('../models/migrations/20270101090000_lawn_v13_liquid_bug_list');
 const mounds = require('../models/migrations/20270101150000_lawn_v13_mounds_counted');
+const grubRate = require('../models/migrations/20270101160000_lawn_v13_arena_grub_rate');
 const { V13_VERSION } = require('../models/migrations/20261005120000_lawn_protocol_v13_staged');
 const v13 = require('../config/lawn-protocol-v13.json');
 
 const { ACTION, DYLOX, CROSSCHECK, ARENA, OFF_THE_PLAN } = bugList;
-// Both, in the order a database runs them.
+// All three, in the order a database runs them.
 const migration = {
-  up: async (knex) => { await bugList.up(knex); await mounds.up(knex); },
-  down: async (knex) => { await mounds.down(knex); await bugList.down(knex); },
+  up: async (knex) => { await bugList.up(knex); await mounds.up(knex); await grubRate.up(knex); },
+  down: async (knex) => { await grubRate.down(knex); await mounds.down(knex); await bugList.down(knex); },
 };
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
@@ -43,7 +44,7 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     const all = await programs();
     const [arena, dylox] = [await live({ 'p.product_name': ARENA }), await live({ 'p.product_name': DYLOX })];
     for (const month of MONTHS) expect([month, count(arena, month), count(dylox, month)]).toEqual([month, ...(month >= 4 && month <= 10 ? [all, all] : [0, 0])]);
-    for (const row of arena) expect(row.gates.trigger).toBe('chinch_first_product_or_grubs');
+    for (const row of arena) expect([row.gates.trigger, Number(row.rate_per_1000), row.gates.grubRatePer1000]).toEqual(['chinch_first_product_or_grubs', 0.2203, 0.2938]);
     for (const row of dylox) {
       expect([Number(row.rate_per_1000), row.rate_unit, Number(row.carrier_gal_per_1000), row.default_in_plan, row.application_mode]).toEqual([6.9, 'fl oz', 2, false, 'spot']);
       expect(row.gates).toMatchObject({ trigger: 'chinch_second_product_or_large_grubs', annualMaxApps: 2, minIntervalDays: 7, minDistanceFromWaterFt: 25 });
@@ -87,7 +88,9 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     expect(words(await live())).toEqual(words(after));
     const before = await state();
     await mounds.up(trx);
+    await grubRate.up(trx);
     expect(await state()).toBe(before);
+    await grubRate.down(trx);
     await mounds.down(trx);
     const first = await state();
     const logged = await trx('lawn_protocol_audit_log').where({ action: ACTION }).count('* as n').first();
@@ -96,12 +99,11 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     expect(await trx('lawn_protocol_audit_log').where({ action: ACTION }).count('* as n').first()).toEqual(logged);
   });
 
-  test('down leaves everything when one row was changed since', async () => {
+  test('a rollback stops before its first write when one row was changed since', async () => {
     const [row] = await live({ 'p.product_name': DYLOX });
     await trx('lawn_protocol_products').where({ id: row.id }).update({ rate_per_1000: 6 });
-    await mounds.down(trx);
     const before = await state();
-    await bugList.down(trx);
+    await expect(migration.down(trx)).rejects.toThrow('Nothing was rolled back');
     expect(await state()).toBe(before);
   });
 

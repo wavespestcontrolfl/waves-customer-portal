@@ -114,7 +114,10 @@ const SPOT_BAIT = { serviceLines: ['lawn', 'pest'], basis: 'direct', note: 'Arou
 const DUST = { serviceLines: ['pest'], basis: 'per_1000', unit: 'lb' };
 const MAXFORCE = { ...SPOT_BAIT, serviceLines: ['pest'] };
 
+// Arena (EPA 59639-152) in the program's 4 gal: chinch bugs start on low, grubs take the top of the label's rate (owner 2027-01-01).
+const ARENA = { ...LAWN, unit: 'g', carrierGalPer1000: 4, way: 'spots', start: 'Low', note: 'Once a year on each lawn, chinch bugs and grubs together.' };
 module.exports = {
+  'Arena 50 WDG': [...each(['Chinch bugs'], [6.2, 7.3, 8.3], ARENA), ...each(['Grubs'], [null, null, 8.3], ARENA)],
   'Cyzmic CS': [
     ...each(['Ants', 'Earwigs'], [0.2, 0.4, null], CYZMIC),
     ...each(['Cockroaches', 'Spiders', 'Crickets'], [0.2, 0.4, 0.8], CYZMIC),

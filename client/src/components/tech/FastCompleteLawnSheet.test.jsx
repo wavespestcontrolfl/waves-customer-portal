@@ -1122,6 +1122,36 @@ describe('products', () => {
     expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
   });
 
+  const openGrubs = (spotTargets) => openSheet({
+    request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, spotTargets, plannedProducts: { source: 'plan', month: 6, items: [
+      { productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, ratePer1000: 0.2, rateUnit: 'fl oz', carrierGalPer1000: 4, grubRatePer1000: 0.3 },
+    ] } }) }),
+    props: { catalog: RATED },
+  });
+  const grubs = () => screen.getByRole('switch', { name: 'Talak 7.9% on grubs' });
+  const fourGallons = () => fireEvent.click(within(screen.getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '4' }));
+
+  test('a product with a rate of its own for grubs goes by the pest: chinch bugs until the switch is on, and back', async () => {
+    await openGrubs();
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    fourGallons();
+    expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.3 fl oz');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+  });
+
+  test('a grub spray is recorded at the grub rate and for white grubs, whatever strength the mix sheet was left at', async () => {
+    keepVisitRates(VISIT.id, { [P_TALAK]: { label: 'Low', amount: 0.2, unit: 'fl oz', per: '1000', carrier: 4 } }, true);
+    await openGrubs({ v: 1, fungicide: [], insecticide: ['White grubs', 'Southern chinch bugs'] });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    fourGallons();
+    fireEvent.click(grubs());
+    await analyzeAndComplete();
+    expect(sentTalak()).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', rate: 0.3, rateUnit: 'fl_oz', targets: ['White grubs'] });
+  });
+
   test('an amount the tech clears stays empty: the figured one does not come back, and the row is recorded without one', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');

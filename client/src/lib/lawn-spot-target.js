@@ -32,6 +32,7 @@ const isSpot = (row) => normalizeApplicationMethod(row?.method) === 'spot_treatm
 export function targetBodyFields(row, config = null) {
   const category = categoryOf(row);
   const live = !!config && !!row && isSpot(row) && ['fungicide', 'insecticide'].includes(category);
-  const picked = live && typeof row.spotTarget === 'string' && config[category].includes(row.spotTarget) ? [row.spotTarget] : [];
+  const target = row?.forGrubs ? 'White grubs' : row?.spotTarget;
+  const picked = live && typeof target === 'string' && config[category].includes(target) ? [target] : [];
   return { targets: picked, ...(live && category === 'insecticide' && row.guided === 'chinch' ? { targetFind: 'chinch' } : {}) };
 }

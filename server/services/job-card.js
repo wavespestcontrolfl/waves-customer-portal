@@ -2877,6 +2877,12 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
   return { planned, plannedRate, rowCarrier, minCarrier };
 }
 
+// The search asks no pest, so it says what another pest takes in place of this amount (waveguard-plan-engine.js pestDosesOf).
+const pestDoseWarnings = (planned) => [
+  planned?.spot?.grubRatePer1000 && `Grubs take ${(planned.spot.grubRatePer1000 * 28.3495).toFixed(1)} g per 1,000 sq ft, not this amount.`,
+  planned?.spot?.flOzPerMound && `A fire ant mound takes ${planned.spot.flOzPerMound} fl oz, not this amount.`,
+].filter(Boolean);
+
 // A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
 async function withGrassHold(card, { onLawn, visit, dbh }) {
   const { lawnHold } = require('../config/grass-notes');
@@ -3053,7 +3059,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
       };
     },
   }[doseMode]();
-  const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...doseWarnings];
+  const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...pestDoseWarnings(planned), ...doseWarnings];
   const packSizes = await loadPackSizes(dbh, [product.id]);
   return withGrassHold({
     productId: product.id,

@@ -923,7 +923,7 @@ function figuringRate(row) {
   if (!listed) return null;
   const { base } = listed;
   // The rate it was mixed at on this visit (per 1,000 sq ft) comes before the catalog's, for a product the plan does not have too.
-  const rate = visitRateIn(row.visitId, row.productId, base) || listed.rate;
+  const rate = row.pestRate || visitRateIn(row.visitId, row.productId, base) || listed.rate;
   return rate > 0 ? { rate, base } : null;
 }
 
@@ -1007,6 +1007,7 @@ const positiveNumber = (value) => (Number(value) > 0 ? Number(value) : null);
 const plannedSurfactantFields = (planned, mixed) => ({
   plannedConcentrationPct: positiveNumber(planned?.concentrationPct),
   plannedFlOzPerMound: positiveNumber(planned?.flOzPerMound),
+  plannedGrubRatePer1000: positiveNumber(planned?.grubRatePer1000),
   // The water its rate goes down in: this visit's own mix sheet, else the program's.
   plannedCarrierGalPer1000: positiveNumber(mixed?.carrier) || positiveNumber(planned?.carrierGalPer1000),
   carrierAssumed: !positiveNumber(mixed?.carrier) && !!planned?.carrierAssumed,
@@ -1072,10 +1073,15 @@ function atItsRate(row, lawnSqft) {
   return { ...row, derivedRate: { rate: Number((normal.rate * over).toFixed(3)), unit: rateUnitForRecord(normal.unit) || normal.unit }, rateChanged: true };
 }
 
+// A product put down on grubs goes by its grub rate, over the chinch bug rate the program and this visit's mix sheet have for it.
+const atPestRate = (row) => (row.forGrubs && row.plannedGrubRatePer1000
+  ? { ...row, pestRate: row.plannedGrubRatePer1000, plannedRatePer1000: row.plannedGrubRatePer1000, planRate: row.planRate && { ...row.planRate, rate: row.plannedGrubRatePer1000 } }
+  : row);
+
 // The rows as the sheet shows, checks and sends them: what was entered for each tank, and the rest worked out from it.
 export function workedRows(stored, { lawnSqft, wholeLawn, spotRules, weedMix }) {
   const spotted = (rows) => rows.map((row) => withSpotRules(row, { spotRules, weedMix, lawnSqft }));
-  const mixed = inSharedWater(withSurfactantMethod(stored));
+  const mixed = inSharedWater(withSurfactantMethod(stored.map(atPestRate)));
   // What a row's amount comes to is read at the tank's own water, before anything is worked out.
   const strengths = new Map(spotted(mixed).map((row) => [row.productId, strengthOf(row)]));
   const entered = withEntries(mixed, (row) => strengths.get(row.productId));
@@ -2307,6 +2313,7 @@ export function ProductsSection({ ctx, request, newSod = null, weedMix, gov, row
     mounds, totalAmount: mounds > 0 ? mounds * row.plannedFlOzPerMound : '', amountUnit: 'fl_oz', amountPicked: mounds > 0,
     treatedSqft: '', sprayedGallons: '', gallonsOther: false, ownMix: false, entered: '', ...(mounds > 0 && { entering: 'amount' }),
   });
+  const onGrubs = ({ row }) => updateRow(row.productId, { forGrubs: !row.forGrubs });
   // Every product in the tank, one that is not entered in gallons too.
   const onOwnMix = (first, on) => mixOf(first)
     // Back to one answer: the amount typed last is the last one put back, so it is the one that stands.
@@ -2324,7 +2331,7 @@ export function ProductsSection({ ctx, request, newSod = null, weedMix, gov, row
       )}
       {newSod?.noWholeLawn && <p className="tech-visit-muted" role="status">{newSod.noWholeLawn}</p>}
       {propertyAreasSlot}
-      <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} heldIds={[...gov.held, ...gov.takeAll]} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onArea={onArea} onGallons={onGallons} onAmount={onAmount} onMounds={onMounds} onOwnMix={onOwnMix} lawnSqft={lawnSqft} lawnSize={<LawnSizeField {...lawnSize} locked={locked} />} onChange={onRow} notesOf={notesOf} stopOf={stopOf} />
+      <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} heldIds={[...gov.held, ...gov.takeAll]} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onArea={onArea} onGallons={onGallons} onAmount={onAmount} onMounds={onMounds} onGrubs={onGrubs} onOwnMix={onOwnMix} lawnSqft={lawnSqft} lawnSize={<LawnSizeField {...lawnSize} locked={locked} />} onChange={onRow} notesOf={notesOf} stopOf={stopOf} />
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}

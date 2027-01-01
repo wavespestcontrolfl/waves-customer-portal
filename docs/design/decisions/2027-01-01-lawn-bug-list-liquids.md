@@ -20,6 +20,7 @@ Shown Arena at 0.29 oz per 1,000 sq ft for grubs and the old and new customer li
 
 - Dylox 420 SL: 6.9 fl oz per 1,000 sq ft in 2 gal, watered in the same day, 25 ft from water, 7 days apart. Our rule is two a year (the label allows three), and one a year on chinch bugs (the label's yearly total for surface feeders). Never through a hose-end sprayer.
 - All bifenthrin on a lawn adds up to 1.0 fl oz of Crosscheck per 1,000 sq ft a year. Mounds count, over the whole lawn. The app warns and does not block.
+- Arena has two rates, by pest: 6.2 g on chinch bugs and 8.3 g (0.2938 oz, the label's most) on grubs, per 1,000 sq ft. The stored row holds both. The Job tab shows each under its pest. On the Complete sheet, "Arena on grubs" switches the amount and the record to the grub rate.
 - The Complete sheet asks how many mounds were drenched and records 1 fl oz for each, whatever water it took.
 - Mole crickets start at 0.5 fl oz per 1,000 sq ft, so June and July together stay inside that total.
 
