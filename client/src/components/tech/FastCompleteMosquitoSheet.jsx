@@ -19,7 +19,7 @@ import PestProductLines from './PestProductLines';
 import ProductsHead from './ProductsHead';
 import ValueRow from './ValueRow';
 import { TermiteSheet, TermiteStopPage, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
-import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
+import { useDraftRows, useDraftSaved, useDraftState } from '../../hooks/useSheetDraft';
 import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
 // The barrier tank is sized from the yard, never from the feet around the home.
@@ -44,9 +44,12 @@ function addedRow(product) {
   return { product, productId: product.id, name: product.name, kind: 'other', added: true, active: true, dimension, totalAmount: '', amountUnit: unit };
 }
 
-function useProductRows(ctx) {
+// `onStop`: on a stop's sheet the technician's own work here is what finishes the visit (`touched`), never what the protocol put on.
+function useProductRows(ctx, onStop) {
   const [rows, setRows] = useDraftRows('rows', () => protocolRows(ctx.products, ctx.mix, ctx.yardSqft), { products: ctx.products, build: addedRow });
   const [yard, setYard] = useDraftState('yard', () => String(ctx.yardSqft || ''));
+  const [worked, setWorked] = useDraftState(onStop ? 'worked' : null, false);
+  const kept = [useDraftSaved('rows'), useDraftSaved('yard')].some((saved) => saved !== undefined);
   const [editingId, setEditingId] = useState(null);
   const scaleRows = useCallback((patches) => setRows((prev) => prev.map((row) => ({ ...row, ...patches[row.productId] }))), []);
   // A typed amount still leaves the tank's gallons there to tap.
@@ -55,13 +58,14 @@ function useProductRows(ctx) {
     setYard(value);
     scaleRows(yardPatches(rows, value, ctx.mix));
   };
+  const asWork = (change) => (...args) => { setWorked(true); change(...args); };
   const addProduct = useCallback((product) => {
     setEditingId(product.id);
     setRows((prev) => (prev.some((row) => row.productId === product.id)
       ? prev.map((row) => (row.productId === product.id ? { ...row, active: true } : row))
       : [...prev, addedRow(product)]));
   }, []);
-  return { rows, active: rows.filter((row) => row.active), yard, editingId, changeYard, updateRow, scaleRows, addProduct };
+  return { rows, active: rows.filter((row) => row.active), yard, editingId, touched: worked || kept, changeYard: asWork(changeYard), updateRow: asWork(updateRow), scaleRows: asWork(scaleRows), addProduct: asWork(addProduct) };
 }
 
 // The first answer Complete still waits for, or ''.
@@ -84,7 +88,7 @@ export const MosquitoStopPage = (props) => <TermiteStopPage {...props} contextPa
 
 function MosquitoForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
-  const products = useProductRows(ctx);
+  const products = useProductRows(ctx, !!props.stop);
   const { rows, active } = products;
   const state = useTermiteForm({ stop: props.stop, service, readNote: readMosquitoNote });
   const { heard } = state;
@@ -96,6 +100,7 @@ function MosquitoForm(props) {
       slots={PHOTO_SLOTS}
       capture="mosquito"
       state={state}
+      touched={products.touched}
       missing={missingAnswer(active)}
       reminder={reminderFor(heard)}
       record={() => mosquitoRecord({ typed: ctx.typed, rows: active, yardSqft: Number(products.yard) || null, heard })}

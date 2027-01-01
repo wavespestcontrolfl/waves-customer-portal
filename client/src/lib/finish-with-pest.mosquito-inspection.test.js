@@ -1,0 +1,49 @@
+// Which notes finish a stop's mosquito visit or termite inspection: work said to be done today, never a sighting or a plan.
+import { describe, expect, test } from 'vitest';
+import { noteNamesVisit } from './finish-with-pest';
+
+describe('the mosquito visit', () => {
+  test.each([
+    'Sprayed for mosquitoes.', 'Sprayed the shrubs and under the deck for mosquitos', 'Treated the yard for fleas and mosquitoes.',
+    'Did pest, lawn and mosquito.', 'Did pest control and mosquitoes today.', 'Did the mosquito spray.', 'Mosquito treatment in the back yard.',
+    'Mosquito and lawn done.', 'Put two dunks in the pond.', '2 dunks in the bird bath', 'Used larvicide in the drain.',
+    'Mosquitoes were bad in the back yard, sprayed for mosquitoes.', 'No ants inside. Customer wasn’t home, fogged the hedges for mosquitoes.',
+    'Sprayed for mosquitoes, will be back next month.', 'Sprayed for mosquitoes but not the front yard.', 'Mosquitoes were bad. Mosquito barrier done.',
+  ])('is named by "%s"', (note) => expect(noteNamesVisit('mosquito', note)).toBe(true));
+  test.each([
+    'Mosquitoes were bad in the back yard.', 'Lots of mosquitoes by the pool.', 'Customer asked about mosquitoes.', 'Sprayed for ants, mosquitoes were bad out back.',
+    'Sprayed for ants and mosquitoes were bad.', 'Did pest, mosquitoes bad out back.', 'Recommend a mosquito treatment.', 'Needs lawn and mosquito service.', 'Mosquito service is due next week.',
+    'Did not do the mosquito treatment.', 'Didn’t spray for mosquitoes, too windy.', 'No mosquito treatment today.', 'Skipped the mosquito spray.', 'Mosquito spray was not done.',
+    'Mosquito treatment last month helped.', 'Neighbor sprayed for mosquitoes.', 'Customer has dunks in the pond.', 'Did everything but the mosquito treatment.', 'Sprayed the eaves for spiders.',
+    'Sprayed for ants, saw mosquitoes.', 'Customer wants us to come back for mosquito service.', 'Could not get to the mosquito visit.', 'Sprayed for mosquitoes last week.',
+  ])('is not by "%s"', (note) => expect(noteNamesVisit('mosquito', note)).toBe(false));
+});
+
+describe('the termite inspection', () => {
+  test.each([
+    'Did the termite inspection.', 'Termite inspection, no activity.', 'Annual termite inspection done. Checked everywhere.', 'Inspected for termites.',
+    'Inspected the garage and the attic for live termites.', 'Customer wasn’t home, did the termite inspection outside.', 'Did pest and termite inspection.',
+  ])('is named by "%s"', (note) => {
+    expect(noteNamesVisit('termite_inspection', note)).toBe(true);
+    // Nor does it finish the same stop's bait stations.
+    expect(noteNamesVisit('termite_bait_station', note)).toBe(false);
+  });
+  test.each([
+    'Termite stations all clear.', 'Inspected the termite stations for termites.', 'Termite inspection of the bait stations, all intact.', 'Checked Trelona, termite inspection good.',
+    'Recommend a termite inspection.', 'Customer asked about a termite inspection.', 'Did not do the termite inspection.', 'No termite inspection today.', 'Termite inspection is due next month.',
+    'Termite inspection wasn’t done.', 'Needs a termite inspection.', 'No termites.', 'Saw termite damage by the door.', 'Inspected the kitchen for roaches.', 'Skipped the termite inspection.',
+    'Termite inspection last year was clear.', 'Customer wants a pest and termite inspection.',
+  ])('is not by "%s"', (note) => expect(noteNamesVisit('termite_inspection', note)).toBe(false));
+  test('a bait station note still names the bait stations', () => {
+    expect(noteNamesVisit('termite_bait_station', 'Termite inspection of the bait stations, all intact.')).toBe(true);
+    expect(noteNamesVisit('termite_bait_station', 'Did the termite inspection. Checked the termite stations.')).toBe(true);
+  });
+});
+
+test('a long note with no full stops is read at once', () => {
+  const note = 'sprayed the shrubs and the fence and then for ants, spiders, ants and '.repeat(60);
+  const started = performance.now();
+  noteNamesVisit('mosquito', note);
+  noteNamesVisit('termite_inspection', note);
+  expect(performance.now() - started).toBeLessThan(200);
+});

@@ -40,6 +40,17 @@ export const STATION_VISIT_TYPES = Object.keys(STATION_VISITS);
 /** A visit finished as its own sheet's form on a page of a stop's sheet (owner 2027-01-01): its own completion, record, price and invoice. */
 export const LAWN = 'lawn';
 export const TREE_SHRUB = 'tree_shrub';
+// What says work was done today, where the word alone may be a sighting ("mosquitoes were bad") or a plan ("recommend a termite
+// inspection"). `did`: a verb with its object, good from any part of the sentence. `job`: the work by its name, where nothing before
+// it in the sentence denies, plans or dates it. `never`: words that make the whole sentence another visit's.
+const LIST = "(?:(?:[\\w'’-]+(?: [\\w'’-]+)?, )*[\\w'’-]+(?: [\\w'’-]+)?,? (?:and|&) (?:the )?)?";
+const NOT_TODAY = "\\b(?:no|not|never|without|unable|except|(?:all|everything) but|if|(?:did|could|was|is|has|had|have|does|do|were|ca|wo)n['’]?t|recommend\\w*|suggest\\w*|should|will|would|could|needs?|needed|wants?|wanted|ask\\w*|interested|offer\\w*|quot\\w*|schedul\\w*|declin\\w*|cancel\\w*|next|last|previous|prior|since|after|already|saw|found|customers?|homeowners?|owners?|neighbou?rs?|county|they)\\b";
+const NOT_AFTER = "(?![^,;]*\\b(?:last|previous|yesterday|ago)\\b)(?! (?:(?:is|was|were|are|has|have|been) )*(?:bad|not|due|needed|scheduled|recommended|next|tomorrow|later|stays?|still|(?:is|was|were|are|has)n['’]?t)\\b)";
+const workSaid = ({ did, job, never = '(?!)' }) => new RegExp(
+  `^(?!.*(?:${never}))(?:(?:.*(?:[,;:]|\\b(?:and|but|so|then)\\b))?(?:(?!${NOT_TODAY}|[,;]).)*\\b(?:${did})|(?:(?!${NOT_TODAY}).)*\\b(?:${job}))\\b${NOT_AFTER}`, 'i',
+);
+const MOSQUITOES = 'mosquito(?:e?s)?\\b(?! (?:was|were|are|is) (?!done|finished))';
+
 // In page order. The lawn is last: its Confirm photos takes the place of Done. Each kind's key is the sheet it opens
 // (fastCompleteSheetFor). `named`: what a technician says of it. `sentAs`: as its own sheet sends it, which a saved copy is opened and refused by.
 const FORM_VISITS = {
@@ -54,11 +65,24 @@ const FORM_VISITS = {
   },
   termite_inspection: {
     word: 'Termite inspection', serviceOf: shortFormSheetService, sentAs: { serviceLine: 'termite' },
-    named: /\b(?:termite inspection|inspected for termites?)\b/i,
+    named: workSaid({
+      did: `inspected (?:[\\w'’-]+ ){0,7}for (?:[\\w'’-]+ ){0,3}termites?|(?:did|finished|completed) (?:the )?${LIST}termite inspection`,
+      job: 'termite inspections?',
+      // A bait station check is that visit's.
+      never: '\\b(?:stations?|bait\\w*|trelona)\\b',
+    }),
   },
   mosquito: {
     word: 'Mosquito', serviceOf: shortFormSheetService, sentAs: { sheet: 'mosquito', serviceLine: 'mosquito' },
-    named: /\b(?:mosquito(?:e?s)?|larvicide|dunks?)\b/i,
+    named: workSaid({
+      did: [
+        `(?:sprayed|treated|fogged|misted) (?:(?!for )[\\w'’-]+ ){0,7}for (?:the )?${LIST}${MOSQUITOES}`,
+        `(?:sprayed|treated|fogged|misted) (?:the )?${MOSQUITOES}`,
+        `(?:did|finished|completed) (?:with )?(?:the )?${LIST}${MOSQUITOES}`,
+        "(?:put|dropped|added|placed|used|tossed|applied|threw) (?:(?!and )[\\w'’-]+ ){0,6}(?:dunks?|larvicide)",
+      ].join('|'),
+      job: 'mosquito (?:spray(?:ing)?|treatment|service|visit|barrier|fogging|misting|application)|mosquito(?:e?s)? (?:and \\w+ )?(?:(?:is|are|was|were|all) )*(?:done|finished)|larvicid\\w*|dunks?',
+    }),
   },
   [TREE_SHRUB]: {
     word: 'Tree & shrub', serviceOf: treeShrubSheetService, sentAs: { serviceLine: 'tree_shrub' },
@@ -90,6 +114,7 @@ const TRAP_TALK = /traps?\b|\btrapp(?:ed|ing)\b|\bcaught\b/i;
 // "Fertilized the palms" names no lawn, and neither "trenched for termites" nor a rat in a trap a station.
 function saidFor(type, sentence) {
   if (type === LAWN) return sentence.replace(NAMED[TREE_SHRUB], '');
+  if (type === 'termite_bait_station' && NAMED.termite_inspection.test(sentence)) return '';
   if (type === 'rodent_bait_station' && TRAP_TALK.test(sentence)) return sentence.replace(/\b(?:rodents?|rats?|mice|mouse)\b/gi, '');
   return type === 'termite_bait_station' && !STATIONS.test(sentence) && saysTermitesTreated(sentence) ? sentence.replace(/\btermites?\b/gi, '') : sentence;
 }
