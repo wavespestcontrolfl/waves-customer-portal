@@ -126,6 +126,35 @@ describe('POST /documents/:id/restore', () => {
   });
 });
 
+describe('PUT /documents/:id, the vehicle of an insurance file', () => {
+  const VAN = '22222222-2222-4333-8444-555555555555';
+  const put = (body) => invoke('put', '/documents/:id', { params: { id: DOC_ID }, body });
+  const written = (write) => write.update.mock.calls[0][0];
+
+  test('saves the vehicle the office picked', async () => {
+    const write = chain({ rows: [ARCHIVED] });
+    db.mockReturnValueOnce(chain({ first: { id: VAN } })).mockReturnValueOnce(write);
+    expect((await put({ category: 'insurance', vehicleId: VAN })).statusCode).toBe(200);
+    expect(written(write).equipment_id).toBe(VAN);
+  });
+
+  test('refuses what is not a vehicle, and writes nothing', async () => {
+    db.mockReturnValueOnce(chain({ first: undefined }));
+    expect(await put({ category: 'insurance', vehicleId: VAN })).toMatchObject({ statusCode: 400, body: { error: 'Vehicle not found' } });
+    expect(db).toHaveBeenCalledTimes(1);
+  });
+
+  test('another category takes the vehicle off, and an edit that names neither leaves it', async () => {
+    const moved = chain({ rows: [ARCHIVED] });
+    const renamed = chain({ rows: [ARCHIVED] });
+    db.mockReturnValueOnce(moved).mockReturnValueOnce(renamed);
+    await put({ category: 'hr', vehicleId: VAN });
+    await put({ title: 'New name' });
+    expect(written(moved).equipment_id).toBeNull();
+    expect(written(renamed)).not.toHaveProperty('equipment_id');
+  });
+});
+
 describe('GET /documents/:id/download', () => {
   test('returns presigned URL and writes an audit row with structural metadata only', async () => {
     const active = { ...ARCHIVED, is_archived: false, file_name: 'Jane_Doe_W4.pdf', technician_id: 'tech-1' };

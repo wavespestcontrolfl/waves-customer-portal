@@ -6,6 +6,7 @@
  *        With pictures it is multipart: the same body as JSON in `check`, and files named `photos:<equipmentId or part>`
  *   POST /api/tech/truck-check/photos   the twice-a-month set (services/truck-photos.js), multipart: { vehicleId, clientKey } as
  *        JSON in `check`, and one file for each of the seven slots, named `photos:<slot>`
+ *   GET  /api/tech/truck-check/insurance   the insurance card of that truck (services/truck-insurance.js): { truck, card }, with a link that works for 5 minutes
  *
  * The truck is resolved from the login (services/truck-kit.js), never from the
  * body: a technician can only ever check their own truck. `vehicleId`, the truck
@@ -19,6 +20,8 @@ const truckCheckUpload = require('../middleware/truck-check-upload');
 const { saveTruckPhotos, truckPhotosDue } = require('../services/truck-photos');
 const { servicesDueOn } = require('../services/equipment-maintenance');
 const { productThumb } = require('../services/product-thumbs');
+const { insuranceCardFor } = require('../services/truck-insurance');
+const { recordAuditEvent } = require('../services/audit-log');
 
 router.use(adminAuthenticate, requireTechOrAdmin);
 
@@ -56,6 +59,29 @@ router.post('/photos', truckCheckUpload, async (req, res, next) => {
     res.status(201).json({ set });
   } catch (err) {
     const status = ERROR_STATUS[err.code] || err.statusCode;
+    if (!status) return next(err);
+    res.status(status).json({ error: err.message, code: err.code });
+  }
+});
+
+router.get('/insurance', async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const { truck, card } = await insuranceCardFor(req.technicianId);
+    if (card) {
+      // Not critical: a lost audit row never keeps the card from someone who has been pulled over.
+      await recordAuditEvent({
+        actor_type: req.techRole === 'admin' ? 'admin' : 'technician',
+        actor_id: req.technicianId,
+        action: 'company_document.insurance_card_opened',
+        resource_type: 'company_documents',
+        resource_id: card.id,
+        metadata: { equipment_id: truck.id },
+      });
+    }
+    res.json({ truck, card });
+  } catch (err) {
+    const status = ERROR_STATUS[err.code];
     if (!status) return next(err);
     res.status(status).json({ error: err.message, code: err.code });
   }
