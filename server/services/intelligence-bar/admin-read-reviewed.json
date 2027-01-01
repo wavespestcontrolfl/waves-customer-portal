@@ -360,7 +360,7 @@
         "credential_table:scheduled_services"
       ],
       "unresolved": [],
-      "hash": "f4518d34dc8815a86cca00f5d3f03012"
+      "hash": "b84e3108364e13945a168d46ba06e823"
     },
     {
       "endpoint": "/admin/customers/:id/deposit-credit",
