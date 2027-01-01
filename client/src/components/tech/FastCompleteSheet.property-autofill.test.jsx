@@ -22,7 +22,7 @@ const PRODUCTS = [
   { id: 'tau', name: 'Taurus SC', epa_reg_number: '53883-279', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'cc', name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120', category: 'Insecticide', default_rate: '0.25-1', default_unit: 'fl_oz/gal' },
   { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
-  { id: 'poly', name: 'Suspend Polyzone', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
+  { id: 'poly', name: 'Adjourn SC', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
   { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR', default_rate: '1', default_unit: 'fl_oz/gal' },
   { id: 'topchoice', name: 'Topchoice Granular Insecticide', epa_reg_number: '101563-36', category: 'Insecticide', formulation: 'granular', default_rate_per_1000: '2', rate_unit: 'lb/1000sf' },
   { id: 'trelona', name: 'Trelona Compressed Termite Bait Cartridges', category: 'Termiticide', formulation: 'bait' },
@@ -241,7 +241,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         matchedVisit: { visit: 1, reason: 'matched' },
         source: 'protocol_visit',
         products: [
-          { id: 'poly', name: 'Suspend Polyzone', completionApplicationMethod: 'spot_treatment' },
+          { id: 'poly', name: 'Adjourn SC', completionApplicationMethod: 'spot_treatment' },
           { id: 'tekko', name: 'Tekko Pro IGR', completionApplicationMethod: 'spot_treatment' },
         ],
       },
@@ -250,15 +250,15 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    expect((await screen.findByRole('group', { name: 'Suspend Polyzone' }).then(() => amountBox('Suspend Polyzone'))).value).toBe('2.2');
+    expect((await screen.findByRole('group', { name: 'Adjourn SC' }).then(() => amountBox('Adjourn SC'))).value).toBe('2.2');
     expect(amountBox('Tekko Pro IGR').value).toBe('2');
     expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Auto · ~2 gal · 3,000 sq ft');
 
     // Editable in 1 tap: editing switches Auto badge to Custom, clearing removes Auto badge.
-    fireEvent.change(amountBox('Suspend Polyzone'), { target: { value: '3' } });
-    expect(amountBox('Suspend Polyzone').value).toBe('3');
+    fireEvent.change(amountBox('Adjourn SC'), { target: { value: '3' } });
+    expect(amountBox('Adjourn SC').value).toBe('3');
     expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Custom · ~2 gal · 3,000 sq ft');
-    fireEvent.change(amountBox('Suspend Polyzone'), { target: { value: '' } });
+    fireEvent.change(amountBox('Adjourn SC'), { target: { value: '' } });
     fireEvent.change(amountBox('Tekko Pro IGR'), { target: { value: '' } });
     expect(screen.queryByTestId('product-sizing-badge')).toBeNull();
     cleanup();
@@ -276,7 +276,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
             matchedVisit: { visit: 1, reason: 'matched' },
             source: 'protocol_visit',
             products: [
-              { id: 'poly', name: 'Suspend Polyzone', completionApplicationMethod: 'spot_treatment' },
+              { id: 'poly', name: 'Adjourn SC', completionApplicationMethod: 'spot_treatment' },
               { id: 'tekko', name: 'Tekko Pro IGR', completionApplicationMethod: 'spot_treatment' },
             ],
           },
@@ -286,7 +286,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
         onCompleted={() => {}}
       />,
     );
-    expect((await screen.findByRole('group', { name: 'Suspend Polyzone' }).then(() => amountBox('Suspend Polyzone'))).value).toBe('1.2');
+    expect((await screen.findByRole('group', { name: 'Adjourn SC' }).then(() => amountBox('Adjourn SC'))).value).toBe('1.2');
     expect(amountBox('Tekko Pro IGR').value).toBe('1.1');
     expect(screen.getByTestId('product-sizing-badge').textContent).toContain('Auto · ~1.1 gal · 1,680 sq ft');
   });

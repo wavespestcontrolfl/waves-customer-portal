@@ -1,15 +1,18 @@
 'use strict';
 
 /**
- * Which barrier spray a monthly or seasonal mosquito visit gets (owner 2026-12-25, "use roration"; callbacks the same night, "do
- * whatever you rec for mosquito"). The first visit is Suspend PolyZone with Tekko Pro (the barrier card). After it, bifenthrin alone
- * and PolyZone alone take turns.
+ * Which barrier spray a monthly or seasonal mosquito visit gets (owner 2026-12-31, "do the third plan"; callbacks 2026-12-25, "do
+ * whatever you rec for mosquito"). The first visit is Adjourn SC with Tekko Pro (the barrier card). After it, bifenthrin alone each
+ * visit, or Adjourn alone where bifenthrin went down too lately.
+ *
+ * Adjourn took the place of Suspend PolyZone. Both are deltamethrin 4.75%, so either one starts the 21 days. The key `polyzone` stays
+ * the name of that spray: open phones still read it.
  *
  * The products recorded at the home decide, never the visit's number, so a current customer does not start over. Two label intervals
- * outrank the turn: bifenthrin at 1 fl oz per gallon once per four weeks (any service's bifenthrin counts), and 21 days between
- * PolyZone applications. When neither fits, the visit is dump and drain with larvicide.
+ * hold: bifenthrin at 1 fl oz per gallon once per four weeks (any service's bifenthrin counts), and 21 days between deltamethrin
+ * applications. When neither fits, the visit is dump and drain with larvicide.
  *
- * A callback keeps the callback card, unless bifenthrin went down in the last 28 days: then PolyZone alone, or no spray.
+ * A callback keeps the callback card, unless bifenthrin went down in the last 28 days: then Adjourn alone, or no spray.
  *
  * The answer is a card key that protocol-matcher.js claims by key, the way a re-service's named pest is (reservice-pest-card.js).
  * The visit's own service key never changes. A failed read is thrown: the caller's error path shows no card, never a guess.
@@ -21,7 +24,7 @@ const { addDateOnlyDays, dateOnlyString, diffDateOnlyDays, formatDateOnly } = re
 
 const PLAN_KEYS = new Set(['mosquito_monthly', 'mosquito_seasonal']);
 // The label's days between applications, and the first day the product may go down again in words the tech reads.
-const INTERVALS = { bifenthrin: { days: 28, name: 'Bifenthrin' }, polyzone: { days: 21, name: 'PolyZone' } };
+const INTERVALS = { bifenthrin: { days: 28, name: 'Bifenthrin' }, polyzone: { days: 21, name: 'Adjourn or PolyZone' } };
 const CARD_KEYS = Object.freeze({
   bifenthrin: 'mosquito_plan_bifenthrin',
   polyzone: 'mosquito_plan_polyzone',
@@ -53,14 +56,12 @@ function tooSoon({ history, visitDay }, product) {
  */
 function rotationStep({ history, visitDay, callback = false }) {
   const fits = { bifenthrin: !tooSoon({ history, visitDay }, 'bifenthrin'), polyzone: !tooSoon({ history, visitDay }, 'polyzone') };
-  const lastBarrier = latest(history.filter((row) => row.mosquito));
   if (callback) {
     if (fits.bifenthrin) return 'callback';
     return fits.polyzone ? 'polyzone' : 'none';
   }
-  if (!lastBarrier && fits.polyzone) return 'start';
-  const turn = lastBarrier?.product === 'bifenthrin' ? ['polyzone', 'bifenthrin'] : ['bifenthrin', 'polyzone'];
-  return turn.find((product) => fits[product]) || 'none';
+  if (fits.polyzone && !history.some((row) => row.mosquito)) return 'start';
+  return ['bifenthrin', 'polyzone'].find((product) => fits[product]) || 'none';
 }
 
 const shortDay = (day, plus = 0) => formatDateOnly(addDateOnlyDays(day, plus), { month: 'short', year: undefined });
@@ -74,11 +75,11 @@ function rotationNote({ history, visitDay }) {
   return notes.join(' ') || null;
 }
 
-// The home's bifenthrin and PolyZone applications from the compliance ledger, read as taurus-yearly-count.js reads it: the property's
+// The home's bifenthrin and deltamethrin spray applications (not the dusts) from the compliance ledger, read as taurus-yearly-count.js reads it: the property's
 // rows from every account, plus this customer's rows with no property on them. The visit's own record is left out.
 const HISTORY_SQL = `
   SELECT to_char(pah.application_date, 'YYYY-MM-DD') AS day,
-         CASE WHEN CONCAT_WS(' ', sp.product_name, pc.name) ~* 'poly\\s*zone' THEN 'polyzone' ELSE 'bifenthrin' END AS product,
+         CASE WHEN CONCAT_WS(' ', sp.product_name, pc.name) ~* 'poly\\s*zone|adjourn|suspend\\M' THEN 'polyzone' ELSE 'bifenthrin' END AS product,
          CONCAT_WS(' ', ss.service_key_snapshot, ss.service_type, sr.service_type) ~* 'mosquito' AS mosquito
   FROM property_application_history pah
   LEFT JOIN service_products sp ON sp.id = pah.service_product_id
@@ -87,7 +88,7 @@ const HISTORY_SQL = `
   LEFT JOIN scheduled_services ss ON ss.id = sr.scheduled_service_id
   WHERE pah.retracted_at IS NULL
     AND pah.application_date <= CAST(:visitDay AS date)
-    AND CONCAT_WS(' ', sp.product_name, pc.name, sp.active_ingredient, pc.active_ingredient) ~* 'poly\\s*zone|bifenthrin|crosscheck|bifen\\M|talstar|talak'
+    AND CONCAT_WS(' ', sp.product_name, pc.name, sp.active_ingredient, pc.active_ingredient) ~* 'poly\\s*zone|adjourn|suspend\\M|bifenthrin|crosscheck|bifen\\M|talstar|talak'
     AND (sr.scheduled_service_id IS NULL OR sr.scheduled_service_id <> CAST(:visitId AS uuid))
     AND (
       (CAST(:propertyId AS uuid) IS NOT NULL AND COALESCE(pah.property_id, ss.property_id) = CAST(:propertyId AS uuid))

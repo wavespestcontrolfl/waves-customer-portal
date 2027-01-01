@@ -16,7 +16,7 @@ const ROACH = ['Atticus Antapex WSG', 'Gentrol IGR', 'Advion Evolution Cockroach
 const SAME = [
   ...list('Quarterly Pest Control', 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant', 'Taurus SC'),
   ...['Bi-Monthly', 'Monthly'].flatMap((plan) => list(`${plan} Pest Control`, 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant')),
-  ...['Monthly', 'Seasonal'].flatMap((plan) => list(`Mosquito Treatment - ${plan} Plan`, 'Suspend Polyzone', 'Tekko Pro IGR', 'LESCO Crosscheck Plus')),
+  ...['Monthly', 'Seasonal'].flatMap((plan) => list(`Mosquito Treatment - ${plan} Plan`, 'Adjourn SC', 'Tekko Pro IGR', 'LESCO Crosscheck Plus')),
   ...list('Cockroach Treatment', ...ROACH),
   ...list('German Roach Cleanout', ...ROACH),
   ...list('Flea Treatment', 'Atticus Antapex WSG', 'Tekko Pro IGR'),
