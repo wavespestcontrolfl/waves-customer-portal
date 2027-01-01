@@ -288,7 +288,7 @@ function useFormPage(type, { ctx, service, note, render, ...before }) {
   const [part, setPart] = useState(NO_PART);
   const bodyRef = useRef(null);
   if (!visits.some((one) => one.type === type)) return before;
-  const done = !!visit && !part.cannot && [visit.chosen, part.touched, noteNamesVisit(type, note)].some(Boolean);
+  const done = !!visit && !part.cannot && [visit.chosen, part.touched, noteNamesVisit(type, note, visits.map((one) => one.type))].some(Boolean);
   const nextStop = { ...stop, both: { visits: stop.both.visits.map((one) => (one.type === type ? { ...one, on: done } : one)) } };
   if (!visit) return { ...before, stop: nextStop };
   const page = { key: type, label: formWord(type), cards: (locked) => render({ type, visit: visit.bait, locked, bodyRef, onPart: setPart }) };
