@@ -40,10 +40,10 @@ export const labelGallons = ({ work, feet, depth }) => (isSoilRun(work) ? soilRu
 
 // The termite protocol's products (server/config/protocols.json), and the work each is the usual one for.
 export const PROTOCOL_PRODUCTS = [
-  { name: /^taurus sc\b/i, usualFor: ['trench', 'rod'] },
-  { name: /^termidor sc\b/i, usualFor: [] },
-  { name: /^termidor foam\b/i, usualFor: ['foam'] },
-  { name: /^bora-?care\b/i, usualFor: ['wood'] },
+  { pattern: /^navigator sc\b/i, usualFor: ['trench', 'rod'] },
+  { pattern: /^termidor sc\b/i, usualFor: [] },
+  { pattern: /^termidor foam\b/i, usualFor: ['foam'] },
+  { pattern: /^bora-?care\b/i, usualFor: ['wood'] },
 ];
 
 /**

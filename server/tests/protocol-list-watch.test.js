@@ -14,7 +14,7 @@ const { differenceOf, protocolListDifferences, watchProtocolLists } = require('.
 const list = (service_type, ...names) => names.map((product_name) => ({ service_type, product_name }));
 const ROACH = ['Atticus Antapex WSG', 'Gentrol IGR', 'Advion Evolution Cockroach Gel Bait', 'JT Eaton Double Jeopardy Glue Board (72-pack)'];
 const SAME = [
-  ...list('Quarterly Pest Control', 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant', 'Taurus SC'),
+  ...list('Quarterly Pest Control', 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant', 'Navigator SC'),
   ...['Bi-Monthly', 'Monthly'].flatMap((plan) => list(`${plan} Pest Control`, 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant')),
   ...['Monthly', 'Seasonal'].flatMap((plan) => list(`Mosquito Treatment - ${plan} Plan`, 'Adjourn SC', 'Tekko Pro IGR', 'LESCO Crosscheck Plus')),
   ...list('Cockroach Treatment', ...ROACH),
@@ -39,12 +39,14 @@ it('names the product the protocol uses and the list does not, and the one it no
   expect(await differing()).toEqual({ rodent: { missing: 'Tomcat Bait Chunx with Bromethalin', extra: 'Contrac Blox' } });
 });
 
-it('wants every mix of the pest visit on its list, Taurus on the quarterly one only', async () => {
+it('wants every mix of the pest visit on its list, Navigator on the quarterly one only', async () => {
   const without = (name) => SAME.filter((row) => row.service_type !== 'Quarterly Pest Control' || row.product_name !== name);
   mockUsage = without('LESCO 90/10 Nonionic Surfactant');
   expect(await differing()).toEqual({ pest: { missing: 'LESCO 90/10 Nonionic Surfactant', extra: undefined } });
-  mockUsage = without('Taurus SC');
-  expect(await differing()).toEqual({ pest: { missing: 'Taurus SC', extra: undefined } });
+  mockUsage = without('Navigator SC');
+  expect(await differing()).toEqual({ pest: { missing: 'Navigator SC', extra: undefined } });
+  mockUsage = [...without('Navigator SC'), ...list('Quarterly Pest Control', 'Taurus SC')]; // the brand of the same spray
+  expect(await differing()).toEqual({});
   mockUsage = [...SAME.filter((row) => row.service_type !== 'Monthly Pest Control'), ...list('Monthly Pest Control', 'LESCO Crosscheck Plus', 'Atticus Antapex WSG', 'LESCO 90/10 Nonionic Surfactant')];
   expect(await differing()).toEqual({});
 });

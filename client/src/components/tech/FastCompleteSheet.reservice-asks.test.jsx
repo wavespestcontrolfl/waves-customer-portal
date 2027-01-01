@@ -20,7 +20,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); lo
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
 ];
@@ -57,7 +57,7 @@ function makeRequest({ reportFlow = false, asks = { enabled: true, lane: 'pest',
     calls.push({ path, body: options?.body ? JSON.parse(options.body) : null });
     const bare = path.split('?')[0];
     if (bare.endsWith('/pest-recap/context')) {
-      return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, ...(reportFlow ? { reportFlow: true } : {}), service: VISIT, products: CATALOG, existingRecord: null };
+      return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, ...(reportFlow ? { reportFlow: true } : {}), service: VISIT, products: CATALOG, existingRecord: null };
     }
     if (bare.endsWith('/reservice-asks')) {
       askReads += 1;
@@ -86,7 +86,7 @@ describe('the short re-service form', () => {
   const SHORT_FLAGGED = { ...SHORT_SERVICE, reserviceAsksEnabled: true };
   async function openShort(request, service = SHORT_FLAGGED) {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
   }
   const tapRequired = () => {
@@ -122,7 +122,7 @@ describe('the short re-service form', () => {
     tap(card('Request form · Oct 6'), 'Treated');
     const picker = within(card('Request form · Oct 6')).getByRole('group', { name: 'Products used for this item' });
     // Every row on the completion is offered (the house mix); none names ants, so they stay in sheet order.
-    expect(within(picker).getAllByRole('button').map((b) => b.textContent)).toEqual(['Taurus SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant']);
+    expect(within(picker).getAllByRole('button').map((b) => b.textContent)).toEqual(['Navigator SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant']);
     tap(picker, 'LESCO Crosscheck Plus');
     fireEvent.change(within(card('Question · Oct 8')).getByLabelText('Your answer'), { target: { value: 'No, the smell fades fast.' } });
     await waitFor(() => expect(completeButton().disabled).toBe(false));
@@ -178,9 +178,9 @@ describe('the report flow', () => {
   const FLAGGED = { ...REPORT_SERVICE, reserviceAsksEnabled: true };
   async function openReport(request, service = FLAGGED) {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByRole('button', { name: /^Taurus SC/ });
+    await screen.findByRole('button', { name: /^Navigator SC/ });
     sprayBothTanks();
-    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
+    expect(screen.getByText('¾ gal · 0.6 fl oz')).toBeTruthy();
   }
   async function generate() {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Ghost ants on the counter, light. Baited the counter edge.' } });
@@ -213,7 +213,7 @@ describe('the report flow', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
     tap(card('Request form · Oct 6'), 'Treated');
-    tap(within(card('Request form · Oct 6')).getByRole('group', { name: 'Products used for this item' }), 'Taurus SC');
+    tap(within(card('Request form · Oct 6')).getByRole('group', { name: 'Products used for this item' }), 'Navigator SC');
     tap(card('Question · Oct 8'), 'Not about this visit');
     // The report is still current: the answers are not part of what it was written from.
     fireEvent.click(screen.getByRole('button', { name: 'Back to the report' }));

@@ -10,7 +10,7 @@ vi.mock('../../utils/admin-fetch', async (load) => ({ ...(await load()), adminFe
 vi.mock('../ProductPhoto', async (load) => ({ ...(await load()), BesideProductPhoto: ({ children }) => children }));
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', inventory_on_hand: '120' },
+  { id: 'taurus', name: 'Navigator SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', inventory_on_hand: '120' },
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'insecticide', active_ingredient: 'bifenthrin', inventory_unit: 'fl_oz', inventory_on_hand: 96 },
   { id: 'lesco', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
 ];
@@ -30,7 +30,7 @@ beforeEach(() => {
     if (path.endsWith('/late-products')) return view;
     if (path.includes('/pest-recap/context')) {
       return {
-        ok: true, eligible: true, reportFlow: true, products: CATALOG, commonProducts: [], existingRecord: null, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
+        ok: true, eligible: true, reportFlow: true, products: CATALOG, commonProducts: [], existingRecord: null, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
         service: { id: 'v1', customerName: 'Pat Jones', customerId: 'c1', serviceType: VISIT.serviceType, serviceKey: 'pest_general_quarterly', status: 'completed', scheduledDate: '2026-12-21' },
       };
     }
@@ -108,7 +108,7 @@ test('somebody else saved first: nothing is overwritten, and the sheet starts fr
   const sheet = await open('Product');
   press(sheet, 'Save');
   await within(sheet).findByText('The products on this visit changed.');
-  await waitFor(() => expect(within(within(sheet).getByRole('group', { name: 'Taurus SC' })).getAllByRole('button')[0].getAttribute('aria-label')).toBeTruthy());
+  await waitFor(() => expect(within(within(sheet).getByRole('group', { name: 'Navigator SC' })).getAllByRole('button')[0].getAttribute('aria-label')).toBeTruthy());
   put = async () => ({ ...VIEW, version: 'three', products: [LINE] });
   press(sheet, 'Save');
   await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Products' })).toBeNull());

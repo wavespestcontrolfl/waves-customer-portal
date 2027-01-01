@@ -56,7 +56,7 @@ function productRow(product, { usualFor = [], added = false } = {}) {
 }
 
 const protocolRows = (products) => PROTOCOL_PRODUCTS
-  .map(({ name, usualFor }) => ({ product: products.find((product) => name.test(product.name)), usualFor }))
+  .map(({ pattern, usualFor }) => ({ product: products.find((product) => pattern.test(product.name)), usualFor }))
   .filter(({ product }) => product)
   .map(({ product, usualFor }) => productRow(product, { usualFor }));
 const turnedOn = (row, work) => ({ ...row, active: row.active ?? row.usualFor.includes(work) });
