@@ -23,6 +23,7 @@ import {
 } from '@dnd-kit/core';
 import { BookOpen, Leaf, ShieldCheck } from 'lucide-react';
 import { Badge, Button, buttonStyles, cn, useConfirmDialog } from '../ui';
+import { saveMove } from './linkedJobs';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import DispatchReadinessStrip from './DispatchReadinessStrip';
 import {
@@ -1695,7 +1696,7 @@ export default function TimeGridDay({
     });
   }, [allServices, technicians, techList, date]);
 
-  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target }) => {
+  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target, stamp }) => {
     if (!pending) return;
     const { svc, toTech } = pending;
     const fromTech = svc.technicianId || '__unassigned__';
@@ -1724,12 +1725,10 @@ export default function TimeGridDay({
           // Collective-move ack (GATE_ADMIN_COLLECTIVE_MOVE): same-day drags never
           // widen the move, but a refusal still carries the modal's ack back in.
           ...(seriesAck === true ? { seriesAck: true, seriesAckIds } : {}),
+          ...(stamp ? { stamp } : {}),
         };
         if (fromTech !== toTech) body.technicianId = techForApi;
-        await adminFetch(`/admin/dispatch/${svc.id}/reschedule`, {
-          method: 'POST',
-          body: JSON.stringify(body),
-        }).then((result) => {
+        await saveMove(svc.id, body, () => adminFetch(`/admin/dispatch/${svc.id}/reschedule`, { method: 'POST', body: JSON.stringify(body) })).then((result) => {
           if (notifyCustomer && result?.notificationSent === false) {
             showScheduleSaveNotice(`Appointment moved, but SMS notification failed: ${result.notificationError || 'customer was not notified'}`);
           }
@@ -1748,6 +1747,7 @@ export default function TimeGridDay({
       // re-renders it and stays open; nothing moved, nothing to revert.
       if (parseSeriesAckError(err)?.code === SERIES_ACK_REQUIRED) throw err;
       showScheduleSaveNotice('Reschedule failed: ' + apiErrorMessage(err));
+      if (err.code === 'jobs_changed') void onChange?.();
       setOptimistic(null);
       setPending(null);
     } finally {
@@ -1755,10 +1755,11 @@ export default function TimeGridDay({
     }
   }, [pending, date, onChange]);
 
-  const cancelReschedule = useCallback(() => {
+  const cancelReschedule = useCallback((stale) => {
     setOptimistic(null);
     setPending(null);
-  }, []);
+    if (stale === true) void onChange?.();
+  }, [onChange]);
 
   const handleResize = useCallback(async (svc, newDurationMin) => {
     const startMin = parseHHMM(svc.windowStart);

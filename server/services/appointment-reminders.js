@@ -650,7 +650,8 @@ async function moveNoticeStillCurrent({ kind, scheduledServiceId, apptTime, canc
   const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('status');
   if (!svc) return false;
   if (kind === 'cancelled') return cancellationStillOwned(svc, scheduledServiceId, cancellation);
-  if (MOVE_NOTICE_TERMINAL.has(String(svc.status)) || apptTime.getTime() <= Date.now()) return false;
+  // 'rescheduled' waits for a new time and still holds its old one.
+  if (MOVE_NOTICE_TERMINAL.has(String(svc.status)) || svc.status === 'rescheduled' || apptTime.getTime() <= Date.now()) return false;
   return !(await require('./visit-groups').appointmentSendHeld(scheduledServiceId, apptTime.getTime()));
 }
 

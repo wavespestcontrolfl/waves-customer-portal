@@ -23,6 +23,7 @@ import {
 import { Check, ChevronLeft, ChevronRight, CloudRain, Leaf } from 'lucide-react';
 import { Button, buttonStyles, cn } from '../ui';
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
+import { saveMove } from './linkedJobs';
 import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED, apiErrorMessage, parseSeriesAckError } from './seriesMove';
 import { etStartOfWeek } from '../../lib/timezone';
@@ -934,7 +935,7 @@ export default function TimeGridDays({
 
   // The one week re-read after a committed write, used by the commit path and
   // the refresh-only retry. A failed read never undoes the committed result.
-  const reloadWeek = useCallback(async () => {
+  const reloadWeek = useCallback(async (failed = 'Moved. Could not refresh the schedule.') => {
     const gen = ++genRef.current;
     setStatus({ text: 'Refreshing…' });
     let next = null;
@@ -946,11 +947,11 @@ export default function TimeGridDays({
     // Navigated away or superseded by a newer re-read: drop everything.
     if (gen !== genRef.current) return;
     if (next) setData(next);
-    setStatus(next ? null : { text: 'Moved. Could not refresh the schedule.', retry: true });
+    setStatus(next ? null : { text: failed, retry: true });
     onChange?.();
   }, [monday, onChange]);
 
-  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target }) => {
+  const commitReschedule = useCallback(async ({ notificationType, scope, lockFields, seriesAck, seriesAckIds, target, stamp }) => {
     if (!pending) return;
     const { mode, svc } = pending;
     // A time tapped in the confirm's open-times list replaces the drop.
@@ -965,21 +966,19 @@ export default function TimeGridDays({
         });
       } else {
         const notifyCustomer = notificationType === 'sms';
-        const result = await adminFetch(`/admin/dispatch/${svc.id}/reschedule`, {
-          method: 'POST',
-          body: JSON.stringify({
-            newDate: toDate,
-            newWindow,
-            reasonCode: 'dispatch_drag',
-            reasonText: 'Rescheduled via drag-and-drop on multi-day grid',
-            notifyCustomer,
-            ...lockFields,
-            scope: scope || 'this_only',
-            // Collective-move ack (GATE_ADMIN_COLLECTIVE_MOVE): the modal showed the
-            // previewed set; the server binds this move to it.
-            ...(seriesAck === true ? { seriesAck: true, seriesAckIds } : {}),
-          }),
-        });
+        const result = await saveMove(svc.id, {
+          newDate: toDate,
+          newWindow,
+          reasonCode: 'dispatch_drag',
+          reasonText: 'Rescheduled via drag-and-drop on multi-day grid',
+          notifyCustomer,
+          ...lockFields,
+          scope: scope || 'this_only',
+          // Collective-move ack (GATE_ADMIN_COLLECTIVE_MOVE): the modal showed the
+          // previewed set; the server binds this move to it.
+          ...(seriesAck === true ? { seriesAck: true, seriesAckIds } : {}),
+          ...(stamp ? { stamp } : {}),
+        }, (body) => adminFetch(`/admin/dispatch/${svc.id}/reschedule`, { method: 'POST', body: JSON.stringify(body) }));
         if (notifyCustomer && result?.notificationSent === false) {
           showScheduleSaveNotice(`Appointment moved, but SMS notification failed: ${result.notificationError || 'customer was not notified'}`);
         }
@@ -995,6 +994,7 @@ export default function TimeGridDays({
       setStatus(null);
       if (parseSeriesAckError(err)?.code === SERIES_ACK_REQUIRED) throw err;
       showScheduleSaveNotice('Reschedule failed: ' + apiErrorMessage(err));
+      if (err.code === 'jobs_changed') void reloadWeek('Could not refresh the schedule.');
       setOptimistic(null);
       setPending(null);
       return;
@@ -1019,10 +1019,11 @@ export default function TimeGridDays({
     void reloadWeek();
   }, [pending, optimistic, data, reloadWeek]);
 
-  const cancelReschedule = useCallback(() => {
+  const cancelReschedule = useCallback((stale) => {
     setOptimistic(null);
     setPending(null);
-  }, []);
+    if (stale === true) void reloadWeek('Could not refresh the schedule.');
+  }, [reloadWeek]);
 
   if (loadError) {
     return (
@@ -1088,7 +1089,7 @@ export default function TimeGridDays({
           style={{ borderTop: '1px solid var(--border-default, #e4e4e7)' }}
         >
           <span>{status.text}</span>
-          <Button variant="primary" density="comfortable" type="button" className="min-h-11" hidden={!status.retry} onClick={reloadWeek}>
+          <Button variant="primary" density="comfortable" type="button" className="min-h-11" hidden={!status.retry} onClick={() => reloadWeek(status.text)}>
             Refresh
           </Button>
         </div>

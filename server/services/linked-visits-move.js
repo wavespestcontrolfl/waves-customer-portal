@@ -72,23 +72,35 @@ function endOf(job, start) {
   return `${String(Math.floor(end / 60)).padStart(2, '0')}:${String(end % 60).padStart(2, '0')}`;
 }
 
+// The technician a job goes to: a drag onto another lane takes every job the opened one's technician has; the rest keep theirs.
+const techFor = (job, jobs, id, technicianId) => (technicianId !== undefined && same(job.technician_id || '', jobs.find((one) => same(one.id, id)).technician_id || '') ? technicianId : undefined);
+
 // The same request again after its answer was lost: every job already sits where it asked, not cancelled since.
-async function doneBefore(req, id, stamp, date, newWindow) {
-  const jobs = stamp.split(';').map((part) => part.split('|')).map((part) => ({ id: part[0], scheduled_date: part[1], window_start: part[2], window_end: part[3], restorations: part.pop() }));
+async function doneBefore(req, id, stamp, { newDate: date, newWindow, technicianId }) {
+  const jobs = stamp.split(';').map((part) => part.split('|')).map((part) => ({ id: part[0], scheduled_date: part[1], window_start: part[2], window_end: part[3], technician_id: part[4], restorations: part.pop() }));
   if (!jobs.some((job) => same(job.id, id)) || jobs.some((job) => !/^[0-9a-f-]{36}$/i.test(job.id))) return false;
   const rows = await db('scheduled_services').whereIn('id', jobs.map((job) => job.id)).whereIn('status', ['pending', 'confirmed']).select('id', 'scheduled_date', 'window_start', 'technician_id');
   if (rows.length !== jobs.length || !ownsAll(req, rows)) return false;
   const { countRestorations } = require('./cancel-generation-fence');
   for (const job of jobs) if (String(await countRestorations(db, job.id)) !== job.restorations) return false;
-  return landingsFor(jobs, id, date, newWindow).every(({ job, window }) => rows.some((row) => same(row.id, job.id)
-    && dateOnlyString(row.scheduled_date) === date && clock(row.window_start) === window.start));
+  return landingsFor(jobs, id, date, newWindow).every(({ job, window }) => {
+    const row = rows.find((one) => same(one.id, job.id));
+    const tech = techFor(job, jobs, id, technicianId);
+    return row && dateOnlyString(row.scheduled_date) === date && clock(row.window_start) === window.start
+      && (tech === undefined || same(row.technician_id || '', tech || ''));
+  });
 }
 
 // Each job's move as the board plans it for one visit, with no paid road look-up: that would run inside the transaction.
-async function planEach(req, id, landings, date, { notifyCustomer, body }) {
+async function planEach(req, id, landings, date, { notifyCustomer, technicianId, body }) {
   // The lock switch in the window is the opened job's own: the others keep theirs, one a customer asked for too.
   const { customerAskedTime: _asked, releaseStaffLock: _unlock, ...rest } = body;
-  const bodyFor = (job) => (same(job.id, id) ? body : { ...rest, ...(job.customer_asked_time ? { customerAskedTime: true } : {}) });
+  const jobs = landings.map(({ job }) => job);
+  const bodyFor = (job) => {
+    const own = same(job.id, id) ? body : { ...rest, ...(job.customer_asked_time ? { customerAskedTime: true } : {}) };
+    const tech = techFor(job, jobs, id, technicianId);
+    return tech === undefined ? own : { ...own, technicianId: tech };
+  };
   const plans = [];
   for (const { job, window } of landings) {
     const planned = await dispatch().planVisitMoveForStaff({
@@ -98,7 +110,7 @@ async function planEach(req, id, landings, date, { notifyCustomer, body }) {
     });
     if (!planned.plan) throw refuse(planned.body?.code || 'no_fit', planned.body?.error || NO_FIT);
     const { roadSpender: _paidRoads, ...options } = planned.plan.rescheduleOptions;
-    plans.push({ job, window, options, plan: planned.plan });
+    plans.push({ job, window, options, plan: planned.plan, techId: options.technicianId === undefined ? job.technician_id : options.technicianId });
   }
   return plans;
 }
@@ -112,7 +124,7 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
     await trx('customers').where({ id: first.customer_id }).forKeyShare().first('id');
     await require('./scheduling/occupancy').acquireOccupancyLocks(trx, days);
     for (const day of days) await require('./linked-day-jobs').lockDay(trx, first.customer_id, day);
-    await require('./scheduling/tech-day-lock').lockTechDays(trx, days.flatMap((day) => [null, ...plans.map(({ job }) => job.technician_id)].map((techId) => ({ techId, date: day }))));
+    await require('./scheduling/tech-day-lock').lockTechDays(trx, days.flatMap((day) => [null, ...plans.flatMap(({ job, techId }) => [job.technician_id, techId])].map((techId) => ({ techId, date: day }))));
     const { LIVE_COMPLETION_CLAIM_STATUSES, lockStopForRow } = require('./visit-groups');
     for (const one of [...ids].sort()) await lockStopForRow(trx, one).catch((err) => { throw err.code === 'VISIT_STOP_MOVED' ? changed() : err; });
     await trx('scheduled_services').whereIn('id', ids).orderBy('id').forUpdate().select('id');
@@ -193,7 +205,7 @@ async function followUpsLeft(jobs, date) {
 async function followThrough(req, id, plans, results, { newDate, notify }) {
   const current = [];
   const left = [];
-  for (const [i, { job, window, plan }] of plans.entries()) {
+  for (const [i, { job, window, plan, techId }] of plans.entries()) {
     await quietly('follow-through', job.id, results[i].postCommit);
     const expectSchedule = { date: newDate, windowStart: window.start };
     const sync = () => quietly('reminder', job.id, () => dispatch().syncRescheduleReminder(job.id, newDate, window, { willNotify: notify, expectSchedule }));
@@ -201,7 +213,7 @@ async function followThrough(req, id, plans, results, { newDate, notify }) {
     if (!synced) left.push(`The reminder for ${job.service_type} may still give the old time. Tell the customer the new one.`);
     if (synced !== 'stale') current.push(plans[i]); // moved again since: that move tells the customer
     // The window warned about the opened job's hour only, so only that choice is staff's to record.
-    if (same(job.id, id)) await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: job.technician_id }));
+    if (same(job.id, id)) await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: techId }));
     await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
   }
   left.push(...await quietly('follow-ups', plans[0].job.id, () => followUpsLeft(plans.map(({ job }) => job), newDate)) || []);
@@ -211,15 +223,15 @@ async function followThrough(req, id, plans, results, { newDate, notify }) {
 /**
  * POST /admin/dispatch/:serviceId/move-together. Throws (code jobs_changed, no_fit or the move's own) with nothing moved.
  */
-async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, reasonCode, body }) {
+async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, reasonCode, technicianId, body }) {
   if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw changed();
   const notify = notifyCustomer !== false;
-  if (await doneBefore(req, id, stamp, newDate, newWindow)) {
+  if (await doneBefore(req, id, stamp, { newDate, newWindow, technicianId })) {
     return { ids: [], warnings: [], ...(notify ? { notificationSent: false, notificationError: 'These jobs had already moved. Check that the customer was texted.' } : {}) };
   }
   const jobs = await movableJobs(db, req, id);
   if (!jobs.length || stampOf(jobs) !== stamp) throw changed();
-  const plans = await planEach(req, id, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notify, body });
+  const plans = await planEach(req, id, landingsFor(jobs, id, newDate, newWindow), newDate, { notifyCustomer: notify, technicianId, body });
   // Addresses are looked up here, never while the days are locked.
   if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, jobs.map((job) => job.id));
   const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
