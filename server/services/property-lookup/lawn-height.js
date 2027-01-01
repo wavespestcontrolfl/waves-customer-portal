@@ -34,7 +34,7 @@ const FIRST_QUOTE_WAIT_MS = 2000; // How long a first quote waits once the rest 
 
 const METHOD = 'county_photo_height';
 
-let busy = false;
+let running = null; // The home being measured now: { parcelId, reading }.
 
 const yearBuiltOf = (enriched) => Number(enriched?.yearBuilt) || null;
 const mayPrice = (parcel) => gates.lawnHeightPricingLive() && PRICED_COUNTIES.has(countyKey(parcel?.county));
@@ -89,14 +89,16 @@ async function measureHome({ parcel, enriched, fetchImpl = global.fetch, runWork
   }
 }
 
-/** Measures one home unless another is being measured. */
+/** Measures one home unless another is being measured. Asked again for the home being measured now, waits for that reading. */
 async function measureAlone(options) {
-  if (busy) return null;
-  busy = true;
+  const { parcelId } = options.parcel;
+  if (running) return parcelId && running.parcelId === parcelId ? running.reading : null;
+  const reading = measureHome(options);
+  running = { parcelId, reading };
   try {
-    return await measureHome(options);
+    return await reading;
   } finally {
-    busy = false;
+    running = null;
   }
 }
 
@@ -125,6 +127,12 @@ function atMost(ms, promise) {
 /** The house is on the same side of the height survey as when it was measured; that is all the year decides. */
 const sameHouse = (reading, enriched) => (reading.yearBuilt > SURVEY_YEAR) === (yearBuiltOf(enriched) > SURVEY_YEAR);
 
+/** A reading as it applies to this lookup of the lot, or null when a size found earlier is no longer for this house. */
+function forThisLookup(reading, parcel, enriched) {
+  if (reading?.status === 'ok' && (!sameHouse(reading, enriched) || skipReason(parcel, enriched))) return null;
+  return reading && { ...reading, lookupLotSqFt: reading.lookupLotSqFt ?? enriched.lotSqFt ?? null };
+}
+
 /**
  * Puts this lot's reading on a fresh lookup and lets the pricing decision below see it: the one `started` above, or the
  * saved one, so a lot is measured once however often its address is looked up. A late or failed one leaves today's size.
@@ -134,10 +142,10 @@ async function carryLawnHeight({ propertyRecord, enriched }, find, started = nul
   if (!gates.lawnHeightRecordLive() && !gates.lawnHeightPricingLive()) return;
   const parcel = propertyRecord?._parcel;
   if (!parcel?.parcelId || !enriched) return;
-  const reading = await atMost(FIRST_QUOTE_WAIT_MS, started || find(parcel, MODEL_VERSION).catch(() => null));
-  if (reading?.status !== 'ok' || !sameHouse(reading, enriched) || skipReason(parcel, enriched)) return;
-  const lookupLotSqFt = reading.lookupLotSqFt ?? enriched.lotSqFt ?? null;
-  propertyRecord._lawnHeight = { ...todaysSize(enriched, {}), ...reading, lookupLotSqFt };
+  const found = await atMost(FIRST_QUOTE_WAIT_MS, started || find(parcel, MODEL_VERSION).catch(() => null));
+  const reading = forThisLookup(found, parcel, enriched);
+  if (reading?.status !== 'ok') return;
+  propertyRecord._lawnHeight = { ...todaysSize(enriched, {}), ...reading };
   applyLawnHeightPrice({ propertyRecord, enriched });
 }
 
@@ -149,13 +157,13 @@ function todaysSize(enriched, reading) {
 
 /**
  * After a lookup is saved: stores this lot's reading on it with today's size beside it, measuring only a lot that has no
- * reading yet. Runs in the background, one home at a time, and never throws.
+ * reading yet, or waiting for the one a first quote started. Runs in the background, one home at a time, and never throws.
  */
 async function recordLawnHeight({ result: { propertyRecord, enriched }, attach, ...measureOptions }) {
   const { _parcel: parcel, _lawnHeight: saved } = propertyRecord;
   if (!gates.lawnHeightRecordLive() || !parcel?.polygon || !enriched) return;
   try {
-    const reading = saved || await measureAlone({ parcel, enriched, ...measureOptions });
+    const reading = forThisLookup(saved || await measureAlone({ parcel, enriched, ...measureOptions }), parcel, enriched);
     if (reading) await attach({ ...reading, ...todaysSize(enriched, reading) });
   } catch (err) {
     logger.warn('[lawn-height] record failed', { message: err?.message || 'unknown' });

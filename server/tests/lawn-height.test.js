@@ -361,6 +361,25 @@ describe('a first quote', () => {
     expect(result.propertyRecord._lawnHeight).toBeUndefined();
   });
 
+  test('on: a size that comes too late for the quote is still stored, and not measured twice', async () => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    on('GATE_LAWN_HEIGHT_RECORD');
+    let finish;
+    const runWorker = jest.fn(() => new Promise((resolve) => { finish = () => resolve(SIZE); }));
+    const [result, attach, other] = [lookup(), jest.fn(), jest.fn()];
+    await carryLawnHeight(result, none, start(result, none, runWorker));
+    const stored = recordLawnHeight({ result, attach, fetchImpl: fakeSources(), runWorker });
+    const elsewhere = { ...lookup(), propertyRecord: { _parcel: { ...HOME, parcelId: 'another' } } };
+    await recordLawnHeight({ result: elsewhere, attach: other, fetchImpl: fakeSources(), runWorker });
+    expect(attach).not.toHaveBeenCalled();
+    finish();
+    await stored;
+    expect(attach).toHaveBeenCalledWith(expect.objectContaining({ totalSf: 5400, todaySf: 7000, lookupLotSqFt: 12000 }));
+    expect(runWorker).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+    expect(result.enriched.estimatedTurfSf).toBe(7000);
+  });
+
   test.each([
     ['a saved size that cannot be read', async () => { throw new Error('down'); }, async () => SIZE],
     ['a measuring that crashes', none, async () => { throw new Error('crash'); }],
