@@ -8,6 +8,7 @@ const protocols = require('../config/protocols.json');
 const connWith = (bond, signed) => {
   const answers = { scheduled_services: { id: 'v1', customer_id: 'c1', scheduled_date: '2027-02-27' }, 'termite_bonds as b': bond, customer_contracts: signed, customer_properties: { id: 'home1' } };
   const conn = (table) => {
+    conn.read.push(table);
     const query = new Proxy({}, { get: (_, method) => {
       if (method === 'first') return async () => answers[table];
       if (method === 'then') return (resolve) => resolve([]);
@@ -16,6 +17,7 @@ const connWith = (bond, signed) => {
     return query;
   };
   conn.raw = (sql) => sql;
+  conn.read = [];
   return conn;
 };
 const attach = async (visits, bond, signed) => {
@@ -55,6 +57,14 @@ test('a bond added to a bait station visit shows both cards, each on its own ser
   const [stations, bond] = await attach([2, 6], BOND);
   expect([Boolean(stations.baitStations), Boolean(stations.termiteBond)]).toEqual([true, false]);
   expect([Boolean(bond.baitStations), Boolean(bond.termiteBond)]).toEqual([false, true]);
+});
+
+test('both termite cards on a stop share one read of the visit, the bond and the agreement', async () => {
+  const conn = connWith(BOND);
+  const entries = [2, 6].map((visitNumber) => ({ procedure: { programKey: 'termite', visitNumber } }));
+  await attachStepCards(entries, { visitId: 'v1', conn });
+  for (const table of ['scheduled_services', 'termite_bonds as b', 'customer_contracts']) expect(conn.read.filter((name) => name === table)).toHaveLength(1);
+  expect(entries[0].procedure.baitStations.coverage).toEqual(entries[1].procedure.termiteBond.coverage);
 });
 
 test('the SOP shows the card with no home on it, and any other SOP stays as it is', async () => {

@@ -79,21 +79,21 @@ async function coverageOf(conn, visit) {
   return yearlyAgreement(conn, visit, day, { home, primary });
 }
 
-async function homeFacts(conn, visitId) {
+/** The visit, and what covers its home, still being read. A stop with both termite cards gives them one of these (step-cards.js). */
+async function termiteHome(conn, visitId) {
   const visit = await read('visit', visitId, conn('scheduled_services').where({ id: visitId }).first());
+  return visit ? { visit, coverage: read('bond', visitId, coverageOf(conn, visit)) } : {};
+}
+
+async function homeFacts(conn, visitId, home = termiteHome(conn, visitId)) {
+  const { visit, coverage: covered } = await home;
   if (!visit) return {};
   const [stations, coverage, quoted] = await Promise.all([
     read('stations', visitId, stationFacts(conn, visit.customer_id)),
-    read('bond', visitId, coverageOf(conn, visit)),
+    covered,
     read('quote', visitId, require('./station-placement').quotedCount(visit, 'termite')),
   ]);
   return { ...stations, coverage, quoted };
-}
-
-/** What covers the home of one visit (termite-bond-card.js). Undefined: not read. */
-async function visitCoverage(conn, visitId) {
-  const visit = await read('visit', visitId, conn('scheduled_services').where({ id: visitId }).first());
-  return visit ? read('bond', visitId, coverageOf(conn, visit)) : undefined;
 }
 
 /** The card. The second argument is what a visit's home has; the library has none. */
@@ -112,10 +112,10 @@ async function baitCard(conn, home = {}) {
 }
 
 /** Puts the card on each bait station procedure of a stop. */
-async function attachBaitCards(procedures, visitId, conn) {
+async function attachBaitCards(procedures, visitId, conn, home = () => termiteHome(conn, visitId)) {
   const mine = procedures.filter((procedure) => procedure && isBait(procedure));
   if (!mine.length) return;
-  const card = await baitCard(conn, await homeFacts(conn, visitId));
+  const card = await baitCard(conn, await homeFacts(conn, visitId, home()));
   mine.forEach((procedure) => { procedure.baitStations = card; });
 }
 
@@ -125,4 +125,4 @@ async function withBaitCard(sop, conn, visitId = null) {
   return { ...sop, baitStations: await baitCard(conn, visitId ? await homeFacts(conn, visitId) : {}) };
 }
 
-module.exports = { visitCoverage, attachBaitCards, withBaitCard };
+module.exports = { termiteHome, attachBaitCards, withBaitCard };
