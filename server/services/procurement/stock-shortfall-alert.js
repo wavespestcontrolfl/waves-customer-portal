@@ -5,7 +5,7 @@
  */
 const db = require('../../models/db');
 const logger = require('../logger');
-const { comingFrom } = require('./late-orders');
+const { incomingOrders } = require('./late-orders');
 
 // The alert words with the product named, or plain words when the alert rules refuse the name (a code, a bracket, a
 // second sentence). The headline and the one-sentence why carry a short name; the detail keeps it whole.
@@ -22,7 +22,7 @@ function shortfallWords(fullName, visitLabel, store) {
   return { ...stockAlertWords(fullName, words, { ...words('A product'), ...(!store && { action: 'restock a product' }) }), next: store ? `More is coming from ${store}. Fix the count if the shelf has more.` : 'Restock it, or fix the count if the shelf has more.' };
 }
 
-/** Raises it for a visit, or changes its words (`opts`). `store`: where more is coming from (comingFrom), or null. `about`: { productId, productName, visitLabel, stockAfter, deductedAmount, inventoryUnit, scheduledServiceId, serviceRecordId }, kept on the alert. Call it under the product's row lock. */
+/** Raises it for a visit, or changes its words (`opts`). `store`: where more is coming from (incomingOrders), or null. `about`: { productId, productName, visitLabel, stockAfter, deductedAmount, inventoryUnit, scheduledServiceId, serviceRecordId }, kept on the alert. Call it under the product's row lock. */
 async function raiseShortfall(trx, about, store, opts = {}) {
   const { raiseAdminAlert } = require('../admin-alert-compose');
   const { productId, productName, visitLabel, stockAfter, deductedAmount, inventoryUnit } = about;
@@ -41,7 +41,7 @@ async function raiseShortfall(trx, about, store, opts = {}) {
 
 const ABOUT = ['productId', 'productName', 'visitLabel', 'stockAfter', 'deductedAmount', 'inventoryUnit', 'scheduledServiceId', 'serviceRecordId'];
 
-async function refreshOne(id, conn) {
+async function refreshOne(id, { conn, comingFrom }) {
   await conn.transaction(async (trx) => {
     const standing = () => trx('notifications').where({ id }).whereNull('done_at').first('metadata');
     const { productId } = (await standing())?.metadata || {};
@@ -50,7 +50,7 @@ async function refreshOne(id, conn) {
     // Read again under the lock a restock takes before it closes the alert.
     const row = await standing();
     if (!row || !(Number(product?.inventory_on_hand) < 0)) return;
-    const store = await comingFrom(trx, productId);
+    const store = await comingFrom(trx, productId); // not read: it throws, and the alert stays as it is
     if (store === row.metadata.comingFrom) return;
     const about = Object.fromEntries(ABOUT.map((key) => [key, row.metadata[key]]));
     await raiseShortfall(trx, about, store, { refreshOnDedupe: true, refreshOnlyOpen: true, ringOnRefresh: !store });
@@ -62,7 +62,8 @@ async function refreshShortfalls({ conn = db } = {}) {
   try {
     const ids = await conn('notifications').where({ recipient_type: 'admin' }).whereNull('done_at')
       .whereRaw("starts_with(metadata->>'dedupeKey', 'stock-shortfall:')").whereRaw("metadata->>'visitLabel' IS NOT NULL").pluck('id');
-    for (const id of ids) await refreshOne(id, conn).catch((err) => logger.error(`[stock-shortfall] alert ${id} not refreshed: ${err.message}`));
+    const comingFrom = incomingOrders();
+    for (const id of ids) await refreshOne(id, { conn, comingFrom }).catch((err) => logger.error(`[stock-shortfall] alert ${id} not refreshed: ${err.message}`));
   } catch (err) {
     logger.warn(`[stock-shortfall] standing alerts not read: ${err.message}`);
   }

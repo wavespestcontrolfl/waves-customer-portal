@@ -2968,11 +2968,13 @@ async function notifyOfficeOfStockShortfalls({ svc, record, database = db }) {
   const raise = (words, dedupeKey, spec, opts) => raiseAdminAlert('inventory', {
     area: 'Inventory', action: words.action, why: words.why, severity: 'needs-you', who: 'person', subject: { type: 'check', id: dedupeKey }, ...spec,
   }, { bell: true, dedupeKey, dedupeOpenOnly: true, ...opts, metadata: { ...opts.metadata, dedupeKey } });
+  const comingFrom = require('../services/procurement/late-orders').incomingOrders();
   const sendShortfall = async ({ productId, productName, stockAfter, deductedAmount, inventoryUnit }) => database.transaction(async (trx) => {
     const product = await trx('products_catalog').where({ id: productId }).forUpdate().first('inventory_on_hand');
     if (!(product?.inventory_on_hand != null && Number(product.inventory_on_hand) < 0)) return 'not_below_zero';
     const about = { productId, productName: productName || 'A product', visitLabel, stockAfter, deductedAmount, inventoryUnit, scheduledServiceId: svc.id, serviceRecordId: record.id };
-    return raiseShortfall(trx, about, await require('../services/procurement/late-orders').comingFrom(trx, productId));
+    const store = await comingFrom(trx, productId).catch((err) => { logger.warn(`[dispatch] orders on their way not read: ${err.message}`); return null; });
+    return raiseShortfall(trx, about, store);
   });
   // One alert for each product on the record: it names every flagged group of that product's lines (a host line over the weight
   // ceiling and an add-on line over the volume ceiling are two groups), so staff can correct each.

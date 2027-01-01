@@ -81,8 +81,11 @@ async function reopenBought(trx, live, stop) {
 }
 
 /** Opens the request staff marked as bought by hand again. `when`: whether it is the one. Its id in a cart, or null when nothing of it is in one. */
-async function reopenByHand(trx, live, { now, when = () => true }) {
-  if (live?.status !== 'ordered') return live?.id || null;
+async function reopenByHand(trx, found, { now, when = () => true }) {
+  if (found?.status !== 'ordered') return found?.id || null;
+  // The caller holds the product, and a staff action takes the request first, so waiting here could deadlock: one in use fails this pass, and the next tries again.
+  const live = await trx('product_restock_requests').where({ id: found.id }).forUpdate().noWait().first();
+  if (live.status !== 'ordered') return live.status === 'open' ? live.id : null;
   if (restockMeta(live.metadata).lastManualAction?.action !== 'mark_ordered' || !when(live)) return null;
   return reopenBought(trx, live, stopMark(now));
 }

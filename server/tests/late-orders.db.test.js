@@ -12,7 +12,7 @@ jest.mock('../models/db', () => new Proxy(function db() {}, {
 }));
 const logger = require('../services/logger');
 const { composeAdminAlert } = require('../services/admin-alert-compose');
-const { loadLate, ORDER_LATE_KIND, comingFrom } = require('../services/procurement/late-orders');
+const { loadLate, ORDER_LATE_KIND, incomingOrders } = require('../services/procurement/late-orders');
 const { returnCanceledAmazonOrders } = require('../services/procurement/amazon-order-emails');
 const { returnCanceledOrders } = require('../services/procurement/siteone-canceled');
 const { runAttentionBells } = require('../services/attention-bells');
@@ -128,7 +128,10 @@ const SKIP = !process.env.DATABASE_URL;
   test('Amazon canceled what staff marked as ordered: it is back in the cart once, with one notice', async () => {
     const id = await request();
     await canceled();
+    const locks = [];
+    mockTrx.on('query', ({ sql }) => { if (/from "product_restock_requests".*for update/.test(sql)) locks.push(/ nowait$/.test(sql)); });
     await returnCanceledAmazonOrders({ conn: mockTrx, now: NOW });
+    expect(locks).toEqual([true]); // staff lock the request before the product, so waiting for it here could deadlock
     expect(await mockTrx('product_restock_requests').where({ id }).first('status', 'source', 'metadata')).toMatchObject({ status: 'open', source: 'admin_order_screen', metadata: { stop: { why: 'store_canceled' } } });
     // Marked as ordered again, from anywhere: the next pass leaves it.
     await mockTrx('product_restock_requests').where({ id }).update({ status: 'ordered', metadata: JSON.stringify({ lastManualAction: { action: 'mark_ordered', recordedAt: NOW.toISOString() } }) });
@@ -184,7 +187,7 @@ const SKIP = !process.env.DATABASE_URL;
       const id = await request({ vendor: 'Amazon' });
       const vendorId = await insert('vendors', { name: `Synthetic ${randomUUID()}`, active: true });
       await insert('vendor_orders', { restock_request_id: id, vendor_id: vendorId, adapter: 'siteone', status: 'failed', error: 'sku_not_found', request_payload: '{}' });
-      expect(await comingFrom(mockTrx, productId, NOW)).toBe('Amazon');
+      expect(await incomingOrders(NOW)(mockTrx, productId)).toBe('Amazon');
     });
 
     test('its words follow the order: one placed since is on the way, quietly; one that came and was not enough rings as restock', async () => {
@@ -204,6 +207,29 @@ const SKIP = !process.env.DATABASE_URL;
       expect(await standing()).toEqual([['Inventory — restock Taurus SC', true]]);
     });
 
+    test('orders that cannot be read leave the standing alert alone; a visit says restock', async () => {
+      await request({ vendor: 'SiteOne' });
+      await shortfall();
+      const [title] = (await shortfall())[0];
+      const broken = new Proxy(mockTrx, {
+        get: (target, key) => (key !== 'transaction' ? target[key] : (work) => target.transaction((trx) => work(new Proxy(trx, {
+          get: (inner, name) => (name === 'transaction' ? async () => { throw new Error('down'); } : inner[name]),
+        })))),
+      });
+      await refreshShortfalls({ conn: broken });
+      expect(logger.error).toHaveBeenCalledWith(expect.stringContaining('not refreshed: down'));
+      expect((await notices('stock-shortfall:'))[0].title).toBe(title);
+      expect(title).toBe('Inventory — Taurus SC is on the way');
+    });
+
+    test('the SiteOne account is read once, however many products ask', async () => {
+      const reads = jest.fn();
+      mockTrx.on('query', ({ sql }) => { if (/from "siteone_orders"/.test(sql)) reads(); });
+      const comingFrom = incomingOrders(NOW);
+      for (let asked = 0; asked < 3; asked += 1) expect(await comingFrom(mockTrx, productId)).toBeNull();
+      expect(reads).toHaveBeenCalledTimes(1);
+    });
+
     test('with nothing out, it still says restock', async () => {
       await request({ status: 'received' });
       expect(await shortfall()).toEqual([['Inventory — restock Taurus SC', 'Taurus SC went below zero in stock after a tree & shrub visit.']]);
@@ -213,13 +239,13 @@ const SKIP = !process.env.DATABASE_URL;
       const vendorId = (await mockTrx('vendors').whereRaw("lower(name) = 'siteone'").first('id'))?.id || await insert('vendors', { name: 'SiteOne', active: true });
       await insert('vendor_pricing', { product_id: productId, vendor_id: vendorId, vendor_sku: 'S-1', price: 10, price_amount: 10, quantity: '50 lb', is_active: true, is_best_price: true, approval_status: 'approved' });
       await siteOne('M900000001', 1);
-      expect(await comingFrom(mockTrx, productId, NOW)).toBe('SiteOne');
+      expect(await incomingOrders(NOW)(mockTrx, productId)).toBe('SiteOne');
       expect((await shortfall())[0][0]).toBe('Inventory — Taurus SC is on the way');
       await mockTrx('siteone_orders').update({ status: 'Canceled', canceled_at: NOW });
       await returnCanceledOrders({ conn: mockTrx, now: NOW });
       expect((await notices('stock-shortfall:'))[0].done_at).not.toBeNull();
       expect(await notices('cart-stopped:')).toMatchObject([{ body: `${name} is back in the cart, and nothing was ordered again.`, done_at: null }]);
-      expect(await comingFrom(mockTrx, productId, NOW)).toBeNull();
+      expect(await incomingOrders(NOW)(mockTrx, productId)).toBeNull();
     });
 
     test('orders that cannot be read leave the alert as it was', async () => {
