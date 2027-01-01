@@ -198,29 +198,34 @@ function visitDateString(value) {
   return null;
 }
 
+const settingsOrder = (dir) => [
+  { column: 'effective_date', order: dir },
+  { column: 'created_at', order: 'desc', nulls: 'last' },
+  { column: 'id', order: 'desc' },
+];
+const costSettings = (db) => db('company_financials').orderBy(settingsOrder('desc'));
+const settingsDay = (row) => visitDateString(row.effective_date);
+
+function settingsInEffect(rows, dateStr) {
+  const oldest = settingsDay(rows.at(-1));
+  return rows.find((row) => settingsDay(row) <= dateStr) || rows.find((row) => settingsDay(row) === oldest);
+}
+
+async function settingsRow(db, dateStr) {
+  if (!dateStr) return db('company_financials').orderBy(settingsOrder('desc')).first();
+  return await db('company_financials').where('effective_date', '<=', dateStr).orderBy(settingsOrder('desc')).first()
+    || db('company_financials').orderBy(settingsOrder('asc')).first();
+}
+
 // Cost settings in effect on a visit's date: the company_financials row with
 // the greatest effective_date <= onDate (same date: newest created_at, then id).
 // A visit older than every row reads the OLDEST row. No usable onDate reads the
 // newest row. Re-costing an old visit therefore never picks up a rate saved
-// later. Table empty or unreadable: the defaults.
-async function getFinancials(db, onDate) {
+// later. Table empty or unreadable: the defaults. `settings`: every row (costSettings), for a caller that asks about many days.
+async function getFinancials(db, onDate, settings = null) {
   try {
     const dateStr = visitDateString(onDate);
-    const order = (dir) => [
-      { column: 'effective_date', order: dir },
-      { column: 'created_at', order: 'desc', nulls: 'last' },
-      { column: 'id', order: 'desc' },
-    ];
-    let row = null;
-    if (dateStr) {
-      row = await db('company_financials')
-        .where('effective_date', '<=', dateStr)
-        .orderBy(order('desc'))
-        .first();
-      if (!row) row = await db('company_financials').orderBy(order('asc')).first();
-    } else {
-      row = await db('company_financials').orderBy(order('desc')).first();
-    }
+    const row = settings?.length && dateStr ? settingsInEffect(settings, dateStr) : await settingsRow(db, dateStr);
     const rowRate = Number(row?.loaded_labor_rate);
     const laborRate = Number.isFinite(rowRate) && rowRate > 0
       ? rowRate
@@ -1841,6 +1846,7 @@ module.exports = {
   costRows,
   calculateJobCost,
   calcLaborCost,
+  costSettings,
   getFinancials,
   calcProductsCost,
   resolveServiceRecord,

@@ -3,10 +3,10 @@
  *
  * Taurus SC (EPA 53883-279): the perimeter pest label allows the 0.03% rate on
  * up to 4 applications per home per calendar year, or fewer when a 0.06%
- * application was used (label scenarios below). Owner ruling 2026-11-19, "A":
- * the house mix is 1.6 fl oz per 4-gal tank = 0.03%. The close-out surfaces
- * leave Taurus out of the house mix when another 0.03% application does not fit;
- * this answers that for ONE visit. Navigator SC (93182-23) and Termidor SC (7969-210) are the same fipronil under other
+ * application was used (label scenarios below). Owner ruling 2027-01-01: the
+ * foundation is 0.06% (0.8 fl oz per gallon), twice a year. The close-out surfaces
+ * leave it out of the house mix when another 0.06% application does not fit
+ * (eligibleHigh); this answers that for ONE visit. Navigator SC (93182-23) and Termidor SC (7969-210) are the same fipronil under other
  * labels with the same yearly table, so all three count as one allowance (COUNTED_PRODUCTS in the shared module).
  *
  * The source is the compliance LEDGER (property_application_history), the
@@ -29,6 +29,7 @@
  * ("high") unless a recorded dilution or a tank concentration says 0.03%. Later rows
  * count as 0.03% ("low") unless the row says otherwise (a dilution of 0.06% or more,
  * a per-gallon rate over 0.4 fl oz/gal, or more product than the 1.6 fl oz house mix).
+ * From TAURUS_HIGH_RATE_SINCE the house mix is 0.06% again and a row counts as "high" unless it says 0.03%.
  *
  * A visit scheduled in a different ET year than today (a December visit closed in
  * January) is checked against BOTH years and counts as eligible only when both say
@@ -43,7 +44,7 @@ const { etDateString, dateOnlyString } = require('../utils/datetime-et');
 
 // The concentration rule (the date of the 0.03% ruling, the house mix, units) lives in the shared module, so the
 // close-out warning (client lib/taurus-yearly-limit.js) reads an application as this count does.
-const { TAURUS_LOW_RATE_SINCE, COUNTED_NAME_SOURCE, COUNTED_EPA_SOURCE, taurusConcentration } = require('../../shared/taurus-concentration.cjs');
+const { COUNTED_NAME_SOURCE, COUNTED_EPA_SOURCE, isStrongHouseMixDay, taurusConcentration } = require('../../shared/taurus-concentration.cjs');
 
 // The close-out picker's own identity rule (client lib/taurus-yearly-limit.js), by name plus EPA Reg. No. so renamed
 // catalog rows still count toward the perimeter pest label cap.
@@ -159,8 +160,7 @@ function applicationConcentration(row) {
     rateUnit: row.rate_unit,
     amount: row.quantity_applied,
     amountUnit: row.quantity_unit,
-    // A row with no date is read as the older (0.06%) mix.
-    beforeRuling: (dateOnlyString(row.application_date) || '') < TAURUS_LOW_RATE_SINCE,
+    strongHouseMix: isStrongHouseMixDay(dateOnlyString(row.application_date)),
   });
 }
 
@@ -225,9 +225,9 @@ function tallyApplications(rows) {
 /**
  * @param {{ id?: string|null, customer_id?: string|null, property_id?: string|null, scheduled_date?: string|Date|null }} visit
  *   the scheduled_services row being completed
- * @returns {Promise<{ high: number, low: number, count: number, eligible: boolean, eligibleHigh: boolean, year: number, beforeRuling: boolean } | null>}
- *   `eligible`: another 0.03% application fits; `eligibleHigh`: another 0.06% one fits; `beforeRuling`: this visit's
- *   application may be dated before TAURUS_LOW_RATE_SINCE (the close-out warning then reads it as the count will,
+ * @returns {Promise<{ high: number, low: number, count: number, eligible: boolean, eligibleHigh: boolean, year: number, strongHouseMix: boolean } | null>}
+ *   `eligible`: another 0.03% application fits; `eligibleHigh`: another 0.06% one fits; `strongHouseMix`: this visit's
+ *   application may be dated on a day whose house mix was 0.06% (the close-out warning then reads it as the count will,
  *   shared/taurus-concentration.cjs). null when the history is
  *   unknown (no customer, or the read failed): the close-outs then leave Taurus off the house mix and say so; none blocks.
  */
@@ -250,9 +250,9 @@ async function taurusYearlyCount(visit, { knex = db, now = new Date() } = {}) {
       ...shown,
       eligible: answers.every((a) => a.eligible),
       eligibleHigh: answers.every((a) => a.eligibleHigh),
-      // The completion writers date the ledger row the visit day or today: either one before the ruling (the
+      // The completion writers date the ledger row the visit day or today: either one on a 0.06% day (the
       // conservative answer).
-      beforeRuling: [day, etDateString(now)].some((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && d < TAURUS_LOW_RATE_SINCE),
+      strongHouseMix: [day, etDateString(now)].some((d) => /^\d{4}-\d{2}-\d{2}$/.test(d || '') && isStrongHouseMixDay(d)),
     };
   } catch (err) {
     // No driver message: it can echo SQL and bound values.
@@ -271,13 +271,13 @@ const countsFor = (visit, app) => Boolean(visit.property_id && app.property_id =
   || (app.customer_id === visit.customer_id && (!visit.property_id || !app.property_id));
 
 /**
- * Whether the house mix will still carry Taurus SC on each of these booked visits, projected: the ledger's count
+ * Whether the house mix will still carry Navigator SC on each of these booked visits, projected: the ledger's count
  * for the home (the same rule as taurusYearlyCount, read once per year for every home), then each visit in date
- * order takes one 0.03% application when one fits, and that application counts for EVERY home the ledger would
+ * order takes one 0.06% application (the house mix) when one fits, and that application counts for EVERY home the ledger would
  * count it for (two accounts at one property share it; a visit with no property charges the whole account).
  * Each visit is judged in the ET calendar year of its own date only, so a December run covering a January 1 visit
  * reads the new year (the one-visit count, which also asks about today's year, is the close-out's, not this).
- * An unknown history (no customer, or the read failed) leaves Taurus off, as the close-outs do.
+ * An unknown history (no customer, or the read failed) leaves it off, as the close-outs do.
  * @param {{ id: string, customer_id?: string|null, property_id?: string|null, scheduled_date?: string|Date|null, window_start?: string|null }[]} visits
  * @returns {Promise<{ fits: Map<string, boolean>, failed: boolean }>}
  */
@@ -328,7 +328,7 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
   for (const { visit, bounds } of homes.sort((a, b) => a.at.localeCompare(b.at) || String(a.visit.id).localeCompare(String(b.visit.id)))) {
     const ledger = counts.get(`${bounds.year}|${pairKey(visit)}`);
     const projected = used.filter((app) => app.year === bounds.year && countsFor(visit, app)).length;
-    const fit = taurusEligible({ high: ledger.high, low: ledger.low + projected });
+    const fit = taurusEligible({ high: ledger.high + projected, low: ledger.low }, { rate: 'high' });
     fits.set(visit.id, fit);
     if (fit) used.push({ customer_id: visit.customer_id, property_id: visit.property_id || null, year: bounds.year });
   }
@@ -337,6 +337,6 @@ async function projectTaurusEligibility(visits, { knex = db, now = new Date() } 
 
 module.exports = {
   taurusYearlyCount, projectTaurusEligibility, taurusEligible, yearRows, tallyApplications, yearBoundsOf, applicationConcentration, etYearBounds,
-  TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_PATTERN,
+  TAURUS_NAME_PATTERN, TAURUS_EPA_PATTERN,
   TERMITE_METHOD_PATTERN, TERMITE_KEY_PATTERN, TERMITE_SERVICE_PATTERN, NON_LIQUID_TERMITE_PATTERN,
 };

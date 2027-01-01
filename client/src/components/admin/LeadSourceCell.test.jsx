@@ -15,7 +15,7 @@ it.each([
   [{ kind: 'google_ads', label: 'Google Ads', strength: 'proven', said }, 'Google AdsProvenCustomer said: Yelp', 'Google Ads · Proven · Customer said: Yelp'],
   [{ kind: 'direct', label: 'Direct', strength: 'said', said }, 'DirectCustomer said: Yelp', 'Direct · Customer said: Yelp'],
   [{ kind: 'website', label: 'Website', strength: 'unknown' }, 'WebsiteHow they found us: unknown', 'Website · How they found us: unknown'],
-  [{ kind: 'unknown', label: 'Source unknown', strength: 'unknown' }, 'Source unknown', 'Source unknown'],
+  [{ kind: 'unknown', label: 'Source unknown', strength: 'unknown' }, 'Source unknown', ''],
   [{ kind: 'self_reported', label: 'Yelp (customer said)', strength: 'said', said }, 'Yelp (customer said)', 'Yelp (customer said)'],
   [{ kind: 'google_ads', label: 'Google Ads' }, 'Google Ads', 'Google Ads'],
   [{ kind: 'google_business', label: 'Google Business Profile', detail: 'GBP — Parrish', strength: 'proven' },

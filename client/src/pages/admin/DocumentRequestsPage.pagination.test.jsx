@@ -123,20 +123,21 @@ it("returns to page 1 when the search text changes or is cleared", { timeout: FU
 
   fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
-  fireEvent.click(screen.getByRole("button", { name: "Clear" }));
+  fireEvent.change(screen.getByLabelText("Search requests"), { target: { value: "" } });
   await waitFor(() => expect(lastParams().get("search")).toBeNull());
   expect(lastParams().get("page")).toBe("1");
   await screen.findByText("Showing 1–100 of 101");
 });
 
-it("returns to page 1 when the status tab changes", async () => {
+it("returns to page 1 when the status filter changes", async () => {
   mockList(101);
   mount();
   await screen.findByText("Showing 1–100 of 101");
   fireEvent.click(pageButton("Next"));
   await screen.findByText("Showing 101–101 of 101");
 
-  fireEvent.click(screen.getByRole("button", { name: "Signed" }));
+  fireEvent.click(screen.getByRole("button", { name: "Filters" }));
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "signed" } });
   await waitFor(() => expect(lastParams().get("status")).toBe("signed"));
   expect(lastParams().get("page")).toBe("1");
   await screen.findByText("Showing 1–100 of 101");

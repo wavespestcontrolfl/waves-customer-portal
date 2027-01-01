@@ -7,10 +7,11 @@
 // only). Read-only apart from those inputs.
 import { Fragment, useCallback, useEffect, useRef, useState } from "react";
 import { ChevronDown, ChevronRight } from "lucide-react";
-import { ActionFeedback, Button, Card, Field, Input, Select, Table, THead, TBody, TR, TH, TD, useConfirmDialog } from "../ui";
+import { ActionFeedback, Button, Field, Input, Select, Table, THead, TBody, TR, TH, TD, cn, useConfirmDialog } from "../ui";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../lib/adminFetch";
 import ActionSlider from "./ActionSlider";
+import { MoneySectionCard } from "./MoneyLayout";
 import { MobileCreateAction, MobileInlineFormReveal } from "./AdminMobileActionSlot";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
 import { ChartGrid } from "../dashboard/ChartsTab";
@@ -87,9 +88,6 @@ const MISSING_WORDS = {
 };
 const missingText = (m) => (MISSING_WORDS[m.kind] ? MISSING_WORDS[m.kind](m) : m.kind);
 
-const muted = { color: "var(--text-secondary)", fontSize: 14 };
-const heading = { fontSize: 16, fontWeight: 500, color: "var(--text-primary)", marginBottom: 8 };
-
 // A planned hire adds its own balance on the same base as the chart: expected new money when it is known.
 const hireKey = (forecast) => (forecast.expected_available ? "end_expected_with_hire" : "end_booked_with_hire");
 
@@ -115,8 +113,8 @@ function WeekDetail({ week, colSpan }) {
   return (
     <TR>
       <TD colSpan={colSpan}>
-        {rows.length === 0 ? <span style={muted}>Nothing moves this week.</span> : rows.map((r) => (
-          <div key={r.key} style={{ display: "flex", justifyContent: "space-between", maxWidth: 460, ...muted, paddingLeft: r.sub ? 16 : 0 }}>
+        {rows.length === 0 ? <span className="text-ink-secondary">Nothing moves this week.</span> : rows.map((r) => (
+          <div key={r.key} className={cn("flex max-w-[460px] justify-between gap-3 text-ink-secondary", r.sub && "pl-4")}>
             <span>{r.label}</span>
             <span className="u-nums">{usd(r.v)}</span>
           </div>
@@ -131,12 +129,11 @@ function ForecastWeeks({ forecast, hasHire }) {
   const toggle = (start) => setOpen((current) => (current === start ? null : start));
   const cols = 4 + (forecast.expected_available ? 1 : 0) + (hasHire ? 1 : 0);
   return (
-    <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div className="forecast-weeks-head">
-        <div style={heading}>Week by week</div>
-        {/* Names the one balance a closed week shows on a phone or tablet. */}
-        <span className="forecast-weeks-caption">{forecast.expected_available ? "End, expected" : "End, booked only"}</span>
-      </div>
+    <MoneySectionCard
+      title="Week by week"
+      // Names the one balance a closed week shows on a phone or tablet.
+      right={<span className="forecast-weeks-caption">{forecast.expected_available ? "End, expected" : "End, booked only"}</span>}
+    >
       <Table layout="records" containerClassName="forecast-weeks">
         <THead>
           <TR>
@@ -151,7 +148,7 @@ function ForecastWeeks({ forecast, hasHire }) {
         <TBody>
           {forecast.weeks.map((w) => (
             <Fragment key={w.week_start}>
-              <TR onClick={() => toggle(w.week_start)} className="forecast-week [&>td]:align-middle" data-expanded={open === w.week_start} style={{ cursor: "pointer" }}>
+              <TR onClick={() => toggle(w.week_start)} className="forecast-week cursor-pointer [&>td]:align-middle" data-expanded={open === w.week_start}>
                 <TD>
                   {/* The button opens the week from a keyboard or a screen reader; a tap anywhere on the row still works. */}
                   <Button
@@ -180,19 +177,18 @@ function ForecastWeeks({ forecast, hasHire }) {
           ))}
         </TBody>
       </Table>
-    </Card>
+    </MoneySectionCard>
   );
 }
 
 function MissingData({ missing }) {
   if (!missing.length) return null;
   return (
-    <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div style={heading}>What the forecast cannot see</div>
-      <ul style={{ margin: 0, paddingLeft: 18 }}>
-        {missing.map((m) => <li key={`${m.kind}-${m.account || m.label || ""}`} style={{ marginBottom: 4 }}>{missingText(m)}</li>)}
+    <MoneySectionCard title="What the forecast cannot see">
+      <ul className="m-0 list-none p-0">
+        {missing.map((m) => <li key={`${m.kind}-${m.account || m.label || ""}`} className="money-row">{missingText(m)}</li>)}
       </ul>
-    </Card>
+    </MoneySectionCard>
   );
 }
 
@@ -215,23 +211,22 @@ function RepeatingBills({ bills, onChanged }) {
     }
   };
   return (
-    <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div style={heading}>Repeating bills</div>
+    <MoneySectionCard title="Repeating bills">
       {bills.map((b) => (
-        <div key={`${b.key}-${b.day_of_month}-${b.amount_usd}`} style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 8, padding: "8px 0", borderBottom: "1px solid var(--border-subtle)" }}>
-          <div>
-            <div style={{ color: "var(--text-primary)" }}>{b.label}</div>
-            <div style={muted}>About {usd(b.amount_usd)} every month, next {day(b.next_day)}</div>
+        <div key={`${b.key}-${b.day_of_month}-${b.amount_usd}`} className="money-row">
+          <div className="money-row-main">
+            <div className="money-row-label">{b.label}</div>
+            <div className="money-subline">About {usd(b.amount_usd)} every month, next {day(b.next_day)}</div>
           </div>
-          <Select aria-label={`Business or household: ${b.label}`} value={b.mark || ""} disabled={saving !== null} onChange={(e) => save(b.key, e.target.value)} style={{ width: 150, flexShrink: 0 }}>
+          <Select aria-label={`Business or household: ${b.label}`} value={b.mark || ""} disabled={saving !== null} onChange={(e) => save(b.key, e.target.value)} className="!w-[150px] shrink-0">
             <option value="">Not marked</option>
             <option value="business">{MARK_WORDS.business}</option>
             <option value="household">{MARK_WORDS.household}</option>
           </Select>
         </div>
       ))}
-      {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
-    </Card>
+      {error && <div className="money-card-section-pad"><ActionFeedback error>{error}</ActionFeedback></div>}
+    </MoneySectionCard>
   );
 }
 
@@ -259,7 +254,7 @@ function ItemForm({ inputs, initial, onSave, onCancel }) {
     return null;
   };
   return (
-    <form onSubmit={submit} style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(160px, 1fr))", gap: 8, alignItems: "end", marginTop: 8 }}>
+    <form onSubmit={submit} className="grid grid-cols-[repeat(auto-fit,minmax(160px,1fr))] items-end gap-3">
       <Field label="Kind">
         <Select value={form.kind} onChange={set("kind")}>
           {inputs.kinds.map((k) => <option key={k} value={k}>{KIND_WORDS[k] || k}</option>)}
@@ -274,11 +269,11 @@ function ItemForm({ inputs, initial, onSave, onCancel }) {
       </Field>
       <Field label="First date"><Input type="date" value={form.first_date} onChange={set("first_date")} /></Field>
       <Field label="Last date (optional)"><Input type="date" value={form.last_date} onChange={set("last_date")} /></Field>
-      <div style={{ display: "flex", gap: 8 }}>
+      <div className="flex gap-2">
         <Button type="submit" disabled={saving} className="max-md:flex-1">Save</Button>
         {onCancel && <Button type="button" variant="ghost" onClick={onCancel} className="max-md:flex-1">Cancel</Button>}
       </div>
-      {error && <div style={{ gridColumn: "1 / -1" }}><ActionFeedback error>{error}</ActionFeedback></div>}
+      {error && <div className="col-span-full"><ActionFeedback error>{error}</ActionFeedback></div>}
     </form>
   );
 }
@@ -316,15 +311,14 @@ function PlannedItems({ inputs, onChanged }) {
   };
   const asForm = (it) => ({ kind: it.kind, label: it.label, amount: centsToDollars(it.amount_cents), cadence: it.cadence, first_date: it.first_date, last_date: it.last_date || "" });
   return (
-    <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div style={heading}>Planned money out</div>
+    <MoneySectionCard title="Planned money out">
       {inputs.items.map((it) => (editing === it.id
-        ? <ItemForm key={it.id} inputs={inputs} initial={asForm(it)} onSave={update(it.id)} onCancel={() => setEditing(null)} />
+        ? <div key={it.id} className="money-card-section-pad"><ItemForm inputs={inputs} initial={asForm(it)} onSave={update(it.id)} onCancel={() => setEditing(null)} /></div>
         : (
-          <div key={it.id} className="flex flex-col gap-2 py-2 md:flex-row md:items-center md:justify-between" style={{ borderBottom: "1px solid var(--border-subtle)" }}>
-            <div className="min-w-0">
-              <div style={{ color: "var(--text-primary)" }}>{it.label} · {KIND_WORDS[it.kind] || it.kind}</div>
-              <div style={muted}>{usd(it.amount_cents / 100)} {(CADENCE_WORDS[it.cadence] || it.cadence).toLowerCase()} from {day(it.first_date)}{it.last_date ? ` to ${day(it.last_date)}` : ""}</div>
+          <div key={it.id} className="money-row max-md:flex-col max-md:!items-stretch">
+            <div className="money-row-main">
+              <div className="money-row-label">{it.label} · {KIND_WORDS[it.kind] || it.kind}</div>
+              <div className="money-subline">{usd(it.amount_cents / 100)} {(CADENCE_WORDS[it.cadence] || it.cadence).toLowerCase()} from {day(it.first_date)}{it.last_date ? ` to ${day(it.last_date)}` : ""}</div>
             </div>
             <ActionSlider
               label={`${it.label} actions`}
@@ -337,11 +331,11 @@ function PlannedItems({ inputs, onChanged }) {
           </div>
         )))}
       {editing === "new"
-        ? <MobileInlineFormReveal><ItemForm inputs={inputs} initial={EMPTY_ITEM} onSave={create} onCancel={() => setEditing(null)} /></MobileInlineFormReveal>
-        : <div style={{ marginTop: 8 }}><MobileCreateAction aria-label="Add a planned item" type="button" onClick={() => setEditing("new")}>+ Item</MobileCreateAction></div>}
-      {error && <ActionFeedback error className="mt-2">{error}</ActionFeedback>}
+        ? <div className="money-card-section-pad"><MobileInlineFormReveal><ItemForm inputs={inputs} initial={EMPTY_ITEM} onSave={create} onCancel={() => setEditing(null)} /></MobileInlineFormReveal></div>
+        : <div className="money-card-section-pad empty:hidden"><MobileCreateAction aria-label="Add a planned item" type="button" onClick={() => setEditing("new")}>+ Item</MobileCreateAction></div>}
+      {error && <div className="money-card-section-pad"><ActionFeedback error>{error}</ActionFeedback></div>}
       {confirmDialog}
-    </Card>
+    </MoneySectionCard>
   );
 }
 
@@ -379,15 +373,14 @@ function ForecastSettings({ settings, missing, onChanged }) {
     return null;
   };
   return (
-    <Card style={{ padding: 16, marginBottom: 16 }}>
-      <div style={heading}>Settings</div>
-      <form onSubmit={save} style={{ display: "grid", gap: 8, maxWidth: 480 }}>
+    <MoneySectionCard title="Settings">
+      <form onSubmit={save} className="money-card-section-pad"><div className="grid max-w-[480px] gap-3">
         <Field label="Floor: the lowest cash you want both accounts to hold ($)">
           <Input value={floor} onChange={(e) => setFloor(e.target.value)} inputMode="decimal" />
         </Field>
         {months.length > 0 && (
-          <fieldset style={{ display: "grid", gap: 8, border: 0, margin: 0, padding: 0, minWidth: 0 }}>
-            <legend style={{ ...muted, padding: 0, marginBottom: 8 }}>Last year's money in by month</legend>
+          <fieldset className="m-0 grid min-w-0 gap-3 border-0 p-0">
+            <legend className="mb-2 p-0 text-ink-secondary">Last year's money in by month</legend>
             {months.map((m) => (
               <Field key={m} label={`${monthWords(m)} ($)`}>
                 <Input value={receipts[m] ?? ""} onChange={(e) => setReceipts({ ...receipts, [m]: e.target.value })} inputMode="decimal" />
@@ -398,8 +391,8 @@ function ForecastSettings({ settings, missing, onChanged }) {
         <div><Button type="submit" className="max-md:w-full" disabled={!!state?.saving}>Save settings</Button></div>
         {state?.saved && <ActionFeedback>Saved.</ActionFeedback>}
         {state?.error && <ActionFeedback error>{state.error}</ActionFeedback>}
-      </form>
-    </Card>
+      </div></form>
+    </MoneySectionCard>
   );
 }
 
@@ -431,18 +424,18 @@ export default function CashForecastTab() {
 
   if (!forecast || !inputs) {
     return (
-      <Card style={{ padding: 16 }}>
-        {error ? <ActionFeedback error onRetry={load}>The forecast could not be read: {error}</ActionFeedback> : <span style={muted}>Reading the forecast…</span>}
-      </Card>
+      <div className="money-card p-4">
+        {error ? <ActionFeedback error onRetry={load}>The forecast could not be read: {error}</ActionFeedback> : <span className="text-ink-secondary">Reading the forecast…</span>}
+      </div>
     );
   }
   const hasHire = inputs.items.some((i) => i.kind === "hire");
   const floorCents = inputs.settings.floor_cents;
   return (
     <div>
-      <div className="mb-3" style={muted}>As of {formatETDateTime(forecast.fetched_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET</div>
+      <div className="mb-3 text-ink-secondary">As of {formatETDateTime(forecast.fetched_at, { month: "short", day: "numeric", hour: "numeric", minute: "2-digit" })} ET</div>
       {error && <ActionFeedback error onRetry={load} className="mb-4">The forecast could not be read again: {midSentence(error)}. These numbers are from the last read.</ActionFeedback>}
-      <div style={{ opacity: loading ? 0.6 : 1 }}>
+      <div className={cn(loading && "opacity-60")}>
         <div className="mb-4"><ChartGrid slides={forecastSlides(forecast, { floorCents, hasHire })} fit /></div>
         <MissingData missing={forecast.missing} />
         <ForecastWeeks forecast={forecast} hasHire={hasHire} />

@@ -6,10 +6,6 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { isFinishedState, isOfficeReviewState, operatorScope, packetAfterSend, packetDisplayState } from './visit-closeout-packet';
 
 vi.mock('../utils/admin-fetch', () => ({ adminFetch: vi.fn() }));
-vi.mock('../pages/admin/SchedulePage', () => ({
-  createCompletionIdempotencyKey: (id) => `key_${id}`,
-  completionReconcilePrompt: () => null, completionReportRulesPrompt: () => null, completionPromiseMarksPrompt: () => null,
-}));
 
 beforeEach(() => localStorage.clear());
 afterEach(() => localStorage.clear());

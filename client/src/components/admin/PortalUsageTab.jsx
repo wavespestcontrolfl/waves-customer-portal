@@ -13,9 +13,9 @@ import { BarRows, Exhibit } from "../dashboard/exhibits";
 import { usageHeadline } from "../../lib/teamHeadlines";
 import {
   ActionFeedback,
-  Button,
   Card,
   CardBody,
+  Select,
   Table,
   TBody,
   TD,
@@ -95,6 +95,9 @@ function topSource(sources) {
   return entries[0][0];
 }
 
+// On a phone a page's figures run on under its name, each with its own word, not one labelled line for each.
+const PHONE_ROW = "max-[1100px]:!flex max-[1100px]:flex-wrap max-[1100px]:!gap-x-4 max-[1100px]:!gap-y-1 max-[1100px]:!py-3 max-[1100px]:[&>[data-label]]:!flex max-[1100px]:[&>[data-label]]:!gap-1";
+
 function PhoneTabTimings() {
   const rows = tabTimingSummary();
   if (!rows.length) return null;
@@ -147,31 +150,26 @@ export default function PortalUsageTab({ canAdmin }) {
 
   return (
     <UiSurface className="space-y-5">
-      <h2 className="text-18 leading-[1.35] font-medium text-ink-primary">Portal usage</h2>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h2 className="text-18 leading-[1.35] font-medium text-ink-primary">Portal usage</h2>
+        <div className="flex gap-2 max-sm:w-full [&>*]:w-[132px] max-sm:[&>*]:flex-1">
+          {canAdmin && (
+            <span>
+              <Select data-swipe-free className="waves-ice-select" aria-label="People" value={scope} onChange={(event) => setScope(event.target.value)}>
+                <option value="me">Just me</option>
+                <option value="all">Everyone</option>
+              </Select>
+            </span>
+          )}
+          <span>
+            <Select data-swipe-free className="waves-ice-select" aria-label="Time" value={days} onChange={(event) => setDays(Number(event.target.value))}>
+              {WINDOWS.map((window) => <option key={window.days} value={window.days}>{window.label}</option>)}
+            </Select>
+          </span>
+        </div>
+      </div>
 
       <PhoneTabTimings />
-
-      <div className="u-mobile-slider flex flex-wrap gap-2">
-        {WINDOWS.map((window) => (
-          <Button
-            key={window.days}
-            aria-pressed={days === window.days}
-            onClick={() => setDays(window.days)}
-          >
-            {window.label}
-          </Button>
-        ))}
-        {canAdmin && (
-          <div className="flex flex-wrap gap-2 sm:ml-auto">
-            <Button aria-pressed={scope === "me"} onClick={() => setScope("me")}>
-              Just me
-            </Button>
-            <Button aria-pressed={scope === "all"} onClick={() => setScope("all")}>
-              Everyone
-            </Button>
-          </div>
-        )}
-      </div>
 
       <KeptRows
         read={read}
@@ -189,7 +187,7 @@ export default function PortalUsageTab({ canAdmin }) {
       {pages.length > 0 && (
         <div className="space-y-5">
           <p className="text-ui-body text-ink-secondary u-nums">
-            {data.totals.views} page views across {data.totals.activeDays} active{" "}
+            {data.totals.views} page {data.totals.views === 1 ? "view" : "views"} across {data.totals.activeDays} active{" "}
             {data.totals.activeDays === 1 ? "day" : "days"} in the last {data.windowDays} days
             {scope === "all" && data.users?.length
               ? ` · ${data.users.map((user) => `${user.name || "Unknown"} (${user.views})`).join(", ")}`
@@ -210,37 +208,35 @@ export default function PortalUsageTab({ canAdmin }) {
             </Card>
           )}
 
-          <Card>
-            <CardBody className="p-0">
-              <Table layout="records" aria-label="Portal usage">
-                <THead>
-                  <TR>
-                    <TH>Page</TH>
-                    <TH align="right">Views</TH>
-                    <TH align="right">Days used</TH>
-                    <TH>Top tab</TH>
-                    <TH>Reached via</TH>
-                    <TH>Last used</TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {pages.map((page) => {
-                    const top = topSource(page.sources);
-                    const topTab = tabWords(page.tabs?.[0]?.tab);
-                    return (
-                      <TR key={page.pageKey}>
-                        <TD className="font-medium whitespace-nowrap">{labelFor(page.pageKey)}</TD>
-                        <TD data-label="Views" align="right" nums>{page.views}</TD>
-                        <TD data-label="Days used" align="right" nums className="whitespace-nowrap">{page.activeDays} of {data.windowDays}</TD>
-                        <TD data-label={topTab ? "Top tab" : undefined} className={cn("whitespace-nowrap text-ink-secondary", !topTab && "max-[1100px]:!hidden")}>{topTab}</TD>
-                        <TD data-label={top ? "Reached via" : undefined} className={cn("whitespace-nowrap text-ink-secondary", !top && "max-[1100px]:!hidden")}>{top && (SOURCE_LABELS[top] || top)}</TD>
-                        <TD data-label="Last used" className="whitespace-nowrap text-ink-secondary">{relativeTime(page.lastUsed)}</TD>
-                      </TR>
-                    );
-                  })}
-                </TBody>
-              </Table>
-            </CardBody>
+          <Card className="overflow-hidden">
+            <Table layout="records" aria-label="Portal usage">
+              <THead>
+                <TR>
+                  <TH>Page</TH>
+                  <TH align="right">Views</TH>
+                  <TH align="right">Days used</TH>
+                  <TH>Top tab</TH>
+                  <TH>Reached via</TH>
+                  <TH>Last used</TH>
+                </TR>
+              </THead>
+              <TBody>
+                {pages.map((page) => {
+                  const top = topSource(page.sources);
+                  const topTab = tabWords(page.tabs?.[0]?.tab);
+                  return (
+                    <TR key={page.pageKey} className={PHONE_ROW}>
+                      <TD className="font-medium whitespace-nowrap max-[1100px]:w-full">{labelFor(page.pageKey)}</TD>
+                      <TD data-label="Views" align="right" nums>{page.views}</TD>
+                      <TD data-label="Days used" align="right" nums className="whitespace-nowrap">{page.activeDays} of {data.windowDays}</TD>
+                      <TD data-label={topTab ? "Top tab" : undefined} className={cn("whitespace-nowrap text-ink-secondary max-[1100px]:text-ink-primary", !topTab && "max-[1100px]:!hidden")}>{topTab}</TD>
+                      <TD data-label={top ? "Reached via" : undefined} className={cn("whitespace-nowrap text-ink-secondary max-[1100px]:text-ink-primary", !top && "max-[1100px]:!hidden")}>{top && (SOURCE_LABELS[top] || top)}</TD>
+                      <TD data-label="Last used" className="whitespace-nowrap text-ink-secondary max-[1100px]:text-ink-primary">{relativeTime(page.lastUsed)}</TD>
+                    </TR>
+                  );
+                })}
+              </TBody>
+            </Table>
           </Card>
         </div>
       )}

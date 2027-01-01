@@ -93,7 +93,7 @@ jest.setTimeout(60000);
     // the pending booking with a customer is): 3.75 fl oz of CrossCheck.
     expect(tech.warnings).toEqual([
       '1 visit needs products with no set amount, so check those by hand', // the roach job; the assessment applies nothing
-      'The pest house mix is missing from the catalog (surfactant, taurus sc), so it is left out', // only CrossCheck is in this fixture catalog
+      'The pest house mix is missing from the catalog (navigator sc, surfactant), so it is left out', // only CrossCheck is in this fixture catalog
       'An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.', // the placing stake order
     ]);
     const cross = tech.items.find((i) => i.name === 'LESCO CrossCheck Plus');
@@ -112,7 +112,7 @@ jest.setTimeout(60000);
     expect(list.unassigned.items.find((i) => i.name === 'Synthetic Stake')).toMatchObject({ needQty: 1, onOrder: 3, shortQty: 1 }); // the same 3 are spoken for
     expect(tech.items.find((i) => i.name === 'Synthetic Yard Sign')).toMatchObject({ needQty: 4 }); // three pest visits and the roach job; not the assessment
     expect(list.unassigned.warnings).toEqual([
-      'The pest house mix is missing from the catalog (surfactant, taurus sc), so it is left out',
+      'The pest house mix is missing from the catalog (navigator sc, surfactant), so it is left out',
       'An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.',
     ]);
     expect(list.warnings).toEqual(['An order is being placed or waiting for review and is not confirmed yet: it is counted as on order for now.']);
@@ -141,11 +141,11 @@ jest.setTimeout(60000);
   test('a failing Taurus ledger read inside the snapshot is rolled back to its savepoint: the list still builds, with the warning', async () => {
     // A same-named table in the throwaway schema shadows the real application history and has none of its columns: the read errors in PostgreSQL.
     await mockConn.raw('CREATE TABLE ??.property_application_history (id int)', [schema]);
-    const [taurus] = await mockConn('products_catalog').insert({ id: randomUUID(), name: 'Taurus SC', active: true, inventory_unit: 'fl_oz', inventory_on_hand: 0 }).returning('id');
+    const [taurus] = await mockConn('products_catalog').insert({ id: randomUUID(), name: 'Navigator SC', active: true, inventory_unit: 'fl_oz', inventory_on_hand: 0 }).returning('id');
     try {
       const list = await buildWeeklyBuyList({ knex: mockConn, now: NOW });
       const tech = list.technicians.find((t) => t.technicianId === techId);
-      expect(tech.warnings).toContain('Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.');
+      expect(tech.warnings).toContain('Navigator SC yearly counts could not be read, so Navigator is left out of every pest visit this week.');
       expect(tech.items.find((i) => i.name === 'LESCO CrossCheck Plus')).toBeTruthy(); // the reads after the failure still ran
       // the same inside a transaction the caller holds
       const inside = await mockConn.transaction((trx) => buildWeeklyBuyList({ knex: trx, now: NOW }));

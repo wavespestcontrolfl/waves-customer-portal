@@ -859,6 +859,18 @@ describe('getFinancials — the company_financials row in effect on a date', () 
     expect(await getFinancials(fakeFinancialsDb(tied), '2026-05-02')).toEqual({ laborRate: 34, driveCostPerStop: 9 });
   });
 
+  test('every row read once (newest first) answers each day as its own read does, ties and days before the first row included', async () => {
+    const rows = [
+      { id: 'fin-9', effective_date: '2026-11-01', created_at: '2026-11-01T15:00:00Z', loaded_labor_rate: '30', drive_cost_per_stop: '12' },
+      { id: 'fin-2', effective_date: '2026-05-01', created_at: '2026-05-01T17:00:00Z', loaded_labor_rate: '33', drive_cost_per_stop: '8' },
+      { id: 'fin-1', effective_date: '2026-05-01', created_at: '2026-05-01T09:00:00Z', loaded_labor_rate: '31', drive_cost_per_stop: '7' },
+    ];
+    for (const day of ['2026-04-01', '2026-05-01', '2026-10-31', '2026-11-01', '2027-01-01']) {
+      const unread = () => { throw new Error('asked again'); };
+      expect(await getFinancials(unread, day, rows)).toEqual(await getFinancials(fakeFinancialsDb(rows), day));
+    }
+  });
+
   test('no rows: the defaults', async () => {
     expect(await getFinancials(fakeFinancialsDb([]), '2026-10-31')).toEqual({ laborRate: 35, driveCostPerStop: 6 });
     expect(await getFinancials(fakeFinancialsDb([]))).toEqual({ laborRate: 35, driveCostPerStop: 6 });

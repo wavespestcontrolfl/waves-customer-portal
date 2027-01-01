@@ -41,6 +41,16 @@ it('shows who, where it stands and the price', async () => {
   expect(adminFetch).toHaveBeenCalledWith('/tech/walkup-estimates/mine');
 });
 
+it('has one yellow button per row: Edit, or Preview where there is no Edit', async () => {
+  const menu = { followedUp: false, canWin: false };
+  adminFetch.mockResolvedValue([{ ...ROW, menu }, { ...ROW, id: 'e2', name: 'Sam Test', editIntakeId: null, menu }]);
+  show();
+  await screen.findByRole('button', { name: 'Edit Dana Sample' });
+  const yellow = screen.getAllByRole('button').filter((button) => button.classList.contains('ui-btn-primary'));
+  expect(yellow.map((button) => button.getAttribute('aria-label'))).toEqual(['Edit Dana Sample', 'Preview Sam Test']);
+  expect(screen.getByRole('button', { name: 'More for Dana Sample' })).toHaveClass('ui-btn-secondary');
+});
+
 it('Preview opens the customer page as staff, and Edit opens the estimate again', async () => {
   const open = vi.spyOn(window, 'open').mockReturnValue(null);
   adminFetch.mockResolvedValue([ROW, { ...ROW, id: 'e2', name: 'Sam Test', token: null, editIntakeId: null }]);

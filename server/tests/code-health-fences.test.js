@@ -34,7 +34,6 @@ describe('layer direction rules', () => {
     ['server/utils/a.js', "require('../services/logger');"],
     ['server/utils/a.js', "require('../services/logger.js');"],
     ['server/services/scheduler.js', "require('../routes/b');"],
-    ['client/src/lib/adminRoutePreload.js', "import B from '../pages/B';"],
     ['client/src/lib/a.js', "const load = () => import('../pages/B');"],
     ['client/src/lib/a.ts', "import type { B } from '../pages/B';"],
     ['server/newfolder/a.js', "require('../services/b'); require('../routes/b');"],

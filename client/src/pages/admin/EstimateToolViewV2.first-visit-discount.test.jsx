@@ -96,18 +96,18 @@ describe("EstimateToolViewV2 First-Visit-Only Discount", () => {
     // Click quick preset button "$50 off first visit".
     fireEvent.click(screen.getByRole("button", { name: "$50 off first visit" }));
 
-    const sqFtInput = document.querySelector('input[placeholder="e.g. 2000"]') || screen.getByLabelText(/Home Sq Ft/i);
+    const sqFtInput = document.querySelector('input[placeholder="e.g. 2000"]') || screen.getByLabelText(/Home sq ft/i);
     fireEvent.change(sqFtInput, { target: { value: "2000" } });
 
     // Missing internal reason blocks Generate cleanly.
-    fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate$/i }));
     expect(await screen.findByRole("dialog", { name: "Confirmation" })).toHaveTextContent(/internal reason/i);
     await act(async () => { fireEvent.click(screen.getByRole("button", { name: "OK" })); });
 
     // Enter reason, generate, verify preview & payload.
-    const reasonInput = screen.getByPlaceholderText(/Why is this first-visit discount granted/i);
+    const reasonInput = screen.getByLabelText("Internal reason (required when amount > $0)");
     fireEvent.change(reasonInput, { target: { value: "Matched intro promo" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate$/i }));
 
     await waitFor(() => {
       const row = screen.getByTestId("summary-first-visit-discount");
@@ -182,11 +182,11 @@ describe("EstimateToolViewV2 First-Visit-Only Discount", () => {
     );
 
     await screen.findByTestId("first-visit-discount-control");
-    expect(screen.getByPlaceholderText(/Why is this first-visit discount granted/i)).toHaveValue("Owner comp");
+    expect(screen.getByLabelText("Internal reason (required when amount > $0)")).toHaveValue("Owner comp");
     expect(screen.getByTestId("summary-first-visit-discount")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /^Clear$/i }));
-    fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate$/i }));
     await waitFor(() => {
       expect(screen.queryByTestId("summary-first-visit-discount")).toBeNull();
     });
