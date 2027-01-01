@@ -31,7 +31,7 @@
  * is not a day's open time.
  */
 const { etDateString, parseETDateTime, addETDays } = require('../utils/datetime-et');
-const { cardInEffect, loadVisitRates, dateString } = require('./tech-cost-rates');
+const { cardInEffect, loadCardBook, loadVisitRates, dateString } = require('./tech-cost-rates');
 
 const DAY_MS = 86400000;
 const MISSING_RELATION_CODES = new Set(['42P01', '42703']);
@@ -183,11 +183,11 @@ async function loadDayCells(conn, days, technicianId) {
 }
 
 // One technician-day: { leftOut: {reason, visits} } | { row } | {} (a day that does not exist for the report).
-async function evaluateDay(conn, tech, day, { visits: visitMap, clock }) {
+async function evaluateDay(conn, tech, day, { visits: visitMap, clock }, cards) {
   const visits = [...visitMap.values()];
-  const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', tech, day);
+  const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', tech, day, cards);
   if (!card) return { leftOut: { technicianId: tech, day, reason: 'no_card', visits: visits.length } };
-  const rates = await loadVisitRates(conn, tech, day);
+  const rates = await loadVisitRates(conn, tech, day, cards);
   const result = openTimeForDay({
     rateCents: rates ? rates.laborPerWorkedHourCents : null,
     paidHoursPerDay: Number(card.paid_hours_per_day),
@@ -215,10 +215,11 @@ async function computeOpenTime(conn, {
     return out;
   }
   const byTech = await loadDayCells(conn, days, technicianId);
+  const cards = await loadCardBook(conn);
   const techTotals = new Map();
   for (const [tech, daysMap] of [...byTech.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])))) {
     for (const day of [...daysMap.keys()].sort()) {
-      const { leftOut, row } = await evaluateDay(conn, tech, day, daysMap.get(day));
+      const { leftOut, row } = await evaluateDay(conn, tech, day, daysMap.get(day), cards);
       if (leftOut) out.leftOut.push(leftOut);
       if (!row) continue;
       out.days.push(row);

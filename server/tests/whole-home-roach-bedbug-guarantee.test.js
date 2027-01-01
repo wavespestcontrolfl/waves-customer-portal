@@ -44,6 +44,8 @@ const replay = require('../services/estimate-floor-signal-replay');
 const { extractEngineInputs } = require('../routes/estimate-public');
 const { buildEstimateServiceRevisionDraft } = require('../services/estimate-add-service-request');
 const { CLIENT_IDENTITY_FIELDS, sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const HOMES = [2000, 2800, 3500];
 const ROACH_SERVICES = { pestInitialRoach: { roachType: 'regular' } };

@@ -138,6 +138,10 @@ test('another service keeps its SOP as it is', async () => {
   expect(await withTreeShrubCard(other, conn)).toBe(other);
 });
 
+test('both plans feed palms 3 times a year', () => {
+  expect(Object.values(YEAR).map((months) => Object.values(months).filter((spread) => spread.includes('palm')).length)).toEqual([3, 3]);
+});
+
 test('the year of each plan spreads only what the spacing rules and the yearly label limit allow', () => {
   for (const months of Object.values(YEAR)) {
     const history = [];
