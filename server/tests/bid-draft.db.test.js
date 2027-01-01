@@ -128,6 +128,39 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect(quote.estimate_data).toMatchObject({ requiresCustomQuote: true, bidRequest: { oneTime: [{ family: 'lawn', label: 'Mole cricket treatment, 42 acres' }] } });
   });
 
+  test('the agency\u2019s price lines take the place of ours, and the work they cover is a staff note', async () => {
+    const line = { family: 'lawn', label: 'Product cost', unit: 'lb', quantity: 4200 };
+    readDocuments.mockResolvedValue({ ...RESULT, scope: { ...ONE_TIME, price_form: [line] } });
+    await start();
+    await until('ready');
+    const { estimate_data: data } = await mockPg('estimates').where({ id: (await bid()).estimate_id }).first();
+    expect(data.bidRequest).toMatchObject({ formLines: [line], oneTime: [] });
+    expect(data.commercialProspect.openQuestions[0]).toBe('One-time work asked for. Check that the agency\u2019s price lines cover it: Mole cricket treatment, 42 acres.');
+  });
+
+  const DUE = { at: '2027-06-22T14:00', quote: 'June 22, 2027 at 2:00 PM', document: 1, page: 2 };
+  test('a read fills a blank agency and due date, and a person still confirms the date', async () => {
+    readDocuments.mockResolvedValue({ ...RESULT, scope: SCOPE, due: DUE });
+    await start();
+    await until('ready');
+    const row1 = await bid();
+    expect(row1).toMatchObject({ gc_or_agency: 'Sample Pines', due_source_line: DUE.quote, due_confirmed: false, needs_date_confirmation: false });
+    expect(row1.due_at.toISOString()).toBe('2027-06-22T18:00:00.000Z');
+  });
+
+  test('a read never changes an agency or date the bid has, or anything on a decided bid', async () => {
+    const due = new Date('2027-05-01T16:00:00Z');
+    await mockPg('bid_opportunities').where({ id: bidId }).update({ gc_or_agency: 'Typed Agency', due_at: due, due_confirmed: true });
+    readDocuments.mockResolvedValue({ ...RESULT, scope: SCOPE, due: DUE });
+    await start();
+    await until('ready');
+    expect(await bid()).toMatchObject({ gc_or_agency: 'Typed Agency', due_at: due, due_confirmed: true });
+    await mockPg('bid_opportunities').where({ id: bidId }).update({ status: 'no_bid', gc_or_agency: null, due_at: null });
+    await start();
+    await until('ready');
+    expect(await bid()).toMatchObject({ gc_or_agency: null, due_at: null });
+  });
+
   test('a long one-time description is cut to what the proposal saves, and keeps its site', async () => {
     readDocuments.mockResolvedValue({ ...RESULT, scope: { ...ONE_TIME, one_time: [{ family: 'termite', work: 'w'.repeat(120), site: 's'.repeat(99) }] } });
     await start();

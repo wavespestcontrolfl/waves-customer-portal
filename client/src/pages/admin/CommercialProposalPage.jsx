@@ -88,8 +88,10 @@ const generatedProgramRow = (program, tax) => ({
 });
 // A commercial plan bills monthly, so it comes back as a monthly building line. One marked needsPrice has only a rough
 // price: it installs blank and Save waits for a typed one.
-const generatedMonthlyRow = ({ family, description, unitPrice, needsPrice }, tax) => ({
+// A line from an agency's own price form is one-time and keeps its unit and amount; an amount it does not give is typed too.
+const generatedMonthlyRow = ({ family, description, unitPrice, needsPrice, frequency, unit, quantity }, tax) => ({
   ...emptyLine(tax), family, description, unitPrice: unitPrice ?? '', needsPrice,
+  ...(frequency ? { frequency, unit, quantity: quantity ?? '' } : {}),
 });
 const generatedWorkRow = (w, tax) => ({
   id: w.id || crypto.randomUUID(),
@@ -308,7 +310,10 @@ function unpricedRowProblem({ programsState, buildings, correctiveWork }) {
   const program = programsState.find((row) => !programRowIsPriced(row));
   if (program) return `Program “${program.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52). Fix or remove it.`;
   const building = buildings.find((b) => b.lineItems.some(lineNeedsPrice));
-  if (building) return `Type the monthly price for “${building.lineItems.find(lineNeedsPrice).description.split(':')[0]}”${buildings.length > 1 ? ` at ${building.name}` : ''}.`;
+  const blank = building?.lineItems.find(lineNeedsPrice);
+  if (blank) return `Type the ${blank.frequency === 'one_time' ? `price for “${blank.description}”` : `monthly price for “${blank.description.split(':')[0]}”`}${buildings.length > 1 ? ` at ${building.name}` : ''}.`;
+  const uncounted = buildings.flatMap((b) => b.lineItems).find((line) => line.needsPrice && !(Number(line.quantity) > 0));
+  if (uncounted) return `Type the quantity for “${uncounted.description}”.`;
   const work = correctiveWork.find((w) => w.needsPrice && w.label.trim() && !(Number(w.amount) > 0));
   return work ? `Type the price for “${work.label}”.` : null;
 }
@@ -478,6 +483,7 @@ function CommercialProposalEditor() {
   // own generated rows, and generation must not treat them as authored
   // content it refuses to replace (codex 1A-ii r1).
   const [loadedAuthored, setLoadedAuthored] = useState(false);
+  const [startedFromBid, setStartedFromBid] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
 
@@ -731,6 +737,7 @@ function CommercialProposalEditor() {
     // An already-authored proposal means download/send are meaningful now.
     setSavedOnce(p.enabled === true);
     setLoadedAuthored(p.enabled === true && p.synthesized !== true);
+    setStartedFromBid(data.startedFromBid === true);
     buildingsEditedRef.current = false;
     persistedBuildingsRef.current = p.enabled === true && p.synthesized !== true
       && (p.buildings || []).some((b) => (b.lineItems || []).length > 0);
@@ -997,6 +1004,14 @@ function CommercialProposalEditor() {
       setGenerating(false);
     }
   };
+
+  // A quote a bid's Draft started opens with its lines filled in, once, while nothing is saved or typed.
+  const filledForRef = React.useRef(null);
+  useEffect(() => {
+    if (loading || estimate?.id !== estimateId || !startedFromBid || loadedAuthored || locked || filledForRef.current === estimateId) return;
+    filledForRef.current = estimateId;
+    generateFromEstimate();
+  }, [loading, estimate?.id, startedFromBid, loadedAuthored, locked, estimateId]);
 
   const touch = () => markEdit();
 

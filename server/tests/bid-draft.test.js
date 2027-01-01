@@ -30,7 +30,25 @@ describe('what is kept from the reply', () => {
       one_time: [{ family: 'termite', work: 'Termite pre-treatment', site: 'North office' }, { family: 'pest', work: ' ', site: '' }], other_work: ['Bee relocation', ' '], not_our_work: [],
     };
     const kept = normalize({ requirements: [], rules: [], scope }, FILES).scope;
-    expect(kept).toEqual({ ...scope, sites: [place(), place({ name: 'South office', address: '', building_sqft: null })], one_time: [scope.one_time[0]], other_work: ['Bee relocation'] });
+    expect(kept).toEqual({ ...scope, sites: [place(), place({ name: 'South office', address: '', building_sqft: null })], one_time: [scope.one_time[0]], price_form: [], other_work: ['Bee relocation'] });
+  });
+  test('the agency\u2019s own price lines keep their unit and amount, and an amount not written stays blank', () => {
+    const line = (over) => ({ family: 'lawn', label: 'Product cost', unit: 'lb', quantity: 4200, ...over });
+    const scope = { client_name: '', sites: [], one_time: [], other_work: [], not_our_work: [], price_form: [line(), line({ label: 'Application cost', unit: 'acre', quantity: null }), line({ label: 'Freight', unit: 'none', quantity: null }), line({ label: ' ' })] };
+    expect(normalize({ requirements: [], rules: [], scope }, FILES).scope.price_form).toEqual([
+      line(), line({ label: 'Application cost', unit: 'acre', quantity: null }), line({ label: 'Freight', unit: '', quantity: 1 }),
+    ]);
+  });
+  test('a due date is kept only when it is a real Eastern time that its quote shows', () => {
+    const due = (at, quote) => normalize({ requirements: [], rules: [], due: { at, document: 1, page: 2, quote } }, FILES).due;
+    expect(due('2027-01-22T14:00', 'Friday, January 22, 2027, AT 2:00 P.M.')).toEqual({ at: '2027-01-22T14:00', document: 1, page: 2, quote: 'Friday, January 22, 2027, AT 2:00 P.M.' });
+    for (const quote of ['01/22/27 by 2 PM', 'Jan. 22, 2027 at 1400 hours']) expect(due('2027-01-22T14:00', quote)).toMatchObject({ at: '2027-01-22T14:00' });
+    expect(due('2027-01-22T12:00', 'January 22, 2027 at noon')).toMatchObject({ at: '2027-01-22T12:00' });
+    for (const [at, quote] of [
+      ['', 'January 22, 2027'], ['2027-01-22T14:00', 'January 22 at 2:00 PM'], ['2027-01-22T14:00', 'February 22, 2027 at 2:00 PM'], ['2027-01-22T14:00', 'January 22, 2027'],
+      ['2027-02-30T14:00', 'February 30, 2027 at 2:00 PM'], ['2027-03-14T02:30', 'March 14, 2027 at 2:30 AM'],
+    ]) expect(due(at, quote)).toBeNull();
+    expect(normalize({ requirements: [], rules: [] }, FILES).due).toBeNull();
   });
   test('a tax ID in the reply is never kept, and a repeat is listed once', () => {
     const { requirements } = reqs({ label: 'Plan', detail: 'FEIN 12-3456789' }, { label: 'plan' });

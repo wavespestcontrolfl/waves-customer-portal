@@ -508,7 +508,8 @@ function pricesToType(lines, work) {
 }
 
 // A quote a bid started (bid-desk/draft-quote.js) waits for a person's price on every line, so nothing here is merged by
-// service or checked against a total: each site keeps its own lines, and one-time work comes in as unpriced corrective work.
+// service or checked against a total: each site keeps its own lines, and one-time work comes in as the agency's own price lines
+// (one-time building lines with its unit and amount) or, without a price form, as unpriced corrective work.
 // Null for any other estimate, and once someone priced the quote in the estimator (its rows then carry no review mark).
 function bidQuoteLines(estimateData, taxabilityMap) {
   const { bidRequest, result } = estimateData || {};
@@ -518,7 +519,11 @@ function bidQuoteLines(estimateData, taxabilityMap) {
   const work = (bidRequest.oneTime || []).map(({ family, label }) => ({
     family, label, amount: null, needsPrice: true, includes: [], taxable: commercialTaxableDefault(family, undefined, { taxabilityMap, oneTime: true }),
   }));
-  return { programs: null, monthlyLines, correctiveWork: work.length ? work : null, warnings: [] };
+  const formLines = (bidRequest.formLines || []).map(({ family, label, unit, quantity }) => ({
+    family, label, description: label, unit, quantity, frequency: 'one_time', unitPrice: null, needsPrice: true,
+    taxable: commercialTaxableDefault(family, undefined, { taxabilityMap, oneTime: true }), ...(bidRequest.formSite ? { site: { name: bidRequest.formSite, address: null } } : {}),
+  }));
+  return { programs: null, monthlyLines, formLines, correctiveWork: work.length ? work : null, warnings: [] };
 }
 
 // Engine recurring rows → draft programs. Only rows the engine actually
@@ -1530,7 +1535,8 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
   const taxabilityMap = await loadTaxabilityMap(database);
   const out = monetaryLines(estimateData, estimate, taxabilityMap);
   const recurring = [out.programs, out.monthlyLines].flat().filter(Boolean);
-  const oneTimeWork = [out.correctiveWork].flat().filter(Boolean);
+  const formLines = out.formLines || [];
+  const oneTimeWork = [formLines, out.correctiveWork].flat().filter(Boolean);
   // Taxable generated items need a tax rate beside them — a synthesized
   // draft initializes the builder at 0%, and saving taxable programs at 0%
   // silently undercharges (codex 1A-ii r3). Resolution goes through the
@@ -1548,7 +1554,10 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
   return {
     propertyScope: derivePropertyScope(estimateData),
     programs: out.programs,
-    monthlyLines: out.monthlyLines.map(({ service, description, unitPrice, taxable, needsPrice, site }) => ({ family: service, description, unitPrice, taxable, needsPrice, ...(site ? { site } : {}) })),
+    monthlyLines: [
+      ...out.monthlyLines.map(({ service, description, unitPrice, taxable, needsPrice, site }) => ({ family: service, description, unitPrice, taxable, needsPrice, ...(site ? { site } : {}) })),
+      ...formLines.map(({ label, ...line }) => line),
+    ],
     correctiveWork: out.correctiveWork,
     customerResponsibilities: deriveResponsibilities(recurring),
     // Family → generated lines, so the builder can prune a deleted
