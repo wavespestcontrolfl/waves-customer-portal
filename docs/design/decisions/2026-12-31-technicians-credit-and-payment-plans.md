@@ -11,5 +11,5 @@ with the Team switch Can handle billing)
 - Credit pays a whole bill from what the customer already has. Nobody can add credit here.
 - A new plan emails the customer, as the button says ("Create & email plan").
 - The admins get a Billing bell for each one.
-- **The office keeps** adding credit, recording a setup fee as waived, choosing a card for a plan, a pause a person set, and any bill
-  a third party pays or one held for review.
+- **The office keeps** adding credit, recording a setup fee as waived, choosing a card for a plan, a pause a person set, credit on a bill with
+  a card payment open, and any bill a third party pays or one held for review.

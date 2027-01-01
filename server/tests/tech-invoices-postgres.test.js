@@ -842,7 +842,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // Waiving a setup fee is the office's.
     expect(await pay(mine, { note: 'Asked for it', waiveSetupFee: true })).toEqual({ status: 200, body: { ok: true, applied: 120, fully_covered: true, balance: 80 } });
     expect([await creditOf(mine), await row('invoices', mine.id)]).toMatchObject([80, { status: 'prepaid', setup_fee_waived: false }]);
-    expect((await pay(mine)).status).toBe(409);
+    expect((await pay(mine)).status).toBe(400);
     expect(await creditOf(mine)).toBe(80);
     // Two taps at once: one pays, the other is told so, and neither waits for the other.
     const twice = await bill(me.id, {}, { account_credits: 300 });
