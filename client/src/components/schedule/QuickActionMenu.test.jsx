@@ -53,7 +53,7 @@ function tap(element) {
 
 // The Quick links rows, in menu order (owner 2026-12-03; Code and technicians 2026-12-21).
 const KINDS = ['Pay balance link', 'Review request', 'Service report link', 'Visit prep guide'];
-const ALL = 'All quick links in Messages';
+const ALL = 'All quick links';
 const QUICK = [...KINDS.flatMap(() => ['Text', 'Code']), ALL];
 const CODES = [...KINDS.map(() => 'Code'), ALL];
 
@@ -225,7 +225,7 @@ describe('QuickActionMenu Quick links', () => {
 
   it('All quick links opens Communications for this customer and closes the menu', () => {
     const h = renderMenu();
-    const all = screen.getByRole('link', { name: 'All quick links in Messages' });
+    const all = screen.getByRole('link', { name: 'All quick links' });
     expect(all).toHaveAttribute('href', `/admin/communications?phone=%2B19415550101&customerId=${STOP.customerId}`);
     fireEvent.click(all);
     expect(h.onClose).toHaveBeenCalledTimes(1);

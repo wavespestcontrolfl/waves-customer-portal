@@ -180,7 +180,7 @@ const AREAS = [
 ];
 export const DENIED_BEFORE = /\b(?:no|not|none|never|without|didn['’]?t|haven['’]?t|hasn['’]?t|hadn['’]?t|don['’]?t|doesn['’]?t|isn['’]?t|wasn['’]?t|weren['’]?t|couldn['’]?t|can['’]?t|cannot|unable|possibl[ey]|maybe|might|may|unsure|could|if|except|skipped|instead)\b/i;
 // Work advised, planned or done on another day is not this visit's.
-export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan(?:s|ned|ning)?|needs?|needed|wants?|asked|schedul\w*|quot\w*|next|later|to\s+be|previous(?:ly)?|prior|last|ago|already|yesterday|tomorrow|earlier|(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|april|june|july|august|september|october|november|december|(?:in|since)\s+(?:march|may))\b/i;
+export const OTHER_DAY = /\b(?:recommend\w*|suggest\w*|advis\w*|should|will|would|going\s+to|gonna|plan(?:s|ned|ning)?|needs?|needed|wants?|asked|schedul\w*|quot\w*|next(?!\s+to\b)|later|to\s+be|previous(?:ly)?|prior|last|ago|already|yesterday|tomorrow|earlier|(?:mon|tues|wednes|thurs|fri|satur|sun)day|january|february|april|june|july|august|september|october|november|december|(?:in|since)\s+(?:march|may))\b/i;
 const LOOKED_FOR = /\b(?:check\w*|look\w*|watch\w*|monitor\w*|inspect\w*|explain\w*|discuss\w*|report\w*|concern\w*)\b/i;
 const DENIED_AFTER = /\b(?:not|ruled\s+out|weren['’]?t|wasn['’]?t|couldn['’]?t|can['’]?t|skipped|next\s+(?:visit|time))\b/i;
 // Past tense only: "treating the attic" may be advice.
@@ -277,6 +277,44 @@ export function readTermiteNote(note) {
   };
 }
 
+// ── the note several visits share ───────────────────────────────────────────
+// At a stop of several services (owner 2027-01-01) one note is about all of them. "Foamed the wall void for ants" is the pest
+// visit's: read as this one's, it would change how the treatment was done and with it what the record requires.
+const ELSEWHERE = /\b(?:pests?|ants?|(?:cock)?roach(?:es)?|spiders?|wasps?|bees?|hornets?|fleas?|ticks?|flies|gnats?|beetles?|silverfish|crickets?|earwigs?|millipedes?|centipedes?|bugs?|moles?|rodents?|rats?|mice|mouse|traps?|trapp(?:ed|ing)|mosquito\w*|larvicide|dunks?|stations?|trelona|bait\w*|lawn|turf|grass|weeds?|sedge|fertili[sz]\w*|trees?|shrubs?|palms?|hedges?|irrigation|sprinklers?|drain(?:s|age)?|plumbers?|builders?|contractors?|electricians?|company)\b/i;
+const isElsewhere = (part) => ELSEWHERE.test(part.replace(/\bbath\s+traps?\b/i, ''));
+const TERMITE_WORK = /\b(?:termites?|subterraneans?|formosans?|drywoods?|frass|(?:mud|shelter)\s+(?:tubes?|tubing)|trench(?:ed|ing)?|rodded)\b/i;
+// What any visit does: this one's only where the same part names it.
+const ANY_VISIT = /\b(?:treated|sprayed|applied|dusted|swept)\b/i;
+export const QUALIFIERS = new RegExp(`${DENIED_BEFORE.source}|${OTHER_DAY.source}`, 'gi');
+
+/** Of a stop's note, what is about the termite treatment. What is taken out leaves its "no" and "next week", so those still count. */
+export function treatmentPartOf(note) {
+  const isOwn = (part) => TERMITE_WORK.test(part) && !isElsewhere(part);
+  const ownOrQualifiers = (part) => (isElsewhere(part) || (ANY_VISIT.test(part) && !isOwn(part)) ? ` ${(part.match(QUALIFIERS) || []).join(' ')} ` : part);
+  return sentencesOf(note).map((sentence) => {
+    const parts = sentence.split(/(,|\b(?:and|but|then|while|after|before|however|though)\b)/i);
+    return parts.some(isOwn) ? parts.map(ownOrQualifiers).join('') : '';
+  }).filter(Boolean).join('. ');
+}
+export const readStopTermiteNote = (note) => readTermiteNote(treatmentPartOf(note));
+
+// Work that is only ever this visit's, or that says it was for termites. Treating "for termites" and seeing them are left out:
+// a bait station or a pest visit says the same.
+const TREATMENT_DONE = [
+  ['soil', /\b(?:trenched|rodded)\b/i],
+  ['void', /\b(?:foamed|drilled|injected|spot[\s-]*treated)\b(?:(?!\b(?:and|but|then|while|no|not|without|or|if|saw|seen|found|check\w*|look\w*)\b)[^,])*\b(?:termites?|subterraneans?|formosans?|drywoods?)\b/i],
+  ['said', /\b(?:did|completed|finished|performed)\s+(?:(?:the|a|full|liquid|foam|spot)\s+)*termite\s+(?:(?:liquid|foam|spot|soil)\s+)?(?:treatment|trenching)\b(?!\s+(?:inspection|warranty|renewal|check|quote|estimate))/i],
+  ['said', /\btermite\s+(?:(?:liquid|foam|spot|soil)\s+)?(?:treatment|trenching)\s+(?:(?:is|was|all)\s+)*(?:done|completed?|finished)\b/i],
+];
+// "The house was trenched", "customer trenched the yard": not plainly this visit's work.
+const BY_OTHERS = /\b(?:was|were|been|had|be|is|are|customers?|homeowners?|owners?|tenants?|neighbou?rs?|they|he|she)\s+(?:trenched|rodded|foamed|drilled|injected|spot[\s-]*treated)\b/i;
+
+/** Whether the note plainly says the termite treatment was done today. In doubt, no: this is a regulated record, and a tap on its page still finishes it. */
+export function saysTermitesTreated(note) {
+  const clauses = sentencesOf(treatmentPartOf(note)).flatMap(clausesOf);
+  return namesStated(clauses.filter((clause) => !BY_OTHERS.test(clause)), TREATMENT_DONE).length > 0;
+}
+
 // ── the inspection ──────────────────────────────────────────────────────────
 const NOTHING_FOUND = 'No activity';
 const OLD_DAMAGE = 'Old / inactive damage';
@@ -316,7 +354,7 @@ function splitAdvice(sentence) {
   const [before, ...advice] = sentence.split(ADVICE_START);
   return DENIED_BEFORE.test(before) || QUALIFIED.test(before) ? [sentence] : [before, advice.join('')];
 }
-const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
+export const ADVICE = /\b(?:recommend\w*|suggest\w*|advis\w*|should)\b/i;
 const SEEN = /\b(?:termites?|swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|activity|infestations?|galler(?:y|ies))\b/i;
 // Words the server's customer-copy screen (customerCopyViolations) refuses on a report. A
 // line with one is left off, and the sheet names the word so the tech can reword it.
@@ -454,6 +492,48 @@ export function readInspectionNote(note) {
     notChecked, uncheckedRefused,
   };
 }
+
+// On a stop's shared note: behind a hedge or under a station is a place, not that visit's work.
+export const PLACED_BY = /\b(?:behind|under|near|beside|past|around|along|next\s+to|blocked\s+by)\s+(?:the\s+|an?\s+)?(?:\w+\s+)?(?:trees?|shrubs?|palms?|hedges?|irrigation|sprinklers?|stations?|traps?|drains?|lawn|grass)\b/gi;
+const TERMITE_WORD = /\b(?:termites?|subterraneans?|formosans?|drywoods?|dampwoods?)\b/i;
+const OF_STATIONS = /\b(?:stations?|bait\w*|trelona)\b/i;
+const TERMITE_SIGN = /\b(?:swarmers?|wings|tubes?|tubing|frass|pellets|damaged?|galler(?:y|ies))\b/i;
+// "Live termites in the tree stump" is this visit's; termites in a bait station are that one's.
+function isOthers(part) {
+  const said = part.replace(PLACED_BY, ' ');
+  return isElsewhere(said) && (!TERMITE_WORD.test(said) || OF_STATIONS.test(said));
+}
+// A place not reached was not inspected, whatever for. A station or a tree not reached is another visit's.
+const notReached = (sentence) => saysUnchecked(sentence)
+  && !isOthers(sentence.slice(Math.max(0, sentence.search(UNCHECKED))).split(/,|\b(?:for|because|due)\b/i)[0]);
+
+// Whose visit the words are about, once this part is read: `mine` true, false, or null while the note has not said.
+function subjectAfter(part, mine) {
+  if (isOthers(part)) return false;
+  if (TERMITE_WORD.test(part)) return true;
+  return ANY_VISIT.test(part) && !TERMITE_SIGN.test(part) ? false : mine;
+}
+// A sign of termites, or advice, is kept whoever's it may be. "No activity" and "checked everywhere" count only after words about termites.
+function keptPart(part, mine) {
+  if (isOthers(part)) return ` ${(part.match(QUALIFIERS) || []).join(' ')} `;
+  return TERMITE_SIGN.test(part) || ADVICE.test(part) || mine || (mine === null && !NONE_SEEN.test(part)) ? part : ' ';
+}
+const tidied = (text) => text.replace(/\s+/g, ' ').replace(/(?:\s*,)+/g, ',').replace(/^[\s,]*(?:\b(?:and|but|then)\b[\s,]*)*|(?:[\s,]*\b(?:and|but|then)\b)*[\s,]*$/gi, '');
+
+/** Of a stop's note, what is about the termite inspection. In doubt it is left out, and the sheet asks: this goes on a state record. */
+export function inspectionPartOf(note) {
+  let mine = null;
+  return sentencesOf(note).map((sentence) => {
+    const whole = notReached(sentence);
+    const kept = sentence.split(/(,|\b(?:and|but|then)\b)/i).map((part, at) => {
+      if (at % 2) return part;
+      mine = subjectAfter(part, mine);
+      return keptPart(part, mine);
+    });
+    return whole ? sentence : tidied(kept.join(''));
+  }).filter((sentence) => /\w/.test(sentence)).join('. ');
+}
+export const readStopInspectionNote = (note) => readInspectionNote(inspectionPartOf(note));
 
 /** The typed termite_inspection record. `heard` is readInspectionNote's. */
 export function inspectionFindings({ notice, heard }) {

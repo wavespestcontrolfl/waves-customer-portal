@@ -1092,6 +1092,8 @@ async function labelFactsRefusal({ claim, reply }) {
 // closed — same supersede-via-failClaim mechanism every other refusal
 // here uses, siblings reopened the same way.
 async function liveEtaRefusal({ claim, reply }) {
+  // An ARRIVAL TIME is an estimate: a person sends it. Released, so the draft stays as a suggestion.
+  if (require('./sms-arrival-time').givesArrivalTime(claim.liveEtaSnapshot, reply)) return { release: true, reason: 'arrival_time_needs_person', note: 'Auto-send paused: a person sends an arrival time. Suggestion reopened.' };
   const { etaClaimBlockReason } = require('./sms-eta-freshness');
   const etaReason = await etaClaimBlockReason({
     liveEtaSnapshot: claim.liveEtaSnapshot,

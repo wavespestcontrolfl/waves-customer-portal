@@ -1641,7 +1641,7 @@ function oneTimeItemFamilyKeys(item = {}) {
 const BROAD_ADOPTION_FAMILY_KEYS = new Set([
   'pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'palm_injection',
   'termite_bait', 'termite_trenching', 'pre_slab_termiticide', 'termite_foam',
-  'foam_recurring', 'bora_care', 'rodent', 'rodent_bait',
+  'foam_recurring', 'bed_weed_control', 'bora_care', 'rodent', 'rodent_bait',
 ]);
 
 // Service families this estimate actually covers — the only families whose
@@ -2215,13 +2215,13 @@ const ICON_FAMILY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const ICON_CARD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M3 10h18M6.5 14.5h4"/></svg>';
 
 // SSR top bar — phone on the LEFT, full Waves logo on the RIGHT. The
-// logo is /waves-logo.png served from client/public so the static and
+// logo is /waves-logo-small.png served from client/public so the static and
 // React surfaces share the exact same artwork (and cache line).
 function shellTopBar() {
   return `<header class="top-bar">
     <div class="top-bar-inner">
       <a href="${WAVES_SUPPORT_PHONE_TEL}" class="top-phone">${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-      <img src="/waves-logo.png" alt="Waves" class="top-logo"/>
+      <img src="/waves-logo-small.png" alt="Waves" class="top-logo"/>
     </div>
   </header>`;
 }
@@ -2921,6 +2921,20 @@ const SERVICE_COPY = {
       'How long does each visit last?',
       'What precautions should I follow for pets and children?',
       'What about my pool area?',
+    ],
+    priceWording: {
+      dayLine: "That's about {amount}/day for this plan.",
+    },
+  },
+  // Bed Weed Control, the plan (owner 2027-01-01). Same card words as the one-time job (estimate-one-time-copy.json).
+  bed_weed_control: {
+    aiEyebrow: 'Waves AI',
+    aiTitle: 'Priced from the size of your beds',
+    aiBody: 'Your price is set by the size of your landscape beds.',
+    askChips: [
+      'What precautions should I follow for pets and children?',
+      'How often do you come out?',
+      'When am I charged?',
     ],
     priceWording: {
       dayLine: "That's about {amount}/day for this plan.",
@@ -4333,6 +4347,7 @@ function recurringServiceCountsTowardTier(svc = {}) {
   return serviceCountsTowardWaveGuardTier(recurringServiceKey(svc));
 }
 
+const PLAN_DISPLAY_NAMES = { foam_recurring: 'Recurring Termite Foam Service', bed_weed_control: 'Bed Weed Control' };
 function recurringServiceDisplayName(key) {
   switch (key) {
     case 'pest_control': return 'Pest Control';
@@ -4341,7 +4356,6 @@ function recurringServiceDisplayName(key) {
     case 'mosquito': return 'Mosquito';
     case 'mosquito_misting': return 'Mosquito Misting Service Plan';
     case 'termite_bait': return 'Termite Bait';
-    case 'foam_recurring': return 'Recurring Termite Foam Service';
     case 'palm_injection': return 'Palm Injection';
     case 'rodent_bait': return 'Rodent Bait Stations';
     case 'rodent': return 'Rodent Remediation';
@@ -4354,7 +4368,7 @@ function recurringServiceDisplayName(key) {
     case 'commercial_mosquito': return 'Commercial Mosquito';
     case 'commercial_termite_bait': return 'Commercial Termite Bait Monitoring';
     case 'commercial_rodent_bait': return 'Commercial Rodent Bait Stations';
-    default: return null;
+    default: return PLAN_DISPLAY_NAMES[key] || null;
   }
 }
 
@@ -4759,7 +4773,7 @@ function recurringServicesWithSupplements(estResult = {}, estData) {
     indexByKey.set(key, services.length - 1);
   };
 
-  const RECURRING_LINE_SERVICES = new Set(['pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'mosquito_misting', 'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring', 'commercial_lawn', 'commercial_tree_shrub', 'commercial_pest', 'commercial_mosquito', 'commercial_termite_bait', 'commercial_rodent_bait', 'termite_bond', 'termite_station_rental']);
+  const RECURRING_LINE_SERVICES = new Set(['pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'mosquito_misting', 'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring', 'bed_weed_control', 'commercial_lawn', 'commercial_tree_shrub', 'commercial_pest', 'commercial_mosquito', 'commercial_termite_bait', 'commercial_rodent_bait', 'termite_bond', 'termite_station_rental']);
   if (Array.isArray(estResult.lineItems)) {
     estResult.lineItems.forEach((item) => {
       const rawKey = recurringServiceKey(item);
@@ -5134,6 +5148,12 @@ function sentenceList(items) {
   return `${clean.slice(0, -1).join(', ')}, and ${clean[clean.length - 1]}`;
 }
 
+// The bed weed plan is priced by the size of the beds, so the card shows that size.
+function bedWeedAreaMetric(estResult) {
+  const row = (estResult.recurring?.services || []).find((svc) => recurringServiceKey(svc) === 'bed_weed_control');
+  return row?.areaSqFt > 0 ? { label: 'Landscape beds', value: `${Math.round(row.areaSqFt).toLocaleString()} sq ft` } : null;
+}
+
 function buildWaveGuardIntelligencePayload(estimate = {}, estData = {}, opts = {}) {
   let parsedData = estData;
   if (typeof parsedData === 'string') {
@@ -5424,7 +5444,7 @@ function buildWaveGuardIntelligencePayload(estimate = {}, estData = {}, opts = {
     mosquitoPressure ? { label: 'Mosquito pressure', value: mosquitoPressure } : null,
     nearWaterValue ? { label: 'Near water', value: nearWaterValue } : null,
     poolLanaiValue ? { label: 'Pool/Lanai', value: poolLanaiValue } : null,
-    treeShrubBedArea ? { label: 'Ornamental beds', value: `${Math.round(treeShrubBedArea).toLocaleString()} sq ft` } : null,
+    bedWeedAreaMetric(estResult), treeShrubBedArea ? { label: 'Ornamental beds', value: `${Math.round(treeShrubBedArea).toLocaleString()} sq ft` } : null,
     treeShrubProfile ? { label: 'Trees/Shrubs', value: treeShrubProfile } : null,
     lawnSqFt ? { label: 'Treatable lawn', value: `${Math.round(lawnSqFt).toLocaleString()} sq ft` } : null,
     termitePerimeterFt ? { label: 'Termite perimeter', value: `${Math.round(termitePerimeterFt).toLocaleString()} linear ft` } : null,
@@ -21174,7 +21194,7 @@ function shapeFrequencyEntry(ladder, engineResult, engineInputs) {
   // (mosquito uses `visits`, T&S uses `frequency`; palm and rodent bait
   // are separate recurring lines that do not receive WaveGuard percentage
   // discounts).
-  const RECURRING_LINE_SERVICES = new Set(['pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'mosquito_misting', 'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring', 'commercial_lawn', 'commercial_tree_shrub', 'commercial_pest', 'commercial_mosquito', 'commercial_termite_bait', 'commercial_rodent_bait']);
+  const RECURRING_LINE_SERVICES = new Set(['pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'mosquito_misting', 'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring', 'bed_weed_control', 'commercial_lawn', 'commercial_tree_shrub', 'commercial_pest', 'commercial_mosquito', 'commercial_termite_bait', 'commercial_rodent_bait']);
   const labelForRecurring = (svc) => {
     switch (svc) {
       case 'pest_control': return 'Pest Control';
@@ -21185,8 +21205,7 @@ function shapeFrequencyEntry(ladder, engineResult, engineInputs) {
       case 'termite_bait': return 'Termite Bait';
       case 'palm_injection': return 'Palm Injection';
       case 'rodent_bait': return 'Rodent Bait Stations';
-      case 'foam_recurring': return 'Recurring Termite Foam Service';
-      default: return svc;
+      default: return recurringServiceDisplayName(svc) || svc;
     }
   };
   const legacyTermiteBait = savedLegacyTermiteBaitPercentDiscountSignal(engineResult).legacyTermiteBaitPercentDiscount === true;
@@ -24631,7 +24650,6 @@ function categoryForRecurringServiceKey(key) {
     // The misting system plan is its own category: its copy never falls back to the barrier mosquito, pest or generic pack.
     case 'mosquito_misting': return 'mosquito_misting';
     case 'termite_bait': return 'termite_bait';
-    case 'foam_recurring': return 'foam_recurring';
     case 'pre_slab_termiticide': return 'pre_slab_termiticide';
     case 'rodent': return 'rodent';
     case 'rodent_bait': return 'rodent';
@@ -24651,7 +24669,8 @@ function categoryForRecurringServiceKey(key) {
     // would fall back to generic bundle copy (and one-time rodent rows wouldn't
     // group with it). Use the 'rodent' category that actually has copy.
     case 'commercial_rodent_bait': return 'rodent';
-    default: return null;
+    // The plans in PLAN_DISPLAY_NAMES are each their own category.
+    default: return PLAN_DISPLAY_NAMES[key] ? key : null;
   }
 }
 
@@ -24663,7 +24682,6 @@ function serviceLabelForCategory(category, fallback = null) {
     case 'mosquito': return 'Mosquito Control';
     case 'mosquito_misting': return 'Mosquito Misting Service Plan';
     case 'termite_bait': return 'Termite Bait Stations';
-    case 'foam_recurring': return 'Recurring Termite Foam Service';
     case 'pre_slab_termiticide': return 'Pre-Slab Termiticide Treatment';
     case 'bora_care': return 'Bora-Care Wood Treatment Service';
     case 'termite_trenching': return 'Termite Trenching';
@@ -25419,6 +25437,7 @@ function engineCommercialServiceSelected(value) {
   return value.selected === true || value.enabled === true || value.value === true;
 }
 
+const PLANS_BY_INPUT = [['foam_recurring', 'foamRecurring', 'svcFoamRecurring'], ['bed_weed_control', 'bedWeedControl', 'svcBedWeedPlan']];
 function inferCategoriesFromEngineInputs(estData = {}) {
   const inputs = estData?.inputs || estData?.engineInputs || {};
   const services = inputs.services || {};
@@ -25436,7 +25455,7 @@ function inferCategoriesFromEngineInputs(estData = {}) {
     // Recurring foam can be the whole estimate; an engineInputs-only foam quote
     // has no saved recurring.services row, so without this it falls through to
     // the 'pest_control' default and the public page mislabels it as Pest Control.
-    services.foamRecurring || inputs.svcFoamRecurring ? 'foam_recurring' : null,
+    ...PLANS_BY_INPUT.map(([category, engineKey, formKey]) => (services[engineKey] || inputs[formKey] ? category : null)),
   ].filter(Boolean);
 }
 
@@ -26385,7 +26404,7 @@ function lawnFrequenciesFromRows(rows = [], estData = {}, manualDiscountOverride
 // is a one-time specialty that fuzzily maps onto 'rodent').
 const RECURRING_SERVICE_KEYS = new Set([
   'pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'mosquito_misting',
-  'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring',
+  'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring', 'bed_weed_control',
 ]);
 
 // A recurring engine line carries real monthly/annual billing. One-time
@@ -26732,6 +26751,21 @@ function commercialPestFrequenciesFromV1Services(services = []) {
     defaultCadence: 'monthly', // commercial pest program default is 12/yr, not quarterly
     gradeUnmappedVisits: true,
     canonicalV1Keys: true,
+  })];
+}
+
+// A plan with one cadence, sold alone: its page entry comes from its own row, never the pest ladder. [] for any other mix.
+const ONE_CADENCE_PLANS = { foam_recurring: foamFrequenciesFromV1Services, mosquito_misting: mistingFrequenciesFromV1Services, bed_weed_control: bedWeedFrequenciesFromV1Services };
+function oneCadencePlanFrequencies(recurringKeys, services) {
+  const [key, ...others] = [...new Set(recurringKeys)];
+  return !others.length && ONE_CADENCE_PLANS[key] ? ONE_CADENCE_PLANS[key](services) : [];
+}
+
+// Bed Weed Control: 6 visits a year, one price a visit.
+function bedWeedFrequenciesFromV1Services(services = []) {
+  const row = services.find((svc) => recurringServiceKey(svc) === 'bed_weed_control');
+  return [singleCadenceFrequencyFromRow(row, {
+    serviceKey: 'bed_weed_control', serviceLabel: 'Bed Weed Control', includedProgramLabel: () => 'Bed Weed Control, 6 visits a year', defaultCadence: 'bimonthly',
   })];
 }
 
@@ -27437,6 +27471,7 @@ const RECURRING_SECTION_ORDER = [
   'tree_shrub',
   'mosquito',
   'mosquito_misting',
+  'bed_weed_control',
   'termite_bait',
   'palm_injection',
   'rodent_bait',
@@ -31171,7 +31206,7 @@ function stripBilledPerApplicationDeep(value, depth = 0) {
 // yet genuinely bill the flat monthly — their entries must keep the note
 // (the #2965 carve-out), and only the builders can tell those payloads
 // apart, so snapshot back-fill never touches them.
-const TIER_BILLED_PER_APP_SECTION_KEYS = new Set(['lawn_care', 'tree_shrub', 'mosquito', 'foam_recurring']);
+const TIER_BILLED_PER_APP_SECTION_KEYS = new Set(['lawn_care', 'tree_shrub', 'mosquito', 'foam_recurring', 'bed_weed_control']);
 
 function frequencyEntryLooksPerApplication(entry) {
   return !!entry && typeof entry === 'object'
@@ -31617,13 +31652,8 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
     const lawnFreqs = !hasPest && recurringKeys.length === 1 && recurringKeys[0] === 'lawn_care'
       ? lawnFrequenciesFromResultStats(estData)
       : [];
-    const foamFreqs = !hasPest && recurringKeys.length === 1 && recurringKeys[0] === 'foam_recurring'
-      ? foamFrequenciesFromV1Services(v1.services)
-      : [];
-    // Solo misting plan: its own monthly entry, so the key the page sends on accept is the plan's, not the pest-shaped quarterly.
-    const mistingFreqs = !hasPest && recurringKeys.length === 1 && recurringKeys[0] === 'mosquito_misting'
-      ? mistingFrequenciesFromV1Services(v1.services)
-      : [];
+    // Solo foam, misting or bed weed plan: its own entry, so the key the page sends on accept is the plan's, not the pest-shaped quarterly.
+    const onePlanFreqs = hasPest ? [] : oneCadencePlanFrequencies(recurringKeys, v1.services);
     // Solo commercial pest replaces the generic entry outright. A MIXED bundle
     // keeps the generic entry's bundle totals + per-service treatment rows but
     // re-keys it to the sold pest cadence: the accept handler exact-matches the
@@ -31651,9 +31681,8 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
       : (treeShrubFreqs.length ? treeShrubFreqs
         : (mosquitoFreqs.length ? mosquitoFreqs
           : (lawnFreqs.length ? lawnFreqs
-            : (foamFreqs.length ? foamFreqs
-              : (mistingFreqs.length ? mistingFreqs
-                : (commercialPestFreqs.length ? commercialPestFreqs : frequencies.slice(0, 1)))))));
+            : (onePlanFreqs.length ? onePlanFreqs
+              : (commercialPestFreqs.length ? commercialPestFreqs : frequencies.slice(0, 1))))));
     const annualPrepayEligible = annualPrepayEligibleForEstimateData(estData);
 
     // First-visit fees stack — non-recurring charges shown to the customer
@@ -31914,22 +31943,14 @@ async function buildPricingBundleInner(estimate, now = new Date()) {
       const recurringKeys = recurringServicesWithSupplements(engineResult)
         .map(recurringServiceKey)
         .filter(Boolean);
-      const foamOnlyRecurring = recurringKeys.length > 0
-        && recurringKeys.every((k) => k === 'foam_recurring');
-      const foamFreqs = (lawnFreqs.length || !foamOnlyRecurring)
-        ? []
-        : foamFrequenciesFromEngineResult(engineResult);
-      // The misting plan alone is its own monthly entry (see mistingFrequencyFromRow), never the generic quarterly one.
-      const mistingFreqs = (lawnFreqs.length || foamFreqs.length || !recurringKeys.length
-        || !recurringKeys.every((k) => k === 'mosquito_misting'))
-        ? []
-        : mistingFrequenciesFromV1Services(recurringServicesWithSupplements(engineResult));
+      // The misting and bed weed plans are the same: one entry of their own (see oneCadencePlanFrequencies), never the generic one.
+      const onePlanFreqs = recurringKeys.length && recurringKeys.every((k) => k === 'foam_recurring')
+        ? foamFrequenciesFromEngineResult(engineResult)
+        : oneCadencePlanFrequencies(recurringKeys, recurringServicesWithSupplements(engineResult));
       if (lawnFreqs.length) {
         frequencies.push(...lawnFreqs);
-      } else if (foamFreqs.length) {
-        frequencies.push(...foamFreqs);
-      } else if (mistingFreqs.length) {
-        frequencies.push(...mistingFreqs);
+      } else if (onePlanFreqs.length) {
+        frequencies.push(...onePlanFreqs);
       } else {
         frequencies.push(shapeFrequencyEntry(FREQUENCY_LADDER[0], engineResult, engineInputs));
       }

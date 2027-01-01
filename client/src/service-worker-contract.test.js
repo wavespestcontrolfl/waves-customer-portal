@@ -2684,6 +2684,79 @@ describe('admin isolated shell slow-network fallback', () => {
   });
 });
 
+describe("a page load uses the app's first files that are saved already", () => {
+  const ADMIN_SHELL_URL = '/__waves/admin-shell';
+  const SHARED = '/assets/app-shared-S.js';
+  // Build N: its first file and one that every build shares.
+  const filesOf = (n) => [`/assets/index-${n}.js`, SHARED];
+  // `has` is the build whose files this server holds; `html` the build whose page it sends.
+  const serverOn = (html, has = html) => vi.fn(async (request) => {
+    const path = request.url.replace('https://portal.test', '');
+    if (path === '/build-assets.json') return fakeResponse(JSON.stringify(filesOf(has)));
+    if (path.endsWith('build-assets.json')) return fakeResponse('none', false);
+    if (!path.startsWith('/assets/')) return fakeResponse(shellHtml(filesOf(html)));
+    return fakeResponse(`asset:${path}`, filesOf(has).includes(path));
+  });
+  const filesAsked = (server) => server.mock.calls.map(([request]) => request.url).filter((url) => url.startsWith('/assets/'));
+  async function opened(n, page = '/admin/dispatch') {
+    const cache = fakeCache();
+    const worker = loadWorker(cache);
+    worker.setFetch(serverOn(n));
+    await worker.dispatchFetch(page, { mode: 'navigate' });
+    return { cache, worker };
+  }
+
+  it.each(['/admin/dispatch', '/'])('opening %s again downloads none of them, and after a release only the new one', async (page) => {
+    const { cache, worker } = await opened('A', page);
+    const same = serverOn('A');
+    worker.setFetch(same);
+    await worker.dispatchFetch(page, { mode: 'navigate' });
+    expect(filesAsked(same)).toEqual([]);
+    const next = serverOn('B');
+    worker.setFetch(next);
+    await worker.dispatchFetch(page, { mode: 'navigate' });
+    expect(filesAsked(next)).toEqual(['/assets/index-B.js']);
+    expect(await (await cache.match('/')).text()).toBe(shellHtml(filesOf('B')));
+    expect(await cachedAssets(cache)).toEqual([SHARED, '/assets/index-A.js', '/assets/index-B.js']);
+  });
+
+  it('a used file is kept for the build that uses it now, however many releases later', async () => {
+    const { cache, worker } = await opened('A');
+    for (const n of ['B', 'C', 'D', 'E']) {
+      worker.setFetch(serverOn(n));
+      await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    }
+    expect(await cachedAssets(cache)).toEqual([SHARED, '/assets/index-D.js', '/assets/index-E.js']);
+  });
+
+  it('a release between the page and its files leaves the saved app whole', async () => {
+    const { cache, worker } = await opened('A');
+    worker.setFetch(serverOn('B', 'C'));
+    await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    expect(await (await cache.match('/')).text()).toBe(shellHtml(filesOf('A')));
+    expect(await (await cache.match(ADMIN_SHELL_URL)).text()).toBe(shellHtml(filesOf('A')));
+    expect(await cachedAssets(cache)).toEqual([SHARED, '/assets/index-A.js']);
+  });
+
+  it('a page whose files are all saved is kept even when the server has moved on', async () => {
+    const { cache, worker } = await opened('A');
+    worker.setFetch(serverOn('B'));
+    await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    worker.setFetch(serverOn('A', 'B'));
+    await worker.dispatchFetch('/admin/dispatch', { mode: 'navigate' });
+    expect(await (await cache.match('/')).text()).toBe(shellHtml(filesOf('A')));
+    for (const file of filesOf('A')) expect(await cache.match(file)).toBeTruthy();
+  });
+
+  it('an install asks the server for every one of them', async () => {
+    const { worker } = await opened('A');
+    const server = serverOn('A');
+    worker.setFetch(server);
+    await worker.dispatchInstall();
+    expect(filesAsked(server)).toEqual(filesOf('A'));
+  });
+});
+
 // The server answers every file with "Vary: Origin". A page asks for its scripts with an Origin
 // header, and the worker asks without one, so the cache kept each one's files from the other:
 // opened with no signal, the app stayed blank.

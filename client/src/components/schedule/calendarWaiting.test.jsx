@@ -99,8 +99,8 @@ it('never shows one week under another, and shows a week seen before at once', a
 it('draws the month at once and keeps its visits, locked, while it is read again', async () => {
   const onDateClick = vi.fn();
   const { rerender } = render(<MonthViewV2 date="2026-07-15" onDateClick={onDateClick} />);
-  expect(screen.getByText('Total Services')).toBeInTheDocument();
-  expect(screen.getAllByText('–')).toHaveLength(4);
+  expect(screen.getByText('Wed')).toBeInTheDocument();
+  expect(screen.getByRole('status')).toHaveTextContent('Loading…');
   await answer(month('2026-07', '2026-07-15', 'Pat Sample'));
   expect(screen.getByText('Pat Sample')).toBeInTheDocument();
   rerender(<MonthViewV2 date="2026-07-15" onDateClick={onDateClick} refreshKey={1} />);

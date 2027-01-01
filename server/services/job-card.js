@@ -1557,7 +1557,7 @@ async function loadLawnPlan(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // as an empty catalog, so an outage is a visible plan block, never
   // "no products matched". The "Use" ticks on "if needed" lines ride in as
   // selectedConditionalProductIds, as on the plan route; none = the base plan.
-  const build = (ids) => (deps.buildPlan || buildPlanForService)(serviceId, { db: dbh, now, strict: true, once: deps.once, ...(ids.length ? { selectedConditionalProductIds: ids } : {}) });
+  const build = (ids) => (deps.buildPlan || buildPlanForService)(serviceId, { db: dbh, now, strict: true, once: deps.once, readWidth: deps.readWidth, ...(ids.length ? { selectedConditionalProductIds: ids } : {}) });
   try {
     const plan = await build(selectedConditionalProductIds);
     const branchIds = selectedConditionalProductIds.length ? branchOverrideIds(plan) : null;
@@ -2722,6 +2722,7 @@ function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
 
 // The company-wide tables every card reads.
 // `deps.once`: a batch of cards reads them, and the lawn plan's own tables, one time (utils/read-once.js).
+// `deps.readWidth`: how many of the lawn plan's look-ups may run at once (one, unless the route says how many visits share the connections).
 const readTables = (dbh, deps) => onceFor(deps)('tables', () => Promise.all([loadCatalog(dbh), loadRigCalibrations(dbh), loadRigSystems(dbh)]));
 
 // Once there are two trucks a card's stock is what is on its own technician's (truck-limits.js), before any line is picked by it.
@@ -2795,7 +2796,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
     await buildProductCards({ facts, lines: cardLines, verdicts: sprayCheck.verdicts, packSizes, blocked: blocks.length > 0, tankReason: tank.calibrated ? null : tank.reason, includePricing, dbh }),
     { serviceId: facts.serviceId, visitDay: facts.scheduledDate, dbh },
-  ), { catalog, labelSources, limitsOf: productLimits, serviceId: facts.serviceId, structured, dbh });
+  ), { catalog, labelSources, limitsOf: productLimits, serviceId: facts.serviceId, structured, dbh, readWidth: deps.readWidth });
 
   // A month reference keeps its scaled mixing amounts whatever the label and weather checks say (owner 2026-11-26:
   // "EVERYTHING SHOULD ONLY BE WARNED, NEVER BLOCKED FROM USING, FOR NOW"). Each check that used to withhold the
@@ -2895,6 +2896,12 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
   const rowCarrier = spotCarrier > 0 ? (minCarrier ? Math.max(spotCarrier, minCarrier) : spotCarrier) : null;
   return { planned, plannedRate, rowCarrier, minCarrier };
 }
+
+// The search asks no pest, so it says what another pest takes in place of this amount (waveguard-plan-engine.js pestDosesOf).
+const pestDoseWarnings = (planned) => [
+  planned?.spot?.grubRatePer1000 && `Grubs take ${(planned.spot.grubRatePer1000 * 28.3495).toFixed(1)} g per 1,000 sq ft, not this amount.`,
+  planned?.spot?.flOzPerMound && `A fire ant mound takes ${planned.spot.flOzPerMound} fl oz, not this amount.`,
+].filter(Boolean);
 
 // A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
 async function withGrassHold(card, { onLawn, visit, dbh }) {
@@ -3072,7 +3079,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
       };
     },
   }[doseMode]();
-  const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...doseWarnings];
+  const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...pestDoseWarnings(planned), ...doseWarnings];
   const packSizes = await loadPackSizes(dbh, [product.id]);
   return withGrassHold({
     productId: product.id,

@@ -5,8 +5,8 @@
  * Two separate switches, both off by default:
  * - GATE_LAWN_HEIGHT_RECORD measures after a lookup is saved and stores the size beside today's in
  *   property_record._lawnHeight. It changes no size and no price.
- * - GATE_LAWN_HEIGHT_PRICING lets `applyLawnHeightPrice` put a saved size with no doubts on the home. That function is
- *   the only place this size can reach a price.
+ * - GATE_LAWN_HEIGHT_PRICING lets `applyLawnHeightPrice` put a size with no doubts on a Manatee or Charlotte home, and
+ *   measures a lot during its first lookup. That function is the only place this size can reach a price.
  */
 'use strict';
 
@@ -16,6 +16,7 @@ const logger = require('../logger');
 const gates = require('../../config/feature-gates');
 const { COUNTY_IMAGERY, countyKey } = require('../roof-imagery-geometry');
 const { outerRing } = require('./parcel-gis');
+const { SURVEY_YEAR } = require('./lawn-height-points');
 const { frameFor, readLawnSources } = require('./lawn-height-sources');
 const { applyPixelTurfToEnriched } = require('./manatee-pixel-turf');
 const { polygonAreaSqFt } = require('./manatee-pixel-turf-math');
@@ -27,12 +28,16 @@ const WORKER_MS = 20000;
 const MAX_LOT_SQFT = 43560;
 const CEILING_SLACK = 1.15;
 const COUNTIES = new Set(['manatee', 'sarasota', 'charlotte']);
+// Sarasota is measured but never priced from: on the 33 outlined homes with both sizes it was no closer than today's.
+const PRICED_COUNTIES = new Set(['manatee', 'charlotte']);
+const FIRST_QUOTE_WAIT_MS = 2000; // How long a first quote waits once the rest of its lookup is done.
 
 const METHOD = 'county_photo_height';
 
-let busy = false;
+let running = null; // The home being measured now: { parcelId, reading }.
 
 const yearBuiltOf = (enriched) => Number(enriched?.yearBuilt) || null;
+const mayPrice = (parcel) => gates.lawnHeightPricingLive() && PRICED_COUNTIES.has(countyKey(parcel?.county));
 
 /** Why this home is not measured, or null. */
 function skipReason(parcel, enriched) {
@@ -84,17 +89,63 @@ async function measureHome({ parcel, enriched, fetchImpl = global.fetch, runWork
   }
 }
 
+/** Measures one home unless another is being measured. Asked again for the home being measured now, waits for that reading. */
+async function measureAlone(options) {
+  const { parcelId } = options.parcel;
+  if (running) return parcelId && running.parcelId === parcelId ? running.reading : null;
+  const reading = measureHome(options);
+  running = { parcelId, reading };
+  try {
+    return await reading;
+  } finally {
+    running = null;
+  }
+}
+
 /**
- * Puts this lot's saved reading on a fresh lookup, so a lot is measured once however often its address is looked up,
- * and lets the pricing decision below see it.
+ * Starts on a lot while the slower parts of its lookup run, so that a first quote can use the size too. Resolves to the
+ * lot's saved reading, a new one, or null. Starts nothing unless quotes in this county may use the size.
+ */
+function startFirstQuoteLawn(propertyRecord, find, measureOptions) {
+  const parcel = propertyRecord?._parcel;
+  if (!mayPrice(parcel) || !parcel.parcelId) return null;
+  const enriched = {
+    isCommercial: propertyRecord.isCommercial,
+    propertyType: propertyRecord.propertyType || 'Single Family',
+    yearBuilt: propertyRecord.yearBuilt ?? parcel.yearBuilt,
+  };
+  const measure = () => measureAlone({ parcel, enriched, ...measureOptions });
+  return find(parcel, MODEL_VERSION).then((saved) => saved || measure()).catch(() => null);
+}
+
+function atMost(ms, promise) {
+  let timer;
+  const late = new Promise((resolve) => { timer = setTimeout(resolve, ms, null); });
+  return Promise.race([promise, late]).finally(() => clearTimeout(timer));
+}
+
+/** The house is on the same side of the height survey as when it was measured; that is all the year decides. */
+const sameHouse = (reading, enriched) => (reading.yearBuilt > SURVEY_YEAR) === (yearBuiltOf(enriched) > SURVEY_YEAR);
+
+/** A reading as it applies to this lookup of the lot, or null when a size found earlier is no longer for this house. */
+function forThisLookup(reading, parcel, enriched) {
+  if (reading?.status === 'ok' && (!sameHouse(reading, enriched) || skipReason(parcel, enriched))) return null;
+  return reading && { ...reading, lookupLotSqFt: reading.lookupLotSqFt ?? enriched.lotSqFt ?? null };
+}
+
+/**
+ * Puts this lot's reading on a fresh lookup and lets the pricing decision below see it: the one `started` above, or the
+ * saved one, so a lot is measured once however often its address is looked up. A late or failed one leaves today's size.
  * `find(parcel, version)` runs only while a switch is on. A home rebuilt since then is measured again.
  */
-async function carryLawnHeight({ propertyRecord, enriched }, find) {
+async function carryLawnHeight({ propertyRecord, enriched }, find, started = null) {
   if (!gates.lawnHeightRecordLive() && !gates.lawnHeightPricingLive()) return;
   const parcel = propertyRecord?._parcel;
-  const reading = parcel?.parcelId ? await find(parcel, MODEL_VERSION) : null;
-  if (reading?.yearBuilt !== yearBuiltOf(enriched) || skipReason(parcel, enriched)) return;
-  propertyRecord._lawnHeight = reading;
+  if (!parcel?.parcelId || !enriched) return;
+  const found = await atMost(FIRST_QUOTE_WAIT_MS, started || find(parcel, MODEL_VERSION).catch(() => null));
+  const reading = forThisLookup(found, parcel, enriched);
+  if (reading?.status !== 'ok') return;
+  propertyRecord._lawnHeight = { ...todaysSize(enriched, {}), ...reading };
   applyLawnHeightPrice({ propertyRecord, enriched });
 }
 
@@ -106,29 +157,27 @@ function todaysSize(enriched, reading) {
 
 /**
  * After a lookup is saved: stores this lot's reading on it with today's size beside it, measuring only a lot that has no
- * reading yet. Runs in the background, one home at a time, and never throws.
+ * reading yet, or waiting for the one a first quote started. Runs in the background, one home at a time, and never throws.
  */
 async function recordLawnHeight({ result: { propertyRecord, enriched }, attach, ...measureOptions }) {
   const { _parcel: parcel, _lawnHeight: saved } = propertyRecord;
-  if (!gates.lawnHeightRecordLive() || !parcel?.polygon || !enriched || (busy && !saved)) return;
-  if (!saved) busy = true;
+  if (!gates.lawnHeightRecordLive() || !parcel?.polygon || !enriched) return;
   try {
-    const reading = saved || await measureHome({ parcel, enriched, ...measureOptions });
-    await attach({ ...reading, ...todaysSize(enriched, reading) });
+    const reading = forThisLookup(saved || await measureAlone({ parcel, enriched, ...measureOptions }), parcel, enriched);
+    if (reading) await attach({ ...reading, ...todaysSize(enriched, reading) });
   } catch (err) {
     logger.warn('[lawn-height] record failed', { message: err?.message || 'unknown' });
-  } finally {
-    if (!saved) busy = false;
   }
 }
 
 /**
- * The pricing decision. Puts a saved size on the home only while GATE_LAWN_HEIGHT_PRICING is on, the reading has no
- * doubts, the lot is still the one measured, and no person has confirmed a size. Returns whether it did; otherwise the home keeps today's size.
+ * The pricing decision. Puts a reading's size on the home only while GATE_LAWN_HEIGHT_PRICING is on, the county is one
+ * that prices from it, the reading has no doubts, the lot is still the one measured, and no person has confirmed a size.
+ * Returns whether it did; otherwise the home keeps today's size.
  */
 function applyLawnHeightPrice({ propertyRecord, enriched }) {
-  const reading = propertyRecord?._lawnHeight;
-  if (!gates.lawnHeightPricingLive() || !enriched) return false;
+  const { _parcel: parcel, _lawnHeight: reading } = propertyRecord || {};
+  if (!mayPrice(parcel) || !enriched) return false;
   if (reading?.status !== 'ok' || reading.version !== MODEL_VERSION || reading.reasons.length) return false;
   if (enriched.measuredTurfSf != null || enriched.turfObservation === 'unobservable') return false;
   if (Math.abs((enriched.lotSqFt ?? 0) - (reading.lookupLotSqFt ?? 0)) > 1) return false;
@@ -141,4 +190,4 @@ function applyLawnHeightPrice({ propertyRecord, enriched }) {
   return true;
 }
 
-module.exports = { applyLawnHeightPrice, carryLawnHeight, measureHome, recordLawnHeight };
+module.exports = { applyLawnHeightPrice, carryLawnHeight, measureHome, recordLawnHeight, startFirstQuoteLawn };

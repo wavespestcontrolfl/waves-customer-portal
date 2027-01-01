@@ -23,12 +23,12 @@ export function useSyncedAppointmentNote(service) {
 }
 
 export function ScheduleAppointmentNoteField({
-  value, service, disabled = false, onChange, hintClassName = 'text-ink-tertiary mt-1', hintStyle, ...textareaProps
+  as: Box = 'textarea', value, service, disabled = false, onChange, hintClassName = 'text-ink-tertiary mt-1', hintStyle, ...textareaProps
 }) {
   const redacted = Boolean(service?.notesRedacted);
   return (
     <>
-      <textarea {...textareaProps} value={value ?? (service?.notes || '')}
+      <Box {...textareaProps} value={value ?? (service?.notes || '')}
         onChange={(e) => { if (!redacted) onChange(e.target.value); }}
         readOnly={redacted} disabled={Boolean(disabled) || redacted} />
       {redacted && <div className={hintClassName} style={hintStyle}>Access codes in this note are hidden outside the visit window.</div>}

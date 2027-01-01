@@ -809,7 +809,7 @@ async function ensureTable() {
 
       // Global constants
       { config_key: 'global_labor_rate', name: 'Loaded Labor Rate', category: 'global', sort_order: 1, data: JSON.stringify({ value: 35, unit: '$/hr', description: 'Wages + benefits + WC + vehicle + insurance' }) },
-      { config_key: 'global_drive_time', name: 'Average Drive Time', category: 'global', sort_order: 2, data: JSON.stringify({ value: 20, unit: 'min', description: 'Average drive time per visit' }) },
+      { config_key: 'global_drive_time', name: 'Average Drive Time', category: 'global', sort_order: 2, data: JSON.stringify({ value: 12, unit: 'min', description: 'Average drive time per visit' }) },
       { config_key: 'global_admin_annual', name: 'Admin Cost Allocation', category: 'global', sort_order: 3, data: JSON.stringify({ value: 51, unit: '$/service/yr', description: 'Annual admin overhead per service line' }) },
       { config_key: 'global_margin_floor', name: 'Margin Floor', category: 'global', sort_order: 4, data: JSON.stringify({ value: 0.35, unit: 'ratio', description: 'Minimum acceptable contribution margin' }) },
       { config_key: 'global_margin_target_ts', name: 'T&S Margin Target', category: 'global', sort_order: 5, data: JSON.stringify({ value: 0.40, unit: 'ratio', semantics: 'margin_admin_inclusive', description: 'Tree & Shrub target margin, admin-inclusive: price = (direct cost + admin) / (1 - target). The semantics field is required — db-bridge ignores rows without it (guards against stale pre-v4.6 ratio rows).' }) },
@@ -1436,7 +1436,9 @@ function areaAddOnsAvailability() {
     // The values of the ONE group-level options.areaAddOnVisit (the visit is
     // chosen once for all selected add-ons, never per add-on).
     visitContexts: ['standalone', 'sameTripAddOn'],
-    items: require('../services/pricing-engine/service-pricing').areaAddOnCatalog().filter((item) => !removed.has(`area_addon_${item.key}`)),
+    // The turf gate alone never prices the bed service, so it does not list it.
+    items: require('../services/pricing-engine/service-pricing').areaAddOnCatalog()
+      .filter((item) => !removed.has(`area_addon_${item.key}`) && (full || item.key !== 'bed_pre_emergent')),
   };
 }
 
@@ -1560,6 +1562,7 @@ function rodentWaveguardGateFlags(configKey) {
     ...(fg.exclusionRoofStylePricingLive?.() === true ? { exclusionRoofStyle: true } : {}),
     ...(fg.exclusionPricingV2Live?.() === true ? { exclusionPricingV2: true } : {}),
     ...(fg.sealSpotPrice175Live() ? { sealSpotPrice: require('../services/pricing-engine/seal-spot-price').SEAL_SPOT_PRICE } : {}),
+    birdBoxRates: require('../services/pricing-engine/bird-box-prices').birdBoxRates(),
   };
 }
 

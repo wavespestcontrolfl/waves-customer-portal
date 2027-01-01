@@ -63,7 +63,7 @@ Use for: "what did we spend this month?", "show me vehicle expenses YTD", "categ
   {
     name: 'get_equipment_depreciation',
     description: `Get equipment register with depreciation: purchase cost, current book value, accumulated depreciation, useful life remaining, depreciation method.
-Use for: "which equipment is fully depreciated?", "equipment book value", "what can we write off?", "Section 179 candidates"`,
+Use for: "how much value has the van lost?", "which equipment is fully depreciated?", "equipment book value", "what can we write off?", "Section 179 candidates"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -75,7 +75,7 @@ Use for: "which equipment is fully depreciated?", "equipment book value", "what 
   {
     name: 'get_filing_deadlines',
     description: `Get upcoming tax filing deadlines and status. Shows what's due, when, estimated amounts, and filing status.
-Use for: "when's the next tax deadline?", "what filings are overdue?", "filing calendar"`,
+Use for: "when are quarterly taxes due?", "when's the next tax deadline?", "what filings are overdue?", "filing calendar"`,
     input_schema: {
       type: 'object',
       properties: {

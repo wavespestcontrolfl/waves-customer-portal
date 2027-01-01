@@ -391,7 +391,7 @@ function WeekSummary({ cards, words, canSelect, onSelectAll, children }) {
           {words ?? `${cards.length} tech${cards.length === 1 ? "" : "s"} · ${pendingCount} pending`}
         </p>
         <div className="u-scroll-strip -m-1 flex min-w-0 gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap">
-          {pendingCount > 0 && <Button variant="ghost" disabled={!canSelect} onClick={onSelectAll}>Select all pending</Button>}
+          {pendingCount > 0 && <Button variant="ghost" disabled={!canSelect} onClick={onSelectAll}>Select pending</Button>}
           {children}
         </div>
       </div>
@@ -407,9 +407,9 @@ function WeekStats({ t }) {
   const stats = [
     [lunch > 0 ? "Paid hours" : "Hours", lunch > 0 ? hours(t.regular_minutes) + overtime : hours(t.total_shift_minutes)],
     lunch > 0 && ["Unpaid lunch", lunch],
-    ["OT", overtime, overtime > 0 && "warn"],
+    overtime > 0 && ["Overtime", overtime, "warn"],
   ].filter(Boolean).map(([label, value, tone]) => [label, `${value.toFixed(1)}h`, tone]);
-  stats.push(["Jobs", t.job_count || 0], ["Revenue", fmt(t.total_revenue)], ["RPMH", fmt(t.avg_rpmh)], ["Util %", fmtPct(t.utilization_pct)]);
+  stats.push(["Jobs", t.job_count || 0], ["Revenue", fmt(t.total_revenue)], ["Revenue an hour", fmt(t.avg_rpmh)], ["Time on jobs", fmtPct(t.utilization_pct)]);
   return <StatList stats={stats} />;
 }
 

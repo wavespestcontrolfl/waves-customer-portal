@@ -97,7 +97,7 @@ it('retries a day that did not load', async () => {
   let scheduleLoads = 0;
   let finishRetry;
   vi.mocked(adminFetch).mockImplementation((url) => {
-    if (url === '/admin/dispatch/products/catalog') return Promise.resolve({ products: [] });
+    if (url === '/admin/dispatch/products/catalog?fields=form') return Promise.resolve({ products: [] });
     if (url === '/admin/schedule?date=2026-09-30') {
       scheduleLoads += 1;
       if (scheduleLoads === 1) return Promise.reject(new Error('Network unavailable'));
@@ -197,7 +197,7 @@ it('keeps a reopened draft open when a cancelled booking finishes in the backgro
   const refresh = deferred();
   let nextDateLoads = 0;
   vi.mocked(adminFetch).mockImplementation((url) => {
-    if (url === '/admin/dispatch/products/catalog') return Promise.resolve({ products: [] });
+    if (url === '/admin/dispatch/products/catalog?fields=form') return Promise.resolve({ products: [] });
     if (url === '/admin/schedule?date=2026-09-30') {
       return Promise.resolve(schedulePayload('2026-09-30', 'First day'));
     }
@@ -241,7 +241,7 @@ it('discards a refresh response after its date is no longer displayed', async ()
   const staleRefresh = deferred();
   let firstDateLoads = 0;
   vi.mocked(adminFetch).mockImplementation((url) => {
-    if (url === '/admin/dispatch/products/catalog') return Promise.resolve({ products: [] });
+    if (url === '/admin/dispatch/products/catalog?fields=form') return Promise.resolve({ products: [] });
     if (url === '/admin/schedule?date=2026-09-30') {
       firstDateLoads += 1;
       return firstDateLoads === 1
@@ -407,7 +407,7 @@ it('shows missing report fields and retries in place without closing the editor'
 it('recovers a failed day load when a late booking refresh succeeds', async () => {
   let nextDayLoads = 0;
   vi.mocked(adminFetch).mockImplementation((url) => {
-    if (url === '/admin/dispatch/products/catalog') return Promise.resolve({ products: [] });
+    if (url === '/admin/dispatch/products/catalog?fields=form') return Promise.resolve({ products: [] });
     if (url === '/admin/schedule?date=2026-10-01' && ++nextDayLoads === 1) {
       return Promise.reject(new Error('Day unavailable'));
     }
@@ -434,7 +434,7 @@ it.each(['success', 'failure', 'new-failure'])('keeps the latest same-day outcom
   const older = deferred();
   let nextDayLoads = 0;
   vi.mocked(adminFetch).mockImplementation((url) => {
-    if (url === '/admin/dispatch/products/catalog') return Promise.resolve({ products: [] });
+    if (url === '/admin/dispatch/products/catalog?fields=form') return Promise.resolve({ products: [] });
     if (url === '/admin/schedule?date=2026-10-01') {
       nextDayLoads += 1;
       if (nextDayLoads === 1) return older.promise;
@@ -657,7 +657,7 @@ it('Dismiss on a held row tells the server and the row leaves the strip', async 
 it.each([['5-Day', 5], ['Week', 7]])('a %s grid change reloads quietly: a failed reload keeps the grid mounted', async (mode, dayCount) => {
   let failSchedule = false;
   vi.mocked(adminFetch).mockImplementation((url) => {
-    if (url === '/admin/dispatch/products/catalog') return Promise.resolve({ products: [] });
+    if (url === '/admin/dispatch/products/catalog?fields=form') return Promise.resolve({ products: [] });
     if (url === '/admin/schedule?date=2026-09-30') {
       return failSchedule ? Promise.reject(new Error('Service unavailable')) : Promise.resolve(schedulePayload('2026-09-30', 'First day'));
     }
@@ -932,7 +932,7 @@ it.each([
   appointmentModalState.props = null;
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
   render(
-    <MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&book=1&date=2026-09-30&windowStart=09%3A00&service=Rodent%20Exclusion%20Service${params}`]}>
+    <MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&book=1&date=2026-09-30&windowStart=09%3A00&service=Rodent%20Exclusion%20Service&servicePicked=1${params}`]}>
       <CurrentQuery />
       <DispatchPageV2 />
     </MemoryRouter>,
@@ -940,6 +940,6 @@ it.each([
   await screen.findByRole('dialog');
   expect(appointmentModalState.props.defaultAddress).toEqual(address);
   expect(appointmentModalState.props.defaultWindowStart).toBe('09:00');
-  expect(appointmentModalState.props.defaultServiceName).toBe('Rodent Exclusion Service');
-  expect(screen.queryByText(/line1|lat=|service=/)).toBeNull();
+  expect(appointmentModalState.props.defaultService).toEqual({ name: 'Rodent Exclusion Service', picked: true });
+  expect(screen.queryByText(/line1|lat=|service=|servicePicked=/)).toBeNull();
 });

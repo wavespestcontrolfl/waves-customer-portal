@@ -45,6 +45,18 @@ describe('ScheduleCustomerSidebar appointment history', () => {
     expect(screen.queryByText('Visit 8')).toBeNull();
     expect(screen.getByText('Current')).toBeTruthy();
   });
+
+  it('says the customer could not be read, and shows no empty history', async () => {
+    const answered = adminFetch.getMockImplementation();
+    adminFetch.mockImplementation(async (path, ...rest) => {
+      if (path.startsWith('/admin/customers/')) throw new Error('Could not load this customer.');
+      return answered(path, ...rest);
+    });
+    render(<ScheduleCustomerSidebar service={{ id: 'v0', customerId: 'c1', customerName: 'Test Customer', status: 'pending' }} onClose={() => {}} />);
+    expect(await screen.findByText('Could not load this customer.')).toBeTruthy();
+    expect(screen.queryByText('History')).toBeNull();
+    adminFetch.mockImplementation(answered);
+  });
 });
 
 describe('ScheduleCustomerSidebar unpriced-visit billingLane.prediction fallback', () => {
@@ -227,10 +239,10 @@ describe('ScheduleCustomerSidebar office-only actions by role', () => {
     const reschedule = vi.fn();
     const props = { onClose: vi.fn(), onReschedule: reschedule };
     const view = render(<ScheduleCustomerSidebar service={service} {...props} />);
-    fireEvent.click(await screen.findByRole('button', { name: 'Reschedule appointment' }));
+    fireEvent.click(await screen.findByRole('button', { name: 'Reschedule' }));
     expect(reschedule).toHaveBeenCalledWith(service);
     view.rerender(<ScheduleCustomerSidebar service={{ ...service, status: 'completed' }} {...props} />);
-    expect(screen.queryByRole('button', { name: 'Reschedule appointment' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Reschedule' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Cancel appointment' })).toBeNull();
   });
 

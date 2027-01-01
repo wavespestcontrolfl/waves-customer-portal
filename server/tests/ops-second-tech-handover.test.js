@@ -1516,7 +1516,9 @@ describe('second-tech-handover — --weekend-move date logic', () => {
 
   test('loadTopUpBases reads top-up\'s base row with admin-schedule latestLiveSeriesVisit\'s filter and order', () => {
     const schedule = fs.readFileSync(path.join(__dirname, '..', 'routes', 'admin-schedule.js'), 'utf8');
-    const helper = schedule.slice(schedule.indexOf('function latestLiveSeriesVisit('), schedule.indexOf('async function loadActiveSeriesDates('));
+    const [, order] = schedule.match(/const SERIES_POSITION_SQL = ('[^']+');/);
+    const helper = schedule.slice(schedule.indexOf('function latestLiveSeriesVisit('), schedule.indexOf('async function loadActiveSeriesDates('))
+      .replace('SERIES_POSITION_SQL', order);
     const mine = fs.readFileSync(path.join(__dirname, '..', '..', 'ops', 'agents', 'second-tech-handover-weekend.js'), 'utf8');
     const reader = mine.slice(mine.indexOf('async function loadTopUpBases('), mine.indexOf('async function loadBlackout('));
     expect(helper.length).toBeGreaterThan(0);

@@ -1046,14 +1046,16 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
   .tech-product-slides .ui-action.tech-visit-product--off { opacity: 1; }
   .tech-product-slides .tech-visit-product--off .tech-visit-product-name { text-decoration: none; }
   .tech-product-slides .tech-visit-product--added .tech-product-row-stock { color: inherit; }
-  /* The surfactant's switch, on a line of its own under the product it goes with: the switch is too wide for the corner. */
-  .tech-product-card-box { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 0 12px; color: var(--waves-ocean, #065a8c); font-size: 14px; }
+  /* The surfactant's switch, in the top right corner of the product it goes with, beside the picture (owner 2027-01-01). */
+  .tech-product-card-box { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; color: var(--waves-ocean, #065a8c); font-size: 14px; line-height: 18px; }
   .tech-pest-lines .tech-tank-surfactant { margin: 12px 0 0; font-size: 16px; }
 }
 
 /* The bait station map in a visit (FastCompleteStationMap.jsx). The full form's map tool sizes its
    buttons and its own card inline for a desk; here the buttons are finger-sized and the visit's card is the card. */
 .tech-station-map, .tech-station-map-question { display: grid; gap: 12px; min-width: 0; }
+.tech-service-pages { overflow-x: clip; scroll-margin-top: 0; }
+.tech-service-page-names { position: sticky; top: -16px; z-index: 3; margin: 0 -18px 12px; background: var(--tech-page); }
 .tech-station-map--page:not(:last-child) { margin-bottom: 12px; }
 .tech-station-map--page > div:first-child > div:first-child { display: none !important; }
 .tech-station-map--page svg[data-in-use="false"] { touch-action: pan-y !important; }
@@ -1082,9 +1084,9 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .report-box .ui-action.report-answer[aria-pressed='true'] { border-color: var(--waves-ocean); background: var(--surface-active); font-weight: 700; }
 
 /* The lawn sheet's product tabs (LawnProductTabs.jsx, owner 2026-12-29): sections that slide, each a list with pictures,
-   photos of what a product treats, Order on what is out, the surfactant box under a picked row, and what is not in stock folded. */
+   photos of what a product treats, Order on what is out, the surfactant box under a picked row. */
 .tech-product-tabs { margin-top: 20px; }
-.tech-product-tabs [role="tablist"] { gap: 22px; overflow-x: auto; scrollbar-width: none; }
+.tech-product-tabs [role="tablist"] { justify-content: safe center; gap: 22px; overflow-x: auto; scrollbar-width: none; }
 .tech-product-tabs [role="tab"] { flex: none; min-height: 48px; padding-inline: 0; }
 .tech-product-tabs [role="tabpanel"] { padding-top: 0; }
 .tech-product-list-title { margin: 16px 0 8px; color: var(--tech-muted); font-size: 14px; font-weight: 500; }
@@ -1117,35 +1119,33 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-row-box { display: flex; grid-column: 1 / -1; align-items: center; justify-self: start; gap: 12px; min-height: 48px; margin-left: 48px; padding: 0 12px 8px 0; font-size: 16px; }
 .tech-product-row-note { grid-column: 1 / -1; margin: -12px 0 12px 84px; font-size: 14px; }
 .tech-product-row-stop { margin: 0 0 12px 84px; color: var(--tech-error-text); }
-.tech-product-fold { display: flex; width: 100%; min-height: 52px; align-items: center; justify-content: space-between; padding: 0 12px; border: 0; background: transparent; color: var(--tech-text); font: inherit; font-size: 16px; font-weight: 500; cursor: pointer; }
-.tech-product-fold-mark { display: inline-block; margin-left: 4px; }
-.tech-product-fold[aria-expanded='true'] .tech-product-fold-mark { transform: rotate(90deg); }
-.tech-product-list-rows > * { border-top: 1px solid var(--tech-border); }
 /* On a phone each heading's products are the same cards the other sheets have. */
 @media (max-width: 767px) {
-  .tech-product-list:has(> .tech-product-row), .tech-product-list-rows { display: grid; grid-auto-flow: column; grid-auto-columns: 44%; gap: 8px; margin: 0 -3px; padding: 3px; overflow: auto hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-inline: 3px; scrollbar-width: none; border: 0; border-radius: 0; background: transparent; }
-  .tech-product-list:has(> .tech-product-row)::-webkit-scrollbar, .tech-product-list-rows::-webkit-scrollbar { display: none; }
-  .tech-product-tabs .tech-product-list--out { overflow: visible; border: 0; border-radius: 0; background: transparent; }
-  .tech-product-list--out > .tech-product-fold { border: 1px solid var(--tech-border); border-radius: 14px; background: var(--tech-card); }
-  .tech-product-tabs .tech-product-list-rows { margin-top: 8px; }
-  .tech-product-tabs .tech-product-list-rows > .tech-product-row, .tech-product-tabs .tech-product-list > .tech-product-row { border-top: 1px solid var(--tech-border); }
+  .tech-product-list:has(> .tech-product-row) { display: grid; grid-auto-flow: column; grid-auto-columns: 44%; gap: 8px; margin: 0 -3px; padding: 3px; overflow: auto hidden; overscroll-behavior-x: contain; scroll-snap-type: x proximity; scroll-padding-inline: 3px; scrollbar-width: none; border: 0; border-radius: 0; background: transparent; }
+  .tech-product-list:has(> .tech-product-row)::-webkit-scrollbar { display: none; }
+  .tech-product-tabs .tech-product-list > .tech-product-row { border-top: 1px solid var(--tech-border); }
   .tech-product-tabs .tech-product-row { position: relative; display: flex; flex-direction: column; align-items: stretch; gap: 8px; padding: 12px; border: 1px solid var(--tech-border); border-radius: 14px; background: var(--tech-card); scroll-snap-align: start; }
-  .tech-product-tabs :is(.tech-product-list, .tech-product-list-rows) > .tech-product-row--on { border-color: var(--tech-selected-border); background: var(--waves-ice, #e3f5fd); }
+  .tech-product-tabs .tech-product-list > .tech-product-row--on { border-color: var(--tech-selected-border); background: var(--waves-ice, #e3f5fd); }
   .tech-product-row > .ui-action.tech-visit-action.tech-visit-product-tile { flex: 1 1 auto; display: flex; flex-flow: column; align-items: flex-start; justify-content: flex-start; gap: 4px; min-height: 112px; padding: 0; }
   .tech-product-row > .ui-action.tech-visit-action.tech-visit-product-tile::before { content: none; }
   .tech-product-tabs .tech-product-row > .tech-visit-product-tile > .tech-visit-product-name { align-self: auto; overflow-wrap: anywhere; }
   .tech-product-row-amount, .tech-product-row-stock { display: block; font-size: 14px; }
   .tech-product-row > .tech-target-photos { margin: 0; overflow: hidden; }
-  .tech-product-row > .tech-product-row-box { margin: 0; justify-self: stretch; gap: 8px; padding: 0; font-size: 14px; }
+  .tech-product-row > .tech-product-row-box { min-height: 0; margin: 0; gap: 6px; padding: 0; font-size: 14px; }
   .tech-product-row-note { margin: 0; }
 }
 .tech-product-tabs .tech-spot-area, .tech-hand-amount { margin-top: 16px; }
 .tech-hand-amount > p { margin: 0; }
-.tech-tank-mix { margin-top: 8px; }
-/* Worked-out square feet are an answer, not a hint. */
-.tech-value-row > .ui-control.tech-visit-control[placeholder] { width: 144px; }
 .tech-value-row > .ui-control.tech-visit-control::placeholder { color: var(--tech-text); opacity: 1; }
 .tech-hand-amount > .tech-one-amount { margin-top: 4px; }
 .tech-product-tabs .tech-tank-surfactant { margin: 12px 0 0; font-size: 16px; }
 .tech-order-notice { position: fixed; inset: auto 16px calc(152px + env(safe-area-inset-bottom, 0px)); z-index: 1002; display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 420px; min-height: 56px; margin: 0 auto; padding: 4px 4px 4px 16px; border: 1px solid var(--tech-border-strong); border-radius: 14px; background: var(--tech-card); box-shadow: 0 8px 28px rgba(0, 0, 0, .24); color: var(--tech-text); font-size: 16px; font-weight: 600; }
 .tech-order-notice-error { color: var(--tech-error-text); font-weight: 400; }
+
+/* A map that is always on the page: its zoom buttons sit under the picture, so they never cover a pin. */
+.tech-station-map--page .station-zoom { position: static !important; flex-direction: row !important; padding: 8px 0 0; }
+.tech-station-map--page .station-zoom-level { display: none; }
+.tech-station-map--page div:has(> .station-zoom) { border: 0 !important; background: transparent !important; }
+.tech-station-map--page .station-zoom button { border: 1px solid var(--tech-border-strong) !important; background: var(--tech-card) !important; color: var(--tech-text) !important; }
+/* The full form's tool draws its own buttons: on the Complete sheet, adding one is the yellow button every other screen has. */
+.tech-station-map .station-add:not(:disabled) { border: 1px solid var(--waves-gold-border, #e0bd00) !important; border-radius: 10px !important; background: var(--waves-gold, #ffd700) !important; color: var(--waves-gold-ink, #04395e) !important; }

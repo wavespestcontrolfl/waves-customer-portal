@@ -1360,7 +1360,7 @@ describe('Google Business review sync', () => {
       auto_reply_status: 'parked',
       auto_reply_reason: 'review_edited_after_post',
     });
-    expect(spy).toHaveBeenCalledWith('review', 'Review edited after auto-reply', expect.any(String), expect.objectContaining({
+    expect(spy).toHaveBeenCalledWith('review', 'Content — check our reply to Paula Placeholder', expect.any(String), expect.objectContaining({
       link: '/admin/reviews?responded=all&review=gbp-row-1',
       metadata: expect.objectContaining({ reason: 'review_edited_after_post', reviewId: 'gbp-row-1' }),
     }));

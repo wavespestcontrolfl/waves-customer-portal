@@ -37,7 +37,27 @@ describe('MobileServiceEditModal save payload', () => {
 
   it('says the cadence pick changes the visit name only', () => {
     render(<MobileServiceEditModal desktopVisible service={SERVICE} onClose={vi.fn()} onSaved={vi.fn()} />);
-    expect(screen.getByText('Changes the visit name only. Use Edit appointment to change how often visits repeat.')).toBeInTheDocument();
+    expect(screen.getByRole('group', { name: 'Visit name, not how often it repeats' })).toBeInTheDocument();
+  });
+
+  it('the staff picked is the one saved, and someone missing from the list stays until then', async () => {
+    const technicians = [{ id: 7, name: 'Tech Seven' }, { id: 8, fullName: 'Tech Eight' }];
+    const onSaved = vi.fn();
+    const view = render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, technicianId: 'gone', technicianName: 'Former Tech' }} technicians={technicians} onClose={vi.fn()} onSaved={onSaved} />);
+    expect(screen.getByLabelText('Staff')).toHaveDisplayValue('Former Tech');
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledTimes(1));
+    expect(lastPutBody().technicianId).toBe('gone');
+    view.unmount();
+    for (const [pick, sent] of [['8', 8], ['', null]]) {
+      fetch.mockClear();
+      const again = render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, technicianId: 7 }} technicians={technicians} onClose={vi.fn()} onSaved={onSaved} />);
+      fireEvent.change(screen.getByLabelText('Staff'), { target: { value: pick } });
+      fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+      await waitFor(() => expect(fetch).toHaveBeenCalled());
+      expect(lastPutBody().technicianId).toBe(sent);
+      again.unmount();
+    }
   });
 
   it('omits serviceType when the tech did not pick a different tier', async () => {
@@ -333,9 +353,8 @@ describe('MobileServiceEditModal save payload', () => {
       const onSaved = vi.fn();
       render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, serviceType: 'Pest Control — Billed Monthly' }} onClose={vi.fn()} onSaved={onSaved} />);
       expect(screen.queryByText('Billed Monthly')).not.toBeInTheDocument();
-      // The selected tier shows the price; the others read "Variable".
-      expect(within(tierRow('Monthly')).getByText(/\$99\.00$/)).toBeInTheDocument();
-      expect(within(tierRow('Quarterly')).getByText(/Variable$/)).toBeInTheDocument();
+      expect(screen.getByRole('switch', { name: 'Monthly' })).toBeChecked();
+      expect(screen.getByRole('switch', { name: 'Quarterly' })).not.toBeChecked();
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());
       expect(lastPutBody()).not.toHaveProperty('serviceType');
@@ -352,9 +371,8 @@ describe('MobileServiceEditModal save payload', () => {
   });
 
   describe('the tier the sheet opens on', () => {
-    // The selected tier is the one row that shows the price.
     const selectedTiers = () => ['Monthly', 'Bi-Monthly', 'Quarterly', 'Semiannual', 'One-Time Service']
-      .filter((name) => within(tierRow(name)).queryByText(/\$99\.00$/));
+      .filter((name) => screen.getByRole('switch', { name }).getAttribute('aria-checked') === 'true');
 
     it('a Bi-Monthly label opens on Bi-Monthly, not Monthly', () => {
       render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, serviceType: 'Pest Control — Bi-Monthly' }} onClose={vi.fn()} onSaved={vi.fn()} />);
@@ -396,7 +414,6 @@ describe('MobileServiceEditModal save payload', () => {
     it.each(['Pest Control — Monthly', 'Pest Control — Billed Monthly'])('a new pick on "%s" stamps "Pest Control — Quarterly": no doubled dash, no "Billed"', async (serviceType) => {
       const onSaved = vi.fn();
       render(<MobileServiceEditModal desktopVisible service={{ ...SERVICE, serviceType }} onClose={vi.fn()} onSaved={onSaved} />);
-      expect(screen.getByText('PEST CONTROL: CHOOSE ONE')).toBeInTheDocument();
       fireEvent.click(tierRow('Quarterly'));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(onSaved).toHaveBeenCalled());

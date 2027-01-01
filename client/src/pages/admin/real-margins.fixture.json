@@ -3,8 +3,19 @@
   "to": "2026-12-28",
   "buyerRate": 35,
   "reconciled": true,
-  "total": { "billed": 20000 },
-  "ads": [{ "name": "Google Ads", "spend": 115.3 }, { "name": "Google Local Services", "spend": 184.7 }],
+  "total": {
+    "billed": 20000
+  },
+  "ads": [
+    {
+      "name": "Google Ads",
+      "spend": 115.3
+    },
+    {
+      "name": "Google Local Services",
+      "spend": 184.7
+    }
+  ],
   "office": {
     "month": "2026-11",
     "bills": 1000,
@@ -477,7 +488,7 @@
   "free": [
     {
       "key": "returns",
-      "name": "Free return visits",
+      "name": "Returns, cause unknown",
       "visits": 12,
       "billed": 0,
       "products": 30,
@@ -582,7 +593,8 @@
   "planned": [
     {
       "key": "pest_quarterly",
-      "name": "Quarterly pest",
+      "name": "Quarterly",
+      "of": "Pest",
       "items": [
         {
           "id": "sample-spray",
@@ -603,7 +615,8 @@
         "marginPct": 77.88
       },
       "made": {
-        "visits": 40, "estimatedTime": 31,
+        "visits": 40,
+        "estimatedTime": 31,
         "unbilled": 5,
         "noProducts": 6,
         "noTime": 2,
@@ -619,8 +632,74 @@
       }
     },
     {
+      "key": "pest_bimonthly",
+      "name": "Bi-monthly",
+      "of": "Pest",
+      "items": [],
+      "should": {
+        "price": 90,
+        "minutes": 24,
+        "labor": 14,
+        "driveMinutes": 10,
+        "drive": 5.83,
+        "products": 1,
+        "kept": 69.17,
+        "marginPct": 76.86
+      },
+      "made": {
+        "visits": 10,
+        "estimatedTime": 0,
+        "unbilled": 0,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 50,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 24,
+        "drive": 14,
+        "products": 7,
+        "other": 2,
+        "kept": 9.5,
+        "marginPct": 19
+      }
+    },
+    {
+      "key": "one_time_pest",
+      "name": "One-time pest control",
+      "of": "One-time pest",
+      "trips": 1,
+      "items": [],
+      "should": {
+        "price": 230,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 10,
+        "drive": 5.83,
+        "products": 1,
+        "kept": 205.67,
+        "marginPct": 89.42
+      },
+      "made": {
+        "visits": 12,
+        "estimatedTime": 0,
+        "unbilled": 0,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 220,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 18,
+        "drive": 10.5,
+        "products": 1,
+        "kept": 191.0,
+        "marginPct": 86.82,
+        "other": 0
+      }
+    },
+    {
       "key": "lawn_12",
-      "name": "12-visit lawn",
+      "name": "12 visits",
+      "of": "Lawn",
       "months": [
         {
           "month": 1,
@@ -692,6 +771,7 @@
           "marginPct": 37.04
         }
       ],
+      "sampleLawn": 8545,
       "should": {
         "price": 90,
         "minutes": 36,
@@ -703,6 +783,7 @@
         "marginPct": 48.71
       },
       "made": {
+        "noGoal": 3,
         "visits": 20,
         "unbilled": 8,
         "noProducts": 0,
@@ -720,7 +801,7 @@
     },
     {
       "key": "mosquito",
-      "name": "Monthly mosquito",
+      "name": "Monthly",
       "items": [],
       "should": {
         "price": 108,
@@ -746,11 +827,45 @@
         "other": 0,
         "kept": 20.33,
         "marginPct": 25.42
+      },
+      "of": "Mosquito"
+    },
+    {
+      "key": "rodent_bait",
+      "name": "Quarterly",
+      "of": "Rodent bait stations",
+      "trips": 1,
+      "items": [],
+      "should": {
+        "price": 90,
+        "minutes": 20,
+        "labor": 11.67,
+        "driveMinutes": 10,
+        "drive": 5.83,
+        "products": 2,
+        "kept": 70.5,
+        "marginPct": 78.33
+      },
+      "made": {
+        "visits": 4,
+        "estimatedTime": 0,
+        "unbilled": 0,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 80,
+        "minutes": 24,
+        "labor": 14.0,
+        "driveMinutes": 18,
+        "drive": 10.5,
+        "products": 2,
+        "kept": 53.5,
+        "marginPct": 66.88,
+        "other": 0
       }
     },
     {
       "key": "flea",
-      "name": "Flea, 2 visits",
+      "name": "Flea control",
       "items": [],
       "should": {
         "price": 357,
@@ -762,12 +877,101 @@
         "kept": 290.83,
         "marginPct": 81.47
       },
-      "made": null
+      "made": null,
+      "of": "Flea",
+      "size": "2 visits",
+      "trips": 2
+    },
+    {
+      "key": "rodent_trapping",
+      "name": "Rodent trapping",
+      "of": "Rodent trapping",
+      "trips": 2,
+      "items": [],
+      "should": {
+        "price": 175,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 10,
+        "drive": 5.83,
+        "products": 10,
+        "kept": 141.67,
+        "marginPct": 80.95
+      },
+      "made": {
+        "visits": 8,
+        "estimatedTime": 0,
+        "unbilled": 4,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 150,
+        "minutes": 36,
+        "labor": 21.0,
+        "driveMinutes": 18,
+        "drive": 10.5,
+        "products": 10,
+        "kept": 108.5,
+        "marginPct": 72.33,
+        "other": 0
+      },
+      "size": "setup and 1 check"
     },
     {
       "key": "bee_wasp",
-      "name": "Bee and wasp",
+      "name": "Bee and wasp nest removal",
       "waiting": "No product list",
+      "made": null,
+      "of": "Bee and wasp"
+    },
+    {
+      "key": "Pest Control Service",
+      "name": "Pest control",
+      "of": "Pest",
+      "noPlan": true,
+      "made": {
+        "visits": 3,
+        "estimatedTime": 0,
+        "unbilled": 0,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 100,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 18,
+        "drive": 10.5,
+        "products": 5,
+        "kept": 67.0,
+        "marginPct": 67.0,
+        "other": 0
+      }
+    },
+    {
+      "key": "Slab Pre-Treat Termite Service",
+      "of": "Slab pre-treat",
+      "name": "Slab pre-treat termite",
+      "noPlan": true,
+      "made": {
+        "visits": 2,
+        "estimatedTime": 0,
+        "unbilled": 0,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 300.0,
+        "minutes": 30,
+        "labor": 20,
+        "driveMinutes": 18,
+        "drive": 4,
+        "products": 66.0,
+        "kept": 210.0,
+        "marginPct": 70.0,
+        "other": 0
+      }
+    },
+    {
+      "key": "Trenching",
+      "of": "Trenching",
+      "name": "Trenching",
+      "noPlan": true,
       "made": null
     }
   ]

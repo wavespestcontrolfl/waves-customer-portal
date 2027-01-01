@@ -69,21 +69,24 @@ describe('get_mix_coach (Waves Vision Wave 2B)', () => {
     expect(mockBuildRouteMixPlan).not.toHaveBeenCalled();
   });
 
-  test('top_off blocks 65-gallon fresh-water tank and retired 2-gallon Pro-Trade sprayer', async () => {
+  test('top_off blocks the 50-gallon fresh-water tank, by its old 65 too, and retired 2-gallon Pro-Trade sprayer', async () => {
     const freshByCap = await getMixCoach({
       calc: 'top_off',
       current_gal: 20,
       target_gal: 60,
       rate_per_1000: 0.085,
-      tank_capacity_gal: 65,
+      tank_capacity_gal: 50,
     });
     expect(freshByCap.blocked).toBe(true);
     expect(freshByCap.code).toBe('fresh_water_tank_only');
-    expect(freshByCap.speak).toMatch(/65-gallon tank is fresh water only/i);
+    expect(freshByCap.speak).toMatch(/50-gallon tank is fresh water only/i);
 
     const freshByName = await getMixCoach({ calc: 'top_off', rig_id: '65-gal fresh water' });
     expect(freshByName.blocked).toBe(true);
     expect(freshByName.code).toBe('fresh_water_tank_only');
+
+    const freshByOldCap = await getMixCoach({ calc: 'top_off', tank_capacity_gal: 65 });
+    expect(freshByOldCap.code).toBe('fresh_water_tank_only');
 
     const retired = await getMixCoach({ calc: 'top_off', rig_id: 'Pro-Trade 2-gal' });
     expect(retired.blocked).toBe(true);

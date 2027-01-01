@@ -401,7 +401,18 @@ postgres('stops added to a day', () => {
     const lookAt = (percent) => gasFor({ technicianId: sam, date, percent, now, conn: trx });
     const look = async () => (await lookAt(20)).stations;
     const used = async () => (await trx('gas_lookups').where({ month: '2031-03' }).first())?.lookups || 0;
-    beforeEach(async () => { await visit(sam, WEST, '08:00'); await visit(sam, EAST, '11:00'); });
+    const truck = (specs) => insert('equipment', { name: 'Synthetic van', category: 'vehicle', status: 'active', assigned_to: sam, specs: JSON.stringify(specs) });
+    beforeEach(async () => { await visit(sam, WEST, '08:00'); await visit(sam, EAST, '11:00'); await truck({ gas_tank_gal: 25 }); });
+
+    test('the tank size is the one on the truck\'s record; with none there is no guess, and Google is not asked', async () => {
+      google([station('nearby-one', 'Near', { lat: 27.44, lng: -82.41 }, 3.49)]);
+      await trx('equipment').where({ assigned_to: sam }).update({ specs: JSON.stringify({ gas_tank_gal: 31 }) });
+      expect((await lookAt(50)).gallons).toBe(16);
+      await trx('equipment').where({ assigned_to: sam }).update({ specs: null });
+      const before = await used();
+      await expect(lookAt(50)).rejects.toThrow('The gas tank size is not on this truck');
+      expect(await used()).toBe(before);
+    });
 
     test('regular only, best for the whole trip first: a cheaper station far off the route loses; a stale price counts as none', async () => {
       google([

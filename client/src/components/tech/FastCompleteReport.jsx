@@ -44,12 +44,10 @@ const SAID_CUSTOMER_HOME = [
   { value: 'customer_not_home', label: 'Not home', writerLabel: 'Customer not home' },
 ];
 const ALL_CUSTOMER_HOME_CHOICES = [...CUSTOMER_HOME_CHOICES, AGENT_CUSTOMER_HOME_CHOICE];
-export const DEFAULT_CUSTOMER_HOME = 'tech_home_spoke_with_them';
 const customerHomeOf = (value) => [...ALL_CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].find((choice) => choice.value === value);
 // An answer one sheet gives that the next sheet at the same stop opens on.
 export const isCarriedCustomerHome = (value) => [...CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].some((choice) => choice.value === value);
 export const customerHomeWriterLabel = (value) => customerHomeOf(value)?.writerLabel || '';
-export const customerHomeLineText = (value) => (customerHomeOf(value)?.label || '').replace(' — ', ', ');
 
 export function CustomerHomeSection({ value, locked, onChange, title = 'Customer', includeAgentChoice = false }) {
   const choices = includeAgentChoice || value === AGENT_CUSTOMER_HOME_CHOICE.value
@@ -540,7 +538,7 @@ function withLine(photoCount, traced) {
 // and nobody picked; Change is the tech's own pick. The report and the completion are written from
 // this record.
 export const EMPTY_LANE_RECORD = Object.freeze({ areas: [], values: {}, actions: [], picked: [] });
-const LANE_TITLES = {
+export const LANE_TITLES = {
   bed_bug_treatment: 'Bed bug',
   fire_ant: 'Fire ant',
   tick_control: 'Tick',
@@ -551,7 +549,7 @@ const LANE_TITLES = {
   mosquito_misting_install: 'Misting install',
   plugging: 'Plugging',
   lawn_soil_test: 'Soil test',
-  area_addon_bed_pre_emergent: 'Bed pre-emergent',
+  area_addon_bed_pre_emergent: 'Bed weeds',
   area_addon_fire_ant_yard: 'Fire ant yard',
   area_addon_hardscape_weed: 'Hard-surface weed',
   area_addon_lawn_insect_preventive: 'Lawn insect preventive',
@@ -893,7 +891,6 @@ export function ReportCard({
     <section className="tech-visit-card tech-report-card" aria-labelledby={`${textId}-title`}>
       <div className="tech-visit-section-head">
         <h3 id={`${textId}-title`} className="tech-visit-section-title">Report the customer will see</h3>
-        <span className="tech-visit-muted">{edited ? 'Edited by you' : 'Written for you'}</span>
       </div>
       {draft.deterministic && (
         <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Tap Rewrite to try the writer.</p>

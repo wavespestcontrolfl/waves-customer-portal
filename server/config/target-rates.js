@@ -38,7 +38,7 @@ const BIFENTHRIN_HOME = [
   ...each(outside(['Ants and carpenter ants']), [0.5, 0.75, 1], { ...TALSTAR_HOME, note: 'Use the label\'s water for the surface.' }),
 ];
 // Bifen I/T and Crosscheck on the lawn: Talstar P's rates, with their own for fire ants. Crosscheck is not for chinch bugs: Arena, then
-// Tetrino (owner 2026-12-29).
+// Dylox 420 SL (owner 2027-01-01).
 const bifenthrinLawn = (fireAnts, shape, highest = ['Chinch bugs', 'Mole crickets', 'Ants', 'Ticks']) => [
   ...inFlowZone(lawnOf(['Armyworms', 'Sod webworms', 'Cutworms']), [0.36, 0.44, 0.5], shape),
   ...inFlowZone(lawnOf(['Adult fleas', 'Crickets', 'Mites']), [0.5, 0.75, 1], shape),
@@ -46,7 +46,13 @@ const bifenthrinLawn = (fireAnts, shape, highest = ['Chinch bugs', 'Mole cricket
   ...inFlowZone(lawnOf(['Fire ants']), fireAnts, shape),
 ];
 // EPA 10404-120, 2025-09-15: 1 fl oz per 1,000 sq ft (44 fl oz an acre) is a year's, all bifenthrin together.
-const CROSSCHECK = bifenthrinLawn([1.2, 1.6, 2], { ...TALSTAR_LAWN, note: 'At most 1 fl oz per 1,000 sq ft a year, all bifenthrin together.' }, ['Mole crickets', 'Ants', 'Ticks']);
+const ALL_BIFENTHRIN = 'At most 1 fl oz per 1,000 sq ft a year, all bifenthrin together.';
+// Fire ants on the lawn are mounds only, never the whole lawn: 1 fl oz a mound, in 1 gal up to 12 in across and in 2 gal above (owner 2027-01-01).
+const mound = (size, perGallon, water) => each([`Fire ant mounds, ${size}`], [null, null, perGallon], { serviceLines: ['lawn'], basis: 'per_gallon', unit: 'fl oz', way: 'spots', rateText: `1 fl oz in ${water} on each mound`, note: ALL_BIFENTHRIN });
+const CROSSCHECK = [
+  ...bifenthrinLawn([1.2, 1.6, 2], { ...TALSTAR_LAWN, note: ALL_BIFENTHRIN }, ['Mole crickets', 'Ants', 'Ticks']).filter(({ site }) => site !== 'fire_ants_lawn'),
+  ...mound('up to 12 in', 1, '1 gal'), ...mound('over 12 in', 0.5, '2 gal'),
+];
 const CYZMIC = { ...DEMAND, note: 'Around the home, never on the lawn.' };
 const SCION = { ...CYZMIC };
 
@@ -92,7 +98,8 @@ const T_STORM = { ...HOME_LAWN, note: 'Wait 14 days before spraying it again, at
 
 // Seventeen products that had no label rate here (owner 2026-12-28), each read from its own label.
 const FEED = { ...LAWN, unit: 'lb' };
-const POLYPLUS = each(['Lawn'], [2.1, 3.1, 4.17], { ...FEED, start: 'Low', highNote: 'This is 1 lb of nitrogen, the most at one time.', note: 'Water it in soon after.' });
+const POLYPLUS_BAG = { ...FEED, start: 'Low', highNote: 'This is 1 lb of nitrogen, the most at one time.', note: 'Water it in soon after.' };
+const POLYPLUS = each(['Lawn'], [2.1, 3.1, 4.17], POLYPLUS_BAG);
 const HERITAGE_G = 'At most 37 lb per 1,000 sq ft a year.';
 // 0.43% prodiamine (EPA 10404-89), the St. Augustine footnote: 175 to 233 lb an acre first, 349 a calendar year.
 const PREVENT = 'Before the weeds come up only. It needs 1/2 inch of water within 14 days.';
@@ -107,7 +114,10 @@ const SPOT_BAIT = { serviceLines: ['lawn', 'pest'], basis: 'direct', note: 'Arou
 const DUST = { serviceLines: ['pest'], basis: 'per_1000', unit: 'lb' };
 const MAXFORCE = { ...SPOT_BAIT, serviceLines: ['pest'] };
 
+// Arena (EPA 59639-152) in the program's 4 gal: chinch bugs start on low, grubs take the top of the label's rate (owner 2027-01-01).
+const ARENA = { ...LAWN, unit: 'g', carrierGalPer1000: 4, way: 'spots', start: 'Low', note: 'Once a year on each lawn, chinch bugs and grubs together.' };
 module.exports = {
+  'Arena 50 WDG': [...each(['Chinch bugs'], [6.2, 7.3, 8.3], ARENA), ...each(['Grubs'], [null, null, 8.3], ARENA)],
   'Cyzmic CS': [
     ...each(['Ants', 'Earwigs'], [0.2, 0.4, null], CYZMIC),
     ...each(['Cockroaches', 'Spiders', 'Crickets'], [0.2, 0.4, 0.8], CYZMIC),
@@ -258,6 +268,8 @@ module.exports = {
   'LESCO Stonewall 0.43% 15-0-15 50% PolyPlus OPTI45 Pre-Emergent Plus Fertilizer': STONEWALL_43,
   'LESCO Stonewall 0.37% 18-0-10': STONEWALL_37,
   'LESCO 24-0-11 with PolyPlus OPTI': POLYPLUS,
+  // The same nitrogen, and the same printed setting for 1 lb of it (4.16 lb).
+  'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag': each(['Lawn'], [2.1, 3.1, 4.16], POLYPLUS_BAG),
   // EPA 101563-365: 9 to 14.5 fl oz an acre, twice a year.
   'Xonerate 2SC Herbicide': [
     ...each(['Annual bluegrass (Poa annua)', 'Annual broadleaf weeds'], [0.207, 0.27, 0.332], { ...XONERATE, note: `Spray it again in 14 to 21 days. ${TWICE}` }),

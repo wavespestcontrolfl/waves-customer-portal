@@ -193,6 +193,7 @@ const SERVICE_KEY_RULES = {
   area_addon_fire_ant_yard: { eligible: true, variant: 'outline', captionKey: 'lawnCoverage' },
   area_addon_lawn_insect_preventive: { eligible: true, variant: 'outline', captionKey: 'lawnCoverage' },
   area_addon_bed_pre_emergent: { eligible: false, reason: 'localized_treatment_lane' },
+  bed_weed_control: { eligible: false, reason: 'localized_treatment_lane' },
   area_addon_lawn_insect_spot: { eligible: false, reason: 'localized_treatment_lane' },
   area_addon_hardscape_weed: { eligible: false, reason: 'localized_treatment_lane' },
   area_addon_web_sweep: { eligible: false, reason: 'localized_treatment_lane' },
@@ -522,6 +523,9 @@ function traceEligibilityGateOn() {
   return process.env.GATE_TRACE_ELIGIBILITY === 'true';
 }
 
+/** Whether staff are offered the treatment zone map at all. Hidden for now (owner 2027-01-01); a map already saved still shows on its report. */
+const zoneMapOffered = () => process.env.GATE_TREATMENT_ZONE_TRACING === 'true';
+
 /**
  * The `{ traceEligible, traceVariant }` pair the schedule/dispatch feeds hand
  * to the field UI, where traceEligible means "offer the SATELLITE tracer".
@@ -547,6 +551,7 @@ function traceFeedFields(verdict, addonVerdicts = []) {
   // Only a PHOTO-ONLY visit hides the tracer. A satellite line alongside the
   // foam keeps the button — the tech traces the trenching and marks the foam.
   if (photo && !satellite) return { traceEligible: false, traceVariant: 'photo', traceCaptionKey: null };
+  if (!zoneMapOffered()) return { traceEligible: false, traceVariant: null, traceCaptionKey: null };
   // With the eligibility gate off, every non-photo lane keeps pre-gate
   // behavior: enabling marks must not start publishing variants (or hiding
   // tracers) across unrelated services.

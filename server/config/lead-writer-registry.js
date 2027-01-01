@@ -266,6 +266,13 @@ const DYNAMIC_TABLE_INSERTS = [
     callerContract: { kind: 'positional-call', helper: 'insertMissing', argIndex: 1, minCallers: 3 },
   },
   {
+    file: 'models/migrations/20270101160000_bed_weed_plan_catalog.js',
+    anchor: 'await knex(table).insert(row);',
+    expr: 'table',
+    reason: 'catalog seed for one service: its services, completion profile, taxability and discount rule rows, never leads',
+    callerContract: { kind: 'positional-call', helper: 'insertOnce', argIndex: 1, minCallers: 4 },
+  },
+  {
     file: 'utils/funnel-photos.js',
     anchor: 'await db(table).insert({',
     expr: 'table',

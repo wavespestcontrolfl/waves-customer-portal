@@ -26,6 +26,7 @@ describeDb('fill-ups and their charges', () => {
   let trx;
   let count = 0;
   let level; // the last gauge of each truck
+  let trucks; // the equipment row of each
   beforeAll(() => {
     const connection = process.env.DATABASE_URL;
     if (!['localhost', '127.0.0.1'].includes(new URL(connection).hostname)) throw new Error('Use a disposable local or CI database');
@@ -34,6 +35,7 @@ describeDb('fill-ups and their charges', () => {
   beforeEach(async () => {
     mockRole = 'admin';
     level = {};
+    trucks = {};
     trx = await database.transaction();
     require('../models/db').connection = trx;
     await trx('vehicle_fuel_readings').del(); // rolled back: the first and last reading of all set what is known
@@ -41,13 +43,18 @@ describeDb('fill-ups and their charges', () => {
   afterEach(() => trx.rollback());
   afterAll(() => database.destroy());
 
+  /** The truck's own record, with its tank size. */
+  const truck = async (imei, specs = { gas_tank_gal: 25 }) => {
+    trucks[imei] ??= (await trx('equipment').insert({ name: `Sample truck ${imei}`, category: 'vehicle', status: 'active', specs: JSON.stringify(specs) }).returning('id'))[0].id;
+    return trucks[imei];
+  };
   /** One trip, ended at noon Eastern unless told, and the gauge at its end. It burned what the gauge fell, unless told. */
   const trip = async (day, percent, { hour = 12, from = SHOP, to = SHOP, imei = 'fx-fill-1', miles = 5, burned = Math.max(0, (level[imei] ?? percent) - percent) / 4 } = {}) => {
     count += 1;
     level[imei] = percent;
     const id = `fx-fill-trip-${count}`;
     await trx('mileage_log').insert({
-      vehicle_id: imei, vehicle_name: 'Sample truck', bouncie_trip_id: id, trip_date: day, distance_miles: miles, fuel_consumed_gal: burned,
+      vehicle_id: imei, vehicle_name: 'Sample truck', equipment_id: await truck(imei), bouncie_trip_id: id, trip_date: day, distance_miles: miles, fuel_consumed_gal: burned,
       start_lat: from.lat, start_lng: from.lng, end_lat: to.lat, end_lng: to.lng, end_address: 'Sample Rd',
     });
     const at = new Date(`${day}T${String(hour + 4).padStart(2, '0')}:00:00Z`);
@@ -59,7 +66,7 @@ describeDb('fill-ups and their charges', () => {
     await trip(day, after, { hour: 13, burned: 0.5, from: STATION, ...fields });
   };
   /** A trip in the log whose gauge was not kept. */
-  const noGauge = (day, fields = {}) => trx('mileage_log').insert({ vehicle_id: 'fx-fill-1', bouncie_trip_id: `fx-fill-no-gauge-${count += 1}`, trip_date: day, distance_miles: 3, ...fields });
+  const noGauge = async (day, fields = {}) => trx('mileage_log').insert({ vehicle_id: 'fx-fill-1', equipment_id: await truck(fields.vehicle_id || 'fx-fill-1'), bouncie_trip_id: `fx-fill-no-gauge-${count += 1}`, trip_date: day, distance_miles: 3, ...fields });
   const charge = async (day, amount, fields = {}) => {
     count += 1;
     const [row] = await trx('bank_transactions').insert({ account_label: 'sample-card', account_type: 'card', txn_date: day, description: 'SHELL OIL 0001', amount, direction: 'debit', row_hash: `fx-fill-${count}`, ...fields }).returning('id');
@@ -69,6 +76,35 @@ describeDb('fill-ups and their charges', () => {
   const begin = () => trip('2031-06-20', 50); // the gauge has been kept since well before July
   const end = () => trip('2031-08-10', 50);
   const states = ({ charges }) => Object.fromEntries(charges.map(({ cost, status }) => [cost, status]));
+
+  test('the gallons are the truck\'s own tank; with no size on its record its charges are unknown, never guessed', async () => {
+    await truck('fx-fill-1', { gas_tank_gal: 31 });
+    await begin();
+    await fill('2031-07-08');
+    await end();
+    await charge('2031-07-10', 75);
+    const [{ gallons, tankGallons, status }] = (await read()).fills;
+    expect({ gallons, tankGallons, status }).toEqual({ gallons: 22.2, tankGallons: 31, status: 'matched' });
+    for (const specs of [null, JSON.stringify({ gas_tank_gal: '25 gal' })]) {
+      await trx('equipment').where({ id: trucks['fx-fill-1'] }).update({ specs });
+      const unsized = await read();
+      expect(unsized.fills).toEqual([]);
+      expect(states(unsized)).toEqual({ 75: 'unknown' });
+    }
+  });
+
+  test('a tracker moved to a truck with no size does not keep the old truck\'s', async () => {
+    await begin();
+    await fill('2031-07-08');
+    await end();
+    await charge('2031-07-10', 60);
+    expect((await read()).fills).toHaveLength(1);
+    const [{ id }] = await trx('equipment').insert({ name: 'Sample new truck', category: 'vehicle', status: 'active' }).returning('id');
+    await trx('mileage_log').where({ vehicle_id: 'fx-fill-1', trip_date: '2031-08-10' }).update({ equipment_id: id });
+    const moved = await read();
+    expect(moved.fills).toEqual([]);
+    expect(states(moved)).toEqual({ 60: 'unknown' });
+  });
 
   test('the rise plus what the trip burned is the fill, at the place the truck stood, with its charge and price a gallon', async () => {
     await begin();
@@ -280,7 +316,7 @@ describeDb('fill-ups and their charges', () => {
     });
 
     test('one marked as sold keeps no charge waiting after its last trip', async () => {
-      const [{ id }] = await trx('equipment').insert({ name: 'Sample old truck', category: 'vehicle', status: 'active' }).returning('id');
+      const [{ id }] = await trx('equipment').insert({ name: 'Sample old truck', category: 'vehicle', status: 'active', specs: JSON.stringify({ gas_tank_gal: 25 }) }).returning('id');
       await begin();
       await trip('2031-06-20', 50, second);
       await trip('2031-07-04', 45, second);
@@ -341,7 +377,7 @@ describeDb('fill-ups and their charges', () => {
 
   test('nothing kept yet: no fills, and no charge is called a store purchase', async () => {
     await charge('2031-07-09', 60);
-    expect(await read()).toEqual({ tankGallons: 25, since: null, fills: [], charges: [] });
+    expect(await read()).toEqual({ since: null, fills: [], charges: [] });
   });
 
   test('reading changes no charge', async () => {

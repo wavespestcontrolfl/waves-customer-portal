@@ -6590,8 +6590,12 @@
         "endpoint": "/admin/dispatch/products/catalog",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "lPzv7pZ2uK7lzN44EtE8-Qc8CyErurFWnrWu1a59m94",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YU0wpLmau6lgcHoZ0id0urfNJferXG-hzSkJNXIYXHY",
+      "exception": {
+        "review": "The project form reads the product list when it opens. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
+        "reason": "A read-only list for picking products in the form. No Intelligence Bar tool is added or claimed; the read stays unsupported in the count."
+      }
     },
     {
       "id": "2784c386498e3c89c4165478",
@@ -13000,13 +13004,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Ryuidb3yoU5yih4lwrJoyuFFVOSU-vlunn3Qx60aSeg",
+      "reviewedFingerprint": "CMOZY9JxA3kMpGWof9MeEr4vc9jqmTHHGdc94BVUmk0",
       "tools": [],
       "evidence": [
         "client/src/components/schedule/VisitProductCatalog.test.jsx"
       ],
       "exception": {
-        "review": "Visit forms request GET /admin/dispatch/products/catalog on open. The existing route returns active, technician-selectable products and strips owner pricing for non-admins. Closing the form cancels the read.",
+        "review": "Visit forms request GET /admin/dispatch/products/catalog on open. The existing route returns active, technician-selectable products and strips owner pricing for non-admins. Closing the form cancels the read. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
         "reason": "This moves an existing read into the form. No Intelligence Bar tool has demonstrated equivalent role-based catalog access."
       }
     },
@@ -17299,7 +17303,7 @@
       },
       "baselineFingerprint": "YinClvMgXOwJ93iHlWR7Om9yM8T8DQzN1q4kJGjcM98",
       "status": "partially_verified",
-      "reviewedFingerprint": "YinClvMgXOwJ93iHlWR7Om9yM8T8DQzN1q4kJGjcM98",
+      "reviewedFingerprint": "jS_-jyIU5QvQuXX4n2b8WTXFtOLasosHGw1mLlIhQpk",
       "tools": [
         "apply_account_credit"
       ],
@@ -18364,8 +18368,12 @@
         "endpoint": "/admin/dispatch/products/catalog",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "_XvZXSqSNkBZWIwzAnyONi0Z_KxgpLSwECzIkkXY3Cw",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "unLuAiiz70PZCsYVJAOj8DXH3_7emSx-tNqZKXvZAW4",
+      "exception": {
+        "review": "The project form reads the product list when it opens. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
+        "reason": "A read-only list for picking products in the form. No Intelligence Bar tool is added or claimed; the read stays unsupported in the count."
+      }
     },
     {
       "id": "6e12aedf3310e9edf763f9e0",
@@ -23639,54 +23647,6 @@
       }
     },
     {
-      "id": "3eda5b9a3dc946a608e5b82e",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
-        "line": 217,
-        "handler": "build"
-      },
-      "operation": {
-        "method": "POST",
-        "endpoint": "/admin/photo-assessments/:param",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "4Lt-3hUl77OvUQNawqB7GDjtK3b9joOkcQbv6Ncd1Y4",
-      "evidence": [
-        "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
-        "server/tests/photo-assessment-from-visit.db.test.js"
-      ],
-      "exception": {
-        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet: traced from the Build assessment button to POST /admin/photo-assessments/:type with visit_photos (requireAdmin; 403 GATE_DARK while the gate is off). 2026-12-22 (owner \"build\"): the same button now also shows before Complete while the visit is on site; the request is unchanged. 2026-12-24 (owner \"fix it\"): a lawn build also sends the note staff typed.",
-        "reason": "Each build runs one paid photo analysis, so it starts only on an admin's Build assessment click with the photos they picked. Nothing is sent to the customer. No assistant tool is added."
-      }
-    },
-    {
-      "id": "368caf452d9cfbedf82abd57",
-      "module": "shared admin",
-      "ui": {
-        "file": "client/src/components/tech/FastCompleteAssessmentSheet.jsx",
-        "line": 206,
-        "handler": "useVisitAssessment"
-      },
-      "operation": {
-        "method": "GET",
-        "endpoint": "/admin/photo-assessments/visit/:param/photos",
-        "resolution": "literal_or_template"
-      },
-      "status": "reviewed_unmapped",
-      "reviewedFingerprint": "dNOiFOh2N_P7eAf3Um0lroTmYVvMXhwyJc2WOaFdT2w",
-      "evidence": [
-        "client/src/components/tech/FastCompleteAssessmentSheet.send-assessment.test.jsx",
-        "server/tests/photo-assessment-from-visit.db.test.js"
-      ],
-      "exception": {
-        "review": "PR #10051, 2026-12-20. Send assessment on the Complete assessment sheet (GATE_ASSESSMENT_ESTIMATE_PAGE, dark): traced from useVisitAssessmentPhotos to the new GET /admin/photo-assessments/visit/:id/photos (adminAuthenticate + requireAdmin; { enabled: false } while the gate is off). 2026-12-22 (owner \"build\"): read when the sheet opens (useVisitAssessment) as well as on the saved view; the answer adds on_site and the assessments already built from the visit.",
-        "reason": "Read-only request. It lists one Waves Assessment visit's own photos with short-lived view links so an admin can pick which to build from. Nothing is analyzed, sent or stored, and no assistant tool is added."
-      }
-    },
-    {
       "id": "8e78953a07c6c71199965dc6",
       "module": "shared admin",
       "ui": {
@@ -27739,7 +27699,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 1325,
+        "line": 1112,
         "handler": "FilingCalendarTab"
       },
       "operation": {
@@ -27748,9 +27708,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "i5MXoGyPEn28rpvazeT8JlAKY1oXGCGCK1FAE2olBps",
+      "reviewedFingerprint": "FuE5Zd1ULJkUzFMuPnuPDg6K8V-MCACJHLQWlRrmYYc",
       "exception": {
-        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "review": "2027-01-01: the same read through useKeptRead, which also keeps the IRS deposits it now answers with. Endpoint and method are unchanged.",
         "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
       },
       "tools": [],
@@ -32443,7 +32403,7 @@
       },
       "baselineFingerprint": "MhiynRAoE1cysxPM9aYZ670JQNvxXPvLcxAePsXE5ns",
       "status": "partially_verified",
-      "reviewedFingerprint": "CP2SRidXHEZRVTRYFAtbG_bE0wEkgVjELvPc7aYWpac",
+      "reviewedFingerprint": "n-AoMsiIWu3fuT_AMCwBm2CEp6mmo2O4kzDrRkrAwMU",
       "tools": [
         "create_payment_plan"
       ],
@@ -35101,7 +35061,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "cTiOlnIi_PATTZKjRkXX60a3I4RArpPXGBoxCWtGKnc",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "yBvxeALD_QZZkTJd0cStWMd1Kv_NqoXVT2gjJJoK_tc",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing uses a customer's own credit",
+        "reason": "The office's read of this invoice's credit and amount due is unchanged; it now sits beside the read a technician uses. The bar has its own apply credit card."
+      }
     },
     {
       "id": "d3fd6c29ea4f5b81491a8002",
@@ -38218,9 +38183,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "BKfXUf51LPgTPoBqJ1bzfkysLfcK0XCEjLp4zAq0IEM",
+      "reviewedFingerprint": "Dl5hcNcY51uvTgS4VR8xCUWmyvGl7zNJgGMbNDAESOg",
       "exception": {
-        "review": "Lawn Fast Complete sheet (PR #5824, GATE_LAWN_FAST_COMPLETE): \"Check stock\" re-reads GET /admin/dispatch/products/catalog, the catalog the Dispatch page already loads, for a product restocked while the sheet is open. Test: FastCompleteLawnSheet.test.jsx (zero stock).",
+        "review": "Lawn Fast Complete sheet (PR #5824, GATE_LAWN_FAST_COMPLETE): \"Check stock\" re-reads GET /admin/dispatch/products/catalog, the catalog the Dispatch page already loads, for a product restocked while the sheet is open. Test: FastCompleteLawnSheet.test.jsx (zero stock). Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
         "reason": "A read-only refresh of stock figures inside the completion sheet. Not an operator action for the Intelligence Bar to map."
       }
     },
@@ -40866,7 +40831,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "R3-BLGl9p345hWRtHz0QRGwpKVYA_EKGAzI8G-3tIrE",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "c8T7fY3Fjo45T_OvzIS_B242otfJRVggvsptS3BRi-E",
+      "exception": {
+        "review": "2027-01-01 a technician who handles billing clears a pause Auto Pay put on",
+        "reason": "The button now also sends the date of the pause it showed, so a technician cannot clear a newer one. The bar has no card that clears a billing pause."
+      }
     },
     {
       "id": "f518c7b2bfe9eadc11d22b1a",

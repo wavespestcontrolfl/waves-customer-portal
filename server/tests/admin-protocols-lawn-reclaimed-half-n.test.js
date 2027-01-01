@@ -29,9 +29,9 @@ const operatingLayer = require('../services/lawn-protocol-operating-layer');
 const adminProtocolsRouter = require('../routes/admin-protocols');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 
-const F24 = 'LESCO 24-0-11 with PolyPlus OPTI';
+const F24 = 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag';
 const CATALOG = [
-  { id: 'f24', name: F24, aliases: [], analysis_n: 24, analysis_k: 11, default_rate_per_1000: 4.2, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
+  { id: 'f24', name: F24, aliases: [], analysis_n: 24, analysis_k: 10, default_rate_per_1000: 4.2, rate_unit: 'lb', cost_per_unit: 1, cost_unit: 'lb' },
 ];
 const V13_SUMMARY = { version: LAWN_V13_VERSION, products: [{ productId: 'f24', ratePer1000: null, rateUnit: 'lb_n', gates: {} }] };
 const PROPERTY = '7a1b2c3d-4e5f-4a6b-8c7d-9e0f1a2b3c4d';
@@ -96,14 +96,14 @@ const PROGRAM = ['GATE_LAWN_V13', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TREATMENT_G
 const only = (...on) => { for (const name of GATES) { if (PROGRAM.includes(name) || on.includes(name)) process.env[name] = 'true'; else delete process.env[name]; } };
 const rate = async () => bag(await sheet()).jobMix.ratePer1000;
 
-describe('reclaimed-water half nitrogen activates on an N visit on the tank sheet (April 12x 24-0-11: 0.75 -> 0.375 lb N)', () => {
+describe('reclaimed-water half nitrogen activates on an N visit on the tank sheet (April 12x 24-0-10: 0.75 -> 0.375 lb N)', () => {
   test('reclaimed lawn: half nitrogen, 1.5625 lb per 1,000, with the note, and the limit read agrees', async () => {
     only();
     const body = await sheet();
     expect(bag(body).jobMix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.375 });
     expect(bag(body).jobMix.ratePer1000).toBeCloseTo(1.5625, 4);
     expect(bag(body).gateNotes).toContainEqual({ key: 'reclaimedNitrogen', severity: 'note', text: HALF_NOTE });
-    expect(bag(body).raw).toBe('LESCO 24-0-11 with PolyPlus OPTI \u2014 1.6 lb per 1,000 sq ft (0.375 lb N), spreader, reclaimed water, half');
+    expect(bag(body).raw).toBe('LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag \u2014 1.6 lb per 1,000 sq ft (0.375 lb N), spreader, reclaimed water, half');
     expect(limitRate()).toBeCloseTo(1.5625, 4);
     expect(mockLoadActive).not.toHaveBeenCalled();
   });
@@ -113,7 +113,7 @@ describe('reclaimed-water half nitrogen activates on an N visit on the tank shee
     reclaimed.mockResolvedValue(false);
     const body = await sheet();
     expect(bag(body).jobMix.ratePer1000).toBeCloseTo(3.125, 3);
-    expect(bag(body).raw).toBe('LESCO 24-0-11 with PolyPlus OPTI \u2014 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
+    expect(bag(body).raw).toBe('LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag \u2014 3.1 lb per 1,000 sq ft (0.75 lb N), spreader');
     expect(JSON.stringify(body)).not.toMatch(/reclaimedNitrogen|activeFungusNitrogen/);
     expect(mockLoadActive).not.toHaveBeenCalled();
   });

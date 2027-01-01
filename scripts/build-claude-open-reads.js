@@ -34,7 +34,7 @@ const OUT_FILE = path.join(__dirname, '../server/services/intelligence-bar/claud
 const SOFT_SIGNAL_RE = /^(credential_|effect_call:|outside_service:llm-cost$)/;
 const MAKES_LINK_RE = /^credential_link:(mint|issue|sign)[A-Z]/;
 // Query-builder calls the scan reports beside the real req.query keys.
-const NOT_A_FILTER_RE = /^(where\w*|orderBy\w*|select|clone|raw|trim)$/;
+const NOT_A_FILTER_RE = /^(where\w*|orderBy\w*|select|clone|raw|trim|forUpdate)$/;
 // Calls the scan cannot follow, each read by hand: list checks on a constant, UTC date parts, files shipped with the
 // app, the sign-in check, the 60-second answer cache, savepoints around a read, address and price-row helpers, logging,
 // the text searches that turn an HTML email into text, the AI job list's own settings, the draft scores' tally, the pool
@@ -54,9 +54,10 @@ const READ_BY_HAND = [
 // Pricing > Margins and its Price check (owner "Yes, let Claude read these two screens." 2026-12-30). Both add up our own
 // tables. The scan stops early on them, so each was read to the end by hand on that day: `twilio` is only the check on
 // whose phone is the owner's, the SiteOne file only its list of products by service, and the transaction is read only.
+// `stripe-gap-guard` (read 2027-01-01) is only its list of payment methods that are not Stripe, for the card fees (visit-fees.js).
 // A write or any other outside service in the part the scan sees still shuts them.
 const MARGIN_SCREENS = new Set(['/admin/job-costs/margins', '/admin/job-costs/margins/price-check']);
-const MARGIN_SIGNAL_RE = /^(outside_service:(twilio|tech-scorecard-siteone-use)|write:transaction)$/;
+const MARGIN_SIGNAL_RE = /^(outside_service:(twilio|tech-scorecard-siteone-use|accounting\/stripe-gap-guard)|write:transaction)$/;
 
 const isMarginRead = (verdict, endpoint) => MARGIN_SCREENS.has(endpoint) && Array.isArray(verdict.signals)
   && verdict.signals.every(signal => SOFT_SIGNAL_RE.test(signal) || MARGIN_SIGNAL_RE.test(signal));

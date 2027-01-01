@@ -54,11 +54,25 @@ const theBill = async (h, s) => {
   return { status, method, bells: await bells(h, s) };
 };
 
+/** Two jobs of this technician at one home, an hour apart: one linked visit. */
+const twoJobs = async (cast, h) => {
+  const s = await visitOf()(cast, h);
+  await cast.db('scheduled_services').where({ id: s.visit }).update({ property_id: s.home.id });
+  s.lawn = await cast.visit(s.customer.id, { service_type: 'Lawn Care', scheduled_date: plusDaysET(5), window_start: '11:00', window_end: '12:00', property_id: s.home.id, technician_id: h.actors.tech.id });
+  return s;
+};
+const bothJobs = async (h, s) => [await theVisit(h, s), (await h.db('scheduled_services').where({ id: s.lawn.id }).first('status')).status];
+
 module.exports = {
   cancel_my_visit: {
     actor: 'tech', context: 'tech', gates: ['GATE_TECH_CANCEL_VISITS'], seed: visitOf(),
     ask: (s) => `Cancel ${s.customer.first_name}'s visit and do not text them`, input: (s) => ({ service_id: s.visit, action: 'cancel', text_customer: false }),
     read: theVisit, expect: () => ({ status: 'cancelled', bells: 1 }),
+  },
+  'cancel_my_visit (both of two linked visits)': {
+    actor: 'tech', context: 'tech', gates: ['GATE_TECH_CANCEL_VISITS', 'GATE_LINKED_VISITS_TOGETHER', 'GATE_LINKED_JOBS_ONE_INVOICE'], seed: twoJobs,
+    ask: (s) => `Cancel both of ${s.customer.first_name}'s visits and do not text them`, input: (s) => ({ service_id: s.visit, action: 'cancel', linked_visits: 'all', text_customer: false }),
+    card: [/Cancels Lawn Care/, /Cancel both for/], read: bothJobs, expect: () => [{ status: 'cancelled', bells: 1 }, 'cancelled'],
   },
   'cancel_my_visit (skip one of a plan)': {
     actor: 'tech', context: 'tech', gates: ['GATE_TECH_CANCEL_VISITS'], seed: visitOf({ is_recurring: true, recurring_pattern: 'quarterly' }),

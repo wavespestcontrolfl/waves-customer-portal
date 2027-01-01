@@ -221,6 +221,9 @@ const LEAD_ESTIMATE_IDS_SQL = `CROSS JOIN LATERAL (
   SELECT linked.id FROM estimates linked WHERE linked.id = l.estimate_id
   UNION SELECT stamped.id FROM estimates stamped WHERE stamped.estimate_data->>'lead_id' = l.id::text) tied`;
 
+const NO_SENT_ESTIMATE_SQL = (match) => `NOT EXISTS (SELECT 1 FROM estimates e2 WHERE ${match}
+  AND (e2.sent_at IS NOT NULL OR LOWER(COALESCE(e2.status, 'draft')) <> 'draft'))`;
+
 async function loadStaleDraftsBucket(conn, now) {
   const olderThan = new Date(now.getTime() - STALE_DRAFT_MIN_HOURS * 3600 * 1000);
   const newerThan = new Date(now.getTime() - STALE_DRAFT_MAX_DAYS * 24 * 3600 * 1000);
@@ -236,12 +239,9 @@ async function loadStaleDraftsBucket(conn, now) {
     .whereNull('e.archived_at')
     .where('e.created_at', '<=', olderThan)
     .where('e.created_at', '>=', newerThan)
-    .whereNotExists(function noNonDraftEstimate() {
-      this.select(1)
-        .from('estimates as e2')
-        .whereRaw("(e2.id = l.estimate_id OR e2.estimate_data->>'lead_id' = l.id::text)")
-        .whereRaw("(e2.sent_at IS NOT NULL OR LOWER(COALESCE(e2.status, 'draft')) <> 'draft')");
-    })
+    // Two checks, not one with OR: each finds the estimate by its key, where OR can read the whole table again for every lead.
+    .whereRaw(NO_SENT_ESTIMATE_SQL('e2.id = l.estimate_id'))
+    .whereRaw(NO_SENT_ESTIMATE_SQL("e2.estimate_data->>'lead_id' = l.id::text"))
     .whereNotExists(function noLiveVisit() {
       this.select(1)
         .from('scheduled_services as ss')
@@ -322,6 +322,10 @@ async function leadsWaitingForEstimate(conn) {
         .from('estimates as e')
         .whereRaw("(e.id = l.estimate_id OR e.estimate_data->>'lead_id' = l.id::text)")
         .whereRaw(NON_DRAFT_ESTIMATE_SQL);
+    })
+    // Written from the customer's page, an estimate names the customer and not the lead. One sent before they asked is not the answer.
+    .whereNotExists(function noEstimateSentSince() {
+      this.select(1).from('estimates as sent').whereRaw('sent.customer_id = l.customer_id').whereRaw('sent.sent_at >= l.created_at');
     })
     .whereNotExists(function noLiveVisit() {
       this.select(1)
