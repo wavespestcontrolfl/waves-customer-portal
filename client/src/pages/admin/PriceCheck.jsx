@@ -34,7 +34,7 @@ function Numbers({ of: { price, usual, dearer, marginPct, targetPrice, openedALo
       {price != null && <Line name="Middle price" value={priced(price, per)} />}
       {usual.of > 0 && <Line name="Won at the middle price or less" from={from(usual)} value={wins(usual)} />}
       {dearer.of > 0 && <Line name="Won at higher prices" from={from(dearer)} value={wins(dearer)} />}
-      <Line name="Margin" from="Buyer, before office bills" value={marginPct == null ? "Too few visits" : `${Math.round(marginPct)}%`} />
+      <Line name="Margin" from="Buyer, before office overhead" value={marginPct == null ? "Low volume" : `${Math.round(marginPct)}%`} />
       {targetPrice != null && <Line name={`Price for a ${targetPct}% margin`} value={priced(targetPrice, per)} />}
       {openedALot > 0 && <Line name="Lost after 5 or more opens" value={openedALot} />}
       {neverOpened > 0 && <Line name="Never opened, not counted" value={neverOpened} />}

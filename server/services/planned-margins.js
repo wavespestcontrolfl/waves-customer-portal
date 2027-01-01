@@ -201,8 +201,8 @@ function plannedJob(service, { line, price }, context) {
 
 async function plannedService(service, context) {
   const quote = quoted(service);
-  const { of, name } = lineOf(service.booked);
-  const row = { key: service.key, of, name: service.plan || name, size: service.size, booked: [service.booked, service.secondBooked].filter(Boolean) };
+  const { of, group, recurring, name } = lineOf(service.booked);
+  const row = { key: service.key, of, group, recurring, name: service.plan || name, size: service.size, booked: [service.booked, service.secondBooked].filter(Boolean) };
   if (!(quote.price > 0)) return { ...row, waiting: 'No price' };
   return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : plannedJob(service, quote, context)) };
 }

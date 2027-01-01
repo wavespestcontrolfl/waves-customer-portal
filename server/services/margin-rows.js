@@ -22,12 +22,12 @@ const SAME = {
 
 /** The plain name of a row, and the work that is part of it: its setup, its follow-up, an extra check, or a plan booked with no schedule. */
 const ROWS = Object.fromEntries(Object.entries({
-  Pest: ['Pest Control'],
+  'Recurring pest': ['Pest Control'],
   'One-time pest': ['One-Time Pest Control'],
-  Lawn: ['Lawn Care'],
+  'Recurring lawn': ['Lawn Care'],
   'One-time lawn': ['One-Time Lawn Care'],
-  'Tree and shrub': ['Tree & Shrub Care'],
-  Mosquito: ['Mosquito Control', 'WaveGuard Mosquito Treatment', 'Mosquito Barrier Treatment'],
+  'Recurring tree and shrub': ['Tree & Shrub Care'],
+  'Recurring mosquito': ['Mosquito Control', 'WaveGuard Mosquito Treatment', 'Mosquito Barrier Treatment'],
   'One-time mosquito': ['One-Time Mosquito Control'],
   Cockroach: ['Cockroach Treatment', 'Initial Native Roach Knockdown'],
   'Cockroach, vehicle': ['Cockroach Treatment (Vehicle)'],
@@ -38,11 +38,26 @@ const ROWS = Object.fromEntries(Object.entries({
   'Bee and wasp': ['Bee / Wasp Nest Removal'],
   'Rodent bait stations': ['Rodent Bait Station', 'Rodent Bait Station Setup Fee'],
   'Rodent trapping': ['Rodent Trapping', 'Rodent Trapping Follow-Up Visit', 'Rodent Trap Check - Additional'],
+  'Trap-only retainer': ['Trap-Only Retainer'],
   'Termite bait stations': ['Termite Active Bait Station', 'Termite Bait Station', 'Termite Installation Setup'],
   'Slab pre-treat': ['Slab Pre-Treat Termite'],
   Trenching: ['Termite Trenching'],
   'Bora-Care': ['Bora-Care Wood Treatment'],
 }).flatMap(([row, names]) => names.map((name) => [name, row])));
+
+/** The group of a row, by the first of these its name has. A name with none is in "Other", last on the screen. */
+const GROUPS = [
+  ['Mosquito', /mosquito/i],
+  ['Termite', /termite|wdo|slab pre-treat|trenching|bora-care|beetle/i],
+  ['Rodent', /rodent|trap-only|wildlife|bird box/i],
+  ['Tree and shrub', /tree|shrub|palm/i],
+  ['Lawn', /lawn/i],
+  ['Pest', /pest|roach|flea|tick|bed bug|\bbee\b|wasp|\bants?\b|dauber|web sweep/i],
+];
+const groupOf = (row) => GROUPS.find(([, words]) => words.test(row))?.[0] || 'Other';
+
+/** Work that comes back on a schedule. It is never in one row with one-time work. */
+const RECURRING = /^Recurring |bait stations$|^Termite (?:bond|monitoring|warranty renewal)$|^Trap-only retainer$|service plan$/;
 
 /** Plans, terms and sizes of one service are lines of its row. */
 const CADENCE = /^(Every 6 Weeks|Bi-Monthly|Semiannual|Quarterly|Monthly|Seasonal|Annual|Standard|Plus) /;
@@ -66,7 +81,8 @@ function lineOf(booked) {
   const version = work.match(VERSION);
   const cadence = work.match(CADENCE);
   const service = work.replace(VERSION, '').replace(CADENCE, '');
-  return { work, of: ROWS[service] || plain(service), name: plain(cadence?.[1] || version?.[1] || version?.[2] || service) };
+  const of = ROWS[service] || (cadence ? `Recurring ${plain(service).replace(/^./, (first) => first.toLowerCase())}` : plain(service));
+  return { work, of, group: groupOf(of), recurring: RECURRING.test(of), name: plain(cadence?.[1] || version?.[1] || version?.[2] || service) };
 }
 
 const round = (value) => Math.round(value * 100) / 100;
@@ -104,7 +120,7 @@ function marginLines(planned, byName, offered) {
   });
   for (const [booked, own] of made) if (!placed.has(booked)) lines.push({ key: booked, ...lineOf(booked), noPlan: true, made: madeOf(own) });
   const rows = new Set(lines.map(({ of }) => of));
-  const idle = new Map(offered.map(lineOf).filter(({ of }) => !rows.has(of)).map(({ of }) => [of, { key: of, of, name: of, noPlan: true, made: null }]));
+  const idle = new Map(offered.map(lineOf).filter(({ of }) => !rows.has(of)).map(({ of, group, recurring }) => [of, { key: of, of, group, recurring, name: of, noPlan: true, made: null }]));
   return [...lines, ...idle.values()];
 }
 

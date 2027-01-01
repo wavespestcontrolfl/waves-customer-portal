@@ -474,7 +474,7 @@ async function readMargins(db, months, now) {
     return { key, name, ...figures(own, buyerRate, returned), months: byMonth, productLines: productLines(own, catalog) };
   };
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
-  const free = FREE.map((key) => rowOf(key, key === 'returns' ? 'Returns, cause unknown' : serviceName(key)));
+  const free = FREE.map((key) => rowOf(key, key === 'returns' ? 'Callbacks, cause unknown' : serviceName(key)));
   const total = figures(visits, buyerRate);
   const entryOf = (own, returned) => ({ ...figures(own, buyerRate, returned), unbilled: own.filter((visit) => !(visit.billed > 0)).length, visitIds: own.map((visit) => visit.visitId).filter(Boolean) });
   return {

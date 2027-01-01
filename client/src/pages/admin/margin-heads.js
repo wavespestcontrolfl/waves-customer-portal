@@ -19,8 +19,8 @@ export function underPlan(services) {
   if (!short.length) return null;
   const [{ name, should, made }] = short;
   return {
-    say: `${name} keeps ${points(made)}% and should keep ${points(should)}%`,
-    sub: "Margin points under plan",
+    say: `${name} earns ${points(made)}% against a ${points(should)}% target`,
+    sub: "Points below target",
     rows: short.map((service) => row(service.key, service.name, service.gap, CHART_BAR, String(service.gap))),
   };
 }
@@ -31,13 +31,13 @@ export function afterOffice({ month, bills, buyer }) {
   const name = longMonth(`${month}-01`);
   const short = buyer.after < 0;
   return {
-    say: short ? `${name} was ${money(-buyer.after)} short after office bills` : `${name} kept ${money(buyer.after)} after office bills`,
+    say: short ? `${name} lost ${money(-buyer.after)} after office overhead` : `${name} earned ${money(buyer.after)} after office overhead`,
     sub: "Buyer, last closed month",
     bad: short,
     rows: [
-      row("kept", "Kept by the visits", Math.max(0, buyer.kept), CHART_BAR, money(buyer.kept)),
-      row("bills", "Office bills", bills, CHART_BAR_SOFT, money(bills)),
-      row("after", "Left", Math.max(0, buyer.after), CHART_BAR, money(buyer.after)),
+      row("kept", "Contribution profit", Math.max(0, buyer.kept), CHART_BAR, money(buyer.kept)),
+      row("bills", "Office overhead", bills, CHART_BAR_SOFT, money(bills)),
+      row("after", "After office overhead", Math.max(0, buyer.after), CHART_BAR, money(buyer.after)),
     ],
   };
 }

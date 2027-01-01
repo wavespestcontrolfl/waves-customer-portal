@@ -12,7 +12,7 @@ import { requestReason } from "../../lib/requestReason";
 
 const SHOWN = 10;
 const percent = ({ billed, marginPct }) => (billed > 0 ? `${Math.round(marginPct)}%` : "No bill");
-const factsOf = ({ visits, billed }) => `${plural(visits, "visit")}, ${money(billed)} billed`;
+const factsOf = ({ visits, billed }) => `${plural(visits, "visit")}, ${money(billed)} revenue`;
 
 function Line({ name, from, value, strong }) {
   return (
@@ -32,7 +32,7 @@ function Customer({ customer, targetPct }) {
       <div className="pb-3 pr-8">
         {services.map((service) => <Line key={service.key} name={service.name} from={factsOf(service)} value={percent(service)} />)}
         <Line name="Cost" from={ahead > 0 ? `${plural(ahead, "booked visit")} at plan` : undefined} value={money(cost)} />
-        <Line name="Kept" strong value={money(kept)} />
+        <Line name="Contribution profit" strong value={money(kept)} />
         {discounts > 0 && <Line name="Discounts given" value={money(discounts)} />}
         <Line name={`To reach ${targetPct}%`} from="Same costs, higher bill" value={`${money(short)} more`} />
         <Link className="ml-4 inline-flex min-h-11 items-center text-14 text-ink-primary underline u-focus-ring" to={`/admin/customers?customerId=${encodeURIComponent(id)}`}>Customer</Link>
@@ -60,9 +60,9 @@ function Year({ value, old }) {
       <Card role="group" aria-label="All customers" className="py-3">
         <p className="m-0 px-4 pb-2 text-18 font-medium text-ink-primary">{`${under.length} of ${plural(customers, "customer")} under ${targetPct}%`}</p>
         <div className="max-w-[720px]">
-          <Line name="Billed" from={plural(total.visits, "visit")} value={money(total.billed)} />
-          <Line name="Cost" from={total.ahead > 0 ? `${plural(total.ahead, "booked visit")} at plan, no free returns` : "Labor, driving, products"} value={money(total.cost)} />
-          <Line name="Kept" strong from="Before office bills" value={money(total.kept)} />
+          <Line name="Revenue" from={plural(total.visits, "visit")} value={money(total.billed)} />
+          <Line name="Cost" from={total.ahead > 0 ? `${plural(total.ahead, "booked visit")} at plan, no callbacks` : "Labor, driving, products"} value={money(total.cost)} />
+          <Line name="Contribution profit" strong from="Before office overhead" value={money(total.kept)} />
           <Line name="Discounts given" value={money(total.discounts)} />
           {unbilled.customers > 0 && <Line name="Never billed" from={`${plural(unbilled.customers, "customer")}, in the cost above`} value={money(unbilled.cost)} />}
         </div>

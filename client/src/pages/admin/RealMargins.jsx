@@ -46,8 +46,8 @@ function Costs({ service: { yours, buyer, products, other, fees, feesUnknown, vi
       <CostLine name="Products" from="Amounts logged" yours={money(products)} buyer={money(products)} />
       {other !== 0 && <CostLine name="Other" from="Bills tied to the visit" yours={money(other)} buyer={money(other)} />}
       {Boolean(fees || feesUnknown) && <CostLine name="Payment fees" from={feesUnknown ? `Not known on ${feesUnknown} of ${plural(visits, "visit")}` : "After card surcharges"} yours={money(fees)} buyer={money(fees)} />}
-      <CostLine name="Kept" strong {...both("kept")} />
-      <CostLine name="Kept an hour" {...both("keptPerHour")} />
+      <CostLine name="Contribution profit" strong {...both("kept")} />
+      <CostLine name="Contribution profit an hour" {...both("keptPerHour")} />
     </div>
   );
 }
@@ -72,8 +72,8 @@ function BesidePlan({ service: { trips, plan, buyer }, driveMinutes }) {
   if (!trips) return null;
   return (
     <div>
-      <Heads columns={["Plan", "Real"]}>Against today&apos;s plan</Heads>
-      <CostLine name="Driving" from={`${driveMinutes} minutes a trip planned`} yours={money(plan.drive)} buyer={money(buyer.drive)} />
+      <Heads columns={["Target", "Actual"]}>Against target</Heads>
+      <CostLine name="Driving" from={`${driveMinutes} minutes a trip`} yours={money(plan.drive)} buyer={money(buyer.drive)} />
     </div>
   );
 }
@@ -165,8 +165,8 @@ function Ads({ ads, billed }) {
 
 function FreeVisits({ rows, driveMinutes }) {
   return (
-    <Card role="group" aria-label="Cost of free visits" className="max-w-[720px] overflow-hidden">
-      <Heads>Cost of free visits</Heads>
+    <Card role="group" aria-label="Callbacks and assessments" className="max-w-[720px] overflow-hidden">
+      <Heads>Callbacks and assessments</Heads>
       {rows.map((service) => <FreeRow key={service.key} service={service} driveMinutes={driveMinutes} />)}
     </Card>
   );
