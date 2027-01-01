@@ -6322,7 +6322,7 @@ while the rest of the summary is kept; a summary with nothing left falls back to
 the route's existing neutral summary. Text with no timing passes through
 byte-identical. The prospect diagnostic prompt's RESULT TIMING block is generated
 from the approved rows that carry a label- or catalog-sourced window
-(`PROMPT_VERSION` `lawn-diagnostic-v0.7`). Findings that read the same (owner
+(`PROMPT_VERSION` `lawn-diagnostic-v0.8`). Findings that read the same (owner
 2026-12-24 "fix it"; no gate, applied at egress so stored reports read right too;
 `server/services/lawn-public-findings.js`): stored findings whose customer label
 is the same, or that mean the same ("color stress" with "color and nutrient

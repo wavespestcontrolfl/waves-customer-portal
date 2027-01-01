@@ -12,7 +12,7 @@ const { autoDispatchMultidaySolverMode, zoneRouteDaysLive } = require('../../con
 const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
 const { dateOnlyWeekday } = require('../../utils/date-only');
 const { toDateStr, shiftDateStr } = require('./dates');
-const { HQ, resolveGeo } = require('./geo');
+const { HQ, resolveGeo, driveMin } = require('./geo');
 const { stopPlanningMinutes } = require('./route-model');
 const { isEligibleForAutoDispatch, lapsedPlanKeys, planKey } = require('./eligibility');
 const { clampHardDateBounds } = require('./placement-guards');
@@ -34,7 +34,9 @@ const { mergeEffectiveSecondary } = require('../property-preferences-store');
 const { attachPropertySizing } = require('../property-sizing-sync');
 const { getBlackoutDates } = require('../scheduling/blackout-dates');
 const { loadDayBlocks, blocksForTechDate, hasBlockCoords } = require('../scheduling/day-blocks');
-const { enumerateArrivalPlacements } = require('../scheduling/arrival-route');
+const { SHIFT } = require('../scheduling/policy');
+const { canShareHour, packingPolicyForTech, sharedArrivalWindowsLive } = require('../scheduling/shared-arrival-windows');
+const { planDay } = require('../day-replan/planner');
 const { normalizeRampMinutes } = require('../scheduling/tech-ramp');
 const { bookedVisitOrLiveHold } = require('../scheduling/reservation-occupancy');
 const { loadTechStartPoints, homeFromMap } = require('../scheduling/tech-start-point');
@@ -44,7 +46,12 @@ const { nearestZoneByCoords, zoneSlugOf } = require('../slot-zone');
 const { readZoneRouteDays, routeDayRuleFor, zoneSlugsMatch } = require('../scheduling/zone-route-days');
 const { describePicks } = require('./planner-picks');
 
+const { DEFAULTS } = require('./multiday-group-solver');
+
 const HORIZON_DAYS = 30;
+const MAX_PLAN_ROUNDS = 8;
+const LATEST_HOME_MIN = 20 * 60; // the van's day without set work hours (day-replan/route-check.js DISPATCH_DAY_END)
+const UNPLACED_SLOT_MIN = 19 * 60; // a moved visit's hour before it has one: never the reason a day ends early
 const FREEZE_MS_24H = flexTier.FLEX_TIER_FREEZE_HOURS_24H * 3600000;
 const SOLVER_PATH = path.resolve(__dirname, 'multiday-group-solver.js');
 const WORKER_SCRIPT = `
@@ -70,18 +77,19 @@ function buildTechDayEntry(t, d, weekday, { blackouts, absentSet, startPoints, d
   const sMin = hhmmMin(t.shift_start);
   const eMin = hhmmMin(t.shift_end);
   const validShift = sMin != null && eMin != null && eMin > sMin;
-  const shiftStart = validShift ? sMin : 8 * 60;
-  const shiftEnd = validShift ? eMin : 17 * 60;
+  const shiftStart = validShift ? sMin : SHIFT.startMinutes;
+  const shiftEnd = validShift ? eMin : SHIFT.endMinutes;
+  const dayEnd = validShift ? eMin : LATEST_HOME_MIN;
   const blocks = dayBlocks ? blocksForTechDate(dayBlocks, t.id, d) : [];
-  const blockedMin = dayBlockedMinutes(blocks, shiftStart, shiftEnd);
+  const blockedMin = dayBlockedMinutes(blocks, shiftStart, dayEnd);
   const unavailable = !blackouts || !absentSet || !dayBlocks || blackouts.has(d) || absentSet.has(`${t.id}:${d}`);
   return {
-    date: d, technicianId: String(t.id), weekday, shiftStartMin: shiftStart, shiftEndMin: shiftEnd,
+    date: d, technicianId: String(t.id), weekday, shiftStartMin: shiftStart, shiftEndMin: shiftEnd, setHours: validShift,
     rampExtraMinutes: normalizeRampMinutes(t.ramp_extra_minutes),
     isBlackout: unavailable || blockedMin > 0 || blocks.some(hasBlockCoords),
     startPoint: (startPoints && homeFromMap(startPoints, t.id)) || HQ,
     routeZones: Object.keys(routeDays).filter((zoneSlug) => routeDayRuleFor(routeDays, { zoneSlug, date: d, technicianId: t.id })),
-    maxWorkMin: Math.max(0, (shiftEnd - shiftStart) - blockedMin),
+    maxWorkMin: Math.max(0, (dayEnd - shiftStart) - blockedMin),
   };
 }
 
@@ -348,67 +356,104 @@ function withResolvedGeo(row) {
   return g ? { ...row, lat: g.lat, lng: g.lng } : row;
 }
 
-function checkDayHourlyPlacements(dayMoves, day, dayRows, blocks, rowById, now) {
-  const rejected = []; const units = new Map();
-  for (const m of dayMoves) {
-    const r = rowById.get(String(m.serviceId));
-    if (!r) { rejected.push(String(m.serviceId)); continue; }
-    const k = coVisitKeyOf(r) || String(r.id);
-    if (!units.has(k)) units.set(k, []);
-    units.get(k).push(r);
-  }
-  const simRows = dayRows.map((r) => ({ ...withResolvedGeo(r), technician_id: day.technicianId }));
-  const shiftStart = day.shiftStartMin ?? 8 * 60;
-  const shiftEnd = day.shiftEndMin ?? 17 * 60;
-  const rampExtra = Number(day.rampExtraMinutes) || 0;
-  for (const unitRows of units.values()) {
-    const head = withResolvedGeo(unitRows[0]);
-    const dur = unitRows.reduce((s, r) => s + stopPlanningMinutes(r), 0);
-    const target = { ...head, technician_id: day.technicianId, visit_id: null, estimated_duration_minutes: dur, planning_exempt: true };
-    const ctx = {
-      target, rows: simRows, date: day.date, now, grouped: false, activeTarget: false, activeStop: null,
-      prospective: true, insertTarget: true, placedAt: null, routeOrderPinned: false,
-      blocks, home: day.startPoint || HQ, preserveCapacity: true, planningMinutes: false, rampExtraMinutes: rampExtra,
-    };
-    const { placements } = enumerateArrivalPlacements(ctx, {
-      durationMinutes: dur, earliestStartMin: shiftStart, departureMin: shiftStart,
-      latestServiceEndMin: shiftEnd, shiftEndMin: shiftEnd, dayEndMin: Math.max(shiftEnd, 18 * 60),
-    });
-    if (!placements.length) { unitRows.forEach((r) => rejected.push(String(r.id))); continue; }
-    simRows.push({
-      ...head, id: `shadow:${head.id}`, visit_id: null, scheduled_date: day.date, technician_id: day.technicianId,
-      window_start: placements[0].windowStart, window_end: placements[0].windowEnd,
-      estimated_duration_minutes: dur, planning_exempt: true, route_order: null,
-    });
-  }
-  return rejected;
+// One planner stop for the services done on one trip. A visit that changes day takes any hour; a visit the night run
+// may not touch keeps its own.
+function tripStop(rows, day, { movedIds, lockedIds }) {
+  const head = withResolvedGeo(rows[0]);
+  const start = hhmmMin(head.window_start);
+  const isMoved = movedIds.has(String(head.id));
+  const workMin = rows.reduce((sum, r) => sum + stopPlanningMinutes(r), 0) + (Number(day.rampExtraMinutes) || 0);
+  const slotWidthMin = Math.max(60, ...rows.map((r) => (hhmmMin(r.window_end) ?? 0) - hhmmMin(r.window_start)));
+  return {
+    id: String(head.id), lat: Number(head.lat), lng: Number(head.lng), workMin, slotWidthMin,
+    slotStartMin: isMoved ? UNPLACED_SLOT_MIN : start, movable: isMoved || !rows.some((r) => lockedIds.has(String(r.id))), pref: null,
+    storedMin: Math.max(...rows.map((r) => Number(r.estimated_duration_minutes) || 0)),
+    shareable: rows.every((r) => canShareHour({ ...r, slotWidthMin, workMin })),
+  };
 }
 
-function findHourlyInfeasibleIds(moves, snapshot, now) {
-  if (!moves || !moves.length) return new Set();
-  const rowById = new Map((snapshot.rawRows || []).map((r) => [String(r.id), r]));
-  const dayByKey = new Map((snapshot.days || []).map((d) => [`${d.date}|${d.technicianId}`, d]));
+const round1 = (n) => Math.round(n * 10) / 10;
+
+function groupRows(rows, keyOf) {
+  const groups = new Map();
+  for (const row of rows) groups.set(keyOf(row), [...(groups.get(keyOf(row)) || []), row]);
+  return groups;
+}
+
+// A day's trips: the services done together at one home. Visits that stay are one trip only at the same booked hour (each
+// hour may be promised), and a visit that joins the day is a trip of its own.
+function tripsOf(rows, { movedIds }) {
+  const keyOf = (r) => `${coVisitKeyOf(r) || r.id}|${movedIds.has(String(r.id)) ? 'joins' : r.window_start}`;
+  return [...groupRows(rows, keyOf).values()];
+}
+
+function planHours(trips, day, sets) {
+  const policy = packingPolicyForTech({ shift: day.setHours ? { startMin: day.shiftStartMin, endMin: day.shiftEndMin } : null });
+  const live = sharedArrivalWindowsLive();
+  return planDay({
+    stops: trips.map((rows) => tripStop(rows, day, sets)), origin: day.startPoint || HQ, departureMin: day.shiftStartMin, legMin: driveMin,
+    options: { firstHour: Math.ceil(day.shiftStartMin / 60), closeMin: day.shiftEndMin, closeByWork: day.setHours, maxPerHour: live ? policy.maxPerHour : 1, returnByMin: policy.returnByMin ?? LATEST_HOME_MIN },
+  });
+}
+
+// Hours for one changed day, or the moved trip to keep off it: the first whose absence lets the day work, else all.
+function planChangedDay(day, rows, sets) {
+  const trips = tripsOf(rows, sets);
+  const { best } = planHours(trips, day, sets);
+  if (best) return { trips, best, rejected: [] };
+  const moved = trips.filter((trip) => sets.movedIds.has(String(trip[0].id)));
+  const spoiler = moved.length > 1 && moved.find((trip) => planHours(trips.filter((other) => other !== trip), day, sets).best);
+  return { trips, best: null, rejected: spoiler ? [spoiler] : moved };
+}
+
+const bookedDayKey = (r) => `${toDateStr(r.scheduled_date)}|${r.technician_id ?? ''}`;
+const dayMapOf = (snapshot) => new Map(snapshot.days.map((d) => [`${d.date}|${d.technicianId}`, d]));
+const lockedIdsOf = (snapshot) => new Set(snapshot.stops.filter((s) => s.locked).map((s) => s.id));
+
+function plannedRowsByDay(moves, snapshot) {
+  const toKey = new Map(moves.map((m) => [String(m.serviceId), `${m.toDate}|${m.toTechId}`]));
+  return groupRows(snapshot.rawRows, (r) => toKey.get(String(r.id)) || bookedDayKey(r));
+}
+
+/**
+ * Checks every day a visit would join, hour by hour. `hours` maps a visit to its planned arrival hour (minutes);
+ * `rejected` lists the visits that do not fit, with the day each must stay off.
+ */
+function checkPlanHours(moves, snapshot) {
+  const dayByKey = dayMapOf(snapshot);
+  const sets = { movedIds: new Set(moves.map((m) => String(m.serviceId))), lockedIds: lockedIdsOf(snapshot) };
+  const rowsByDay = plannedRowsByDay(moves, snapshot);
+  const hours = new Map(); const rejected = [];
+  for (const key of new Set(moves.map((m) => `${m.toDate}|${m.toTechId}`))) {
+    const day = dayByKey.get(key);
+    const plan = planChangedDay(day, rowsByDay.get(key), sets);
+    for (const row of plan.rejected.flat()) rejected.push({ id: String(row.id), date: day.date });
+    const placed = plan.best ? plan.trips.flatMap((trip) => trip.map((row) => [String(row.id), plan.best.slots[String(trip[0].id)]])) : [];
+    for (const [id, startMin] of placed) hours.set(id, startMin);
+  }
+  return { hours, rejected };
+}
+
+// Drive saved on the days the plan changes. Both sides are the best hours for that day's visits, locked ones at their own
+// (a day no hours fit is read as booked), so a detour a locked hour already forces today is not charged to the plan.
+function savedAtHours(moves, snapshot) {
+  const dayByKey = dayMapOf(snapshot);
+  const lockedIds = lockedIdsOf(snapshot);
+  const driveOn = (key, rowsByDay, movedIds) => {
+    const day = dayByKey.get(key); const rows = rowsByDay.get(key);
+    if (!rows) return 0;
+    const { best, current } = planHours(tripsOf(rows, { movedIds }), day, { movedIds, lockedIds });
+    return (best || current).driveMin;
+  };
+  const booked = groupRows(snapshot.rawRows, bookedDayKey);
+  const planned = plannedRowsByDay(moves, snapshot);
   const movedIds = new Set(moves.map((m) => String(m.serviceId)));
-  const byDest = new Map();
-  for (const m of moves) {
-    const k = `${m.toDate}|${m.toTechId}`;
-    if (!byDest.has(k)) byDest.set(k, []);
-    byDest.get(k).push(m);
-  }
-  const rejected = new Set();
-  for (const [k, dayMoves] of byDest.entries()) {
-    const day = dayByKey.get(k);
-    if (!day) { dayMoves.forEach((m) => rejected.add(String(m.serviceId))); continue; }
-    const dayRows = (snapshot.rawRows || []).filter((r) => toDateStr(r.scheduled_date) === day.date
-      && String(r.technician_id ?? '') === day.technicianId && !movedIds.has(String(r.id)));
-    const blocks = snapshot.dayBlocks ? blocksForTechDate(snapshot.dayBlocks, day.technicianId, day.date) : [];
-    for (const id of checkDayHourlyPlacements(dayMoves, day, dayRows, blocks, rowById, now)) rejected.add(id);
-  }
-  return rejected;
+  const changed = new Set(moves.flatMap((m) => [`${m.fromDate}|${m.fromTechId}`, `${m.toDate}|${m.toTechId}`]));
+  return round1([...changed].reduce((sum, key) => sum + driveOn(key, booked, new Set()) - driveOn(key, planned, movedIds), 0));
 }
 
 function runSolverOffThread(payload) {
-  const budgetMs = Number.isFinite(payload.options?.timeBudgetMs) ? payload.options.timeBudgetMs : 4000;
+  const budgetMs = Number.isFinite(payload.options?.timeBudgetMs) ? payload.options.timeBudgetMs : DEFAULTS.timeBudgetMs;
   return new Promise((resolve, reject) => {
     const worker = new Worker(WORKER_SCRIPT, { eval: true, workerData: { solverPath: SOLVER_PATH, payload } });
     let settled = false;
@@ -425,27 +470,37 @@ function runSolverOffThread(payload) {
   });
 }
 
+// Search, check the hours, keep what did not fit off that day, and search again. A plan whose hours never work, or that
+// saves less at those hours than its moves count for, is empty. A search that ran out of time before it read the schedule keeps its null saving.
+async function planMonth(snapshot, options) {
+  const banned = new Map();
+  for (let rounds = 1; ; rounds += 1) {
+    const stops = snapshot.stops.map((s) => ({ ...s, bannedDates: banned.get(s.id) || [] }));
+    const result = { ...(await runSolverOffThread({ stops, days: snapshot.days, todayEt: snapshot.todayEt, options })), rounds };
+    if (!result.moves.length) return result;
+    const { hours, rejected } = checkPlanHours(result.moves, snapshot);
+    const savedDriveMin = rejected.length ? 0 : savedAtHours(result.moves, snapshot);
+    if (savedDriveMin > result.movesCostMin) {
+      const after = { ...result.after, totalDriveMin: round1(result.before.totalDriveMin - savedDriveMin) };
+      return { ...result, savedDriveMin, after, moves: result.moves.map((m) => ({ ...m, startMin: hours.get(m.serviceId) })) };
+    }
+    if (!rejected.length || rounds === MAX_PLAN_ROUNDS) return { ...result, moves: [], savedDriveMin: 0, after: result.before, clearedLightDays: 0 };
+    for (const { id, date } of rejected) banned.set(id, [...(banned.get(id) || []), date]);
+  }
+}
+
 async function runMultidayShadowIfEnabled({ conn = db, now = new Date(), horizonDays = HORIZON_DAYS, solverOptions = {} } = {}) {
   const mode = autoDispatchMultidaySolverMode();
   if (mode === 'off') return { status: 'off' };
   const snapshot = await loadShadowSnapshot(conn, now, horizonDays);
-  let result = await runSolverOffThread({ stops: snapshot.stops, days: snapshot.days, todayEt: snapshot.todayEt, options: solverOptions });
-  const badIds = findHourlyInfeasibleIds(result.moves, snapshot, now);
-  if (badIds.size > 0) {
-    const tighter = snapshot.stops.map((s) => (badIds.has(s.id) ? { ...s, locked: true } : s));
-    result = await runSolverOffThread({ stops: tighter, days: snapshot.days, todayEt: snapshot.todayEt, options: solverOptions });
-    if (findHourlyInfeasibleIds(result.moves, snapshot, now).size > 0) {
-      result = { ...result, moves: [], operations: [], savedDriveMin: 0, after: result.before, clearedLightDays: 0 };
-    }
-  }
-  const swaps = result.operations.filter((o) => o.type === 'exchange').length;
-  const moved = result.moves.map((m) => `${m.serviceId}:${m.fromDate}->${m.toDate}`).join(',');
+  const result = await planMonth(snapshot, solverOptions);
+  const moved = result.moves.map((m) => `${m.serviceId}:${m.fromDate}->${m.toDate}@${m.startMin}`).join(',');
   logger.info(
     `[multiday-solver] shadow mode=${mode} degraded=${snapshot.degraded} stops=${snapshot.stops.length} movable=${result.movableUnits} locked=${result.lockedUnits} `
     + `beforeMin=${result.before.totalDriveMin} afterMin=${result.after.totalDriveMin} savedMin=${result.savedDriveMin} `
-    + `moves=${result.moves.length} swaps=${swaps} clearedLightDays=${result.clearedLightDays} ms=${result.elapsedMs}${moved ? ` picks=${moved}` : ''}`,
+    + `moves=${result.moves.length} rounds=${result.rounds} clearedLightDays=${result.clearedLightDays} ms=${result.elapsedMs}${moved ? ` picks=${moved}` : ''}`,
   );
   return { status: 'shadow', mode, degraded: snapshot.degraded, ...result, picks: describePicks(result.moves, snapshot) };
 }
 
-module.exports = { runMultidayShadowIfEnabled, loadShadowSnapshot, findHourlyInfeasibleIds };
+module.exports = { runMultidayShadowIfEnabled, loadShadowSnapshot, checkPlanHours, savedAtHours };

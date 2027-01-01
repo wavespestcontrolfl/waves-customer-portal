@@ -11,7 +11,7 @@ const WATER = { gloves: piece("Gloves"), safety_glasses: piece("Safety glasses")
 const BLOWER = { mist_blower: { ...piece("Invatech sprayer"), steps: [{ title: "Start", lines: ["Pull the cord"], ordered: true }] }, trufuel: piece("TruFuel 50:1"), eye_ear_protection: piece("Eye and ear protection"), yard_sign: piece("Yard sign") };
 const FIVE = ["Bring", "Check", "Water", "Spray", "Finish"];
 const FIRST = { waits: [{ name: "PolyZone", days: 21 }, { name: "Tekko Pro", days: 14 }], parts: FIVE, visit: 1, kind: "spray", sqftPerGallon: 1500, gear: { ...BLOWER, ...WATER }, pictures: {},
-  products: [{ name: "Suspend Polyzone", amount: 1.1, unit: "fl oz" }, { name: "Tekko Pro IGR", amount: 1, unit: "fl oz" }] };
+  products: [{ name: "Adjourn SC", amount: 1.1, unit: "fl oz" }, { name: "Tekko Pro IGR", amount: 1, unit: "fl oz" }] };
 const CALLBACK = { ...FIRST, waits: [], visit: 4, kind: "callback", sqftPerGallon: 1000, products: [{ name: "LESCO Crosscheck Plus", amount: 0.33, unit: "fl oz" }] };
 const NO_SPRAY = { waits: [], parts: ["Bring", "Check", "Water", "Finish"], visit: 8, kind: "water", sqftPerGallon: null, gear: WATER, pictures: {}, products: [] };
 const STATIONS = { ...NO_SPRAY, parts: ["Bring", "Stations", "Water", "Finish"], visit: 5, kind: "stations" };
@@ -67,14 +67,14 @@ it("on a callback with no adults resting goes to Finish without spraying", () =>
 });
 
 it("on a no-spray visit gives one line for each product still waiting, and has no Spray step", () => {
-  show(NO_SPRAY, "Bifenthrin went down here on Dec 8, so none before Jan 5. PolyZone went down here on Dec 15, so none before Jan 5.");
+  show(NO_SPRAY, "Bifenthrin went down here on Dec 8, so none before Jan 5. Adjourn or PolyZone went down here on Dec 15, so none before Jan 5.");
   expect(screen.queryByRole("tab", { name: "Spray" })).not.toBeInTheDocument();
   tab("Check");
   expect(card("No spray today").getAllByRole("listitem")).toHaveLength(2);
   cleanup();
   show(NO_SPRAY);
   tab("Check");
-  expect(card("No spray today").getByText("PolyZone went down in the last 21 days")).toBeInTheDocument();
+  expect(card("No spray today").getByText("Adjourn or PolyZone went down in the last 21 days")).toBeInTheDocument();
 });
 
 it("a station visit has its steps in order and no dunks", () => {
