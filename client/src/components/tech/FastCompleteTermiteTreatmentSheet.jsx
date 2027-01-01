@@ -22,7 +22,7 @@
 import React, { useCallback, useId, useMemo } from 'react';
 import { amountText, productUnits } from '../../lib/fast-complete-products';
 import {
-  PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, USUAL_DEPTH_FT, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
+  PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, USUAL_DEPTH_FT, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readStopTermiteNote, readTermiteNote,
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
 import AmountTile, { useAmountTap } from './AmountTile';
@@ -33,7 +33,7 @@ import ProductsHead from './ProductsHead';
 import SlideRow from './SlideRow';
 import { ChoiceChips, TermiteSheet, TermiteStopPage, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
-import { useDraftRows } from '../../hooks/useSheetDraft';
+import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
 // `photoType` is the record's own before / after; the notice is told apart by its caption.
@@ -76,6 +76,9 @@ function treatmentContext(data) {
 // A mix the tech adds or taps on went down in place of the usual one, unless that one was tapped on too.
 const madeWay = (row, added) => (row.active === null && row.info.kind === 'mix' && added.info.kind === 'mix' ? { ...row, active: false } : row);
 
+// What a tap or a keystroke changes on a product. The usual one starts on by itself (`active` null), so that says nothing.
+const enteredOn = (rows) => JSON.stringify(rows.map((row) => [row.productId, row.active, row.totalAmount, row.gallons, row.soilStrength, row.strength, row.epa]));
+
 function useProductRows(ctx, form) {
   const [typed, setRows] = useDraftRows('rows', ctx.rows, { products: ctx.products, build: (product) => productRow(product, { added: true }) });
   const rows = useMemo(() => withLabelGallons(typed.map((row) => turnedOn(row, form.work)), form).map((row) => withSoilMix(row, form.work)), [typed, form]);
@@ -89,7 +92,7 @@ function useProductRows(ctx, form) {
   const addProduct = useCallback((product) => setRows((prev) => (prev.some((row) => row.productId === product.id)
     ? prev.map((row) => (row.productId === product.id ? { ...row, active: true } : row))
     : [...prev.map((row) => madeWay(row, productRow(product))), productRow(product, { added: true })])), []);
-  return { rows, active: useMemo(() => rows.filter((row) => row.active), [rows]), updateRow, addProduct };
+  return { rows, edited: enteredOn(typed) !== enteredOn(ctx.rows), active: useMemo(() => rows.filter((row) => row.active), [rows]), updateRow, addProduct };
 }
 
 function noticeHold(work, notice) {
@@ -133,12 +136,31 @@ export default function FastCompleteTermiteTreatmentSheet(props) {
 /** The same form as a page of a stop's sheet. */
 export const TreatmentStopPage = (props) => <TermiteStopPage {...props} contextPath="termite-treatment" contextExtra={treatmentContext} form={TreatmentForm} />;
 
+// Whether the tech did anything on the visit's page of a stop's sheet (`stop`): a tap or a keystroke there, also one that changes nothing
+// ("Yes" on Yes), or answers kept from the visit's own sheet. What the form opens with never counts: this is a regulated record.
+function useWorked({ stop, state, initial, products }) {
+  const [worked, setWorked] = useDraftState('worked', false);
+  const onStop = !!stop;
+  const marking = (change) => (...args) => {
+    if (onStop) setWorked(true);
+    change(...args);
+  };
+  const answered = ['feet', 'depth', 'notice', 'trenchWidth', 'trenchDepth'].some((key) => state.form[key] !== initial[key]);
+  return {
+    touched: [worked, answered, products.edited].some(Boolean),
+    setField: marking(state.setField),
+    products: { ...products, updateRow: marking(products.updateRow), addProduct: marking(products.addProduct) },
+  };
+}
+
 function TreatmentForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
-  const state = useTermiteForm({ stop: props.stop, service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: 'Yes' }, readNote: readTermiteNote });
-  const { setField, heard } = state;
+  const initial = { feet: String(ctx.feet), depth: ctx.depth, notice: 'Yes' };
+  const sharesNote = [props.stop, service?.alsoFinish?.length].some(Boolean);
+  const state = useTermiteForm({ stop: props.stop, service, initial, readNote: sharesNote ? readStopTermiteNote : readTermiteNote });
+  const { heard } = state;
   const form = useMemo(() => ({ ...state.form, work: heard.work || ctx.work }), [state.form, heard.work, ctx.work]);
-  const products = useProductRows(ctx, form);
+  const { touched, setField, products } = useWorked({ stop: props.stop, state, initial, products: useProductRows(ctx, form) });
   const { active } = products;
   const picker = useProductPicker({ line: 'termite', products: ctx.products, commonProducts: [], rows: products.rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
   const record = () => {
@@ -152,6 +174,7 @@ function TreatmentForm(props) {
       slots={PHOTO_SLOTS}
       capture="termite_treatment"
       state={state}
+      touched={touched}
       missing={missingTreatment(form, active)}
       record={record}
       summary={active.map((row) => row.name).join(', ')}

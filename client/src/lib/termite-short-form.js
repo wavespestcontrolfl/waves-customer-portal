@@ -277,6 +277,44 @@ export function readTermiteNote(note) {
   };
 }
 
+// ── the note several visits share ───────────────────────────────────────────
+// At a stop of several services (owner 2027-01-01) one note is about all of them. "Foamed the wall void for ants" is the pest
+// visit's: read as this one's, it would change how the treatment was done and with it what the record requires.
+const ELSEWHERE = /\b(?:pests?|ants?|(?:cock)?roach(?:es)?|spiders?|wasps?|bees?|hornets?|fleas?|ticks?|flies|gnats?|beetles?|silverfish|crickets?|earwigs?|millipedes?|centipedes?|bugs?|moles?|rodents?|rats?|mice|mouse|traps?|trapp(?:ed|ing)|mosquito\w*|larvicide|dunks?|stations?|trelona|bait\w*|lawn|turf|grass|weeds?|sedge|fertili[sz]\w*|trees?|shrubs?|palms?|hedges?|irrigation|sprinklers?|drain(?:s|age)?|plumbers?|builders?|contractors?|electricians?|company)\b/i;
+const isElsewhere = (part) => ELSEWHERE.test(part.replace(/\bbath\s+traps?\b/i, ''));
+const TERMITE_WORK = /\b(?:termites?|subterraneans?|formosans?|drywoods?|frass|(?:mud|shelter)\s+(?:tubes?|tubing)|trench(?:ed|ing)?|rodded)\b/i;
+// What any visit does: this one's only where the same part names it.
+const ANY_VISIT = /\b(?:treated|sprayed|applied|dusted|swept)\b/i;
+const QUALIFIERS = new RegExp(`${DENIED_BEFORE.source}|${OTHER_DAY.source}`, 'gi');
+
+/** Of a stop's note, what is about the termite treatment. What is taken out leaves its "no" and "next week", so those still count. */
+export function treatmentPartOf(note) {
+  const isOwn = (part) => TERMITE_WORK.test(part) && !isElsewhere(part);
+  const ownOrQualifiers = (part) => (isElsewhere(part) || (ANY_VISIT.test(part) && !isOwn(part)) ? ` ${(part.match(QUALIFIERS) || []).join(' ')} ` : part);
+  return sentencesOf(note).map((sentence) => {
+    const parts = sentence.split(/(,|\b(?:and|but|then|while|after|before|however|though)\b)/i);
+    return parts.some(isOwn) ? parts.map(ownOrQualifiers).join('') : '';
+  }).filter(Boolean).join('. ');
+}
+export const readStopTermiteNote = (note) => readTermiteNote(treatmentPartOf(note));
+
+// Work that is only ever this visit's, or that says it was for termites. Treating "for termites" and seeing them are left out:
+// a bait station or a pest visit says the same.
+const TREATMENT_DONE = [
+  ['soil', /\b(?:trenched|rodded)\b/i],
+  ['void', /\b(?:foamed|drilled|injected|spot[\s-]*treated)\b(?:(?!\b(?:and|but|then|while|no|not|without|or|if|saw|seen|found|check\w*|look\w*)\b)[^,])*\b(?:termites?|subterraneans?|formosans?|drywoods?)\b/i],
+  ['said', /\b(?:did|completed|finished|performed)\s+(?:(?:the|a|full|liquid|foam|spot)\s+)*termite\s+(?:(?:liquid|foam|spot|soil)\s+)?(?:treatment|trenching)\b(?!\s+(?:inspection|warranty|renewal|check|quote|estimate))/i],
+  ['said', /\btermite\s+(?:(?:liquid|foam|spot|soil)\s+)?(?:treatment|trenching)\s+(?:(?:is|was|all)\s+)*(?:done|completed?|finished)\b/i],
+];
+// "The house was trenched", "customer trenched the yard": not plainly this visit's work.
+const BY_OTHERS = /\b(?:was|were|been|had|be|is|are|customers?|homeowners?|owners?|tenants?|neighbou?rs?|they|he|she)\s+(?:trenched|rodded|foamed|drilled|injected|spot[\s-]*treated)\b/i;
+
+/** Whether the note plainly says the termite treatment was done today. In doubt, no: this is a regulated record, and a tap on its page still finishes it. */
+export function saysTermitesTreated(note) {
+  const clauses = sentencesOf(treatmentPartOf(note)).flatMap(clausesOf);
+  return namesStated(clauses.filter((clause) => !BY_OTHERS.test(clause)), TREATMENT_DONE).length > 0;
+}
+
 // ── the inspection ──────────────────────────────────────────────────────────
 const NOTHING_FOUND = 'No activity';
 const OLD_DAMAGE = 'Old / inactive damage';

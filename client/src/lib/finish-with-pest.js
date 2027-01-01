@@ -8,6 +8,7 @@ import { fastCompleteSheetFor } from './dispatchCompletionRouting';
 import { wrapUpSheetFields } from './completion-billing-facts';
 import { isFastCompleteReportEligible, reportFlowFields } from './pest-fast-complete';
 import { stationStatusLabel } from './station-checks';
+import { saysTermitesTreated } from './termite-short-form';
 import { lawnSheetService } from '../pages/tech/lawnSheetService';
 import { shortFormSheetService } from '../pages/tech/shortFormSheetService';
 import { treeShrubSheetService } from '../pages/tech/treeShrubSheetService';
@@ -47,7 +48,8 @@ const FORM_VISITS = {
   },
   termite_treatment: {
     word: 'Termite treatment', serviceOf: shortFormSheetService, sentAs: { serviceLine: 'termite' },
-    named: /\b(?:trench\w*|rodded|drill(?:ed|ing)|foam(?:ed|ing)?|termite (?:treatment|spot treatment))\b/i,
+    // A pest visit also foams a void, so the words alone are not enough.
+    named: { test: saysTermitesTreated },
   },
   termite_inspection: {
     word: 'Termite inspection', serviceOf: shortFormSheetService, sentAs: { serviceLine: 'termite' },
@@ -82,9 +84,12 @@ const NAMED = {
   termite_bait_station: /\b(?:termites?|trelona)\b/i,
   ...Object.fromEntries(Object.entries(FORM_VISITS).map(([type, { named }]) => [type, named])),
 };
-// "Fertilized the palms" names no lawn.
-const saidFor = (type, sentence) => (type === LAWN ? sentence.replace(NAMED[TREE_SHRUB], '') : sentence);
 const STATIONS = /\bstations?\b/i;
+// "Fertilized the palms" names no lawn, and "trenched for termites" no station.
+function saidFor(type, sentence) {
+  if (type === LAWN) return sentence.replace(NAMED[TREE_SHRUB], '');
+  return type === 'termite_bait_station' && !STATIONS.test(sentence) && saysTermitesTreated(sentence) ? sentence.replace(/\btermites?\b/gi, '') : sentence;
+}
 const NOT_DONE = /\b(?:did ?n[o'’]?t|could ?n[o'’]?t|could not)\s+(?:do|get to|finish|service)\b|\bskip(?:ped|ping)?\b|\bnot done\b/i;
 
 /** Whether the note says this visit was done. "Station 3" with no kind named is about every station visit there. */
