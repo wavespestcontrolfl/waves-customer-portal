@@ -40,6 +40,10 @@ const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : valu
 const canEdit = (invoice) => EDITABLE.includes(invoice.status) && !invoice.stripe_payment_intent_id && !invoice.annual_prepay_term_id
   && linesOf(invoice.line_items).every((line) => Object.keys(line).every((key) => LINE_KEYS.includes(key) || SERVER_LINE_KEYS.includes(key)));
 
+// Nothing paid on it, and not a bill that was made for the year: that one is voided (tech-annual-prepay.js refuses the same).
+const canUndoYear = (invoice) => EDITABLE.includes(invoice.status) && ![invoice.credit_applied, invoice.amount_paid].some(Number)
+  && !linesOf(invoice.line_items).some(({ category }) => ['Annual prepay', 'deposit_credit'].includes(category));
+
 function techInvoice(invoice, { payerBilled, readOnly, editable }) {
   const { customer, active_payment_plan: plan, scheduled_send_error: sendError } = invoice;
   return {
@@ -57,7 +61,7 @@ function techInvoice(invoice, { payerBilled, readOnly, editable }) {
     // ties a bill to its estimate is a record for our own code, so neither of them is shown it.
     notes: customerVisibleInvoiceNotes(invoice.notes), notes_locked: isAcceptMintNote(invoice.notes), email_message: invoice.email_message,
     // What the prepaid year's form opens with.
-    annual_prepay: invoice.annual_prepay ? pick(invoice.annual_prepay, PREPAY_KEYS) : null,
+    annual_prepay: invoice.annual_prepay ? { ...pick(invoice.annual_prepay, PREPAY_KEYS), removable: canUndoYear(invoice) } : null,
     suggested_coverage: invoice.suggested_coverage,
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),

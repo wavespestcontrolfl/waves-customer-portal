@@ -208,8 +208,20 @@ describe("invoice row bar", () => {
       expect(screen.getByText("Enter the service and 1 to 24 visits.")).toBeInTheDocument();
     });
 
+    it("only reads a prepaid year the server says is not theirs to undo", async () => {
+      await openYear({ status: "paid", annual_prepay_status: "active" }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01", removable: false } });
+      expect(screen.getByLabelText("Plan label")).toBeDisabled();
+      expect(screen.queryByRole("button", { name: "Remove annual prepay" })).not.toBeInTheDocument();
+    });
+
+    it.each([["credit_applied", false], ["amount_paid", false], [null, true]])("offers the year on an open bill with %s: %s", async (field, offers) => {
+      await expandInvoice(field ? { [field]: "20.00" } : { credit_applied: "0.00" }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "More actions", exact: true }));
+      expect(screen.queryAllByRole("button", { name: /^Annual prepay/ })).toHaveLength(offers ? 1 : 0);
+    });
+
     it("can undo a prepaid year, not change it", async () => {
-      await openYear({ annual_prepay_status: "payment_pending" }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01" } });
+      await openYear({ annual_prepay_status: "payment_pending" }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01", removable: true } });
       expect(screen.getByLabelText("Plan label")).toBeDisabled();
       expect(screen.queryByText(/Enter the service/)).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();

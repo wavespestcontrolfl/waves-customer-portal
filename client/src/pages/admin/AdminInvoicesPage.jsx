@@ -4207,6 +4207,8 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
 }
 
 // By whether the office is asking: a technician's year always names its service.
+// The server says of a technician's copy whether this year can be undone by them.
+const canRemoveYear = (office, year) => Boolean(year && (office || year.removable));
 const COVERAGE_PROBLEM = { true: "Enter 1 to 24 visits for this service, or clear the service name.", false: "Enter the service and 1 to 24 visits." };
 const COVERED_SERVICE_LABEL = { true: "Service name on the schedule (optional)", false: "Service name on the schedule" };
 
@@ -4598,7 +4600,7 @@ function AnnualPrepayModal({
             disabled={locked || !office}
           />
         </Field>
-        {existing && (
+        {canRemoveYear(office, existing) && (
           <TapButton onClick={handleRemove} disabled={busy} variant="ghost" className="w-full">
             {removing ? "Removing…" : "Remove annual prepay"}
           </TapButton>

@@ -44,6 +44,15 @@ async function wholeAccountTheirs(trx, customerId) {
   if (!await accountProvesSinglePremises(trx, customerId)) throw refused('This customer may have more than one home. Ask the office.');
 }
 
+// A year names a service, not a plan: with two plans of that service it could pay for the visits of either one.
+async function refuseTwoPlans(trx, customerId, serviceType) {
+  const { normalizeCoverageServiceType, serviceMatchesCoverage } = require('./annual-prepay-renewals');
+  const target = normalizeCoverageServiceType(serviceType);
+  const visits = await trx('scheduled_services').where({ customer_id: customerId, is_recurring: true }).whereNotIn('status', TERMINAL_STATUSES).select('id', 'service_type', 'recurring_parent_id');
+  const plans = new Set(visits.filter((visit) => serviceMatchesCoverage(visit, target)).map((visit) => visit.recurring_parent_id || visit.id));
+  if (plans.size > 1) throw refused(`This customer has more than one ${serviceType} plan. Ask the office.`);
+}
+
 async function refusePlanned(trx, { id }) {
   if (await trx('payment_plans').where({ invoice_id: id, status: 'active' }).first('id')) throw refused('This invoice is on a payment plan. Ask the office.');
 }
@@ -100,6 +109,7 @@ async function refuseMark(trx, invoice, req) {
   if (Number(req.body.prepayAmount) !== Number(total)) throw refused('The prepaid amount is the invoice total. Open the invoice again.');
   if ([planLabel, coverageServiceType].some(namesEstimate)) throw refused(ESTIMATE_NOTE);
   await wholeAccountTheirs(trx, customerId);
+  await refuseTwoPlans(trx, customerId, coverageServiceType);
   await refuseYear(trx, { customerId, coverageServiceType, planLabel: planLabel || invoice.title, coverageCadence, visitCount, scheduledServiceId: invoice.scheduled_service_id, termStart: req.body.termStart || dateOnlyString(invoice.service_date) || etDateString() });
 }
 
@@ -112,6 +122,9 @@ const techAnnualPrepay = (name) => (req, res, next) => {
   const customerId = req.params.id;
   req.body = pick(req.body, body);
   if (name === 'record' && !IN_HAND.includes(req.body.method)) return res.status(409).json({ error: 'Record cash or a check. The office records anything else.' });
+  // With no start the year would begin after the last one, so the same tap sent twice would be paid for twice.
+  if (!req.body.termStart) return res.status(409).json({ error: 'Choose the date the year starts.' });
+  if (Math.round(Number(req.body.amount) * 100) === 0) return res.status(409).json({ error: 'Enter an amount.' });
   // These words are printed on the bill, where an accepted estimate's name says its charges are on it.
   if ([req.body.note, req.body.reference, req.body.serviceType].some(namesEstimate)) return res.status(409).json({ error: ESTIMATE_NOTE });
   const theirs = lockedInvoiceCheck(req, 'set up a prepaid year for');
@@ -121,6 +134,7 @@ const techAnnualPrepay = (name) => (req, res, next) => {
     made = invoice.id;
     await theirs(trx, made);
     await wholeAccountTheirs(trx, customerId);
+    await refuseTwoPlans(trx, customerId, String(req.body.serviceType).trim());
   };
   const send = res.json.bind(res);
   // A refused year left no bill. One whose bill is there was saved, whatever failed after it: told as a failure, it would be made twice.

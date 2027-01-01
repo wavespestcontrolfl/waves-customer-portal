@@ -1034,7 +1034,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(sent).toEqual([]);
   });
 
-  const YEAR = { amount: 400, serviceType: 'Quarterly Pest Control', visitCount: 4, coverageCadence: 'quarterly' };
+  const YEAR = { termStart: etDateString(), amount: 400, serviceType: 'Quarterly Pest Control', visitCount: 4, coverageCadence: 'quarterly' };
   const PREPAYS = [['annual-prepay-invoice', {}], ['annual-prepay', { method: 'check', reference: '1042' }]];
   const termsOf = (customerId) => db('annual_prepay_terms').where({ customer_id: customerId });
   // A customer with one home and no bill yet.
@@ -1050,6 +1050,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const made = await call('POST', `/customers/${billed}/annual-prepay-invoice`, { ...YEAR, planLabel: 'Mine', chargeInPerson: true, allowOverlap: true, acknowledgeNoticedAmount: true });
     expect(made).toEqual({ status: 201, body: { success: true, invoice: { id: expect.any(String), invoice_number: expect.any(String), total: expect.anything() }, settledByDepositCredit: false, sendNext: true } });
     const [term] = await termsOf(billed);
+    // Made for the year: voided, not undone.
+    expect((await call('GET', `/invoices/${made.body.invoice.id}?full=1`)).body.annual_prepay).toMatchObject({ removable: false });
     expect(term).toMatchObject({ prepay_invoice_id: made.body.invoice.id, status: 'payment_pending', prepay_amount: '400.00', plan_label: 'Quarterly Pest Control Annual Prepay' });
     expect([sent, (await row('invoices', made.body.invoice.id)).status]).toEqual([[], 'draft']);
     expect((await call('POST', `/invoices/${made.body.invoice.id}/send`, { firstDelivery: true })).status).toBe(200);
@@ -1058,6 +1060,14 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const paid = await household();
     expect((await call('POST', `/customers/${paid}/annual-prepay`, { ...YEAR, method: 'zelle' })).status).toBe(409);
     expect((await call('POST', `/customers/${paid}/annual-prepay`, YEAR)).status).toBe(409);
+    // No start: sent twice it would be next year's too. No whole cent: a year nobody can pay. Two plans: it could pay for either.
+    for (const [path, more] of PREPAYS) {
+      for (const [fields, why] of [[{ termStart: undefined }, /date the year starts/], [{ amount: 0.001 }, /Enter an amount/]]) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more, ...fields })).body.error).toMatch(why);
+    }
+    const plans = await db('scheduled_services').insert([1, 2].map(() => ({ customer_id: paid, technician_id: me.id, scheduled_date: days(30), service_type: 'Quarterly Pest Control', status: 'pending', is_recurring: true }))).returning('id');
+    for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more })).body.error).toMatch(/more than one Quarterly Pest Control plan/);
+    await db('scheduled_services').whereIn('id', plans.map(({ id }) => id)).del();
+    expect(await billsOf(paid)).toEqual([]);
     expect(await call('POST', `/customers/${paid}/annual-prepay`, { ...YEAR, method: 'check', reference: '1042' })).toMatchObject({ status: 201, body: { success: true, sendNext: false } });
     expect(await termsOf(paid)).toEqual([expect.objectContaining({ status: 'active' })]);
     expect(await billsOf(paid)).toEqual([expect.objectContaining({ status: 'paid', payment_method: 'check', payment_reference: '1042' })]);
@@ -1171,6 +1181,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('annual_prepay_terms').where({ id: loose.id }).update({ prepay_invoice_id: null, status: 'cancelled' });
     expect((await mark()).body.error).toMatch(/awaiting the customer's signature/);
     await db('estimates').where({ id: agreement.id }).del();
+    const twins = await db('scheduled_services').insert([1, 2].map(() => ({ customer_id: customerId, technician_id: me.id, scheduled_date: days(30), service_type: 'Quarterly Pest Control', status: 'pending', is_recurring: true }))).returning('id');
+    expect((await mark()).body.error).toMatch(/more than one Quarterly Pest Control plan/);
+    await db('scheduled_services').whereIn('id', twins.map(({ id }) => id)).del();
     // The bill of a finished visit of a year, before either side names the other.
     const [ofYear] = await db('scheduled_services').where({ customer_id: customerId }).select('id');
     await db('annual_prepay_terms').where({ id: loose.id }).update({ prepay_invoice_id: null });
@@ -1201,7 +1214,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
 
     expect(await mark({ monthlyRate: 1 })).toEqual({ status: 200, body: { ok: true } });
     expect(await termsOf(customerId)).toEqual([expect.objectContaining({ prepay_amount: '400.00', monthly_rate: null, status: 'payment_pending' })]);
-    expect((await call('GET', `/invoices/${mine.id}?full=1`)).body.annual_prepay).toMatchObject({ coverageServiceType: 'Quarterly Pest Control', coverageVisitCount: 4, termStart: expect.stringMatching(new RegExp(`^${etDateString()}`)) });
+    expect((await call('GET', `/invoices/${mine.id}?full=1`)).body.annual_prepay).toMatchObject({ coverageServiceType: 'Quarterly Pest Control', coverageVisitCount: 4, termStart: expect.stringMatching(new RegExp(`^${etDateString()}`)), removable: true });
     expect((await mark()).body.error).toMatch(/already has a prepaid year/);
 
     await giveAway(mine);

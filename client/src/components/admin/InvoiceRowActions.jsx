@@ -52,7 +52,7 @@ function takeBackItems({ inv, can, canCollect, canUndoPayment, isAdmin, busy, on
 // A technician's bill becomes a prepaid year only while nothing is paid on it. One that is a year already still opens.
 function opensPrepay(inv, can, isAdmin) {
   if (isAdmin) return true;
-  return !can.readOnly && !inv.active_payment_plan && (Boolean(inv.annual_prepay_status) || EDITABLE_STATUSES.has(inv.status));
+  return !can.readOnly && !inv.active_payment_plan && (Boolean(inv.annual_prepay_status) || (EDITABLE_STATUSES.has(inv.status) && ![inv.credit_applied, inv.amount_paid].some(Number)));
 }
 
 function moreItems(props) {
