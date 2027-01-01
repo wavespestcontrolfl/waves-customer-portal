@@ -36,6 +36,7 @@ const JOBS = [
   { id: 'alerts-daily-audit', title: 'Alerts: daily check', time: '08:11', hours: 3 },
   { id: 'weekly-ai-mistakes', title: 'Weekly fixes for repeated AI mistakes', weekday: 0, time: '05:23', hours: 12 },
   { id: 'weekly-agent-health', title: 'Weekly: full agent health check', weekday: 1, time: '05:34', hours: 3 },
+  { id: 'weekly-speed', title: 'Weekly: what got slower', weekday: 1, time: '05:52', hours: 3 },
   { id: 'docs-monday-score', title: 'Docs: Monday score', weekday: 1, time: '06:44', hours: 2 },
   { id: 'weekly-unused-code', title: 'Weekly cleanup of unused code', weekday: 2, time: '02:17', hours: 12 },
   { id: 'docs-weekly-area', title: 'Docs: weekly deep check of one area', weekday: 3, time: '03:40', hours: 6 },

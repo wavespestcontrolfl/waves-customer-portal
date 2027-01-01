@@ -16,10 +16,14 @@ Safety comes first: money and customer-message buttons stay locked until the dat
 | Rule | Check |
 | --- | --- |
 | 1 and 3, requests | `npm run qa:e2e`, step `screens-open-with-few-requests`, in the full tests before every merge. It opens every admin screen in `client/src/App.jsx` and the main customer pages, and fails over 3 requests, on a repeated one, or when a read fails. What the admin menu asks for on every screen is not counted. |
+| 4, code | `node scripts/check-screen-sizes.js`, after the client build in the full tests. It adds up the code each screen or panel loads, and fails a new one over 500 kB. |
 | 1, loading | `server/tests/loading-screen-ratchet.test.js` |
 | 1 and 5, live | The server log line `[admin-timing] slow request` names the lookups, the time and `longestStallMs`. Admin and technician requests only. |
+| 1 and 5, weekly | The job [what got slower](claude-jobs/weekly-speed.md), each Monday. It reports to Agents, Waiting. |
 | The rest | The reviewer, from `AGENTS.md` |
 
 Test data is small, so these checks cannot show one lookup for each row, or a slow answer. Rule 2 is for that.
 
 **Older screens** over the limit are in `scripts/qa/screen-request-limits.json`, each with the number it sends today. Never raise a number or add a line. Lower it in the PR that makes the screen lighter; the step's result names the ones that can go down. A new customer page is added to `customerScreens` in the step.
+
+**Heavier screens** are in `scripts/screen-sizes.json` with today's size, and may grow by 5 percent. The same rule: never raise a number, and lower it when the check says so. To make one lighter, load a part only when it is opened, and keep a shared helper out of a large screen's file: whoever uses the helper loads the whole screen.

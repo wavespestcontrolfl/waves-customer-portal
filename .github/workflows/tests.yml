@@ -1036,6 +1036,9 @@ jobs:
         # Vite production compilation catches chunking, CSS/import, and
         # service-worker asset failures that the jsdom test runtime cannot.
         run: npm run build
+      - name: No screen got much heavier
+        # docs/speed-rules.md. Reads the build above.
+        run: node scripts/check-screen-sizes.js
 
   # The whole client suite (1,710 files) as three parallel shards. Four until
   # 2026-12-24: each one spends half a minute on setup, and all of them wait for
