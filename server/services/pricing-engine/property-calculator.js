@@ -15,16 +15,15 @@ function calculateFootprint(homeSqFt, stories) {
 }
 
 // The first floor the county drew (`firstFloor`, left by a property lookup: property-lookup/termite-bait-walls.js, owner 2027-01-01),
-// or 0. It describes this home only while the size and the story count are still the lookup's; a typed one goes back to the
+// or 0. It describes this home only while the size and the story count are exactly the lookup's; a typed one goes back to the
 // split. A quote saved without it replays on the split it was sold on.
-const FIRST_FLOOR_HOME_TOLERANCE = 0.02;
 const NOT_ONE_WHOLE_HOME = /condo|town|duplex|triplex|quad|attached|multi|villa|apartment|commercial/i;
 function countyFirstFloorSqFt(input) {
   const sqFt = toPositiveNumber(input.firstFloor?.sqFt);
   const living = toPositiveNumber(input.firstFloor?.livingSqFt);
   const wholeHome = input.isCommercial !== true && input.unitScoped !== true && input.footprintUnknown !== true
     && !NOT_ONE_WHOLE_HOME.test(String(input.propertyType || ''));
-  const sameHome = Math.abs(living - toPositiveNumber(input.homeSqFt)) <= living * FIRST_FLOOR_HOME_TOLERANCE
+  const sameHome = living === toPositiveNumber(input.homeSqFt)
     && Number(input.firstFloor?.stories) === (Number(input.stories) || 1);
   return wholeHome && sqFt < living && sameHome ? sqFt : 0;
 }
@@ -828,7 +827,7 @@ function calculatePropertyProfile(input) {
 }
 
 module.exports = {
-  calculateFootprint, countyFirstFloorSqFt, estimateHardscape, calculateComplexityScore,
+  calculateFootprint, countyFirstFloorSqFt, resolveGroundFootprint, estimateHardscape, calculateComplexityScore,
   estimateLawnSqFt, computeTurfArea, toNonNegativeNumber,
   estimateBedArea, treeShrubBedBasisSqFt, calculatePerimeter,
   getLotCategory, getMosquitoTreatableCategory, deriveMosquitoLotCategoryFromArea,

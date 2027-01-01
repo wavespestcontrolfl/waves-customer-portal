@@ -91,8 +91,9 @@ function quotedPalmTreatmentCount(data, inp, eng, draftEng = {}) {
 function groundFloorSizes(inputs, profiles) {
   const all = [...inputs, ...profiles];
   if (all.some((source) => /condo/i.test(source.propertyType || '') || source.footprintUnknown === true)) return [];
-  const firstFloor = all.map(require('./pricing-engine/property-calculator').countyFirstFloorSqFt).find((size) => size > 0);
-  if (firstFloor) return [firstFloor];
+  const { countyFirstFloorSqFt, resolveGroundFootprint } = require('./pricing-engine/property-calculator');
+  const drawn = all.find((source) => countyFirstFloorSqFt(source) > 0);
+  if (drawn) return [resolveGroundFootprint(drawn)];
   const living = (source) => Number(source.homeSqFt ?? source.livingAreaSqFt);
   // The estimator form saves the lookup's guessed floor count with no mark on it; the profile beside it says it was a guess.
   const guessed = all.filter((source) => source.storiesSource === 'default').map((source) => Number(source.stories) || 1);

@@ -238,14 +238,17 @@ function baitStamp(home, walls, result) {
 // Only a home with living area upstairs needs it. The story count is the lookup's: a count typed over it later drops the stamp.
 function floorStamp(home, walls, { enriched }) {
   const sqFt = positive(walls.firstFloorSqFt);
-  if (!sqFt || sqFt >= home.livingSqFt) return {};
-  return { firstFloor: { sqFt, livingSqFt: home.livingSqFt, stories: positive(enriched.stories) || 1 } };
+  const livingSqFt = positive(enriched.homeSqFt); // the size this lookup hands out, so a price can tell a typed one
+  if (!sqFt || sqFt >= livingSqFt) return {};
+  return { firstFloor: { sqFt, livingSqFt, stories: positive(enriched.stories) || 1 } };
 }
 
 // What this caller declared, with the gates as they are now.
 function wantedFrom(options, home, result) {
   return {
-    wantsFloor: options.countyFirstFloor === true && require('../../config/feature-gates').countyFirstFloorLive(),
+    // A home sized from anything but the county's living area keeps the split: the drawing adds up to another size.
+    wantsFloor: options.countyFirstFloor === true && require('../../config/feature-gates').countyFirstFloorLive()
+      && Math.abs(Number(result.enriched.homeSqFt) - home.livingSqFt) <= home.livingSqFt * 0.02,
     wantsBait: options.termiteBaitWalls === true && COUNTIES[home.county].canQuote(result),
   };
 }

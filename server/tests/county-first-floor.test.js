@@ -51,7 +51,7 @@ describe('the lookup', () => {
   const PARCEL = { situsAddress: '1 TEST ST', situsCity: 'UNINCORPORATED', situsZip: '34205', county: 'Manatee', paoParcelId: 'P1', livingAreaSqft: 2600, firstFloorUnderRoofSqft: 1600, residentialUnits: 1, polygon: null };
   const home = (record = {}, enriched = {}) => ({
     propertyRecord: { propertyType: 'Single Family', _parcel: PARCEL, ...record },
-    enriched: { propertyType: 'Single Family', aiConfidence: 90, stories: 2, ...enriched },
+    enriched: { propertyType: 'Single Family', aiConfidence: 90, homeSqFt: 2600, stories: 2, ...enriched },
     satellite: { lat: 27.4, lng: -82.5 }, aiAnalysis: {}, meta: { attemptId: 'A1', cachedAt: null },
   });
   const run = (result = home(), options = { countyFirstFloor: true }) => withCountyDrawing(ADDRESS, result, options);
@@ -94,6 +94,7 @@ describe('the lookup', () => {
   test.each([
     ['the gate is off', () => { delete process.env.GATE_COUNTY_FIRST_FLOOR; return run(); }],
     ['the caller did not declare it', () => run(home(), {})],
+    ['the home size in use is not the county\'s', () => run(home({}, { homeSqFt: 2900 }))],
     ['the home is a townhome', () => run(home({}, { propertyType: 'Townhome' }))],
     ['a cache-only caller finds nothing kept', () => run(home(), { countyFirstFloor: true, cacheOnly: true })],
   ])('keeps the split, with no request, when %s', async (_name, ask) => {
@@ -122,10 +123,32 @@ describe('the price', () => {
     expect(pest({ firstFloor, footprintSqFt: 1700 })).toBe(pest({ footprintSqFt: 1700 }));
   });
   test.each([
-    ['a typed home size', { homeSqFt: 3400 }], ['a typed story count', { stories: 1 }], ['a townhome', { propertyType: 'townhome' }],
+    ['a typed home size', { homeSqFt: 3400 }], ['a home size typed 50 sq ft larger', { homeSqFt: 3250 }], ['a typed story count', { stories: 1 }], ['a townhome', { propertyType: 'townhome' }],
     ['one unit', { unitScoped: true }], ['a size that is not under the whole home', { firstFloor: { ...firstFloor, sqFt: 3300 } }],
   ])('%s prices as it did before', (_name, more) => {
     expect(pest({ firstFloor, ...more })).toBe(pest({ ...more, firstFloor: undefined }));
+  });
+  test('a whole-home rodent seal is sized on it, a measured footprint or a size typed for the seal wins', () => {
+    process.env.GATE_EXCLUSION_WHOLE_HOME = 'true';
+    const seal = (more, exclusion = {}) => generateEstimate({
+      ...HOME, homeSqFt: 4200, services: { exclusion: { pricingVersion: 'v2', sealScope: 'whole_home', simple: 1, ...exclusion } }, ...more,
+    }).lineItems.find((line) => /exclusion/.test(line.service)).price;
+    const floor = { firstFloor: { sqFt: 2800, livingSqFt: 4200, stories: 2 } };
+    try {
+      expect(seal({ footprintSqFt: 2800 })).toBeGreaterThan(seal({}));
+      expect(seal(floor)).toBe(seal({ footprintSqFt: 2800 }));
+      expect(seal({ ...floor, footprintSqFt: 2100 })).toBe(seal({ footprintSqFt: 2800 }));
+      expect(seal({ ...floor, footprintSqFt: 2000 })).toBe(seal({ footprintSqFt: 2000 }));
+      expect(seal(floor, { homeSqFt: 3000 })).toBe(seal({}, { homeSqFt: 3000 }));
+      expect(seal({ ...floor, footprintUnknown: true })).toBe(seal({ footprintUnknown: true }));
+    } finally { delete process.env.GATE_EXCLUSION_WHOLE_HOME; }
+  });
+  test('the visit is sized on the floor the quote was priced on', () => {
+    const { extractEstimateSizing } = require('../services/property-sizing-sync');
+    const sized = (more) => extractEstimateSizing({ engineInputs: { ...HOME, firstFloor, ...more } }).groundSqFt;
+    expect(sized({})).toBe(2000);
+    expect(sized({ footprintSqFt: 1600 })).toBe(2000);
+    expect(sized({ footprintSqFt: 1700 })).toBe(1700);
   });
   test('the estimate tool\'s request carries it to the engine', () => {
     const profile = { homeSqFt: 3200, stories: 2, lotSqFt: 9000, footprint: 1600, propertyType: 'Single Family', firstFloor };
