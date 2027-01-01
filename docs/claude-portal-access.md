@@ -2,7 +2,7 @@
 
 The owner turns this on in Settings > Account > Access and saves the key as a network secret for `portal.wavespestcontrol.com`. The secret is added to the request on its way out. Never ask for the key in chat, print it or put it in a file.
 
-Each cloud environment has its own key, named after it on that card. Renewing or deleting one leaves the others working. Never tell the owner to save one key in two environments.
+Each cloud environment has its own key, named after it on that card. Renewing or deleting one leaves the others working. Never tell the owner to save one key in two environments. A key has no end date (owner 2026-12-31), so never tell him one is about to run out. It works until he renews or deletes it, turns Claude off, changes his password or loses the owner login.
 
 It looks things up, and it makes changes in one of two ways. The owner picks which with "Ask me first" on the same card:
 
@@ -15,7 +15,7 @@ ask '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | jq -r '.result.tools[] | 
 ask '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"query_customers","arguments":{"search":"Example"}}}' | jq -r '.result.content[0].text'
 ```
 
-- 401: this session has no key, or the key was renewed, deleted, switched off or ran out. Do not stop there or ask the owner what the portal holds. Get in, in this order:
+- 401: this session has no key, or the key was renewed, deleted or switched off, or his password changed. Do not stop there or ask the owner what the portal holds. Get in, in this order:
   1. In a cloud session, `get_environment` shows whether this environment has a network secret for the portal. If not, `list_environments` and look for a saved one that does (one is set up for this repository). Ask to move with `switch_environment`; the owner gets an approval prompt. Then try again.
   2. No environment has it: ask with `request_credential` for `portal.wavespestcontrol.com`. The owner gets a secure form.
   3. The key is there and still refused, or those tools are missing: tell the owner to open Settings > Account > Access, renew the key named after this environment (or create it) and save it in this environment. Say what you need to look up.

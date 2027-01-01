@@ -98,7 +98,7 @@ function NewKey({ value, onClose }) {
 function ClaudeKey({ keyInfo, busy, onRenew, onDelete }) {
   return (
     <div role="group" aria-label={keyInfo.name} className="border-t border-hairline border-zinc-200 py-2">
-      <Line label={<span className="break-words font-medium">{keyInfo.name}</span>}><span className="shrink-0 text-ink-primary">Ends {formatETDate(keyInfo.endsAt, DAY)}</span></Line>
+      <Line label={<span className="break-words font-medium">{keyInfo.name}</span>}><span className="shrink-0 text-ink-primary">{keyInfo.endsAt ? `Ends ${formatETDate(keyInfo.endsAt, DAY)}` : "No end date"}</span></Line>
       {keyInfo.cardsOnly && <Line label="Can only ask" />}
       {keyInfo.lastUsedAt && <Line label="Last used"><span className="text-ink-primary">{formatETDateTime(keyInfo.lastUsedAt, MOMENT)}</span></Line>}
       <div className="flex gap-2 py-2">

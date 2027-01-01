@@ -13,7 +13,7 @@ afterEach(_resetAdminReadCacheForTests);
 let server;
 const reply = (status, body = {}) => ({ ok: status < 300, status, json: async () => body });
 const area = (id, label, on = true) => ({ id, label, on });
-const KEY = { id: 'k1', name: 'Default', cardsOnly: false, endsAt: '2027-01-27T17:00:00Z', lastUsedAt: null };
+const KEY = { id: 'k1', name: 'Default', cardsOnly: false, endsAt: null, lastUsedAt: null };
 
 beforeEach(() => {
   server = { status: 200, phones: [], access: { on: true, changes: true, asksFirst: true, keys: [], areas: [area('money', 'Money'), area('staff', 'Staff', false)], connections: [area('stripe', 'Stripe'), area('twilio', 'Twilio', false)] }, sent: [] };
@@ -56,7 +56,16 @@ it('makes a key, shows it once to copy, and forgets it when closed', async () =>
   expect(writeText).toHaveBeenCalledWith('the-secret-key');
   fireEvent.click(screen.getByRole('button', { name: /close/i }));
   expect(screen.queryByDisplayValue('the-secret-key')).toBeNull();
-  expect(screen.getByText('Ends Jan 27, 2027')).toBeVisible();
+  expect(screen.getByText('No end date')).toBeVisible();
+});
+
+it('keeps the day on a key that ran out, and still shows when each key was last used', async () => {
+  server.access.keys = [{ ...KEY, lastUsedAt: '2026-12-31T17:00:00Z' }, { ...KEY, id: 'k2', name: 'Old', endsAt: '2026-12-30T17:00:00Z' }];
+  render(<AccessCard />);
+  const live = within(await screen.findByRole('group', { name: 'Default' }));
+  expect(live.getByText('No end date')).toBeVisible();
+  expect(live.getByText(/^Dec 31, 12:00/)).toBeVisible();
+  expect(within(screen.getByRole('group', { name: 'Old' })).getByText('Ends Dec 30, 2026')).toBeVisible();
 });
 
 it('makes a key that can only ask, and says so on it', async () => {
