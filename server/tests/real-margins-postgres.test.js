@@ -180,7 +180,7 @@ postgres('real margins (live Postgres)', () => {
     await visit('2026-12-01', 'Lawn Care Service', { labor_cost: 40, drive_cost: 8, total_cost: 48, revenue: 100 });
     await visit('2026-12-01', 'Mosquito Service', { labor_cost: 40, drive_cost: 0, total_cost: 40, revenue: 100 }, { leg: { drive_minutes: 30, drive_miles: 10 } });
     const margins = await read();
-    expect(serviceOf(margins, 'lawn')).toMatchObject({ driveMinutes: 24, trips: 1, trackedTrips: 0 });
+    expect(serviceOf(margins, 'lawn')).toMatchObject({ driveMinutes: 12, trips: 1, trackedTrips: 0 });
     expect(serviceOf(margins, 'mosquito')).toMatchObject({ driveMinutes: 0, trips: 0, trackedTrips: 0 });
   });
 

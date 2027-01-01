@@ -214,7 +214,7 @@ postgres('planned margins (live Postgres)', () => {
   it('counts the trap check of a trapping job as one of its visits', async () => {
     await visits(3, 350, 'Rodent Trapping Service');
     await visits(1, 0, 'Rodent Trapping Follow-Up Visit Service');
-    expect((await row('rodent_trapping')).made).toMatchObject({ visits: 4, unbilled: 1, price: 262.5, minutes: 60, driveMinutes: 24, products: 9 });
+    expect((await row('rodent_trapping')).made).toMatchObject({ visits: 4, unbilled: 1, price: 262.5, minutes: 60, driveMinutes: 12, products: 9 });
   });
 
   it('counts the visits billed $0 in what was made', async () => {
@@ -224,7 +224,7 @@ postgres('planned margins (live Postgres)', () => {
     const { made } = await row('pest_quarterly');
     // Twelve visits billed $900: $75 each, less 84 minutes at the rate and $9 of products.
     const { labor, drive } = made;
-    expect(made).toMatchObject({ visits: 12, unbilled: 3, price: 75, minutes: 60, driveMinutes: 24, products: 9 });
+    expect(made).toMatchObject({ visits: 12, unbilled: 3, price: 75, minutes: 60, driveMinutes: 12, products: 9 });
     expect(made.kept).toBeCloseTo(75 - labor - drive - 9, 1);
     expect(made.marginPct).toBeCloseTo((made.kept / 75) * 100, 1);
     expect((await row('flea')).made).toBeNull();

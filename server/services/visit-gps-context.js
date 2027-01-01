@@ -44,6 +44,7 @@ function completedVisitQuery(conn, { requireVehicle = true } = {}) {
     .leftJoin('customer_properties as p', function joinPrimary() {
       this.on('p.customer_id', '=', 'c.id').andOnVal('p.active', '=', true).andOnVal('p.is_primary', '=', true);
     })
+    .leftJoin('customer_properties as v', 'v.id', 's.property_id')
     .where('s.status', 'completed')
     .whereNull('c.deleted_at')
     .orderBy('s.completed_at', 'desc').orderBy('s.id')
@@ -58,6 +59,7 @@ function completedVisitQuery(conn, { requireVehicle = true } = {}) {
       'p.id as primary_property_id', 'p.address_line1 as primary_address_line1', 'p.address_line2 as primary_address_line2',
       'p.city as primary_city', 'p.state as primary_state', 'p.zip as primary_zip',
       'p.latitude as primary_latitude', 'p.longitude as primary_longitude', 't.bouncie_imei',
+      'v.latitude as visit_property_latitude', 'v.longitude as visit_property_longitude',
     );
   return requireVehicle ? query.whereRaw("NULLIF(btrim(t.bouncie_imei), '') IS NOT NULL") : query;
 }
