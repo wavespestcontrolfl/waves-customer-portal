@@ -20,16 +20,16 @@ describe('mosquito & misting audit cleanup', () => {
 
   test('priceMosquito exposes size-scaled diagnostic labor/margin without mutating costs or manualReviewReasons', () => {
     const small = priceMosquito({ lotSqFt: 8000, homeSqFt: 1800 });
-    // The reported cost uses the owner's standard minutes; the diagnostic uses scheduling's. Both add 10 of drive.
-    expect(small.costs.laborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (25 + 10) / 60));
+    // The reported cost uses the owner's standard minutes; the diagnostic uses scheduling's. Both add the drive reports use.
+    expect(small.costs.laborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (25 + GLOBAL.REPORTING_DRIVE_MINUTES) / 60));
     expect(small.diagnosticEstimatedMinutes).toBe(27);
-    expect(small.diagnosticLaborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (27 + 10) / 60));
+    expect(small.diagnosticLaborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (27 + GLOBAL.REPORTING_DRIVE_MINUTES) / 60));
     expect(small.diagnosticMargin).toBeLessThan(small.margin);
 
     const large = priceMosquito({ lotSqFt: 87120, homeSqFt: 3000 });
-    expect(large.costs.laborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * ((190 + 8 * 195) / 9 + 10) / 60));
+    expect(large.costs.laborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * ((190 + 8 * 195) / 9 + GLOBAL.REPORTING_DRIVE_MINUTES) / 60));
     expect(large.diagnosticEstimatedMinutes).toBeGreaterThan(30);
-    expect(large.diagnosticLaborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (large.diagnosticEstimatedMinutes + 10) / 60));
+    expect(large.diagnosticLaborPerVisit).toBe(round2(GLOBAL.LABOR_RATE * (large.diagnosticEstimatedMinutes + GLOBAL.REPORTING_DRIVE_MINUTES) / 60));
     expect(large.diagnosticMarginFloorOk).toBe(large.diagnosticMargin >= GLOBAL.MARGIN_FLOOR);
     expect(large.manualReviewReasons).not.toContain('margin_below_floor');
   });

@@ -18,7 +18,7 @@ const MONTH_LIMIT = 900;
 const SHOWN = 3;
 const TIMEOUT_MS = 6000;
 const MAX_LINE_STOPS = 10; // more is a dearer Google price
-// What a station costs the day: what the tank needs (a Ford Transit holds about 25 gallons), and a minute of a technician and a truck.
+// What a station costs the day: what the tank needs (the Transit holds 25 gallons, owner 2027-01-01), and a minute of a technician and a truck.
 const TANK_GALLONS = 25;
 const DOLLARS_PER_MINUTE = 0.5;
 const OLD_PRICE_MS = 7 * 24 * 60 * 60 * 1000;
@@ -102,4 +102,4 @@ async function findStations(day, { percent, now = new Date(), conn = db } = {}) 
   }
 }
 
-module.exports = { MONTH_LIMIT, ask, available, findStations, mapsKey, waypoint, _test: { rankStations, regularPrice } };
+module.exports = { MONTH_LIMIT, TANK_GALLONS, ask, available, findStations, mapsKey, waypoint, _test: { rankStations, regularPrice } };

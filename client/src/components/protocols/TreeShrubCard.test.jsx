@@ -37,14 +37,17 @@ it("walks the home's own amounts from Bring to the next visit", () => {
   expect(part("Next visit").getByText("March 4")).toBeInTheDocument();
 });
 
-it("brings the blower only to spread granules, and safety glasses only for a product whose label asks for them", () => {
+it("brings no blower and pulls no weeds, and brings safety glasses only for a product whose label asks for them", () => {
   show();
-  expect(part("Spread").getByText("Leaf blower")).toBeInTheDocument();
+  expect(screen.queryByText("Leaf blower")).toBeNull();
   expect(part("Site").getByText("Yard sign")).toBeInTheDocument();
   expect(screen.queryByText("Safety glasses")).toBeNull();
+  step("Check");
+  expect(screen.queryByText(/weeds/i)).toBeNull();
+  step("Spread");
+  expect(screen.getByText("Any on pavement: sweep it back into the bed")).toBeInTheDocument();
   cleanup();
   show({ spread: [], finds: [find("Whitefly"), find("Root rot on file", { name: "Reliant", eyewear: true })] });
-  expect(screen.queryByText("Leaf blower")).toBeNull();
   expect(part("Safety").getByText("Only for Reliant")).toBeInTheDocument();
   step("Treat");
   fireEvent.click(screen.getByRole("button", { name: /Root rot/ }));
@@ -120,7 +123,7 @@ it("shows the rate and every palm size with no home behind it", () => {
   show({ home: null, spread: [{ ...snapshot, lb: null, scoops: null }, { ...palm, lb: null, scoops: null }], nextDay: undefined });
   expect(part("Spread, if due").getByText("Snapshot 2.5TG")).toBeInTheDocument();
   step("Spread");
-  expect(part("Only if due").getByText("60 days since the last, once a quarter")).toBeInTheDocument();
+  expect(part("Only if due").getByText("Plans sold before 2027 only. 60 days since the last, once a quarter")).toBeInTheDocument();
   expect(part("Only if due").getByText("3 months since the last")).toBeInTheDocument();
   expect(part("Weed barrier").getByText("1 cup per 100 sq ft")).toBeInTheDocument();
   expect(part("Palm food").getByText("½ scoop each")).toBeInTheDocument();
