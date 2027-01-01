@@ -44,10 +44,10 @@ function legacyChannels(prefs = {}, category, emailAvailable) {
   // switch never does (owner ruling 2026-09-26: payment emails cannot be
   // turned off).
   if (category === 'billing') {
-    if (legacy === 'email') return emailAvailable ? ['email'] : ['sms'];
-    if (legacy === 'both') return emailAvailable ? ['email', 'sms'] : ['sms'];
     if (legacy === 'push') return ['push'];
-    return ['sms'];
+    if (!emailAvailable) return ['sms'];
+    // Untouched is Both: these notices already send their own email when no array was picked (owner 2027-01-01).
+    return legacy === 'email' ? ['email'] : ['email', 'sms'];
   }
 
   if (category === 'payment_receipt') {

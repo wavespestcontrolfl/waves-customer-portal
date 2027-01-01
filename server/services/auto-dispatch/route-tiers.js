@@ -39,7 +39,7 @@
  *     visit no longer keeps — which blocks every day move (DRIFT_ANCHOR_STALE)
  *     or pulls the visit back toward the old date. Read from source 1 alone.
  *   - Destination legality: no move may LAND a visit under
- *     MIN_DESTINATION_DAYS_OUT (5) days from today. Moving later is always
+ *     MIN_DESTINATION_DAYS_OUT (4) days from today. Moving later is always
  *     fine; moving earlier only while the destination stays >= 5 days away.
  *   - Reminder freeze is FAIL CLOSED: if the reminder-sent status cannot be
  *     read for a visit, the visit is treated as frozen.
@@ -71,7 +71,7 @@ const TIER1_RADIUS_DAYS = 5;
 const TIER2_MIN_DAYS_OUT = 7;
 const TIER2_RADIUS_DAYS = 3;
 const DRIFT_BUDGET_DAYS = 5;
-const MIN_DESTINATION_DAYS_OUT = 5;
+const MIN_DESTINATION_DAYS_OUT = 4; // owner 2027-01-01, "loosen it to 4" (was 5)
 const FREEZE_HOURS = 72;
 // Owner 2026-11-03 ("bring the 24 hr in and remove the 72 hr"): the night
 // passes' lock moves to the 24-hour reminder. The constants above and below are

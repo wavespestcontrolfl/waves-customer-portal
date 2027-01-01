@@ -12697,7 +12697,7 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                   const ws = updates.window_start || svc.window_start;
                   const we = updates.window_end || svc.window_end;
                   return ws ? (we ? `${ws}-${we}` : String(ws)) : null;
-                })(),
+                })(), occurrence_technician_id: bulkCommittedRows[0].technician_id,
               });
               callFollowUpShiftFrom = svc.scheduled_date;
               // prevDate (the normalized observed date) is hoisted above the
@@ -17039,6 +17039,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // The edited visit's add-ons are judged at the destination as the save will leave them (its rows are replaced below).
       // (It rides the plan: `editedVisit`, read by appointment-address assertAreaAddOnLimitsAtDestination.)
       if (addressPlan) addressPlan.editedVisit = { id: req.params.id, ownKey: updates.service_key_snapshot, scheduledDate: updates.scheduled_date, rowKeys: Array.isArray(replaceAddons) ? replaceAddons.map((line) => line && line.serviceKey) : undefined };
+      await require('../services/linked-left-behind').keepOldSlot(trx, req.params.id, updates, req.technicianId);
       if (addressPlan) addressUpdatedIds = await applyAppointmentAddress(trx, addressPlan, req.technicianId);
 
       if (reassignSeenVisitId !== undefined) await assertStillUnsharedForReassign(trx, req.params.id, reassignSeenVisitId);
@@ -17620,9 +17621,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         // visit 1's moves: the reschedule_log row is the marker the parent
         // shift hook reads (call-booking-catalog).
         const pkgDateBefore = updates.scheduled_date
-          ? await trx('scheduled_services').where({ id: req.params.id, source_action: 'package_followup_auto' })
-            .first('customer_id', 'scheduled_date')
-          : null;
+          && await trx('scheduled_services').where({ id: req.params.id, source_action: 'package_followup_auto' }).first('customer_id', 'scheduled_date');
         await assertAreaAddOnEdit(trx, req.params.id, { updates, replaceAddons, addressPlan });
         await assertRefillPropertyCurrent(trx, req.params.id, { replaceAddons, updates });
         await areaAddOnRows.clearOwnAreaAddOnScopeOnServiceChange(trx, req.params.id, updates);

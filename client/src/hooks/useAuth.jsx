@@ -1,6 +1,7 @@
 import { useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { AuthContext } from './authContext';
 import api from '../utils/api';
+import { opensHome } from '../utils/homeOpening';
 import { deactivateNativePushToken, flushNativePushToken, repostNativePushToken } from '../native/nativePush';
 import { clearNativeBadge } from '../native/nativeBadge';
 import { endVisitCards } from '../native/visitCard';
@@ -231,10 +232,9 @@ export function AuthProvider({ children }) {
     const token = localStorage.getItem('waves_token');
     if (token) {
       api.adoptTokens(token, localStorage.getItem('waves_refresh_token'));
-      // Weak signal: paint the last saved home screen at once when it belongs
-      // to THIS login (same customer, session family, property, actor; under
-      // 30 days old). It is part of this mount's epoch: loadCustomer below
-      // replaces it, or a 401/403 deletes it and signs out.
+      // Weak signal: paint the last saved home screen at once when it belongs to THIS login (same customer,
+      // session family, property, actor; under 30 days old). It is part of this mount's epoch: loadCustomer
+      // below replaces it, or a 401/403 deletes it and signs out.
       const saved = readHomeSnapshot(token);
       if (saved) {
         customerRef.current = saved.customer;
@@ -244,15 +244,14 @@ export function AuthProvider({ children }) {
         setCustomerSaved(true);
         setLoading(false);
       }
+      if (opensHome(window.location) && !tokenContactKey(token)) api.startHomeOpening();
       loadCustomer();
     } else {
       clearSavedHome();
       void clearNativeBadge();
       setLoading(false);
     }
-    return () => {
-      if (retryTimer.current) clearTimeout(retryTimer.current);
-    };
+    return () => clearTimeout(retryTimer.current);
   }, []);
 
   // The list could not be read: scope the session from what /auth/me

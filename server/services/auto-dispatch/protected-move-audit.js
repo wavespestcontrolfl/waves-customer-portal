@@ -214,7 +214,9 @@ async function loadPriorSignupEmailProtectedItems(conn, rootItems, fallbackBefor
 }
 
 function protectedMoveEntry(r, protectedItems, sourceLabel) {
-  const firstVisit = isRecurringFirstVisit(r);
+  // A first visit may change its hour inside its day (owner 2027-01-01); only a new day is a broken rule.
+  const firstVisit = isRecurringFirstVisit(r)
+    && fmtDate(r.old_scheduled_date || r.service_date) !== fmtDate(r.new_scheduled_date || r.service_date);
   const signupEmailed = r != null && r.recurring_parent_id == null && protectedItems.has(r);
   if (!firstVisit && !signupEmailed) return null;
   const reason = firstVisit && signupEmailed
