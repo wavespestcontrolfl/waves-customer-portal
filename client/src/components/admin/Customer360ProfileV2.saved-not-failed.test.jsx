@@ -239,6 +239,6 @@ describe('Saved work on the customer record never reads as failed', () => {
   it('shows the billing arrangement the server works out, not a guess from the plan name', async () => {
     installFetch({ record: { customer: { billingMode: null, tier: 'One-Time', billingLane: 'per_visit' } } });
     await openRecord('billing');
-    expect(await screen.findByLabelText('Pays')).toHaveDisplayValue('Per visit (not set)');
+    expect(await screen.findByLabelText('Pays')).toHaveDisplayValue('Not set: per visit');
   });
 });

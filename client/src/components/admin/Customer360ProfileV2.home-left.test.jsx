@@ -38,7 +38,7 @@ it('drops the open edits of another home when it leaves the list, so they are ne
   fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Both homes' }));
   fireEvent.click(await screen.findByRole('button', { name: 'Lake house' }));
-  const edit = () => screen.getByRole('button', { name: 'Edit Access & Preferences' });
+  const edit = () => screen.getByRole('button', { name: 'Edit access & preferences' });
   await waitFor(() => expect(edit()).toBeEnabled());
   fireEvent.click(edit());
   expect(await screen.findByRole('button', { name: 'Save' })).toBeInTheDocument();

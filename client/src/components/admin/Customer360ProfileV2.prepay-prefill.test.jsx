@@ -409,7 +409,7 @@ describe('Annual prepay invoice: first visit filled from the schedule', () => {
   const PLANS = [{ serviceType: 'Quarterly Pest Control', seriesTotal: 520 }];
   const open = (upcomingScheduled) => {
     render(<AnnualPrepayInvoiceModal customer={BASE_CUSTOMER} activeTerm={null} prepaidPlans={PLANS} annualPrepayTerms={[]} upcomingScheduled={upcomingScheduled} onClose={() => {}} onSaved={() => {}} />);
-    return { date: screen.getByLabelText(/^First visit \(optional\)/), time: screen.getByLabelText(/^First visit time/) };
+    return { date: screen.getByLabelText(/^First visit(?! time)/), time: screen.getByLabelText(/^First visit time/) };
   };
   beforeEach(() => { vi.useFakeTimers({ now: new Date('2026-12-24T16:00:00Z'), toFake: ['Date'] }); });
   afterEach(() => { vi.useRealTimers(); });

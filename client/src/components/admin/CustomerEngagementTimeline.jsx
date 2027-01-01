@@ -156,10 +156,8 @@ export default function CustomerEngagementTimeline({ customerId, adminOnly = tru
               </li>
             );
           })}
-          {events.length === 0 && (
-            <li className="px-3 py-4 text-14 text-ink-secondary">Nothing recorded for this customer yet.</li>
-          )}
         </ul>
+        {events.length === 0 && <p className="px-3 py-4 text-14 text-ink-secondary">Nothing yet</p>}
         {state.hasMore && (
           <div className="flex flex-col sm:flex-row sm:items-center gap-3 border-t border-zinc-200 p-3">
             {pageError && (
