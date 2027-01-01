@@ -30,6 +30,8 @@ const ENV = {
   PAYROLL_AUTO_PAY_MAX_CHECK_DOLLARS: '3000', PAYROLL_AUTO_PAY_MAX_WEEK_DOLLARS: '9000', JWT_SECRET: 'synthetic-test-secret',
 };
 
+const SWITCHES = ['TIME_OFF', 'PAY_LINES', 'PRODUCTION_SHARE', 'COMMISSION_LEDGER', 'REVIEW_BONUS_IMPORT', 'BANK_MATCH'].map((name) => `GATE_PAYROLL_${name}`);
+
 postgres('the automatic pay screen', () => {
   let database;
   let trx;
@@ -37,7 +39,7 @@ postgres('the automatic pay screen', () => {
   let read;
   let alpha;
   const ADMIN = randomUUID();
-  const OLD = Object.fromEntries(Object.keys(ENV).map((key) => [key, process.env[key]]));
+  const OLD = Object.fromEntries([...Object.keys(ENV), ...SWITCHES].map((key) => [key, process.env[key]]));
   const tick = (now) => autoPay.runTick({ now, sendClient: send, readClient: read });
   const look = (now = WED) => screen.overview({ now });
   const week = () => trx('payroll_auto_pay_weeks').where({ week_start: WEEK }).first();
@@ -45,7 +47,7 @@ postgres('the automatic pay screen', () => {
   const ready = async () => { await screen.saveSettings({ stopped: false, check: 2000, week: '4000.00' }, ADMIN, { now: TUE }); await okNow(); };
   const hoursChange = () => trx('time_weekly_summary').where({ technician_id: alpha }).update({ regular_minutes: '2460.00' });
   // The run's real token, also when the screen does not offer Release: the server must refuse by its own rules.
-  const tokenNow = async () => (await payrollRuns.getRun((await trx('payroll_runs').where({ week_start: WEEK }).whereNot({ status: 'voided' }).first('id')).id, trx)).token;
+  const tokenNow = async () => payrollRuns.savedRun(await payrollRuns.liveRunOf(WEEK, trx)).token;
   const release = async (now = WED) => screen.releaseWeek(WEEK, { token: await tokenNow() }, ADMIN, { now });
 
   beforeAll(() => {
@@ -58,6 +60,7 @@ postgres('the automatic pay screen', () => {
   });
   beforeEach(async () => {
     Object.assign(process.env, ENV);
+    for (const key of SWITCHES) delete process.env[key];
     trx = await database.transaction();
     mockConnection = trx;
     const accountId = randomUUID();
@@ -129,6 +132,10 @@ postgres('the automatic pay screen', () => {
     const shown = (await look()).week;
     expect(shown).toMatchObject({ canRelease: true, checks: [{ hours: '41.00' }] });
     await trx('time_weekly_summary').where({ technician_id: alpha }).update({ regular_minutes: '2280.00' });
+    await expect(screen.releaseWeek(WEEK, { token: shown.token }, ADMIN, { now: WED })).rejects.toMatchObject({ status: 409 });
+    const next = (await look()).week; // brought up to date by the refusal, still held back
+    expect(next).toMatchObject({ canRelease: true, checks: [{ hours: '38.00' }] });
+    expect(next.token).not.toBe(shown.token);
     await expect(screen.releaseWeek(WEEK, { token: shown.token }, ADMIN, { now: WED })).rejects.toMatchObject({ status: 409 });
     await tick(at('2026-09-23T08:26'));
     expect(send.sendPayment).not.toHaveBeenCalled();
@@ -217,7 +224,8 @@ postgres('the automatic pay screen', () => {
     expect((await look()).week).toMatchObject({ canHold: false, canRelease: false, checks: [{ status: 'unsure' }] });
   });
 
-  it('opens with few look-ups and reads the payments once, before and after the pay went out', async () => {
+  it('opens with seven look-ups, whoever is on the run: before, while Release is offered and after the pay went out', async () => {
+    for (const key of SWITCHES) process.env[key] = 'true'; // as in production: each one makes working a draft out longer
     for (const name of ['Sample Beta', 'Sample Gamma', 'Sample Delta', 'Sample Epsilon']) {
       const [{ id }] = await trx('technicians').insert({ name, employment_type: 'w2', employment_status: 'active', pay_rate: '20.00', pay_method: 'check' }).returning('id');
       await trx('payroll_w4_elections').insert({ technician_id: id, form_year: 2026, filing_status: 'single', signed_on: '2026-01-02', effective_on: '2026-01-02' });
@@ -228,12 +236,13 @@ postgres('the automatic pay screen', () => {
       const seen = [];
       const listen = ({ sql }) => seen.push(sql);
       trx.on('query', listen);
-      const view = await look();
+      const { runs, autoPay: view } = await screen.runsScreen({ now: WED });
       expect(view.week.checks).toHaveLength(5);
       trx.removeListener('query', listen);
+      expect({ runs, autoPay: view }).toEqual({ runs: await payrollRuns.listRuns(trx), autoPay: await look() });
       // Claude chats may open this screen (claude-read-by-hand.json) because it only looks things up.
       expect(seen.filter((sql) => !/^\s*(select|with|savepoint|release)\b/i.test(sql) || /for (update|share)|\b(insert into|delete from|nextval)\b/i.test(sql))).toEqual([]);
-      return { all: seen.length, payments: seen.filter((sql) => /from "payroll_payments"/.test(sql)).length, w4: seen.filter((sql) => /payroll_w4_elections/.test(sql)).length };
+      return { all: seen.length, payments: seen.filter((sql) => /from "payroll_payments"/.test(sql)).length, runs: seen.filter((sql) => /from "payroll_runs"/.test(sql)).length, checks: seen.filter((sql) => /from "payroll_checks"/.test(sql)).length };
     };
     await tick(TUE);
     const draft = await count();
@@ -242,9 +251,7 @@ postgres('the automatic pay screen', () => {
     await release(TUE);
     await tick(WED);
     const sent = await count();
-    expect([draft, held, sent].map((one) => one.payments)).toEqual([1, 1, 1]);
-    expect([draft, held, sent].map((one) => one.w4)).toEqual([0, 5, 0]); // one a person only while Release is offered
-    expect(Math.max(draft.all, held.all, sent.all)).toBeLessThanOrEqual(25);
+    expect([draft, held, sent]).toEqual(Array(3).fill({ all: 7, payments: 1, runs: 1, checks: 1 }));
   });
 
   it('asks Mercury for no longer than a screen may wait', async () => {

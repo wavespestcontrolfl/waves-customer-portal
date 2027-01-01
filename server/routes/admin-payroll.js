@@ -493,8 +493,7 @@ router.put('/technicians/:id/pay-method', requireFullAccess, async (req, res) =>
 
 router.get('/runs', async (req, res) => {
   try {
-    const [runs, auto] = await Promise.all([payrollRuns.listRuns(), autoPayOn() ? autoPay.overview() : null]);
-    res.json({ runs, ...(auto ? { autoPay: auto } : {}) });
+    res.json(autoPayOn() ? await autoPay.runsScreen() : { runs: await payrollRuns.listRuns() });
   } catch (err) { fail(res, 'list pay runs', err); }
 });
 

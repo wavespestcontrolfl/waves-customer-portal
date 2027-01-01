@@ -34,7 +34,7 @@ const OUT_FILE = path.join(__dirname, '../server/services/intelligence-bar/claud
 const SOFT_SIGNAL_RE = /^(credential_|effect_call:|outside_service:llm-cost$)/;
 const MAKES_LINK_RE = /^credential_link:(mint|issue|sign)[A-Z]/;
 // Query-builder calls the scan reports beside the real req.query keys.
-const NOT_A_FILTER_RE = /^(where\w*|orderBy\w*|select|clone|raw|trim)$/;
+const NOT_A_FILTER_RE = /^(where\w*|orderBy\w*|select|clone|raw|trim|forUpdate)$/;
 // Calls the scan cannot follow, each read by hand: list checks on a constant, UTC date parts, files shipped with the
 // app, the sign-in check, the 60-second answer cache, savepoints around a read, address and price-row helpers, logging,
 // the text searches that turn an HTML email into text, the AI job list's own settings, the draft scores' tally, the pool

@@ -1233,9 +1233,8 @@ async function buildDraftReadinessWarnings(conn, run, rows) {
   }));
 }
 
-async function runView(conn, runId, { evaluation = null } = {}) {
-  const run = await loadRun(conn, runId);
-  const rows = await loadCheckRows(conn, runId);
+async function runView(conn, runId, { saved = null } = {}) {
+  const { run, rows } = saved || await withChecks(conn, await loadRun(conn, runId));
   const bank = bankMatchOn() && run.status === 'finalized' && rows.length ? await bankStatusByCheck(conn, rows) : null;
   const mercury = mercuryStatusOn() && run.status === 'finalized' && rows.length
     ? await require('./payroll-mercury').viewForChecks(conn, run, rows) : null;
@@ -1265,7 +1264,7 @@ async function runView(conn, runId, { evaluation = null } = {}) {
   // finalize kept them; a draft lists them live below.
   if (run.status !== 'draft') Object.assign(view, bankLists(run.unpaid_time_off, run.bank_payouts));
   if (run.status === 'draft') {
-    const live = evaluation || await evaluate(conn, run);
+    const live = await evaluate(conn, run);
     view.blocked = live.blocked;
     view.waiting = live.waiting;
     view.stale = tokenOf(run, live.checks) !== view.token;
@@ -1288,15 +1287,27 @@ async function runView(conn, runId, { evaluation = null } = {}) {
   return view;
 }
 
-async function listRuns(conn = db) {
-  const runs = await conn('payroll_runs')
-    .orderBy([{ column: 'week_start', order: 'desc' }, { column: 'created_at', order: 'desc' }])
-    .limit(MAX_RUNS)
-    .select(runColumns(conn));
-  if (!runs.length) return [];
-  const rows = await conn('payroll_checks').whereIn('run_id', runs.map((run) => run.id))
+const withChecks = async (conn, run) => ({ run, rows: await loadCheckRows(conn, run.id) });
+
+/** The live run of a week as saved, { run, rows } for getRun, savedRun and listRuns, or null. `runs`: the list, when it was read. */
+async function liveRunOf(weekStart, conn = db, runs = null) {
+  const run = runs ? runs.find((one) => one.week_start === weekStart && one.status !== 'voided')
+    : await conn('payroll_runs').where({ week_start: weekStart }).whereNot({ status: 'voided' }).first(runColumns(conn));
+  return run ? withChecks(conn, run) : null;
+}
+
+const readRuns = (conn = db) => conn('payroll_runs')
+  .orderBy([{ column: 'week_start', order: 'desc' }, { column: 'created_at', order: 'desc' }])
+  .limit(MAX_RUNS)
+  .select(runColumns(conn));
+
+/** The list with its totals. `live`: a run of it whose checks were read already (liveRunOf). */
+async function listRuns(conn = db, runs = null, live = null) {
+  if (!runs) return listRuns(conn, await readRuns(conn));
+  const others = runs.filter((run) => run !== live?.run);
+  const rows = !others.length ? [] : await conn('payroll_checks').whereIn('run_id', others.map((run) => run.id))
     .select(['run_id', ...MONEY_KEYS, ...(timeOffOn() ? TIME_OFF_PAY_COLUMNS : []), 'minimum_week_minutes', 'minimum_week_pay_cents', 'production_share_cents', 'holiday_work_minutes', 'holiday_work_premium_cents']);
-  const byRun = new Map();
+  const byRun = new Map(live ? [[live.run.id, live.rows]] : []);
   for (const row of rows) {
     if (!byRun.has(row.run_id)) byRun.set(row.run_id, []);
     byRun.get(row.run_id).push(row);
@@ -1314,17 +1325,14 @@ async function listRuns(conn = db) {
   }));
 }
 
-async function getRun(runId, conn = db) {
+async function getRun(runId, conn = db, saved = null) {
   requireUuid(runId, 'Pay run');
-  return runView(conn, runId);
+  return runView(conn, runId, { saved });
 }
 
-// The run as saved, in two reads: no draft worked out again, and not how each check was paid. For a final run the token is
-// getRun's; a draft's is not, because getRun adds the time off and payouts of now.
-async function savedRun(runId, conn = db) {
-  const run = await loadRun(conn, runId);
-  const rows = await loadCheckRows(conn, runId);
-  return { id: run.id, payDate: run.pay_date, status: run.status, stale: false, checks: rows.map((row) => serializeCheck(row)), token: tokenOf(run, rows) };
+// The run as saved (liveRunOf): no draft worked out again, and not how each check was paid. The token names these numbers.
+function savedRun({ run, rows }) {
+  return { id: run.id, payDate: run.pay_date, status: run.status, checks: rows.map((row) => serializeCheck(row)), token: tokenOf(run, rows) };
 }
 
 // ---- Writing
@@ -1979,6 +1987,8 @@ module.exports = {
   ytdBefore,
   tokenOf,
   checksToCsv,
+  liveRunOf,
+  readRuns,
   listRuns,
   savedRun,
   getRun,

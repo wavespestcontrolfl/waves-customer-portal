@@ -33,7 +33,6 @@ const audit = (trx, actorId, action, metadata) => recordAuditEvent({
   trx, critical: true, actor_type: 'admin', actor_id: actorId, action: `payroll.${action}`, resource_type: 'payroll_auto_pay', resource_id: null, metadata,
 });
 const settingsRow = (conn) => conn('payroll_auto_pay_settings').where({ id: 1 });
-const openRunOf = (conn, weekStart) => conn('payroll_runs').where({ week_start: weekStart }).whereNot({ status: 'voided' }).first('id', 'status');
 const weekRow = (conn, weekStart) => conn('payroll_auto_pay_weeks').where({ week_start: weekStart });
 
 // The problems Release settles: the owner looked at the numbers.
@@ -65,22 +64,21 @@ async function checksOf(conn, weekStart, run) {
   });
 }
 
-const NO_RUN = { id: null, payDate: null, stale: false, checks: [], token: null };
-async function weekView(conn, week, now) {
+const NO_RUN = { id: null, payDate: null, checks: [], token: null };
+async function weekView(conn, week, now, live) {
   if (!week) return null;
   const weekStart = dateOnlyString(week.week_start);
   // Release is offered only when it is all that is missing: any other problem would still stop the pay.
   const waits = Boolean(week.held_at || week.problems.length) && week.problems.every(({ key }) => RELEASES.test(key));
-  const open = await openRunOf(conn, weekStart);
-  // Only Release needs a draft worked out again (two look-ups a person). checksOf reads how each check was paid.
-  const load = waits && open?.status === 'draft' ? payrollRuns.getRun : payrollRuns.savedRun;
-  const run = open ? await load(open.id, conn) : NO_RUN;
+  // The saved run: working a draft out again takes many look-ups, so only Release does it (and the job, on every pass).
+  const saved = live === undefined ? await payrollRuns.liveRunOf(weekStart, conn) : live;
+  const run = saved ? payrollRuns.savedRun(saved) : NO_RUN;
   const checks = await checksOf(conn, weekStart, run);
   const left = checks.some((check) => check.status === 'left');
   return {
     weekStart, runId: run.id, mode: week.mode, payDate: run.payDate, sendOn: calendarFor(weekStart).sendOn,
     noticed: Boolean(week.noticed_at), held: Boolean(week.held_at), checks,
-    canHold: left && !week.held_at, canRelease: left && waits && !run.stale && now < new Date(week.send_until), token: waits ? run.token : null,
+    canHold: left && !week.held_at, canRelease: left && waits && now < new Date(week.send_until), token: waits ? run.token : null,
   };
 }
 
@@ -105,7 +103,8 @@ function problemsOf(row, found) {
   ];
 }
 
-async function overview({ conn = db, now = new Date() } = {}) {
+// `live`: last week's run when it was read already, null for none.
+async function overview({ conn = db, now = new Date(), live } = {}) {
   const row = await settingsRow(conn).first();
   const week = await weekRow(conn, lastWeek(etDateString(now))).first();
   const found = week ? week.problems : [];
@@ -113,8 +112,16 @@ async function overview({ conn = db, now = new Date() } = {}) {
   return {
     mode: autoPayMode(), stopped: Boolean(row.stopped_at),
     limits: { check: limit(row.max_check_cents), week: limit(row.max_week_cents) },
-    problems: problemsOf(row, found), week: await weekView(conn, week, now), payees: await payeesToCheck(conn, found),
+    problems: problemsOf(row, found), week: await weekView(conn, week, now, live), payees: await payeesToCheck(conn, found),
   };
+}
+
+/** Staff > Pay > Runs: the list and the card above it. Last week's run is read once for both. */
+async function runsScreen({ conn = db, now = new Date() } = {}) {
+  const runs = await payrollRuns.readRuns(conn);
+  const live = await payrollRuns.liveRunOf(lastWeek(etDateString(now)), conn, runs);
+  const [list, autoPay] = await Promise.all([payrollRuns.listRuns(conn, runs, live), overview({ conn, now, live })]);
+  return { runs: list, autoPay };
 }
 
 // ---- What the owner sets
@@ -144,22 +151,29 @@ async function holdShown(weekStart, actorId, { conn = db, now = new Date() } = {
 
 // Lets the numbers on the owner's screen go: ends a Hold, and OKs pay that changed after the notice or is far above usual.
 // Every other rule still stops it. The token is those numbers, so a change since the screen loaded is refused.
+const CHANGED = 'The numbers just changed. Look at the new ones first.';
 async function releaseWeek(weekStart, input, actorId, { conn = db, now = new Date() } = {}) {
   const { token } = read('release', input);
-  await conn.transaction(async (trx) => {
+  const old = await conn.transaction(async (trx) => {
     await lockPayrollMutations(trx);
     const week = weekStart === lastWeek(etDateString(now)) && await weekRow(trx, weekStart).forUpdate().first();
-    const open = week && await openRunOf(trx, weekStart);
-    if (!open) throw new PayrollError(404, 'No pay is on its way for that week.');
+    const live = week && await payrollRuns.liveRunOf(weekStart, trx);
+    if (!live) throw new PayrollError(404, 'No pay is on its way for that week.');
     if (now >= new Date(week.send_until)) throw new PayrollError(409, 'It is too late for the portal to send this pay. Pay it by hand.');
-    const run = await payrollRuns.getRun(open.id, trx);
-    if (run.stale || run.token !== token) throw new PayrollError(409, 'The numbers just changed. Look at the new ones first.');
+    const run = await payrollRuns.getRun(live.run.id, trx, live);
+    if (run.stale) return run.id;
+    if (payrollRuns.savedRun(live).token !== token) throw new PayrollError(409, CHANGED);
     await trx('payroll_auto_pay_weeks').where({ week_start: weekStart }).update({
-      run_id: run.id, token, checks: JSON.stringify(snapshot(run)), noticed_at: now, held_at: null, held_by: null, released_at: now, released_by: actorId, updated_at: now,
+      run_id: run.id, token: run.token, checks: JSON.stringify(snapshot(run)), noticed_at: now, held_at: null, held_by: null, released_at: now, released_by: actorId, updated_at: now,
     });
     await settle(trx, weekStart, RELEASES.source);
     await audit(trx, actorId, 'auto_pay_released', { week_start: weekStart, run_id: run.id });
+    return null;
   });
+  if (!old) return;
+  // Hours or pay moved since the draft was saved: bring it up to date, so the numbers looked at next are the ones of now.
+  await payrollRuns.recomputeRun(old, actorId, conn);
+  throw new PayrollError(409, CHANGED);
 }
 
 // ---- Where pay goes
@@ -196,4 +210,4 @@ async function okPayee(technicianId, input, actorId, { client = screenClient(), 
   });
 }
 
-module.exports = { overview, saveSettings, holdShown, releaseWeek, getPayee, okPayee };
+module.exports = { overview, runsScreen, saveSettings, holdShown, releaseWeek, getPayee, okPayee };
