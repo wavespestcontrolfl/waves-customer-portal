@@ -362,6 +362,18 @@ const DELIVERY_HISTORY_MAX = 25;
 const LEGACY_SENT_SQL = `(e.created_at < ?::timestamptz AND e.sent_at IS NOT NULL AND e.status <> 'draft'
   AND COALESCE(e.source, '') NOT IN ('quote_wizard', 'service_report_cta', 'plan_restart', 'plan_start'))`;
 
+// The estimates linked to these leads or stamped with one of their ids, with the four parts of estimate_data read below.
+// Each read of a part unpacks the whole document, and a row is read about 20 times: it is unpacked once here (the
+// concatenation leaves an unpacked copy, and OFFSET 0 keeps the planner from folding the reads back onto the column).
+const COHORT_ESTIMATES_SQL = `(SELECT own.id, own.customer_id, own.customer_phone, own.customer_email, own.created_at, own.sent_at,
+    own.status, own.source, own.estimate_group_id, parts.estimate_data
+  FROM estimates own CROSS JOIN LATERAL (
+    SELECT jsonb_build_object('lead_id', whole.data->'lead_id', 'deliveryState', whole.data->'deliveryState',
+      'automation', whole.data->'automation', 'manualSendAttempts', whole.data->'manualSendAttempts') AS estimate_data
+    FROM (SELECT own.estimate_data || '{}'::jsonb AS data OFFSET 0) whole OFFSET 0) parts
+  WHERE own.id = ANY(ARRAY(SELECT linked.estimate_id FROM leads linked WHERE linked.id = ANY(?::uuid[]) AND linked.estimate_id IS NOT NULL))
+    OR own.estimate_data->>'lead_id' = ANY(?))`;
+
 // A staff send's receipts (estimate_data.manualSendAttempts, admin-estimates.js sendEstimateNow): written
 // only for a send a person started (a staff key or a staff schedule; the automation passes none) and
 // completed with the provider's result. One that really handed off (a text the provider accepted,
@@ -395,7 +407,7 @@ async function estimateSends(conn, cohort) {
   if (!cohort.length) return [];
   const leadIds = cohort.map((lead) => String(lead.id));
   const byId = new Map(cohort.map((lead) => [String(lead.id), lead]));
-  const rows = await conn('estimates as e').leftJoin('leads as l', 'l.estimate_id', 'e.id')
+  const rows = await conn(conn.raw(`${COHORT_ESTIMATES_SQL} as e`, [leadIds, leadIds])).leftJoin('leads as l', 'l.estimate_id', 'e.id')
     .where((sent) => sent
       .whereRaw(`${FIRST_DELIVERED_SQL} IS NOT NULL`)
       .orWhereRaw(LEGACY_SENT_SQL, [FIRST_DELIVERY_STAMP_SINCE]))
