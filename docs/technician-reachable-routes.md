@@ -75,6 +75,8 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PUT | `/api/admin/customers/:id/contact-notification-prefs/:slot` | admin-customers |
 | PUT | `/api/admin/customers/:id/contacts/:slot/tenant-reports` | admin-customers |
 | GET | `/api/admin/customers/:id/credits` | admin-customers |
+| POST | `/api/admin/customers/:id/dunning-schedule/pause` | admin-customers |
+| POST | `/api/admin/customers/:id/dunning-schedule/resume` | admin-customers |
 | GET | `/api/admin/customers/:id/estimates-summary` | admin-customers |
 | PUT | `/api/admin/customers/:id/google-review` | admin-customers |
 | GET | `/api/admin/customers/:id/home-note` | admin-customers |
@@ -250,10 +252,21 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/admin/inventory/tech-cart/order` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/waveguard-forecast` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/inventory/waveguard-forecast/:productId/restock-request` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/invoices` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/invoices/:id` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/invoices/:id/attachments` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/invoices/:id/attachments` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| DELETE | `/api/admin/invoices/:id/attachments/:attachmentId` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/invoices/:id/attachments/:attachmentId/url` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/invoices/:id/charge-card` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/invoices/:id/charge-card-quote` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/invoices/:id/followup` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/invoices/:id/followup/pause` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/invoices/:id/followup/resume` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| GET | `/api/admin/invoices/:id/recipients` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/invoices/:id/record-payment` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/invoices/:id/send` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
+| POST | `/api/admin/invoices/:id/send-receipt` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | POST | `/api/admin/invoices/:id/void` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/invoices/charts` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/invoices/stats` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
@@ -760,11 +773,7 @@ A Team tab switch for each technician, off by default (owner 2026-12-22). It als
 | POST | `/api/admin/inventory/unit-review/:productId/fix` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/inventory/vendors` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
 | PUT | `/api/admin/inventory/vendors/:id` | admin-inventory (router exemption gate: admin-only unless its named staff exemption applies) |
-| GET | `/api/admin/invoices` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
-| GET | `/api/admin/invoices/:id/attachments` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
-| GET | `/api/admin/invoices/:id/attachments/:attachmentId/url` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/invoices/:id/credit-context` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
-| GET | `/api/admin/invoices/:id/followup` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/invoices/:id/receipt-address` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | PUT | `/api/admin/invoices/:id/receipt-address` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |
 | GET | `/api/admin/invoices/customers/search` | admin-invoices (router exemption gate: admin-only unless its named staff exemption applies) |

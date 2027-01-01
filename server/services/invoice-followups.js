@@ -4096,8 +4096,8 @@ async function handleAutopayFailure(customerId) {
 const matchesApprovedReminder = (seq, approved) => Boolean(seq) && String(seq.id) === String(approved.sequenceId)
   && seq.status === approved.status && seq.step_index === approved.stepIndex && !seq.touch_claimed_at;
 
-async function pauseSequence(invoiceId, { reason, until, adminId, approved } = {}) {
-  const query = db('invoice_followup_sequences').where({ invoice_id: invoiceId });
+async function pauseSequence(invoiceId, { reason, until, adminId, approved, conn = db } = {}) {
+  const query = conn('invoice_followup_sequences').where({ invoice_id: invoiceId });
   if (approved) query.where({ id: approved.sequenceId, status: approved.status, step_index: approved.stepIndex }).whereNull('touch_claimed_at');
   const changed = await query.update({
     updated_at: db.fn.now(),

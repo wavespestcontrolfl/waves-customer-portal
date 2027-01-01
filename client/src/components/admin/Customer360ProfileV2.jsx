@@ -5272,14 +5272,16 @@ function InvoiceRowFacts({ inv }) {
 
 function InvoiceRow({ inv, customerId }) {
   return (
-    <AdminLink className="c360-invoice-row u-focus-ring flex min-h-[56px] items-center justify-between gap-3 py-2 !no-underline" href={`/admin/invoices?customerId=${encodeURIComponent(customerId)}&invoice=${encodeURIComponent(inv.id)}`}>
+    <AdminLink className="c360-invoice-row u-focus-ring flex min-h-[56px] items-center justify-between gap-3 py-2 !no-underline" href={invoiceHref(inv, customerId)}>
       <InvoiceRowFacts inv={inv} />
     </AdminLink>
   );
 }
 
-// A technician has no Invoices page, so the row opens its own lines in place.
-function InvoiceLinesRow({ inv }) {
+const invoiceHref = (inv, customerId) => `/admin/invoices?customerId=${encodeURIComponent(customerId)}&invoice=${encodeURIComponent(inv.id)}`;
+
+// A technician's row opens its own lines in place. Open goes on to the invoice, for one who handles billing.
+function InvoiceLinesRow({ inv, href }) {
   const totals = [["Tax", inv.tax_amount], ["Credit", -inv.credit_applied], ["Paid", -inv.amount_paid]].filter(([, amount]) => Number(amount));
   const rows = [...inv.line_items.map((line) => [line.description, line.amount ?? line.quantity * line.unit_price]), ...totals];
   return (
@@ -5295,6 +5297,7 @@ function InvoiceLinesRow({ inv }) {
             <span className="u-nums text-ink-primary">{fmtCurrency(amount)}</span>
           </div>
         ))}
+        {href && <AdminLink className={buttonStyles({ density: "comfortable", className: "mt-2 !no-underline" })} href={href}>Open</AdminLink>}
       </div>
     </details>
   );
@@ -5359,16 +5362,16 @@ function SavedCards({ cards, onRemove }) {
   );
 }
 
-// The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund.
+// The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund, or open an invoice.
 function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates, canOpenEstimates }) {
-  const mayRefund = useCanHandleBilling();
+  const mayBill = useCanHandleBilling();
   return (
     <div className="c360-billing-content">
       {balance}
       {plans}
       <SectionTitle>Invoices</SectionTitle>
-      <InvoiceList>{invoices.map((inv) => <InvoiceLinesRow key={inv.id} inv={inv} />)}</InvoiceList>
-      <CustomerPaymentHistory payments={payments} setRefundPayment={mayRefund && setRefundPayment} />
+      <InvoiceList>{invoices.map((inv) => <InvoiceLinesRow key={inv.id} inv={inv} href={mayBill && invoiceHref(inv, c.id)} />)}</InvoiceList>
+      <CustomerPaymentHistory payments={payments} setRefundPayment={mayBill && setRefundPayment} />
       <SavedCards cards={cards} />
       <AdminAutopayPanelV2 customerId={c.id} />
       <AccountCreditPanelV2 customerId={c.id} />

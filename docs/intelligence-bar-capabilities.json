@@ -4004,7 +4004,7 @@
       },
       "baselineFingerprint": "5o5i77Hl-fUZ6Av69DunDyduAdS0kybvDjt5RlHMU0A",
       "status": "partially_verified",
-      "reviewedFingerprint": "zEwBgR5OV7i0GFCjq_PkW0PKDncfCIMPzjYNx4dLWrM",
+      "reviewedFingerprint": "gvdUql-h3Xu-KEEqJreWJM6d6tnpeITU2A_4sDeG-h8",
       "tools": [
         "record_payment"
       ],
@@ -38709,7 +38709,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "jRW_ZrO8NZ0oAaZWRy0TkSwtPTUK_srJ9udZYXt5U_w",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "13zWDlOknJpZMZUbIgpI9Km8q088_gZvWB-lrQfplw0",
+      "exception": {
+        "review": "2026-12-31 invoices for a technician who handles billing",
+        "reason": "The page reads the one invoice a link names. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "e893f5072b3287eae13e071f",
