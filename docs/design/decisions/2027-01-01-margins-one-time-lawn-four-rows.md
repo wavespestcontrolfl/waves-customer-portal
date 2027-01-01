@@ -8,7 +8,7 @@
   - Weed control: Celsius at 0.085 oz per 1,000 sq ft with its surfactant.
   - Fertilization: each month's own feeding from the lawn program, and the average of the twelve.
   - Pest control: chinch bugs, Arena at 6.2 g per 1,000 sq ft.
-  - Fungus control: large patch, Velista at 14.2 g per 1,000 sq ft. It is the dear one, so the target is not too hopeful.
+  - Fungus control: large patch, Artavia at 0.77 fl oz per 1,000 sq ft, the program's own rate. Owner, asked Velista or Artavia: "Artavia." Velista would cost about $60 a lawn, so a visit that needs it makes less than the target.
 - **Always shown**, with or without visits, as Lawn was.
 - **Bed weed control** gets its own row by itself when it goes on sale. Its target is added with it.
 

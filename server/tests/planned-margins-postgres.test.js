@@ -309,7 +309,7 @@ postgres('planned margins (live Postgres)', () => {
   });
 
   it('gives each one-time lawn treatment its own goal, with its own products', async () => {
-    const BUYS = [['Celsius WG', 100, 10], ['LESCO 90/10 Nonionic Surfactant', 32, 320], ['Arena 50 WDG', 100, 40], ['Velista', 300, 22]];
+    const BUYS = [['Celsius WG', 100, 10], ['LESCO 90/10 Nonionic Surfactant', 32, 320], ['Arena 50 WDG', 100, 40], ['Artavia 2 SC (Azoxy)', 128, 128]];
     for (const [name, best_price, ounces] of BUYS) {
       await trx('products_catalog').where({ name }).update({ name: `Old ${name}` });
       await trx('products_catalog').insert({ name, best_price, unit_size_oz: ounces, container_size: `${ounces} oz`, active: true });
@@ -319,7 +319,7 @@ postgres('planned margins (live Postgres)', () => {
     const thousands = 8.545;
     expect(weed.should.products).toBeCloseTo((0.085 * 10 + 0.64 * 0.1) * thousands, 1);
     expect(insects.should.products).toBeCloseTo((6.2 / 28.3495) * 2.5 * thousands, 1);
-    expect(fungus.should.products).toBeCloseTo((14.2 / 28.3495) * (300 / 22) * thousands, 1);
+    expect(fungus.should.products).toBeCloseTo(0.77 * thousands, 1);
     expect(weed.should.price).toBe(feeding.should.price);
     expect(fungus.should.price).toBeGreaterThan(weed.should.price); // the quote adds to insect and fungus work
     // A feeding is the month's own: March's weed preventer and the spot sprays are no part of it.

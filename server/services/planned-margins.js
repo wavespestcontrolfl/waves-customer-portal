@@ -40,11 +40,11 @@ const ARENA_MONTHS = [4, 6, 8, 10]; // Celsius in every other month
 const spotSpray = (month) => (ARENA_MONTHS.includes(month) ? ARENA : CELSIUS);
 const NEST_SPRAY = [['LESCO Crosscheck Plus', 2, 'fl_oz'], ['LESCO 90/10 Nonionic Surfactant', 0.125, 'fl_oz']];
 // A one-time lawn visit treats the whole sample lawn, per 1,000 sq ft (owner 2027-01-01: a row each, as their products differ). Weeds: the middle
-// Celsius rate with its surfactant. Insects are planned as chinch bugs and fungus as large patch, each at the rate we start at.
+// Celsius rate with its surfactant. Insects are planned as chinch bugs and fungus as large patch with Artavia (owner 2027-01-01), each at the rate we start at.
 const WHOLE_LAWN = {
   weed: [['Celsius WG', 0.085, 'oz'], ['LESCO 90/10 Nonionic Surfactant', 0.64, 'fl_oz']],
   pest: [['Arena 50 WDG', 6.2, 'g']],
-  fungicide: [['Velista', 14.2, 'g']],
+  fungicide: [['Artavia 2 SC (Azoxy)', 0.77, 'fl_oz']],
 };
 const BORA_CARE = 'Bora-Care';
 const FOAM = 'Termidor Foam';
