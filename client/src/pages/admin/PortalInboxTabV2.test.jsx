@@ -797,7 +797,7 @@ describe("Portal inbox tab: answers in the portal", () => {
       return updated(url);
     });
     mount();
-    expect(await screen.findByRole("alert")).toHaveTextContent("Failed to load.");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Could not load this list.");
     fireEvent.click(screen.getByRole("button", { name: "Retry" }));
     expect(await screen.findByText("Pat Synthetic")).toBeInTheDocument();
     expect(attempts).toBe(2);
