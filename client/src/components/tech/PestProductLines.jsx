@@ -21,7 +21,7 @@ import useIsMobile from '../../hooks/useIsMobile';
 import { Tab, TabList, TabPanel, Tabs } from '../ui';
 import { AmountEntry, Chip } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
-import { OwnMix } from './LawnProductTabs';
+import { UsualStrength } from './LawnProductTabs';
 import SlideRow from './SlideRow';
 
 const ON = { active: true, waiting: false };
@@ -80,7 +80,7 @@ function SprayAmount({ row, rows, method, locked, onScale }) {
 // Under the last amount of the tank it is for.
 function TankMix({ row, rows, method, locked, onScale }) {
   if (row.sharedTank && tankMates(rows, row).filter((item) => eachGallon(item, method)).at(-1) !== row) return null;
-  return <OwnMix label="Different mix" name={`Different mix: ${askedNames(rows, row)}`} checked={!!row.ownMix} locked={locked} onChange={() => onScale(ownMixPatches(rows, row, method))} />;
+  return <UsualStrength name={`Usual strength: ${askedNames(rows, row)}`} ownMix={!!row.ownMix} locked={locked} onChange={() => onScale(ownMixPatches(rows, row, method))} />;
 }
 
 // A spray: its rate, its gallons and its amount. On a phone the question names the product.

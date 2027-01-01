@@ -4,7 +4,7 @@
 // knows; the others are worked out (lib/lawn-spray-entry.js). The lawn sheet's own boxes, under each product instead of under its tabs.
 import React from 'react';
 import GallonsPicker from './GallonsPicker';
-import { Amount, OwnMix, SqftTreated } from './LawnProductTabs';
+import { Amount, UsualStrength, SqftTreated } from './LawnProductTabs';
 import { mixOff, mixOn } from '../../lib/lawn-spray-entry';
 
 /**
@@ -28,7 +28,7 @@ export default function LawnEntryAsks({ tank, named, lawnSqft, locked, onRow, on
       {first.from && <p className="tech-visit-muted">{first.from}</p>}
       {byGallons && <GallonsPicker row={{ sprayedGallons: first.gallons ?? row.sprayedGallons, gallonsOther: row.gallonsOther }} ask="Gallons sprayed" named={named && `Gallons of ${named} sprayed`} locked={locked} onChange={onGallons} />}
       {tank.map((entry) => <Amount key={entry.row.productId} label={named && 'How much?'} entry={byGallons ? entry : { ...entry, sqft: null }} locked={locked} onAmount={onAmount} />)}
-      {(byGallons || (sqft && first.strong)) && <OwnMix label={byGallons ? 'Different mix' : 'Different rate'} name={ofName(byGallons ? 'Different mix' : 'Different rate')} checked={ownMix} locked={locked} onChange={onOwnMix} />}
+      {(byGallons || (sqft && first.strong)) && <UsualStrength label={byGallons ? 'Usual strength' : 'Usual rate'} name={ofName(byGallons ? 'Usual strength' : 'Usual rate')} ownMix={ownMix} locked={locked} onChange={onOwnMix} />}
     </>
   );
 }

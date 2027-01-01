@@ -85,9 +85,10 @@ export function SqftTreated({ label = 'Sq ft treated', place = 'lawn is', sqft: 
   );
 }
 
-// It went down at another strength than its rate: what was put down and the size are entered apart, and neither works out the other.
-export const OwnMix = ({ label, name = label, checked, locked, onChange }) => (
-  <div className="field-switch-row tech-tank-mix"><span className="field-switch-words">{label}</span><FieldSwitch aria-label={name} checked={checked} disabled={locked} onChange={onChange} /></div>
+// On, at its usual strength, until the technician turns it off (owner 2027-01-01). Off, it went down at another strength: what was put
+// down and the size are entered apart, and neither works out the other.
+export const UsualStrength = ({ label = 'Usual strength', name = label, ownMix, locked, onChange }) => (
+  <div className="field-switch-row tech-tank-mix"><span className="field-switch-words">{label}</span><FieldSwitch aria-label={name} checked={!ownMix} disabled={locked} onChange={onChange} /></div>
 );
 
 // One product's amount on one line. One that shares no tank has its rate and its own square feet too. The rate also shows when the amount is
@@ -102,7 +103,7 @@ export function Amount({ entry, label, lawnSqft, locked, onArea, onAmount, onOwn
       <AmountEntry id={id} label={label || fieldName(row.name)} row={shown} locked={locked} oneUnit onChange={(patch) => onAmount(entry, patch)} />
       {(!byGallons || sqft?.over) && rate && <p className="tech-visit-muted">{rate}</p>}
       {!byGallons && sqft && <SqftTreated sqft={sqft} lawnSqft={lawnSqft} locked={locked} onChange={(text) => onArea(entry, text)} />}
-      {!tankKeyOf(row) && sqft && entry.strong && <OwnMix label="Different rate" name={`Different rate: ${fieldName(row.name)}`} checked={row.tankEntry === 'mix'} locked={locked} onChange={() => onOwnMix(entry, !row.ownMix)} />}
+      {!tankKeyOf(row) && sqft && entry.strong && <UsualStrength label="Usual rate" name={`Usual rate: ${fieldName(row.name)}`} ownMix={row.tankEntry === 'mix'} locked={locked} onChange={() => onOwnMix(entry, !row.ownMix)} />}
     </div>
   );
 }
@@ -123,7 +124,7 @@ function TankAsks({ tank, names, boxed, lawnSqft, locked, onArea, onGallons, onA
       />
       {tank.filter((entry) => !quiet || entry !== boxed).map((entry) => <Amount key={entry.row.productId} entry={entry} locked={locked} onAmount={onAmount} />)}
       {quiet && hasAmount(boxed.shown) && <p className="tech-tank-surfactant">Surfactant <strong>{boxed.detail}</strong></p>}
-      <OwnMix label="Different mix" name={ask('Different mix')} checked={ownMix} locked={locked} onChange={() => onOwnMix(first, !ownMix)} />
+      <UsualStrength name={ask('Usual strength')} ownMix={ownMix} locked={locked} onChange={() => onOwnMix(first, !ownMix)} />
     </>
   );
 }

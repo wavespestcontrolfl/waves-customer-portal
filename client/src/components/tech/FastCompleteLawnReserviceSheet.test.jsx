@@ -792,11 +792,11 @@ describe('the Weed spots card', () => {
     expect(within(cards()[0]).getByRole('button', { name: '4' }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  test('square feet typed for the spots are the ones on the record; Different mix lets the amounts stand apart', async () => {
+  test('square feet typed for the spots are the ones on the record; Usual strength off lets the amounts stand apart', async () => {
     const request = await open();
     fireEvent.change(within(cards()[0]).getByLabelText('Sq ft treated'), { target: { value: '1000' } });
     expect(amounts()).toEqual(['0.085', '0.64']);
-    fireEvent.click(within(cards()[0]).getByRole('switch', { name: 'Different mix' }));
+    fireEvent.click(within(cards()[0]).getByRole('switch', { name: 'Usual strength' }));
     fireEvent.change(within(within(cards()[0]).getByRole('group', { name: /^Amount of Celsius/ })).getByRole('spinbutton'), { target: { value: '0.2' } });
     expect(amounts()).toEqual(['0.2', '0.64']);
     const [celsius] = (await completeBody(request)).products;
@@ -812,10 +812,10 @@ describe('the Weed spots card', () => {
     expect(amounts()).toEqual(['0.17', '1.28']);
   });
 
-  test('Different mix can be the first thing tapped: each product is on the visit once, for its own amount', async () => {
+  test('Usual strength off can be the first thing tapped: each product is on the visit once, for its own amount', async () => {
     const request = await open();
-    fireEvent.click(within(cards()[0]).getByRole('switch', { name: 'Different mix' }));
-    expect(within(cards()[0]).getByRole('switch', { name: 'Different mix' }).getAttribute('aria-checked')).toBe('true');
+    fireEvent.click(within(cards()[0]).getByRole('switch', { name: 'Usual strength' }));
+    expect(within(cards()[0]).getByRole('switch', { name: 'Usual strength' }).getAttribute('aria-checked')).toBe('false');
     for (const [name, value] of [[/^Amount of Celsius/, '0.2'], [/^Amount of (?!Celsius)/, '1']]) fireEvent.change(within(within(cards()[0]).getByRole('group', { name })).getByRole('spinbutton'), { target: { value } });
     expect((await completeBody(request)).products.map((row) => [row.productId, row.totalAmount])).toEqual([['celsius', 0.2], ['surf', 1]]);
   });

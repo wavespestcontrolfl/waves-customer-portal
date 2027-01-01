@@ -924,7 +924,7 @@ describe('13-0-13 treated square feet (the county cap needs an area)', () => {
     expect(line().textContent).toBe(`${orn} rate 10 lb/1k is over the county limit of 7.5 lb/1k (0.75 lb per 100 sq ft). It will be recorded and the office will review it.`);
     expect(line().textContent).not.toMatch(/label max/);
     // At a rate of its own the pounds and the square feet stand apart: a smaller area raises the rate, a larger one clears it.
-    fireEvent.click(within(editorFor(orn)).getByRole('switch', { name: 'Different rate' }));
+    fireEvent.click(within(editorFor(orn)).getByRole('switch', { name: 'Usual rate' }));
     fireEvent.change(areaField(), { target: { value: '2000' } });
     expect(line()).toBeNull();
     fireEvent.change(areaField(), { target: { value: '1000' } });
@@ -1100,9 +1100,9 @@ describe('a spray entered in gallons', () => {
     expect(first).not.toHaveProperty('sprayedGallons');
   });
 
-  test('Different mix sends the amount and the gallons as entered', async () => {
+  test('Usual strength off sends the amount and the gallons as entered', async () => {
     const request = await open();
-    fireEvent.click(screen.getByRole('switch', { name: 'Different mix: Tank Spray' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Usual strength: Tank Spray' }));
     pick('4');
     fireEvent.change(within(editorFor('Tank Spray')).getByLabelText('How much?'), { target: { value: '3' } });
     const sent = (await completeBody(request)).products.find((row) => row.productId === 'tank');
@@ -1110,18 +1110,18 @@ describe('a spray entered in gallons', () => {
     expect(sent.rate).toBeFalsy();
   });
 
-  test('Different mix does not call a worked-out amount typed', async () => {
+  test('Usual strength off does not call a worked-out amount typed', async () => {
     const request = await open();
     pick('4');
     // On, off and on again.
-    for (let taps = 0; taps < 3; taps += 1) fireEvent.click(screen.getByRole('switch', { name: 'Different mix: Tank Spray' }));
+    for (let taps = 0; taps < 3; taps += 1) fireEvent.click(screen.getByRole('switch', { name: 'Usual strength: Tank Spray' }));
     const sent = (await completeBody(request)).products.find((row) => row.productId === 'tank');
     expect(sent.sprayEntry).toEqual({ entered: 'mix', typed: ['gallons'] });
   });
 
   test('gallons picked after a different mix is switched off work the amount out again', async () => {
     const request = await open();
-    const mix = () => fireEvent.click(screen.getByRole('switch', { name: 'Different mix: Tank Spray' }));
+    const mix = () => fireEvent.click(screen.getByRole('switch', { name: 'Usual strength: Tank Spray' }));
     pick('4');
     mix();
     pick('Other');

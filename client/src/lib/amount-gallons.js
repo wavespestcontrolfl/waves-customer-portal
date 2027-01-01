@@ -2,7 +2,7 @@
 //
 // A spray by its amount or its gallons, on the pest, mosquito and tree & shrub sheets (owner 2026-12-30): the last one entered wins, and
 // the other is worked out at the strength the line shows, for everything in the same tank. Worked-out gallons (`workedGallons` on a tank's
-// other products) are never recorded as sprayed. "Different mix" (`ownMix`): the two stand apart, and no strength is recorded for them.
+// other products) are never recorded as sprayed. "Usual strength" off (`ownMix`): the two stand apart, and no strength is recorded for them.
 import { typedPatch } from './fast-complete-voice-plan';
 import { houseMixKey, pestTankRows } from './fast-complete-dosage';
 import { hasAmount } from './fast-complete-products';
@@ -135,7 +135,7 @@ export function onOffPatches(rows, row, method) {
   return { [row.productId]: { ...outOfMix, ...(planned ? asPlanned(row, own) : own), ...(worked && { sprayedGallons: '', workedGallons: worked }) } };
 }
 
-/** "Different mix" on or off, for the whole tank. Off, it goes back to the gallons entered, else the amount typed, else the plan's gallons. */
+/** "Usual strength" off or on, for the whole tank. On again, it goes back to the gallons entered, else the amount typed, else the plan's gallons. */
 export function ownMixPatches(rows, row, method) {
   const tank = inTank(rows, row);
   if (!row.ownMix) return forEach(tank, (item) => ({ ownMix: true, tapGallons: tapsGallons(item), ...(isTypedByHand(item) && { amountTyped: true }), ...NO_STRENGTH }));

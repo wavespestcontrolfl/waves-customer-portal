@@ -89,7 +89,7 @@ import { inUsageUnit, spotAmountText } from '../../lib/lawn-sheet-rows';
 import { atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
 import SprayGallons from './SprayGallons';
 import { gallonsRecord, gallonsShown } from '../../lib/amount-gallons';
-import { OwnMix, SqftTreated } from './LawnProductTabs';
+import { SqftTreated, UsualStrength } from './LawnProductTabs';
 import { bedRate, bedSqftBox, bedStrength, stampedBed, workedBed } from '../../lib/bed-feed-entry';
 import { entryRecord, mixOff, mixOn } from '../../lib/lawn-spray-entry';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
@@ -1054,7 +1054,7 @@ function BedArea({ row, locked, onChange }) {
         label={row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'} place="beds are" sqft={sqft} lawnSqft={row.bedSqft} locked={locked}
         onChange={(treatedSqft) => onChange({ treatedSqft, areaCarried: false, amountPicked: true, entering: 'sqft' })}
       />
-      <OwnMix label="Different rate" checked={ownRate} locked={locked} onChange={() => onChange((ownRate ? mixOff : mixOn)({ row, shown: row, sqft, strong: !!bedStrength(row) }))} />
+      <UsualStrength label="Usual rate" ownMix={ownRate} locked={locked} onChange={() => onChange((ownRate ? mixOff : mixOn)({ row, shown: row, sqft, strong: !!bedStrength(row) }))} />
       <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
       {line && <ProductWarning><p className="tech-visit-muted" role="status">{line}</p></ProductWarning>}
     </div>

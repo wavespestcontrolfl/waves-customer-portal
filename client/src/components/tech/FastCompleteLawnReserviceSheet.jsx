@@ -141,7 +141,7 @@ function productRow(product, { last = null, added = false, ctx }) {
 }
 
 // A weed mix's row (the server's `weedMix`, the month's program): measured in gallons sprayed on its one card (WeedMixCard), starting
-// empty, never from the last visit. A typed amount (Different mix) stands. Moved off spot treatment, it is an ordinary row again.
+// empty, never from the last visit. A typed amount (Usual strength off) stands. Moved off spot treatment, it is an ordinary row again.
 const isMixRow = (row) => !!row.weedGroup && row.method === 'spot_treatment';
 function mixRow(planned, mix, ctx) {
   const item = atVisitRate(planned, ctx.visit?.id, planned.productId);

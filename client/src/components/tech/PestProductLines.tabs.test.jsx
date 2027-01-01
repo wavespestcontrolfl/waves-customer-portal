@@ -71,12 +71,20 @@ test('on a computer the visit’s products stay a list, with no tabs', () => {
   expect(screen.getByRole('group', { name: SURF.name })).toBeTruthy();
 });
 
-test('two products in one tank: each amount goes by its product, under them one Different mix, and a missing amount is asked for', () => {
+test('Usual strength is on until the technician turns it off', () => {
+  render(sheet());
+  const switches = screen.getAllByRole('switch', { name: /^Usual strength/ });
+  expect(switches.length).toBeGreaterThan(0);
+  for (const each of switches) expect(each.getAttribute('aria-checked')).toBe('true');
+});
+
+test('two products in one tank: each amount goes by its product, under them one Usual strength, off, and a missing amount is asked for', () => {
   const mixed = (productId, name, extra) => ({ ...ROWS[0], productId, name, product: { name }, sharedTank: true, tapGallons: true, mixRate: '1', plannedGallons: null, sprayedGallons: '', totalAmount: '', methodInput: 'spot_treatment', ...extra });
   render(sheet({ rows: [mixed('m1', 'Antapex', { ownMix: true, totalAmount: '4' }), mixed('m2', 'Gentrol IGR', { ownMix: true })] }));
   expect(screen.getByLabelText('Antapex', { selector: 'input' }).value).toBe('4');
   expect(screen.getByLabelText('Gentrol', { selector: 'input' }).value).toBe('');
-  expect(screen.getAllByRole('switch', { name: /^Different mix/ })).toHaveLength(1);
+  expect(screen.getAllByRole('switch', { name: /^Usual strength/ })).toHaveLength(1);
+  expect(screen.getByRole('switch', { name: /^Usual strength/ }).getAttribute('aria-checked')).toBe('false');
   expect(within(screen.getByRole('group', { name: 'Gentrol IGR' })).getByText('How much?')).toBeTruthy();
   expect(screen.queryByText('Same tank')).toBeNull();
 });

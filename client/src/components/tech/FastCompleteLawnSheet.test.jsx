@@ -1007,7 +1007,7 @@ describe('products', () => {
     await addProductByName('Green Granules');
     expect(amountBlock('Green Granules').textContent).toContain('3 lb per 1,000 sq ft · Dial 10½, walk 8 ft apart');
     // Another setting on the same lawn: the pounds and the square feet stand apart, and the rate is what they come to.
-    fireEvent.click(screen.getByRole('switch', { name: 'Different rate: Green Granules' }));
+    fireEvent.click(screen.getByRole('switch', { name: 'Usual rate: Green Granules' }));
     typeAmount('Green Granules', '11.5');
     expect(sqftTreated('Green Granules').value).toBe('5000');
     expect(amountBlock('Green Granules').textContent).toContain('2.3 lb per 1,000 sq ft · Dial 9½');
@@ -1030,10 +1030,10 @@ describe('products', () => {
     expect(cardAmount('Dry Fungicide WG')).not.toBe('How much?');
   });
 
-  test('Different rate on and off again with nothing entered keeps the plan\'s own pounds, not the catalog\'s', async () => {
+  test('Usual rate off and on again with nothing entered keeps the plan\'s own pounds, not the catalog\'s', async () => {
     await openSheet({ request: makeRequest({ ctx: plannedOne('granular_broadcast', { productId: P_GRANULE, name: 'Green Granules', amount: 20, amountUnit: 'lb' }) }), props: { catalog: RATED } });
     const was = cardAmount('Green Granules');
-    const box = () => screen.getByRole('switch', { name: 'Different rate: Green Granules' });
+    const box = () => screen.getByRole('switch', { name: 'Usual rate: Green Granules' });
     fireEvent.click(box());
     fireEvent.click(box());
     expect([was, cardAmount('Green Granules')]).toEqual(['20 lb', '20 lb']);
@@ -2706,9 +2706,9 @@ describe('weed spots and the spot area', () => {
       expect(sentProduct(P_BLIND)).toMatchObject({ totalAmount: 3, areaValue: 3000 });
     });
 
-    test('Different mix: amounts and gallons stand apart, and no square feet are worked out', async () => {
+    test('Usual strength off: amounts and gallons stand apart, and no square feet are worked out', async () => {
       await joined();
-      fireEvent.click(screen.getByRole('switch', { name: /^Different mix/ }));
+      fireEvent.click(screen.getByRole('switch', { name: /^Usual strength/ }));
       typeAmount('Blind Herbicide', '3');
       expect([cardAmount('Blind Herbicide'), cert()]).toEqual(['3 fl oz', '1 fl oz']);
       expect([sqftTreated('Blind Herbicide').value, sqftTreated('Blind Herbicide').placeholder]).toEqual(['', '']);
@@ -2720,10 +2720,10 @@ describe('weed spots and the spot area', () => {
       expect(sentProduct(P_BLIND).sprayEntry.estimatedSqft).toBeUndefined();
     });
 
-    test('Different mix: an amount that is cleared stays empty, and gallons nobody entered do not come along', async () => {
+    test('Usual strength off: an amount that is cleared stays empty, and gallons nobody entered do not come along', async () => {
       await joined();
       typeAmount('Blind Herbicide', '3');
-      fireEvent.click(screen.getByRole('switch', { name: /^Different mix/ }));
+      fireEvent.click(screen.getByRole('switch', { name: /^Usual strength/ }));
       const group = () => within(screen.getByRole('group', { name: /^Gallons sprayed/ }));
       expect(group().queryAllByRole('button', { pressed: true })).toEqual([]);
       fireEvent.click(group().getByRole('button', { name: '4' }));
@@ -2753,10 +2753,10 @@ describe('weed spots and the spot area', () => {
       expect(group().getAllByRole('button', { pressed: true }).map((button) => button.textContent)).toEqual(['4']);
     });
 
-    test('Different mix taken off goes by the amount typed last, not by one that only came along', async () => {
+    test('Usual strength on again goes by the amount typed last, not by one that only came along', async () => {
       await joined();
       typeAmount('Cert Herbicide', '1.5');
-      const box = () => screen.getByRole('switch', { name: /^Different mix/ });
+      const box = () => screen.getByRole('switch', { name: /^Usual strength/ });
       fireEvent.click(box());
       typeAmount('Cert Herbicide', '2');
       expect(cardAmount('Blind Herbicide')).toBe('3 fl oz');
@@ -2764,11 +2764,11 @@ describe('weed spots and the spot area', () => {
       expect([cardAmount('Blind Herbicide'), cert()]).toEqual(['4 fl oz', '2 fl oz']);
     });
 
-    test('Different mix on and off again with nothing entered leaves everything as it was', async () => {
+    test('Usual strength off and on again with nothing entered leaves everything as it was', async () => {
       await joined();
       typeAmount('Blind Herbicide', '3');
       const was = [cardAmount('Blind Herbicide'), cert()];
-      const box = () => screen.getByRole('switch', { name: /^Different mix/ });
+      const box = () => screen.getByRole('switch', { name: /^Usual strength/ });
       fireEvent.click(box());
       fireEvent.click(box());
       expect([cardAmount('Blind Herbicide'), cert()]).toEqual(was);
@@ -2777,22 +2777,22 @@ describe('weed spots and the spot area', () => {
       expect(sentProduct(P_CERT).sprayEntry).toMatchObject({ entered: 'amount', typed: [] });
     });
 
-    test('Different mix does not bring back an amount that was emptied', async () => {
+    test('Usual strength off does not bring back an amount that was emptied', async () => {
       await joined();
       typeAmount('Blind Herbicide', '3');
       fireEvent.click(within(screen.getByRole('group', { name: /^Gallons sprayed/ })).getByRole('button', { name: 'Other' }));
       expect(cardAmount('Blind Herbicide')).toBe('How much?');
-      fireEvent.click(screen.getByRole('switch', { name: /^Different mix/ }));
+      fireEvent.click(screen.getByRole('switch', { name: /^Usual strength/ }));
       expect(cardAmount('Blind Herbicide')).toBe('How much?');
     });
 
-    test('Different mix taken off puts the tank back to one answer, its gallons', async () => {
+    test('Usual strength on again puts the tank back to one answer, its gallons', async () => {
       await joined();
-      const box = () => screen.getByRole('switch', { name: /^Different mix/ });
+      const box = () => screen.getByRole('switch', { name: /^Usual strength/ });
       fireEvent.click(box());
       typeAmount('Blind Herbicide', '3');
       fireEvent.click(box());
-      expect(box().getAttribute('aria-checked')).toBe('false');
+      expect(box().getAttribute('aria-checked')).toBe('true');
       expect([cardAmount('Blind Herbicide'), cert()]).toEqual(['2 fl oz', '1 fl oz']);
       expect(sqftTreated('Blind Herbicide').placeholder).toBe('about 2,000');
     });
@@ -2957,20 +2957,20 @@ describe('weed spots and the spot area', () => {
     await analyzeAndComplete();
     expect(sentProduct(P_LEAD)).toMatchObject({ totalAmount: 10, rate: 0.5, rateUnit: 'oz' });
   });
-  test('Different mix with gallons and no amount asks for the amount', async () => {
+  test('Usual strength off with gallons and no amount asks for the amount', async () => {
     await open(soloContext({ ratePer1000: 0.5, rateUnit: 'oz', carrierGalPer1000: 2 }));
     tapCard('Lead WG');
-    fireEvent.click(screen.getByRole('switch', { name: /^Different mix/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /^Usual strength/ }));
     typeAmount('Lead WG', '');
     fireEvent.click(gallons().getByRole('button', { name: '2' }));
     await analyze();
     expect(screen.getAllByText('Enter the amount used for Lead WG.').length).toBeGreaterThan(0);
     expect(screen.queryByText(/Pick how many gallons/)).toBeNull();
   });
-  test('Different mix on a spot spray nobody gave a size: the whole lawn it opened at is not recorded as its area', async () => {
+  test('Usual strength off on a spot spray nobody gave a size: the whole lawn it opened at is not recorded as its area', async () => {
     await open(soloContext({ ratePer1000: 0.2203, rateUnit: 'oz', carrierGalPer1000: 4 }));
     tapCard('Lead WG');
-    fireEvent.click(screen.getByRole('switch', { name: /^Different mix/ }));
+    fireEvent.click(screen.getByRole('switch', { name: /^Usual strength/ }));
     expect(sqftTreated('Lead WG').value).toBe('');
     fireEvent.click(gallons().getByRole('button', { name: '2' }));
     await analyzeAndComplete();

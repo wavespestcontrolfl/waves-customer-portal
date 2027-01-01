@@ -5,7 +5,7 @@
 import React, { useId } from 'react';
 import { AmountEntry } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
-import { OwnMix } from './LawnProductTabs';
+import { UsualStrength } from './LawnProductTabs';
 import { pickerRow } from '../../lib/amount-gallons';
 import { MOST_LAWN_GALLONS, inUsageUnit, lawnRateText } from '../../lib/lawn-sheet-rows';
 import { gallonsOf, perGallonOf } from '../../lib/lawn-weed-gallons';
@@ -13,7 +13,7 @@ import { gallonsOf, perGallonOf } from '../../lib/lawn-weed-gallons';
 /** The gallons picked for a spot spray: they replace any amount that stood, outside a different mix. */
 export const spotGallonsPatch = (row, patch) => ({ ...patch, ...(row.ownMix ? {} : { totalAmount: '', amountTyped: false }) });
 
-// "Different mix" on keeps the amount as it shows, and any gallons entered. Off, the amount goes back to the gallons entered.
+// "Usual strength" off keeps the amount as it shows, and any gallons entered. On again, the amount goes back to the gallons entered.
 const ownMixPatch = (row, shown) => (row.ownMix
   ? { ownMix: false, ...(gallonsOf(row) && { totalAmount: '', amountTyped: false }) }
   : { ownMix: true, totalAmount: shown.totalAmount, amountUnit: shown.amountUnit, amountTyped: !!row.amountTyped, fromLast: !!row.fromLast, ...keptGallons(row) });
@@ -29,7 +29,7 @@ export default function SprayGallons({ row, locked, onChange }) {
       {!row.ownMix && <p className="tech-visit-muted">{lawnRateText(shown, { rate: Number(amount.toPrecision(3)), unit: `${unit}/gal` })}</p>}
       <GallonsPicker row={pickerRow(row, row.gallonRate)} ask="Gallons sprayed" named={`Gallons of ${row.name} sprayed`} locked={locked} onChange={(patch) => onChange(spotGallonsPatch(row, patch))} />
       <AmountEntry id={amountId} row={shown} locked={locked} oneUnit onChange={typed} />
-      <OwnMix label="Different mix" name={`Different mix: ${row.name}`} checked={!!row.ownMix} locked={locked} onChange={() => onChange(ownMixPatch(row, shown))} />
+      <UsualStrength name={`Usual strength: ${row.name}`} ownMix={!!row.ownMix} locked={locked} onChange={() => onChange(ownMixPatch(row, shown))} />
     </>
   );
 }

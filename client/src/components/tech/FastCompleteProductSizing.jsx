@@ -14,7 +14,7 @@ import { rowAmount } from '../../lib/fast-complete-products';
 import { gallonsShown, ownMixPatches, pickerRow } from '../../lib/amount-gallons';
 import { onPestLines } from '../../lib/protocol-sheet-rows';
 import GallonsPicker from './GallonsPicker';
-import { OwnMix } from './LawnProductTabs';
+import { UsualStrength } from './LawnProductTabs';
 import { ProductWarning } from '../ProductWarnings';
 import { isSendableRateUnit } from './FastCompleteParts';
 
@@ -59,7 +59,7 @@ export function SprayOwnMix({ row, method, locked, onChange }) {
   const over = overLabelMix(row);
   return (
     <>
-      <OwnMix label="Different mix" name={`Different mix: ${row.name}`} checked={!!row.ownMix} locked={locked} onChange={() => onChange(ownMixPatches([row], row, method)[row.productId])} />
+      <UsualStrength name={`Usual strength: ${row.name}`} ownMix={!!row.ownMix} locked={locked} onChange={() => onChange(ownMixPatches([row], row, method)[row.productId])} />
       {over && <ProductWarning><p className="tech-visit-warning" role="status">{over}</p></ProductWarning>}
     </>
   );

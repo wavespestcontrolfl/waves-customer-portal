@@ -2,7 +2,7 @@
 //
 // A lawn product by any one of three numbers (owner 2026-12-30): the amount, the gallons or the square feet. The last one entered wins,
 // for every product in its tank, and the other two are worked out from it at each product's own rate. Only what was entered is kept;
-// what is worked out is never rounded or fed back in, so the numbers do not drift from box to box. "Different mix" (`ownMix`): the
+// what is worked out is never rounded or fed back in, so the numbers do not drift from box to box. "Usual strength" off (`ownMix`): the
 // amounts and the gallons are entered apart, and no square feet are worked out. Drawn by LawnProductTabs.jsx.
 import { MAX_SQFT, MOST_LAWN_GALLONS, treatedSqftOf } from './lawn-sheet-rows';
 import { gallonsOf } from './lawn-weed-gallons';
@@ -42,7 +42,7 @@ const numbersOf = ({ entered, enteredSeq, treatedSqft, sprayedGallons, gallonsOt
 const sizeEntered = (row) => ['gallons', 'sqft'].includes(entryKind(row));
 const latest = (rows) => rows.reduce((last, row) => (!last || (row.enteredSeq || 0) > (last.enteredSeq || 0) ? row : last), null);
 
-// What turning Different mix on changes in a row, and turning it off untouched puts back.
+// What turning Usual strength off changes in a row, and turning it on again untouched puts back.
 const MIX_CHANGES = ['totalAmount', 'amountUnit', 'fromPlan', 'rateChanged', 'amountByHand', 'amountFilled', 'amountEntered', 'amountPicked', 'amountCarried', 'tankSize', 'treatedSqft', 'areaCarried', 'sprayedGallons', 'gallonsOther', 'entered', 'enteredSeq'];
 
 // `entering: 'mix'` marks the switch itself. Anything entered in the tank after it, or a product that joins or leaves, and there is no going back.

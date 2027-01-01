@@ -34,8 +34,8 @@ export function openLine(name, { mix = false } = {}) {
   const [tile] = within(line).queryAllByRole('button');
   // A weed mix's product (WeedMixCard) sits open on its card: no line of its own to tap.
   if (tile?.getAttribute('aria-expanded') === 'false') fireEvent.click(tile);
-  // Its exact amount: behind "Different mix", or a tap on the amount itself (AmountTile.jsx).
-  const more = mix && within(line).queryByRole('button', { name: /^(Different mix|Change amount)$/ });
+  // Its exact amount: behind "Change amount", or a tap on the amount itself (AmountTile.jsx).
+  const more = mix && within(line).queryByRole('button', { name: 'Change amount' });
   if (more) fireEvent.click(more);
   return line;
 }
