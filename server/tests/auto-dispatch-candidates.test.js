@@ -63,6 +63,29 @@ describe('findValidCandidateSlots', () => {
 
   beforeEach(() => jest.clearAllMocks());
 
+  // Owner 2027-01-01: without the size a 15,500 sq ft lawn was searched at the flat 25 minutes and the save refused the hour.
+  test('the arrival search plans the visit from the home size the save uses', async () => {
+    findAvailableSlots.mockResolvedValue({ slots: [] });
+    const sizing = jest.spyOn(require('../services/property-sizing-sync'), 'attachPropertySizing')
+      .mockImplementation(async (_db, rows) => { for (const row of rows) { if (row.id === 's1') row.property_sizing = { turfSqFt: 15500 }; } return rows; });
+    const savedShared = process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
+    process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = 'true'; // as in production: the visit is sized before the search
+    try {
+      const emptyDb = () => {
+        const rows = Promise.resolve([]);
+        const q = new Proxy({}, { get: (_t, m) => (['then', 'catch', 'finally'].includes(m) ? rows[m].bind(rows) : () => (m === 'first' ? Promise.resolve(undefined) : q)) });
+        return q;
+      };
+      await findValidCandidateSlots({ ...SERVICE }, prefs, { ...ctx(), db: emptyDb, arrivalSearch: true });
+      expect(findAvailableSlots.mock.calls[0][0]).toMatchObject({ arrivalSearch: true, propertySizing: { turfSqFt: 15500 } });
+      expect(findAvailableSlots.mock.calls[0][0].isNewVisit).toBeUndefined();
+    } finally {
+      sizing.mockRestore();
+      if (savedShared === undefined) delete process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
+      else process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = savedShared;
+    }
+  });
+
   test('drops blackout + deactivated-tech slots, keeps valid ones, and excludes own id', async () => {
     findAvailableSlots.mockResolvedValue({
       slots: [
