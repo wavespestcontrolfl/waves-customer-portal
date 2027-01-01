@@ -83,7 +83,7 @@ it("opens Pest to where its shortfall comes from, then its plans, the one with n
   const pest = await rowOf("Recurring", "Pest");
   fireEvent.click(pest);
   // 40 visits at $23 and 10 at $59.67 under the target. The parts add up to it. The 3 with no plan named are in neither figure.
-  expect(pest.parentElement).toHaveTextContent("Pest78%58%Revenue is $800 below targetShortfall, $1,517Revenue$800Driving$409Products$300Other bills$20Labor saved$12Visits50Bi-monthly77%19%Pest controlNo target67%Quarterly78%63%");
+  expect(pest.parentElement).toHaveTextContent("Pest78%58%Revenue is $800 below targetShortfall, $1,517Revenue$800Driving$409Products$300Other bills$20Labor saved$12Visits503 more without a targetBi-monthly77%19%Pest controlNo target67%Quarterly78%63%");
   expect(pest.parentElement).not.toHaveTextContent("One-time");
   const bar = (name) => screen.getByText(name).closest("li").querySelector("[style*=background]").style.background;
   expect(bar("Labor saved")).not.toBe(bar("Driving"));
@@ -220,9 +220,27 @@ it("has Target, Actual, the shortfall and the visits all of the same visits", as
   expect(await shown([of(50)])).toMatch(/^Lawn50%50%.*Visits, low volume436 more without a lawn size or plan/);
   expect(await shown([of(40)])).toMatch(/^Lawn50%40%.*Shortfall, \$40/);
   // With its other plan: 4 visits at 50 and 12 at 80 should keep 73%. They kept 63%, $40 and $120 short.
-  expect(await shown([of(40), other])).toMatch(/^Lawn73%63%.*Shortfall, \$160.*Visits, low volume169 a year80%70%12 a year50%40%$/);
+  expect(await shown([of(40), other])).toMatch(/^Lawn73%63%.*Shortfall, \$160.*Visits, low volume1636 more without a lawn size or plan9 a year80%70%12 a year50%40%$/);
   // No visit of the plan has a lawn size: no target on it, and all 40 are on its own line.
-  expect(await shown([{ ...of(40), planned: null }, other])).toMatch(/^Lawn80%70%.*Shortfall, \$120.*Visits, low volume129 a year80%70%12 a yearNo target14%$/);
+  expect(await shown([{ ...of(40), planned: null }, other])).toMatch(/^Lawn80%70%.*Shortfall, \$120.*Visits, low volume1240 more without a target9 a year80%70%12 a yearNo target14%$/);
+});
+
+it("says on the service how many visits Actual leaves out, and once when they are all of one plan", async () => {
+  const lawn = fixture.planned.find(({ key }) => key === "lawn_12");
+  const nine = { ...lawn, key: "lawn_9", name: "9 a year", made: { ...lawn.made, visits: 12, noGoal: 0 }, planned: undefined };
+  const noPlan = { key: "Lawn Care", of: "Recurring lawn", name: "Lawn care", heading: "Recurring", noPlan: true, made: { ...lawn.made, visits: 5 } };
+  const opened = async (services) => {
+    adminFetch.mockImplementation(() => answer({ ...fixture, planned: services }));
+    show();
+    const row = await rowOf("Recurring", "Lawn");
+    fireEvent.click(row);
+    fireEvent.click(screen.getByRole("button", { name: /^12 a year/ }));
+    const said = row.parentElement.textContent.match(/\d+ more without a (lawn size or plan|target)/g);
+    cleanup();
+    return said;
+  };
+  expect(await opened([lawn, nine])).toEqual([expect.stringMatching(/3 more without a lawn size or plan$/)]);
+  expect(await opened([lawn, nine, noPlan])).toEqual([expect.stringMatching(/8 more without a target$/), expect.stringMatching(/3 more without a lawn size or plan$/)]);
 });
 
 it("ranks the chart by dollars below target, not by points", async () => {

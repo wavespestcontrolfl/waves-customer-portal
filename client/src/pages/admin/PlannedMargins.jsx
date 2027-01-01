@@ -29,10 +29,10 @@ function Count({ of, part, what, alert }) {
 }
 
 /** The visits that Actual is of, and how many more have no target to hold them to. */
-const Visits = ({ made, outside }) => made && (
+const Visits = ({ made, outside, why = "lawn size or plan" }) => made && (
   <>
     <Line name={made.visits < PLENTY ? "Visits, low volume" : "Visits"} made={made.visits.toLocaleString("en-US")} />
-    {outside > 0 && <p className="u-nums m-0 px-4 pb-1 text-14 text-ink-secondary">{`${outside} more without a lawn size or plan`}</p>}
+    {outside > 0 && <p className="u-nums m-0 px-4 pb-1 text-14 text-ink-secondary">{`${outside} more without a ${why}`}</p>}
   </>
 );
 
@@ -156,15 +156,17 @@ function Row({ service, target }) {
   return service.should || service.made ? <Service service={service} target={target} /> : <Named service={service} target={target} />;
 }
 
-/** A service with several plans: where its shortfall comes from, then each of them. */
+/** A service with several plans: where its shortfall comes from, then each of them. Visits left out that are all of one plan are said here and not again on it. */
 function Lines({ service, target }) {
   const [open, setOpen] = useState(false);
+  const { outside, lines } = service;
+  const only = outside > 0 && lines.find((line) => line.outside === outside);
   return (
     <PricingRow name={service.label || service.name} facts={notesOf(service)} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={service} target={target} />}>
       <div className="border-b border-[color:var(--border-default)] pb-4">
         <Why why={whyUnder(service)} />
-        <Visits made={service.made} />
-        {service.lines.map((line) => <Row key={line.key} service={line} target={target} />)}
+        <Visits made={service.made} outside={outside} why={only ? undefined : "target"} />
+        {lines.map((line) => <Row key={line.key} service={line === only ? { ...line, outside: 0 } : line} target={target} />)}
       </div>
     </PricingRow>
   );
