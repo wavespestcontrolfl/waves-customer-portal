@@ -5785,7 +5785,7 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
       {/* Content, led by who lets them in and the codes, as on Details (owner 2026-12-27). */}
       <div style={{ padding: "16px 20px" }}><VisitFrame service={service} card={jobCard} dayServices={dayServices} onOpenDetails={onOpenDetails} onClose={onClose}>
         {loadErrors.length > 0 && !jobCardShown && activeSection !== "lawn_plan" && (
-          <div role="alert" style={{ border: `1px solid ${D.border}`, padding: 12, marginBottom: 16, fontSize: 14, color: D.text }}>
+          <div role="alert" style={{ marginBottom: 16, fontSize: 14, color: D.red }}>
             <div>Could not load: {loadErrors.join(", ")}.</div>
             <button
               type="button"
@@ -6475,10 +6475,9 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
                 </div>
               )}
 
-            {!isLawn && !serviceProtocol && (
-              <div style={{ color: D.muted, fontSize: 14, padding: 20, textAlign: "center" }}>
-                {loadErrors.includes("Service protocol") ? "Service protocol unavailable" : "No protocol matched this visit."}
-              </div>
+            {/* A failed read says so above: it is never "none matched". */}
+            {!isLawn && !serviceProtocol && !loadErrors.some((name) => name.startsWith("Service ")) && (
+              <div style={{ color: D.muted, fontSize: 14, padding: 20, textAlign: "center" }}>No protocol matched this visit.</div>
             )}
           </>
         )}

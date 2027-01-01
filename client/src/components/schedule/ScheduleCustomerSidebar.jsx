@@ -410,10 +410,7 @@ export default function ScheduleCustomerSidebar({
             </div>
             {splitAppointmentAddons && appointmentAddons.map((addon) => (
               <div key={addon.id || addon.serviceId || addon.serviceName} className="flex items-start justify-between gap-3 py-3 border-b border-hairline border-zinc-100">
-                <div className="min-w-0">
-                  <div className="text-14 text-zinc-900">{addon.serviceName || 'Service add-on'}</div>
-                  <div className="text-14 text-ink-secondary mt-1">Add-on service</div>
-                </div>
+                <div className="min-w-0 text-14 text-zinc-900">{addon.serviceName || 'Service add-on'}</div>
                 <div className="u-nums text-14 text-zinc-900">{money(Number(addon.estimatedPrice || 0))}</div>
               </div>
             ))}
