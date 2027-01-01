@@ -28,7 +28,7 @@ jest.mock('../services/messaging/send-customer-message', () => ({
 const mockAlert = jest.fn().mockResolvedValue({ id: 'alert' });
 jest.mock('../services/owner-alerts', () => ({ ...jest.requireActual('../services/owner-alerts'), recordOwnerAlert: (...a) => mockAlert(...a) }));
 
-const { randomUUID } = require('node:crypto');
+const { createHmac, randomUUID } = require('node:crypto');
 const express = require('express');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 
@@ -42,7 +42,7 @@ afterAll(() => jest.useRealTimers());
 postgres('a customer moves linked jobs on the reschedule page', () => {
   const day = etDateString(addETDays(new Date(), 2));
   const next = etDateString(addETDays(new Date(), 4));
-  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true', GATE_RESCHEDULE_CAP_ALL: 'true' };
+  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true', GATE_RESCHEDULE_CAP_ALL: 'true', GATE_DAY_REMINDER_FIRST_STOP: 'true', GATE_APPOINTMENT_PAGE: 'true' };
   const prior = Object.fromEntries(Object.keys(GATES).map((name) => [name, process.env[name]]));
   let database; let trx; let server; let customerId; let homeId; let tech; let lawn; let pest;
 
@@ -98,8 +98,10 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     return visit('Mosquito', start, { customer_id: id, property_id: home, scheduled_date: scheduledDate });
   }
   const tokenOf = async (job) => (await trx('scheduled_services').where({ id: job.id }).first('reschedule_token')).reschedule_token;
-  async function call(job, body) {
-    const res = await fetch(`http://127.0.0.1:${server.address().port}/r/${await tokenOf(job)}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+  // What only the account holder's own day reminder carries (appointment-link.js dayListKey), for the day the visits start on.
+  const keyOf = (job, on = day) => createHmac('sha256', process.env.JWT_SECRET).update(`waves-appointment-day.v1|${job.id}|${customerId}|${on}`).digest('hex').slice(0, 40);
+  async function call(job, body, key = keyOf(job)) {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/r/${await tokenOf(job)}${key && `?day=${key}`}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
     return { status: res.status, body: await res.json() };
   }
   const pick = (start, over = {}) => ({ date: next, start_time: start, disclosed_collective: false, disclosed_current_date: day, disclosed_rounds_one_off: null, ...over });
@@ -121,7 +123,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
 
   test('"Move both": both land with their distance kept, one text names both, the office gets one line', async () => {
     expect(await both(lawn, '13:00')).toMatchObject({ status: 200, body: {
-      success: true, newDate: next, originalDate: day, seriesShifted: false,
+      success: true, newDate: next, originalDate: day, seriesShifted: false, texted: true,
       linkedJobs: [{ service: 'Lawn Care', start: '13:00', opened: true }, { service: 'Pest Control', start: '14:00', opened: false }],
     } });
     expect(await places()).toEqual(MOVED);
@@ -174,18 +176,99 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect((await trx('scheduled_services').where({ id: child.id }).first(trx.raw("to_char(scheduled_date, 'YYYY-MM-DD') as date"))).date).toBe(later);
   });
 
-  test('jobs whose texts go to different people: the link names no other job and cannot move it', async () => {
-    const stamp = (await call(lawn)).body.linkedJobs.stamp;
-    const reminders = require('../services/appointment-reminders');
-    const real = reminders.cancellationRecipientKey;
-    const spy = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id, ...rest) => (id === pest.id ? 'a tenant' : real(id, ...rest)));
-    try {
-      expect((await call(lawn)).body).not.toHaveProperty('linkedJobs');
-      const refused = await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }));
-      expect(refused).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
-      expect(JSON.stringify(refused.body)).not.toMatch(/Pest/);
-      expect(await places()).toEqual(STAYED);
-    } finally { spy.mockRestore(); }
+  // A reschedule link never expires: a tenant who left may still hold it.
+  test.each([['no key', () => ''], ["another visit's key", () => keyOf(pest)], ["another day's key", () => keyOf(lawn, next)]])('a link with %s names no other job, moves its own one and cannot move both', async (_name, key) => {
+    const { stamp } = (await call(lawn)).body.linkedJobs;
+    expect((await call(lawn, undefined, key())).body).not.toHaveProperty('linkedJobs');
+    const refused = await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }), key());
+    expect(refused).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
+    expect(JSON.stringify(refused.body)).not.toMatch(/Pest/);
+    expect(await places()).toEqual(STAYED);
+    // Its page asked nothing, so nothing is asked now.
+    expect((await call(lawn, pick('13:00'), key())).status).toBe(200);
+    expect(await places()).toEqual([MOVED[0], STAYED[1]]);
+  });
+
+  test('a repeated request needs the proof too', async () => {
+    const request = pick('13:00', { linked_choice: 'both', linked_stamp: (await call(lawn)).body.linkedJobs.stamp });
+    expect((await call(lawn, request)).status).toBe(200);
+    const refused = await call(lawn, request, '');
+    expect(refused).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
+    expect(JSON.stringify(refused.body)).not.toMatch(/Pest/);
+  });
+
+  test.each([
+    ['a tenant', () => trx('customers').where({ id: customerId }).update({ service_contact_name: 'Tia Synthetic', service_contact_phone: '+19415550177' })],
+    ['a payer', async () => { const [{ id }] = await trx('payers').insert({ display_name: 'Synthetic Payer' }).returning('id'); await trx('scheduled_services').where({ id: pest.id }).update({ payer_id: id }); }],
+  ])("an account whose links also reach %s: the key names nothing and 'both' is refused", async (_who, add) => {
+    const { stamp } = (await call(lawn)).body.linkedJobs;
+    await add();
+    expect((await call(lawn)).body).not.toHaveProperty('linkedJobs');
+    expect(await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }))).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
+    expect(await places()).toEqual(STAYED);
+  });
+
+  // Runs `change` when the move takes its locks: after every check made before them.
+  async function asItLocks(change, run) {
+    const occupancy = require('../services/scheduling/occupancy');
+    const real = occupancy.acquireOccupancyLocks;
+    const spy = jest.spyOn(occupancy, 'acquireOccupancyLocks').mockImplementationOnce(async (...args) => { await change(); return real(...args); });
+    try { const result = await run(); expect(spy).toHaveBeenCalled(); return result; } finally { spy.mockRestore(); }
+  }
+
+  test('a tenant added while it waited for the locks: nothing moves', async () => {
+    const add = () => trx('customers').where({ id: customerId }).update({ service_contact_name: 'Tia Synthetic', service_contact_phone: '+19415550177' });
+    expect(await asItLocks(add, () => both(lawn, '13:00'))).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
+    expect(await places()).toEqual(STAYED);
+    expect(mockTexts).toHaveLength(0);
+  });
+
+  test('two jobs at one hour and a visit booked into the second hour while it waited for the locks: nothing moves', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00' });
+    expect(await asItLocks(() => neighbor('14:00'), () => both(lawn, '13:00'))).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+    expect(await places()).toEqual([STAYED[0], STAYED[0]]);
+    expect(mockTexts).toHaveLength(0);
+  });
+
+  test('a booking the office has not reviewed is never named, and the visit goes alone', async () => {
+    const { stamp } = (await call(lawn)).body.linkedJobs;
+    await trx('scheduled_services').where({ id: pest.id }).update({ source_action: 'voice_agent', customer_confirmed: false });
+    expect((await call(lawn)).body).not.toHaveProperty('linkedJobs');
+    expect((await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }))).status).toBe(409);
+    expect(await places()).toEqual(STAYED);
+    expect((await call(lawn, pick('13:00'))).status).toBe(200);
+    expect(await places()).toEqual([MOVED[0], STAYED[1]]);
+  });
+
+  test("'both' with spaces around the date or time still moves both", async () => {
+    expect((await both(lawn, ' 13:00 ', { date: ` ${next} ` })).status).toBe(200);
+    expect(await places()).toEqual(MOVED);
+  });
+
+  test.each([{ date: 'soon' }, { start_time: '1 PM' }, { start_time: null }])("a malformed 'both' is refused, never a single move: %j", async (over) => {
+    expect((await both(lawn, '13:00', over)).status).toBe(400);
+    const next = jest.fn();
+    const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };
+    await require('../services/linked-visits-customer').commitChoice({ params: { token: await tokenOf(lawn) }, query: {}, body: pick('13:00', { linked_choice: ' Both', ...over }) }, res, next);
+    expect(res.status).toHaveBeenCalledWith(400);
+    expect(next).not.toHaveBeenCalled();
+    expect(await places()).toEqual(STAYED);
+  });
+
+  test('the list, the proof and the stamp are of one read, and history is read once for all jobs', async () => {
+    const seen = [];
+    const note = (query) => seen.push(query.sql);
+    trx.on('query', note);
+    try { await require('../services/linked-visits-customer').customerOffer(await require('../routes/reschedule-public')._internals.loadById(lawn.id), keyOf(lawn)); } finally { trx.removeListener('query', note); }
+    expect(seen.filter((sql) => /^select \* from "scheduled_services" where "id" in/.test(sql))).toHaveLength(1);
+    expect(seen.filter((sql) => /from "reschedule_log"/.test(sql) && /"new_window"/.test(sql))).toHaveLength(1);
+    expect(seen.filter((sql) => /from "scheduled_services" as "s"/.test(sql) && /"s"\."office_move_approved_for"/.test(sql))).toHaveLength(2); // this test's own read, then the others
+  });
+
+  test('a text that did not go out is not promised', async () => {
+    await trx('sms_templates').where({ template_key: 'appointment_rescheduled' }).update({ is_active: false });
+    expect(await both(lawn, '13:00')).toMatchObject({ status: 200, body: { success: true, texted: false } });
+    expect(await places()).toEqual(MOVED);
   });
 
   test('a linked job the customer cannot move is named, and stays', async () => {

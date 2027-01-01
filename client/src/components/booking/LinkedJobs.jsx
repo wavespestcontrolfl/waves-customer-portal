@@ -22,9 +22,15 @@ export function landings(jobs, start) {
 // What a plan visit's page says of the later visits. `copy` is what it says of this visit alone: with linked jobs, moving days
 // depends on the answer.
 export const OTHERS_STAY = 'Your other visits stay the same.';
-export const laterVisitsCopy = (linked, copy) => (linked?.together && copy !== OTHERS_STAY
-  ? `This visit is part of your regular plan. Move ${both(linked.jobs)} and your later visits stay as they are. Move only this one to a different day and your later visits follow the new date.`
+// `placementDays` is the page's futurePlacementDays: with 3, that page's own disclosure stays.
+export const laterVisitsCopy = (linked, copy, placementDays) => (linked?.together && copy !== OTHERS_STAY
+  ? `This visit is part of your regular plan. Move ${both(linked.jobs)} and your later visits stay as they are. Move only this one to a different day and your later visits ${placementDays === 3
+    ? 'will follow the new schedule, with each day and time arranged within 3 days of its due date. Existing appointment commitments will be reviewed separately.'
+    : 'follow the new date.'}`
   : copy);
+
+// The signed key of the day reminder's link (`?day=`), passed on to the server: it names the other jobs only for it.
+export const linkProof = (searchParams) => (searchParams.get('day') ? `?day=${encodeURIComponent(searchParams.get('day'))}` : '');
 
 // What the commit sends for the customer's answer.
 export const linkedAnswer = (data, choice) => (choice ? { linked_choice: choice, ...(choice === 'both' ? { linked_stamp: data.linkedJobs.stamp } : {}) } : {});
@@ -75,13 +81,13 @@ export function LinkedMoveChoice({ linked, start, nameOf, onChoose, moving, disa
   );
 }
 
-/** The success card's words when they moved together. */
-export function LinkedMoved({ jobs, day, nameOf }) {
+/** The success card's words when they moved together. `texted`: a text with the new time went out. */
+export function LinkedMoved({ jobs, day, nameOf, texted }) {
   return (
     <>
       {jobs.length > 2 ? `All ${jobs.length} jobs are` : 'Both jobs are'} now scheduled for <strong>{day}</strong>, with these arrival windows:
       <JobTimes jobs={jobs} nameOf={nameOf} />
-      <div style={{ marginTop: 12 }}>We&apos;ll text you a confirmation shortly.</div>
+      {texted ? <div style={{ marginTop: 12 }}>We&apos;ll text you a confirmation shortly.</div> : null}
     </>
   );
 }

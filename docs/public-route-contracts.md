@@ -1725,14 +1725,20 @@ assignable technician every response is unchanged.
 Linked jobs on `/api/public/reschedule/:token` (owner 2026-12-30; `GATE_LINKED_VISITS_TOGETHER`, rules in
 `services/linked-visits-customer.js`): when the visit is one visit with others that day, `GET` adds `linkedJobs: { stamp,
 together, jobs: [{ service, start, opened }] }`. `start` is `HH:MM`, `opened` marks the token's own visit, and `stamp` is a
-hash: no ids, address, price or technician of another job leave. Key omitted: the gate is off, the visit goes alone, the list
-cannot be read, or the jobs' texts go to different people (the link may be in a tenant's hands). `together: false` with
-`stamp: null`: the others are named and stay (on hold, no end time, a grouped stop, missed, under a customer limit, or not a
+hash: no ids, address, price or technician of another job leave. The token alone does not prove who holds it: a reschedule link
+never expires and may be in the hands of a tenant who left. So the others are named and moved only for a request (`GET` and
+`POST`) that carries `?day=`, the signed key of the account holder's own day reminder (`appointment-link.js` `dayListKey`,
+`GATE_DAY_REMINDER_FIRST_STOP`; the appointment page passes it on), for the day the visit is on, while the account has no service
+contact or payer. Both are read again with the jobs locked, and for a repeated request against the day the move left. Key
+`linkedJobs` omitted: no such proof, the gate is off, the visit goes alone, one of the jobs is a grouped stop or a booking the
+office has not reviewed, or the list cannot be read. A link without the proof moves its one visit as before and is asked
+nothing. `together: false` with `stamp: null`: the others are named and stay (on hold, no end time, missed, under a customer limit, or not a
 whole number of hours away). The commit takes `linked_choice: 'both' | 'one'` and, for `both`, `linked_stamp`. `both` moves every
 job or none, these visits only, the token's visit to the picked time and the others at their distance, and answers `{ success,
 originalDate, newDate, window, seriesShifted: false, futurePlacementDays: null, occurrencesRescheduled, linkedJobs: [{ service,
-start, opened }] }`. It never falls through to a single move. `one` is the single move below, unchanged. Refusals: `409
-LINKED_NO_FIT` (a time that does not fit them all; nothing moved) and `409 SCOPE_CHANGED` (the jobs changed, the gate went off,
+start, opened }], texted }`; `texted` is true only when the text with the new time went out. It never falls through to a single
+move: `400` when its date or time is malformed. `one` is the single move below, unchanged. Refusals: `409
+LINKED_NO_FIT` (a time that does not fit them all; nothing moved) and `409 SCOPE_CHANGED` (the jobs changed, the gate went off, `both` without the proof,
 or no `linked_choice` was sent while there is a choice: the page reloads and asks). `/find-slots` and its answer are unchanged.
 
 Public self-serve reschedule (`/api/public/reschedule/:token`,
