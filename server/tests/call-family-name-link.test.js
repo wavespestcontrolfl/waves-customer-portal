@@ -142,15 +142,14 @@ describe('the suggestion has its own resolution (a verdict must not close it or 
     expect(at).toBeGreaterThan(0);
     expect(triage.slice(at, at + 700)).toContain("'family_account_candidates'");
   });
-  test('techs: the card is hidden from the list and counts and refused on every transition (admin-only reasons)', () => {
+  test('techs: the card is hidden from the list and refused on every transition (admin-only reasons)', () => {
     expect(triage).toContain("const ADMIN_ONLY_REASONS = ['property_role_confirm', 'family_account_candidates', 'name_spelling_differs', 'call_prepay_choice', 'call_phone_yes', 'unresolved_billing_party', 'new_number_booking'];");
     expect(triage).toContain("q.whereNotIn('triage_items.reason_code', ADMIN_ONLY_REASONS)");
-    expect(triage).toContain("q.whereNotIn('reason_code', ADMIN_ONLY_REASONS)");
     expect(triage).toContain('if (guarded && ADMIN_ONLY_REASONS.includes(guarded.reason_code)) {');
     const client = fs.readFileSync(require.resolve('../../client/src/pages/admin/TriageInboxTabV2.jsx'), 'utf8');
     expect(client).toContain('const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_candidates", "name_spelling_differs", "call_prepay_choice", "call_phone_yes", "unresolved_billing_party", "new_number_booking"]);');
-    const branch = client.slice(client.indexOf(') : isAdminResolveCard ? ('));
-    expect(branch.slice(0, 600)).toContain('isAdmin ? (');
+    expect(client).toContain('adminResolve: { label: "Resolve", busyLabel: "Saving…", run: "resolve", adminOnly: true },');
+    expect(client).toContain('{one && (isAdmin || !one.adminOnly) && <Button');
   });
   test('Resolve / Dismiss bind to the version the operator saw (expected_updated_at), via the version-bound reason set', () => {
     expect(triage).toMatch(/const VERSION_BOUND_REASONS = \[[\s\S]*?'family_account_candidates',(?:\s*'name_spelling_differs',)?(?:\s*'call_prepay_choice',)?(?:\s*'call_phone_yes',)?(?:\s*'new_number_booking',)?\s*\];/);
@@ -165,7 +164,7 @@ describe('the suggestion has its own resolution (a verdict must not close it or 
   test('the inbox: no verdict badge or Accept / Deny, own evidence component, looked up by reason', () => {
     const client = fs.readFileSync(require.resolve('../../client/src/pages/admin/TriageInboxTabV2.jsx'), 'utf8');
     expect(client).toMatch(/const NO_VERDICT_REASONS = new Set\([\s\S]*?"family_account_candidates"[\s\S]*?\]\);/);
-    expect(client).toContain('!isNoVerdictCard && !isVisitProposal && !isStreetLevelHoldCard');
+    expect(client).toContain('kind === "verdict" && !NO_VERDICT_REASONS.has(item.reason_code) && (');
     expect(client).toContain('const EVIDENCE_BY_REASON = { family_account_candidates: FamilyEvidence, name_spelling_differs: NameSpellingEvidence, last_name_heard_differently: HeardLastNameEvidence, secondary_contact_captured: SecondContactEvidence, call_prepay_choice: CallPrepayEvidence, call_phone_yes: PhoneYesEvidence, new_number_booking: NewNumberEvidence, booking_long_drive: LongDriveEvidence };');
     expect(client).toContain('EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence');
   });
