@@ -23624,6 +23624,7 @@ const PRODUCT_DESCRIPTIONS = {
     "pre-emergent that stops crabgrass and weeds before they sprout",
   prodiamine: "pre-emergent that stops crabgrass and weeds before they sprout",
   "lesco 24-0-11": "slow-release nitrogen fertilizer for steady green-up",
+  "lesco 24-0-10": "slow-release nitrogen fertilizer for steady green-up",
   "lesco 24-2-11":
     "slow-release fertilizer with phosphorus for root development",
   "lesco 0-0-18": "potassium + magnesium for winter root strength",

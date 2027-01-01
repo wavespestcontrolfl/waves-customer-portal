@@ -157,7 +157,7 @@ function makeRequest({ ctx = context(), contextError = null } = {}) {
       if (guideAnswer instanceof Error) throw guideAnswer;
       return typeof guideAnswer === 'function' ? guideAnswer() : (guideAnswer ?? {});
     }
-    if (path === '/admin/dispatch/products/catalog') return catalogAnswer;
+    if (path === '/admin/dispatch/products/catalog?fields=form') return catalogAnswer;
     if (path.includes('/lawn-assessment/service/')) {
       if (lookup instanceof Error) throw lookup;
       return lookup;

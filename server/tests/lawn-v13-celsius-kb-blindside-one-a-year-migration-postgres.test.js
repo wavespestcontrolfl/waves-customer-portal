@@ -13,7 +13,9 @@ const SLUG = migration._KB_SLUG;
 const { _OLD: OLD, _NEXT: NEXT } = migration;
 const AUDIT = migration._AUDIT_ACTION;
 const AUDIT_DOWN = migration._AUDIT_ACTION_DOWN;
-const seedScript = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'seed-knowledge-base.js'), 'utf8');
+// The seed before 20270101081000 reworded the two Certainty lines (lawn-v13-cheaper-spring-products.db.test.js pins the new ones).
+const seedScript = require('../models/migrations/20270101081000_kb_certainty_only_for_sedge').LINES
+  .reduce((text, [from, to]) => text.replaceAll(to, () => from), fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'seed-knowledge-base.js'), 'utf8'));
 
 function seedArticle() {
   const start = seedScript.indexOf(`slug: '${SLUG}'`);
