@@ -102,7 +102,10 @@ const stampFor = ({ here, job }) => require('./linked-visits-move').stampOf([her
 
 /** The rows of the box. Only the office gets `bring`: where the job would land, and the stamp its tap sends back. */
 async function behindRows(req, id, conn = db) {
-  return (await leftBehind(conn, id)).map(({ day, start, end, ...one }) => ({
+  const { technicianVisitRowInScope } = require('./technician-visit-scope');
+  // Read again here, so judged again here: this visit may have gone to another technician since the box checked it.
+  const mine = (await leftBehind(conn, id)).filter(({ job, here }) => [job, here].every((row) => technicianVisitRowInScope(req, row)));
+  return mine.map(({ day, start, end, ...one }) => ({
     id: one.job.id, title: one.job.service_type, day: one.job.day,
     ...(req.techRole === 'admin' ? { bring: { day, start, end, stamp: stampFor(one) } } : {}),
   }));
