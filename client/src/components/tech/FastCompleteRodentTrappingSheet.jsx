@@ -20,7 +20,7 @@ import {
 import useTrapMap from '../../hooks/useTrapMap';
 import TrapMapCard, { TrapCaptureCard, offersCapture } from './FastCompleteTrapMap';
 import useVisitCapture from '../../hooks/useVisitCapture';
-import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
+import { TermiteSheet, TermiteStopPage, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { SheetEditedContext } from './FastCompleteHeaderParts';
 import { Button, Input } from '../ui';
 
@@ -54,12 +54,15 @@ function reminderFor({ visit, counts, heard, traps }) {
 }
 
 export default function FastCompleteRodentTrappingSheet(props) {
-  return <TermiteSheet {...props} contextPath="rodent-trapping" contextExtra={trappingContext} serviceLine="rodent" form={TrappingForm} />;
+  return <TermiteSheet {...props} kind="rodent_trapping" contextPath="rodent-trapping" contextExtra={trappingContext} serviceLine="rodent" form={TrappingForm} />;
 }
+
+/** The same form as a page of a stop's sheet. */
+export const TrappingStopPage = (props) => <TermiteStopPage {...props} contextPath="rodent-trapping" contextExtra={trappingContext} form={TrappingForm} />;
 
 function TrappingForm(props) {
   const { service, request, ctx, locked, onMapOpen } = props;
-  const state = useTermiteForm({ service, initial: NO_ANSWERS, readNote: readTrappingNote });
+  const state = useTermiteForm({ stop: props.stop, service, initial: NO_ANSWERS, readNote: readTrappingNote });
   const slotRef = useRef(() => false);
   const { form, setField, heard } = state;
   const traps = useTrapMap({ serviceId: service?.id, request });

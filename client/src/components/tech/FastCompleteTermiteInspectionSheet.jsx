@@ -13,7 +13,7 @@
 // No product section: an inspection applies nothing.
 import React from 'react';
 import { TERMITE_INSPECTION_TYPE, inspectionFindings, readInspectionNote } from '../../lib/termite-short-form';
-import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
+import { ChoiceChips, TermiteSheet, TermiteStopPage, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { InspectionCreditToggle } from './FastCompleteReport';
 import { useDraftState } from '../../hooks/useSheetDraft';
 
@@ -41,12 +41,15 @@ const reminderFor = ({ refused }) => (refused
   ? `The report can’t say “${refused}”, so that line is left off. Reword it if the customer should see it.` : '');
 
 export default function FastCompleteTermiteInspectionSheet(props) {
-  return <TermiteSheet {...props} contextPath="termite-inspection" form={InspectionForm} />;
+  return <TermiteSheet {...props} kind="termite_inspection" contextPath="termite-inspection" form={InspectionForm} />;
 }
+
+/** The same form as a page of a stop's sheet. */
+export const InspectionStopPage = (props) => <TermiteStopPage {...props} contextPath="termite-inspection" form={InspectionForm} />;
 
 function InspectionForm(props) {
   const { service, locked } = props;
-  const state = useTermiteForm({ service, initial: NO_ANSWERS, readNote: readInspectionNote });
+  const state = useTermiteForm({ stop: props.stop, service, initial: NO_ANSWERS, readNote: readInspectionNote });
   const { form, setField, heard } = state;
   // Shown where the full form shows it (offersInspectionCredit), and on until the tech turns it off.
   const creditShown = service?.inspectionCredit === true;

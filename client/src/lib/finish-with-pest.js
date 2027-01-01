@@ -9,6 +9,7 @@ import { wrapUpSheetFields } from './completion-billing-facts';
 import { isFastCompleteReportEligible, reportFlowFields } from './pest-fast-complete';
 import { stationStatusLabel } from './station-checks';
 import { lawnSheetService } from '../pages/tech/lawnSheetService';
+import { shortFormSheetService } from '../pages/tech/shortFormSheetService';
 import { treeShrubSheetService } from '../pages/tech/treeShrubSheetService';
 
 const pick = (row, ...keys) => keys.map((key) => row?.[key]).find((value) => value != null) ?? null;
@@ -34,18 +35,44 @@ const STATION_VISITS = {
   },
 };
 export const STATION_VISIT_TYPES = Object.keys(STATION_VISITS);
-/** The stop's lawn and tree and shrub visits (owner 2027-01-01): each its own sheet's form on a page, and its own completion, record, price and invoice. */
+/** A visit finished as its own sheet's form on a page of a stop's sheet (owner 2027-01-01): its own completion, record, price and invoice. */
 export const LAWN = 'lawn';
 export const TREE_SHRUB = 'tree_shrub';
-// In page order. The lawn is last: its Confirm photos takes the place of Done.
+// In page order. The lawn is last: its Confirm photos takes the place of Done. Each kind's key is the sheet it opens
+// (fastCompleteSheetFor). `named`: what a technician says of it. `sentAs`: as its own sheet sends it, which a saved copy is opened and refused by.
 const FORM_VISITS = {
-  [TREE_SHRUB]: { word: 'Tree & shrub', serviceOf: treeShrubSheetService },
-  [LAWN]: { word: 'Lawn', serviceOf: lawnSheetService },
+  rodent_trapping: {
+    word: 'Trapping', serviceOf: shortFormSheetService, sentAs: { serviceLine: 'rodent' },
+    named: /\b(?:snap ?traps?|traps?|trapp(?:ed|ing))\b/i,
+  },
+  termite_treatment: {
+    word: 'Termite treatment', serviceOf: shortFormSheetService, sentAs: { serviceLine: 'termite' },
+    named: /\b(?:trench\w*|rodded|drill(?:ed|ing)|foam(?:ed|ing)?|termite (?:treatment|spot treatment))\b/i,
+  },
+  termite_inspection: {
+    word: 'Termite inspection', serviceOf: shortFormSheetService, sentAs: { serviceLine: 'termite' },
+    named: /\b(?:termite inspection|inspected for termites?)\b/i,
+  },
+  mosquito: {
+    word: 'Mosquito', serviceOf: shortFormSheetService, sentAs: { sheet: 'mosquito', serviceLine: 'mosquito' },
+    named: /\b(?:mosquito(?:e?s)?|larvicide|dunks?)\b/i,
+  },
+  [TREE_SHRUB]: {
+    word: 'Tree & shrub', serviceOf: treeShrubSheetService, sentAs: { serviceLine: 'tree_shrub' },
+    // "Ants on the palm" is the pest visit's, so a plant counts only as what was fed or drenched.
+    named: /\btrees?\s*(?:and|&|\+)\s*shrubs?\b|\b(?:fed|fertili[sz]\w*|drench\w*)\s+(?:\w+\s+){0,2}(?:trees?|shrubs?|palms?|hedges?|ornamentals?)\b/i,
+  },
+  [LAWN]: {
+    word: 'Lawn', serviceOf: lawnSheetService, sentAs: { sheet: 'lawn_visit', serviceLine: 'lawn' },
+    named: /\b(?:lawn|turf|sedge|weeds?|fertili[sz]\w*)\b/i,
+  },
 };
 export const FORM_VISIT_TYPES = Object.keys(FORM_VISITS);
 export const isFormVisit = (type) => FORM_VISIT_TYPES.includes(type);
 /** Such a visit's name on its page of the sheet. */
 export const formWord = (type) => FORM_VISITS[type].word;
+/** How such a visit's completion is sent and saved on the device. */
+export const sentAsOf = (type) => FORM_VISITS[type]?.sentAs;
 /** A station visit's name on its page of the sheet. */
 export const stationWord = (type) => STATION_VISITS[type].word;
 
@@ -53,9 +80,7 @@ export const stationWord = (type) => STATION_VISITS[type].word;
 const NAMED = {
   rodent_bait_station: /\b(?:rodents?|rats?|mice|mouse|contrac|bait (?:box(?:es)?|blocks?))\b/i,
   termite_bait_station: /\b(?:termites?|trelona)\b/i,
-  [LAWN]: /\b(?:lawn|turf|sedge|weeds?|fertili[sz]\w*)\b/i,
-  // "Ants on the palm" is the pest visit's, so a plant counts only as what was fed or drenched.
-  [TREE_SHRUB]: /\btrees?\s*(?:and|&|\+)\s*shrubs?\b|\b(?:fed|fertili[sz]\w*|drench\w*)\s+(?:\w+\s+){0,2}(?:trees?|shrubs?|palms?|hedges?|ornamentals?)\b/i,
+  ...Object.fromEntries(Object.entries(FORM_VISITS).map(([type, { named }]) => [type, named])),
 };
 // "Fertilized the palms" names no lawn.
 const saidFor = (type, sentence) => (type === LAWN ? sentence.replace(NAMED[TREE_SHRUB], '') : sentence);
@@ -82,13 +107,14 @@ export function baitVisitsFor(row, rows, options) {
     .filter((ofKind) => ofKind.length === 1).map(([bait]) => bait);
 }
 
-/** The open lawn and tree and shrub visits a pest visit's sheet also finishes: one of each kind (two of a kind: neither). */
-export function formVisitsFor(row, rows, options) {
-  if (!isFastCompleteReportEligible(row)) return [];
-  const found = (rows || []).filter((other) => other.id !== row.id && sameStop(row, other) && !other.activeStagedHold);
-  return FORM_VISIT_TYPES.map((type) => ({ type, ofKind: found.filter((other) => fastCompleteSheetFor(other, options) === type) }))
-    .filter(({ ofKind }) => ofKind.length === 1).map(({ type, ofKind }) => ({ type, visit: ofKind[0] }));
-}
+const openBeside = (row, rows) => (rows || []).filter((other) => other.id !== row.id && sameStop(row, other) && !other.activeStagedHold);
+// One visit of each kind that has a page (two of a kind: neither).
+const oneOfEach = (rows, options) => FORM_VISIT_TYPES.map((type) => ({ type, ofKind: rows.filter((other) => fastCompleteSheetFor(other, options) === type) }))
+  .filter(({ ofKind }) => ofKind.length === 1).map(({ type, ofKind }) => ({ type, visit: ofKind[0] }));
+const formService = ({ type, visit }) => ({ ...FORM_VISITS[type].serviceOf(visit), typedType: type });
+
+/** The other open visits with a page that a pest visit's sheet also finishes. */
+export const formVisitsFor = (row, rows, options) => (isFastCompleteReportEligible(row) ? oneOfEach(openBeside(row, rows), options) : []);
 
 // What the sheet's cards call this visit's own: by its kind only when both kinds are on the sheet.
 function titlesOf(type, several) {
@@ -97,13 +123,18 @@ function titlesOf(type, several) {
   return { stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` };
 }
 
-/** `alsoFinish` for a tree and shrub visit's sheet: the same stop's lawn visit. With a pest visit there too, that visit's sheet has both. */
-export function lawnBesideTreeShrub(row, rows, options) {
-  const sheetOf = (other) => fastCompleteSheetFor(other, options);
-  const others = (rows || []).filter((other) => other.id !== row.id && sameStop(row, other) && !other.activeStagedHold);
-  const lawns = others.filter((other) => sheetOf(other) === LAWN);
-  const taken = others.some((other) => isFastCompleteReportEligible(other) || sheetOf(other) === TREE_SHRUB);
-  return lawns.length === 1 && !taken ? { alsoFinish: [{ ...lawnSheetService(lawns[0]), typedType: LAWN }] } : {};
+// The sheets that lead a stop with no pest visit, in order. The lawn's never does: it is the last page.
+const LEADS = [TREE_SHRUB, 'termite_treatment', 'rodent_trapping', 'mosquito', 'termite_inspection'];
+
+/** `alsoFinish` for a sheet that leads a stop with no pest visit: one of each other kind there. A visit that does not lead its stop opens alone. */
+export function visitsBeside(row, rows, options) {
+  const kindOf = (other) => fastCompleteSheetFor(other, options);
+  const own = kindOf(row);
+  const others = openBeside(row, rows);
+  const leads = [...LEADS.slice(0, LEADS.indexOf(own)), own];
+  if (!LEADS.includes(own) || others.some((other) => isFastCompleteReportEligible(other) || leads.includes(kindOf(other)))) return {};
+  const forms = oneOfEach(others, options);
+  return forms.length ? { alsoFinish: forms.map(formService) } : {};
 }
 
 /** `alsoFinish` for the pest visit's sheet: each other visit of the stop as its own sheet is given it, or nothing. */
@@ -128,7 +159,7 @@ export function alsoFinishFields(row, rows, options) {
       routedServiceType: bait.serviceTypeRaw ?? null,
       routedServiceKey: bait.completionProfile.serviceKey || null,
       completionInvoiceAlreadySent: !!bait.completionInvoiceAlreadySent,
-    })), ...forms.map(({ type, visit }) => ({ ...FORM_VISITS[type].serviceOf(visit), typedType: type }))],
+    })), ...forms.map(formService)],
   };
 }
 
@@ -146,7 +177,7 @@ export function stationObservations(checks, total, installed = false, program = 
 // The customer's text and pay link choices are made once, for every visit.
 const SHARED_FIELDS = ['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction', 'visitOutcome'];
 
-/** A lawn or tree and shrub visit's own body, with who was home and the text, pay link and card choices made once for the stop. The review ask and the tip are the pest visit's. */
+/** The own body of a visit with a page, with who was home and the text, pay link and card choices made once for the stop. The review ask and the tip are the pest visit's. */
 function formBodyOf(own, { canSkipCard, body }, skip) {
   const { reviewTiming: _timing, techTips: _tips, ...kept } = body;
   const shared = Object.fromEntries(['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction'].filter((key) => key in own).map((key) => [key, own[key]]));
@@ -155,7 +186,7 @@ function formBodyOf(own, { canSkipCard, body }, skip) {
 
 /**
  * The one body the sheet builds, as those the server takes: `own` the pest visit's, `baits` one for each bait station
- * visit, `forms` the lawn and tree and shrub visits', by kind. `alsoFinish` is what the sheet recorded for them; a sheet with none sends its body unchanged.
+ * visit, `forms` the visits' with a page of their own, by kind. `alsoFinish` is what the sheet recorded for them; a sheet with none sends its body unchanged.
  */
 export function splitBothBodies({ alsoFinish, ...own }) {
   if (!alsoFinish) return { own, baits: [], forms: {} };

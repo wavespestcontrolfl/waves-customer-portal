@@ -13,10 +13,18 @@ import ServicePages, { pageAt } from './FastCompleteServicePages';
 
 const LawnStopPage = lazyPanel(() => import('./FastCompleteLawnStopPage').then((m) => ({ default: m.LawnStopPage })));
 const TreeShrubStopPage = lazyPanel(() => import('./FastCompleteTreeShrubStopPage').then((m) => ({ default: m.TreeShrubStopPage })));
-const FORM_PAGES = { [LAWN]: LawnStopPage, [TREE_SHRUB]: TreeShrubStopPage };
+const TrappingStopPage = lazyPanel(() => import('./FastCompleteRodentTrappingSheet').then((m) => ({ default: m.TrappingStopPage })));
+const TreatmentStopPage = lazyPanel(() => import('./FastCompleteTermiteTreatmentSheet').then((m) => ({ default: m.TreatmentStopPage })));
+const InspectionStopPage = lazyPanel(() => import('./FastCompleteTermiteInspectionSheet').then((m) => ({ default: m.InspectionStopPage })));
+const MosquitoStopPage = lazyPanel(() => import('./FastCompleteMosquitoSheet').then((m) => ({ default: m.MosquitoStopPage })));
+// By kind (FORM_VISITS in lib/finish-with-pest.js).
+const FORM_PAGES = {
+  rodent_trapping: TrappingStopPage, termite_treatment: TreatmentStopPage, termite_inspection: InspectionStopPage, mosquito: MosquitoStopPage,
+  [TREE_SHRUB]: TreeShrubStopPage, [LAWN]: LawnStopPage,
+};
 const PEST = { key: 'pest', label: 'Pest' };
-/** The first page of a tree and shrub visit's sheet. */
-export const TREE_SHRUB_PAGE = { key: TREE_SHRUB, label: formWord(TREE_SHRUB) };
+/** The first page of a sheet that leads a stop with no pest visit. */
+export const firstPageOf = (type) => ({ key: type, label: formWord(type) });
 
 /** The lawn page's products where the sheet's own are not the whole catalog: read once as it opens (`wanted`). null: still loading; empty: not read. */
 export function useLawnCatalog(wanted, request) {
@@ -34,7 +42,7 @@ export function useLawnCatalog(wanted, request) {
 
 /**
  * The visits Send finishes (`stop`: those noted or tapped), their pages and the open one. `holds` puts what those two still need
- * first; `field` adds their completions. `forms`: what the lawn's and the tree and shrub's pages share with the sheet.
+ * first; `field` adds their completions. `forms`: what the pages with their own form share with the sheet.
  */
 export function useStopSheet({ first = PEST, ctx, recordState, service, note, setForm, forms: { submissions, ...shared } }) {
   const [page, setPage] = useState(first.key);

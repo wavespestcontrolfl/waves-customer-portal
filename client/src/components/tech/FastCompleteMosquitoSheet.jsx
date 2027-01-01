@@ -18,7 +18,7 @@ import { ProductWarning } from '../ProductWarnings';
 import PestProductLines from './PestProductLines';
 import ProductsHead from './ProductsHead';
 import ValueRow from './ValueRow';
-import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
+import { TermiteSheet, TermiteStopPage, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 
@@ -76,14 +76,17 @@ const reminderFor = (heard) => (heard.refused
   ? `The report can’t say “${heard.refused}”, so that line is left off. Reword it if the customer should see it.` : '');
 
 export default function FastCompleteMosquitoSheet(props) {
-  return <TermiteSheet {...props} contextPath="mosquito" contextExtra={mosquitoContext} serviceLine="mosquito" savedAs={MOSQUITO_SHORT_FORM} form={MosquitoForm} />;
+  return <TermiteSheet {...props} kind="mosquito" contextPath="mosquito" contextExtra={mosquitoContext} serviceLine="mosquito" savedAs={MOSQUITO_SHORT_FORM} form={MosquitoForm} />;
 }
+
+/** The same form as a page of a stop's sheet. */
+export const MosquitoStopPage = (props) => <TermiteStopPage {...props} contextPath="mosquito" contextExtra={mosquitoContext} form={MosquitoForm} />;
 
 function MosquitoForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
   const products = useProductRows(ctx);
   const { rows, active } = products;
-  const state = useTermiteForm({ service, readNote: readMosquitoNote });
+  const state = useTermiteForm({ stop: props.stop, service, readNote: readMosquitoNote });
   const { heard } = state;
   const picker = useProductPicker({ line: 'mosquito', products: ctx.products, commonProducts: [], rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
 

@@ -31,7 +31,7 @@ import { AmountEntry, Chip, OtherProductButton, useProductPicker } from './FastC
 import GallonsPicker from './GallonsPicker';
 import ProductsHead from './ProductsHead';
 import SlideRow from './SlideRow';
-import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
+import { ChoiceChips, TermiteSheet, TermiteStopPage, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { Input } from '../ui';
 import { useDraftRows } from '../../hooks/useSheetDraft';
 import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
@@ -127,12 +127,15 @@ function missingTreatment(form, active) {
 }
 
 export default function FastCompleteTermiteTreatmentSheet(props) {
-  return <TermiteSheet {...props} contextPath="termite-treatment" contextExtra={treatmentContext} form={TreatmentForm} />;
+  return <TermiteSheet {...props} kind="termite_treatment" contextPath="termite-treatment" contextExtra={treatmentContext} form={TreatmentForm} />;
 }
+
+/** The same form as a page of a stop's sheet. */
+export const TreatmentStopPage = (props) => <TermiteStopPage {...props} contextPath="termite-treatment" contextExtra={treatmentContext} form={TreatmentForm} />;
 
 function TreatmentForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
-  const state = useTermiteForm({ service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: 'Yes' }, readNote: readTermiteNote });
+  const state = useTermiteForm({ stop: props.stop, service, initial: { feet: String(ctx.feet), depth: ctx.depth, notice: 'Yes' }, readNote: readTermiteNote });
   const { setField, heard } = state;
   const form = useMemo(() => ({ ...state.form, work: heard.work || ctx.work }), [state.form, heard.work, ctx.work]);
   const products = useProductRows(ctx, form);
