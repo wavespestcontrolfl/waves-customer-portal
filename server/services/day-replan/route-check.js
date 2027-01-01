@@ -70,9 +70,8 @@ const PROBE_SURFACE = 'route_check';
 // the service can start on the hour (AGENTS.md).
 const JOB_MIN = 60;
 const DRIVE_MIN = SLOT_MIN - JOB_MIN;
-// Dispatch's capacity day end (arrival-route.js evaluateArrivalPlacement: its 20:00 default, capped at the shift end).
-// The van is home by then.
-const DISPATCH_DAY_END = Math.min(20 * 60, SHIFT.endMinutes);
+// Dispatch's capacity day end (arrival-route.js evaluateArrivalPlacement's own default). The van is home by then.
+const DISPATCH_DAY_END = 20 * 60;
 // The office's New Appointment finder offers a same-day start this long after the current minute at the earliest,
 // rounded up to the hour (find-time.js findArrivalWindowSlots: its same-day floor).
 const STAFF_SAME_DAY_LEAD_MIN = 30;
@@ -656,7 +655,7 @@ function sameDayTravel() {
 
 function sameDayOpen(clock) {
   const { hour, minute } = etParts(clock);
-  return ceilHour(hour * 60 + minute + STAFF_SAME_DAY_LEAD_MIN) + JOB_MIN <= DISPATCH_DAY_END;
+  return ceilHour(hour * 60 + minute + STAFF_SAME_DAY_LEAD_MIN) + JOB_MIN <= SHIFT.endMinutes;
 }
 
 /**
@@ -714,7 +713,7 @@ async function sameDayStarts(zone, today, { techs, whole }) {
     // The job begins when the van gets there (the arrival search's estimated_arrival: a start is an arrival window, so
     // the van may come after it), never before its start; the legacy finder's start is its arrival.
     const begins = Math.max(toMin(slot.start_time), slot.estimated_arrival ? toMin(slot.estimated_arrival) : 0);
-    if (begins + JOB_MIN <= DISPATCH_DAY_END) starts.add(slot.start_time);
+    if (begins + JOB_MIN <= SHIFT.endMinutes) starts.add(slot.start_time);
   }
   return { starts: starts.size || !(unverified || errors.length) ? [...starts].sort() : null, errors };
 }

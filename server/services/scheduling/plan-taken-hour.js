@@ -202,7 +202,7 @@ async function sharedHourClearsTaken(conn, row, remaining, day, { shift = undefi
     dateStr: day,
     techId: row.technician_id,
     candidateStop: candidate,
-    enforceReturnBySix: true,
+    enforceShiftReturn: true,
     allowEqualHourPermutations: false,
     shift,
   });

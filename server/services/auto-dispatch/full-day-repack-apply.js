@@ -197,7 +197,7 @@ async function loadLiveDestMeta(trx, deps, { techId, destDate, fallbackOrigin = 
     return deps.loadLiveDestMeta(trx, { techId, destDate, fallbackOrigin });
   }
   try {
-    const techRow = await trx('technicians').where({ id: techId }).first('role');
+    const techRow = await trx('technicians').where({ id: techId }).first('id');
     if (!techRow) throw new Error(`technician ${techId} not found`);
     const shiftOf = await techEligibility.loadTechShifts(trx, { technicianIds: [techId] });
     const shift = shiftOf(techId, destDate);
@@ -208,7 +208,7 @@ async function loadLiveDestMeta(trx, deps, { techId, destDate, fallbackOrigin = 
     return {
       origin: techStartPoint.homeFromMap(techHomes, techId) || fallbackOrigin,
       departureMin,
-      returnByMin: packingPolicyForTech({ role: techRow.role, shift }).returnByMin,
+      returnByMin: packingPolicyForTech({ shift }).returnByMin,
       shift,
     };
   } catch (err) {

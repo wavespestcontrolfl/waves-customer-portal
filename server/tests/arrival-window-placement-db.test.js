@@ -102,7 +102,8 @@ describeDb('arrival-window offer/save agreement on real PostgreSQL', () => {
       const createTravel = optimizer.createSchedulingTravel;
       trafficSpy = jest.spyOn(optimizer, 'createSchedulingTravel').mockImplementation(opts => opts?.maxRequests === 0 ? createTravel(opts)
         : { lookup: () => ({ minutes: 0, source: 'google_traffic' }), preload: async () => {}, diagnostics: () => ({ requests: 0, elements: 0 }) });
-      expect((await findAvailableSlots({ ...OPTIONS, durationMinutes: 120 })).slots.some(slot => slot.start_time === '16:00')).toBe(false);
+      // Owner 2026-12-31: nobody has to be home by 6:00 PM, so a job that ends then is offered.
+      expect((await findAvailableSlots({ ...OPTIONS, durationMinutes: 120 })).slots.some(slot => slot.start_time === '16:00')).toBe(true);
       trafficSpy.mockRestore();
       await mockConn('tech_schedule_blocks').insert({ date: DAY, technician_id: TECH, block_type: 'unavailable', start_time: '08:00', end_time: '18:00' });
       expect((await findAvailableSlots(OPTIONS)).slots).toEqual([]);
@@ -289,7 +290,7 @@ describeDb('arrival-window offer/save agreement on real PostgreSQL', () => {
     // Owner 2027-01-01: the night search planned a big lawn at the flat 25 minutes and offered 5 PM; the save planned its
     // real size, ran past the day's close and refused it. Each hour the search offers must be one the save takes.
     test.each([
-      ['a 15,500 sq ft lawn', 15500, false],
+      ['a 60,000 sq ft lawn', 60000, false],
       ['a small lawn', 3000, true],
     ])('the auto-dispatch search and its save agree on 5 PM for %s', async (_name, lawnSqft, fits) => {
       const savedPlan = process.env.GATE_SCHEDULING_CAPACITY;
