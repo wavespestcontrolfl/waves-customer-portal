@@ -33,7 +33,7 @@ const audit = (trx, actorId, action, metadata) => recordAuditEvent({
   trx, critical: true, actor_type: 'admin', actor_id: actorId, action: `payroll.${action}`, resource_type: 'payroll_auto_pay', resource_id: null, metadata,
 });
 const settingsRow = (conn) => conn('payroll_auto_pay_settings').where({ id: 1 });
-const openRunOf = (conn, weekStart) => conn('payroll_runs').where({ week_start: weekStart }).whereNot({ status: 'voided' }).first('id');
+const openRunOf = (conn, weekStart) => conn('payroll_runs').where({ week_start: weekStart }).whereNot({ status: 'voided' }).first('id', 'status');
 const weekRow = (conn, weekStart) => conn('payroll_auto_pay_weeks').where({ week_start: weekStart });
 
 // The problems Release settles: the owner looked at the numbers.
@@ -62,19 +62,22 @@ async function checksOf(conn, weekStart, run) {
   });
 }
 
+const NO_RUN = { id: null, payDate: null, stale: false, checks: [], token: null };
 async function weekView(conn, week, now) {
   if (!week) return null;
   const weekStart = dateOnlyString(week.week_start);
-  const open = await openRunOf(conn, weekStart);
-  const run = open && await payrollRuns.getRun(open.id, conn);
-  const checks = run ? await checksOf(conn, weekStart, run) : [];
-  const left = checks.some((check) => check.status === 'left');
   // Release is offered only when it is all that is missing: any other problem would still stop the pay.
-  const waits = (week.held_at || week.problems.length) && week.problems.every(({ key }) => RELEASES.test(key));
+  const waits = Boolean(week.held_at || week.problems.length) && week.problems.every(({ key }) => RELEASES.test(key));
+  const open = await openRunOf(conn, weekStart);
+  // Only Release needs a draft worked out again (two look-ups a person). checksOf reads how each check was paid.
+  const load = waits && open?.status === 'draft' ? payrollRuns.getRun : payrollRuns.savedRun;
+  const run = open ? await load(open.id, conn) : NO_RUN;
+  const checks = await checksOf(conn, weekStart, run);
+  const left = checks.some((check) => check.status === 'left');
   return {
-    weekStart, runId: run ? run.id : null, mode: week.mode, payDate: run ? run.payDate : null, sendOn: calendarFor(weekStart).sendOn,
+    weekStart, runId: run.id, mode: week.mode, payDate: run.payDate, sendOn: calendarFor(weekStart).sendOn,
     noticed: Boolean(week.noticed_at), held: Boolean(week.held_at), checks,
-    canHold: left && !week.held_at, canRelease: Boolean(left && waits && !run.stale) && now < new Date(week.send_until), token: run ? run.token : null,
+    canHold: left && !week.held_at, canRelease: left && waits && !run.stale && now < new Date(week.send_until), token: waits ? run.token : null,
   };
 }
 
