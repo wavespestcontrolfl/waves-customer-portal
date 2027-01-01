@@ -834,7 +834,6 @@
   "GATE_STAFF_FORWARD_INTERNAL_CALLER_ID": ["Internal caller ID for staff rings", "Shows a dedicated non-customer number when incoming or transferred calls ring staff phones."],
   "GATE_STAFF_GOOGLE_SIGNIN": ["Staff sign-in with Google", "Lets staff sign in with their company Google account."],
   "GATE_STAFF_REVIEW_TEXT": ["Staff-sent review link texts", "Lets staff find a customer by name and text them a review link, which costs a little per text."],
-  "GATE_STALE_VISIT_SWEEP": ["Alert for past visits still open", "Alerts the office each night about past-dated visits still marked open, without changing them."],
   "GATE_STAMPED_ZERO_FREE": ["Zero-priced visits are free", "Bills nothing for a visit priced at exactly $0, under every billing plan."],
   "GATE_STATION_AI_PLACEMENT": ["AI plan for bait station spots", "Plans bait station spots from an aerial photo before an install, with one paid AI call per home."],
   "GATE_STATION_FAST_COMPLETE": ["One-screen bait station completion", "Opens a one-screen completion sheet for termite and rodent bait station visits."],

@@ -73,24 +73,23 @@ describe('recheckErrors: one wrong answer from a provider is not a credential pr
 });
 
 describe('settleTokenAlerts: one bell row per failing platform, closed when the platform passes', () => {
-  test('a failure is raised under its platform key with the text the alert always had', async () => {
+  test('a broken check is raised under its platform key; an expired key is the owner\'s alone', async () => {
     await settleTokenAlerts([failed('openai', 'error', 'HTTP 504'), failed('linkedin', 'expired', null)]);
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
     expect(episodes.raiseAdminAlertWithReopen.mock.calls.map(([category, title, body, opts]) => [category, title, body, opts.dedupeKey, opts.refreshOnDedupe, opts.link])).toEqual([
       ['token_alert', 'openai credential error', 'HTTP 504', 'token_alert:openai', true, '/admin/social-media'],
-      ['token_alert', 'linkedin credential expired', 'Check token health dashboard', 'token_alert:linkedin', true, '/admin/social-media'],
     ]);
   });
 
-  test('the rows of the platforms that passed are closed; a failing or unconfigured platform keeps its row', async () => {
+  test('a platform that passed, or whose key the owner now has to renew, closes its row; a broken or unconfigured one keeps it', async () => {
     episodes.closeAdminAlertKeys.mockResolvedValue(1);
-    await settleTokenAlerts([healthy('openai'), healthy('stripe'), failed('linkedin', 'expired', 'HTTP 401'), { platform: 'dataforseo', status: 'not_configured', lastError: 'Missing', expiresAt: null }]);
+    await settleTokenAlerts([healthy('openai'), healthy('stripe'), failed('linkedin', 'expired', 'HTTP 401'), failed('meta_ads', 'error', 'HTTP 500'), { platform: 'dataforseo', status: 'not_configured', lastError: 'Missing', expiresAt: null }]);
     expect(episodes.closeAdminAlertKeys).toHaveBeenCalledTimes(1);
     const [conn, keys, reason, opts] = episodes.closeAdminAlertKeys.mock.calls[0];
     expect(conn).toBe(db);
-    expect(keys).toEqual(['token_alert:openai', 'token_alert:stripe']);
+    expect(keys).toEqual(['token_alert:openai', 'token_alert:stripe', 'token_alert:linkedin']);
     expect(reason).toBe('credential_check_passed');
-    expect(opts.resolution).toBe('Cleared: the credential check passed');
+    expect(opts.resolution).toBe("Cleared: the check passed, or the key is on the owner's list to renew");
   });
 
   // Rows with no key: every row written before this change (one was open on 2026-11-11), and any row written
@@ -116,14 +115,14 @@ describe('settleTokenAlerts: one bell row per failing platform, closed when the 
 
     test('the row of a platform that still fails closes once its keyed row stands', async () => {
       db._query.select.mockResolvedValue(unkeyed);
-      await settleTokenAlerts([failed('linkedin', 'expired', 'HTTP 401')]);
+      await settleTokenAlerts([failed('linkedin', 'error', 'HTTP 500')]);
       expect(closedIds()).toEqual([[['old-linkedin'], 'credential_alert_keyed']]);
     });
 
     test('a keyed write that left no row (muted) keeps the old row: it is the only one', async () => {
       db._query.select.mockResolvedValue(unkeyed);
       episodes.raiseAdminAlertWithReopen.mockResolvedValue({ id: null, suppressed: true, rang: false });
-      await settleTokenAlerts([failed('linkedin', 'expired', 'HTTP 401')]);
+      await settleTokenAlerts([failed('linkedin', 'error', 'HTTP 500')]);
       expect(episodes.closeAdminAlertIds).not.toHaveBeenCalled();
     });
   });
@@ -169,8 +168,8 @@ describe('runDailyCheck: the scheduled 7 AM run and the owner\'s alert row', () 
     const [kind, fields] = recordOwnerAlert.mock.calls[0];
     expect(kind).toBe('credential-check');
     expect(fields).toMatchObject({
-      action: 'renew an expired credential',
-      why: '2 credentials failed the 7 AM check.',
+      action: 'renew the LinkedIn key',
+      why: 'LinkedIn refused our key. OpenAI did not pass the 7 AM check.',
       link: '/admin/settings?tab=integrations',
       subject: { type: 'check', id: 'credential-check' },
       itemKeys: ['linkedin', 'openai'],
@@ -198,13 +197,30 @@ describe('a key about to expire', () => {
   test('the owner is told it expires soon, not that it failed', async () => {
     jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([failed('linkedin', 'expiring-soon', 'Expires Feb 24, 2027. Renew it before then.')]);
     await TokenHealthService.runDailyCheck();
-    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'renew a credential that expires soon', why: '1 credential expires soon.', itemKeys: ['linkedin'] });
+    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'renew the LinkedIn key', why: 'LinkedIn will need a new key soon.', itemKeys: ['linkedin'] });
+  });
+
+  test('a check that only broke asks nobody to renew a key', async () => {
+    jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([failed('mercury', 'error', 'HTTP 503')]);
+    await TokenHealthService.runDailyCheck();
+    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'check why Mercury failed', why: 'Mercury did not pass the 7 AM check.' });
+  });
+
+  test('every name the check can report fits the alert rule', async () => {
+    const { composeAdminAlert } = jest.requireActual('../services/admin-alert-compose');
+    for (const platform of TokenHealthService.KNOWN_PLATFORMS) for (const status of ['expired', 'error', 'expiring-soon']) {
+      recordOwnerAlert.mockClear();
+      jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([failed(platform, status, 'x')]);
+      await TokenHealthService.runDailyCheck();
+      const { action, why, subject, link } = recordOwnerAlert.mock.calls[0][1];
+      expect(() => composeAdminAlert({ area: 'System', severity: 'needs-you', who: 'person', doneWhen: 'credential_renewed', action, why, subject, link })).not.toThrow();
+    }
   });
 
   test('with a failure beside it, both are counted', async () => {
     jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([failed('openai', 'expired', 'HTTP 401'), failed('linkedin', 'expiring-soon', 'x')]);
     await TokenHealthService.runDailyCheck();
-    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'renew an expired credential', why: '1 credential failed the 7 AM check. 1 credential expires soon.' });
+    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'renew 2 service keys', why: 'OpenAI refused our key. LinkedIn will need a new key soon.' });
   });
 });
 
