@@ -141,7 +141,7 @@ async function releaseWeek(weekStart, input, actorId, { conn = db, now = new Dat
     if (now >= new Date(week.send_until)) throw new PayrollError(409, 'It is too late for the portal to send this pay. Pay it by hand.');
     const run = await payrollRuns.getRun(open.id, trx);
     if (run.stale || run.token !== token) throw new PayrollError(409, 'The numbers just changed. Look at the new ones first.');
-    await weekRow(trx, weekStart).update({
+    await trx('payroll_auto_pay_weeks').where({ week_start: weekStart }).update({
       run_id: run.id, token, checks: JSON.stringify(snapshot(run)), noticed_at: now, held_at: null, held_by: null, released_at: now, released_by: actorId, updated_at: now,
     });
     await settle(trx, weekStart, RELEASES.source);
