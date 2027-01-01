@@ -81,16 +81,14 @@ async function recostVisits(conn, scheduledServiceIds, { dryRun, keepRecordedRev
  * @returns {Promise<{recosted:number, skipped:number, failed:number}>}
  */
 async function recountMoney(conn, now) {
-  const { BILL_FIRST_FROM, calculateJobCost } = require('./job-costing');
+  const { BILL_FIRST_FROM, COST_VISIT, calculateJobCost, costRows } = require('./job-costing');
   const out = { recosted: 0, skipped: 0, failed: 0 };
   const [from, to] = [[BILL_FIRST_FROM, etMonthStart(now, -2)].sort().at(-1), etDateString(addETDays(now, -1))];
   if (to < from) return out;
   const done = () => conn('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to]);
-  // An old cost row can name only the visit's record.
-  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
-  const costed = conn('job_costs as jc').leftJoin('service_records as sr', 'sr.id', 'jc.service_record_id').whereRaw(`${visitOf} IS NOT NULL`).select(conn.raw(visitOf));
+  const costed = costRows(conn).whereRaw(`${COST_VISIT} IS NOT NULL`).select(conn.raw(COST_VISIT));
   const missing = await done().whereNotIn('ss.id', costed).pluck('ss.id');
-  const { wrong } = await require('./number-costs').visitsAgainstBills(conn, done().join('job_costs as jc', 'jc.scheduled_service_id', 'ss.id'), 0);
+  const { wrong } = await require('./number-costs').visitsAgainstBills(conn, costRows(conn).whereRaw(`${COST_VISIT} IN (?)`, [done().select('ss.id')]), 0);
   for (const id of [...missing, ...wrong.map((visit) => visit.id)]) {
     try {
       await calculateJobCost(id, conn, { keepRecordedRevenue: !missing.includes(id) });

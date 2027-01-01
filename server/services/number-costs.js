@@ -8,7 +8,7 @@
 const { addETDays, etDateString, etMonthStart } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { getRealMargins, finished, serviceKeyOf, visitsLeftOut, NO_PRODUCTS_EXPECTED, UNTREATED } = require('./real-margins');
-const { revenueAsBilled } = require('./job-costing');
+const { COST_VISIT, revenueAsBilled } = require('./job-costing');
 const { movedMonths } = require('./margin-days');
 const { LISTED_SERVICES, pricedLawnProgram, unpricedUsage } = require('./planned-costs');
 const { monthRange, getBookCosts } = require('./book-costs');
@@ -107,13 +107,13 @@ async function visitsCosted(conn, now) {
   ]);
 }
 
-// The money each visit of these cost rows (job_costs as jc) counts against what job costing would count from its paid year or its live bill
+// The money each visit of these cost rows (costRows in job-costing.js) counts against what job costing would count from its paid year or its live bill
 // (revenueAsBilled), so a visit counted again is off this list. A visit with neither is on the Billing recovery list (number-checks.js
 // doneNotBilled). The nightly re-cost counts again each one that is off by a cent (near 0). A visit with two cost rows is right when one is:
 // costing writes one of them.
-async function visitsAgainstBills(conn, costRows, near = NEAR_CENTS) {
-  const visits = await costRows.whereNotNull('jc.scheduled_service_id')
-    .orderBy('jc.service_date', 'desc').select('jc.scheduled_service_id as id', 'jc.service_record_id', 'jc.service_date as date', 'jc.service_type', 'jc.revenue');
+async function visitsAgainstBills(conn, rows, near = NEAR_CENTS) {
+  const visits = await rows.whereRaw(`${COST_VISIT} IS NOT NULL`)
+    .orderBy('jc.service_date', 'desc').select(conn.raw(`${COST_VISIT} AS id`), 'jc.service_record_id', 'jc.service_date as date', 'jc.service_type', 'jc.revenue');
   const byId = async (table, ids) => new Map((await conn(table).whereIn('id', ids.filter(Boolean))).map((row) => [row.id, row]));
   const [booked, records] = [await byId('scheduled_services', visits.map((visit) => visit.id)), await byId('service_records', visits.map((visit) => visit.service_record_id))];
   const wrong = new Map();

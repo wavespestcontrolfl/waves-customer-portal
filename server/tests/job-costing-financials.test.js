@@ -186,6 +186,8 @@ describe('calculateJobCost — durable backfill labor guard (Codex P1)', () => {
         where: (...args) => { wheres.push(args[0]); whereArgs.push(args); return chain; },
         whereNot: () => chain,
         whereNotNull: () => chain,
+        whereRaw: () => chain,
+        orderByRaw: () => chain,
         distinct: () => chain,
         // The backfill's id lists: this visit, from either source.
         pluck: () => {
@@ -216,7 +218,7 @@ describe('calculateJobCost — durable backfill labor guard (Codex P1)', () => {
             writes.financialQueries.push({ wheres: whereArgs, orderSpec });
             return Promise.resolve(pickFinancialRow(financialRows, whereArgs, orderSpec));
           }
-          if (table === 'job_costs') return Promise.resolve(currentJobCost);
+          if (table === 'job_costs as jc') return Promise.resolve(currentJobCost);
           return Promise.resolve(null); // customers / dispositions
         },
         insert: (row) => {
@@ -917,6 +919,7 @@ describe('bundled same-day invoice fallback and default rodent material costing'
         join() { return api; },
         leftJoin() { return api; },
         orderBy() { return api; },
+        orderByRaw() { return api; },
         limit() { return api; },
         columnInfo: async () => ({ scheduled_service_id: true }),
         first: async () => {
@@ -1556,6 +1559,9 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
         whereNot: () => chain,
         whereNotIn: (col, list) => { preds.push((r) => !list.includes(r[col])); return chain; },
         whereNotNull: () => chain,
+        whereRaw: () => chain,
+        orderByRaw: () => chain,
+        leftJoin: () => chain,
         whereNull: (col) => { preds.push((r) => r[col] == null); return chain; },
         whereBetween: () => chain,
         orderBy: () => chain,

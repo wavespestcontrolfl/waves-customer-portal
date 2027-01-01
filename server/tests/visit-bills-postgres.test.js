@@ -52,7 +52,7 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
   };
   const settle = (scheduled_service_id, disposition, invoice_id = null) => trx('visit_billing_dispositions').insert({ scheduled_service_id, disposition, invoice_id });
   const counted = async (id, opts) => (await calculateJobCost(id, trx, opts)).revenue;
-  const stored = async (id) => { const row = await trx('job_costs').where({ scheduled_service_id: id }).first('revenue'); return row ? Number(row.revenue) : null; };
+  const stored = async (id) => { const row = await trx('job_costs').where({ scheduled_service_id: id }).orderBy('created_at').first('revenue'); return row ? Number(row.revenue) : null; };
 
   const FIRST_BILL = { title: 'First application', notes: 'Auto-generated from accepted estimate #1. Customer selected pay per application — first application only.' };
   const estimate = async () => {
@@ -349,6 +349,18 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
     });
   });
 
+  test('a visit whose costs name only its record keeps one row, and an older one keeps its amount', async () => {
+    for (const [day, kept] of [['2027-01-08', 60], ['2026-12-31', 90]]) {
+      const id = await visit(PEST, 90, { scheduled_date: day });
+      await record(id, PEST, { service_date: day });
+      await counted(id);
+      await trx('job_costs').where({ scheduled_service_id: id }).update({ scheduled_service_id: null });
+      await bill(id, [[PEST, 60]], { service_date: day });
+      expect(await counted(id)).toBe(kept);
+      expect(await trx('job_costs').where({ service_date: day }).select('scheduled_service_id', 'revenue')).toEqual([{ scheduled_service_id: id, revenue: kept.toFixed(2) }]);
+    }
+  });
+
   describe('the nightly run', () => {
     const NOW = new Date('2027-01-20T06:40:00Z');
     const gates = ['GATE_TECH_OPEN_TIME', 'GATE_TECH_COST_RATES'];
@@ -409,7 +421,17 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
       },
       'two cost rows': {
         visits: () => [made(PEST, 90)],
-        then: async ([id]) => { const { id: _own, ...row } = await trx('job_costs').where({ scheduled_service_id: id }).first(); await trx('job_costs').insert({ ...row, products_used: '[]' }); await bill(id, [[PEST, 60]]); },
+        then: async ([id]) => { const { id: _own, ...row } = await trx('job_costs').where({ scheduled_service_id: id }).first(); await trx('job_costs').insert({ ...row, created_at: new Date(), products_used: '[]' }); await bill(id, [[PEST, 60]]); },
+        counts: [60],
+      },
+      'a cost row that names only the record': {
+        visits: () => [made(PEST, 90)],
+        then: async ([id]) => { await trx('job_costs').where({ scheduled_service_id: id }).update({ scheduled_service_id: null }); await bill(id, [[PEST, 60]]); },
+        counts: [60],
+      },
+      'two cost rows, one that names only the record': {
+        visits: () => [made(PEST, 90)],
+        then: async ([id]) => { const { id: _own, ...row } = await trx('job_costs').where({ scheduled_service_id: id }).first(); await trx('job_costs').insert({ ...row, created_at: new Date(), scheduled_service_id: null, products_used: '[]' }); await bill(id, [[PEST, 60]]); },
         counts: [60],
       },
       'closed by hand, with no costs': { uncosted: true, visits: () => [made(LAWN, 75)], then: () => {}, counts: [75] },
@@ -423,11 +445,15 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
         if (!uncosted) for (const id of all[kind]) await counted(id);
         await then(all[kind]);
       }
+      const rows = async () => Number((await trx('job_costs').count('* as n').first()).n);
+      const before = await rows();
       await recostNightly({ now: NOW, conn: trx });
+      // A repair changes the row that is there. Only the visits with none get one.
+      expect(await rows()).toBe(before + Object.values(KINDS).filter(({ uncosted }) => uncosted).length);
       const amounts = {};
       for (const [kind, ids] of Object.entries(all)) {
         amounts[kind] = [];
-        for (const id of ids) amounts[kind].push((await trx('job_costs').where({ scheduled_service_id: id })).map((row) => Number(row.revenue)).sort((x, y) => x - y)[0]);
+        for (const id of ids) amounts[kind].push(await stored(id));
       }
       expect(amounts).toEqual(Object.fromEntries(Object.entries(KINDS).map(([kind, { counts }]) => [kind, counts])));
       const writes = [];

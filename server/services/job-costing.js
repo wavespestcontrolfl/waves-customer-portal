@@ -742,6 +742,14 @@ async function loadPlanVisitRevenue(db, svc, customer) {
   return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
 }
 
+// The one way to find a visit's cost rows: by the visit, else through the service record (admin-equipment.js writes rows that name only
+// the record). costRows gives job_costs as jc with the record as sr, and COST_VISIT is the visit of each row.
+const COST_VISIT = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
+const costRows = (db) => db('job_costs as jc').leftJoin('service_records as sr', 'sr.id', 'jc.service_record_id');
+// The row a re-cost reads and writes. Of two, the one that names the visit, then the oldest.
+const costRowOf = (db, visitId) => costRows(db).whereRaw(`${COST_VISIT} = ?`, [visitId])
+  .orderByRaw('jc.scheduled_service_id IS NULL, jc.created_at, jc.id').first('jc.id', 'jc.revenue');
+
 // Owner 2027-01-01: he reads the list of older visits before any of their amounts change. A visit before this day that already counts
 // an amount keeps it, whatever costs it again (the nightly run, an expense, Recalculate, a corrected time). Marking it free still makes it $0.
 const BILL_FIRST_FROM = '2027-01-01';
@@ -758,7 +766,7 @@ async function revenueSources(db, svc, record, opts) {
   const readBilled = () => (billed ??= loadVisitBilled(db, svc, record, disposition));
   if (disposition?.disposition === 'intentionally_free' && !((await readBilled()).total > 0)) return null;
   const older = !opts.asBilled && visitDateString(svc.scheduled_date) < BILL_FIRST_FROM;
-  const counted = older ? await db('job_costs').where({ scheduled_service_id: svc.id }).first('revenue') : null;
+  const counted = older ? await costRowOf(db, svc.id) : null;
   const stands = counted || opts.keepRecordedRevenue === 'exact' ? record?.revenue ?? counted?.revenue : null;
   return stands != null ? { exact: Number(stands) } : loadOwnRevenueSources(db, svc, record, { ...opts, readBilled });
 }
@@ -1657,7 +1665,7 @@ async function calculateJobCost(scheduledServiceId, db, {
       return;
     }
 
-    const existing = await trx('job_costs').where({ scheduled_service_id: scheduledServiceId }).first();
+    const existing = await costRowOf(trx, scheduledServiceId);
     if (existing) {
       await trx('job_costs').where({ id: existing.id }).update(row);
     } else {
@@ -1797,6 +1805,8 @@ async function backfillServiceRecordFinancials(db, { onError, since = null, keep
 
 module.exports = {
   BILL_FIRST_FROM,
+  COST_VISIT,
+  costRows,
   calculateJobCost,
   calcLaborCost,
   getFinancials,
