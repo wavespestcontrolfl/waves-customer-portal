@@ -12,5 +12,4 @@ bedding weeds as a separate service or add-on", and "Yes, this is fine" to keepi
 - Mealybugs: TriStar goes on with a surfactant. The TriStar label says it may improve control, and to try a small area first.
 - Scale stays on spray oil. Distance for scale stays on hold. Heavy whitefly stays on TriStar: Zylam is the same chemical group.
 
-**Next:** the bed weed service itself, $69, $99 and $159 on a shrub visit and $99, $129 and $179 on its own trip, with FreeHand 1.75G. It waits
-on Florida registration being confirmed.
+**Next:** the bed weed service: `2027-01-01-bed-weeds-are-their-own-service.md`.

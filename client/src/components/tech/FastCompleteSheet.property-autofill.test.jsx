@@ -117,7 +117,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     expect(screen.queryByText(/Over the label's yearly Taurus limit/i)).toBeNull();
   });
 
-  test('an amount typed on a spray works out its gallons, and stands until gallons are tapped', async () => {
+  test('an amount typed on a spray works out its gallons, and stands when gallons are tapped', async () => {
     const svc = { id: 'svc-typed', customerName: 'Pat Jones', serviceType: 'Quarterly Pest Control', serviceKey: 'quarterly_pest', reportFlow: true, laneFlow: false, typedFlow: false, status: 'confirmed' };
     const base = mockSheetRequest({ service: svc, dosageHints: { linearFtPerimeter: 240 } });
     render(<FastCompleteSheet service={svc} request={base} onClose={() => {}} onCompleted={() => {}} />);
@@ -125,7 +125,7 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     fireEvent.change(within(productLine('Taurus SC')).getByLabelText('How much?'), { target: { value: '0.6' } });
     expect(screen.getByRole('button', { name: 'Taurus SC — 1½ gal · 0.6 fl oz' })).toBeTruthy();
     tapGallons('Taurus SC', '2');
-    expect(screen.getByRole('button', { name: 'Taurus SC — 2 gal · 0.8 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — 2 gal · 0.6 fl oz' })).toBeTruthy();
     shownFeetByStop.clear();
     pickedFeetByStop.clear();
   });
@@ -467,12 +467,6 @@ describe('PR 3: GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL & EPA label guards', () => 
     );
 
     await screen.findByRole('button', { name: 'Generate AI report' });
-    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked stations.' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
-    await screen.findByText('Report the customer will see');
-    fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Station 1' }));
-
     const baitRegion = await screen.findByRole('region', { name: 'Bait used' });
     // Explicitly stays blank (manual entry or 1-tap chip only — never auto-filled).
     expect(within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges').value).toBe('');

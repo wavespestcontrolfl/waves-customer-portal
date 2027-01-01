@@ -59,21 +59,33 @@ function electedAmount(item) {
   return parseFloat(item.section_179_amount ?? item.purchase_cost) || 0;
 }
 
+// The part of the cost to write off in the first year, as typed (0 takes it away). The rest stays on the MACRS schedule,
+// so the item must be on it, and only the business share of the cost can be written off.
+function checkedElection(next, typed) {
+  const amount = typeof typed === 'number' ? typed : NaN;
+  const most = (parseFloat(next.purchase_cost) * parseFloat(next.business_use_pct ?? 100)) / 100;
+  if (next.depreciation_method !== 'MACRS') throw refuse('Set the method to MACRS to write off part of the cost');
+  if (!(amount >= 0 && amount <= most)) throw refuse(`Enter a first-year write-off from $0 to $${most.toLocaleString()}`);
+  return Math.round(amount * 100) / 100;
+}
+
 // The columns that follow the cost and the method. A new method sets them as adding the item would. With the same
-// method, a full election follows the cost and a partial one keeps its amount. Other depreciation on the item stays.
-function followingColumns(current, next) {
+// method, a full election follows the cost and a partial one keeps its amount. An amount typed for the first year
+// replaces both. Other depreciation on the item stays.
+function followingColumns(current, next, typed) {
   const cost = parseFloat(next.purchase_cost);
   const before = electedAmount(current);
   const whole = next.depreciation_method === current.depreciation_method
     ? before > 0 && before >= parseFloat(current.purchase_cost)
     : next.depreciation_method === 'section_179';
   const partial = next.depreciation_method === current.depreciation_method ? Math.min(before, cost) : 0;
-  const elected = whole ? cost : partial;
+  const kept = whole ? cost : partial;
+  const elected = typed === undefined ? kept : checkedElection(next, typed);
   const other = Math.max(0, parseFloat(current.accumulated_depreciation || 0) - before);
   const depreciated = Math.min(other + elected, cost);
   return {
-    section_179_elected: whole || partial > 0,
-    section_179_amount: whole || partial > 0 ? elected : null,
+    section_179_elected: elected > 0,
+    section_179_amount: elected > 0 ? elected : null,
     accumulated_depreciation: Math.round(depreciated * 100) / 100,
     current_book_value: Math.round((cost - depreciated) * 100) / 100,
   };
@@ -93,15 +105,17 @@ function moneyChanged(current, next) {
     || next.depreciation_method !== current.depreciation_method;
 }
 
-// purchaseDate: what was typed, undefined when the date is not being changed.
-async function updateTaxEquipment(conn, id, update, purchaseDate) {
+// purchaseDate and section179Amount: what was typed, undefined when it is not being changed.
+async function updateTaxEquipment(conn, id, update, { purchaseDate, section179Amount }) {
   assertTyped(update, purchaseDate);
   return conn.transaction(async (trx) => {
     const current = await trx('equipment_register').where({ id }).forUpdate().first();
     if (!current) throw refuse('Equipment not found', 404);
     const row = { ...update, ...dayColumns(current, purchaseDate) };
     const next = { ...current, ...row };
-    if (moneyChanged(current, next)) Object.assign(row, followingColumns(current, next));
+    if (section179Amount !== undefined || moneyChanged(current, next)) {
+      Object.assign(row, followingColumns(current, next, section179Amount));
+    }
     if (row.section_179_elected) {
       await assertSection179Room(trx, { purchaseDate: dateOnlyString(next.purchase_date), purchaseCost: row.section_179_amount, exceptId: id });
     }

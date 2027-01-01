@@ -153,7 +153,8 @@ async function counterpartHasPendingChargeClaim(counterpartId, conn) {
   }
 }
 
-async function counterpartLiveStripeState(counterpart, inspectStripe, { retireConfirmable = false, conn = null } = {}) {
+async function counterpartLiveStripeState(counterpart, inspectStripe, { retireConfirmable = false, conn, alsoRefuse } = {}) {
+  await alsoRefuse?.(counterpart); // What the caller asks of an open alternative; it throws its own refusal.
   if (!inspectStripe || !counterpart?.stripe_payment_intent_id) return null;
   if (retireConfirmable) {
     const verdict = await require('./prepaid-pi-guard').guardOpenPaymentIntentForPrepaid(
@@ -182,7 +183,7 @@ async function counterpartLiveStripeState(counterpart, inspectStripe, { retireCo
 // Returns conflict details if the alternative invoice in a pay-plan-choice
 // pair (F ↔ P) is already paid, prepaid, or processing (DB status, live
 // payments row, or — when inspectStripe=true — live Stripe PI). Null when clear.
-async function planChoiceCounterpartConflict(invoice, { conn = db, inspectStripe = false, retireConfirmable = false } = {}) {
+async function planChoiceCounterpartConflict(invoice, { conn = db, inspectStripe = false, retireConfirmable = false, alsoRefuse } = {}) {
   if (!planChoicePairKey(invoice)) return null;
   const counterparts = await loadPlanChoiceCounterparts(invoice, conn);
   for (const cp of counterparts) {
@@ -202,7 +203,7 @@ async function planChoiceCounterpartConflict(invoice, { conn = db, inspectStripe
     if (claimState) {
       return { role: cp.role, invoiceId: cp.id, invoiceNumber: cp.invoice_number, status: claimState, inProgress: claimState === 'processing' };
     }
-    const piState = await counterpartLiveStripeState(cp, inspectStripe, { retireConfirmable, conn });
+    const piState = await counterpartLiveStripeState(cp, inspectStripe, { retireConfirmable, conn, alsoRefuse });
     if (piState) {
       return { role: cp.role, invoiceId: cp.id, invoiceNumber: cp.invoice_number, status: piState, inProgress: piState === 'processing' };
     }
@@ -224,8 +225,8 @@ function planChoiceConflictError(conflict) {
   return err;
 }
 
-async function assertPlanChoiceCounterpartPayable(conn, invoice, { inspectStripe = false, retireConfirmable = false } = {}) {
-  const conflict = await planChoiceCounterpartConflict(invoice, { conn, inspectStripe, retireConfirmable });
+async function assertPlanChoiceCounterpartPayable(conn, invoice, { inspectStripe = false, retireConfirmable = false, alsoRefuse } = {}) {
+  const conflict = await planChoiceCounterpartConflict(invoice, { conn, inspectStripe, retireConfirmable, alsoRefuse });
   if (conflict) throw planChoiceConflictError(conflict);
 }
 

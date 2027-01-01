@@ -183,6 +183,13 @@ async function liveChildOf(trx, primaryId) {
     .first('id', 'scheduled_date', 'status', 'technician_id', 'source_action', 'customer_confirmed', 'window_start', 'window_end');
 }
 
+// "Pat Example: visit 2 overlaps another visit". Runs after the booking's commit, so it reads on its own connection.
+async function forCustomer(customerId, what) {
+  const { lookupCustomerName, safeName, fitAction } = require('./admin-alert-names');
+  const name = safeName(await lookupCustomerName(require('../models/db'), customerId));
+  return fitAction('Schedule', name || 'A customer', [(who) => `${who}: ${what}`]);
+}
+
 // Advisory, lock-free, tech-scoped: the office hears about a clash on a
 // Schedule needs-you card; the booking is never blocked. The probe reads
 // through its OWN savepoint so a failed statement rolls back only itself
@@ -214,7 +221,7 @@ async function warnOnOverlap(trx, { child, customerId, outerTrx, fenceMissed = f
     const { raiseAdminAlert } = require('./admin-alert-compose');
     await raiseAdminAlert('schedule_conflict', {
       area: 'Schedule',
-      action: clash.length ? 'Second treatment overlaps another visit' : 'Second treatment slot was not checked',
+      action: await forCustomer(customerId, clash.length ? 'visit 2 overlaps another visit' : 'visit 2 slot was not checked'),
       why: clash.length
         ? 'Visit 2 was booked two weeks after visit 1 onto a slot that already has a stop.'
         : 'Visit 2 was booked while another booking held that day, so its slot could not be checked for an overlap.',
@@ -245,12 +252,15 @@ async function cardForUnbookedCleanout(trx, primary) {
   const row = await trx.transaction((sp) => resolvePackageCatalogRow(sp, primary)).catch(() => null);
   if (row?.service_key !== 'german_roach') return;
   const date = dateOnly(primary.scheduled_date);
-  await raiseAfterCommit(() => require('./admin-alert-compose').raiseAdminAlert('schedule_conflict', {
-    area: 'Schedule', action: 'Check visit 2 of a German roach cleanout',
-    why: `The cleanout covers two visits, and no visit 2 is linked to visit 1 on ${date}. If none is booked yet, book it free, about two weeks later.`,
-    severity: 'needs-you', who: 'person', subject: { type: 'visit', id: String(primary.id) }, doneWhen: 'visit_booked',
-    link: `/admin/dispatch?tab=schedule&date=${date}&appointment=${encodeURIComponent(primary.id)}`,
-  }, { dedupeKey: `package_followup_unbooked:${primary.id}`, metadata: { customer_id: primary.customer_id, scheduled_service_id: primary.id } }), primary.id, trx);
+  await raiseAfterCommit(async () => {
+    const action = await forCustomer(primary.customer_id, 'check roach visit 2');
+    return require('./admin-alert-compose').raiseAdminAlert('schedule_conflict', {
+      area: 'Schedule', action,
+      why: `The cleanout covers two visits, and no visit 2 is linked to visit 1 on ${date}. If none is booked yet, book it free, about two weeks later.`,
+      severity: 'needs-you', who: 'person', subject: { type: 'visit', id: String(primary.id) }, doneWhen: 'visit_booked',
+      link: `/admin/dispatch?tab=schedule&date=${date}&appointment=${encodeURIComponent(primary.id)}`,
+    }, { dedupeKey: `package_followup_unbooked:${primary.id}`, metadata: { customer_id: primary.customer_id, scheduled_service_id: primary.id } });
+  }, primary.id, trx);
 }
 
 function addClockMinutes(startHHMM, deltaMin) {

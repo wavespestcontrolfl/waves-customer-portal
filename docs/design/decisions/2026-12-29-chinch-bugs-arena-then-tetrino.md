@@ -2,6 +2,8 @@
 
 **Changed 2026-12-30:** Tetrino no longer goes by itself. It mixes as its label allows ([ruling](2026-12-30-works-on-and-mix-with.md)). It still goes in FlowZone #2 or #3.
 
+**Changed 2027-01-01:** Tetrino is off the lawn plan. The backup is Dylox 420 SL ([ruling](2027-01-01-lawn-bug-list-liquids.md)).
+
 **Decision:** Arena 50 WDG is the first product for chinch bugs and Tetrino Insecticide is the backup, in any month. Every Tetrino use, chinch bugs or grubs, goes in FlowZone #2 or #3 by itself. LESCO Crosscheck Plus and Dylox 6.2 G are no longer chinch bug products: Crosscheck stays for caterpillars, Dylox for grubs and mole crickets.
 
 **Context:** The owner: "the backup for [chinch bugs] is Tetrino", backup "for arena", and "It doesn't go in the tank, it goes in the flow zone." The owner approved the full scope the same day.

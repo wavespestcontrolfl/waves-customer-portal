@@ -285,7 +285,7 @@ async function run({ dbi, argv, call = dispatch, fetchImpl = fetch, log = consol
   return report;
 }
 
-module.exports = { run };
+module.exports = { run, pricesFor, wireOutputLimit };
 
 if (require.main === module) {
   const db = require(server('models/db'));

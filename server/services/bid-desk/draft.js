@@ -39,8 +39,8 @@ const EMAIL_WORDS_MIN = 40;
 // A bid that came from a person, not a portal: its email can be the whole request. A portal's notice only points to its site.
 const FROM_A_PERSON = ['email_subject', 'manual'];
 
-const emailFile = (mail) => ({ id: mail.id, name: `Email, ${shortDateET(mail.received_at)}.txt`, words: emailWords(mail) });
-const attachedFile = (doc) => ({ id: doc.id, name: formatOf(doc.filename) ? doc.filename : `${doc.filename || 'attachment'}.pdf`, gmail: [doc.gmail_id, doc.gmail_attachment_id] });
+const emailFile = (mail) => ({ id: mail.id, name: `Email, ${shortDateET(mail.received_at)}.txt`, words: emailWords(mail), sent: mail.received_at });
+const attachedFile = (doc) => ({ id: doc.id, name: formatOf(doc.filename) ? doc.filename : `${doc.filename || 'attachment'}.pdf`, gmail: [doc.gmail_id, doc.gmail_attachment_id], sent: doc.received_at });
 const samFile = ({ id, name }) => ({ id, name });
 
 // Fetches one listed file. Only a paid read calls this, so opening the page fetches nothing.
@@ -58,7 +58,7 @@ async function bidFiles(conn, bidId) {
   const mails = await linked().select('e.id', 'e.received_at', 'e.body_text', 'e.body_html');
   const attached = await linked().join('email_attachments as a', 'a.email_id', 'e.id').whereNotNull('a.gmail_attachment_id')
     .orderBy([{ column: 'a.created_at' }, { column: 'a.id' }])
-    .select('a.id', 'a.filename', 'a.mime_type', 'a.gmail_attachment_id', 'e.gmail_id');
+    .select('a.id', 'a.filename', 'a.mime_type', 'a.gmail_attachment_id', 'e.gmail_id', 'e.received_at');
   const listed = (await conn('bid_opportunities').where({ id: bidId }).first('source_files'))?.source_files;
   return {
     files: [
@@ -162,7 +162,7 @@ async function startSavedQuote(conn, bidId) {
 async function runRead(bidId, readId, chosen, added, meter = null) {
   try {
     const files = [];
-    for (const file of chosen) files.push({ name: file.name, attachment_id: file.id, data: await fetchFile(file) });
+    for (const file of chosen) files.push({ name: file.name, attachment_id: file.id, sent: file.sent, data: await fetchFile(file) });
     const result = await readDocuments([...files, ...added], meter);
     await saveRead(bidId, readId, result, Boolean(meter));
   } catch (err) {

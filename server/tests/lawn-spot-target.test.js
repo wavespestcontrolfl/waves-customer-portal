@@ -132,6 +132,14 @@ describe('resolveForCompletion', () => {
     expect((await resolve([talak], { lawnFast: found([TALAK]), confirm: async () => { throw new Error('down'); } })).of(talak)).toEqual([]);
   });
 
+  test('a row sent for white grubs is stored for white grubs, whatever chinch find came with it, and is chinch again without it', async () => {
+    const lawnFast = { visitType: 'recurring', treatmentGuide: { v: 1, cards: [{ kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: [TALAK] }] } };
+    const grubs = row(TALAK, { targetFind: 'chinch', targets: ['White grubs'] });
+    expect((await resolve([grubs], { lawnFast })).of(grubs)).toEqual(['White grubs']);
+    const chinch = row(TALAK, { targetFind: 'chinch' });
+    expect((await resolve([chinch], { lawnFast })).of(chinch)).toEqual(['Southern chinch bugs']);
+  });
+
   test('a hint for a product the ladder does not confirm makes no chinch tag', async () => {
     const out = await resolve([row(ARTAVIA, { targetFind: 'chinch', troubleType: 'chinch', targets: ['Dollar spot'] })]);
     expect(out.of(row(ARTAVIA))).toEqual(['Dollar spot']);

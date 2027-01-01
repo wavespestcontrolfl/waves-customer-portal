@@ -47,8 +47,9 @@ export function useSwipeHold(held) {
 export const swipeHold = (held) => (held ? { 'data-swipe-hold': '' } : null);
 
 // Slides the box at `boxRef`. `areaRef`: where a finger is heard. `row`: a second row, swiped through first.
-// `from`: the side the next section comes in from. `held`: asked at each touch.
-function useSlidingPage({ boxRef, areaRef, row, from, held }, { sections, active, onSelect, disabled }) {
+// `from`: the side the next section comes in from. `held`: asked at each touch. `keeps`: every section stays loaded, so typing in one
+// and leaving it drops nothing.
+function useSlidingPage({ boxRef, areaRef, row, from, held, keeps = false }, { sections, active, onSelect, disabled }) {
   const at = useRef(0); // where the page is, and the moves that hold it there
   const moves = useRef([]);
   const timer = useRef(0);
@@ -83,9 +84,9 @@ function useSlidingPage({ boxRef, areaRef, row, from, held }, { sections, active
     // The visits slide to the next day and a map pans, so a touch there is theirs. So is one in a pop-up, and
     // while someone types, or has work that is not saved, the page stays: leaving it would drop what they wrote.
     // The page may itself stand in a pop-up, as a customer record does over Schedule.
-    ready: (target) => isMobile && !disabled && !row.current?.held && !timer.current && !hasLeaveGuards() && !held?.()
+    ready: (target) => isMobile && !disabled && !row.current?.held && !timer.current && (keeps || !hasLeaveGuards()) && !held?.()
       && !areaRef.current.querySelector('[data-swipe-hold]')
-      && !areaRef.current.contains(target.closest('[data-own-swipe], [role="dialog"]')) && !document.activeElement?.matches('input, textarea'),
+      && !areaRef.current.contains(target.closest('[data-own-swipe], [role="dialog"]')) && (keeps || !document.activeElement?.matches('input, textarea')),
     onDrag: (dx) => slide(opener(dx < 0 ? 1 : -1) ? dx : dx / 4, false),
     onEnd: (step) => {
       const open = step && opener(step);
@@ -111,11 +112,11 @@ function useSlidingPage({ boxRef, areaRef, row, from, held }, { sections, active
 }
 
 // The page itself slides, so nothing is wrapped around it. `sections`: their keys, in the order of the tabs.
-export default function PageSwipe({ sections, active, onSelect, disabled, children, ...page }) {
+export default function PageSwipe({ sections, active, onSelect, disabled, keeps, children, ...page }) {
   const boxRef = useRef(null);
   const row = useRef(null); // the open page's own second row (useSwipeRow)
   const from = useRef(0);
-  const arrive = useSlidingPage({ boxRef, areaRef: boxRef, row, from }, { sections, active, onSelect, disabled });
+  const arrive = useSlidingPage({ boxRef, areaRef: boxRef, row, from, keeps }, { sections, active, onSelect, disabled });
   const context = useMemo(() => ({ row, arrive }), [arrive]);
   return <SwipeContext.Provider value={context}><div ref={boxRef} {...page}>{children}</div></SwipeContext.Provider>;
 }

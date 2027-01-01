@@ -33,14 +33,13 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cos
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
-const { loadVisitRates } = require('./tech-cost-rates');
+const { loadCardBook, loadVisitRates } = require('./tech-cost-rates');
 const { causesOf } = require('./corrects-visit');
 const { syncedAdSpend } = require('./lead-attribution');
 const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { feesByVisit } = require('./visit-fees');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
-const { SHOWN_NAMES } = require('./planned-margins');
 const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, productsBesidePlan } = require('./planned-costs');
 const featureGates = require('../config/feature-gates');
 
@@ -103,9 +102,8 @@ const visitRows = (db, from, to) => ledger(db, from, to)
 
 /** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
 function visitsLeftOut(db, from, to) {
-  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
   // Costs dated up to the day after count: today's, on a morning run.
-  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${visitOf} IS NOT NULL`).select(db.raw(visitOf));
+  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${jobCosting.COST_VISIT} IS NOT NULL`).select(db.raw(jobCosting.COST_VISIT));
   return db('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to])
     .whereNotIn('ss.id', costed).modify(whereNotInternalTestCustomer, 'ss.customer_id');
 }
@@ -153,9 +151,10 @@ async function cardsByTechnician(db, technicianIds, today) {
   if (!featureGates.techCostRatesLive()) return new Map();
   const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
   const owner = await resolveOwnerTechnician(db);
-  const fallback = owner.id ? await loadVisitRates(db, owner.id, today) : null;
+  const book = await loadCardBook(db);
+  const fallback = owner.id ? await loadVisitRates(db, owner.id, today, book) : null;
   const cards = new Map();
-  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today)) || fallback);
+  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today, book)) || fallback);
   return cards;
 }
 
@@ -408,14 +407,14 @@ const markOf = (visits) => createHash('sha256').update(['gps', ...visits.map((vi
 
 const monthsBetween = (now, count) => Array.from({ length: count }, (_, i) => etMonthStart(now, i - count + 1).slice(0, 7));
 
-/** The name today of the service each free return corrects, by visit. Only a service with visits of its own here and a row on the screen: a return is never a row alone, and its cost never leaves the screen. */
-async function causeNames(db, visits) {
+/** The visit each free return corrects and the name today of its service, as { id, name } by return visit. Only a service with visits of its own here: a return is never a row alone. */
+async function causeVisits(db, visits) {
   const named = new Set(visits.filter(({ key }) => !FREE.includes(key)).map(({ serviceType }) => serviceType));
   const ids = visits.filter(({ key, visitId }) => key === 'returns' && visitId).map(({ visitId }) => visitId);
   const causes = await causesOf(db, ids, (service) => !FREE.includes(serviceKeyOf({ service_type: service, revenue: 0 })));
   const booked = await db('scheduled_services').whereIn('id', [...causes.values()].map(({ id }) => id).filter(Boolean)).select('id', 'service_type', 'recurring_pattern');
   const byId = new Map(booked.map((row) => [row.id, row]));
-  return new Map([...causes].map(([visitId, { id, service }]) => [visitId, serviceToday(byId.get(id) || { service_type: service })]).filter(([, name]) => named.has(name) && SHOWN_NAMES.has(name)));
+  return new Map([...causes].map(([visitId, { id, service }]) => [visitId, { id, name: serviceToday(byId.get(id) || { service_type: service }) }]).filter(([, { name }]) => named.has(name)));
 }
 
 /** Whether the rows shown, and the returns inside them, add up to what PostgreSQL sums from the ledger, part by part, and to the whole on both bases. */
@@ -463,13 +462,13 @@ async function readMargins(db, months, now) {
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
   const { buyerRate, visits } = await pricedVisits(db, from, to);
   const catalog = await catalogOf(db, visits, now);
-  const causes = await causeNames(db, visits);
+  const causes = await causeVisits(db, visits);
   const [placed, rest] = [true, false].map((known) => visits.filter((visit) => causes.has(visit.visitId) === known));
   const named = Map.groupBy(rest.filter(({ key }) => !FREE.includes(key)), (visit) => visit.serviceType);
-  const causedBy = Map.groupBy(placed, (visit) => causes.get(visit.visitId));
+  const causedBy = Map.groupBy(placed, (visit) => causes.get(visit.visitId).name);
   const rowOf = (key, name) => {
     const own = rest.filter((visit) => visit.key === key);
-    const returned = placed.filter((visit) => named.get(causes.get(visit.visitId))[0].key === key);
+    const returned = placed.filter((visit) => named.get(causes.get(visit.visitId).name)[0].key === key);
     const byMonth = list.map((month) => [month, ...[own, returned].map((some) => some.filter((visit) => visit.month === month))]).filter(([, its, back]) => its.length + back.length)
       .map(([month, its, back]) => ({ month, mark: markOf([...its, ...back]), ...figures(its, buyerRate, back), productLines: productLines(its, catalog) }));
     return { key, name, ...figures(own, buyerRate, returned), months: byMonth, productLines: productLines(own, catalog) };
@@ -477,6 +476,7 @@ async function readMargins(db, months, now) {
   const services = SERVICES.map(([key, name]) => rowOf(key, name)).filter((row) => row.visits || row.key !== 'other');
   const free = FREE.map((key) => rowOf(key, key === 'returns' ? 'Returns, cause unknown' : serviceName(key)));
   const total = figures(visits, buyerRate);
+  const entryOf = (own, returned) => ({ ...figures(own, buyerRate, returned), unbilled: own.filter((visit) => !(visit.billed > 0)).length, visitIds: own.map((visit) => visit.visitId).filter(Boolean) });
   return {
     from,
     to,
@@ -484,8 +484,10 @@ async function readMargins(db, months, now) {
     plannedDriveMinutes: PLANNED_DRIVE_MINUTES,
     services,
     free,
-    // The visits of each service by its name today, with the returns they caused: one row of planned-margins.js.
-    byName: Object.fromEntries([...named].map(([name, own]) => [name, { ...figures(own, buyerRate, causedBy.get(name)), unbilled: own.filter((visit) => !(visit.billed > 0)).length, visitIds: own.map((visit) => visit.visitId).filter(Boolean) }])),
+    // The visits of each service by its name today, with the returns they caused: a row of margin-rows.js.
+    byName: Object.fromEntries([...named].map(([name, own]) => [name, entryOf(own, causedBy.get(name))])),
+    // The same of some of those visits only, by id, with the returns that correct one of them.
+    madeOver: (ids) => entryOf(rest.filter((visit) => ids.has(visit.visitId)), placed.filter((visit) => ids.has(causes.get(visit.visitId).id))),
     total,
     office: await officeLine(db, visits, from, buyerRate),
     ads: await adLines(db, from, to),

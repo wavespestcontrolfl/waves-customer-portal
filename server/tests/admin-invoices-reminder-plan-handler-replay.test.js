@@ -295,7 +295,7 @@ describe('payment plans: the real create and cancel handlers', () => {
     trxInvoices = recorder({ first: async () => lockedInvoice });
     trxPlans = recorder({ insert: () => ({ returning: async () => [CREATED] }), first: async (...a) => (a[0] === 'status' ? { status: 'active' } : null) });
     trxFollowups = recorder({ first: async () => lockedReminder });
-    const trx = jest.fn((table) => ({ invoices: trxInvoices, payment_plans: trxPlans, invoice_followup_sequences: trxFollowups }[table]));
+    const trx = jest.fn((table) => ({ invoices: trxInvoices, payment_plans: trxPlans, invoice_followup_sequences: trxFollowups, customers: recorder() }[table]));
     trx.isTransaction = true;
     trx.raw = jest.fn((sql, bindings) => ({ __raw: sql, __bindings: bindings }));
     trx.fn = { now: jest.fn(() => 'NOW()') };

@@ -33,7 +33,7 @@ beforeEach(async () => {
 });
 afterEach(() => new Promise((resolve) => { server.closeAllConnections(); server.close(resolve); }));
 
-const open = (authorization = 'Bearer good', options = {}) => fetch(`${mockOrigin}/api/home-open`, { headers: { authorization, 'x-forwarded-for': '203.0.113.7' }, ...options });
+const open = (authorization = 'Bearer good', options = {}, query = '') => fetch(`${mockOrigin}/api/home-open${query}`, { headers: { authorization, 'x-forwarded-for': '203.0.113.7' }, ...options });
 const linesOf = async (response) => (await response.text()).trim().split('\n').map((line) => JSON.parse(line));
 
 it('sends one line per read, each asked with the caller\'s own sign-in and address', async () => {
@@ -45,6 +45,29 @@ it('sends one line per read, each asked with the caller\'s own sign-in and addre
   expect(lines.every((line) => line.status === 200 && line.body.path === line.path)).toBe(true);
   expect(lines.map((line) => line.path)).toContain('/lawn-health/c1');
   expect(asked.every((read) => read.method === 'GET' && read.authorization === 'Bearer good' && read.from === '203.0.113.7')).toBe(true);
+});
+
+it.each([
+  ['visits', '/schedule?days=90', null], ['billing', '/billing?limit=100&cursor=0', '/billing/cards'], ['plan', '/lawn-health/c1', '/one-tap/offers'],
+])('%s gets its own reads, and the saved-card reads only for an account that may open its wallet', async (screen, own, wallet) => {
+  const pathsFor = async (me) => {
+    answer = (path, res) => res.json(path === '/auth/me' ? me : { path });
+    return (await linesOf(await open('Bearer good', {}, `?screen=${screen}`))).map((line) => line.path);
+  };
+  const active = await pathsFor({ id: 'c1' });
+  expect(active).toContain(own);
+  expect(active).not.toContain('/property-score');
+  expect(new Set(active).size).toBe(active.length);
+  expect(active.includes(wallet)).toBe(wallet !== null);
+  for (const me of [{ id: 'c1', cancelled: true }, { id: 'c1', payerWalletLocked: true }, { error: 'Sign in again' }]) {
+    asked = [];
+    await pathsFor(me);
+    expect(asked.map((read) => read.path)).not.toContain(wallet);
+  }
+});
+
+it('opens Home for a screen it does not know', async () => {
+  expect(await linesOf(await open('Bearer good', {}, '?screen=__proto__'))).toHaveLength(21);
 });
 
 it('refuses a visitor who is not signed in and asks nothing for them', async () => {

@@ -107,7 +107,7 @@ function initialWrapUpChoice(service) {
 // a no-spray visit. `customerConcern`: the full form's fourth customer choice, which suppresses
 // the review ask (the sheets offer three choices, so they pass false). `omitAutoTiming`: the sheet
 // posted no `reviewTiming` before (the pest report flow), so the key stays absent while the timing is
-// Automatic. `visitOutcome`: how the visit ended (a declined visit asks for no review). `noPayLink`: the sheet's text carries no pay link (a pest re-service), so
+// Automatic. `noPayLink`: the sheet's text carries no pay link (a pest re-service), so
 // `includePayLink` posts false. `reviewMarker`: a re-service sheet, whose review ask rides the body with
 // `wrapUpReviewAsk: true` (the server refuses it when the fixed text was asked for and not honored). `onChecking(busy)`: the sheet that owns Close and the lock
 // hears when the submit-time check starts and ends.
@@ -193,7 +193,7 @@ function useSubmitCheck(onChecking) {
   return { notice, setNotice, checking, aliveRef, runChecked };
 }
 
-export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, reentryProducts, reentryByLabel, customerConcern, omitAutoTiming, noPayLink, notBilled, visitOutcome, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
+export function useWrapUp({ gate, submission, service, request, base, applicationsRecorded, reentryProducts, reentryByLabel, customerConcern, omitAutoTiming, noPayLink, reviewMarker, spotFlagEnabled, fieldFindingContext, onChecking }) {
   const enabled = gate === true;
   const requestRef = useRef(request);
   requestRef.current = request;
@@ -206,9 +206,9 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
 
   const backdate = useBackdate(service);
   const backdated = backdate.on;
-  const billing = wrapUpBilling(service, notBilled, visitOutcome, backdated);
+  const billing = wrapUpBilling(service, backdated);
   const sendSms = choice.sendSms && !backdated;
-  const concern = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern });
+  const concern = completionReviewSuppressionReason({ customerConcernInteraction: customerConcern });
   const stepper = useReentrySteppers({ enabled, serviceId: service?.id, base, requestRef, applicationsRecorded, products: reentryProducts, byLabel: reentryByLabel === true, ...initialReentryOverrides(service, reentryByLabel) });
   // The preview follows the tech's choice; once it says the customer is marked as already reviewed
   // (GATE_REVIEW_ALREADY_REVIEWED), the box shows that mark and no review goes out.
@@ -216,7 +216,7 @@ export function useWrapUp({ gate, submission, service, request, base, applicatio
   const review = useReviewPreview({ enabled, isAdmin, backdated, willReview: askable, firstAskOpen: !concern, serviceId: service?.id, serviceType: service?.serviceType, requestRef });
   // GATE_REVIEW_LATE_CLOSE_ASK: a backdated closeout soon after the visit keeps its review ask, only when the server says so.
   const lateCloseAskKept = review.lateClose === true;
-  const suppression = completionReviewSuppressionReason({ visitOutcome, customerConcernInteraction: customerConcern, alreadyReviewed: !!review.alreadyReviewed, backfillQuietCloseout: backdated, lateCloseAskKept });
+  const suppression = completionReviewSuppressionReason({ customerConcernInteraction: customerConcern, alreadyReviewed: !!review.alreadyReviewed, backfillQuietCloseout: backdated, lateCloseAskKept });
   const willReview = completionWillReview({ requestReview: choice.requestReview, reviewSuppressionReason: suppression });
   // A first ask stays on: a late verdict turns the box back on unless the one reason was confirmed.
   const firstAsk = review.firstAsk;

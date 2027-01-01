@@ -219,6 +219,31 @@ describeOrSkip('yearly chemical sum warnings on PostgreSQL (strictly warn-only)'
     expect(await db.transaction(sums)).toEqual([expect.objectContaining({ severity: 'warning', matchValue: 'celsius_lawn_amount', current: 105.9 })]);
   });
 
+  test('bifenthrin spots and fire ant mounds entered in ounces count over the whole lawn, beside a spot with its own rate, in PostgreSQL', async () => {
+    await db.raw('CREATE TABLE IF NOT EXISTS customer_properties (id uuid PRIMARY KEY, customer_id uuid, is_primary boolean, linear_ft_perimeter integer)');
+    await db.raw('CREATE TABLE IF NOT EXISTS customer_turf_profiles (customer_id uuid, active boolean, lawn_sqft integer)');
+    const cust = randomUUID();
+    const prop = randomUUID();
+    await db('customers').insert({ id: cust, city: 'Sarasota', zip: '34231' });
+    await db('customer_properties').insert({ id: prop, customer_id: cust, is_primary: true });
+    await db('customer_turf_profiles').insert({ customer_id: cust, active: true, lawn_sqft: 5000 });
+    const [{ id: productId }] = await db('products_catalog').insert({ name: 'LESCO Crosscheck Plus', category: 'insecticide', epa_reg_number: null }).returning('id');
+    const row = (date, flOz, extra = {}) => recordApp({ cust, prop, productId, date, spProductName: 'LESCO Crosscheck Plus', spTotalAmount: flOz, spAmountUnit: 'fl_oz', method: 'spot_treatment', ...extra });
+    const sums = async (opts = {}) => (await applicationLimits.checkLimits(cust, productId, new Date('2026-08-15T16:00:00Z'), db, { propertyId: prop, ...opts }))
+      .warnings.filter((w) => w.type === 'yearly_chemical_sum');
+    await row('2026-02-10', 1); // one mound: 1 fl oz over 5,000 sq ft is 20%
+    await row('2026-04-10', 1, { rate: 1, unit: 'fl_oz_per_gal', method: 'Mound drench' });
+    expect(await sums()).toEqual([]);
+    await row('2026-06-15', 0.5, { rate: 0.5, unit: 'fl_oz/1000sf', areaSqft: 1000 }); // the cricket spot at its own rate: 50% more
+    expect(await sums()).toEqual([expect.objectContaining({ severity: 'info', matchValue: 'turf_bifenthrin', current: 90 })]);
+    // The next lawn spot, entered by the gallon, still shows the year so far; a house spray by the gallon does not ask about the lawn.
+    const proposed = { ratePer1000: 0.25, unit: 'fl_oz/gal' };
+    expect(await sums({ proposed, serviceType: 'Every 6 Weeks Lawn Care' })).toHaveLength(1);
+    expect(await sums({ proposed, serviceType: 'Quarterly Pest Control' })).toEqual([]);
+    await row('2026-07-15', 1);
+    expect(await sums()).toEqual([expect.objectContaining({ severity: 'warning', current: 110 })]);
+  });
+
   test('counts outside sprays against the size saved for the home, and leaves out spot work recorded only indoors, in PostgreSQL', async () => {
     await db.raw('CREATE TABLE IF NOT EXISTS customer_properties (id uuid PRIMARY KEY, customer_id uuid, is_primary boolean, linear_ft_perimeter integer)');
     const [cust, prop] = [randomUUID(), randomUUID()];

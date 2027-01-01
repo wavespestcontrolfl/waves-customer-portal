@@ -7,7 +7,7 @@
  *   REPAIR_TEST_DATABASE_URL=postgresql://waves:waves@localhost:5432/waves_test \
  *     npx jest --runInBand server/tests/visit-completed-since-postgres.test.js
  */
-jest.mock('../services/admin-alert-compose', () => ({ raiseAdminAlert: jest.fn(async () => ({ id: 'alert-1' })) }));
+jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../services/admin-alert-compose'), raiseAdminAlert: jest.fn(async () => ({ id: 'alert-1' })) }));
 jest.mock('../services/admin-alert-episodes', () => ({
   openAdminAlertKeys: jest.fn(async () => []),
   closeAdminAlertKeys: jest.fn(async () => 1),

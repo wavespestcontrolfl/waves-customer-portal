@@ -101,7 +101,7 @@ import {
 } from "../../lib/areaAddOns";
 import { formatCalendarDate, moveEstimateForm } from "../../lib/moveEstimateForm";
 import { MISTING_FORM_DEFAULTS, NO_MISTING, defaultMistingLabel, mistingOption, readMistingAvailability } from "../../lib/mosquitoMisting";
-import { rodentDetailsBlock } from "../../lib/estimateServiceCatalog";
+import { bedWeedBlock, bedWeedOption, rodentDetailsBlock } from "../../lib/estimateServiceCatalog";
 import { hydratedLawnTreatment, lawnTreatmentBlock, linkedLawnTreatment } from "../../lib/oneTimeLawnTreatment";
 import LawnTreatmentPicker from "../../components/estimates/LawnTreatmentPicker";
 import MistingLayoutDesigner from "../../components/admin/MistingLayoutDesigner";
@@ -1114,6 +1114,7 @@ const SILVER_BUNDLE_COMPANION_EXCLUSIONS = [
   "svcRodentBait",
   "svcMisting",
   "svcInjection",
+  "svcBedWeedPlan",
 ];
 
 // 1-tap Silver (10% off) companion offer for residential single-service quotes
@@ -2152,6 +2153,7 @@ export function hasAnyRecurringServiceSelected(form = {}) {
     || form.svcMisting
     || form.svcRodentBait
     || form.svcFoamRecurring
+    || form.svcBedWeedPlan
     || form.svcTrapOnlyRetainer
     || form.svcRodentGuarantee,
   );
@@ -2600,6 +2602,24 @@ function BeetleFields({ form, isWalkupScope, estimate }) {
 }
 
 // No longer sold (owner 2026-12-27): each shows only on an estimate that already has it.
+// The bed weed plan is offered with the one-time job: one switch (GATE_BED_WEEDS) sells both.
+const sellsBedWeeds = (catalog) => catalog.items.some((item) => item.key === "bed_pre_emergent");
+function BedWeedPlanFields({ form, catalog }) {
+  if (!form.svcBedWeedPlan && !sellsBedWeeds(catalog)) return null;
+  return (
+    <>
+      <FormSwitch k="svcBedWeedPlan" label="Bed Weed Control" />
+      {form.svcBedWeedPlan && !form.svcTs && (
+        <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
+          <Field label="Bed Area (sq ft)" id="estimate-bedWeedArea" className="mb-0">
+            <InputV2 k="bedArea" type="number" placeholder="Required" />
+          </Field>
+        </div>
+      )}
+    </>
+  );
+}
+
 function NewYardServicesFields({ form }) {
   return (
     <>
@@ -2999,7 +3019,7 @@ function EstimateToolViewV2({
     svcBoracare: false,
     svcPreslab: false,
     svcFoam: false,
-    svcFoamRecurring: false,
+    svcFoamRecurring: false, svcBedWeedPlan: false,
     svcRodentTrap: false,
     svcTrapOnlyRetainer: false,
     trapOnlyRetainerPlan: "standard",
@@ -3140,7 +3160,7 @@ function EstimateToolViewV2({
     // The misting system is a flat plan outside the WaveGuard tiers, so it counts like palm injection.
     // It counts whenever the toggle is on, gate or not: a reopened estimate that carries it must
     // not read as "no service selected" while the gate is down (pre-push P1, PR 2b).
-    const separateRecurringKeys = ["svcInjection", "svcFoamRecurring", "svcMisting"];
+    const separateRecurringKeys = ["svcInjection", "svcFoamRecurring", "svcMisting", "svcBedWeedPlan"];
     // ALL commercial pest-family services now auto-price as recurring lines
     // (lawn, pest, tree/shrub, mosquito, termite-bait, rodent-bait). None collapse
     // to a manual commercial quote.
@@ -3825,7 +3845,7 @@ function EstimateToolViewV2({
       // as a pest-only choice path).
       const OTHER_RECURRING_KEYS = [
         "svcLawn", "svcTs", "svcInjection", "svcMosquito",
-        "svcTermiteBait", "svcRodentBait", "svcMisting",
+        "svcTermiteBait", "svcRodentBait", "svcMisting", "svcBedWeedPlan",
       ];
       const pestBoth = next.svcPest && next.svcOnetimePest;
       const onlyPestRecurring = OTHER_RECURRING_KEYS.every((k) => !next[k]);
@@ -5332,7 +5352,7 @@ function EstimateToolViewV2({
     // An open scope question blocks pricing (the server refuses it too).
     if (scopeQuestion) return null;
     const pricingBlock = [wholeHomeRegenerateBlock(calcForm, exclusionWholeHomeAvailable),
-      roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable), lawnTreatmentBlock(calcForm, isCommercialEstimateInput(calcForm)), rodentDetailsBlock(calcForm)].find(Boolean);
+      roofStyleRegenerateBlock(calcForm, exclusionRoofStyleAvailable), lawnTreatmentBlock(calcForm, isCommercialEstimateInput(calcForm)), rodentDetailsBlock(calcForm), bedWeedBlock(calcForm)].find(Boolean);
     if (pricingBlock) {
       await tell(pricingBlock);
       return null;
@@ -5372,7 +5392,7 @@ function EstimateToolViewV2({
       if (form.svcRodentDeadAnimal) selectedServices.push("RODENT_DEAD_ANIMAL");
       if (form.svcFlea || form.svcFleaExterior) selectedServices.push("FLEA");
       selectedServices.push(...[
-        ["svcFireAnt", "FIRE_ANT"], ["svcTickControl", "TICK_CONTROL"], ["svcWasp", "STING"], ["svcRoach", roachSale(form)],
+        ["svcBedWeedPlan", "BED_WEED_CONTROL"], ["svcFireAnt", "FIRE_ANT"], ["svcTickControl", "TICK_CONTROL"], ["svcWasp", "STING"], ["svcRoach", roachSale(form)],
         ["svcBedbug", "BEDBUG"], ["svcBeetle", "POWDERPOST_BEETLE"], ["svcExclusion", "EXCLUSION"], ["svcRodentGuarantee", "RODENT_GUARANTEE"],
       ].filter(([key]) => form[key]).map(([, service]) => service));
 
@@ -5611,7 +5631,7 @@ function EstimateToolViewV2({
         // forwarded, like the Bermuda option, so a gate turned off mid-session
         // is refused loudly by the server rather than dropped here.
         ...areaAddOnOption(form.areaAddOns, areaAddOnCatalog, form.areaAddOnVisit),
-        ...mistingOption(form, mistingAvailability),
+        ...mistingOption(form, mistingAvailability), ...bedWeedOption(form),
         termiteBaitSystem: form.termiteBaitSystem || "trelona",
         termiteMonitoringTier: form.termiteMonitoringTier || "basic",
         ...buildTermiteGenerateOptions(form, termiteRentalAvailable),
@@ -6507,7 +6527,7 @@ function EstimateToolViewV2({
         onDiscardDraft={() => startNew("Discard this restored quote draft?")} onBack={async () => { if (!dirty || await confirmLeave()) onBack?.(); }}
         builder={{ form, set, toggle, ask, estimate, editMode, addressUnverified, dirty, savedId, savedViewUrl, saveError, reopenNotice, lookupStatus, generating, saving, sending, isWalkup: isWalkupScope, quoteRequired: presentQuoteRequired,
           generate: doGenerate, save: () => doSave(), send: reviewAndSend, openProposalBuilder, lookup: doLookup, busy: generateBusy, loadError: editLoadError, retryLoad: () => setEditLoadAttempt((n) => n + 1),
-          profile: enrichedProfile, satellite: satelliteData, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), cageSizes: poolCageSizeOptions(cageTwoSizes, loadedCageSize).map((size) => [size.value, size.label]), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, canDiscount, everyDiscountNeedsReason, flags: { misting: mistingAvailability.available === true, deadAnimal: deadAnimalAvailable },
+          profile: enrichedProfile, satellite: satelliteData, lawnSqFt: effectiveTurfSqFt, lawnSource: lawnSizeSource(form), cageSizes: poolCageSizeOptions(cageTwoSizes, loadedCageSize).map((size) => [size.value, size.label]), commercial: commercialDetected, scopeQuestion, scopeStaleNotice: SCOPE_STALE_NOTICE, answerScope, discountPresets, discountsReady, applyDiscount: applyDiscountPreset, canDiscount, everyDiscountNeedsReason, flags: { misting: mistingAvailability.available === true, bedWeeds: sellsBedWeeds(areaAddOnCatalog), deadAnimal: deadAnimalAvailable },
           who: { search: customerSearch, setSearch: setCustomerSearch, customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus, paging: people.paging, canChange: canUnlink && !moveMode, canPickLead: canChangeLeadLink, pickCustomer: (row) => applyCustomerLink(row, { adoptAddress: true }), pickLead: applyLeadLink } }}>
       <OfficeOnly hide={isWalkupScope}>{form.customerPhone && <Button variant="primary" className="mb-3" onClick={(event) => { event.currentTarget.focus(); void openEstimateMessages(form, openMessages); }}>Message contact</Button>}</OfficeOnly>
       <EstimateSections />
@@ -7863,7 +7883,7 @@ function EstimateToolViewV2({
                   )}</OfficeOnly>
                 </div>
               )}
-              <FormSwitch k="svcTs" label="Tree & Shrub" />{" "}
+              <FormSwitch k="svcTs" label="Tree & Shrub" /><BedWeedPlanFields form={form} catalog={areaAddOnCatalog} />{" "}
               <FormSwitch k="svcInjection" label="Palm Injection Service" />{" "}
               {form.svcInjection && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
