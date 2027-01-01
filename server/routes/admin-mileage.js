@@ -10,7 +10,8 @@ const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const logger = require('../services/logger');
 const mileageService = require('../services/bouncie-mileage');
-const { etDateString, validCalendarDate } = require('../utils/datetime-et');
+const { fuelFills } = require('../services/fuel-fills');
+const { addETDays, etDateString, parseETDateTime, validCalendarDate } = require('../utils/datetime-et');
 // Canonical DATE-cell → 'YYYY-MM-DD' (local getters, no TZ shift) — the same
 // normalization the Tax Center mileage path uses before resolving IRS rates.
 const { dateCellStr } = require('../services/pnl-report');
@@ -195,6 +196,19 @@ router.get('/monthly', async (req, res, next) => {
     res.json(summaries);
   } catch (err) {
     next(err);
+  }
+});
+
+// ─── Fill-ups ────────────────────────────────────────────────────
+// GET /admin/mileage/fill-ups?from=&to= — each fill-up beside the bank charge that paid for it. Office only, as the whole router is.
+router.get('/fill-ups', async (req, res, next) => {
+  try {
+    const to = req.query.to === undefined ? etDateString() : validCalendarDate(req.query.to);
+    const from = req.query.from === undefined && to ? etDateString(addETDays(parseETDateTime(`${to}T12:00`), -89)) : validCalendarDate(req.query.from);
+    if (!from || !to || from > to) return res.status(400).json({ error: 'Pick a start day and an end day.' });
+    return res.json(await fuelFills({ from, to }));
+  } catch (err) {
+    return next(err);
   }
 });
 
