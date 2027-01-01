@@ -143,6 +143,7 @@ import {
 } from "../../lib/dispatchCompletionRouting";
 import RoutedFastSheet from "../../components/tech/RoutedFastSheet";
 import { shortAddress } from "../tech/visitBrief";
+import { assessmentSheetService } from "../tech/assessmentSheetService";
 import { serviceWindowLabel } from "../tech/routeStops";
 import { onSiteAtOf, shortFormSheetService } from "../tech/shortFormSheetService";
 import { treeShrubSheetService } from "../tech/treeShrubSheetService";
@@ -2067,29 +2068,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       {assessmentFastService && (
         <FastCompleteAssessmentSheet
           key={assessmentFastService.id}
-          service={{
-            // `recoveryOnly`: a saved closeout whose visit is not on this day can be sent again or dropped, never started over.
-            id: assessmentFastService.id, recoveryOnly: assessmentFastService.fastCompletionRecoveryOnly === true,
-            customerName: assessmentFastService.customer_name || assessmentFastService.customerName,
-            serviceType: assessmentFastService.service_type || assessmentFastService.serviceType,
-            address: shortAddress(assessmentFastService.address) || assessmentFastService.address || "",
-            // The whole address, for the "Create estimate" prefill (the line above is display only).
-            fullAddress: assessmentFastService.address || "",
-            // Call and Text in the contact row, and the same prefill.
-            customerPhone: assessmentFastService.customerPhone || "",
-            // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(assessmentFastService),
-            timeLabel: serviceWindowLabel(assessmentFastService) || "",
-            // The visit the user opened. The sheet sends it with the completion
-            // for the server to check against the live visit.
-            routedCustomerId: assessmentFastService.customerId || assessmentFastService.customer_id || null,
-            routedScheduledDate: assessmentFastService.scheduledDate || assessmentFastService.scheduled_date || null,
-            routedPropertyId: "propertyId" in assessmentFastService ? assessmentFastService.propertyId : undefined,
-            routedServiceType: assessmentFastService.serviceTypeRaw || null,
-            // What decides whether the sheet shows the inspection credit.
-            completionProfile: assessmentFastService.completionProfile || null,
-            inspectionCreditAvailable: assessmentFastService.inspectionCreditAvailable === true,
-          }}
+          service={assessmentSheetService(assessmentFastService)}
           request={adminFetch}
           operatorId={fastCompleteOperatorId}
           onClose={closeFastSheet(setAssessmentFastService)}

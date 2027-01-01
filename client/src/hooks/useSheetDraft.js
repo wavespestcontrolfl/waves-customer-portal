@@ -167,6 +167,14 @@ export function useSheetDraft(options) {
   return draft;
 }
 
+/** The draft of a visit that is one page of another's sheet: the one its own sheet keeps, thrown away with that sheet's. */
+export function usePageDraft(options) {
+  const sheet = useContext(SheetDraftContext);
+  const draft = useSheetDraft(options);
+  useEffect(() => sheet?.addPage(draft), [sheet, draft]);
+  return draft;
+}
+
 const NO_STATUS = { subscribe: () => () => {}, status: () => '' };
 /** 'saved', 'restored' or '' for the line on the sheet. */
 export function useSheetDraftStatus() {

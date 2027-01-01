@@ -5,7 +5,7 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { lazyPanel } from '../LazyPanel';
 import { hasAmount } from '../../lib/fast-complete-products';
-import { formWord, LAWN, stationWord, TREE_SHRUB } from '../../lib/finish-with-pest';
+import { ASSESSMENT, formWord, LAWN, LAWN_RESERVICE, stationWord, TREE_SHRUB } from '../../lib/finish-with-pest';
 import { LeaveOpen, useFormPages } from './FastCompleteBothVisits';
 import { CompleteFooter } from './FastCompleteParts';
 import { LANE_TITLES, StepFooter } from './FastCompleteReport';
@@ -13,6 +13,8 @@ import ServicePages, { pageAt } from './FastCompleteServicePages';
 
 const LawnStopPage = lazyPanel(() => import('./FastCompleteLawnStopPage').then((m) => ({ default: m.LawnStopPage })));
 const TreeShrubStopPage = lazyPanel(() => import('./FastCompleteTreeShrubStopPage').then((m) => ({ default: m.TreeShrubStopPage })));
+const AssessmentStopPage = lazyPanel(() => import('./FastCompleteAssessmentStopPage').then((m) => ({ default: m.AssessmentStopPage })));
+const LawnReserviceStopPage = lazyPanel(() => import('./FastCompleteLawnReserviceStopPage').then((m) => ({ default: m.LawnReserviceStopPage })));
 const TrappingStopPage = lazyPanel(() => import('./FastCompleteRodentTrappingSheet').then((m) => ({ default: m.TrappingStopPage })));
 const TreatmentStopPage = lazyPanel(() => import('./FastCompleteTermiteTreatmentSheet').then((m) => ({ default: m.TreatmentStopPage })));
 const InspectionStopPage = lazyPanel(() => import('./FastCompleteTermiteInspectionSheet').then((m) => ({ default: m.InspectionStopPage })));
@@ -20,7 +22,7 @@ const MosquitoStopPage = lazyPanel(() => import('./FastCompleteMosquitoSheet').t
 // By kind (FORM_VISITS in lib/finish-with-pest.js).
 const FORM_PAGES = {
   rodent_trapping: TrappingStopPage, termite_treatment: TreatmentStopPage, termite_inspection: InspectionStopPage, mosquito: MosquitoStopPage,
-  [TREE_SHRUB]: TreeShrubStopPage, [LAWN]: LawnStopPage,
+  [TREE_SHRUB]: TreeShrubStopPage, [ASSESSMENT]: AssessmentStopPage, [LAWN_RESERVICE]: LawnReserviceStopPage, [LAWN]: LawnStopPage,
 };
 // A typed visit's name on its own page of the pest sheet; a lane visit has its record's.
 const TYPED_TITLES = {

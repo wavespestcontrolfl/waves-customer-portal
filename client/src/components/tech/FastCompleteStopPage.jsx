@@ -2,8 +2,8 @@
 //
 // What every visit with its own form needs to be one page of a stop's Complete service sheet (owner 2027-01-01): its own draft
 // and photo identity, a word while it is read, and why it cannot be finished here.
-import React, { useContext, useEffect, useMemo } from 'react';
-import { SheetDraftContext, useSheetDraft } from '../../hooks/useSheetDraft';
+import React, { useEffect, useMemo } from 'react';
+import { SheetDraftContext, usePageDraft } from '../../hooks/useSheetDraft';
 import { ActionFeedback, Button } from '../ui';
 import { VisitPhotoIdentityContext, buildVisitPhotoIdentity } from './FastCompletePhotoSlots';
 
@@ -27,9 +27,7 @@ export function StopPage({ ctx, service, operatorId, submission, onPart, form })
   const stopCtx = useMemo(() => ofStop(ctx), [ctx]);
   const visitIdentity = useMemo(() => buildVisitPhotoIdentity(service, ctx, operatorId), [service, ctx, operatorId]);
   // The visit's own draft, the one its own sheet keeps.
-  const draft = useSheetDraft({ service, operatorId, submission });
-  const sheetDraft = useContext(SheetDraftContext);
-  useEffect(() => sheetDraft?.addPage(draft), [sheetDraft, draft]);
+  const draft = usePageDraft({ service, operatorId, submission });
   const why = ctx.loading ? '' : ctx.loadError || ctx.blockedReason;
   const cannot = !!why;
   useEffect(() => { if (cannot) onPart({ cannot, touched: false, missing: '', action: null }); }, [cannot, onPart]);
