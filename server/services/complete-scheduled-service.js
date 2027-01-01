@@ -15346,8 +15346,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // omits the link). The mobile in-person payment sheet
     // (invoicePaymentActionRequired) is a tech-facing prompt, left untouched.
     let payLinkHeldByDisputeHold = (invoiceCreated && payUrl && svc.customer_id)
-      ? await require('../services/collections/collection-hold').shouldWithholdPayLink(svc.customer_id)
-      : false;
+      ? await require('../services/collections/collection-hold').shouldWithholdPayLink(svc.customer_id) : false;
     // Live recheck immediately before each completion-time send that would carry
     // the pay link (the decline notice, then the completion text, both ahead of
     // the message body being composed/committed to the provider). A dispute hold
