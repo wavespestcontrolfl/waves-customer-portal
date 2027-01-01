@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boxedSurfactant, openingTab, pestCards, pestTabOf } from './pest-product-tabs';
+import { boxedSurfactant, openingTab, pestCards, pestTabOf, tabsShown } from './pest-product-tabs';
 
 const product = (id, name, more = {}) => ({ id, name, category: 'insecticide', inventory_on_hand: 5, service_lines: ['pest'], ...more });
 const rowOf = (item, more = {}) => ({ productId: item.id, name: item.name, product: item, active: true, ...more });
@@ -35,6 +35,22 @@ describe('pestCards', () => {
     const shelf = [tekko, crossfire, product('v', 'Conserve SC', { service_lines: ['tree_shrub', 'palm'] })];
     expect(pestCards({ rows: [], catalog: shelf, tab: 'Spray' }).more.map((row) => row.name)).toEqual(['Tekko Pro']);
     expect(pestCards({ rows: [rowOf(crossfire)], catalog: shelf, tab: 'Spray' }).planned.map((row) => row.name)).toEqual(['MGK Crossfire']);
+  });
+
+  it('on a one-pest visit offers only what is rated for that pest, and keeps what the visit brought', () => {
+    const { planned, more } = pestCards({ rows: [rowOf(taurus)], catalog, tab: 'Spray', picks: [cross], rated: ['a', 'u'] });
+    expect(planned.map((row) => row.name)).toEqual(['Taurus SC', 'LESCO Crosscheck Plus']);
+    expect(more.map((row) => row.name)).toEqual(['Adjourn SC']);
+    expect(pestCards({ rows: [rowOf(taurus)], catalog, tab: 'Spray', rated: [] }).more).toEqual([]);
+  });
+
+  it('on a one-pest visit shows no tab with nothing in it, until a product is added to it', () => {
+    const dust = product('cx', 'CimeXa');
+    const sheet = { rows: [rowOf(taurus)], catalog: [...catalog, dust] };
+    expect(tabsShown(sheet)).toEqual(['Spray', 'Bait', 'Granules', 'Dust']);
+    expect(tabsShown({ ...sheet, rated: ['a'] })).toEqual(['Spray']);
+    expect(tabsShown({ ...sheet, rated: ['a', 'cx'] })).toEqual(['Spray', 'Dust']);
+    expect(tabsShown({ rows: [...sheet.rows, rowOf(product('g', 'Advion Gel Bait'), { added: true })], catalog, rated: [] })).toEqual(['Spray', 'Bait']);
   });
 
   it('leaves a product where it stands once it is added', () => {

@@ -371,12 +371,11 @@ async function technicianLines(conn, visit, lines) {
 }
 
 const PERSON_ROLE_LABELS = { landlord: 'Landlord', home_seller: 'Seller' };
-const officeText = (text) => redactFreeTextAccessCodes(text).replace(/\[redacted\]/gi, '(hidden)');
 const officePerson = (p) => ({
   name: p.name, phone: p.phone ? onsite.formatDisplayPhone(onsite.toE164(p.phone)) : null,
   roleLabel: onsite.formatRoleLabel(p.onsiteRole || ONSITE_ROLE[p.role]) || PERSON_ROLE_LABELS[p.role] || 'Other',
 });
-const officeOffer = ({ person, ...offer }) => ({ ...offer, ...(offer.text ? { text: officeText(offer.text) } : {}), ...(person ? { person: officePerson(person) } : {}) });
+const officeOffer = ({ person, ...offer }) => ({ ...offer, ...(person ? { person: officePerson(person) } : {}) });
 
 // A number that is also another customer's own: the office is told before it taps.
 async function markOtherCustomers(conn, visit, offers) {
@@ -433,7 +432,8 @@ async function boxForVisit(conn, visit, req) {
   const found = [...offersFor(visit, ctx), ...(last ? [last] : [])].slice(0, MAX_OFFERS);
   const [offers, onSiteContact] = await Promise.all([
     markOtherCustomers(conn, visit, found), onsite.loadSingleOnSiteContactForRequest(conn, visit, req)]);
-  return { lines: lines.map((line) => ({ ...line, text: officeText(line.text) })), contact: contact && { ...contact, text: officeText(contact.text) }, offers: offers.map(officeOffer), onSiteContact };
+  // The office reads a gate code as the caller said it (owner 2026-12-31).
+  return { lines, contact, offers: offers.map(officeOffer), onSiteContact };
 }
 
 async function readBox(req, visitId, conn = db) {

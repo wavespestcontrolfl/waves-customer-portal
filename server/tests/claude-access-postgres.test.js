@@ -73,7 +73,7 @@ suite('the Claude key', () => {
     const key = await makeKey();
     const names = await tools(key);
     expect(names).toEqual(expect.arrayContaining(['query_customers', 'search_staff_documents', 'get_truck_status', 'read_admin_data', 'get_pnl']));
-    const asks = ['find_changes', 'suggest_change', 'promise_check', 'answer_check', 'list_checks', 'list_fixes', 'suggest_fix', 'fix_shipped', 'start_job'];
+    const asks = ['find_changes', 'suggest_change', 'promise_check', 'answer_check', 'list_checks', 'save_note', 'find_notes', 'list_fixes', 'suggest_fix', 'fix_shipped', 'start_job'];
     expect(names.filter((name) => !asks.includes(name) && (ActionRegistry.actions.get(name).kind !== 'read' || ActionRegistry.actions.get(name).approval !== null))).toEqual([]);
     expect(await lookUp(key, 'refund_payment', { payment_id: 'x' })).toEqual({ error: 'unknown tool: refund_payment' });
     expect((await send('GET', '/api/admin/claude-access', key)).status).toBe(401);
