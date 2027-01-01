@@ -929,14 +929,28 @@ function productMatchesWord(word, isAdminRequest) {
   };
 }
 
-// The stock tabs and Missing Documents: each list (GET /) and its count (GET /stats) read one rule.
+// A product's pairs as a generic: on, or off for its price alone. One off for its label is no longer offered. A pair with no
+// link is matched by the generic's exact name, as the price check does, and a brand with no product of its own by the pair's name.
+const GENERIC_PAIRS_SQL = `FROM approved_product_generics pair LEFT JOIN products_catalog brand ON brand.id = pair.product_id
+  WHERE NOT pair.former_name AND (pair.active OR pair.off_for_price)
+    AND (pair.generic_product_id = products_catalog.id OR (pair.generic_product_id IS NULL AND LOWER(pair.generic_name) = LOWER(products_catalog.name)))`;
+// Each listed generic's brands, and whether it stands in for them now.
+async function genericsOf(productIds) {
+  const rows = productIds.length ? await db('products_catalog').whereIn('id', productIds).whereRaw(`EXISTS (SELECT 1 ${GENERIC_PAIRS_SQL})`)
+    .select('id', db.raw(`(SELECT json_agg(json_build_object('brand', COALESCE(brand.name, pair.product_name), 'on', pair.active) ORDER BY pair.product_name) ${GENERIC_PAIRS_SQL}) AS brands`)) : [];
+  return new Map(rows.map((row) => [row.id, row.brands]));
+}
+
+// The stock tabs, Missing Documents and Generics: each list (GET /) and its count (GET /stats) read one rule.
 const STOCK_RULES = new Map([
   ['in', 'inventory_on_hand > 0'],
   ['low', 'active IS NOT FALSE AND inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
   ['missing_documents', MISSING_DOCUMENTS_SQL],
+  ['generics', `EXISTS (SELECT 1 ${GENERIC_PAIRS_SQL})`],
 ]);
 // The Products list and its counts leave out a switched-off product with no stock (owner 2026-12-29). A search still finds it.
-// An archived product is switched off with no stock too, and Archived must still list it.
+// An archived product is switched off with no stock too, and Archived must still list it. So must Generics a generic switched off for
+// its price.
 const LISTED_SQL = '(active IS NOT FALSE OR archived_at IS NOT NULL OR COALESCE(inventory_on_hand, 0) <> 0)';
 
 // In Stock and Low Stock once there are two trucks: a technician's are about their own truck, and the office's Low Stock has
@@ -967,7 +981,7 @@ function buildInventoryListQuery(params, isAdminRequest) {
   if (!isAdminRequest) query = query.where('tech_selectable', true).whereNull('archived_at');
   const words = String(search || '').split(/\s+/).filter(Boolean);
   for (const word of words) query = query.where(productMatchesWord(word, isAdminRequest));
-  if (params.listed === '1' && !words.length) query = query.whereRaw(`(${LISTED_SQL} OR id = ?::uuid)`, [linkedId]);
+  if (params.listed === '1' && !words.length) query = query.whereRaw(`(${LISTED_SQL} OR id = ?::uuid OR ?::boolean)`, [linkedId, stock === 'generics']);
   if (category) query = query.where('category', category);
   // "Priced" is the card's rule (GET /stats): a reviewed price. A product
   // flagged for a price review lists under Needs Price, even while an older
@@ -1040,10 +1054,12 @@ router.get('/', async (req, res, next) => {
     // technician is sent their own truck's amount or nothing at all.
     const splits = isAdminRequest ? await truckLimits.splitWithMarks(products).catch((err) => { logger.warn(`[inventory] trucks not read: ${err.message}`); return new Map(); }) : new Map();
     const own = isAdminRequest ? null : await truckLimits.ownTruck(req.technicianId, products);
+    // Only the Products tab shows pictures and what a generic stands in for; every picker reads this list too.
+    const onProductsTab = req.query.photos === '1';
+    const generics = onProductsTab ? await genericsOf(productIds) : null;
     res.json({
       products: products.map((p) => {
-        // Only the Products tab shows pictures; every picker reads this list too.
-        const photo = req.query.photos === '1' ? { photoUrl: productThumb(p.name) } : {};
+        const photo = onProductsTab ? { photoUrl: productThumb(p.name), genericFor: generics.get(p.id) } : {};
         const mapped = { ...mapProduct(p, pricingMap[p.id] || []), missingDocuments: missingDocuments(p), labelSourceNote: p.label_source_note, archivedAt: p.archived_at, truckStock: splits.get(p.id), ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(ownStock(mapped, own));
       }),
@@ -2788,6 +2804,7 @@ router.get('/stats', async (req, res, next) => {
     );
 
     const stock = { inStock: await stockCount('in', req, productStats.in_stock), lowStock: await stockCount('low', req, productStats.low_stock) };
+    const [generics] = await buildInventoryListQuery({ stock: 'generics' }, req.techRole === 'admin').clearOrder().count('* as count');
 
     // A count that cannot be read is null, and the page shows it as unknown:
     // a zero would read as "nothing waiting" (metrics audit 2026-11-01).
@@ -2832,6 +2849,7 @@ router.get('/stats', async (req, res, next) => {
           needsPrice: null,
           ...stock,
           missingDocuments: parseInt(productStats.missing_documents),
+          generics: parseInt(generics.count),
           avgPrice: null,
         },
         approvals: null,
@@ -2845,6 +2863,7 @@ router.get('/stats', async (req, res, next) => {
         needsPrice: parseInt(productStats.needs_price),
         ...stock,
         missingDocuments: parseInt(productStats.missing_documents),
+        generics: parseInt(generics.count),
         archived: parseInt(productStats.archived || 0),
         avgPrice: productStats.avg_price,
       },
