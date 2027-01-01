@@ -60,7 +60,7 @@ async function visitEligibility({ customerId, propertyId, allowPrimary = true, r
   const { addressKey } = require('./customer-property-address-keys');
   return {
     customerId, propertyId: selected?.id || null, solePropertyId: sole?.id || null,
-    includeUnlinked: !!(selected && sole?.id === selected.id && !movedAt),
+    includeUnlinked: !!(sole && sole === selected && !movedAt),
     movedAt, propertyAddressKey: selected ? addressKey(selected) : null,
   };
 }
