@@ -4,9 +4,10 @@ const { OPENAI_VOICE_REALTIME } = require('../../config/models');
 const { admitReservation, optimizeOutboundAudioFrame, PER_CALL_RESERVE_USD } = require('./live-bridge');
 const { auditRealtimeTranscript, buildRealtimeV2Instructions, defaultV2Greeting } = require('./realtime-v2-prompt');
 const { activeRealtimeV2Tools, executeRealtimeV2Tool, preloadCallerContext } = require('./realtime-v2-tools');
-const { questionSaid } = require('./linked-visits-call');
+const { questionSaid, questionCut } = require('./linked-visits-call');
 
 const WS_OPEN = 1, MAX_CALL_MS = 480000, SILENCE_TIMEOUT_MS = 45000, STARTUP_DEADLINE_MS = 10000, DISCONNECT_FALLBACK_MS = 3000;
+const LAST_WORD_MS = 700; // Cut off this close to its end, a question was heard.
 const TRANSFER_DRAIN_MS = 1200, SUMMARY_WRITE_WAIT_MS = 2500, TOOL_CLOSE_WAIT_MS = 3000, CLOSE_WAIT_MS = 5000, PENDING_MARKS_MAX = 200;
 const MIN_RESPONSE_OUT_TOKENS = 64, MAX_RESPONSE_OUT_TOKENS = 1200, OPENING_AUDIO_MAX_FRAMES = 250, OPENAI_REALTIME_BASE_URL = 'wss://api.openai.com/v1/realtime';
 const FLAGSHIP_RATES = Object.freeze({ textIn: 4.0, textInCached: 0.4, textOut: 24.0, audioIn: 32.0, audioInCached: 0.4, audioOut: 64.0, imageIn: 5.0, imageInCached: 0.5 });
@@ -218,6 +219,7 @@ class RealtimeV2Bridge {
     this.speechActive = true; this.ignoreInterruptedAudio = true; clearTimeout(this.silenceTimer);
     if (this.hasInFlightResponse) this.adapter?.cancelResponse?.();
     if (this.streamSid) this.toTwilio({ event: 'clear', streamSid: this.streamSid });
+    if (this.activeItemId && this.itemAudioSentMs - this.itemAudioPlayedMs > LAST_WORD_MS) questionCut(this.linkedAsks, this.callerTurns);
     if (this.activeItemId) { this.interruptedItemIds.add(this.activeItemId); if (this.itemAudioSentMs > this.itemAudioPlayedMs) this.adapter?.truncateItem(this.activeItemId, this.activeContentIndex, this.itemAudioPlayedMs); }
     this.activeItemId = null; this.pendingMarks.clear();
   }
@@ -288,7 +290,7 @@ class RealtimeV2Bridge {
         if (this.speechActive) { this.ignoreInterruptedAudio = true; this.adapter?.cancelResponse?.(); } else { this.ignoreInterruptedAudio = false; }
       },
       audio_delta: () => this.forwardModelAudio(ev.delta, ev.itemId, ev.contentIndex),
-      agent_transcript: () => { if (ev.text) { this.turnIndex += 1; this.spokenAgentTurns.push(ev.text); questionSaid(this.linkedAsks, this.callerTurns); this.resetSilenceTimer(); } },
+      agent_transcript: () => { if (ev.text) { this.turnIndex += 1; this.spokenAgentTurns.push(ev.text); (this.speechActive ? questionCut : questionSaid)(this.linkedAsks, this.callerTurns); this.resetSilenceTimer(); } },
       response_done: () => { void this.onResponseDone(ev.response); },
       provider_error: () => { if (ev.rawCode !== 'response_cancel_not_active') this.scheduleDisconnectFallback(ev.type); },
       transport_closed: () => this.scheduleDisconnectFallback(ev.type),

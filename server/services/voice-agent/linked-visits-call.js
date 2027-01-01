@@ -34,6 +34,11 @@ function questionSaid(asks, callerTurns) {
   for (const asked of asks.values()) asked.turn ??= callerTurns;
 }
 
+// The caller spoke over the agent: a question not heard to its end is asked again. One already answered stays answered.
+function questionCut(asks, callerTurns) {
+  for (const asked of asks.values()) if ((asked.turn ?? callerTurns) >= callerTurns) asked.stamp = 'used';
+}
+
 // Did the caller answer `linked` since this very question was said? Reading the answer uses it up; after "one" nothing is left to ask.
 function answered(svc, ctx, linked, stamp, at) {
   const asked = askedOn(ctx).get(svc.id);
@@ -109,4 +114,4 @@ async function moveWithLinked({ svc, args, date, start, ctx, isLive, moveOne }) 
   return moveAll({ svc, offer, date, start, at, ctx });
 }
 
-module.exports = { moveWithLinked, questionSaid };
+module.exports = { moveWithLinked, questionSaid, questionCut };

@@ -153,6 +153,35 @@ describe('realtime-v2-bridge & routing wiring', () => {
     oaiWs.emit('message', JSON.stringify({ type: 'response.output_audio_transcript.done', transcript: 'Both, or only the lawn care?' }));
     oaiWs.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_stopped' }));
     expect([asked.turn, b.callerTurns]).toEqual([1, 2]);
+    expect(asked.stamp).toBe('list');
+
+    // One second of a new question is on its way to the phone: cut off before it played, it was not heard.
+    const say = (type, over) => oaiWs.emit('message', JSON.stringify({ type, ...over }));
+    const question = (id) => {
+      b.linkedAsks.set('visit', { stamp: 'list', turn: null, at: 'then' });
+      say('response.created', { response: { id } });
+      say('response.output_audio.delta', { delta: Buffer.alloc(8000, 255).toString('base64'), item_id: id, content_index: 0 });
+    };
+    question('unheard');
+    say('response.output_audio_transcript.done', { transcript: 'Both, or only the lawn care?' });
+    say('input_audio_buffer.speech_started');
+    expect(b.linkedAsks.get('visit').stamp).toBe('used');
+    say('input_audio_buffer.speech_stopped');
+
+    // Its words arrive while the caller is already talking over it.
+    b.linkedAsks.set('visit', { stamp: 'list', turn: null, at: 'then' });
+    say('input_audio_buffer.speech_started');
+    say('response.output_audio_transcript.done', { transcript: 'Both, or' });
+    expect(b.linkedAsks.get('visit').stamp).toBe('used');
+    say('input_audio_buffer.speech_stopped');
+
+    // Played to its end, then answered.
+    question('heard');
+    say('response.output_audio_transcript.done', { transcript: 'Both, or only the lawn care?' });
+    for (const { mark } of twilio.sent.filter((m) => m.event === 'mark')) twilio.emit('message', JSON.stringify({ event: 'mark', mark: { name: mark.name } }));
+    say('input_audio_buffer.speech_started');
+    expect(b.linkedAsks.get('visit')).toMatchObject({ stamp: 'list', turn: b.callerTurns });
+    say('input_audio_buffer.speech_stopped');
     twilio.emit('message', JSON.stringify({ event: 'stop' }));
     await flushMicrotasks();
   });
