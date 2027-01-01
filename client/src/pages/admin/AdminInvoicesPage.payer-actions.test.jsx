@@ -180,9 +180,9 @@ describe("invoice row bar", () => {
       expect(screen.queryByText(/WPC-QA-001/)).not.toBeInTheDocument();
     });
 
-    it("offers sending, a payment, a void and files, and nothing that is the office's", async () => {
+    it("offers a payment, a void and files on a bill with a plan, no sending, and nothing that is the office's", async () => {
       await expandInvoice({ active_payment_plan: { id: "plan-example" } }, THEIRS);
-      expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "Apply credit", "Cancel plan", "More", "Payment", "Resend", "Void"]);
+      expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "Apply credit", "Cancel plan", "More", "Payment", "Void"]);
       for (const name of ["Record check", "Show all", "Archived", "Dashboard"]) expect(words()).not.toContain(name);
       expect(calls().filter((path) => /payment-notices|check-deposits|charts/.test(path))).toEqual([]);
     });

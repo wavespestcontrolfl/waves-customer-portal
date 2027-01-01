@@ -406,11 +406,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
       spy.mockRestore();
       await left(last);
       expect(Number((await row('customers', last.customer_id)).account_credits)).toBe(500);
-      // Credit that is not drawn beside a payment plan leaves the bill to be sent.
+      // A message asks for the whole bill, which a payment plan is paying.
       const planned = await bill(me.id, {}, { account_credits: 500, auto_apply_account_credit: true });
       await db('payment_plans').insert({ invoice_id: planned.id, customer_id: planned.customer_id, status: 'active', next_payment_date: etDateString(), plan_start_date: etDateString(), payment_amount: 20, payment_frequency: 'monthly', total_balance: 120 });
-      expect((await call('POST', `/invoices/${planned.id}/send`, { resend: true })).body).toMatchObject({ ok: true });
-      sent = [];
+      expect((await call('POST', `/invoices/${planned.id}/send`, { resend: true })).body.error).toMatch(/on a payment plan/);
+      await left(planned);
       // Part of it drawn, then the visit is called off before either message leaves: the credit goes back.
       const off = await bill(me.id, { status: 'draft', sent_at: null }, { account_credits: 50, auto_apply_account_credit: true });
       await db('scheduled_services').insert({ customer_id: off.customer_id, technician_id: me.id, scheduled_date: etDateString(), service_type: 'Lawn Care', status: 'confirmed' });
@@ -860,7 +860,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('invoices').where({ id: yearBill.id }).update({ customer_id: visitBill.customer_id, notes: prepayInvoiceNote(visitBill.invoice_number) });
     await db('invoices').where({ id: visitBill.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
     expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/open on the other bill/) } });
-    await db('invoices').where({ id: visitBill.id }).update({ status: 'processing', stripe_payment_intent_id: null });
+    await db('invoices').where({ id: visitBill.id }).update({ stripe_payment_intent_id: null });
+    const [otherPlan] = await db('payment_plans').insert({ invoice_id: visitBill.id, customer_id: visitBill.customer_id, total_balance: 120, payment_amount: 60, payment_frequency: 'monthly', plan_start_date: days(0), next_payment_date: days(7), status: 'active' }).returning('id');
+    expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/other bill for this work is on a payment plan/) } });
+    await db('payment_plans').where({ id: otherPlan.id }).del();
+    await db('invoices').where({ id: visitBill.id }).update({ status: 'processing' });
     expect(await pay({ ...yearBill, customer_id: visitBill.customer_id })).toEqual({ status: 409, body: { error: expect.stringMatching(/other billing option is currently processing/) } });
     expect(await creditOf(visitBill)).toBe(200);
     // Merged to another customer of theirs while the pop-up was open: that one's credit is not taken.

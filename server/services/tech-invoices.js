@@ -185,6 +185,8 @@ const SEND_BODY = ['firstDelivery', 'resend', 'invoiceRecipientEmail', 'invoiceR
 async function refuseSend(conn, tech, invoice) {
   const refusal = await proveTheirs(conn, tech, invoice, 'send');
   if (refusal) return refusal;
+  // The message asks for the whole bill.
+  if (await conn('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id')) return 'This invoice is on a payment plan. Cancel the plan first.';
   const covered = invoiceAmountDue(invoice) <= 0 || await require('./customer-credit').autoApplyWouldCover(invoice, conn);
   return covered ? 'Nothing is left to pay on this invoice. Ask the office.' : null;
 }
@@ -349,7 +351,6 @@ const techInvoiceSchedule = (req, res, next) => {
 const scheduleTheirs = (req, update) => onTheirInvoice(req, 'schedule', async (trx) => {
   const refusal = trx && await refuseSend(trx, billingTech(req), await invoiceRow(req.params.id, trx));
   if (refusal) throw refused(refusal);
-  if (await trx?.('payment_plans').where({ invoice_id: req.params.id, status: 'active' }).first('id')) throw refused('This invoice is on a payment plan. Cancel the plan first.');
   return update(trx || db);
 });
 

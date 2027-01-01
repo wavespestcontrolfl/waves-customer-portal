@@ -289,11 +289,13 @@ describe('chargeInvoiceWithSavedCard — held-visit and signed-agreement guards'
 
     // Codex security P2 (#7587 r5): a plan may have no reminder sequence for refuseWhenDunningStopped.
     test.each([
-      ['an active payment plan', { id: 'plan-1' }, true],
-      ['no active payment plan', null, false],
-    ])('refuseWhenActivePaymentPlan: %s on the locked invoice', async (_label, activePlan, refuses) => {
+      ['an active payment plan', { id: 'plan-1' }, {}, true],
+      ['no active payment plan', null, {}, false],
+      ['a plan the office charges past on purpose', { id: 'plan-1' }, { operatorOverride: true }, false],
+      ['a plan the customer pays past', { id: 'plan-1' }, { customerInitiated: true }, false],
+    ])('no charge asks for the plan check by name: %s on the locked invoice', async (_label, activePlan, by, refuses) => {
       const { StripeService, stripeClient } = load({ visit: visitToday(), contract: null, activePlan });
-      const charge = StripeService.chargeInvoiceWithSavedCard('inv-1', 'pm-1', { ...guards, refuseWhenActivePaymentPlan: true });
+      const charge = StripeService.chargeInvoiceWithSavedCard('inv-1', 'pm-1', { ...guards, ...by });
       if (refuses) await expect(charge).rejects.toMatchObject({ code: 'ACTIVE_PAYMENT_PLAN' });
       else await expect(charge).rejects.not.toMatchObject({ code: 'ACTIVE_PAYMENT_PLAN' });
       expect(stripeClient.paymentIntents.create).toHaveBeenCalledTimes(refuses ? 0 : 1);

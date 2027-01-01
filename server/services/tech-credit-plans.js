@@ -8,7 +8,7 @@ const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech
 const { lockedInvoiceCheck, ring } = require('./tech-invoices');
 const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
 const { invoiceAmountDue } = require('./invoice-helpers');
-const { lockPlanChoicePair, loadPlanChoiceCounterparts, assertPlanChoiceCounterpartPayable, COUNTERPART_DEAD_STATUSES } = require('./pay-plan-choice');
+const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
 const { AUTO_CLEARABLE_REASON } = require('./billing-pause');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
@@ -25,10 +25,13 @@ async function refuseWhileSending(trx, { id, status }) {
 // An accepted estimate can leave two bills, one visit or the whole year, and only one of them is ever paid.
 async function refuseCredit(trx, invoice) {
   await refuseWhileSending(trx, invoice);
-  await assertPlanChoiceCounterpartPayable(trx, invoice);
-  // A card page left open on the other bill could still charge it.
-  const others = await loadPlanChoiceCounterparts(invoice, trx);
-  if (others.some((bill) => bill.stripe_payment_intent_id && !COUNTERPART_DEAD_STATUSES.has(bill.status))) throw refused('The customer has a card payment open on the other bill for this plan. Ask the office.');
+  await assertPlanChoiceCounterpartPayable(trx, invoice, {
+    alsoRefuse: async (other) => {
+      // A card page left open on it could still charge it.
+      if (other.stripe_payment_intent_id) throw refused('The customer has a card payment open on the other bill for this work. Ask the office.');
+      if (await trx('payment_plans').where({ invoice_id: other.id, status: 'active' }).first('id')) throw refused('The other bill for this work is on a payment plan. Ask the office.');
+    },
+  });
 }
 
 // A plan is for money still owed: not for a bill set to go out later, which asks for all of it, or a card charge not yet settled.
@@ -74,9 +77,10 @@ const techInvoiceAction = (name) => (req, res, next) => {
     // All of it at once: the save changes the customer too, and two taps that each shared the row would wait for one another.
     const invoice = await trx('invoices').where({ id }).first();
     if (!invoice) throw refused('This invoice is gone. Reload the page.');
-    await lockPlanChoicePair(trx, invoice);
     await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
+    await lockPlanChoicePair(trx, invoice);
     const locked = await theirs(trx, id);
+    if (planChoicePairKey(locked) !== planChoicePairKey(invoice)) throw refused('This invoice changed. Open it again.');
     if (seen) refuseStale(locked, { customerId: req.body.customerId, due: req.body[seen] });
     await also?.(trx, locked);
     return locked;

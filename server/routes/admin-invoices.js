@@ -2336,7 +2336,6 @@ async function chargeCardHandler(req, res) {
           requireGeneralChargeConsent: true,
           requireBookedVisitLinesOnly: true,
           requireNoUnappliedVisitPrepayment: true,
-          refuseWhenActivePaymentPlan: true,
           refuseWhenAutopayOptedOut: true,
           requirePerformedVisit: true,
         }

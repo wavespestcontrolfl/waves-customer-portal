@@ -10,6 +10,9 @@ with the Team switch Can handle billing)
   are never billed.
 - Credit pays a whole bill from what the customer already has. Nobody can add credit here.
 - A new plan emails the customer, as the button says ("Create & email plan").
+- **While a plan is active, nothing charges that bill by itself**, for the office's plans too: no visit charge, balance sweep or
+  combined payment for another bill takes it. The customer paying it, or the office charging a card on purpose, still works. A
+  technician does not send or schedule it, because that message asks for the whole bill.
 - The admins get a Billing bell for each one.
 - **The office keeps** adding credit, recording a setup fee as waived, choosing a card for a plan, a pause a person set, credit on a bill with
   a card payment open, and any bill a third party pays or one held for review.

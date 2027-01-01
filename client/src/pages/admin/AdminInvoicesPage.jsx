@@ -277,10 +277,11 @@ function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
 
 // What a technician who handles billing may do with a customer's invoice (server/services/tech-invoices.js): send it, take cash or a
 // check, use account credit, set up a payment plan, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
-function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit }) {
+function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit, active_payment_plan: plan }) {
   const { payerBilled, chemicalReviewHold } = can;
   if (payerBilled || chemicalReviewHold || reviewHold || noVisit) return { payerBilled, chemicalReviewHold, readOnly: true };
-  return { ...can, copyPayLink: false, chargeCard: false, chargeSavedCard: false, tapToPay: false };
+  const sending = plan ? { sendAllowed: false, canSendInitial: false, canResend: false } : {}; // A message asks for the whole bill.
+  return { ...can, ...sending, copyPayLink: false, chargeCard: false, chargeSavedCard: false, tapToPay: false };
 }
 
 function annualPrepayInvoiceLabel(inv = {}) {
