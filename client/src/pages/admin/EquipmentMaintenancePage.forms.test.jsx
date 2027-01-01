@@ -135,4 +135,13 @@ describe('a saved service entry', () => {
     await waitFor(() => expect(onDone).toHaveBeenCalledWith('Entry deleted'));
     expect([fetchMock.mock.calls.length, fetchMock.mock.calls[0][1].method]).toEqual([1, 'DELETE']);
   });
+
+  it.each([[undefined, false], ['sch-1', true]])('with schedule %s, saying the schedule is counted again is %s', async (scheduleId, said) => {
+    vi.stubGlobal('scrollTo', vi.fn());
+    render(<MaintenanceForm equipmentId="eq-1" schedules={[]} record={{ ...record, schedule_id: scheduleId }} onDone={vi.fn()} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Delete' }));
+    const question = (await screen.findByText(/Delete “Oil change” from/)).textContent;
+    expect(question.endsWith("? Its schedule's next due date is worked out again without it.")).toBe(said);
+    expect(question.endsWith('2026?')).toBe(!said);
+  });
 });
