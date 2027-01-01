@@ -12,6 +12,7 @@
  *   items.<key>     per add-on materialPer1000 ($ per 1,000 sq ft), setupMin, minPer1000 (minutes per 1,000 sq ft),
  *                              tiers (the sq ft bands, ascending; the web sweep has none)
  *                              ownVisitPrices, addedPrices: set prices, one per tier, that replace the formula (bed weeds only)
+ *                              planPrices: the bed weed plan's price a visit, one per tier (bed-weed-plan.js)
  *
  * NOT editable, whatever the row says: maxPerYear, minDaysApart, requiresGrassTrack, limitProduct (label and owner
  * rulings), serviceKey, name, category, areaLabel (identity). The admin PUT refuses a row that names one; the sync
@@ -33,7 +34,7 @@ const BOUNDS = Object.freeze({
   minPer1000: [0, 120],
 });
 const TIER_BOUNDS = Object.freeze({ min: 100, max: 100000, count: 6 });
-const PRICE_FIELDS = ['ownVisitPrices', 'addedPrices'];
+const PRICE_FIELDS = ['ownVisitPrices', 'addedPrices', 'planPrices'];
 const PRICE_MAX = 5000;
 const ITEM_FIELDS = ['materialPer1000', 'setupMin', 'minPer1000', 'tiers', ...PRICE_FIELDS];
 
@@ -108,12 +109,15 @@ function normalizeAreaAddOnPricingConfig(data, { strict = true } = {}) {
 // The set prices of an add-on that has them, as fresh lists; {} for one priced by the formula.
 const setPrices = (item) => (item.ownVisitPrices ? { ownVisitPrices: [...item.ownVisitPrices], addedPrices: [...item.addedPrices] } : {});
 
+// With the plan's prices, which no one-time line is stamped with.
+const allSetPrices = (item) => ({ ...setPrices(item), ...(item.planPrices ? { planPrices: [...item.planPrices] } : {}) });
+
 // AREA_ADDONS back onto the in-code defaults (in place: every module holds this object).
 function rebaseAreaAddOns(target = AREA_ADDONS) {
   target.targetMargin = DEFAULTS.targetMargin;
   target.adminPerJob = DEFAULTS.adminPerJob;
   for (const [key, defaults] of Object.entries(DEFAULTS.items)) {
-    Object.assign(target.items[key], { materialPer1000: defaults.materialPer1000, setupMin: defaults.setupMin, minPer1000: defaults.minPer1000, tiers: defaults.tiers ? [...defaults.tiers] : null }, setPrices(defaults));
+    Object.assign(target.items[key], { materialPer1000: defaults.materialPer1000, setupMin: defaults.setupMin, minPer1000: defaults.minPer1000, tiers: defaults.tiers ? [...defaults.tiers] : null }, allSetPrices(defaults));
   }
 }
 
@@ -193,7 +197,7 @@ function defaultAreaAddOnPricingData() {
     targetMargin: DEFAULTS.targetMargin,
     adminPerJob: DEFAULTS.adminPerJob,
     items: Object.fromEntries(Object.entries(DEFAULTS.items).map(([key, item]) => [key, {
-      materialPer1000: item.materialPer1000, setupMin: item.setupMin, minPer1000: item.minPer1000, ...(item.tiers ? { tiers: [...item.tiers] } : {}), ...setPrices(item),
+      materialPer1000: item.materialPer1000, setupMin: item.setupMin, minPer1000: item.minPer1000, ...(item.tiers ? { tiers: [...item.tiers] } : {}), ...allSetPrices(item),
     }])),
   };
 }

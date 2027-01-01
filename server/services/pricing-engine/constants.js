@@ -1772,6 +1772,8 @@ const AREA_ADDONS = {
       // The owner's own prices, one per tier (2027-01-01), in place of cost / (1 - targetMargin). The costs still report the margin.
       ownVisitPrices: [149, 179, 219],
       addedPrices: [99, 129, 169],
+      // The plan's price a visit, by the same sizes (bed-weed-plan.js).
+      planPrices: [79, 89, 119],
       setupMin: 6,
       minPer1000: 8,
       tiers: [1000, 2000, 3500],
@@ -1858,6 +1860,9 @@ const AREA_ADDONS = {
   },
 };
 
+// Bed Weed Control, the plan (owner 2027-01-01): 6 visits a year, never under $79 a visit after discounts.
+const BED_WEED_PLAN = { visitsPerYear: 6, minimumPerVisit: 79 };
+
 // The in-code defaults of the DB-editable knobs (pricing_config key `area_addon_pricing`): the group's target margin and
 // admin charge, and per add-on the material cost, setup minutes, minutes per 1,000 sq ft, the area tiers and any set prices. Frozen at load
 // from the table above and NEVER mutated: db-bridge rebases AREA_ADDONS onto it on every sync (a row that is deleted or
@@ -1871,7 +1876,7 @@ const AREA_ADDON_PRICING_DEFAULTS = Object.freeze({
     setupMin: cfg.setupMin,
     minPer1000: cfg.minPer1000,
     tiers: cfg.tiers ? Object.freeze([...cfg.tiers]) : null,
-    ...(cfg.ownVisitPrices ? { ownVisitPrices: Object.freeze([...cfg.ownVisitPrices]), addedPrices: Object.freeze([...cfg.addedPrices]) } : {}),
+    ...(cfg.ownVisitPrices ? { ownVisitPrices: Object.freeze([...cfg.ownVisitPrices]), addedPrices: Object.freeze([...cfg.addedPrices]), planPrices: Object.freeze([...cfg.planPrices]) } : {}),
   })]))),
 });
 
@@ -2842,6 +2847,8 @@ const WAVEGUARD = {
     // toward the tier and receives the tier %. palm_injection stays out.
     'rodent_bait',
   ],
+  // Take the tier % and do not count toward a tier (owner 2027-01-01, bed weeds).
+  tierDiscountOnlyServices: ['bed_weed_control'],
   // Services excluded from percentage discounts (flat credits only where explicitly allowed)
   excludedFromPercentDiscount: {
     // Owner ruling 2026-11-28: termite_bait still counts toward WaveGuard tier
@@ -2975,7 +2982,8 @@ module.exports = {
   GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS, SHADE_N_RATE, SHADE_RULES,
   TREE_SHRUB, COMMERCIAL_LAWN, COMMERCIAL_TREE_SHRUB, COMMERCIAL_PEST,
   COMMERCIAL_MOSQUITO, COMMERCIAL_TERMITE_BAIT, COMMERCIAL_RODENT_BAIT, PALM, MOSQUITO, MOSQUITO_MISTING, MOSQUITO_MISTING_CONVERSION_READY, mosquitoMistingPricingDefaults, TERMITE, RODENT,
-  ONE_TIME, AREA_ADDONS, areaAddOnConfig, isAreaAddOnCatalogKey, areaAddOnPricingDefaults, SPECIALTY, BED_BUG, POWDERPOST_BEETLE, WAVEGUARD, ACH_DISCOUNT,
+  ONE_TIME, AREA_ADDONS,
+  BED_WEED_PLAN, areaAddOnConfig, isAreaAddOnCatalogKey, areaAddOnPricingDefaults, SPECIALTY, BED_BUG, POWDERPOST_BEETLE, WAVEGUARD, ACH_DISCOUNT,
   DEPOSIT, CARD_HOLD, INSPECTION_CREDIT,
   PROCESSING_ADJUSTMENT,
   ANNUAL_PREPAY_DISCOUNT_PCT,

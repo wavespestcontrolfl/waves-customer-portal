@@ -346,6 +346,7 @@ const DISALLOWED_OPERATOR_INPUT_KEYS = Object.freeze([
     'foamPricingKnobs',
     'foamRecurringPricingKnobs',
     'areaAddOnPricingKnobs',
+    'bedWeedPlanKnobs',
     'pluggingV2Replay',
     'fleaSizeBasisReplay',
     'commercialFloorsArmedServices',

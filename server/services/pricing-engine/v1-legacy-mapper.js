@@ -24,7 +24,7 @@ const { authoritativeEstimateResult, proposalIsAuthoritative, storedAreaAddOnRow
 
 const RECURRING_SERVICES = new Set([
   'pest_control', 'lawn_care', 'tree_shrub', 'palm_injection',
-  'mosquito', 'termite_bait', 'rodent_bait', 'foam_recurring', 'mosquito_misting',
+  'mosquito', 'termite_bait', 'rodent_bait', 'foam_recurring', 'mosquito_misting', 'bed_weed_control',
   // Commercial auto-priced recurring programs (cost-buildup pricers). A manual
   // commercial_lawn line (quoteRequired, no annual) is still possible for
   // lawn-adjacent one-time services, so the recurring svcAdd below guards on
@@ -590,6 +590,16 @@ function termiticideMetadataFields(li = {}) {
   return fields;
 }
 
+function bedWeedMappedExtras(line) {
+  return {
+    service: line.service, cadence: line.cadence, annual: line.annual, detail: line.detail, areaSqFt: line.areaSqFt, tierSqFt: line.tierSqFt ?? null,
+    countsTowardWaveGuardTier: false,
+    ...(line.quoteRequired
+      ? { mo: null, monthly: null, quoteRequired: true, requiresManualReview: true, manualReviewReasons: line.manualReviewReasons }
+      : { waveGuardDiscountEligible: true, perApplicationBilled: true, estimatedOnSiteMinutes: line.estimatedOnSiteMinutes, pricingKnobs: line.pricingKnobs }),
+  };
+}
+
 function foamRecurringMappedExtras(foamRecLI) {
   return {
     service: 'foam_recurring',
@@ -902,6 +912,7 @@ function mapV1ToLegacyShape(v1Result) {
   const tbRentLI = lineItems.find(l => l.service === 'termite_station_rental');
   const rbLI = lineItems.find(l => l.service === 'rodent_bait');
   const foamRecLI = lineItems.find(l => l.service === 'foam_recurring');
+  const bedWeedLI = lineItems.find(l => l.service === 'bed_weed_control');
   // Commercial auto-priced recurring lines (guard on .annual so a manual
   // commercial_lawn quote line is never mistaken for the priced program).
   const commLawnLI = lineItems.find(l => l.service === 'commercial_lawn' && l.annual);
@@ -1406,6 +1417,8 @@ function mapV1ToLegacyShape(v1Result) {
   if (foamRecLI) {
     svcAdd(foamRecLI.name || 'Recurring Foam', foamRecLI, foamRecurringMappedExtras(foamRecLI));
   }
+  // Bed Weed Control plan: takes the tier %, does not count toward a tier.
+  if (bedWeedLI) svcAdd(bedWeedLI.name, bedWeedLI, bedWeedMappedExtras(bedWeedLI));
   // Commercial auto-priced programs — standalone recurring lines. Counted in
   // summary.recurringAnnual* (so they're in the monthly/year totals) but flat
   // (no WaveGuard tier, not bundle-discountable). Carry the engine's annual and

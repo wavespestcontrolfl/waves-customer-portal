@@ -72,7 +72,7 @@ describe('the seed row is the code table, and the code table is the default', ()
 
   test('the frozen defaults are the table as written, not a view of the live one', () => {
     const defaults = constants.areaAddOnPricingDefaults();
-    expect(defaults.items.bed_pre_emergent).toEqual({ materialPer1000: 1.96, setupMin: 6, minPer1000: 8, tiers: [1000, 2000, 3500], ownVisitPrices: [149, 179, 219], addedPrices: [99, 129, 169] });
+    expect(defaults.items.bed_pre_emergent).toEqual({ materialPer1000: 1.96, setupMin: 6, minPer1000: 8, tiers: [1000, 2000, 3500], ownVisitPrices: [149, 179, 219], addedPrices: [99, 129, 169], planPrices: [79, 89, 119] });
     expect(Object.isFrozen(defaults)).toBe(true);
     // exported through a function, never as an object: db-bridge snapshots and restores every object export in place
     expect(typeof constants.areaAddOnPricingDefaults).toBe('function');

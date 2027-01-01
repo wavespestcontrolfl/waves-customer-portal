@@ -80,7 +80,7 @@ function serviceExcludedFromPercentDiscount(serviceKey) {
 
 // Receives the automatic WaveGuard tier % on recurring lines.
 function isTierDiscountEligible(serviceKey) {
-  return serviceCountsTowardWaveGuardTier(serviceKey);
+  return serviceCountsTowardWaveGuardTier(serviceKey) || WAVEGUARD.tierDiscountOnlyServices.includes(serviceKey);
 }
 
 // Manual (admin-entered) recurring % discounts apply to the four core

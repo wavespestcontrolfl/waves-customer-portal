@@ -506,6 +506,7 @@ function overrideLinePrice(item, price, reason, { additive = false } = {}) {
 }
 
 const { applyAllLinePriceOverrides } = require('./line-price-raises');
+const bedWeedPlan = require('./bed-weed-plan');
 const {
   operatorInput,
   allowedServiceSpecificCredits,
@@ -3210,6 +3211,10 @@ function generateEstimate(rawInput, opts) {
     lineItems.push(result);
     // foam_recurring does NOT add to activeServiceKeys for tier determination
   }
+  // Bed Weed Control plan (GATE_BED_WEEDS): takes the tier % and does not count toward it, so it never reaches activeServiceKeys.
+  if (services.bedWeedControl && !useCommercialManualQuote(services.bedWeedControl, bedWeedPlan.SERVICE)) {
+    lineItems.push(...bedWeedPlan.planLines(services.bedWeedControl, input.bedWeedPlanKnobs));
+  }
   if (services.stinging && !useCommercialManualQuote(services.stinging, 'pest_control', { scopedOneTime: true })) {
     const memberWaspDecision = resolveMemberFreeTier1WaspDecision(input, activeServiceKeys, propertyIsCommercial);
     const result = priceStingingInsect({
@@ -3807,6 +3812,8 @@ function generateEstimate(rawInput, opts) {
           item.annualAfterDiscount = discountedAnnual;
         }
         stampLawnWaveGuardMargin(item, discount, waveGuardMarginWarnings);
+      } else if (item.service === bedWeedPlan.SERVICE) {
+        bedWeedPlan.applyPlanDiscount(item, discountedAnnual);
       } else {
         item.annualAfterDiscount = discountedAnnual;
         stampReportOnlyWaveGuardMargin(item, discount, waveGuardMarginWarnings);
