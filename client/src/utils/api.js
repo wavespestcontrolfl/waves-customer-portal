@@ -222,17 +222,18 @@ export class ApiClient {
   }
 
   // Home's reads, all on one request (utils/homeOpening.js). A pass about to run out is renewed first: a refused first
-  // request costs a whole extra trip.
-  startHomeOpening() {
+  // request costs a whole extra trip. No screen: that tab asks for its own data.
+  startHomeOpening(screen = 'home') {
     const session = tokenSessionIdentity(this.token);
-    if (!session) return;
+    if (!session || !screen) return;
     this.homeOpening = startHomeOpening({
+      screen,
       customerId: session.customerId,
       isCurrent: () => sameRequestSession(session, tokenSessionIdentity(this.token)),
       send: async (signal) => {
         await this.ensureFreshToken();
         if (!sameRequestSession(session, tokenSessionIdentity(this.token))) return null;
-        return fetch(`${API_BASE}/home-open`, { headers: { Authorization: `Bearer ${this.token}` }, signal });
+        return fetch(`${API_BASE}/home-open${screen === 'home' ? '' : `?screen=${screen}`}`, { headers: { Authorization: `Bearer ${this.token}` }, signal });
       },
     });
   }

@@ -35,6 +35,8 @@ export function usePestCheck({ context, rows }) {
   );
   const payload = enabled ? pestCheckPayload(answer) : null;
   return {
+    // Anything the technician answered, for a stop's sheet.
+    answered: found != null || picked.size > 0 || !!lifeStage,
     enabled, found, picked, types, lifeStage, evaluation, payload,
     setFound, toggleType, setLifeStage,
   };

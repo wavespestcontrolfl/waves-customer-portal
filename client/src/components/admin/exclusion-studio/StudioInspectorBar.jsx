@@ -23,7 +23,7 @@ function RunEditor({ run, frame, onUpdateRun, onDeleteRun }) {
   );
 }
 
-function PinEditor({ spotPrice, pin, uploading, onUpdatePin, onDeletePin, onUploadPhoto }) {
+function PinEditor({ spotPrice, boxRates, pin, uploading, onUpdatePin, onDeletePin, onUploadPhoto }) {
   return (
     <div data-testid="studio-pin-editor" className="space-y-2">
       <div className="flex items-center justify-between gap-2">
@@ -32,7 +32,7 @@ function PinEditor({ spotPrice, pin, uploading, onUpdatePin, onDeletePin, onUplo
       </div>
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
         <Select aria-label="Entry point category" value={pin.category} onChange={(e) => onUpdatePin(pin.id, { category: e.target.value })}>
-          {Object.values(PIN_CATEGORIES).map((c) => <option key={c.key} value={c.key}>{c.label} ({pinPriceLabel(c, spotPrice)})</option>)}
+          {Object.values(PIN_CATEGORIES).map((c) => <option key={c.key} value={c.key}>{c.label} ({pinPriceLabel(c, spotPrice, boxRates)})</option>)}
         </Select>
         <label className={buttonStyles({ variant: 'row', density: 'comfortable', className: 'cursor-pointer gap-2' })}>
           {pin.photoUrl ? <img src={pin.photoUrl} alt={`Pin #${pin.n}`} className="w-6 h-6 rounded-xs object-cover border border-zinc-200" /> : null}
@@ -45,13 +45,13 @@ function PinEditor({ spotPrice, pin, uploading, onUpdatePin, onDeletePin, onUplo
   );
 }
 
-export default function StudioInspectorBar({ spotPrice = null, selectedRun, selectedPin, frame, uploading, referenceLinks, quoteEstimate, starterOutline, onUpdateRun, onDeleteRun, onUpdatePin, onDeletePin, onUploadPhoto, onConfirmStarterAsRun }) {
+export default function StudioInspectorBar({ spotPrice = null, boxRates, selectedRun, selectedPin, frame, uploading, referenceLinks, quoteEstimate, starterOutline, onUpdateRun, onDeleteRun, onUpdatePin, onDeletePin, onUploadPhoto, onConfirmStarterAsRun }) {
   const rp = computeRouteProfit(quoteEstimate || {});
   const bandClass = rp.band === 'strong' ? 'text-[color:var(--waves-ocean)]' : (rp.band === 'ok' ? 'text-zinc-900' : 'text-warn-fg');
   return (
     <div className="border-t border-zinc-200 bg-white px-3 py-2.5 space-y-2.5 pb-[max(0.625rem,env(safe-area-inset-bottom))] max-md:portrait:pb-[140px]">
       {selectedRun ? <RunEditor run={selectedRun} frame={frame} onUpdateRun={onUpdateRun} onDeleteRun={onDeleteRun} /> : null}
-      {selectedPin ? <PinEditor spotPrice={spotPrice} pin={selectedPin} uploading={uploading} onUpdatePin={onUpdatePin} onDeletePin={onDeletePin} onUploadPhoto={onUploadPhoto} /> : null}
+      {selectedPin ? <PinEditor spotPrice={spotPrice} boxRates={boxRates} pin={selectedPin} uploading={uploading} onUpdatePin={onUpdatePin} onDeletePin={onDeletePin} onUploadPhoto={onUploadPhoto} /> : null}
       {!selectedRun && !selectedPin && starterOutline ? (
         <div className="flex flex-wrap items-center justify-between gap-2">
           <span className="text-14 text-ink-primary">Starter wall outline · {starterOutline.perimeterFt} ft · not priced until confirmed</span>
