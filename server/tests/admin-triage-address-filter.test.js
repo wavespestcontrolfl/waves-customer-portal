@@ -24,7 +24,7 @@ async function listQuery(query) {
     expect(response.status).not.toHaveBeenCalled();
     // Only the booking / estimate address question carries an answer about the selected address.
     const answer = query.address_confirmation === 'true' ? { address_notice: null } : {};
-    expect(response.json).toHaveBeenCalledWith({ items: [], counts: { open: 0, in_progress: 0, resolved: 0, dismissed: 0 }, ...answer });
+    expect(response.json).toHaveBeenCalledWith({ items: [], ...answer });
     return statements[0];
   } finally {
     runner.mockRestore();
@@ -49,4 +49,18 @@ test.each([undefined, 'false'])('ordinary triage listing keeps all reasons when 
   const { sql, bindings } = await listQuery({ status: 'active', customer_id: customerId, address_confirmation: flag });
   expect(sql).not.toContain('"triage_items"."reason_code" in (');
   expect(bindings).toEqual(['open', 'in_progress', customerId, customerId, 100]);
+});
+
+test('one call\'s cards, or the cards no call holds, are picked in SQL', async () => {
+  const call = '22222222-2222-4222-8222-222222222222';
+  const one = await listQuery({ status: 'active', call_log_id: call });
+  expect(one.sql).toContain('"triage_items"."call_log_id" = ?');
+  expect(one.bindings).toContain(call);
+  expect((await listQuery({ status: 'active', no_call: '1' })).sql).toContain('"triage_items"."call_log_id" is null');
+});
+
+test.each(['customer_id', 'call_log_id'])('a malformed %s is refused, never read as every card', async (key) => {
+  const response = { json: jest.fn(), status: jest.fn().mockReturnThis() };
+  await list({ query: { [key]: 'nope' }, techRole: 'admin' }, response);
+  expect(response.status).toHaveBeenCalledWith(400);
 });
