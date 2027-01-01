@@ -1190,13 +1190,15 @@ function carryPriceListRules(estimateData, target) {
   mergeSnapshotBooleanStamp(target, 'legacyMosquitoPlanPrices', plan.legacyMosquitoPlanPrices);
   const sealing = replay.pickBooleanRuleStamps(replay.savedLegacySealSpotPriceSignal(estimateData), ['legacySealSpotPrice']);
   mergeSnapshotBooleanStamp(target, 'legacySealSpotPrice', sealing.legacySealSpotPrice);
+  const boxes = replay.pickBooleanRuleStamps(replay.savedLegacyBirdBoxPricesSignal(estimateData), ['legacyBirdBoxPrices']);
+  mergeSnapshotBooleanStamp(target, 'legacyBirdBoxPrices', boxes.legacyBirdBoxPrices);
   const minimums = replay.pickBooleanRuleStamps(replay.savedOneTimeMinimumSignals(estimateData), require('../services/pricing-engine/one-time-minimum').STAMPS);
   for (const [key, value] of Object.entries(minimums)) mergeSnapshotBooleanStamp(target, key, value);
   const bedBug = replay.pickBooleanRuleStamps(replay.savedLegacyBedBugPricesSignal(estimateData), ['legacyBedBugPrices1228']);
   mergeSnapshotBooleanStamp(target, 'legacyBedBugPrices1228', bedBug.legacyBedBugPrices1228);
   const bahia = replay.pickBooleanRuleStamps(replay.savedLegacyBahiaLawnPriceSignal(estimateData), ['legacyBahiaLawnPrice']);
   mergeSnapshotBooleanStamp(target, 'legacyBahiaLawnPrice', bahia.legacyBahiaLawnPrice);
-  return { legacyMosquitoWaterFlat: water === true, ...plan, ...sealing, ...minimums, ...bedBug, ...bahia };
+  return { legacyMosquitoWaterFlat: water === true, ...plan, ...sealing, ...boxes, ...minimums, ...bedBug, ...bahia };
 }
 
 function preservePestGateSnapshotStamps(estimateData, estimateDataForBundle, finalSendSnapshot = null) {
@@ -2194,7 +2196,7 @@ router.get('/:id/edit-source', async (req, res, next) => {
         } catch (_) { return false; }
       })(),
       // Live estimator feature flags (GATE_CAGE_TWO_SIZES, GATE_PALM_PRICING_V2, etc.), read LIVE (never from the stored result).
-      ...require('../config/feature-gates').lawnV2FeatureFlags(), priceRaiseAvailable: require('../services/pricing-engine/line-price-raises').isAdminPriceRaiseAvailable(req.techRole), sealSpotPrice: require('../services/pricing-engine/seal-spot-price').savedSealSpotPrice(estimate),
+      ...require('../config/feature-gates').lawnV2FeatureFlags(), priceRaiseAvailable: require('../services/pricing-engine/line-price-raises').isAdminPriceRaiseAvailable(req.techRole), sealSpotPrice: require('../services/pricing-engine/seal-spot-price').savedSealSpotPrice(estimate), birdBoxRates: require('../services/pricing-engine/bird-box-prices').savedBirdBoxRates(estimate),
       billByInvoice: !!estimate.bill_by_invoice,
       satelliteUrl: estimate.satellite_url,
       propertyId: estimate.property_id || null,

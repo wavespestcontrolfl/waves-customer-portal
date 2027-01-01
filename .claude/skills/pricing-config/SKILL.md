@@ -81,6 +81,7 @@ environment that carries the row (prod does), **editing
   | Bed bug added room $349, mosquito above 2 acres, stinging insect level 2 $275 (owner 2026-11-26) | `BED_BUG.chemical.addedRoomPrice`, `SPECIALTY.wasp.tiers` | `legacySpecialty1126` |
   | Bed bug heat by size, first chemical room $549, powderpost beetles (owner 2026-12-28) | `BED_BUG.newPrices`, `POWDERPOST_BEETLE` | `legacyBedBugPrices1228` |
   | Plan customer's one-time pest or mosquito minimum $149 (owner 2026-12-28) | `one-time-minimum.js` | `legacyOneTimePestMin199`, `legacyOneTimeMosquitoMin199` |
+  | Bird boxes $225, $295 and $395 (owner 2027-01-01) | `bird-box-prices.js` | `legacyBirdBoxPrices` |
 
   A stand-alone cockroach treatment is $350 for 2 visits on every new home
   quote (owner 2026-12-27, `SPECIALTY.germanRoach.price`).
