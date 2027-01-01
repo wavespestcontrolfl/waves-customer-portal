@@ -3932,7 +3932,7 @@ router.get('/:serviceId/default-products', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET and PUT /:serviceId/late-products — the products on a finished pest or lawn visit, and adding, correcting or taking one off
+// GET and PUT /:serviceId/late-products — the products on a finished pest, bee and wasp or lawn visit, and adding, correcting or taking one off
 // (owner 2026-12-30). The office, and the visit's own technician: router.param, then again on the locked row. Nothing reaches the customer.
 const lateProductsRoute = (handler) => async (req, res, next) => {
   try {
