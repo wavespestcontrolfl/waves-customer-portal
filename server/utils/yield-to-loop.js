@@ -4,4 +4,14 @@
  */
 const yieldToLoop = () => new Promise((resolve) => { setImmediate(resolve); });
 
-module.exports = { yieldToLoop };
+// A map over a long list that lets other requests in after every `size` items, so one big list never freezes the server.
+async function mapInTurns(list, fn, size = 25) {
+  const out = [];
+  for (const item of list) {
+    out.push(await fn(item));
+    if (out.length % size === 0) await yieldToLoop();
+  }
+  return out;
+}
+
+module.exports = { yieldToLoop, mapInTurns };
