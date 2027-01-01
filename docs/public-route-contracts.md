@@ -6802,6 +6802,12 @@ The public price ranges follow it. `/api/public/quote/calculate` sends no spots
 to the sealing pricer, so its answers do not change. Same request and response
 fields. Estimates already made keep their spot prices, on their public estimate
 page too. No route, auth, token or rate-limit change.
+Bird box prices (`GATE_BIRD_BOX_PRICES`, owner 2027-01-01 "225, 295, 395", dark):
+with the gate on, a bird box on a new rodent exclusion quote priced by staff is
+$225 standard, $295 tile or high and $395 custom. `/api/public/quote/calculate`
+sends no bird boxes to the sealing pricer, so its answers do not change. Same
+request and response fields. Estimates already made keep their bird box prices,
+on their public estimate page too. No route, auth, token or rate-limit change.
 Mosquito plan prices (`GATE_MOSQUITO_PLAN_PRICES`, owner 2026-12-25 "new prices",
 dark): with the gate on, `/api/public/quote/calculate` prices a new seasonal or
 monthly mosquito plan from the frozen table by lot size, and the public price
