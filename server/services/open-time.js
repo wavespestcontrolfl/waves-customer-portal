@@ -31,7 +31,7 @@
  * is not a day's open time.
  */
 const { etDateString, parseETDateTime, addETDays } = require('../utils/datetime-et');
-const { cardInEffect, loadVisitRates, dateString } = require('./tech-cost-rates');
+const { loadRateBook, dateString } = require('./tech-cost-rates');
 
 const DAY_MS = 86400000;
 const MISSING_RELATION_CODES = new Set(['42P01', '42703']);
@@ -183,11 +183,11 @@ async function loadDayCells(conn, days, technicianId) {
 }
 
 // One technician-day: { leftOut: {reason, visits} } | { row } | {} (a day that does not exist for the report).
-async function evaluateDay(conn, tech, day, { visits: visitMap, clock }) {
+async function evaluateDay(book, tech, day, { visits: visitMap, clock }) {
   const visits = [...visitMap.values()];
-  const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', tech, day);
+  const card = book.cardOf(tech, day);
   if (!card) return { leftOut: { technicianId: tech, day, reason: 'no_card', visits: visits.length } };
-  const rates = await loadVisitRates(conn, tech, day);
+  const rates = await book.ratesOf(tech, day);
   const result = openTimeForDay({
     rateCents: rates ? rates.laborPerWorkedHourCents : null,
     paidHoursPerDay: Number(card.paid_hours_per_day),
@@ -200,11 +200,12 @@ async function evaluateDay(conn, tech, day, { visits: visitMap, clock }) {
 }
 
 /**
- * Open time for ET days from..to (inclusive, never `today` or later), per technician and day.
+ * Open time for ET days from..to (inclusive, never `today` or later), per technician and day. The visits, the clock rows and the
+ * cost cards are each read once. `book` is the cards, where the caller has read them (loadRateBook).
  * @returns {Promise<{from, to, days:object[], leftOut:object[], totals:object, technicians:object[]}>}
  */
 async function computeOpenTime(conn, {
-  from, to, technicianId = null, today = etDateString(),
+  from, to, technicianId = null, today = etDateString(), book = null,
 } = {}) {
   const days = countedDays(from, to, today);
   const out = {
@@ -215,10 +216,11 @@ async function computeOpenTime(conn, {
     return out;
   }
   const byTech = await loadDayCells(conn, days, technicianId);
+  const rates = book || await loadRateBook(conn, days.at(-1));
   const techTotals = new Map();
   for (const [tech, daysMap] of [...byTech.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])))) {
     for (const day of [...daysMap.keys()].sort()) {
-      const { leftOut, row } = await evaluateDay(conn, tech, day, daysMap.get(day));
+      const { leftOut, row } = await evaluateDay(rates, tech, day, daysMap.get(day));
       if (leftOut) out.leftOut.push(leftOut);
       if (!row) continue;
       out.days.push(row);

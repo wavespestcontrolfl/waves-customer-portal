@@ -11,7 +11,7 @@ const featureGates = require('../config/feature-gates');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { computeOpenTime } = require('./open-time');
-const { loadVisitRates } = require('./tech-cost-rates');
+const { loadRateBook } = require('./tech-cost-rates');
 
 const GOAL_HOUR = 45; // owner 2027-01-01
 const FILLED = 36 / 40;
@@ -21,10 +21,7 @@ const marginHour = async (db) => (featureGates.marginGoalsLive() ? GOAL_HOUR : r
 const NO_HOURS = { reason: 'No clocked hours yet' };
 
 /** One technician's clocked days: the paid hours short of FILLED, at what the pay and the van cost for an hour. Null when a clocked day cannot be priced. */
-async function emptyHoursOf(db, technicianId, { from, to, clocked }) {
-  const { days } = await computeOpenTime(db, { from, to, technicianId });
-  const onTheClock = days.filter(({ paidSource }) => paidSource === 'clock');
-  const rates = await loadVisitRates(db, technicianId, to);
+function emptyHoursOf(onTheClock, clocked, rates) {
   if (!rates || onTheClock.length < clocked) return null;
   const minutes = (part) => onTheClock.reduce((total, day) => total + day[part], 0);
   const paid = minutes('paidMinutes') / 60;
@@ -43,8 +40,10 @@ async function emptyPaidTime(db, { from, now = new Date() }) {
   if (!owner.id) return { reason: 'No technician is marked as the owner' };
   const hired = clocked.filter((row) => row.technician_id !== owner.id);
   if (!hired.length) return NO_HOURS;
-  const each = [];
-  for (const row of hired) each.push(await emptyHoursOf(db, row.technician_id, { from, to, clocked: Number(row.days) }));
+  const book = await loadRateBook(db, to);
+  const { days } = await computeOpenTime(db, { from, to, book });
+  const onTheClock = Map.groupBy(days.filter(({ paidSource }) => paidSource === 'clock'), (day) => day.technicianId);
+  const each = await Promise.all(hired.map(async ({ technician_id: id, days: clockedDays }) => emptyHoursOf(onTheClock.get(id) || [], Number(clockedDays), await book.ratesOf(id, to))));
   if (each.includes(null)) return { reason: 'A clocked day has no cost card' };
   const sum = (part) => Math.round(each.reduce((total, one) => total + one[part], 0) * 100) / 100;
   return { paidHours: sum('paid'), emptyHours: sum('empty'), cost: sum('cost') };

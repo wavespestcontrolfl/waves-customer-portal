@@ -20,7 +20,8 @@ const path = require('node:path');
 const pricingEngine = require('../services/pricing-engine');
 const jobCosting = require('../services/job-costing');
 const { getRealMargins, jobMargins } = require('../services/real-margins');
-const { plannedServices } = require('../services/planned-margins');
+const { besideMade, plannedServices } = require('../services/planned-margins');
+const { emptyPaidTime } = require('../services/margin-goals');
 
 jest.setTimeout(60000);
 const NOW = new Date('2026-12-28T17:00:00Z');
@@ -77,10 +78,9 @@ postgres('margin goals (live Postgres)', () => {
     return id;
   };
   const clock = (technician_id, work_date, minutes, meal = 0) => trx('time_entry_daily_summary').insert({ technician_id, work_date, total_shift_minutes: minutes, unpaid_meal_minutes: meal });
-  const visit = async (technician_id, day, [onJob, drive], revenue = 100) => {
+  const visit = async (technician_id, day, [onJob, drive], revenue = 100, service_type = 'Quarterly Pest Control Service') => {
     const [{ id: customer_id }] = await trx('customers').insert({ id: randomUUID(), first_name: 'Sample', last_name: 'Customer', phone: '+19415550142' }).returning('id');
     const scheduled_service_id = randomUUID();
-    const service_type = 'Quarterly Pest Control Service';
     await trx('scheduled_services').insert({ id: scheduled_service_id, customer_id, technician_id, service_type, status: 'completed', scheduled_date: day });
     const [record] = await trx('service_records').insert({ customer_id, technician_id, service_type, status: 'completed', scheduled_service_id, service_date: day }).returning('id');
     await trx('job_costs').insert({ customer_id, technician_id, scheduled_service_id, service_record_id: record.id, service_date: day, service_type, revenue, labor_cost: 0, drive_cost: 0, products_cost: 10,
@@ -218,5 +218,45 @@ postgres('margin goals (live Postgres)', () => {
     expect(await emptyTime()).toEqual({ paidHours: 20, emptyHours: 4, cost: 120 });
     await visit(hired, '2026-12-11', [240, 60]); // 5 more hours fill it
     expect(await emptyTime()).toEqual({ paidHours: 20, emptyHours: 0, cost: 0 });
+  });
+
+  it('reads empty time in as many queries for a year of two technicians as for one day of one', async () => {
+    mockOwner.id = await person();
+    const queries = async () => {
+      let count = 0;
+      const counted = () => { count += 1; };
+      trx.on('query', counted);
+      const found = await emptyPaidTime(trx, { from: '2026-01-01', now: NOW });
+      trx.removeListener('query', counted);
+      return [count, found.paidHours];
+    };
+    const [first, second] = [await person(), await person()];
+    await clock(first, '2026-12-10', 600);
+    await visit(first, '2026-12-10', [300, 120]);
+    const [few, hours] = await queries();
+    expect(hours).toBe(10);
+    for (let day = 1; day <= 28; day += 1) for (const id of [first, second]) await clock(id, `2026-11-${String(day).padStart(2, '0')}`, 600);
+    for (const id of [first, second]) await visit(id, '2026-11-10', [300, 120]);
+    expect(await queries()).toEqual([few, 570]);
+  });
+
+  it('takes the sign into the goal of the lawns a plan was done on', async () => {
+    await addSign();
+    const technician = await person();
+    await visit(technician, '2026-12-10', [40, 20], 80, 'Monthly Lawn Care Service');
+    const { customer_id } = await trx('job_costs').first('customer_id');
+    await trx('scheduled_services').where({ customer_id }).update({ recurring_pattern: 'monthly' });
+    await trx('customer_turf_profiles').insert({ customer_id, lawn_sqft: 6000, active: true, grass_type: 'st_augustine' });
+    const goal = async () => {
+      const { byName } = await getRealMargins(trx, { now: NOW });
+      const { should, made } = (await besideMade(trx, await plannedServices(trx, { now: NOW }), byName, [])).find(({ key }) => key === 'lawn_12');
+      expect(made).toMatchObject({ visits: 1, noGoal: 0 });
+      return should;
+    };
+    const before = await goal();
+    on();
+    const after = await goal();
+    expect(after.products - before.products).toBeCloseTo(0.35, 1);
+    expect((after.labor / after.minutes) * 60).toBeCloseTo(45, 1);
   });
 });

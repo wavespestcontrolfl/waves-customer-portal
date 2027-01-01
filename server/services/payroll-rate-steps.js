@@ -96,16 +96,20 @@ function rateForWeek(currentRate, steps, weekStart) {
   return due ? due.hourly_rate : currentRate;
 }
 
+/** Each technician's steps that count, in one read. */
+async function stepsOf(conn, ids) {
+  const steps = await conn('payroll_rate_steps').whereIn('technician_id', ids).whereNull('cancelled_at')
+    .select('technician_id', 'hourly_rate', 'previous_rate', 'applied_at', conn.raw("to_char(effective_on, 'YYYY-MM-DD') as effective_on"));
+  return Map.groupBy(steps, (step) => step.technician_id);
+}
+
 // The pay run's technician rows with pay_rate replaced by that week's rate: ONE query for all of them.
 // A technician with no step keeps the same row object, so a run with no steps is unchanged.
 async function withWeekRates(conn, rows, weekStart) {
   const ids = [...new Set(rows.map((row) => row.technician_id))];
   if (!ids.length) return rows;
-  const steps = await conn('payroll_rate_steps').whereIn('technician_id', ids).whereNull('cancelled_at')
-    .select('technician_id', 'hourly_rate', 'previous_rate', 'applied_at', conn.raw("to_char(effective_on, 'YYYY-MM-DD') as effective_on"));
-  if (!steps.length) return rows;
-  const byTech = new Map();
-  for (const step of steps) byTech.set(step.technician_id, [...(byTech.get(step.technician_id) || []), step]);
+  const byTech = await stepsOf(conn, ids);
+  if (!byTech.size) return rows;
   return rows.map((row) => {
     const mine = byTech.get(row.technician_id);
     return mine ? { ...row, pay_rate: rateForWeek(row.pay_rate, mine, weekStart) } : row;
@@ -118,6 +122,13 @@ async function payRatesOn(conn, technicians, day) {
   const rows = technicians.map((tech) => ({ technician_id: tech.id, pay_rate: tech.pay_rate }));
   const dated = await withWeekRates(conn, rows, staffWeekStartForWorkDate(day));
   return new Map(dated.map((row) => [row.technician_id, row.pay_rate]));
+}
+
+/** payRatesOn for many days: the steps are read once. Returns (technician id, day) -> rate. */
+async function payRateBook(conn, technicians) {
+  const byTech = technicians.length ? await stepsOf(conn, technicians.map(({ id }) => id)) : new Map();
+  const current = new Map(technicians.map((tech) => [tech.id, tech.pay_rate]));
+  return (id, day) => rateForWeek(current.get(id), byTech.get(id), staffWeekStartForWorkDate(day));
 }
 
 // Steps waiting to be applied on `today` (Eastern date).
@@ -258,5 +269,5 @@ async function cancelStep(stepId, actor, conn = db) {
 }
 
 module.exports = {
-  rateForWeek, withWeekRates, payRatesOn, hasDueSteps, applyDueSteps, applyDueStepsDaily, suggestedDay90Monday, listSteps, createStep, cancelStep,
+  rateForWeek, withWeekRates, payRatesOn, payRateBook, hasDueSteps, applyDueSteps, applyDueStepsDaily, suggestedDay90Monday, listSteps, createStep, cancelStep,
 };
