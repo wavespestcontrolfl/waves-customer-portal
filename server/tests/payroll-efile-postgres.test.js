@@ -369,6 +369,16 @@ postgres('Form 941 the portal files itself', () => {
     expect(await trx('tax_filing_calendar').where({ filing_type: 'payroll_941_credit' })).toEqual([]);
   });
 
+  test('a test leaves the credit of an earlier live return where it is', async () => {
+    process.env.GATE_PAYROLL_EFILE = 'test';
+    await payCheck('2027-03-22', '2027-04-02');
+    await saveCredit(trx, { quarter: '2027-Q1', cents: 200000, today: '2027-04-23' });
+    const rows = () => trx('tax_filing_calendar').orderBy('source_key').select('source_key', 'status', 'amount_due', 'amount_paid');
+    const before = await rows();
+    await run('2027-05-10', { ...ENV, TAXBANDITS_API_BASE: undefined });
+    expect(await rows()).toEqual(before);
+  });
+
   test.each([['test', ENV], ['true', { ...ENV, TAXBANDITS_API_BASE: undefined }], ['true', { ...ENV, TAXBANDITS_SIGNATURE_PIN: '' }]])(
     'gate %s with settings that do not match it: nothing is sent and one bell rings', async (gate, env) => {
       process.env.GATE_PAYROLL_EFILE = gate;

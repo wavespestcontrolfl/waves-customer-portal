@@ -309,7 +309,7 @@ async function runDaily({ conn = db, today = etDateString(), client = createEfil
     const filing = await readFiling(conn, key);
     await step({ conn, filing }, () => resume({ conn, today, filing, client }));
   }
-  const moved = await conn.transaction((trx) => carryCredit(trx, { today }));
+  const moved = mode === 'live' && await conn.transaction((trx) => carryCredit(trx, { today }));
   if (moved) await calendar.syncPayrollFilingsSafe({ conn, today });
   for (const when of await endedQuarters(conn, today)) await advance({ conn, today, mode, client, when });
   return { mode };
