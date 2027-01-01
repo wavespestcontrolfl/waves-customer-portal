@@ -111,8 +111,17 @@ describe("timesheet tab", () => {
     const table = screen.getByRole("table", { name: "Timesheet, Oct 26 to Nov 1, 2026" });
     expect(table.parentElement.classList.contains("ui-records-table")).toBe(true);
     const labels = Array.from(table.querySelectorAll("tbody tr")[0].querySelectorAll("td")).map((cell) => cell.getAttribute("data-label"));
-    expect(labels).toEqual([null, "Mon, Oct 26", "Tue, Oct 27", "Wed, Oct 28", "Thu, Oct 29", "Fri, Oct 30", "Sat, Oct 31", "Sun, Nov 1", "Total", "OT", "Status"]);
+    expect(labels).toEqual([null, "Mon, Oct 26", "Tue, Oct 27", "Wed, Oct 28", "Thu, Oct 29", "Fri, Oct 30", "Sat, Oct 31", "Sun, Nov 1", "Total", "Status"]);
     expect(within(table).getByText("Pending")).toBeInTheDocument();
+  });
+
+  it("has an Overtime column only in a week with some, and a dash for a tech without", async () => {
+    stubTimesheet({ rows: [day({ overtime_minutes: "90.00" }), day({ id: 2, technician_id: "tech-none", tech_name: "Other Tech" })] });
+    await mount();
+    const table = screen.getByRole("table", { name: "Timesheet, Oct 26 to Nov 1, 2026" });
+    expect(within(table).getByRole("columnheader", { name: "Overtime" })).toBeInTheDocument();
+    const cells = [...table.querySelectorAll('td[data-label="Overtime"]')];
+    expect(cells.map((cell) => cell.textContent)).toEqual(["1.5", "--"]);
   });
 
   it("shows the paid hours of a stored lunch, and a no lunch marker", async () => {
@@ -218,6 +227,15 @@ describe("approvals tab", () => {
     expect(screen.getByText("Hours")).toBeInTheDocument();
     expect(screen.getByText("42.0h")).toBeInTheDocument();
     expect(screen.queryByText("Unpaid lunch")).not.toBeInTheDocument();
+  });
+
+  it("shows overtime on the week's card only when there is some", async () => {
+    await mount(week({ overtime_minutes: "120.00" }));
+    expect(screen.getByText("Overtime", { selector: "dt" }).nextElementSibling).toHaveTextContent("2.0h");
+    cleanup();
+    await mount(week({ overtime_minutes: "0.00" }));
+    expect(screen.queryByText("Overtime")).not.toBeInTheDocument();
+    for (const label of ["Revenue an hour", "Time on jobs"]) expect(screen.getByText(label, { selector: "dt" })).toBeInTheDocument();
   });
 
   it("lists the lunch per day in the daily breakdown", async () => {

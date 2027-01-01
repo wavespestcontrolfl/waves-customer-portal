@@ -21,7 +21,7 @@ function TodayExtraReports({ buyerView, opsScoreboard, pending, onRetry }) {
       {(!opsScoreboard || hasOps(opsScoreboard)) && (
         <ChartCard {...opsHead(opsScoreboard, opsSub)} className="mb-4">
           <DashboardFeed value={opsScoreboard} pending={pending.opsScoreboard} label="weekly ops scoreboard" onRetry={onRetry}>
-            <OpsScoreboardCard data={opsScoreboard} />
+            <OpsScoreboardCard data={opsScoreboard} onRetry={onRetry} />
           </DashboardFeed>
         </ChartCard>
       )}
@@ -70,7 +70,7 @@ export default function TodaySection({
             <>
               <KnownTile
                 known={kpis.service.completionRate}
-                label="Service Completion"
+                label="Jobs completed"
                 metricKey="completion_rate"
                 targets={kpiTargets}
                 history={kpiHistory}
@@ -80,7 +80,7 @@ export default function TodaySection({
               />
               <KnownTile
                 known={kpis.service.callbackRate}
-                label="Callback Rate"
+                label="Callback rate"
                 metricKey="callback_rate"
                 targets={kpiTargets}
                 history={kpiHistory}
