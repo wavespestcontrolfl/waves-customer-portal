@@ -260,16 +260,18 @@ async function readWindowProducts(knex, window, { strict, includeBermudaRemoval 
 
 // `reads` (a Map) lives as long as one read of a whole program (planned-costs.js): the protocol and the products of all
 // its windows are then read once, not once for each month. Without it every call reads the database, as before.
-function remembered(reads, key, read) {
-  if (!reads) return read();
-  if (!reads.has(key)) reads.set(key, read());
+function activeProtocol(knex, { reads, ...wanted }) {
+  if (!reads) return getActiveLawnProtocol(knex, wanted);
+  const key = `active:${wanted.grassTrack}:${wanted.region}`;
+  if (!reads.has(key)) reads.set(key, getActiveLawnProtocol(knex, wanted));
   return reads.get(key);
 }
 
 async function productsOfWindow(knex, protocol, window, { reads, ...read }) {
   if (!reads) return readWindowProducts(knex, window, read);
   const key = `products:${protocol.id}:${read.includeBermudaRemoval}`;
-  const rows = await remembered(reads, key, () => readWindowProducts(knex, protocol.windows, read));
+  if (!reads.has(key)) reads.set(key, readWindowProducts(knex, protocol.windows, read));
+  const rows = await reads.get(key);
   return rows.filter((row) => row.lawn_protocol_window_id === window.id);
 }
 
@@ -313,7 +315,7 @@ async function getProtocolWindowContext(knex = db, { serviceDate = new Date(), g
   // active protocol when that assignment can no longer be resolved.
   const assignedId = !protocolId && protocolKey ? await resolveAssignedProtocolId(knex, protocolKey, protocolVersion) : protocolId;
   if (!assignedId && protocolKey) return null;
-  const active = (track) => remembered(reads, `active:${track}:${region}`, () => getActiveLawnProtocol(knex, { grassTrack: track, region, strict, planning }));
+  const active = (track) => activeProtocol(knex, { reads, grassTrack: track, region, strict, planning });
   let protocol = assignedId ? await getLawnProtocolById(knex, assignedId, { strict }) : await active(grassTrack);
   // A visit pinned to the staged bahia rows plans from the one program (same window keys); a historical read keeps its pin.
   if (planning && v13UnservedRow(protocol)) protocol = await active(protocol.grass_track);
