@@ -60,3 +60,12 @@ it('booking waits for the length, and a failed read gives the length in Services
   expect(view.result.current.pending).toBe(true);
   await waitFor(() => expect(view.result.current).toMatchObject({ pending: false, lengths: [60] }));
 });
+
+it('an answer with no length in it gives the length in Services', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, status: 200, json: async () => ({}) })));
+  const view = renderHook(() => {
+    const [services, setServices] = useState([{ ...CHECK, duration: 80 }]);
+    return [useHomeMinutes(services, setServices, { id: 'c1' }), services[0].duration];
+  });
+  await waitFor(() => expect(view.result.current).toEqual([false, 60]));
+});

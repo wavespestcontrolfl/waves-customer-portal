@@ -6,7 +6,8 @@ const CHECK = /^(?!.*(?:cartridge|install|set-?up)).*termite.*(?:bait|station|mo
 
 const readMinutes = async (asking) => {
   const res = await adminFetch(`/admin/services/minutes?${asking}`);
-  return res.ok ? (await res.json()).minutes : {};
+  const { minutes = {} } = res.ok ? await res.json() : {};
+  return minutes;
 };
 
 // A termite check picked from the catalog takes the length of the home it is booked at, and again when the home changes. True while
