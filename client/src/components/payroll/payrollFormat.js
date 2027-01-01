@@ -1,4 +1,4 @@
-import { etDateString, etStartOfWeek } from '../../lib/timezone';
+import { etDateString, etStartOfWeek, formatETDateOnly } from '../../lib/timezone';
 import { addStaffCalendarDays } from '../../lib/staffTimeDate';
 
 // Small date and money helpers shared by the Payroll tab and the pay runs.
@@ -26,3 +26,6 @@ export const lastFinishedWeekStart = (today = etDateString(new Date())) => addSt
 export const defaultPayDate = weekStart => addStaffCalendarDays(weekStart, 11);
 
 export const weekLabel = weekStart => `${dayLabel(weekStart)} to ${dayLabel(addStaffCalendarDays(weekStart, 6))}`;
+
+// 'Wed, Sep 23'
+export const shortDay = ymd => formatETDateOnly(ymd, { weekday: 'short', month: 'short', day: 'numeric' });

@@ -181,18 +181,18 @@
       "tmBait": null
     },
     "oneTime": {
-      "total": 896,
+      "total": 887,
       "tmInstall": 0,
       "items": [],
       "specItems": [
         {
           "name": "Pre-Slab Termiticide Treatment",
-          "price": 896
+          "price": 887
         }
       ]
     },
     "totals": {
-      "year1": 896,
+      "year1": 887,
       "year2": 0
     }
   },

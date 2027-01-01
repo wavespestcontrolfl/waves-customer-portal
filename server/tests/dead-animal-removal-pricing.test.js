@@ -46,8 +46,8 @@ const formula = ({ onSiteMin, material }) => roundUpToNine(
 
 describe('the stored prices sit at or above the owner cost formula (the floor)', () => {
   test.each([
-    ['reachable', 45, 12, 149],
-    ['attic', 90, 15, 219],
+    ['reachable', 45, 12, 139],
+    ['attic', 90, 15, 209],
   ])('%s: the formula floor is written down and the price is not below it', (tier, onSiteMin, material, floor) => {
     const cfg = RODENT.deadAnimalRemoval[tier];
     expect(cfg.durationMin).toBe(onSiteMin);

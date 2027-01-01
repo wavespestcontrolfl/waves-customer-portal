@@ -29,6 +29,7 @@ Use for: "show gap reports", "what has the bar not been able to do?", "what shou
       properties: {
         days: { type: 'integer', minimum: 1, maximum: MAX_DAYS, description: `How many days back to look (default ${DEFAULT_DAYS}).` },
         include_closed: { type: 'boolean', description: 'Include gaps already marked fixed, by_design, or dismissed (default false).' },
+        source: { type: 'string', maxLength: 40, description: 'Only the gaps of one source, such as claude (facts a Claude chat could not find).' },
       },
     },
   },
@@ -83,7 +84,8 @@ function groupByDomain(rows) {
 async function listGapReports(input = {}) {
   try {
     const days = normalizedDays(input.days);
-    const matching = await listRecentGaps({ days, includeClosed: input.include_closed === true });
+    const recent = await listRecentGaps({ days, includeClosed: input.include_closed === true });
+    const matching = input.source ? recent.filter((row) => row.source === input.source) : recent;
     const rows = matching.slice(0, ROW_CAP);
     const hasMore = matching.length > rows.length;
     return {

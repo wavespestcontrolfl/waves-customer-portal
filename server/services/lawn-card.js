@@ -65,19 +65,21 @@ function useOnLines({ line, product, site, when, how = [], stop = [], tell = [] 
 const has = (lines, name) => lines.some((each) => nameOf(each).startsWith(name));
 // While the lawn greens up its weeds are light spots, never the whole lawn, on a one-time visit too.
 const LIGHT_SPOTS = /light weed spots/;
-// The weed mix is one tank, so it is laid out on the client from these. `addOns`: what a one-time weed visit may add to its mix.
-function weedsOf(lines, addOns) {
+// Certainty goes in the weed tank only where these are seen (owner 2027-01-01).
+const CERTAINTY_WHEN = 'Only if you see sedge, kyllinga or crowfootgrass';
+// The weed mix is one tank, so it is laid out on the client from these. `addOn`: not part of the mix, `when` says what it is for.
+function weedsOf(lines) {
   const raw = lines.find((each) => nameOf(each) === 'Celsius WG');
   if (!raw) return null;
-  const row = (name, rate) => ({ name, picture: productThumb(name), rate, addOn: addOns.includes(name) || undefined });
+  const row = (name, rate) => ({ name, picture: productThumb(name), rate });
   const alone = !has(lines, 'Certainty');
   const blindside = lines.find((each) => nameOf(each) === 'Blindside Herbicide');
   const celsius = rateOf(raw, raw, 'Celsius WG');
   return {
     alone,
     mix: [row('Celsius WG', alone ? { ...celsius, gal: CELSIUS_ALONE_WATER } : celsius), ...(alone ? [] : [
-      row('Certainty Turf Herbicide', rateOf(lines.find((each) => nameOf(each).startsWith('Certainty')), '0.028 oz per 1,000 sq ft', 'Certainty Turf Herbicide')),
       row('LESCO 90/10 Nonionic Surfactant', { percent: 0.25 }),
+      { ...row('Certainty Turf Herbicide', rateOf(lines.find((each) => nameOf(each).startsWith('Certainty')), '0.028 oz per 1,000 sq ft', 'Certainty Turf Herbicide')), addOn: true, when: CERTAINTY_WHEN },
     ])],
     how: [LIGHT_SPOTS.test(raw) && 'Light spots only, the lawn is greening up', 'In the morning', /watered turf only/.test(raw) && 'Watered lawns only', !alone && 'No surfactant at 90°F or hotter'].filter(Boolean),
     blindside: blindside ? row('Blindside Herbicide', rateOf(blindside, blindside, 'Blindside Herbicide')) : null,
@@ -103,7 +105,7 @@ function wholeOf(primary) {
 }
 /** What a month of the program puts on a grass, with no job behind it: the whole lawn, the weed mix and what treats each spot. */
 const monthProducts = ({ grass, month, primary, secondary }) => ({
-  whole: wholeOf(primary), weeds: weedsOf(secondary, []), spots: spotsOf({ lines: secondary, month, grass }, null),
+  whole: wholeOf(primary), weeds: weedsOf(secondary), spots: spotsOf({ lines: secondary, month, grass }, null),
 });
 // A plan can add a bag to a hose month, or a hose product to a spreader month: then both steps are there.
 const waysOf = (whole) => ['Spray', 'Spread'].filter((way) => whole.some((row) => row.way === way));
@@ -117,12 +119,12 @@ function gearOf(ways, weeds, spots, oneTime) {
   return Object.fromEntries(withGearPhotos(keys.map((key) => ({ key, name: GEAR[key].name }))).map(({ key, name, photo, steps }) => [key, { name, photo, steps }]));
 }
 
-/** The card with no job behind it. `known` is what a visit adds: { seen, nextDay }, and on a one-time visit { oneTime, addOns, weedMixOnLawn }: its
- *  treatment, what it may add to its weed mix, and that the mix goes over the whole lawn from the truck, or on spots (LawnMixSheet.jsx). */
-function lawnCard({ grass, month, primary, secondary }, { seen = {}, nextDay = null, oneTime = null, addOns = [], weedMixOnLawn = false } = {}) {
+/** The card with no job behind it. `known` is what a visit adds: { seen, nextDay }, and on a one-time visit { oneTime, weedMixOnLawn }: its
+ *  treatment, and that the weed mix goes over the whole lawn from the truck, or on spots (LawnMixSheet.jsx). */
+function lawnCard({ grass, month, primary, secondary }, { seen = {}, nextDay = null, oneTime = null, weedMixOnLawn = false } = {}) {
   const whole = wholeOf(primary);
   const spots = spotsOf({ lines: secondary, month, grass }, oneTime);
-  const weeds = weedsOf(secondary, addOns);
+  const weeds = weedsOf(secondary);
   if (weeds && weedMixOnLawn) weeds.onLawn = true;
   const ways = weeds?.onLawn ? ['Spray'] : waysOf(whole);
   return {
@@ -189,7 +191,7 @@ async function attachLawnCard(entries, visitId, conn) {
   const isWhole = ({ role, visitMix }) => role === 'base' && !visitMix;
   const linesOf = (base) => entry.lines.filter((line) => line.raw && !line.bermudaStep && isWhole(line) === base).map((line) => (base ? words(line) : line.raw));
   entry.procedure.lawn = lawnCard({ grass: entry.procedure.programKey, month: entry.procedure.visitMonth, primary: linesOf(true), secondary: linesOf(false) },
-    { ...await visitFacts(conn, visitId), oneTime: entry.oneTimeLawn?.treatment, addOns: entry.lines.filter(({ visitAddOn }) => visitAddOn).map(({ raw }) => nameOf(raw)),
+    { ...await visitFacts(conn, visitId), oneTime: entry.oneTimeLawn?.treatment,
       weedMixOnLawn: entry.lines.some(({ visitMix, raw }) => visitMix && !LIGHT_SPOTS.test(raw)) });
 }
 

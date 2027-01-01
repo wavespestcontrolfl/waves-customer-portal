@@ -75,7 +75,9 @@ const NO_PRODUCT_TEXT = `${NO_WHOLE_LAWN_TEXT} If there is no spot work, complet
 // The record's own sentence starts with this; the completion preflight looks for it.
 const NO_PRODUCT_NOTE_PREFIX = 'No product applied: new sod';
 const SWAP_REASON = 'New sod: no pre-emergent yet.';
-const SWAP_BY_HAND = `Use ${SOD_SWAP_BAG.name.replace(/ with PolyPlus OPTI$/, '')} by hand.`;
+// "LESCO 24-0-10": what the bag is called, without the rest of its catalog name.
+const SWAP_NAME = SOD_SWAP_BAG.name.match(/^LESCO [\d-]+/)[0];
+const SWAP_BY_HAND = `Use ${SWAP_NAME} by hand.`;
 const UNAVAILABLE_TEXT = 'Could not check this lawn for new sod. Ask the office before you spread fertilizer or spray weed killer.';
 const ROOTED_LABEL = 'Sod mowed twice and does not lift';
 
@@ -244,7 +246,7 @@ async function loadSwapRow(knex) {
 
 const round2 = (n) => Math.round(n * 100) / 100;
 
-// The swap bag is plain 24-0-11, which carries no pre-emergent, so on a reclaimed lawn it takes the same half
+// The swap bag is plain 24-0-10, which carries no pre-emergent, so on a reclaimed lawn it takes the same half
 // nitrogen as any other N line. The decision is the plan engine's ONE nitrogenDecision (the bag's stated nitrogen is the target; the rate
 // scales with it), never a second copy. Not reclaimed or a failed read: the bag as it was.
 // Returns the swap bag (the baseline for the plan window when it could be resolved, else the visit day's), with `reclaimedNote` (the line note the plan writes for a halved bag) when it was halved.
@@ -338,7 +340,7 @@ async function loadSodForContext({ svc, knex, readFailures, plannedProducts, rul
  *
  * The hold-adjusted context goes ONLY to a client that says it understands it (`sodAware`, the
  * `sodAware=1` query parameter of GET /lawn-fast/context; lawn-fast-complete.js passes it through). An old
- * or cached sheet ignores `newSod` and would pre-select every planned item, the held Dimension bag AND
+ * or cached sheet ignores `newSod` and would pre-select every planned item, the held pre-emergent bag AND
  * the appended swap bag. So without the signal the context is the legacy one
  * exactly: the same planned items (none appended, none removed), no `newSod`, and no read of the sod
  * record. That client then pre-selects held products as it always did: the
@@ -409,9 +411,9 @@ async function assertNoProductUnderLock(trx, { svc, technicianNotes }) {
 /**
  * The completion ledger's half of the bag swap (lawn-protocol-completion.js recordLawnProtocolCompletion).
  * The swap bag is not a row of the staged program, so the plan carries no substitution for it; without one the
- * ledger would record the swap bag as an off-protocol product and the Dimension bag it stands in for as a skipped
+ * ledger would record the swap bag as an off-protocol product and the pre-emergent bag it stands in for as a skipped
  * default. This returns the swap as substitutions in the plan's own shape (planSubstitutionSnapshot), so both
- * products resolve to the Dimension bag's protocol row: `[]` unless this is a lawn sheet
+ * products resolve to the pre-emergent bag's protocol row: `[]` unless this is a lawn sheet
  * completion, the visit applied the swap bag, and the sheet context rebuilt NOW on the transaction (as a sod-aware
  * sheet) still makes that swap. A failed read is `[]` (the ledger is secondary; it never fails the visit).
  */
@@ -506,7 +508,7 @@ async function applyBagSwap({ holds, visitDay, knex, svc, grass, ruleFor, items,
   // October: 2.5 lb per 1,000. April (the 9-visit plan): 2.1 lb per 1,000. Keyed on the visit's month in lawn-sod-holds.
   const swapBag = await reclaimedSwapBag({ swapBag: swapBagFor(visitDay), swapRow, visitDay, knex, svc, grass });
   const swapItem = swapItemFor(bag, swapRow, ruleFor, swapBag);
-  lines[bagId] = { held: true, kinds: ['preEmergent'], reason: `Held: new sod. ${startsWords('preEmergent', holds.preEmergent)} Use ${swapRow.name} instead.` };
+  lines[bagId] = { held: true, kinds: ['preEmergent'], reason: `Held: new sod. ${startsWords('preEmergent', holds.preEmergent)} Use ${SWAP_NAME} instead.` };
   return {
     swap: { resolved: true, forProductId: bagId, productId: lowerId(swapRow.id), name: swapRow.name, lbPer1000: swapBag.lbPer1000, reason: SWAP_REASON },
     nextItems: items.flatMap((item) => (item === bag ? [item, swapItem] : [item])),

@@ -15,7 +15,7 @@ const {
   firstDayAvailabilityForLead,
   withMakeRoomSlot,
 } = require('../services/estimate-slot-availability')._internals;
-const { slotRainPlan, demoteByRainTier, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
+const { slotRainPlan, startSlotRainPlan, demoteByRainTier, _test: rankTest } = require('../services/scheduling/customer-rain-rank');
 const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-et');
 
 const dayOffset = (n) => etDateString(addETDays(parseETDateTime(`${etDateString()}T12:00`), n));
@@ -159,6 +159,28 @@ describe('slotRainPlan', () => {
     const { rainTierOf: tierOf } = await slotRainPlan([slot(D1, '14:00'), slot(D1, '08:00')], { services: [{ label: 'Pest Control', service: 'pest_control' }], ...IN_AREA, deps: { hourlyRain: async () => HOURLY } });
     expect(tierOf(slot(D1, '14:00'))).toBe(2);
     expect(tierOf(slot(D1, '08:00'))).toBe(0);
+  });
+
+  test('started early, it gives the plan the finished list would give, with one forecast read', async () => {
+    const hourlyRain = jest.fn(async () => HOURLY);
+    const opts = { services: [{ label: 'Pest Control', service: 'pest_control' }], ...IN_AREA, deps: { hourlyRain } };
+    const planFor = startSlotRainPlan([slot(D1, '14:00')], opts);
+    for (let i = 0; i < 100 && !hourlyRain.mock.calls.length; i += 1) await new Promise((resolve) => { setTimeout(resolve, 5); });
+    expect(hourlyRain).toHaveBeenCalledTimes(1); // before the finished list is known
+    const { rainTierOf: tierOf } = await planFor([slot(D1, '14:00'), slot(D1, '08:00'), null]);
+    expect(tierOf(slot(D1, '14:00'))).toBe(2);
+    expect(tierOf(slot(D1, '08:00'))).toBe(0);
+    expect(hourlyRain).toHaveBeenCalledTimes(1);
+  });
+
+  test('with no day in the forecast yet, a make-room hour added later still gets its tier', async () => {
+    const hourlyRain = jest.fn(async () => HOURLY);
+    const opts = { services: [{ label: 'Pest Control', service: 'pest_control' }], ...IN_AREA, deps: { hourlyRain } };
+    const planFor = startSlotRainPlan([], opts);
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(hourlyRain).not.toHaveBeenCalled();
+    const { rainTierOf: tierOf } = await planFor([slot(D1, '14:00')]);
+    expect(tierOf(slot(D1, '14:00'))).toBe(2);
   });
 
   test('a row\'s verified catalog key decides, whatever its label says', async () => {

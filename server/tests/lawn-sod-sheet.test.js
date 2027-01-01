@@ -103,7 +103,7 @@ describe('classesOf: which hold class a catalog product belongs to', () => {
   const by = (id, extra) => sodSheet.classesOf(CATALOG.find((row) => row.id === id), extra);
 
   test.each([
-    ['the 24-0-11 bag', P_BAG24, ['fertilizer']],
+    ['the 24-0-10 bag', P_BAG24, ['fertilizer']],
     ['the Dimension 18-0-10 bag is a pre-emergent AND a fertilizer', P_DIM_BAG, ['fertilizer', 'preEmergent']],
     ['Nutra-TECH (liquid micronutrient) is not held', P_NUTRA, []],
     ['a liquid pre-emergent', P_STONEWALL, ['preEmergent']],
@@ -223,7 +223,7 @@ describe('loadSodForContext', () => {
     });
     const record = prefs({ sod_laid_on: '2026-08-01' });
 
-    test('LESCO 24-0-11 at 2.5 lb per 1,000 sq ft takes the Dimension bag\'s place, from the catalog row', async () => {
+    test('LESCO 24-0-10 at 2.5 lb per 1,000 sq ft takes the Dimension bag\'s place, from the catalog row', async () => {
       const out = await load({ record, planned: OCT() });
       expect(out.newSod.swap).toEqual({
         resolved: true, forProductId: P_DIM_BAG, productId: P_BAG24, name: SOD_SWAP_BAG.name, lbPer1000: 2.5, reason: 'New sod: no pre-emergent yet.',
@@ -236,7 +236,7 @@ describe('loadSodForContext', () => {
         sodSwap: { forProductId: P_DIM_BAG, reason: 'New sod: no pre-emergent yet.' },
       });
       expect(lineOf(out, P_DIM_BAG).held).toBe(true);
-      expect(lineOf(out, P_DIM_BAG).reason).toBe(`Held: new sod. Pre-emergent starts Oct 1, 2027. Use ${SOD_SWAP_BAG.name} instead.`);
+      expect(lineOf(out, P_DIM_BAG).reason).toBe(`Held: new sod. Pre-emergent starts Oct 1, 2027. Use LESCO 24-0-10 instead.`);
       // The swap bag is a line that is not held: the visit has a whole-lawn product.
       expect(lineOf(out, P_BAG24)).toBeUndefined();
       expect(out.newSod.noWholeLawn).toBeNull();
@@ -248,7 +248,7 @@ describe('loadSodForContext', () => {
       expect(out.plannedProducts.items[1]).toMatchObject({ amount: 10.5, ratePer1000: 2.1 });
     });
 
-    // The swap bag is plain 24-0-11 (no pre-emergent), so a reclaimed lawn gets half its nitrogen.
+    // The swap bag is plain 24-0-10 (no pre-emergent), so a reclaimed lawn gets half its nitrogen.
     describe('on a reclaimed lawn', () => {
       const water = require('../services/lawn-reclaimed-water');
       let reclaimed;
@@ -346,9 +346,9 @@ describe('loadSodForContext', () => {
 
     test('a swap bag the catalog cannot resolve is never invented: the bag is held with "by hand" words', async () => {
       const out = await load({ record, planned: OCT(), catalog: CATALOG.filter((row) => row.id !== P_BAG24) });
-      expect(out.newSod.swap).toEqual({ resolved: false, forProductId: P_DIM_BAG, reason: 'Use LESCO 24-0-11 by hand.' });
+      expect(out.newSod.swap).toEqual({ resolved: false, forProductId: P_DIM_BAG, reason: 'Use LESCO 24-0-10 by hand.' });
       expect(out.plannedProducts.items).toHaveLength(1);
-      expect(lineOf(out, P_DIM_BAG).reason).toBe('Held: new sod. Pre-emergent starts Oct 1, 2027. Use LESCO 24-0-11 by hand.');
+      expect(lineOf(out, P_DIM_BAG).reason).toBe('Held: new sod. Pre-emergent starts Oct 1, 2027. Use LESCO 24-0-10 by hand.');
       // The only primary line is held and no replacement exists: the all-held message.
       expect(out.newSod.noWholeLawn).toBe('No whole-lawn product today. Spot work only.');
     });

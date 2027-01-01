@@ -819,8 +819,8 @@ function toggleProductAreaValue(currentValue, area, orderedChoices) {
     : orderedChoices.filter((a) => selected.includes(a) || a === area);
   return next.join(", ");
 }
-// A fresh completion opens on "home — spoke with them" (owner 2026-10-04; the
-// Fast Complete sheets' DEFAULT_CUSTOMER_HOME is the same value). The tech
+// A fresh completion opens on "home — spoke with them" (owner 2026-10-04).
+// The Fast Complete sheets read it from the note instead. The tech
 // changes it only when it was not so.
 const DEFAULT_CUSTOMER_INTERACTION = "tech_home_spoke_with_them";
 const CUSTOMER_INTERACTION_OPTIONS = [

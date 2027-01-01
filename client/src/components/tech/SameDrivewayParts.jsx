@@ -97,4 +97,4 @@ export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null,
   );
 }
 
-export const initialCustomerHomeOf = (service, fallback) => service?.initialCustomerHome || fallback;
+export const initialCustomerHomeOf = (service) => service?.initialCustomerHome || '';

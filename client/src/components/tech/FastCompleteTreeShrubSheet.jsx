@@ -75,8 +75,7 @@ import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import ProductList, { ProductNote, useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
 import { CollectPayment } from './FastCompleteReport';
-import { DEFAULT_CUSTOMER_HOME } from '../../lib/customer-home-choices';
-import { VisitCustomer } from './TalkVisitLines';
+import { useCustomerFromNote } from './TalkVisitLines';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
@@ -90,9 +89,9 @@ import { inUsageUnit, spotAmountText } from '../../lib/lawn-sheet-rows';
 import { atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
 import SprayGallons from './SprayGallons';
 import { gallonsRecord, gallonsShown } from '../../lib/amount-gallons';
-import { OwnMix, SqftTreated } from './LawnProductTabs';
-import { bedRate, bedSqftBox, bedStrength, stampedBed, workedBed } from '../../lib/bed-feed-entry';
-import { entryRecord, mixOff, mixOn } from '../../lib/lawn-spray-entry';
+import { SqftTreated } from './LawnProductTabs';
+import { bedRate, bedSqftBox, stampedBed, workedBed } from '../../lib/bed-feed-entry';
+import { asksSqft, entryRecord, isTypedOver, mixOn } from '../../lib/lawn-spray-entry';
 import FERTILIZER_EVIDENCE from '../../../../shared/tree-shrub-fertilizer-evidence.json';
 import { Button, Input, ActionFeedback, cn } from '../ui';
 import '../../styles/tech-workflow.css';
@@ -684,11 +683,12 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
     tipId: '', customTip: '', blogPost: null,
     // Typed only for a palm fertilizer's dose.
     palmCount: '', palmLarge: '',
-    customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME,
+    customerHome: service?.initialCustomerHome || '',
   }));
   const products = useProductRows(ctx, form);
   const { rows } = products;
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
+  useCustomerFromNote({ note: form.note, service, setForm });
   // Each dictated chunk joins what is already in the box.
   const dictating = useDictationSources(onDictationPending);
   const appendNote = useCallback((text) => {
@@ -761,7 +761,6 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
           <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
           {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
@@ -1046,25 +1045,24 @@ function PalmDoseHelper({ row, form, setField, locked }) {
 
 // The bed feed's square feet: the pounds work them out, and they the pounds.
 function BedArea({ row, locked, onChange }) {
-  const sqft = bedSqftBox(row, row.bedSqft);
-  const ownRate = row.tankEntry === 'mix';
+  const box = bedSqftBox(row, row.bedSqft);
+  const sqft = { ...box, ask: asksSqft(row, box, true) };
   const line = bedFeedLine(row);
   return (
     <div>
       <SqftTreated
-        label={row.areaEstimated ? 'Treated square feet (estimate)' : 'Treated square feet'} place="beds are" sqft={sqft} lawnSqft={row.bedSqft} locked={locked}
+        label="Treated square feet" place="beds are" sqft={sqft} lawnSqft={row.bedSqft} locked={locked}
         onChange={(treatedSqft) => onChange({ treatedSqft, areaCarried: false, amountPicked: true, entering: 'sqft' })}
       />
-      <OwnMix label="Different rate" checked={ownRate} locked={locked} onChange={() => onChange((ownRate ? mixOff : mixOn)({ row, shown: row, sqft, strong: !!bedStrength(row) }))} />
       <p className="tech-visit-muted">County limit: 0.75 lb per 100 sq ft of bed.</p>
       {line && <ProductWarning><p className="tech-visit-muted" role="status">{line}</p></ProductWarning>}
     </div>
   );
 }
 
-// Another unit for an amount the square feet worked out is not an amount entered: the square feet stand.
+// Another unit for an amount the square feet worked out is not an amount entered: the square feet stand. So do they under pounds typed over it.
 const bedAmountPatch = (row, patch) => (row.tankEntry === 'sqft' && !('totalAmount' in patch) ? patch
-  : { amountUnit: row.amountUnit, totalAmount: row.totalAmount, amountPicked: true, entering: 'amount', ...patch });
+  : { ...(isTypedOver({ row }, patch) && { ...mixOn({ row, shown: row }), amountCarried: false }), amountUnit: row.amountUnit, totalAmount: row.totalAmount, amountPicked: true, entering: 'amount', ...patch });
 
 // An applied product: how much (blank until the tech enters it, or last
 // time's amount, labeled), how it went down, and the server's warnings for it.

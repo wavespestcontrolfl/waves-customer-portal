@@ -22,9 +22,7 @@ export const SAID_CUSTOMER_HOME = [
   { value: 'customer_not_home', label: 'Not home', writerLabel: 'Customer not home' },
 ];
 export const ALL_CUSTOMER_HOME_CHOICES = [...CUSTOMER_HOME_CHOICES, AGENT_CUSTOMER_HOME_CHOICE];
-export const DEFAULT_CUSTOMER_HOME = 'tech_home_spoke_with_them';
 const customerHomeOf = (value) => [...ALL_CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].find((choice) => choice.value === value);
 // An answer one sheet gives that the next sheet at the same stop opens on.
 export const isCarriedCustomerHome = (value) => [...CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].some((choice) => choice.value === value);
 export const customerHomeWriterLabel = (value) => customerHomeOf(value)?.writerLabel || '';
-export const customerHomeLineText = (value) => (customerHomeOf(value)?.label || '').replace(' — ', ', ');
