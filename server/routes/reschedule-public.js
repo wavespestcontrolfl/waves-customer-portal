@@ -1339,7 +1339,8 @@ async function buildReplayResponse(svc, date, startTime) {
 }
 
 // "Move both" and "only this one" for a visit that is one visit with others that day: 'both' ends there, 'one' comes on here.
-router.post('/:token', commitLimiter, (req, res, next) => require('../services/linked-visits-customer').commitChoice(req, res, next), async (req, res, next) => {
+const linkedChoice = (req, res, next) => require('../services/linked-visits-customer').commitChoice(req, res, next);
+router.post('/:token', commitLimiter, linkedChoice, async (req, res, next) => {
   if (!TOKEN_RE.test(req.params.token || '')) {
     return res.status(404).json({ error: 'Not found' });
   }
