@@ -11,6 +11,7 @@ describe('shared protocol reader', () => {
       'area_addon',
       'assessment',
       'bed_bug',
+      'bed_weeds',
       'bee_wasp',
       'cockroach',
       'field_nonchemical',

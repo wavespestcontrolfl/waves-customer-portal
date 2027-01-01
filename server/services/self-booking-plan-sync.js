@@ -1,6 +1,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { isEnabled } = require('../config/feature-gates');
+const { withoutBedWeeds } = require('../utils/bed-weed-plan-identity');
 const { lockCustomerComms, withCustomerCommsLock } = require('../utils/customer-comms-lock');
 const {
   addETDays,
@@ -371,7 +372,7 @@ function resolvePestControlRecurringPlan(serviceType) {
 
 function resolveLawnCareRecurringPlan(serviceType) {
   const raw = String(serviceType || '').toLowerCase();
-  const text = normalizeServiceText(serviceType);
+  const text = normalizeServiceText(withoutBedWeeds(serviceType));
   if (!/\b(lawn|turf|fertiliz|weed|grass)\b/.test(text) && !raw.includes('lawn_care')) return null;
   if (isNonPlanRecurringServiceText(serviceType)) return null;
 

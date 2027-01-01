@@ -3,6 +3,7 @@ const Joi = require('joi');
 const db = require('../models/db');
 const { savepointRead, failSoftRead, savepointScope } = require('../utils/savepoint-read');
 const { storeNextVisitNote } = require('./next-visit-note');
+const { isBedWeedJob } = require('../utils/bed-weed-plan-identity');
 const { recordFieldSpotFlag, findSpotFlagForService, notifyAndPrepareSpotFlag } = require('./field-spot-flag');
 const smsTemplatesRouter = require('../routes/admin-sms-templates');
 const { sendLawnWateringSms } = require('../services/service-report/lawn-watering-sms');
@@ -5406,7 +5407,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     const treeShrubCloseoutRequired = !findingsWaived
       && !typedFindingsType
       && !issuedInvoiceCloseout
-      && ['tree_shrub', 'palm'].includes(reportServiceLine);
+      && ['tree_shrub', 'palm'].includes(reportServiceLine) && !isBedWeedJob(svc.service_type);
     // Typed T&S completions skip the legacy closeout but keep its
     // pre-commit photo upload gate (Codex P2): without it, an S3 failure
     // after commit would let a report send with fewer than the required
@@ -11211,7 +11212,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // earlier, so this runs once on the genuine first completion (no duplicate
     // assessments).
     if (
-      reportServiceLine === 'tree_shrub'
+      reportServiceLine === 'tree_shrub' && !isBedWeedJob(svc.service_type)
       && !isIncompleteVisit
       && run.scoresPhotos(completionPhotos)
     ) {

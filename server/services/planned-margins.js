@@ -17,6 +17,7 @@ const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-of
 const { MOSQUITO } = require('./pricing-engine/constants');
 const { mosquitoPlannedVisit } = require('./pricing-engine/service-pricing');
 const jobCosting = require('./job-costing');
+const { bedWeedsLive } = require('../config/feature-gates');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
 const { lineOf, madeOf, marginLines } = require('./margin-rows');
@@ -40,6 +41,12 @@ const ARENA_MONTHS = [4, 6, 8, 10]; // Celsius in every other month
 const spotSpray = (month) => (ARENA_MONTHS.includes(month) ? ARENA : CELSIUS);
 // A bee or wasp nest (owner 2027-01-01): "I used 4 ounces on every one of them". At the card's strength that is 4 gallons, with its surfactant.
 const NEST_SPRAY = [['LESCO Crosscheck Plus', 4, 'fl_oz'], ['LESCO 90/10 Nonionic Surfactant', 0.25, 'fl_oz']];
+// The average visit of the bed weed plan (protocols.json bed_weeds): Stonewall at 4 lb per 1,000 sq ft twice a year, Snapshot at 3.4 lb
+// once, and a gallon of spot spray at 1 1/3 fl oz on every visit. The gallon is an estimate until the first jobs are timed.
+const BED_WEED_YEAR = [
+  ['LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', (2 * 4 * HOME.beds) / 1000, 'lb'],
+  ['Snapshot 2.5TG', (3.4 * HOME.beds) / 1000, 'lb'], ['Ranger Pro Herbicide', 6 * 1.33, 'fl_oz'],
+];
 const STICKER = [['Termite protection notice sticker 5.5x4', 1, 'each']];
 const BORA_CARE = 'Bora-Care';
 const FOAM = 'Termidor Foam';
@@ -62,6 +69,8 @@ const SERVICES = [
   { key: 'lawn_9', plan: '9 visits', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
   { key: 'lawn_12', plan: '12 visits', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
   { key: 'tree_shrub', plan: '6 visits', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
+  { key: 'bed_weeds', plan: '6 visits', booked: 'Bed Weed Control', services: { bedWeedControl: { areaSqFt: HOME.beds } }, onSale: () => bedWeedsLive(),
+    products: ({ catalog }) => named(catalog, BED_WEED_YEAR.map(([name, amount, unit]) => [name, amount / 6, unit])), minutesOn: (line) => [line.estimatedOnSiteMinutes] },
   { key: 'mosquito', plan: 'Monthly', booked: 'Monthly Mosquito Control Service', services: { mosquito: { tier: 'monthly12' } }, list: 'Mosquito Treatment - Monthly Plan', area: 'lot', minutesOn: mosquitoMinutes },
   { key: 'rodent_bait', plan: 'Quarterly', booked: 'Quarterly Rodent Bait Station Service', services: { rodentBait: {} }, list: 'Rodent Bait', area: 'home' },
   { key: 'termite_bait', plan: 'Yearly', booked: 'Annual Termite Active Bait Station Service', alsoBooked: 'Termite Bait Station Service', services: { termiteBait: NEW_TERMITE_BAIT_OFFER }, products: termiteBaitProducts },
@@ -230,7 +239,7 @@ async function plannedService(service, context) {
 
 /** The products the program names itself, by name. */
 async function namedCatalog(db) {
-  const products = [CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY, ...STICKER].map(([name]) => name)];
+  const products = [CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY, ...BED_WEED_YEAR, ...STICKER].map(([name]) => name)];
   const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   return new Map(rows.map((row) => [row.name, row]));
 }
@@ -245,7 +254,7 @@ async function readPlanned(db, now) {
     catalog: await namedCatalog(db),
   };
   const planned = [];
-  for (const service of SERVICES) planned.push(await plannedService(service, context));
+  for (const service of SERVICES.filter(({ onSale }) => !onSale || onSale())) planned.push(await plannedService(service, context));
   await useDisplayNames(db, planned);
   return planned;
 }

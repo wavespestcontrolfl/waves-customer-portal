@@ -11,10 +11,13 @@ const { resolveVisitPropertyId, savedPalmSizes } = require('./property-service-a
 const { sizingFromPropertyRow } = require('./property-sizing-sync');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
 const { SNAPSHOT_PROGRAM_LB_PER_1000, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
+const { isBedWeedJob } = require('../utils/bed-weed-plan-identity');
 const { bedSizeOf, dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
 
 // lb per 1,000 sq ft of bed: Snapshot's program rate and the 13-0-13 Waves rate, which is the county nitrogen limit.
-const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5 };
+const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5, stonewall: 4 };
+// A bed weed visit (the plan or the one-time job) spreads its own granules, has no palms to ask about, and always has a barrier.
+const bedGranuleKey = (card) => (/^lesco stonewall 0\.43% 0-0-8\b/i.test(card.name || '') ? 'stonewall' : dueKeyFor(card));
 // How a technician measures it: the Snapshot label's 1 lb is 3 cups, so a cup per 100 sq ft is just under the rate (owner 2026-12-28).
 const BED_CUPS = { snapshot: '1 cup per 100 sq ft' };
 const floorTo = (value, step) => Math.floor(value / step + 1e-9) * step;
@@ -28,24 +31,31 @@ function doseFor(key, bedSqft, palms) {
   return { basis: 'palms', ...(total ? amountOf(total) : {}) };
 }
 
-async function dosePlan(facts, cards, dbh) {
-  const keyed = cards.filter((card) => !card.addOnKey)
-    .map((card) => ({ productId: String(card.id), name: card.name, treeShrubKey: dueKeyFor(card) })).filter((card) => card.treeShrubKey);
-  const visit = await dbh('scheduled_services').where({ id: facts.serviceId }).first();
+async function visitProperty(serviceId, dbh) {
+  const visit = await dbh('scheduled_services').where({ id: serviceId }).first();
   const propertyId = visit && await resolveVisitPropertyId(visit, dbh);
   const property = propertyId && await dbh('customer_properties').where({ id: propertyId, customer_id: visit.customer_id, active: true }).first();
+  return { visit, propertyId, property };
+}
+
+async function dosePlan(facts, cards, dbh) {
+  const bedJob = isBedWeedJob(facts.serviceType);
+  const keyOf = bedJob ? bedGranuleKey : dueKeyFor;
+  const keyed = cards.filter((card) => !card.addOnKey)
+    .map((card) => ({ productId: String(card.id), name: card.name, treeShrubKey: keyOf(card) })).filter((card) => card.treeShrubKey);
+  const { visit, propertyId, property } = await visitProperty(facts.serviceId, dbh);
   if (!property) return null;
   const sizing = sizingFromPropertyRow(property) || {};
   const beds = await bedSizeOf(property, dbh).catch(() => ({ sqft: null, confirmed: false }));
   const palms = savedPalmSizes(property);
   const scheduled = { ...visit, property_id: propertyId };
-  const { holds } = await filterTreeShrubDefaults({ db: dbh, scheduled, entries: keyed, bedBarrier: facts.bedBarrier, zone: inferTreeShrubOrdinanceZone(property) })
+  const { holds } = await filterTreeShrubDefaults({ db: dbh, scheduled, entries: keyed, bedBarrier: bedJob || facts.bedBarrier, zone: inferTreeShrubOrdinanceZone(property) })
     .catch(() => ({ holds: keyed.map(({ name }) => ({ name, reason: 'Application history is unavailable; check before applying.' })) }));
   return {
     beds,
     palms,
     palmsOnFile: palms ? null : (await lastPalmCount(scheduled, dbh).catch(() => null)) ?? sizing.palmCount ?? null,
-    palmSizes,
+    palmSizes: bedJob ? [] : palmSizes,
     doses: keyed.map(({ productId, name, treeShrubKey }) => {
       const dose = doseFor(treeShrubKey, beds.sqft, palms);
       const noBeds = dose.basis === 'beds' && beds.sqft === 0 ? 'This property has no beds.' : null;
@@ -66,4 +76,18 @@ async function dosePlanForCard(facts, cards, dbh = db) {
   }
 }
 
-module.exports = { dosePlanForCard, BED_CUPS };
+// The most a label allows, lb per 1,000 sq ft: the Complete sheet asks for a second look above it.
+const BED_LABEL_MAX = { snapshot: 4.6, stonewall: 8.01 };
+/** The Complete sheet's products on a bed weed plan visit, each granule with the card's own rate, bed size and pounds. */
+async function withBedDoses(defaults, serviceId, dbh = db) {
+  if (defaults.programKey !== 'bed_weeds') return defaults;
+  const { property } = await visitProperty(serviceId, dbh);
+  const sqft = property ? (await bedSizeOf(property, dbh).catch(() => ({ sqft: null }))).sqft : null;
+  const withDose = (product) => {
+    const key = bedGranuleKey(product);
+    return key ? { ...product, bedDose: { ratePer1000: BED_LB_PER_1000[key], maxPer1000: BED_LABEL_MAX[key], areaSqFt: sqft || null, lb: doseFor(key, sqft).lb ?? null } } : product;
+  };
+  return { ...defaults, products: defaults.products.map(withDose) };
+}
+
+module.exports = { withBedDoses, dosePlanForCard, BED_CUPS };

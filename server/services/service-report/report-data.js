@@ -78,6 +78,7 @@ const {
 const { resolveTechPhotoUrl } = require('../tech-photo');
 const { minutesFromElapsed } = require('../../utils/duration-minutes');
 const { isBedBugServiceKey } = require('../../utils/bed-bug-heat-service');
+const { bedWeedReportFields, isBedWeedJob } = require('../../utils/bed-weed-plan-identity');
 const {
   formatTechnicianForCustomer,
   isGenericTechnicianLabel,
@@ -2019,7 +2020,7 @@ function buildWorkflowEvents({ service = {}, structured = {}, serviceData = {}, 
       label: workflowLabel(type, serviceLine),
       timestamp: normalizedTimestamp,
       status: 'completed',
-      customerVisibleDescription: description || workflowDescription(type, serviceLine) || undefined,
+      customerVisibleDescription: description || workflowDescription(type, isBedWeedJob(service.service_type) ? null : serviceLine) || undefined,
     });
   };
 
@@ -5522,6 +5523,7 @@ async function buildReportV1Data(joinedService, token, knex = db, options = {}) 
       areaValue: product.area_value,
       areaUnit: product.area_unit,
       ...reportFacts.areaUseFields(frozenUseTexts, product),
+      ...bedWeedReportFields(service.service_type, product),
       targets: parseJsonArray(product.targets),
       appliedAt: product.applied_at || product.created_at,
     };

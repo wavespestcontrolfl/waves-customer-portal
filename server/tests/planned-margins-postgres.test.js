@@ -19,6 +19,7 @@ const { lineOf, marginLines, offeredServices } = require('../services/margin-row
 
 jest.setTimeout(60000);
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
+const protocols = require('../config/protocols.json');
 const NOW = new Date('2026-12-28T17:00:00Z');
 const SAVED = ['GATE_LAWN_V13', 'GATE_TECH_COST_RATES'].map((name) => [name, process.env[name]]);
 const MICROS = 'LESCO Nutra-TECH T&O Micronutrient Package'; // the whole-lawn product of January
@@ -79,6 +80,21 @@ postgres('planned margins (live Postgres)', () => {
   };
   const lines = async () => besideMade(trx, await plannedServices(trx, { now: NOW }), await getRealMargins(trx, { now: NOW }), await offeredServices(trx));
   const row = async (key) => (await lines()).find((service) => service.key === key);
+
+  it('gives bed weed control a row of its own, with the year of granules spread over its visits, only while it is on sale', async () => {
+    const was = process.env.GATE_BED_WEEDS;
+    try {
+      delete process.env.GATE_BED_WEEDS;
+      expect(await plan('bed_weeds')).toBeUndefined();
+      process.env.GATE_BED_WEEDS = 'true';
+      const names = [protocols.bed_weeds.visits[0].mixRates[1].product, 'Snapshot 2.5TG', 'Ranger Pro Herbicide'];
+      await trx('products_catalog').whereIn('name', names).del();
+      await trx('products_catalog').insert(names.map((name, i) => ({ name, active: true, best_price: 32, container_size: i < 2 ? '50 lb' : '2.5 gal', unit_size_oz: i < 2 ? 800 : 320 })));
+      const { of, name, should, items } = await plan('bed_weeds');
+      expect([of, name, should.price, should.minutes, should.driveMinutes]).toEqual(['Bed weed control', '6 visits', 89, 22, 12]);
+      expect(items.map(({ amount, unit }) => [amount, unit])).toEqual([[1.8667, 'lb'], [0.7933, 'lb'], [1.33, 'fl_oz']]);
+    } finally { if (was === undefined) delete process.env.GATE_BED_WEEDS; else process.env.GATE_BED_WEEDS = was; }
+  });
 
   it('takes every goal from the price, the target minutes, the planned drive and the plan, never from a visit', async () => {
     await pestList();

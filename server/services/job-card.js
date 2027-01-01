@@ -515,6 +515,7 @@ const ADDON_PROGRAMS = Object.freeze({
       area_addon_fire_ant_yard: 'area_addon',
       area_addon_lawn_insect_preventive: 'area_addon',
       area_addon_hardscape_weed: 'area_addon',
+      bed_weed_control: 'bed_weeds',
     },
   },
   // mosquito_misting_system (the misting SYSTEM's design-visit identity) is
@@ -1715,7 +1716,7 @@ async function resolveVisitProducts({ facts, protocols, catalog, dbh = db, deps 
 // program (they keep their procedure). Flea and bed bug are indoor sprays: people and pets out until dry, fish tanks covered, nothing
 // fogged. Mosquito: the wind limit, the strips from water and storm drains, and no fogger (owner 2026-11-25, D7). Rodent: gloves, the
 // bleach spray before bagging, the P100 fit test, no glue boards, bats before sealing (D9). Palm injection: PPE, no food palms, disinfect the bit between palms (D8).
-const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];
+const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'bed_weeds', 'field_nonchemical'];
 // A visit's own note (mosquito-rotation.js: what went down here too recently) comes first, and by itself as `rotationNote`: the visit
 // screens leave it out while product warnings are off (client ProductWarnings.jsx).
 // `rules`: a visit's own safety lines, in place of the program's.

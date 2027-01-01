@@ -2,6 +2,7 @@ const { CARD_KEYS } = require('./reservice-pest-card');
 const { NATIVE_CARD_KEY } = require('./roach-kind');
 const { BED_BUG_HEAT_SERVICE_KEY } = require('../utils/bed-bug-heat-service');
 const { isMistingDesignConsultation, isMistingSystemServiceUnconfigured } = require('../utils/mosquito-misting-system');
+const { isBedWeedPlan } = require('../utils/bed-weed-plan-identity');
 
 // A rule's `serviceKeys` are the catalog service keys it claims: a booking
 // that carries one (service_key_snapshot) resolves to that rule's visit
@@ -489,6 +490,8 @@ const MATCH_RULES = [
   { programKey: 'area_addon', visit: 3, reason: 'area_addon_fire_ant_yard', serviceKeys: ['area_addon_fire_ant_yard'], terms: [] },
   { programKey: 'area_addon', visit: 4, reason: 'area_addon_lawn_insect_preventive', serviceKeys: ['area_addon_lawn_insect_preventive'], terms: [] },
   { programKey: 'area_addon', visit: 5, reason: 'area_addon_hardscape_weed', serviceKeys: ['area_addon_hardscape_weed'], terms: [] },
+  // The bed weed plan (GATE_BED_WEEDS): one step a month, so the visit's month picks it.
+  { programKey: 'bed_weeds', visit: 1, reason: 'bed_weed_control', serviceKeys: ['bed_weed_control'], terms: ['bed weed control'] },
   // Non-chemical field procedures (steps-only, zero chemical products prefilled).
   { programKey: 'field_nonchemical', visit: 1, reason: 'mud_dauber_removal', serviceKeys: ['mud_dauber_removal'], terms: ['mud dauber', 'mud daubers'] },
   { programKey: 'field_nonchemical', visit: 2, reason: 'area_addon_web_sweep', serviceKeys: ['area_addon_web_sweep'], terms: ['web sweep', 'cobweb sweep'] },
@@ -575,6 +578,7 @@ function defaultPestProgram(normalized) {
 
 function programKeyForService(serviceType) {
   const normalized = normalize(serviceType);
+  if (isBedWeedPlan(serviceType)) return 'bed_weeds';
   // The misting SYSTEM's plan phrase is its own program (a keyless row); bare "misting" below stays the barrier program.
   if (normalized.includes('misting service plan')) return 'mosquito_misting';
   // 'turf' is the commercial turf-treatment synonym for the lawn program

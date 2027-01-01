@@ -28,11 +28,11 @@ export function isAreaAddOnServiceKey(serviceKey) {
   return typeof serviceKey === "string" && serviceKey.startsWith(AREA_ADDON_KEY_PREFIX);
 }
 
-// The visit's own catalog key: the completion profile's, else the schedule row's.
+// The visit's own catalog key: the completion profile's, else the schedule row's. A Bed Weed Control plan visit is the one-time bed
+// job on a schedule, so it takes the same generic form: no palm count, blooms or insect stage.
+const takesGenericForm = (key) => key === "bed_weed_control" || isAreaAddOnServiceKey(key);
 export function isAreaAddOnVisit(service) {
-  return isAreaAddOnServiceKey(service?.completionProfile?.serviceKey)
-    || isAreaAddOnServiceKey(service?.serviceKey)
-    || isAreaAddOnServiceKey(service?.service_key_snapshot);
+  return [service?.completionProfile?.serviceKey, service?.serviceKey, service?.service_key_snapshot].some(takesGenericForm);
 }
 
 // A visit that carries area add-on work: it is an add-on itself, or it has an
@@ -100,6 +100,8 @@ export function addOnForRow(service, row) {
 // Is this row a spot spray the visit's own add-on allows beside its product (the server's `areaAddOnOwn.spotSprayIds`)? It is a
 // plain application: no treated square feet and no governed rate, and it is not the add-on's own record.
 export function isSpotSpray(own, row) {
+  // On a Bed Weed Control plan visit only the granules are put down by area.
+  if (own?.plan) return !row?.bedDose;
   const id = row?.productId ?? row?.id;
   return !row?.areaAddOnKey && id != null && (own?.spotSprayIds || []).some((spray) => String(spray) === String(id));
 }

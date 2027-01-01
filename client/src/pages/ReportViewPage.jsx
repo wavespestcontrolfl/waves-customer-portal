@@ -1542,6 +1542,7 @@ export function applicationPurpose(app = {}, serviceLine = 'pest') {
   // the mix it rode in (owner report review 2026-10-03). Tree & shrub's own
   // branch below gives it the same label.
   if (isSprayAdjuvant(app)) return 'Spray coverage aid';
+  if (app.weedBarrier) return 'Weed prevention application';
   if (serviceLine === 'mosquito') return 'Mosquito pressure reduction';
   if (serviceLine === 'tree_shrub') {
     // Classify from name + category + ACTIVE ingredient — blank/Uncategorized
@@ -1715,7 +1716,7 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
 
   if (serviceLine === 'tree_shrub') {
     const isSurfactant = /surfactant|adjuvant|wetting/i.test(`${productName} ${active}`);
-    const isHerbicide = applicationPurpose(app, serviceLine) === 'Targeted weed treatment';
+    const isHerbicide = /weed/i.test(applicationPurpose(app, serviceLine));
     const isSystemic = method.includes('drench') || method.includes('inject')
       || /dinotefuran|imidacloprid|spirotetramat|systemic/i.test(active);
     if (isSurfactant) {
@@ -1729,7 +1730,8 @@ export function applicationTechnicalExplanation(app = {}, serviceLine = 'pest') 
     } else {
       details.push(`${productName} was applied to the affected plants${active ? ` (active ingredient: ${active})` : ''} per its label directions, targeting the documented activity while minimizing impact on the surrounding landscape.`);
     }
-    details.push('The application is tracked against this property’s plant inventory, photo history, and prior treatments so the next visit measures response rather than starting over.');
+    // A bed weed visit (the only one here with `areaUse`) keeps no plant inventory.
+    if (!app.areaUse) details.push('The application is tracked against this property’s plant inventory, photo history, and prior treatments so the next visit measures response rather than starting over.');
     details.push(...productIdentifierDetails(app));
     return details;
   }

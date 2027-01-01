@@ -41,6 +41,7 @@ const FALLBACK_SERVICE_PROGRAMS = [
   { key: "bee_wasp", name: "Bee & Wasp Control Protocol", visits: 2 },
   { key: "termite", name: "Termite Control Protocol", visits: 7 },
   { key: "mosquito_misting", name: "Mosquito Misting System Protocol", visits: 3 },
+  { key: "bed_weeds", name: "Bed Weed Control Protocol", visits: 12 },
 ];
 
 // The picker shows "Bed Bug", not "Bed Bug Control Protocol".

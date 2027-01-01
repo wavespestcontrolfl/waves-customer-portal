@@ -58,6 +58,15 @@ const doseRateUnit = (treeShrubKey) => (BED_DOSE_KEYS.has(treeShrubKey) ? 'lb' :
 // holds the same 7.5 at closeout (tree-shrub-ornamental-fertilizer-limits.js).
 const MAX_RATE_PER_1000 = { snapshot: 4.6, f13013: 7.5 };
 
+// A bed weed visit's granules open at the card's own rate, bed size and pounds (server tree-shrub-dose-plan.js withBedDoses): the
+// full form's fields, then the short sheet's. No bed size on file: the rate stands and the amount waits.
+const bedDoseStart = ({ ratePer1000, maxPer1000, areaSqFt, lb }) => ({
+  bedDose: true,
+  rate: ratePer1000, rateUnit: 'lb', catalogRateUnit: 'lb', maxLabelRatePer1000: maxPer1000, areaUnit: 'sqft', areaValue: areaSqFt ?? '', totalAmountManual: false,
+  rateInput: String(ratePer1000), rateUnitOverride: 'lb', rateMethod: null, methodInput: 'granular_broadcast', areaSqFt: areaSqFt ? String(areaSqFt) : '', areaEstimated: true,
+  amountUnit: 'lb', totalAmount: lb ? String(lb) : '',
+});
+
 // Maps the server's resolved products onto the CALLER's already-loaded
 // catalog rows (by id — never re-derived from the name, so the client and
 // server always agree on which row this is) and builds each selection
@@ -149,6 +158,7 @@ export function protocolCompletionDefaultSelections(response, clientProducts, bu
         catalogRateUnit: doseRateUnit(item.treeShrubKey),
         carrierGallons: '', maxLabelRatePer1000: MAX_RATE_PER_1000[item.treeShrubKey] ?? null,
       } : {}),
+      ...(item.bedDose && bedDoseStart(item.bedDose)),
       // Provenance flag only — no visible tag renders from it today (the
       // product-card UI has no cheap per-line badge slot), but it lets a
       // later change key off "this row came from the protocol default"

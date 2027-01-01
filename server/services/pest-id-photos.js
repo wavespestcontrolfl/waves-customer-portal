@@ -38,7 +38,7 @@ const programs = (node) => (Array.isArray(node?.visits) ? [shownParts(node)] : O
 // Only the programs of the entry's own service: iron on a lawn is not the shrub treatment.
 const LINE_PROGRAMS = {
   lawn: ['lawn'], tree_shrub: ['tree_shrub', 'palm_injection'], mosquito: ['mosquito', 'mosquito_misting'], rodent: ['rodent'], termite: ['termite'],
-  pest: ['pest', 'assessment', 'cockroach', 'flea', 'bed_bug', 'bee_wasp', 'area_addon', 'field_nonchemical', 'specialty_pest'],
+  pest: ['pest', 'assessment', 'cockroach', 'flea', 'bed_bug', 'bee_wasp', 'area_addon', 'bed_weeds', 'field_nonchemical', 'specialty_pest'],
 };
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 // The steps of one program, each with the link that opens its SOP. Where a step is a month, this month comes first, and the program's own
