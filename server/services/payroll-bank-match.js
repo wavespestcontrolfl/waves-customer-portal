@@ -104,11 +104,13 @@ function taxFamily(filing) {
   return null;
 }
 
-// A tax payment can be made any time from the start of its period to a little after the due date.
+// A tax payment can be made any time from the start of its period to a little after the due date, or after the day it was
+// saved to be paid when that is later (a late deposit scheduled on EFTPS).
 function taxWindow(filing) {
   const family = taxFamily(filing);
   if (!family) return null;
-  return { tax: family.tax, from: family.start, to: addDays(filing.due_date, TAX_DAYS_AFTER_DUE), periodEnd: family.end };
+  const last = filing.paid_date && day(filing.paid_date) > day(filing.due_date) ? filing.paid_date : filing.due_date;
+  return { tax: family.tax, from: family.start, to: addDays(last, TAX_DAYS_AFTER_DUE), periodEnd: family.end };
 }
 
 // While the pay period is still open another run can raise the row's amount, so an exact amount is not yet

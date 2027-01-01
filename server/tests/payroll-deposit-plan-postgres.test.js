@@ -219,6 +219,12 @@ postgres('IRS deposits scheduled ahead', () => {
     episodes.openAdminAlertKeys.mockResolvedValue([`tax-unseen:${row.id}`]);
     expect(await ring('2027-02-18')).toBe(0);
     expect(episodes.closeAdminAlertKeys.mock.calls[0][1]).toEqual([`tax-unseen:${row.id}`]);
+    // months later, still never seen: no new bell, and the one it has stays open
+    await trx('bank_transactions').where({ id: lineId }).update({ matched_tax_filing_id: null });
+    episodes.closeAdminAlertKeys.mockClear();
+    expect(await ring('2027-06-01')).toBe(0);
+    expect(episodes.closeAdminAlertKeys).not.toHaveBeenCalled();
+    await trx('bank_transactions').where({ id: lineId }).update({ matched_tax_filing_id: row.id });
     // with the bank match off nothing could show it, so nothing rings
     await trx('bank_transactions').where({ id: lineId }).update({ matched_tax_filing_id: null });
     process.env.GATE_PAYROLL_BANK_MATCH = 'false';
