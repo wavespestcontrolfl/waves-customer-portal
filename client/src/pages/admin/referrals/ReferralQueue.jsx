@@ -46,7 +46,7 @@ export function SubmitAction({ onClick }) {
 
 export function QueueSection({ queue, failed, isAdmin, rows, onRetry, onStatus, onReject, onConvert }) {
   if (failed) return <ErrorRow what="the referral queue" onRetry={onRetry} />;
-  return <Section title={`Referral queue (${queue.length})`}>
+  return <Section title={queue.length ? `Referral queue (${queue.length})` : "Referral queue"}>
     {queue.map((r) => <QueueRow key={r.id} referral={r} isAdmin={isAdmin} rows={rows} onStatus={onStatus} onReject={onReject} onConvert={onConvert} />)}
   </Section>;
 }
