@@ -2,13 +2,14 @@
 // Pricing > Margins: what each service should keep beside what it made (PlannedMargins.jsx), the office bills of a month, and what the
 // free visits cost. There "Yours" is the owner's own cost cards, "Buyer" is a hired technician. Read when it opens
 // (server/services/planned-margins.js, real-margins.js). Changes nothing.
-import { useEffect, useState } from "react";
+import { useRef, useState } from "react";
 import { Link } from "react-router-dom";
 import { ActionFeedback, Button, Card, Select, cn } from "../../components/ui";
 import { BarRows, ChartSlides, Exhibit } from "../../components/dashboard/exhibits";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 import PricingRow from "../../components/admin/PricingRow";
 import { day, longMonth } from "../../components/dashboard/slide-parts";
+import useKeptRead from "../../hooks/useKeptRead";
 import { adminFetch } from "../../lib/adminFetch";
 import PlannedMargins, { UnderPlan } from "./PlannedMargins";
 import { afterOffice, money, plural, problem, shortProduct } from "./margin-heads";
@@ -203,24 +204,22 @@ function Margins({ value, months, old }) {
   );
 }
 
+const readMargins = (months) => adminFetch(`/admin/job-costs/margins?months=${months}`)
+  .then((response) => (response.ok ? response.json() : Promise.reject(Object.assign(new Error(requestReason("", response.status)), { status: response.status }))));
+
 export default function RealMargins({ lastPriceRequest }) {
   const [months, setMonths] = useState(PERIODS[0][0]);
-  const [attempt, setAttempt] = useState(0);
-  const [{ value, error, read }, setAnswer] = useState({});
-  const asked = `${months}:${attempt}`;
-  useEffect(() => {
-    let current = true;
-    lastPriceRequest.current // a price can still be on its way
-      .then(() => adminFetch(`/admin/job-costs/margins?months=${months}`))
-      .then((response) => (response.ok ? response.json() : Promise.reject(new Error(requestReason("", response.status)))))
-      .then((next) => current && setAnswer({ value: next, read: asked }))
-      .catch(() => current && setAnswer({ error: true, read: asked }));
-    return () => { current = false; };
-  }, [asked, months, lastPriceRequest]);
+  // The last copy of each period shows first. A price can still be on its way, so the read waits for it.
+  const { value: own, fresh, error, reread } = useKeptRead(`pricing:margins:${months}`, () => lastPriceRequest.current.then(() => readMargins(months)), { anyWidth: true });
+  // A period with no copy yet: the figures on screen stay, under their own period's name, until its own are in.
+  const shown = useRef(null);
+  if (own) shown.current = { value: own, period: months };
+  const { value, period } = (!error || own) && shown.current ? shown.current : { period: months };
+  const [read, asked] = [`${period}:${fresh}`, `${months}:true`]; // unlike while newer figures are on their way
   return (
-    <div className="space-y-5">
-      <div className="w-[132px]"><Select data-swipe-free className="waves-ice-select" aria-label="Time" value={months} onChange={(event) => setMonths(Number(event.target.value))}>{PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></div>
-      {error && read === asked && <div className="space-y-3"><ActionFeedback error>The margins did not load.</ActionFeedback><Button onClick={() => setAttempt(attempt + 1)}>Retry</Button></div>}
+    <div className={cn("space-y-5", !value && !error && "min-h-[1600px]")}>
+      <div className="w-[132px]"><Select data-swipe-free className="waves-ice-select" aria-label="Time" value={period} onChange={(event) => setMonths(Number(event.target.value))}>{PERIODS.map(([key, label]) => <option key={key} value={key}>{label}</option>)}</Select></div>
+      {error && <div className="space-y-3"><ActionFeedback error>The margins did not load.</ActionFeedback><Button onClick={reread}>Retry</Button></div>}
       {!value && !error && <ActionFeedback className="min-h-20">Loading margins…</ActionFeedback>}
       {value && <Margins value={value} months={Number(read.split(":")[0])} old={read !== asked} />}
     </div>
