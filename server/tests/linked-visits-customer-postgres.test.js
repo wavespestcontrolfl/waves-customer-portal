@@ -531,7 +531,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
   test.each([
     ['one visit by the clock', { window_start: '10:00', window_end: '11:00' }, {}],
     ['hours apart, on one invoice', { window_start: '14:00', window_end: '15:00' }, { linked: true }],
-    ['hours apart, one of them paid ahead', { window_start: '14:00', window_end: '15:00', prepaid_amount: 80 }, { linked: true }],
+    ['hours apart, one of them part paid', { window_start: '14:00', window_end: '15:00', prepaid_amount: 30 }, { linked: true }],
     ['hours apart, one of them unlinked', { window_start: '14:00', window_end: '15:00' }, { linked: false, unlinked: true }],
   ])('who goes along is the same when billing is read only if it can matter: %s', async (_name, change, said) => {
     const { loadDays } = require('../services/linked-day-jobs');
