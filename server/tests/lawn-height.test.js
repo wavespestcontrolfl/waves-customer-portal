@@ -1,0 +1,264 @@
+/**
+ * Lawn size from the county photo and the height survey, on a made-up home in open water: a 100 by 120 foot lot with a
+ * 50 by 40 foot house, a 10 foot strip and then a road along its south side. Nothing here is a real place.
+ */
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const fs = require('fs');
+const path = require('path');
+const sharp = require('sharp');
+const gates = require('../config/feature-gates');
+const model = require('../services/property-lookup/lawn-height-model.json');
+const { grassChance } = require('../services/property-lookup/lawn-height-math');
+const { listTiles } = require('../services/property-lookup/lawn-height-points');
+const {
+  applyLawnHeightPrice, carryLawnHeight, measureHome, recordLawnHeight,
+} = require('../services/property-lookup/lawn-height');
+const {
+  applyLiveManateePixelTurf, reapplyStoredManateePixelTurf, resolvePixelTurfFieldsForEngine,
+} = require('../services/property-lookup/manatee-pixel-turf');
+const { wgs84ToFloridaWestFeet } = require('../services/property-lookup/manatee-pixel-turf-math');
+
+const FIXTURES = path.join(__dirname, 'fixtures', 'lawn-height');
+const TILE = fs.readFileSync(path.join(FIXTURES, 'tile.laz'));
+const [LAT, LNG] = [27.2, -83.5]; // The lot's south-west corner.
+const DEG_PER_FT_LAT = 0.3048 / 110800;
+const DEG_PER_FT_LNG = 0.3048 / (111320 * Math.cos((LAT * Math.PI) / 180));
+const at = (east, north) => [LNG + east * DEG_PER_FT_LNG, LAT + north * DEG_PER_FT_LAT];
+const LOT = [at(0, 0), at(100, 0), at(100, 120), at(0, 120), at(0, 0)];
+const HOME = { parcelId: 'SYNTHETIC-1', county: 'Sarasota', polygon: [LOT] };
+const PROFILE = { propertyType: 'Single Family', yearBuilt: 2005, lotSqFt: 12000, estimatedTurfSf: 7000, turfSource: 'vision' };
+
+const COLORS = { grass: [104, 116, 82], road: [150, 150, 150], roof: [196, 190, 186] };
+
+function groundAt(east, north) {
+  if (east > 25 && east < 75 && north > 40 && north < 80) return 'roof';
+  return north < -10 ? 'road' : 'grass';
+}
+
+/** Paints the photo the county would return for the asked frame. */
+function paintPhoto(query, colors) {
+  const [left, bottom, , top] = query.get('bbox').split(',').map(Number);
+  const [w, h] = query.get('size').split(',').map(Number);
+  const [x0, y0] = wgs84ToFloridaWestFeet(LNG, LAT);
+  const bytes = Buffer.alloc(w * h * 3);
+  for (let i = 0; i < w * h; i += 1) {
+    const east = left + ((i % w) + 0.5) / 2 - x0;
+    const north = top - (Math.floor(i / w) + 0.5) / 2 - y0;
+    const shade = ((i * 7919) % 13) - 6;
+    colors[groundAt(east, north)].forEach((c, band) => { bytes[i * 3 + band] = c + shade; });
+  }
+  expect(top - bottom).toBeCloseTo(h / 2, 3);
+  return sharp(bytes, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
+}
+
+function fakeSources({ colors = COLORS, lots = [[LOT]] } = {}) {
+  const json = (body) => ({ ok: true, json: async () => body });
+  return jest.fn(async (url) => {
+    const { pathname, searchParams } = new URL(url);
+    if (pathname.endsWith('/exportImage') || pathname.endsWith('/export')) {
+      const png = await paintPhoto(searchParams, colors);
+      return { ok: true, arrayBuffer: async () => png };
+    }
+    if (pathname.endsWith('/query')) {
+      return json({ features: lots.map((rings) => ({ geometry: { rings: rings.map((r) => r.map(([x, y]) => wgs84ToFloridaWestFeet(x, y))) } })) });
+    }
+    if (pathname.endsWith('/ept.json')) {
+      const [x, y] = [(LNG * Math.PI * 6378137) / 180, Math.log(Math.tan(Math.PI / 4 + (LAT * Math.PI) / 360)) * 6378137];
+      return json({ bounds: [x - 500, y - 500, -500, x + 500, y + 500, 500] });
+    }
+    if (pathname.endsWith('/0-0-0-0.json')) return json({ '0-0-0-0': 17000 });
+    return { ok: true, arrayBuffer: async () => TILE.buffer.slice(TILE.byteOffset, TILE.byteOffset + TILE.length) };
+  });
+}
+
+const measure = (enriched = {}, parcel = {}, sources = {}) => measureHome({
+  parcel: { ...HOME, ...parcel }, enriched: { ...PROFILE, ...enriched }, fetchImpl: fakeSources(sources),
+});
+const on = (name) => { process.env[name] = 'true'; };
+
+afterEach(() => {
+  delete process.env.GATE_LAWN_HEIGHT_RECORD;
+  delete process.env.GATE_LAWN_HEIGHT_PRICING;
+});
+
+test('both switches are off unless exactly true, and neither turns the other on', () => {
+  expect([gates.lawnHeightRecordLive({}), gates.lawnHeightPricingLive({})]).toEqual([false, false]);
+  expect(gates.lawnHeightRecordLive({ GATE_LAWN_HEIGHT_RECORD: '1' })).toBe(false);
+  expect(gates.lawnHeightPricingLive({ GATE_LAWN_HEIGHT_RECORD: 'true' })).toBe(false);
+  expect(gates.lawnHeightRecordLive({ GATE_LAWN_HEIGHT_PRICING: 'true' })).toBe(false);
+});
+
+test('the model gives the same chances here as where it was trained, with and without heights', () => {
+  const { rows, chance } = JSON.parse(fs.readFileSync(path.join(FIXTURES, 'model-rows.json')));
+  const layers = rows[0].map((_, f) => Float32Array.from(rows, (row) => row[f] ?? NaN));
+  expect(rows.some((row) => row.includes(null))).toBe(true);
+  grassChance(layers, model).forEach((p, i) => expect(p).toBeCloseTo(chance[i], 4));
+});
+
+describe('measuring a home', () => {
+  test('counts the grass inside the lot and the strip to the street, not the house or the road', async () => {
+    const reading = await measure();
+    expect(reading).toMatchObject({ status: 'ok', version: model.version, photoYear: 2026, reasons: [] });
+    expect(reading.inLotSf).toBeGreaterThan(8000); // Painted grass reads a little under full.
+    expect(reading.inLotSf).toBeLessThan(10600); // 12,000 lot less a 2,000 house.
+    expect(reading.stripSf).toBeGreaterThan(800);
+    expect(reading.stripSf).toBeLessThan(1400); // 100 by 10 feet, and the painted edges blur by a foot or two.
+    expect(reading.totalSf - reading.inLotSf - reading.stripSf).toBeLessThanOrEqual(1);
+    expect(reading.lowSf).toBeLessThan(reading.totalSf);
+    expect(reading.highSf).toBeGreaterThan(reading.totalSf);
+  }, 30000);
+
+  test('a neighbor lot beside the home adds no strip', async () => {
+    const neighbor = [at(0, 0), at(0, -60), at(100, -60), at(100, 0), at(0, 0)];
+    expect((await measure({}, {}, { lots: [[LOT], [neighbor]] })).stripSf).toBe(0);
+  }, 30000);
+
+  test('a home built after the height survey is flagged and gets the wider range', async () => {
+    const reading = await measure({ yearBuilt: 2022 });
+    expect(reading.reasons).toContain('newer_than_heights');
+    expect(reading.lowSf).toBe(Math.round(reading.totalSf * 0.6));
+  }, 30000);
+
+  test('bare sand is flagged', async () => {
+    const reading = await measure({}, {}, { colors: { ...COLORS, grass: [214, 196, 170] } });
+    expect(reading.reasons).toContain('water_or_sand');
+  }, 30000);
+
+  test('a lot line through the house is flagged', async () => {
+    const moved = [at(35, 0), at(135, 0), at(135, 120), at(35, 120), at(35, 0)];
+    expect((await measure({}, { polygon: [moved] }, { lots: [[moved]] })).reasons).toContain('lot_line_off');
+  }, 30000);
+
+  test.each([
+    ['other_county', {}, { county: 'Hillsborough' }],
+    ['not_a_house', { propertyType: 'Condo' }, {}],
+    ['not_a_house', { isCommercial: true }, {}],
+    ['newer_than_photo', { yearBuilt: 2026 }, {}],
+    ['no_lot_line', {}, { polygon: null }],
+    ['lot_in_parts', {}, { polygon: [LOT, LOT] }],
+    ['lot_too_large', {}, { polygon: [[at(0, 0), at(300, 0), at(300, 300), at(0, 300), at(0, 0)]] }],
+  ])('%s is not measured and nothing is read', async (reason, enriched, parcel) => {
+    const fetchImpl = fakeSources();
+    const reading = await measureHome({ parcel: { ...HOME, ...parcel }, enriched: { ...PROFILE, ...enriched }, fetchImpl });
+    expect(reading).toMatchObject({ status: 'fallback', reason });
+    expect(fetchImpl).not.toHaveBeenCalled();
+  });
+
+  test('a source that fails gives no size', async () => {
+    const reading = await measureHome({ parcel: HOME, enriched: PROFILE, fetchImpl: async () => ({ ok: false, status: 503 }) });
+    expect(reading).toMatchObject({ status: 'fallback', reason: 'read_failed' });
+    expect(reading.totalSf).toBeUndefined();
+  });
+
+  test('only the height tiles over the home are listed, and following a page of its own', async () => {
+    const pages = {
+      'ept-hierarchy/0-0-0-0.json': { '0-0-0-0': 9, '1-0-0-0': -1, '1-1-1-0': 5 },
+      'ept-hierarchy/1-0-0-0.json': { '1-0-0-0': 7, '2-0-0-0': 3 },
+    };
+    const names = await listTiles({ cube: [0, 0, 0, 800, 800, 800], box: [10, 10, 20, 20], readJson: async (p) => pages[p] });
+    expect(names).toEqual(['0-0-0-0', '1-0-0-0', '2-0-0-0']);
+  });
+});
+
+const READING = {
+  status: 'ok', version: model.version, photoYear: 2026, yearBuilt: 2005, lookupLotSqFt: 12000,
+  inLotSf: 5000, stripSf: 400, totalSf: 5400, reasons: [],
+};
+const lookup = ({ reading = null, ...enriched } = {}) => ({
+  propertyRecord: { _parcel: HOME, ...(reading && { _lawnHeight: reading }) }, enriched: { ...PROFILE, ...enriched },
+});
+
+describe('recording', () => {
+  const runWorker = jest.fn(async () => ({ status: 'ok', inLotSf: 5000, stripSf: 400, totalSf: 5400, reasons: [] }));
+
+  test('off: nothing is read or stored', async () => {
+    const [fetchImpl, attach, find] = [jest.fn(), jest.fn(), jest.fn()];
+    const result = lookup();
+    await carryLawnHeight(result, find);
+    await recordLawnHeight({ result, attach, fetchImpl, runWorker });
+    expect([fetchImpl, attach, find].map((f) => f.mock.calls.length)).toEqual([0, 0, 0]);
+  });
+
+  test('on: the new size is stored beside today\'s, and the home keeps today\'s size', async () => {
+    on('GATE_LAWN_HEIGHT_RECORD');
+    const attach = jest.fn();
+    const result = lookup();
+    const before = structuredClone(result.enriched);
+    await recordLawnHeight({ result, attach, fetchImpl: fakeSources(), runWorker });
+    expect(attach).toHaveBeenCalledWith(expect.objectContaining({ totalSf: 5400, todaySf: 7000, todaySource: 'vision' }));
+    expect(applyLawnHeightPrice(lookup({ reading: READING }))).toBe(false);
+    expect(result.enriched).toEqual(before);
+  });
+
+  test('a lot with a saved reading is not measured again', async () => {
+    on('GATE_LAWN_HEIGHT_RECORD');
+    const [fetchImpl, attach] = [jest.fn(), jest.fn()];
+    const result = lookup();
+    await carryLawnHeight(result, async () => READING);
+    await recordLawnHeight({ result, attach, fetchImpl });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(attach).toHaveBeenCalledWith(expect.objectContaining({ totalSf: 5400, todaySf: 7000 }));
+  });
+
+  test.each([['rebuilt', { yearBuilt: 2024 }], ['one unit of a building', { unitScopedLookup: true }]])(
+    'a saved reading is not used for a home that is %s', async (_, enriched) => {
+      on('GATE_LAWN_HEIGHT_RECORD');
+      const result = lookup(enriched);
+      await carryLawnHeight(result, async () => READING);
+      expect(result.propertyRecord._lawnHeight).toBeUndefined();
+    },
+  );
+});
+
+describe('pricing', () => {
+  test('off: a saved size changes nothing about the home', () => {
+    on('GATE_LAWN_HEIGHT_RECORD');
+    const result = lookup({ reading: READING });
+    const before = structuredClone(result.enriched);
+    expect(applyLawnHeightPrice(result)).toBe(false);
+    expect(result.enriched).toEqual(before);
+  });
+
+  test('on: a saved size with no doubts is what the quote prices from', () => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    const result = lookup({ reading: READING, countyTurfCeilingSf: 6000 });
+    expect(applyLawnHeightPrice(result)).toBe(true);
+    expect(resolvePixelTurfFieldsForEngine(result.enriched, 12000)).toEqual({
+      estimatedTurfSf: 5400, turfSource: 'vision', pixelTurfStripSf: 400,
+    });
+    // A different lot typed on the quote drops it.
+    expect(resolvePixelTurfFieldsForEngine(result.enriched, 9000).estimatedTurfSf).toBeUndefined();
+  });
+
+  test('on: the older Manatee count does not replace it, on a fresh or a saved lookup', async () => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    on('GATE_MANATEE_PIXEL_TURF_LIVE');
+    const result = lookup();
+    Object.assign(result.propertyRecord, {
+      _parcel: { ...HOME, county: 'Manatee' }, _pixelTurf: { inLotSf: 6000, stripSf: 100, totalSf: 6100 },
+    });
+    await carryLawnHeight(result, async () => READING);
+    const fetchImpl = jest.fn();
+    expect(await applyLiveManateePixelTurf(result, { fetchImpl })).toBe(false);
+    expect(reapplyStoredManateePixelTurf(result)).toBe(false);
+    expect(fetchImpl).not.toHaveBeenCalled();
+    expect(result.enriched.estimatedTurfSf).toBe(5400);
+    delete process.env.GATE_MANATEE_PIXEL_TURF_LIVE;
+  });
+
+  test.each([
+    ['a doubt', { reading: { ...READING, reasons: ['hard_to_read'] } }],
+    ['no size', { reading: { ...READING, status: 'fallback' } }],
+    ['an older model', { reading: { ...READING, version: 'old' } }],
+    ['a size a person confirmed', { reading: READING, measuredTurfSf: 6500 }],
+    ['a picture older than the house', { reading: READING, turfObservation: 'unobservable' }],
+    ['another lot size', { reading: READING, lotSqFt: 9000 }],
+    ['more grass than the county leaves room for', { reading: READING, countyTurfCeilingSf: 4000 }],
+  ])('on: %s keeps today\'s size', (_, input) => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    const result = lookup(input);
+    expect(applyLawnHeightPrice(result)).toBe(false);
+    expect(result.enriched.estimatedTurfSf).toBe(7000);
+  });
+});

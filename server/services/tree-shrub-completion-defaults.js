@@ -1,4 +1,4 @@
-const { etCalendarDayOf } = require('../utils/datetime-et');
+const { etCalendarDayOf, parseETDateTime } = require('../utils/datetime-et');
 const { inferTreeShrubOrdinanceZone, isSummerBlackoutForZone } = require('./tree-shrub-closeout');
 
 const PALM = /(?:8[-–]0[-–]12|8[-–]2[-–]12|palm.*fertili|fertili.*palm|\b510513\b)/i;
@@ -146,7 +146,21 @@ function hasUnidentifiedApplication(normalized, scheduled, visitDate = scheduled
     !(Number.isFinite(today) && Number.isFinite(dayNumber(row.application_date)) && today >= monthsAfter(row.application_date, 12)));
 }
 
-async function filterTreeShrubDefaults({ db, scheduled, entries, zone = inferTreeShrubOrdinanceZone(scheduled) }) {
+// New plans leave the bed weed barrier out: bed weeds are their own service (owner 2027-01-01). A customer whose shrub visits
+// were already on the schedule, on their own or added to another visit, keeps it at the same price.
+const BARRIER_PLANS_BEFORE = '2027-01-02T00:00';
+async function planHasBedBarrier(db, scheduled) {
+  const booked = (query, name, table) => query.where(`${table}.${name}`, 'ilike', '%shrub%').where(`${table}.created_at`, '<', parseETDateTime(BARRIER_PLANS_BEFORE));
+  const visit = await booked(db('scheduled_services').where({ customer_id: scheduled.customer_id }), 'service_type', 'scheduled_services').first('id');
+  if (visit) return true;
+  return !!await booked(db('scheduled_service_addons').leftJoin('scheduled_services', 'scheduled_services.id', 'scheduled_service_addons.scheduled_service_id')
+    .where('scheduled_services.customer_id', scheduled.customer_id), 'service_name', 'scheduled_service_addons').first('scheduled_service_addons.id');
+}
+
+/** What is due today, and what is held and why. `bedBarrier`: planHasBedBarrier, when the caller has read it. */
+async function filterTreeShrubDefaults({ db, scheduled, entries: listed, bedBarrier, zone = inferTreeShrubOrdinanceZone(scheduled) }) {
+  const barrier = bedBarrier ?? await planHasBedBarrier(db, scheduled);
+  const entries = listed.filter(entry => barrier || entry.treeShrubKey !== 'snapshot');
   const normalized = await loadTreeShrubApplicationHistory({ db, scheduled });
   if (hasUnidentifiedApplication(normalized, scheduled)) {
     return { entries: [], holds: entries.map(entry => ({ name: entry.name, reason: UNIDENTIFIED_PRODUCT_REASON })) };
@@ -162,6 +176,6 @@ async function filterTreeShrubDefaults({ db, scheduled, entries, zone = inferTre
 }
 
 module.exports = {
-  SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason, filterTreeShrubDefaults, palmFeedingTooSoon, PALM_SPACING_LOOKBACK_DAYS,
+  SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason, filterTreeShrubDefaults, planHasBedBarrier, palmFeedingTooSoon, PALM_SPACING_LOOKBACK_DAYS,
   loadTreeShrubApplicationHistory, hasUnidentifiedApplication, UNIDENTIFIED_PRODUCT_REASON, ORNAMENTAL_13_0_13,
 };
