@@ -270,7 +270,7 @@ moves materially:
 
 ## Drive time + admin overhead
 
-### `DRIVE_TIME = 20 (minutes/visit)` and `ADMIN_ANNUAL = 51 ($/service/yr)`
+### `DRIVE_TIME = 12 (minutes/visit)` and `ADMIN_ANNUAL = 51 ($/service/yr)`
 
 **`DRIVE_TIME`**: average drive time per route stop, measured across the
 operator's actual SWFL routes (Manatee + Sarasota + Charlotte). Used to
@@ -278,7 +278,7 @@ compute the labor cost contribution from drive in
 `service-pricing.js`. This is a fleet average, not a per-property value
 — service zones remain routing/metadata labels and do not change price.
 
-Margin reports use 12 minutes instead (`GLOBAL.REPORTING_DRIVE_MINUTES`); prices keep 20.
+Was 20 until the owner's ruling of 2027-01-01: prices and margins plan the same 12 minutes.
 
 **`ADMIN_ANNUAL`**: $51 per service per year for billing, scheduling,
 CRM, and dispatch overhead. Allocated annually because the underlying

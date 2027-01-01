@@ -495,7 +495,7 @@ describe('reporting drive time never moves customer-facing prices (owner 2026-12
   });
 
   test('changing REPORTING_DRIVE_MINUTES updates report-only costs without changing any customer price', () => {
-    expect(constants.GLOBAL.DRIVE_TIME).toBe(20);
+    expect(constants.GLOBAL.DRIVE_TIME).toBe(12);
     expect(constants.GLOBAL.REPORTING_DRIVE_MINUTES).toBe(12);
     const snapshotPrices = () => ({
       bedBug: priceBedBugTreatment({ footprint: 1800, stories: 1 }, { method: 'CHEMICAL', rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' }).price,

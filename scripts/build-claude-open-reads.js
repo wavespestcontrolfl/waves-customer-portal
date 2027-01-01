@@ -54,9 +54,10 @@ const READ_BY_HAND = [
 // Pricing > Margins and its Price check (owner "Yes, let Claude read these two screens." 2026-12-30). Both add up our own
 // tables. The scan stops early on them, so each was read to the end by hand on that day: `twilio` is only the check on
 // whose phone is the owner's, the SiteOne file only its list of products by service, and the transaction is read only.
+// `stripe-gap-guard` (read 2027-01-01) is only its list of payment methods that are not Stripe, for the card fees (visit-fees.js).
 // A write or any other outside service in the part the scan sees still shuts them.
 const MARGIN_SCREENS = new Set(['/admin/job-costs/margins', '/admin/job-costs/margins/price-check']);
-const MARGIN_SIGNAL_RE = /^(outside_service:(twilio|tech-scorecard-siteone-use)|write:transaction)$/;
+const MARGIN_SIGNAL_RE = /^(outside_service:(twilio|tech-scorecard-siteone-use|accounting\/stripe-gap-guard)|write:transaction)$/;
 
 const isMarginRead = (verdict, endpoint) => MARGIN_SCREENS.has(endpoint) && Array.isArray(verdict.signals)
   && verdict.signals.every(signal => SOFT_SIGNAL_RE.test(signal) || MARGIN_SIGNAL_RE.test(signal));

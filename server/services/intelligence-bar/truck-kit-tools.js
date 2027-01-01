@@ -26,12 +26,12 @@ Use for: "what tools are missing right now?", "any damaged tools?", "what did th
   },
   {
     name: 'get_equipment',
-    description: `The Equipment page: every truck, tool and machine we own, with who has it. Pass name for the ones that match; one match also gives its details, cost, warranty, what service is due next and its last maintenance. For a truck's miles today use get_truck_status.
-Use for: "do we have a folding hand truck?", "when was the van's oil last changed?", "what did the fogger cost?"`,
+    description: `The Equipment page: every truck, tool and machine we own, with who has it. Pass name for the ones that match; one match also gives its details (a truck's VIN, license plate, gas tank size, insurance and registration too), cost, warranty, what service is due next and its last maintenance. For a truck's miles today use get_truck_status.
+Use for: "do we own a leaf blower or a folding hand truck?", "what size is the van's gas tank?", "what is the truck's VIN?", "when was the last oil change?", "what did the fogger cost?"`,
     input_schema: {
       type: 'object', additionalProperties: false,
       properties: {
-        name: { type: 'string', minLength: 2, maxLength: 80, description: 'Part of its name, make, model or asset tag' },
+        name: { type: 'string', minLength: 2, maxLength: 80, description: 'Its name, make, model, asset tag or kind ("van"), or a word from its details ("VIN")' },
         include_gone: { type: 'boolean', description: 'Also the ones retired, sold or lost' },
       },
     },
@@ -86,9 +86,11 @@ async function getToolIssues() {
   };
 }
 
-const nameMatches = (words) => (q) => {
-  const like = `%${words.replace(/[\\%_]/g, '\\$&')}%`;
-  for (const column of ['e.name', 'e.make', 'e.model', 'e.asset_tag']) q.orWhereILike(column, like);
+// A truck's row may say neither "van" nor "truck".
+const NAMED = "concat_ws(' ', e.name, e.make, e.model, e.asset_tag, CASE WHEN e.category = 'vehicle' THEN 'van truck vehicle' END)";
+const DETAILS = `concat_ws(' ', ${NAMED}, e.notes, replace(e.specs::text, '_', ' '))`;
+const hasWords = (text, words) => (q) => {
+  for (const word of words.split(/\s+/)) q.whereRaw(`${text} ILIKE ?`, [`%${word.replace(/[\\%_]/g, '\\$&')}%`]);
 };
 const day = (value) => (value ? dateOnlyString(value) : null);
 
@@ -96,9 +98,9 @@ async function getEquipment({ name, include_gone: includeGone = false }) {
   const words = String(name || '').trim();
   const query = db('equipment as e').leftJoin('technicians as t', 't.id', 'e.assigned_to').leftJoin('equipment as v', 'v.id', 'e.assigned_vehicle_id')
     .orderBy('e.name').limit(LIST_MAX + 1).select('e.*', 't.name as technician', 'v.name as truck');
-  if (words) query.where(nameMatches(words));
   if (!includeGone) query.whereNotIn('e.status', GONE);
-  const rows = await query;
+  const named = words ? await query.clone().where(hasWords(NAMED, words)) : await query;
+  const rows = named.length || !words ? named : await query.clone().where(hasWords(DETAILS, words));
   if (words && rows.length === 1) return { equipment: await equipmentDetail(rows[0]) };
   return {
     count: Math.min(rows.length, LIST_MAX), ...(rows.length > LIST_MAX ? { more: true } : {}),
