@@ -455,7 +455,7 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
     let q = db('call_log as cl')
       .leftJoin('customers as c', 'cl.customer_id', 'c.id')
       .select(
-        'cl.*',
+        ...require('../services/call-checks').callColumns(req.query),
         'c.first_name',
         'c.last_name',
         'c.phone as customer_phone',
@@ -505,7 +505,7 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
       related_visits_status: relatedOutcomes.status,
       related_visits: relatedOutcomes.items,
     })) : decoratedCalls;
-    const callsWithRouting = (await require('../services/call-checks').withChecks(callsWithEvidence, req.query)).map((call) => ({
+    const callsWithRouting = callsWithEvidence.map((call) => ({
       ...call,
       routeDecision: mapRouteDecision(routeDecisionByCall.get(call.id)),
     }));
@@ -524,7 +524,7 @@ router.get('/admin/calls', adminAuthenticate, officeMessagesAccess, async (req, 
     };
 
     res.json({
-      calls: await callsForLogin(req, callsWithRouting),
+      calls: await require('../services/call-checks').withChecks(await callsForLogin(req, callsWithRouting), req.query),
       stats,
     });
   } catch (err) { next(err); }

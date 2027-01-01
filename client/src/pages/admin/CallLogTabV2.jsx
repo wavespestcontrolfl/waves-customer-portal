@@ -569,11 +569,14 @@ export function SandyTransferCard({ handoff }) {
 const OWN_LISTS = ["voicemail", "checks"]; // filters with their own list, not the call list
 const NO_ROWS = []; // one array, so playback does not re-read every transcript
 // The Check filter's own list: calls with an open check (call-checks.js), however old the call. Read when opened, and
-// again when a call changes (reload).
-function useChecksList(view, active) {
+// again when a call changes (reload). Its rows are short, so an opened call is read in full by its id; the last copy
+// stays up while a newer one loads.
+function useChecksList(view, active, opened) {
   const enabled = view === "checks" && active !== false;
   const [list, setList] = useState({ rows: null, error: false });
   const [tick, setTick] = useState(0);
+  const [full, setFull] = useState(() => new Map());
+  const askedRef = useRef(new Map());
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
@@ -582,7 +585,28 @@ function useChecksList(view, active) {
       .catch(() => { if (live) setList((prev) => ({ ...prev, error: true })); });
     return () => { live = false; };
   }, [enabled, tick]);
-  return { ...list, rows: list.rows || NO_ROWS, loading: !list.rows && !list.error, reload: () => setTick((n) => n + 1) };
+  useEffect(() => {
+    if (!enabled) return;
+    for (const row of list.rows || NO_ROWS) {
+      if (!opened.has(row.id) || askedRef.current.get(row.id) === row) continue;
+      askedRef.current.set(row.id, row);
+      const keep = (call) => {
+        if (askedRef.current.get(row.id) !== row) return;
+        if (!call) askedRef.current.delete(row.id); // asked again on Retry
+        setFull((prev) => new Map(prev).set(row.id, call || prev.get(row.id) || null));
+      };
+      adminFetch(`/ai/admin/calls?id=${encodeURIComponent(row.id)}`).then((d) => keep(d?.calls?.[0]), () => keep(null));
+    }
+  }, [enabled, list, opened]);
+  const rows = useMemo(() => (list.rows || NO_ROWS).map((row) => ({ ...row, ...full.get(row.id), loaded: full.get(row.id) })), [list.rows, full]);
+  return { ...list, rows, loading: !list.rows && !list.error, reload: () => setTick((n) => n + 1) };
+}
+
+// An opened call in the Check list: the whole call once it is here.
+function CheckedCall({ call, onRetry, children }) {
+  if (call.loaded) return children;
+  if (call.loaded === null) return <div className="px-4 pb-3"><ActionFeedback error onRetry={onRetry}>Could not load this call.</ActionFeedback></div>;
+  return <div className="px-4 pb-3 text-14 text-ink-tertiary" role="status">Loading…</div>;
 }
 
 const checkNames = (call) => (call.checks || []).map((code) => reasonLabel(code)).join(", ");
@@ -600,7 +624,7 @@ function ChecksQueue({ open, list, parts }) {
       {note}
       {list.rows.map((c) => (
         <CallRow key={c.id} {...parts.rowProps(c)} preview={checkNames(c)} strong name={parts.nameOf(c)} actions={[...parts.contactActions(c), ...parts.moreActions(c)]} status={callStatus(c, {})}>
-          {parts.renderOpened(c)}
+          {parts.opened.has(c.id) && <CheckedCall call={c} onRetry={list.reload}>{parts.renderOpened(c)}</CheckedCall>}
         </CallRow>
       ))}
     </div>
@@ -834,7 +858,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   // stutter the highlight.
   const [callsError, setCallsError] = useState(false);
   const voicemailList = useVoicemailList(view, active, calls);
-  const checks = useChecksList(view, active);
+  const checks = useChecksList(view, active, opened);
   const waiting = useWaitingCalls(!OWN_LISTS.includes(view) && active !== false);
   const syncedSegmentsById = useMemo(() => syncSegments(view === "voicemail" ? voicemailList.rows
     : [...checks.rows, ...waiting.rows, ...waiting.promisedRows, ...(callsError ? [] : calls), ...(callsError ? [] : sortedHistory?.rows || [])]),

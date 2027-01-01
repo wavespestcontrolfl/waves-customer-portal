@@ -13,12 +13,17 @@ const OLD = { id: "11111111-1111-4111-8111-111111111111", direction: "inbound", 
   customer_id: "cust-1", first_name: "Nora", last_name: "Older", review_status: "resolved", created_at: "2025-03-01T15:00:00Z", checks: ["email_bounce_reverify"] };
 const CARD = { id: "card-1", call_log_id: OLD.id, reason_code: "email_bounce_reverify", severity: "blocking", status: "open", payload: {}, summary: "The email bounced." };
 
+// The list sends a short row. The call's words come when it is opened.
+const WHOLE = { ...OLD, checks: undefined, transcription: "Agent: Thank you for calling Waves." };
+let openedCall;
+
 beforeEach(() => {
+  openedCall = () => [WHOLE];
   _resetAdminReadCacheForTests();
   vi.stubGlobal("fetch", vi.fn(async (url) => {
     const path = String(url);
     let body = {};
-    if (path.includes("/ai/admin/calls?")) body = { calls: path.includes("checks=1") ? [OLD] : [] };
+    if (path.includes("/ai/admin/calls?")) body = { calls: path.includes("checks=1") ? [OLD] : path.includes(`id=${OLD.id}`) ? openedCall() : [] };
     else if (path.includes("/admin/triage?")) body = { items: path.includes(`call_log_id=${OLD.id}`) ? [CARD] : [] };
     return { ok: true, status: 200, headers: new Headers(), json: async () => body };
   }));
@@ -61,4 +66,27 @@ it("loads the Check list once when opened, and once more on coming back to it", 
   rerender(page(true));
   await act(async () => {});
   expect(checkLoads()).toBe(2);
+});
+
+it("reads the whole call only when it is opened, and once", async () => {
+  const wholeReads = () => fetch.mock.calls.filter(([url]) => String(url).includes(`/ai/admin/calls?id=${OLD.id}`)).length;
+  render(page(true));
+  const row = await screen.findByRole("button", { name: /^Nora Older/ });
+  expect(wholeReads()).toBe(0);
+  fireEvent.click(row);
+  fireEvent.click(await screen.findByRole("button", { name: /Transcript/ }));
+  expect(screen.getByText(/Thank you for calling Waves/)).toBeInTheDocument();
+  fireEvent.click(row);
+  fireEvent.click(row);
+  await act(async () => {});
+  expect(wholeReads()).toBe(1);
+});
+
+it("says so when the opened call does not load, and tries again", async () => {
+  openedCall = () => [];
+  await openCheck();
+  expect(await screen.findByText("Could not load this call.")).toBeInTheDocument();
+  openedCall = () => [WHOLE];
+  fireEvent.click(screen.getByRole("button", { name: /Retry|Try again/ }));
+  expect(await screen.findByText("The email bounced.")).toBeInTheDocument();
 });

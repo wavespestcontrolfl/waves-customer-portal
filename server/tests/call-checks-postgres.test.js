@@ -1,7 +1,7 @@
 // The Check filter in Calls, on the real schema: which calls still have a check for the office.
 const { randomUUID } = require('crypto');
 const db = require('../models/db');
-const { whereCallChecks, withChecks } = require('../services/call-checks');
+const { callColumns, whereCallChecks, withChecks } = require('../services/call-checks');
 
 const SKIP = !process.env.DATABASE_URL;
 
@@ -51,5 +51,23 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await listed([dropped])).toEqual([]);
     await trx('call_commitments').insert({ call_log_id: dropped, party: 'waves', kind: 'callback', status: 'open', commitment_key: randomUUID(), description: 'Call back', source: 'ai', last_seen_generation: 2 });
     expect(await listed([dropped])).toEqual([dropped]);
+  });
+
+  test('a list row carries what the closed row shows, not the words of the call', async () => {
+    const id = await call([{ reason_code: 'name_review' }]);
+    await trx('call_log').where({ id }).update({
+      transcription: 'Agent: Hello. '.repeat(500), call_summary: 'A long summary', transcript_structured: JSON.stringify([{ text: 'Hello' }]),
+      metadata: JSON.stringify({ leadPhone: '+19415550102', live_transcription: { early_summary: { text: 'Words' } } }),
+      ai_extraction: JSON.stringify({ first_name: 'Pat', last_name: 'Sample', call_summary: 'A long summary' }),
+    });
+    const read = (query) => trx('call_log as cl').where('cl.id', id).select(...callColumns(query));
+    const [row] = await withChecks(await read({ checks: '1' }), { checks: '1' }, trx);
+    expect(row).toMatchObject({
+      id, direction: 'inbound', from_phone: '+19415550101', transcription: 'A',
+      metadata: { leadPhone: '+19415550102' }, ai_extraction: { first_name: 'Pat', last_name: 'Sample' }, checks: ['name_review'],
+    });
+    expect(JSON.stringify(row)).not.toMatch(/Hello|summary|Words/);
+    const [whole] = await withChecks(await read({}), {}, trx);
+    expect(whole.transcription).toHaveLength(7000);
   });
 });
