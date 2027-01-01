@@ -73,7 +73,7 @@ function labelOf({ name }) {
 }
 
 const HEADINGS = ["Recurring", "One-time", "Other"];
-const ALWAYS = ["Lawn", "Mosquito", "Pest", "Termite bait stations", "Tree and shrub"]; // a row under each heading we sell it under, visits or not
+const ALWAYS = ["Lawn", "Lawn fertilization", "Lawn fungus control", "Lawn pest control", "Lawn weed control", "Mosquito", "Pest", "Termite bait stations", "Tree and shrub"]; // a row under each heading we sell it under, visits or not
 
 /** `rows` have visits, `groups` are the headings with theirs (the server names each, margin-rows.js), and `idle` is what nobody had. A service with one line is that line, under the name of the service. */
 export function marginRows(services) {

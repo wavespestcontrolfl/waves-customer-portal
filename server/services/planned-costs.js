@@ -52,7 +52,7 @@ function priceStep(step, products, rows) {
   const targets = engine.parseVisitNutrientTargets(step.notes);
   const priced = names.map((name) => {
     const row = rows.find((stored) => [stored.protocolProductName, stored.productName].includes(name));
-    return { name, id: row?.productId, cost: costPer1000(products.get(row?.productId), row, targets) };
+    return { name, id: row?.productId, role: row?.role, cost: costPer1000(products.get(row?.productId), row, targets) };
   });
   return {
     per1000: priced.reduce((total, { cost }) => total + (cost || 0), 0),
