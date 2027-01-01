@@ -10,7 +10,9 @@ with the Team switch Can handle billing)
 - A technician records **cash or a check** only, as with any other payment.
 - Invoice makes the bill first, then sends it the way every invoice of theirs goes out, with the same checks. If it cannot be sent,
   the bill stays as a draft and the page says so.
-- The year covers every home on the account, so a customer with a home off their route stays with the office.
+- The year covers the whole account, so a customer who may have more than one home stays with the office. So does one on monthly
+  dues or with another recurring plan, which the year would stop billing, as in the office's own pop-ups.
+- A bill becomes a prepaid year only while **nothing is paid on it**, and the technician names the service it covers.
 - When the yearly price review already told the customer an amount, a technician charges that amount. Only the office can charge
   another.
 - The admins get a Billing bell with the amount for each one.

@@ -49,6 +49,12 @@ function takeBackItems({ inv, can, canCollect, canUndoPayment, isAdmin, busy, on
   ];
 }
 
+// A technician's bill becomes a prepaid year only while nothing is paid on it. One that is a year already still opens.
+function opensPrepay(inv, can, isAdmin) {
+  if (isAdmin) return true;
+  return !can.readOnly && !inv.active_payment_plan && (Boolean(inv.annual_prepay_status) || EDITABLE_STATUSES.has(inv.status));
+}
+
 function moreItems(props) {
   const { inv, can, isAdmin, on, pdf } = props;
   return [
@@ -56,7 +62,7 @@ function moreItems(props) {
     can.copyPayLink && { key: "link", label: "Copy link", onClick: () => on.copyLink(inv) },
     pdf && { key: "pdf", label: "Download PDF", onClick: () => window.open(pdf, "_blank", "noopener,noreferrer") },
     isAdmin && { key: "address", label: "Edit address", onClick: () => on.editAddress(inv) },
-    (isAdmin || !(can.readOnly || inv.active_payment_plan)) && { key: "prepay", label: inv.annual_prepay_term_id || inv.annual_prepay_status ? "Annual prepay ✓" : "Annual prepay", onClick: () => on.annualPrepay(inv) },
+    opensPrepay(inv, can, isAdmin) && { key: "prepay", label: inv.annual_prepay_term_id || inv.annual_prepay_status ? "Annual prepay ✓" : "Annual prepay", onClick: () => on.annualPrepay(inv) },
     ...takeBackItems(props),
   ];
 }

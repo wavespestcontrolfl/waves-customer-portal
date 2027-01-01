@@ -8,6 +8,10 @@ const db = require('../models/db');
 const { billingTech, money } = require('./tech-billing');
 const { lockedInvoiceCheck, namesEstimate, ring, ESTIMATE_NOTE } = require('./tech-invoices');
 const { homesVisited } = require('./customers/tech-customer-home');
+const { unsettledDispute } = require('./invoice-manual-payment');
+const { resolveForInvoice } = require('./payer');
+const { isInvoiceCollectibleStatus, invoiceAmountDue } = require('./invoice-helpers');
+const { dateOnlyString } = require('../utils/date-only');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 const refused = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
@@ -28,27 +32,39 @@ const REFUSAL = ['error', 'setupFeeRequired', 'setupFeeAmount', 'scheduledServic
 const officeAmount = ({ code, ...answer }) => (code === 'RENEWAL_AMOUNT_NOTICED'
   ? { ...answer, error: `${answer.error.split('. ')[0]}. Ask the office to charge anything else.` } : { code, ...answer });
 
-// The year covers every home on the account, so each one must be theirs.
-async function everyHomeTheirs(trx, req, customerId) {
-  const { visited, single } = await homesVisited(req, customerId, trx, { lock: true });
-  const homes = await trx('customer_properties').where({ customer_id: customerId, active: true }).pluck('id');
-  if (!single && (!homes.length || homes.length !== visited.length)) throw refused('This customer has a home off your route. Ask the office.');
+// The year covers the whole account. So nobody else may pay for the customer, even when this one visit is their own to pay, and
+// the account must provably be one home: a second one can be known only from a visit or an estimate.
+async function wholeAccountTheirs(trx, req, customerId) {
+  const { payerId } = await resolveForInvoice({ database: trx, customerId, throwOnError: true });
+  if (payerId) throw refused('Someone else pays this customer\'s invoices. Ask the office.');
+  const { single } = await homesVisited(req, customerId, trx, { lock: true });
+  if (!single) throw refused('This customer may have more than one home. Ask the office.');
 }
 
 // Undoing a year changes what every home owes, as making one does.
 async function refuseUnmark(trx, { annual_prepay_term_id: marked, customer_id: customerId }, req) {
   if (!marked) throw refused('This invoice is not a prepaid year any more. Open it again.');
-  await everyHomeTheirs(trx, req, customerId);
+  const term = await trx('annual_prepay_terms').where({ id: marked }).first('term_start');
+  if (req.body.customerId !== customerId || req.body.termStart !== dateOnlyString(term?.term_start)) throw refused('This prepaid year changed. Open the invoice again.');
+  await wholeAccountTheirs(trx, req, customerId);
 }
 
 // A bill of theirs becoming a prepaid year, for its own total. One that already is a year is the office's to change.
-async function refuseMark(trx, { id, annual_prepay_term_id: marked, total, customer_id: customerId }, req) {
+async function refuseMark(trx, invoice, req) {
+  const { id, annual_prepay_term_id: marked, total, customer_id: customerId, status, paid_at: paidAt } = invoice;
+  const coverageServiceType = String(req.body.coverageServiceType || '').trim();
   if (req.body.customerId !== customerId) throw refused('This invoice belongs to another customer now. Open it again.');
   if (marked) throw refused('This invoice is already a prepaid year. Ask the office to change it.');
+  // Money already on it was paid for something else, and would start the year at once.
+  if (paidAt || !isInvoiceCollectibleStatus(status) || invoiceAmountDue(invoice) !== Number(total) || await unsettledDispute(trx, invoice)) throw refused('This invoice has a payment on it. Ask the office to make it a prepaid year.');
+  // A year that names no service is not checked against the years they already have.
+  if (!coverageServiceType) throw refused('Choose the service this year covers.');
   if (await trx('payment_plans').where({ invoice_id: id, status: 'active' }).first('id')) throw refused('This invoice is on a payment plan. Ask the office.');
   if (Number(req.body.prepayAmount) !== Number(total)) throw refused('The prepaid amount is the invoice total. Open the invoice again.');
   if ([req.body.planLabel, req.body.coverageServiceType].some(namesEstimate)) throw refused(ESTIMATE_NOTE);
-  await everyHomeTheirs(trx, req, customerId);
+  await wholeAccountTheirs(trx, req, customerId);
+  // As before the customer page's own prepaid years: one must not silence monthly dues or another plan.
+  await require('./estimate-manual-acceptance').assertCustomer360NoConflictingPlanForPrepay(trx, { customerId, coverageServiceType, scheduledServiceId: invoice.scheduled_service_id, acquirePropertyLock: false });
 }
 
 // Once for a year that was saved: a refused one left no bill, and one whose answer then failed is told all the same.
@@ -73,7 +89,7 @@ const techAnnualPrepay = (name) => (req, res, next) => {
   req.techHold = async (trx, invoice) => {
     made = invoice.id;
     await theirs(trx, made);
-    await everyHomeTheirs(trx, req, customerId);
+    await wholeAccountTheirs(trx, req, customerId);
   };
   const send = res.json.bind(res);
   res.json = (answer) => {

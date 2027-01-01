@@ -204,10 +204,22 @@ describe("invoice row bar", () => {
     });
 
     it("can undo a prepaid year, not change it", async () => {
-      await openYear({ annual_prepay_status: "payment_pending" }, { annual_prepay: { planLabel: "Year" } });
+      await openYear({ annual_prepay_status: "payment_pending" }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01" } });
       expect(screen.getByLabelText("Plan label")).toBeDisabled();
       expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
-      expect(screen.getByRole("button", { name: "Remove annual prepay" })).toBeEnabled();
+      // It says whose year, and which one, this box showed.
+      fireEvent.click(screen.getByRole("button", { name: "Remove annual prepay" }));
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      const removal = () => fetch.mock.calls.find(([, options]) => options?.method === "DELETE");
+      await waitFor(() => expect(removal()).toBeTruthy());
+      expect(JSON.parse(removal()[1].body)).toEqual({ customerId: customer.id, termStart: "2026-03-01" });
+    });
+
+    it.each(["paid", "prepaid", "processing"])("does not make a %s bill a prepaid year", async (status) => {
+      await expandInvoice({ status, token: "synthetic" }, THEIRS);
+      // It was all that More would have held.
+      expect(offered()).toContain("Add files");
+      expect(screen.queryByRole("button", { name: "More actions" })).not.toBeInTheDocument();
     });
 
     it.each([["a third party pays", { payer_billed: true }], ["is held for the office", { chemical_review_hold: true }], ["belongs to a customer with no visit yet", { read_only: true }], ["may have gone out already", { status: "scheduled", review_hold: true }]])("offers nothing on a bill that %s", async (_, extra) => {

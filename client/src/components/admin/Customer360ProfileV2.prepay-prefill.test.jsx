@@ -75,7 +75,8 @@ describe('a technician who handles billing', () => {
 
   it.each([
     ['sends the bill once it is made', {}, [{ ok: true }], { delivery: { ok: true } }, 1],
-    ['says so when it could not be sent', {}, [{ error: 'No phone' }, 409], { delivery: { ok: false, error: 'No phone' } }, 1],
+    ['says so when it could not be sent', {}, [{ error: 'No phone' }, 409], { delivery: { ok: false, unknown: false, error: 'No phone' } }, 1],
+    ['does not call a lost answer a failure', {}, [{ error: 'Bad gateway' }, 502], { delivery: expect.objectContaining({ ok: false, unknown: true }) }, 1],
     ['sends nothing when a deposit paid it all', { settledByDepositCredit: true, sendNext: false }, [{}], { settledByDepositCredit: true }, 0],
   ])('%s', async (_what, made, sent, saved, sends) => {
     answers([services, ['/annual-prepay-invoice', { success: true, invoice: { id: 'inv-1' }, sendNext: true, ...made }, 201], ['/invoices/inv-1/send', ...sent]]);

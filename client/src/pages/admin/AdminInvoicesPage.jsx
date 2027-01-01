@@ -4457,6 +4457,7 @@ function AnnualPrepayModal({
     try {
       await adminFetch(`/admin/invoices/${invoice.id}/annual-prepay`, {
         method: "DELETE",
+        body: JSON.stringify({ customerId: invoice.customer_id, termStart: start }), // a technician's is held to the year this box showed
       });
       onSaved("Annual prepay removed");
     } catch (err) {

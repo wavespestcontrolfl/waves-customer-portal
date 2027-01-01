@@ -87,7 +87,7 @@ const ACTIONS = {
     bell: (term) => (term ? { what: 'annual prepay', did: `marked a prepaid year (${money(term.prepay_amount)})` } : null),
   },
   unprepay: {
-    act: 'remove the prepaid year from', body: [], answer: ['ok'], also: refuseUnmark,
+    act: 'remove the prepaid year from', body: ['customerId', 'termStart'], answer: ['ok'], also: refuseUnmark,
     bell: (refusal) => (refusal ? null : { what: 'annual prepay', did: 'removed the prepaid year' }),
   },
 };

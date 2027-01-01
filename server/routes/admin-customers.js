@@ -2116,8 +2116,8 @@ function mapAnnualPrepayTerm(term) {
 }
 
 // The Billing tab as a technician reads it, for the customer screen and the Intelligence Bar.
-const billingForTechnician = (req, customerId, officeTerms) => require('../services/customers/tech-customer-billing')
-  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi, officeTerms });
+const billingForTechnician = (req, customerId) => require('../services/customers/tech-customer-billing')
+  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi, annualPrepayTermSetupFeeFallback });
 
 function adminNotificationPrefsDbUpdates(body = {}, existing = {}) {
   const dbUpdates = {};
@@ -4055,7 +4055,7 @@ router.get('/:id', async (req, res, next) => {
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId, hideCodes: await codeHider(req, c.id) });
     const { billingPauseForTechnician, techCustomerAccount } = require('../services/customers/tech-customer-billing');
     const [billing, { payerName, ...account }] = await Promise.all([
-      billingForTechnician(req, c.id, payload.annualPrepayTerms),
+      billingForTechnician(req, c.id),
       techCustomerAccount(req, c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
     ]);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);

@@ -19281,7 +19281,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "VHdXmorvNfkrZhjXf7bCw6VsmI786p26Mvzig7ThV6k",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "tYhBF3NzT3-XycH5aLo839NaF8h06CpfhdmumiwvciM",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing bills, records or undoes a prepaid year: page test in client/src/pages/admin/AdminInvoicesPage.payer-actions.test.jsx, route tests in server/tests/tech-invoices-postgres.test.js.",
+        "reason": "Same endpoint and write for the office. The request now also names the customer and the start of the year the box showed, which the server checks for a technician. Intelligence Bar parity remains unsupported and unverified; no action capability is claimed."
+      }
     },
     {
       "id": "744567f598aa532ee2c2b990",

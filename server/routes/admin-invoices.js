@@ -2585,6 +2585,8 @@ router.post('/:id/annual-prepay', billingAccess(customerOfInvoice), techInvoiceA
         // invoice, so it finds the term this edit is actually about even
         // though the term id itself isn't known yet at this point.
         await AnnualPrepayRenewals.acquireTermiteGateAtEntry(trx, { invoiceIds: [invoice.id] });
+        // Before the overlap lock, as Customer 360 takes them: what a technician's check of the other plans holds.
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(invoice.customer_id)]);
         await trx.raw('SELECT pg_advisory_xact_lock(?, hashtext(?))', [ANNUAL_PREPAY_LOCK_NS, String(invoice.customer_id)]);
         await heldForTech(req, trx, invoice.id);
         // The term's owner comes from the LOCKED invoice row (Codex #3109
