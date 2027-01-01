@@ -429,7 +429,7 @@ async function resolveArrivalChannel(customerId, prefs, customer) {
     return require("./reminder-24h-channel").resolveTrackingChannel("tech_arrived_channel", stored, channelRow, prefs);
   } catch (e) {
     logger.warn(`[twilio] tech-arrived channel lookup failed for customer ${customerId}: ${e.message} — defaulting to SMS`);
-    return "sms";
+    return { channel: "sms", promoted: false };
   }
 }
 
@@ -454,7 +454,7 @@ function arrivalOccurrenceKey({ scheduledServiceId, scheduledDate, scheduledWind
 
 // The email leg. Honors the portal-wide email opt-out (a deterministic
 // "skipped" so fallbacks and classification treat it like a missing address).
-async function sendArrivalEmailLeg({ customerId, scheduledServiceId, scheduledDate, scheduledWindowStart, arrivedAt, techName, emailAllowed }) {
+async function sendArrivalEmailLeg({ customerId, scheduledServiceId, scheduledDate, scheduledWindowStart, arrivedAt, techName, emailAllowed, promoted, heldAllSms, callbackNumberHoldActive }) {
   if (!emailAllowed) return { ok: false, skipped: true, reason: "email_disabled" };
   try {
     const AppointmentEmail = require("./appointment-email");
@@ -463,6 +463,9 @@ async function sendArrivalEmailLeg({ customerId, scheduledServiceId, scheduledDa
       scheduledServiceId,
       techName,
       occurrence: arrivalOccurrenceKey({ scheduledServiceId, scheduledDate, scheduledWindowStart, arrivedAt, customerId }),
+      // An added (not picked) email leaves out a holder who turned visit notices off, except under the two holds
+      // where a text-only arrival already falls back to that holder's email.
+      skipOptedOutHolderFallback: promoted && !heldAllSms && !callbackNumberHoldActive,
     });
     // The template is archived (the migration's rollback / kill switch): a
     // deterministic refusal, not a transient failure — retrying can't change it.
@@ -2177,10 +2180,10 @@ const fallbackProvenanceStamp = (opts) => ({
       // module — this covers a test double that mocks appointment-reminders.js
       // without it, where "not held" is exactly today's pre-existing behavior.
       : false;
-    let channel = "sms";
+    let channel = "sms", promoted = false;
     try {
       const channelRow = await AppointmentReminders.resolveChannelPrefsRow(customerId, prefs, customer);
-      channel = require("./reminder-24h-channel").resolveTrackingChannel("en_route_channel", AppointmentReminders.apptChannel(channelRow?.en_route_channel), channelRow, prefs);
+      ({ channel, promoted } = require("./reminder-24h-channel").resolveTrackingChannel("en_route_channel", AppointmentReminders.apptChannel(channelRow?.en_route_channel), channelRow, prefs));
     } catch (e) {
       logger.warn(`[twilio] en-route channel lookup failed for customer ${customerId}: ${e.message} — defaulting to SMS`);
     }
@@ -2318,7 +2321,7 @@ const fallbackProvenanceStamp = (opts) => ({
       }
       return results.some((r) => r?.sent);
     };
-    const sendEnRouteEmail = async () => {
+    const sendEnRouteEmail = async (textDelivered = false) => {
       try {
         const AppointmentEmail = require("./appointment-email");
         const res = await AppointmentEmail.sendTechEnRouteEmail({
@@ -2328,7 +2331,9 @@ const fallbackProvenanceStamp = (opts) => ({
           etaMinutes,
           trackUrl: trackUrl || longTrackUrl,
           // One email per trip: a moved visit keeps its track token, so a key on the token alone
-          // would swallow the email of the next real trip.
+          // would swallow the email of the next real trip. An added (not picked) email leaves out a holder who
+          // turned visit notices off once the text landed; a failed text still falls back to that holder.
+          skipOptedOutHolderFallback: promoted && textDelivered,
           idempotencyKey: `appointment.en_route:${notificationEventKey || trackToken || customerId}`,
         });
         // A HELD email due to unreadable preferences has no retry lane on this
@@ -2389,8 +2394,7 @@ const fallbackProvenanceStamp = (opts) => ({
     // both — SMS and email; alert a human only when neither lands.
     if (channel === "both") {
       const delivered = smsAllowed ? await attemptSms() : false;
-      const emailRes = await sendEnRouteEmail();
-      const emailOk = !!emailRes?.ok;
+      const emailOk = !!(await sendEnRouteEmail(delivered))?.ok;
       if (!delivered && !emailOk) await alertUnreachable();
       return { success: delivered || emailOk, results, emailSent: emailOk };
     }
@@ -2467,7 +2471,7 @@ const fallbackProvenanceStamp = (opts) => ({
     // .tech_arrived_channel; account-level like the reminder channels). The
     // email leg was retired 2026-08-06 (#3247) and restored 2026-09-06 on the
     // owner's go.
-    const channel = await resolveArrivalChannel(customerId, prefs, customer);
+    const { channel, promoted } = await resolveArrivalChannel(customerId, prefs, customer);
     const smsAllowed = !!prefs?.sms_enabled;
     // Portal-wide email opt-out: AppointmentEmail sends on the
     // transactional_required stream and does not enforce this toggle itself
@@ -2572,7 +2576,7 @@ const fallbackProvenanceStamp = (opts) => ({
       scheduledWindowStart,
       arrivedAt,
       techName: customerTechName,
-      emailAllowed,
+      emailAllowed, promoted,
       // The SMS leg exists when texting is enabled and there is someone to
       // text. For email/both this decides whether an SMS miss is retryable
       // ("the leg existed and transiently failed") or deterministic.

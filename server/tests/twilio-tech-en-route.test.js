@@ -919,6 +919,38 @@ describe.each([
   });
 });
 
+// An account holder can turn visit notices off while a service contact still gets the text. The email sender leaves
+// that holder out only when told the email was added by the default.
+describe("an added email and a holder who turned visit notices off", () => {
+  const send = { en_route: () => TwilioService.sendTechEnRoute("cust-1", "Bryan", 12, "t"), arrived: () => TwilioService.sendTechArrived("cust-1", "Bryan", { scheduledServiceId: "svc-9" }) };
+  const NOTICES = {
+    en_route: ["tech_en_route", "en_route_channel", "GATE_EN_ROUTE_TEXT_AND_EMAIL", "sendTechEnRouteEmail"],
+    arrived: ["tech_arrived", "tech_arrived_channel", "GATE_TECH_ARRIVED_TEXT_AND_EMAIL", "sendTechArrivedEmail"],
+  };
+  afterEach(() => { delete process.env.GATE_EN_ROUTE_TEXT_AND_EMAIL; delete process.env.GATE_TECH_ARRIVED_TEXT_AND_EMAIL; });
+
+  test.each([
+    ["en_route", "added, text landed", "sms", true, true],
+    ["en_route", "added, text failed: the email backup stays", "sms", false, false],
+    ["en_route", "picked Text & Email", "both", true, false],
+    ["arrived", "added, text landed", "sms", true, true],
+    ["arrived", "added, text failed: there never was a backup", "sms", false, true],
+    ["arrived", "picked Text & Email", "both", true, false],
+  ])("%s, %s", async (notice, _case, stored, textLands, leavesHolderOut) => {
+    const [toggle, column, gate, emailSender] = NOTICES[notice];
+    jest.clearAllMocks();
+    db.mockReset();
+    process.env[gate] = "true";
+    getAppointmentContacts.mockReturnValue([{ phone: "+15551112222", name: "Sam", role: "primary" }]);
+    smsTemplates.getTemplate.mockResolvedValue("Hello Sam!");
+    sendCustomerMessage.mockResolvedValue({ sent: textLands });
+    db.mockReturnValueOnce(firstQuery({ id: "cust-1", first_name: "Sam", phone: "+15551112222" }))
+      .mockReturnValueOnce(firstQuery({ [toggle]: true, sms_enabled: true, [column]: stored, appointment_notify_primary: false }));
+    await send[notice]();
+    expect(AppointmentEmail[emailSender].mock.calls.map(([args]) => args.skipOptedOutHolderFallback)).toEqual([leavesHolderOut]);
+  });
+});
+
 test("a moved visit's next trip gets its own on the way email", async () => {
   jest.clearAllMocks();
   db.mockReset();

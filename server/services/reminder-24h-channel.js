@@ -114,15 +114,18 @@ function resolveChannelForRow(column, row, options = {}) {
  * The channel an "on the way" or "arrived" notice is sent on. `channel` is the
  * stored choice as the sender already normalized it; only a default Text can
  * change. `channelRow` is resolveChannelPrefsRow's answer, `prefs` the visit's row.
+ * `promoted`: the email was added by the default, not picked, so it must never
+ * reach an account holder who turned visit notices off (the 24h reminder's rule).
  */
 function resolveTrackingChannel(column, channel, channelRow, prefs) {
-  if (channel !== 'sms') return channel;
+  if (channel !== 'sms') return { channel, promoted: false };
   const row = { ...channelRow, sms_enabled: prefs?.sms_enabled, email_enabled: prefs?.email_enabled };
-  return resolveChannelForRow(column, row, {
+  const resolved = resolveChannelForRow(column, row, {
     hasEmail: channelRow?.__hasAccountEmail !== false,
     ownerEmailEnabled: channelRow?.email_enabled !== false,
     appPreferences: false, // a stored App choice the sender turned into Text stays Text
   });
+  return { channel: resolved, promoted: resolved === 'both' };
 }
 
 module.exports = {
