@@ -1031,6 +1031,8 @@ export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo
   }, [ctx]);
   // A product the technician adds: its row, this visit's strength and sprayers for it, and its amount when it is an outside spray.
   const addedRow = useCallback((product, visitMethod, { method = null, ...set } = {}) => {
+    const granule = ctx.rows.find((row) => row.bedDose && row.productId === product.id);
+    if (granule) return granule; // taken off and added back: the card's pounds again
     const row = productRow(product, { serviceType, common: commonById.get(String(product.id)), visitMethod: method || visitMethod, added: true, lane });
     const own = { ...row, ...(method && { methodInput: method }), ...set, ...mixFor(product, ctx), sprayers: sprayersFor(product, ctx) };
     return withOutsideSpray(ctx.houseMix || onPestLines(ctx) ? inOneUnit(own) : own, ctx, rowMethod(own, visitMethod));

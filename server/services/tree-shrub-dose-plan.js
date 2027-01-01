@@ -38,19 +38,24 @@ async function visitProperty(serviceId, dbh) {
   return { visit, propertyId, property };
 }
 
+// What the property's history says to skip today, one answer for the card and the Complete sheet. No history read: skip them all.
+const holdsFor = async ({ visit, propertyId, property }, keyed, bedBarrier, dbh) => (await filterTreeShrubDefaults({
+  db: dbh, scheduled: { ...visit, property_id: propertyId }, entries: keyed, bedBarrier, zone: inferTreeShrubOrdinanceZone(property),
+}).catch(() => ({ holds: keyed.map(({ name }) => ({ name, reason: 'Application history is unavailable; check before applying.' })) }))).holds;
+
 async function dosePlan(facts, cards, dbh) {
   const bedJob = isBedWeedJob(facts.serviceType);
   const keyOf = bedJob ? bedGranuleKey : dueKeyFor;
   const keyed = cards.filter((card) => !card.addOnKey)
     .map((card) => ({ productId: String(card.id), name: card.name, treeShrubKey: keyOf(card) })).filter((card) => card.treeShrubKey);
-  const { visit, propertyId, property } = await visitProperty(facts.serviceId, dbh);
+  const at = await visitProperty(facts.serviceId, dbh);
+  const { visit, propertyId, property } = at;
   if (!property) return null;
   const sizing = sizingFromPropertyRow(property) || {};
   const beds = await bedSizeOf(property, dbh).catch(() => ({ sqft: null, confirmed: false }));
   const palms = savedPalmSizes(property);
   const scheduled = { ...visit, property_id: propertyId };
-  const { holds } = await filterTreeShrubDefaults({ db: dbh, scheduled, entries: keyed, bedBarrier: bedJob || facts.bedBarrier, zone: inferTreeShrubOrdinanceZone(property) })
-    .catch(() => ({ holds: keyed.map(({ name }) => ({ name, reason: 'Application history is unavailable; check before applying.' })) }));
+  const holds = await holdsFor(at, keyed, bedJob || facts.bedBarrier, dbh);
   return {
     beds,
     palms,
@@ -78,16 +83,19 @@ async function dosePlanForCard(facts, cards, dbh = db) {
 
 // The most a label allows, lb per 1,000 sq ft: the Complete sheet asks for a second look above it.
 const BED_LABEL_MAX = { snapshot: 4.6, stonewall: 8.01 };
-/** The Complete sheet's products on a bed weed plan visit, each granule with the card's own rate, bed size and pounds. */
+/** The Complete sheet's products on a bed weed plan visit: what the card says to skip is off it, and each granule has the card's own rate, bed size and pounds. */
 async function withBedDoses(defaults, serviceId, dbh = db) {
   if (defaults.programKey !== 'bed_weeds') return defaults;
-  const { property } = await visitProperty(serviceId, dbh);
+  const at = await visitProperty(serviceId, dbh);
+  const { property } = at;
+  const keyed = defaults.products.map(({ name, ...product }) => ({ name, treeShrubKey: bedGranuleKey({ name, ...product }) })).filter((entry) => entry.treeShrubKey);
+  const holds = property ? await holdsFor(at, keyed, true, dbh) : [];
   const sqft = property ? (await bedSizeOf(property, dbh).catch(() => ({ sqft: null }))).sqft : null;
   const withDose = (product) => {
     const key = bedGranuleKey(product);
     return key ? { ...product, bedDose: { ratePer1000: BED_LB_PER_1000[key], maxPer1000: BED_LABEL_MAX[key], areaSqFt: sqft || null, lb: doseFor(key, sqft).lb ?? null } } : product;
   };
-  return { ...defaults, products: defaults.products.map(withDose) };
+  return { ...defaults, holds, products: defaults.products.filter(({ name }) => !holds.some((hold) => hold.name === name)).map(withDose) };
 }
 
 module.exports = { withBedDoses, dosePlanForCard, BED_CUPS };
