@@ -27,7 +27,7 @@ beforeEach(() => { mockRole = 'admin'; mockGetRealMargins.mockReset().mockResolv
 
 it('reads three months unless twelve are asked for', async () => {
   expect((await get()).status).toBe(200);
-  expect((await get('?months=12')).body).toEqual({ services: [], targetPct: 45, planned: [['goals'], { Flea: { visits: 4 } }, ['Flea Control Service']] });
+  expect((await get('?months=12')).body).toEqual({ services: [], targetPct: 45, planned: [['goals'], { byName: { Flea: { visits: 4 } } }, ['Flea Control Service']] });
   expect(mockGetRealMargins.mock.calls.map(([, options]) => options)).toEqual([{ months: 3 }, { months: 12 }]);
 });
 

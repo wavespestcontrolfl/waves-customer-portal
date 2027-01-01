@@ -18,7 +18,7 @@ const jobCosting = require('./job-costing');
 const featureGates = require('../config/feature-gates');
 const { marginHour } = require('./margin-goals');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
-const { lineOf, marginLines } = require('./margin-rows');
+const { lineOf, madeOf, marginLines } = require('./margin-rows');
 const { PLANNED_DRIVE_MINUTES, lawnSteps, pricedLawnProgram, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { detectServiceLine } = require('./service-report/service-line-configs');
@@ -262,16 +262,17 @@ async function plannedServices(db, { now = new Date() } = {}) {
 async function ownLawnsGoal(service, steps, { rate, spots, sign }) {
   const sizes = [...new Set(steps.map(({ lawn_sqft: lawn }) => lawn))];
   const prices = new Map(await mapInTurns(sizes, (lawn) => [lawn, quoted(service, lawn).price]));
-  const visits = steps.map(({ lawn_sqft: lawn, cents, ...visit }) => ({
-    price: prices.get(lawn), minutes: minutesOf(visit, lawn), spot: spots.get(visit.calendarMonth), cents,
+  const visits = steps.map(({ id, lawn_sqft: lawn, cents, ...visit }) => ({
+    id, price: prices.get(lawn), minutes: minutesOf(visit, lawn), spot: spots.get(visit.calendarMonth), cents,
   })).filter(({ price, minutes, spot, cents }) => price > 0 && minutes != null && spot != null && cents != null);
   if (!visits.length) return null;
   const each = (valueOf) => sum(visits, valueOf) / visits.length;
-  return { lawns: visits.length, should: basis({ price: each(({ price }) => price), minutes: each(({ minutes }) => minutes), products: each(({ cents, spot }) => cents / 100 + spot + sign) }, rate) };
+  return { ids: new Set(visits.map(({ id }) => id)), should: basis({ price: each(({ price }) => price), minutes: each(({ minutes }) => minutes), products: each(({ cents, spot }) => cents / 100 + spot + sign) }, rate) };
 }
 
-/** The lines of the screen (margin-rows.js), each lawn plan held to the lawns it was done on. `noGoal` counts its visits with no size or plan on file, which its goal leaves out. */
-async function besideMade(db, planned, byName, offered) {
+/** The lines of the screen (margin-rows.js), each lawn plan held to the lawns it was done on. `noGoal` counts its visits with no size or plan on file,
+ * which its goal leaves out. `planned` is what the others made, so a shortfall compares the goal with the same visits; null with none of them. */
+async function besideMade(db, planned, { byName, madeOver }, offered) {
   const lines = marginLines(planned, byName, offered);
   const plans = new Map(SERVICES.filter(({ lawnFreq }) => lawnFreq).map((service) => [service.key, service]));
   const yearly = new Map(lines.filter(({ forOwnLawns }) => forOwnLawns).flatMap(({ key, visitIds }) => visitIds.map((id) => [id, plans.get(key).lawnFreq])));
@@ -281,7 +282,8 @@ async function besideMade(db, planned, byName, offered) {
     if (!line.made || !forOwnLawns) return line;
     const ids = new Set(visitIds);
     const goal = await ownLawnsGoal(plans.get(line.key), steps.filter(({ id }) => ids.has(id)), forOwnLawns);
-    return { ...line, should: goal?.should || line.should, made: { ...line.made, noGoal: line.made.visits - (goal?.lawns || 0) } };
+    if (!goal) return { ...line, planned: null, made: { ...line.made, noGoal: line.made.visits } };
+    return { ...line, should: goal.should, planned: madeOf(madeOver(goal.ids)), made: { ...line.made, noGoal: line.made.visits - goal.ids.size } };
   });
 }
 

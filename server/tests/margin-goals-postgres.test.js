@@ -248,8 +248,8 @@ postgres('margin goals (live Postgres)', () => {
     await trx('scheduled_services').where({ customer_id }).update({ recurring_pattern: 'monthly' });
     await trx('customer_turf_profiles').insert({ customer_id, lawn_sqft: 6000, active: true, grass_type: 'st_augustine' });
     const goal = async () => {
-      const { byName } = await getRealMargins(trx, { now: NOW });
-      const { should, made } = (await besideMade(trx, await plannedServices(trx, { now: NOW }), byName, [])).find(({ key }) => key === 'lawn_12');
+      const real = await getRealMargins(trx, { now: NOW });
+      const { should, made } = (await besideMade(trx, await plannedServices(trx, { now: NOW }), real, [])).find(({ key }) => key === 'lawn_12');
       expect(made).toMatchObject({ visits: 1, noGoal: 0 });
       return should;
     };

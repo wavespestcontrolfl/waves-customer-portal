@@ -161,6 +161,25 @@ it("opens a service to both costs, its free visits and what its records miss", a
   expect(screen.getByText("6 of 40 without products")).not.toHaveClass("text-alert-fg");
 });
 
+it("counts a shortfall over the lawn visits that have a goal, and no others", async () => {
+  const lawn = fixture.planned.find(({ key }) => key === "lawn_12");
+  const basis = (kept) => ({ ...lawn.made, price: 100, labor: 0, drive: 0, products: 100 - kept, kept, marginPct: kept });
+  const of = (kept) => ({ ...lawn, should: basis(50), made: { ...basis(14), visits: 40, noGoal: 36 }, planned: { ...basis(kept), visits: 4 } });
+  const other = { ...lawn, key: "lawn_9", name: "9 visits", should: basis(80), made: { ...basis(70), visits: 12 }, planned: { ...basis(70), visits: 12 } };
+  const shown = async (services) => {
+    adminFetch.mockImplementation(() => answer({ ...fixture, planned: services }));
+    show();
+    const text = (await screen.findByRole("button", { name: /^Lawn/ })).textContent;
+    cleanup();
+    return text;
+  };
+  expect(await shown([of(50)])).toContain("40 visits50%14%");
+  expect(await shown([of(40)])).toContain("40 visits, $40 short50%14%");
+  // With its other plan: 4 visits at 50 and 12 at 80 should keep 73%, and fell $40 and $120 short.
+  expect(await shown([of(40), other])).toContain("52 visits, $160 short73%27%");
+  expect(await shown([{ ...of(40), planned: null }, other])).toContain("52 visits, $120 short80%27%");
+});
+
 it("shows the free returns a service caused, with their cost a visit", async () => {
   const [pest] = fixture.planned;
   adminFetch.mockImplementation(() => answer({ ...fixture, planned: [{ ...pest, made: { ...pest.made, returns: 3, returnsCost: 1.35 } }] }));

@@ -38,7 +38,8 @@ const NOT_A_FILTER_RE = /^(where\w*|orderBy\w*|select|clone|raw|trim)$/;
 // Calls the scan cannot follow, each read by hand: list checks on a constant, UTC date parts, files shipped with the
 // app, the sign-in check, the 60-second answer cache, savepoints around a read, address and price-row helpers, logging,
 // the text searches that turn an HTML email into text, the AI job list's own settings, the draft scores' tally, the pool
-// list's own address key, the newest count on each truck, rounding, and the date parts behind it.
+// list's own address key, the newest count on each truck, rounding, the date parts behind it, and the cost cards and pay rate of a day,
+// which tech-cost-rates.js selects one at a time or finds in the rows it has read.
 const READ_BY_HAND = [
   /#[A-Z][A-Z0-9_]*\.(includes|has|find|filter|some|every|map|get|indexOf)$/, /\.getUTC(Milliseconds|Seconds)$/,
   /#fs\.(readFileSync|readdirSync|existsSync)$/, /^middleware\/admin-auth\.js#jwt\.verify$/,
@@ -48,6 +49,7 @@ const READ_BY_HAND = [
   /^services\/newsletter-proof\.js#(bareEnd|closeAt|marker|ends\.<dynamic>)$/,
   /^services\/model-switchboard\.js#(lane\.geminiFoldsSystem|ref\.(allowed|fallbackModel))$/, /^routes\/admin-agents\.js#bucket$/,
   /^services\/prospects\/pool-customers\.js#keyOf$/, /^services\/truck-stock\.js#conn\.distinctOn$/,
+  /^services\/tech-cost-rates\.js#source\.(technicianCard|vehicleCard|technicianIdsNaming|payRate)$/, /^services\/open-time\.js#book\.(cardOf|ratesOf)$/,
   /^services\/inventory-units\.js#(toPrecision|positiveUnitWeightOz \(depth limit\))$/, /^utils\/datetime-et\.js#(etParts|etDateString) \(depth limit\)$/,
 ];
 
