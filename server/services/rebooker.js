@@ -3229,8 +3229,7 @@ class SmartRebooker {
         // the slot above and this scope are one snapshot, pinned by the CAS
         occurrence_service_type: service.service_type || null,
         occurrence_service_id: service.service_id || null,
-        occurrence_property_id: service.property_id || null,
-        occurrence_technician_id: service.technician_id || null,
+        occurrence_property_id: service.property_id || null, occurrence_technician_id: service.technician_id || null,
       });
       // An unassigned visit that gains a technician here closes its open
       // unassigned_overdue alerts in this transaction, as assignDispatchJob
@@ -5285,8 +5284,7 @@ class SmartRebooker {
       const scopeOf = (row) => ({
         occurrence_service_type: (row && row.service_type) || null,
         occurrence_service_id: (row && row.service_id) || null,
-        occurrence_property_id: (row && row.property_id) || null,
-        occurrence_technician_id: (row && row.technician_id) || null,
+        occurrence_property_id: (row && row.property_id) || null, occurrence_technician_id: (row && row.technician_id) || null,
       });
       const lockedAnchor = siblings.find((r) => String(r.id) === String(serviceId)) || service;
       // slot AND scope from the one locked anchor read (Codex #5669 r2 pre-push)
