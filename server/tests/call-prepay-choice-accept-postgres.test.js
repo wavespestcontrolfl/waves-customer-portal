@@ -3,7 +3,8 @@
  * (call-prepay-choice.db.test.js stubs the accept, so it could not see that the accept refused every card).
  * Everything runs inside one transaction that is rolled back. Made-up names, numbers and addresses only. Skips without DATABASE_URL.
  */
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 
 jest.setTimeout(60000);
 let mockConn;
