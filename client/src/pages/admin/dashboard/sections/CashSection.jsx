@@ -7,7 +7,7 @@ import {
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
 import BillingHealthPanel from "../BillingHealthPanel";
-import { KnownTile, KpiStrip, KpiTile } from "../KpiTile";
+import { KnownTile, KpiStrip, KpiTile, NumbersFailed } from "../KpiTile";
 import { billingHead } from "../section-headlines";
 
 // Two separate facts: work customers already paid for, and invoices nobody sent.
@@ -17,14 +17,14 @@ function PrepaidAndDraftTiles({ staleDrafts, buyerView }) {
     <>
       <KnownTile
         known={buyerView ? owed : 0}
-        label="Prepaid Owed"
+        label="Prepaid work owed"
         value={owed != null ? fmtMoneyCompact(owed) : "—"}
-        sub={owed == null ? "unavailable" : month ? `${fmtMonth(month)} snapshot` : "monthly snapshot"}
+        sub={owed == null ? null : month ? `${fmtMonth(month)} snapshot` : "monthly snapshot"}
       />
       <KpiTile
-        label="Unsent Drafts"
+        label="Unsent drafts"
         value={staleDrafts ? fmtMoneyCompact(staleDrafts.total) : "—"}
-        sub={staleDrafts ? `${staleDrafts.count} invoice${staleDrafts.count === 1 ? "" : "s"}, 3+ days old` : "unavailable"}
+        sub={staleDrafts ? `${staleDrafts.count} invoice${staleDrafts.count === 1 ? "" : "s"}, 3+ days old` : null}
         alert={staleDrafts?.count > 0}
       />
     </>
@@ -36,19 +36,19 @@ function MonthsOfCashTile({ forecast }) {
   if (!forecast) return null;
   const { months_of_cash: cash } = forecast;
   const months = (value) => (value == null ? "—" : value.toFixed(1));
-  return <KpiTile label="Months of Cash" value={months(cash?.months)} sub={cash ? cash.with_hire != null && `${months(cash.with_hire)} with the planned hire` : "balances not fully known"} />;
+  return <KpiTile label="Months of cash" value={months(cash?.months)} sub={cash ? cash.with_hire != null && `${months(cash.with_hire)} with the planned hire` : "balances not fully known"} />;
 }
 
 const AUTOPAY_UNIT = { recurring_plans: "recurring plans" };
 
 function autopaySub(billing) {
-  if (billing?.customerBase == null) return "unavailable";
+  if (billing?.customerBase == null) return null;
   const unit = AUTOPAY_UNIT[billing.autopayScope] || "customers";
   return `${billing.autopayCount} of ${billing.customerBase} ${unit}`;
 }
 
 function collectionSub(billing) {
-  if (!billing || billing.collectionFailed) return "unavailable";
+  if (!billing || billing.collectionFailed) return null;
   return `${fmtMoneyCompact(billing.collected)} / ${fmtMoneyCompact(billing.billed)} · ${billing.collectedCount}/${billing.issuedCount} paid`;
 }
 
@@ -62,7 +62,7 @@ function CollectionTiles({ kpis, kpiTargets, kpiHistory }) {
       <KnownTile
         {...tile}
         known={billing?.issuedCount === 0 && !billing.collectionFailed ? null : 0}
-        label="Collection Rate"
+        label="Collection rate"
         metricKey="collection_rate"
         n={billing?.issuedCount || null}
         value={pct(billing?.collectionRate)}
@@ -71,16 +71,16 @@ function CollectionTiles({ kpis, kpiTargets, kpiHistory }) {
       />
       <KpiTile
         {...tile}
-        label="AR Days"
+        label="Average days unpaid"
         metricKey="ar_days"
-        value={ar.days != null ? `${ar.days}d` : "—"}
-        sub={ar.open == null ? "unavailable" : `${fmtMoneyCompact(ar.open)} open · ${ar.overdueCount} overdue`}
+        value={ar.days != null ? `${ar.days} day${ar.days === 1 ? "" : "s"}` : "—"}
+        sub={ar.open == null ? null : `${fmtMoneyCompact(ar.open)} open · ${ar.overdueCount} overdue`}
         chart={{ kind: "bullet", value: ar.days }}
       />
       <KnownTile
         {...tile}
         known={billing?.customerBase === 0 ? null : 0}
-        label="Autopay Coverage"
+        label="On autopay"
         metricKey="recurring_autopay_pct"
         value={pct(billing?.autopayPct)}
         sub={autopaySub(billing)}
@@ -89,6 +89,9 @@ function CollectionTiles({ kpis, kpiTargets, kpiHistory }) {
     </>
   );
 }
+
+// The server answered, but could not read one of the numbers in the tiles.
+const cashFailed = ({ billing, ar }) => !billing || billing.collectionFailed || billing.customerBase == null || !billing.staleDrafts || ar.open == null;
 
 // CASH: are we collecting what we earned? Collections, and the autopay machinery that turns MRR into money. Late money is in
 // Invoices, and the cash forecast is in Banking.
@@ -106,6 +109,7 @@ export default function CashSection({
 }) {
   return (
     <DashboardSection id="cash" title="Cash">
+      <NumbersFailed failed={kpis && (cashFailed(kpis) || (!buyerView && !pending.buyerView))} what="cash" onRetry={onRetry} />
       <div className="mb-4 md:mb-5">
         <KpiStrip section="cash" loading={kpisLoading} error={kpisError} ready={!!kpis}>
           {kpis && (

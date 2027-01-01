@@ -8651,6 +8651,7 @@ module.exports._internals = {
   resolveBookingDuration,
   resolveCallbackDuration,
   normalizeBookingServiceKey,
+  slotBlockedByServicePolicy,
   bookingOfferLocationKey,
   idleMinutesAgainst,
   BOOKING_FUNNEL_SERVICE_DURATIONS,

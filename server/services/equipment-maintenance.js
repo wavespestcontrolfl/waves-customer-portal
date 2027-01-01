@@ -42,7 +42,7 @@ async function servicesDueOn(equipmentId, conn = db) {
  * Check all active maintenance schedules and flag overdue items.
  * Called nightly by equipment-crons.js.
  */
-async function checkMaintenanceDue() {
+async function checkMaintenanceDue(now = new Date()) {
   const tag = '[equipment-maintenance] checkMaintenanceDue';
   try {
     const schedules = await db('maintenance_schedules')
@@ -86,7 +86,8 @@ async function checkMaintenanceDue() {
       }
     }
 
-    await require('./service-due-bell').noteServiceDue(due.filter(({ alert }) => !openBefore.has(alert.id)));
+    const wasOpen = ({ alert }) => openBefore.has(alert.id);
+    await require('./service-due-bell').noteServiceDue(due.filter((item) => !wasOpen(item)), due.filter(wasOpen), now);
 
     // Check for follow-ups due
     const followUps = await db('maintenance_records')

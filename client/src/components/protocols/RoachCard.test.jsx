@@ -37,6 +37,8 @@ it("mixes Antapex by strength with one growth regulator", () => {
   expect(card("Growth regulator, same tank").getByText("1 fl oz")).toBeInTheDocument();
   expect(card("Growth regulator, same tank").getByText("Only if out of Gentrol")).toBeInTheDocument();
   expect(card("Do not").getByText("Use both growth regulators")).toBeInTheDocument();
+  expect(card("Do not").getByText("Keep the mix past 48 hours")).toBeInTheDocument();
+  expect(screen.queryByText(/overnight/)).not.toBeInTheDocument();
 });
 
 it("says what a gallon covers with each growth regulator", () => {
@@ -90,6 +92,8 @@ it("on the second visit sprays nothing without live roaches: what the technician
   fireEvent.click(screen.getByRole("button", { name: /^Live roaches/ }));
   expect(card("Before you spray").getByText("People and pets out")).toBeInTheDocument();
   expect(card("Do not").getByText("Add a growth regulator")).toBeInTheDocument();
+  expect(card("Do not").getByText("Keep the mix past 48 hours")).toBeInTheDocument();
+  expect(screen.queryByText(/overnight/)).not.toBeInTheDocument();
 });
 
 it.each([["German", GERMAN], ["vehicle", VEHICLE], ["second visit", SECOND]])("%s: no spray where there is gel bait", (_name, visit) => {

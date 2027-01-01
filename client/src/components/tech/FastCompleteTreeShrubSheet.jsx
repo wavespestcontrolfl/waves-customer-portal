@@ -79,9 +79,10 @@ import { useCustomerFromNote } from './TalkVisitLines';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { useStopPart } from './useStopPart';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import { LAWN, TREE_SHRUB } from '../../lib/finish-with-pest';
 import CloseoutExtras from './CloseoutExtras';
 import { BaitVisitResults, StaysOpen, baitVisitsWait, useBothSubmissions, useBothVisits, useWrapUpService } from './FastCompleteBothVisits';
-import { StopPages, StopSendFooter, TREE_SHRUB_PAGE, useLawnCatalog, useStopSheet } from './FastCompleteStopSheet';
+import { StopPages, StopSendFooter, firstPageOf, useLawnCatalog, useStopSheet } from './FastCompleteStopSheet';
 import { CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -612,7 +613,7 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   // `service.alsoFinish`: the same stop's lawn visit, on its own page of this sheet (owner 2027-01-01).
   const both = useBothVisits({ service, request, operatorId, useContext: useSheetContext });
   const { ctx } = both;
-  const lawnCatalog = useLawnCatalog(!!service?.alsoFinish, request);
+  const lawnCatalog = useLawnCatalog(!!service?.alsoFinish?.some(({ typedType }) => typedType === LAWN), request);
   const submission = useBothSubmissions(both, useFastCompleteSubmit({
     base, request: both.send, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'tree_shrub', stageLoading: stageWaitingForContext(ctx, service),
   }));
@@ -711,6 +712,8 @@ function useStockCheck({ rows, ctx, products, locked }) {
   return { short: !!short, button };
 }
 
+const FIRST_PAGE = firstPageOf(TREE_SHRUB);
+
 // The visit's own sheet: the customer, the note, the pages and the button.
 function TreeShrubVisit({ service, request, ctx, phase1, locked, dictationPending, submission, form, setField, appendNote, dictating, sheet, work, wrapUp, tipAndPost, warnings, previewGuard, picker, stock, held, submit }) {
   return (
@@ -772,7 +775,7 @@ export function TreeShrubForm({ stop, tipRequest, service, operatorId, lawnCatal
   // Each dictated chunk joins what is already in the box.
   const dictating = useDictationSources(onDictationPending);
   // The same stop's lawn visit has its own page beside this one.
-  const sheet = useStopSheet({ first: TREE_SHRUB_PAGE, ctx, recordState: {}, service, note: form.note, setForm, forms: { products: lawnCatalog, request, operatorId, submissions: submission.forms, isMobile, dictationPending, onDictationPending, onOverlay } });
+  const sheet = useStopSheet({ first: FIRST_PAGE, ctx, recordState: {}, service, note: form.note, setForm, forms: { products: lawnCatalog, request, operatorId, submissions: submission.forms, isMobile, dictationPending, onDictationPending, onOverlay } });
   const { onNote: appendNote } = stop || sheet;
   const tipAndPost = useTipAndPost({ service, request: tipRequest, form, setForm });
   const photos = usePhotoSlots({ base, request });

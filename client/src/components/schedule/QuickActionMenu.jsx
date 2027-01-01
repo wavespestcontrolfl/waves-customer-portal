@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { Link } from 'react-router-dom';
-import { Link2, Navigation, UserRound, XCircle } from 'lucide-react';
 import { Button, UiSurface } from '../ui';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -21,7 +20,6 @@ import { cancelPermissionsFor } from './visitActions';
 export const MENU_SETTLE_MS = 350;
 
 const rowClass = 'flex items-center gap-3 w-full min-h-12 text-left px-3 py-2 text-14 font-medium text-[color:var(--waves-ocean)] border-0 no-underline rounded-[10px] hover:bg-surface-hover aria-expanded:bg-[var(--waves-ice)] u-focus-ring';
-const iconProps = { size: 18, strokeWidth: 1.8, className: 'shrink-0', 'aria-hidden': true };
 // Quick links make a link for this visit's customer: Text opens the message sheet with it in the draft
 // (useStopQuickLinks), Code shows it for the customer to scan. A technician has Text only once the server says it is on.
 const REVIEW_REQUEST = 'review_request';
@@ -59,10 +57,8 @@ function QuickLinksGroup({ service, office, href, settled, onQuickLink, linkPend
           </div>
         );
       })}
-      <Link to={href} className={rowClass} onClick={onAllLinks}>
-        <Link2 {...iconProps} />
-        All quick links{' '}
-        <span className="ml-auto text-14 font-normal text-ink-secondary">in Messages</span>
+      <Link to={href} className={`${rowClass} !px-1`} onClick={onAllLinks}>
+        All quick links
       </Link>
       {linkNotice && <div role="status" className="px-3 py-2 text-14 text-ink-primary">{linkNotice}</div>}
       {linkError && <div role="alert" className="px-3 py-2 text-14 text-alert-fg">{linkError}</div>}
@@ -101,14 +97,14 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
   };
   return (
     <div role="group" aria-label="Visit tools" className="rounded-[14px] bg-[var(--surface-primary)] p-1" onClickCapture={panel ? guardChoice : undefined}>
-      {tools.map(({ label, Icon, onOpen }) => (
+      {tools.map(({ label, onOpen }) => (
         <button key={label} type="button" className={rowClass} onClick={rowAction(onOpen)}>
-          <Icon {...iconProps} /> {label}
+          {label}
         </button>
       ))}
       {technicians.length > 0 && (
         <button type="button" className={rowClass} aria-expanded={panel === 'tech'} onClick={toggle('tech')}>
-          <UserRound {...iconProps} /> Technician
+          Technician
           <span className="ml-auto min-w-0 text-right text-ink-secondary font-normal">{visit.technicianName}</span>
         </button>
       )}
@@ -120,7 +116,7 @@ function DayStopActions({ actions, rowAction, settled, settledSince, onClose }) 
       )}
       {onEnRoute && (
         <button type="button" className={rowClass} aria-expanded={panel === 'route'} onClick={toggle('route')}>
-          <Navigation {...iconProps} /> En route
+          En route
         </button>
       )}
       {panel === 'route' && onEnRoute && (
@@ -209,7 +205,7 @@ export default function QuickActionMenu({ service, office, canCancel, dayActions
         )}
         {canCancelVisit && (
           <Button variant="ghost" className="w-full" onClick={rowAction(() => onCancel(service))}>
-            <XCircle {...iconProps} /> Cancel appointment
+            Cancel appointment
           </Button>
         )}
       </UiSurface>
