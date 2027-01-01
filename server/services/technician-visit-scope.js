@@ -600,15 +600,16 @@ function technicianCardOnFileVisitOk(actor, row) {
 // Card on file charges the booked visit only (Codex security #7587): every positive line must be one
 // the server built from the visit (its primary line, its booked add-ons, its price top-up). A line
 // added at checkout (extraLineItems: free description and price) needs the customer at the door, so
-// it is Tap to Pay or manual card. Discount lines (negative) are fine.
+// it is Tap to Pay or manual card. So does a bill whose lines a technician changed (`off_booking`, tech-invoices.js).
+// Discount lines (negative) are fine.
 function invoiceChargesBookedVisitOnly(invoice) {
   const visitId = String(invoice?.scheduled_service_id || '');
   if (!visitId) return false;
-  const booked = (clientId) => clientId === `scheduled_${visitId}_primary`
+  const isBooked = (clientId) => clientId === `scheduled_${visitId}_primary`
     || clientId.startsWith(`scheduled_${visitId}_addon_`)
     || clientId === `scheduled_price_topup_${visitId}`;
   const lines = invoiceLines(invoice.line_items);
-  return !!lines && lines.every((line) => !(Number(line?.amount) > 0) || booked(String(line?.client_id || '')));
+  return !!lines && lines.every((line) => !(Number(line?.amount) > 0) || (!line.off_booking && isBooked(String(line.client_id || ''))));
 }
 
 // invoices.line_items is jsonb (an array) or, on old rows, JSON text. Missing or unreadable = null,

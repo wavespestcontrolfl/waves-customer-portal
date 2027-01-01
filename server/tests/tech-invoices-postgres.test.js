@@ -89,6 +89,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     }
     return titles;
   };
+  const told = async (words) => (await db('notifications').whereRaw("metadata->>'technicianId' = ?", [me.id])).some((bell) => words.test(JSON.stringify(bell)));
   // An edit as the form sends it: with what it was opened on.
   const change = async (invoice, body) => call('PUT', `/invoices/${invoice.id}`, { edit_version: (await call('GET', `/invoices/${invoice.id}?full=1`)).body.updated_at, ...body });
   const upload = () => { const form = new FormData(); form.append('attachments', new Blob(['%PDF-1.4 x']), 'note.pdf'); return form; };
@@ -612,6 +613,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(saved.title).not.toBe('Mine now');
     expect(saved.line_items[0]).not.toHaveProperty('cost');
     expect(await bells(1)).toEqual([expect.stringMatching(/created invoice/)]);
+    expect(await told(/billed \$90\.00 on invoice/)).toBe(true);
     expect(sent).toEqual([]);
 
     const theirs = await bill((await person('technician')).id);
@@ -619,6 +621,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await call('POST', '/invoices', newBill(customerId, { serviceRecordId: elsewhere }))).status).toBe(404);
     for (const customerIds of [theirs.customer_id, [customerId], undefined]) expect((await call('POST', '/invoices', newBill(customerIds))).status).toBe(404);
     expect((await call('POST', '/invoices', newBill(customerId, { notes: `accepted estimate #${randomUUID()}` }))).status).toBe(409);
+    expect((await call('POST', '/invoices', newBill(customerId, { notes: 'x Auto-generated from accepted estimate #x' }))).status).toBe(409);
     const homes = await db('customer_properties').insert([
       { customer_id: customerId, label: 'Main', is_primary: true, active: true, address_line1: '1 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
       { customer_id: customerId, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
@@ -653,6 +656,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(Object.keys(answer.body).sort()).toEqual(['customer_id', 'due_date', 'id', 'invoice_number', 'scheduled_send_at', 'status', 'total']);
     expect(await row('invoices', mine.id)).toMatchObject({ total: '45.00', notes: 'Gate was open', title: null, tax_amount: '0.00' });
     expect(await bells(1)).toEqual([expect.stringMatching(/changed invoice/)]);
+    expect(await told(/made changes \(\$45\.00\) on invoice/)).toBe(true);
 
     // The note that ties a bill to its estimate is not shown, so saving the form does not wipe it.
     const minted = await draft({ notes: 'Auto-generated from accepted estimate #x' });
@@ -687,10 +691,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const mine = await draft();
     const tied = await draft({ notes: `Setup fee from accepted estimate #${randomUUID()}` });
     const before = [await kept(mine), await kept(tied)];
-    for (const lines of [null, [], '[]', {}, [{}], [null], [{ ...LINE, unit_price: 0, amount: 0 }], [{ ...LINE, _kind: 'discount' }]]) expect((await change(mine, { line_items: lines })).status).toBe(409);
+    for (const lines of [null, [], '[]', {}, [{}], [null], [{ ...LINE, unit_price: 0, amount: 0 }], [{ ...LINE, _kind: 'discount' }], [{ ...LINE, quantity: 0 }], [{ ...LINE, unit_price: 0.001, amount: 0 }], [LINE, { ...LINE, client_id: 'li_3', unit_price: -45, amount: -90 }], [{ ...LINE, client_id: `scheduled_${randomUUID()}_primary` }]]) expect((await change(mine, { line_items: lines })).status).toBe(409);
     expect((await change(mine, { notes: `accepted estimate #${randomUUID()}` })).status).toBe(409);
     for (const notes of ['Changed', null]) expect((await change(tied, { notes })).status).toBe(409);
     expect([await kept(mine), await kept(tied)]).toEqual(before);
+    expect((await change(mine, { notes: 'x Auto-generated from accepted estimate #x' })).status).toBe(409);
     expect((await change(tied, { notes: tied.notes, due_date: '2030-01-05' })).status).toBe(200);
 
     // A bill that charges for a home they do not visit is the office's, and no line can be put on that home.
@@ -724,6 +729,23 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await row('invoices', late.id)).notes).toBe('From the office');
   });
 
+  test('a visit\'s own line keeps its id, and its card on file is no longer theirs to charge once they change the bill', async () => {
+    const { invoiceChargesBookedVisitOnly: bookedOnly } = require('../services/technician-visit-scope');
+    const visit = { id: randomUUID() };
+    const booked = { ...LINE, client_id: `scheduled_${visit.id}_primary` };
+    const invoice = await draft({ line_items: JSON.stringify([booked]) });
+    const charges = async () => bookedOnly({ ...await row('invoices', invoice.id), scheduled_service_id: visit.id });
+    expect(await charges()).toBe(true);
+    expect((await change(invoice, { notes: 'Treated the yard' })).status).toBe(200);
+    expect(await charges()).toBe(true);
+    for (const price of [500, 45]) {
+      expect((await change(invoice, { line_items: [{ ...booked, unit_price: price, amount: price * 2, off_booking: false }] })).status).toBe(200);
+      expect((await row('invoices', invoice.id)).line_items[0].client_id).toBe(booked.client_id);
+      expect(await charges()).toBe(false);
+    }
+    expect((await call('GET', `/invoices/${invoice.id}?full=1`)).body).toMatchObject({ can_edit: true, line_items: [expect.not.objectContaining({ off_booking: true })] });
+  });
+
   test('a discount typed by hand is saved as the form showed it', async () => {
     const [kind] = await db('discounts').insert({ discount_key: `synthetic_${randomUUID().slice(0, 8)}`, name: 'Synthetic custom', discount_type: 'variable_amount', amount: 0, is_active: true }).returning('*');
     try {
@@ -755,6 +777,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(JSON.stringify(answer.body)).not.toMatch(new RegExp(mine.token));
     expect(await row('invoices', mine.id)).toMatchObject({ status: 'scheduled', scheduled_request_review: false });
     expect(await bells(1)).toEqual([expect.stringMatching(/scheduled invoice/)]);
+    expect(await told(/set \$\d+\.00 to send/)).toBe(true);
     const late = await draft();
     const lock = require('../services/invoice').lockInvoiceOwnershipRows;
     const spy = jest.spyOn(require('../services/invoice'), 'lockInvoiceOwnershipRows').mockImplementationOnce(async (...args) => { await giveAway(late); return lock(...args); });

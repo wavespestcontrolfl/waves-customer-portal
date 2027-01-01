@@ -12,6 +12,8 @@ The Invoices page of one customer gains **Invoice**, and a bill's More list gain
   review, annual prepay, a bill with a card payment under way, and a bill whose lines hold something the form does not show.
 - A bill that came from an accepted estimate keeps its link to that estimate when a technician edits it. They do not see that note, and the form has no Notes box for that bill.
 - A bill that charges for a home off the technician's route is the office's to edit, and they cannot put a charge on that home.
+- Once a technician has changed what an invoice charges for, no technician can charge the customer's saved card for it from the visit: that covers the booked visit at its booked price. Tap to Pay, cash and the office still work.
+- An invoice always leaves something to pay.
 - A form left open does not undo what the office changed since: the save is refused and the bill opens again as it is now.
 - A send set for later goes out at its time even if the customer has moved to another technician: it is the business's bill. The
   sender checks again who pays, a dispute, a hold and what is still owed.

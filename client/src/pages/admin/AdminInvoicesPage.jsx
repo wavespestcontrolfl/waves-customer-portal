@@ -318,7 +318,8 @@ function NoteField({ label = "Note (optional)", value, onChange, max, rows = 2, 
 async function searchInvoiceServices(query, office) {
   if (office) return (await adminFetch(`/admin/services?search=${encodeURIComponent(query)}&is_active=true&picker=1&limit=10`)).services || [];
   const { groups } = await adminFetch("/admin/schedule/services-dropdown");
-  const items = (groups || []).flatMap(({ category, items: list }) => list.map((item) => ({ ...item, service_key: item.serviceKey, category: item.serviceCategory || category })));
+  // What is sold now, as where a visit is booked.
+  const items = (groups || []).flatMap(({ category, items: list }) => list.filter((item) => item.id && !item.retiredForSale).map((item) => ({ ...item, service_key: item.serviceKey, category: item.serviceCategory || category })));
   return filterAndRankServices(items, query, { includeDescription: false }).slice(0, 10);
 }
 // AI writing (it costs money) and another customer are the office's; a review is asked for from the visit.

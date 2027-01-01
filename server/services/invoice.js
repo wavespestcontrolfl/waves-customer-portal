@@ -6696,14 +6696,14 @@ function emailOnlyExtraGuards(emailOnly, expectedVersion, expectedRecipients) {
 
 // What an edit locks before the invoice row: the dues month, then (`hold`, a technician's edit) everything that says who pays
 // the invoice, refusing one they may not change. Returns the customer whose dues month is held.
-async function takeEditLocks(client, existing, { duesLockMonth, hold }) {
+async function takeEditLocks(client, existing, { duesLockMonth, hold, data }) {
   let customerId = existing.customer_id;
   if (duesLockMonth) {
     const freshOwner = await client("invoices").where({ id: existing.id }).first("customer_id");
     if (freshOwner?.customer_id) customerId = freshOwner.customer_id;
     await acquireMembershipDuesMonthLock(client, customerId, duesLockMonth);
   }
-  if (hold) await hold(client);
+  if (hold) await hold(client, data);
   return customerId;
 }
 
@@ -11951,7 +11951,7 @@ const InvoiceService = {
       // row lock) whenever either side carries a marker.
       // The owner comes from a fresh UNLOCKED read (a customer merge may have
       // repointed the invoice since `existing` was read); the lock stays first.
-      const duesLockCustomerId = await takeEditLocks(client, existing, { duesLockMonth, hold });
+      const duesLockCustomerId = await takeEditLocks(client, existing, { duesLockMonth, hold, data });
       // Serialize against in-flight dun sends: lock the invoice row FIRST.
       // fireStep's claim transaction locks this same row before stamping
       // touch_claimed_at, so one of the two strictly precedes the other —

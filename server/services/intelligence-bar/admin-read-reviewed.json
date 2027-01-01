@@ -1345,7 +1345,7 @@
         "shared/search-period.cjs#iso (depth limit)",
         "shared/search-period.cjs#ms (depth limit)"
       ],
-      "hash": "bf34667d1562e97cba2ba45468f4e088"
+      "hash": "f43138864e1fefe7c9ce8a3172ccbef4"
     },
     {
       "endpoint": "/admin/invoices/:id",
@@ -1481,7 +1481,7 @@
         "services/visit-completion-packets.js#trx.forShare",
         "utils/datetime-et.js#etParts (depth limit)"
       ],
-      "hash": "7758a2440b5e4668e2cbf1a996f51512"
+      "hash": "9a5d6ee855a03c590ca99e82d9ce692c"
     },
     {
       "endpoint": "/admin/invoices/:id/attachments",

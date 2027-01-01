@@ -166,7 +166,7 @@ describe("invoice row bar", () => {
       const real = fetch.getMockImplementation();
       fetch.mockImplementation(async (input, options) => (String(input).includes(`/admin/customers/${customer.id}?view=booking`)
         ? response({ customer: { id: customer.id, firstName: "Avery", lastName: "Example", phone: customer.phone, tier: null, propertyType: "residential" } })
-        : String(input).endsWith("/schedule/services-dropdown") ? response({ groups: [{ category: "mosquito", items: [{ id: "s1", name: "Mosquito treatment", base_price: 45, serviceKey: "mosquito", serviceCategory: "mosquito" }] }] }) : real(input, options)));
+        : String(input).endsWith("/schedule/services-dropdown") ? response({ groups: [{ category: "mosquito", items: [{ name: "Mosquito fallback", base_price: 1 }, { id: "s0", name: "Mosquito retired", base_price: 1, retiredForSale: true }, { id: "s1", name: "Mosquito treatment", base_price: 45, serviceKey: "mosquito", serviceCategory: "mosquito" }] }] }) : real(input, options)));
     };
 
     // Linked, and not in the list itself.
