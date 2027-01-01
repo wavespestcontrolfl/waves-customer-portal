@@ -9,8 +9,8 @@
  *     route simulation on the free GPS-fitted drive clock proves every stop
  *     arrives inside its 2-hour window with at least ARRIVAL_MARGIN_MIN (15)
  *     minutes of cushion.
- *   - Since 2026-12-24 ("ok do it") no automatic mover puts two CUSTOMERS in one hour (allSameCustomer); these rules
- *     decide whether a pair that is already there is legal.
+ *   - The night tools may make such a pair of two customers again (owner 2026-12-31, "I'm going to remove the all
+ *     restrictions"; it replaced the 2026-12-24 one customer per hour).
  *   - Only standard <=60-min ungrouped stops may share an hour; longer jobs
  *     (>60 min booked span or planned work), grouped visits (visit_id),
  *     v2 combined allocations, live holds, unassigned rows, and booked
@@ -211,15 +211,6 @@ function isHardConflictRow(row, techId) {
   if (isHoldStop(row)) return true;
   if (row.visit_id != null || allocationKey(row)) return true;
   return false;
-}
-
-/**
- * ONE CUSTOMER PER HOUR (owner 2026-12-24, "ok do it": "the night scheduler goes back to one customer per hour"). An
- * automatic mover may put a visit in an hour other visits hold only when they are the SAME customer's (two homes close
- * together). A pair already in one hour stays legal: the rules above still judge it, so no day is forced to change.
- */
-function allSameCustomer(rows, customerId) {
-  return customerId != null && rows.every((r) => r.customer_id != null && String(r.customer_id) === String(customerId));
 }
 
 /**
@@ -948,7 +939,6 @@ module.exports = {
   canShareHour,
   packingPolicyForTech,
   isHardConflictRow,
-  allSameCustomer,
   isSamePremiseSameHourPartner,
   coVisitSpillsIntoBlock,
   collapsePhysicalStops,

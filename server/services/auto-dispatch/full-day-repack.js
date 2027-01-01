@@ -19,7 +19,7 @@
  *   4. Locks & prefs: obeys unified nightly locks (explicit customer_asked_time,
  *      Waves Assessment, staff locks, 24.25h freeze, 24h reminder sent/off, +0..+2h
  *      told-hour caps, co-visit pairs, customer prefs, mowing days, blackouts,
- *      bounce-guard, tech absences/work-days, south-day-kept, Sunday budget, change cap).
+ *      bounce-guard, tech absences/work-days, Sunday budget, change cap).
  *   5. Spend guard ($0 extra spend):
  *      - `shadow` mode (and `dry_run`): ZERO DB writes, ZERO Google road calls,
  *        ZERO AI proofreader calls. Logs structured watch-only metrics only.
@@ -37,7 +37,6 @@ const { neighborMovesRespectPackageHalfDay } = require('./package-followup-guard
 const { checkHardDateBounds, movedRowsSplitSameHouse } = require('./placement-guards');
 const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
-const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
 const { scoreAppointmentPlacement } = require('./scoring');
 const candidateSlots = require('./candidate-slots');
@@ -713,7 +712,7 @@ async function isRainBlockedDest(run, service, destDate) {
   return rainTerm.isForecastWetDestination(run.rainTerm, service, destDate, run.today || run.nowDate);
 }
 
-async function passesDestDateFilters({ entry, destDate, origDate, southRule, env, run, blackoutCache }) {
+async function passesDestDateFilters({ entry, destDate, origDate, env, run, blackoutCache }) {
   const { service, prefs, ctx } = entry;
   if (destDate === origDate) return false;
   if (!flexTier.flexWindowAdmits(ctx.tierWindow, origDate, destDate)) return false;
@@ -722,7 +721,6 @@ async function passesDestDateFilters({ entry, destDate, origDate, southRule, env
   if (!sundayAllowed(service, destDate, run)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, destDate)) return false;
   if (skipsWeekendDay(service, destDate, prefs)) return false;
-  if (southDayKept.blocks(destDate, southRule, service.technician_id)) return false;
   if (!passesPrefsDestDate(service, prefs, destDate)) return false;
   if (await isRainBlockedDest(run, service, destDate)) return false;
   return !(await checkBlackoutCached(destDate, blackoutCache));
@@ -876,14 +874,13 @@ async function evaluateEntryCandidates(entry, env, run, caches) {
   const { pref, source: candPrefSource } = buildCandidatePref(prefs);
   const serviceWithRamp = withTechRamp(service, run);
   const candStop = makeCandidatePlannerStop(serviceWithRamp, geo, pref);
-  const southRule = await southDayKept.ruleFor(service, ctx);
   const dateFrom = ctx.tierWindow.dateFrom < run.today ? run.today : ctx.tierWindow.dateFrom;
   const dateTo = ctx.tierWindow.dateTo > run.lookaheadEnd ? run.lookaheadEnd : ctx.tierWindow.dateTo;
 
   const found = [];
   for (const destDate of enumerateDates(dateFrom, dateTo)) {
     const allowed = await passesDestDateFilters({
-      entry, destDate, origDate, southRule, env, run, blackoutCache: caches.blackout,
+      entry, destDate, origDate, env, run, blackoutCache: caches.blackout,
     });
     if (!allowed) continue;
     const cand = await evaluateDestOption({

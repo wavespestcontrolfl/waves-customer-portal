@@ -3,7 +3,7 @@
 // Overlap window (shared-arrival-windows.js) & co-visit dedupe helpers for nightly-audit-email.js ($0/mo, read-only).
 const { toDateStr } = require('./dates');
 const { validDateOnly, diffDateOnlyDays } = require('../../utils/date-only');
-const { samePlace, farPairVerdict } = require('./current-conflict');
+const { samePlace, farPairFits } = require('./current-conflict');
 const { currentOrder, effectivePremise } = require('../route-reorder-window-fit');
 const { premiseStampConflicts } = require('../stamped-address');
 const { allocationKey } = require('../scheduling/visit-capacity');
@@ -400,7 +400,7 @@ async function clearFittingOfficePairs(conn, rows) {
   const out = [];
   for (const r of rows) {
     const fits = r.physical_hour_ok === false && isSameHourPair(r) && !hasOtherOverlap(r, rows)
-      && (await farPairVerdict(conn, toSharedOverlapStop(r, 'a'), fmtDate(r.scheduled_date)).catch(() => null))?.fits;
+      && await farPairFits(conn, toSharedOverlapStop(r, 'a'), fmtDate(r.scheduled_date)).catch(() => false);
     out.push(fits ? { ...r, physical_hour_ok: true } : r);
   }
   return out;

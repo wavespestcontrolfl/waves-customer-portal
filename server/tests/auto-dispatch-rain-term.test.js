@@ -673,7 +673,6 @@ describe('live mode (true)', () => {
       totals: { evaluated: 0, skipped: 0, recommended: 0, changed: 0, failed: 0 },
       claimedPairIds: new Set(),
       quarantinedIds: new Set(),
-      southDays: { invalidate: jest.fn() },
       sundays: { holds: jest.fn(() => false), note: jest.fn() },
       ...over,
     };
@@ -755,7 +754,6 @@ describe('live mode (true)', () => {
     expect(helpers.applyMove.mock.calls[0][1]).toMatchObject({ date: '2026-12-02', start_time: '10:00', technician_id: 't1' });
     expect(r.totals.changed).toBe(1);
     expect(r.claimedPairIds.has('v1')).toBe(true);
-    expect(r.southDays.invalidate).toHaveBeenCalledTimes(1);
     expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
       action: 'changed',
       reason_code: 'RAIN_TERM_MOVED',
@@ -906,7 +904,7 @@ describe('live mode (true)', () => {
       action: 'changed', reason_code: 'RAIN_TERM_MOVED',
     }));
   });
-  test('partial commit failure counts movedCount, invalidates southDays, and quarantines failedMembers', async () => {
+  test('partial commit failure counts movedCount and quarantines failedMembers', async () => {
     const { state } = await liveStateWith();
     const s1 = visit({ id: 'v-partial' });
     candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02')] });
@@ -918,7 +916,6 @@ describe('live mode (true)', () => {
     await rainTerm.applyLiveMoves(r, helpers);
     expect(r.totals.changed).toBe(1);
     expect(r.totals.failed).toBe(1);
-    expect(r.southDays.invalidate).toHaveBeenCalledTimes(1);
     expect(r.sundays.note).toHaveBeenCalledTimes(1);
     expect(r.quarantinedIds.has('sib-9')).toBe(true);
     expect(r.strandedIds.has('sib-9')).toBe(true);

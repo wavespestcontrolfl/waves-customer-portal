@@ -213,9 +213,8 @@ async function lapsedPlanKeys(services, db, { strict = false } = {}) {
  *   - the customer asked for this time (customer_asked_time, the office's box or a customer surface), while that intent
  *     still holds for the current slot (time-promise.currentIntent, THE one read rule): CUSTOMER_ASKED_TIME;
  *   - a Waves Assessment (assessment-booking.js isAssessmentBooking): WAVES_ASSESSMENT_FIXED (owner 2026-11-26).
- *   - it shares its clock hour with ANOTHER customer's visit and a person made that pair (sharesOfficeMadeHour): OFFICE_SHARED_HOUR
- *     (owner 2026-12-24: "if two visits are on the same hr, that was recently placed by admin, to leave it alone"). For
- *     as long as both sit there, however far apart, and whether or not GATE_SHARED_ARRIVAL_WINDOWS is on.
+ *   A pair the office put in one hour is no longer held (owner 2026-12-31, "I'm going to remove the all restrictions";
+ *   it replaced the 2026-12-24 hold).
  *   A customer's own reschedule no longer holds a visit (owner 2026-11-26: "even reservices or reschedules by customers
  *   can be moved, if they are before the 72 hr reminders are sent"; it replaced the CUSTOMER_PICKED hold). Only the
  *   asked box and the staff lock hold; the told lock and the 25-hour freeze still stop every night move.
@@ -361,12 +360,12 @@ async function isNightPlaced(db, service) {
 
 // The other live visits that start in the same clock hour of the same date on the same technician (isOtherStop, the
 // night tool's own overlap rule). An unclaimed estimate hold has no customer and is no visit.
-async function sameHourVisits(db, service, excludeIds) {
+async function sameHourVisits(db, service) {
   const hour = Number((startOf(service.window_start) || '').split(':')[0]);
   const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
   const rows = await require('../visit-hold').excludeHeld(db('scheduled_services')
     .where('scheduled_date', toDateStr(service.scheduled_date))
-    .whereNotIn('id', [service.id, ...excludeIds].map(String))
+    .whereNotIn('id', [String(service.id)])
     .whereNotNull('customer_id')
     .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
     .whereRaw('EXTRACT(HOUR FROM window_start) = ?', [hour]), 'scheduled_services')
@@ -377,13 +376,12 @@ async function sameHourVisits(db, service, excludeIds) {
 
 /**
  * Does the visit share its hour with another customer's visit because a PERSON put one of them there? True unless night
- * tools placed every visit in the hour. `excludeIds`: visits moving in the same transaction (a two-way swap). `ownHomes`:
- * one customer's homes in one hour count as a pair too (the far-apart check). Throws on a failed read.
+ * tools placed every visit in the hour. One customer's homes in one hour count as a pair too. Throws on a failed read.
  */
-async function sharesOfficeMadeHour(db, service, { excludeIds = [], ownHomes = false } = {}) {
+async function sharesOfficeMadeHour(db, service) {
   if (!service.window_start || service.customer_id == null) return false;
-  const others = await sameHourVisits(db, service, excludeIds);
-  if (!others.some((o) => ownHomes || String(o.customer_id) !== String(service.customer_id))) return false;
+  const others = await sameHourVisits(db, service);
+  if (!others.length) return false;
   for (const visit of [service, ...others]) {
     if (!(await isNightPlaced(db, visit))) return true;
   }
@@ -414,9 +412,6 @@ async function isPersonPlacedVisit(input, db, opts = {}) {
     // Lazy: time-promise requires this module lazily too.
     const intent = withIntent ? require('../time-promise').currentIntent(service, owners[0] || null) : null;
     if (intent === true) return { placed: true, reason_code: 'CUSTOMER_ASKED_TIME', reason_description: 'The customer asked for this time' };
-    if (await sharesOfficeMadeHour(db, { ...service, scheduled_date: dateStr }, opts)) {
-      return { placed: true, reason_code: 'OFFICE_SHARED_HOUR', reason_description: 'The office put two visits in this hour' };
-    }
     return { placed: false };
   } catch (err) {
     return { placed: true, degraded: true, reason_code: 'PERSON_PLACED_UNKNOWN', reason_description: `Could not read the move history: ${err.message}` };

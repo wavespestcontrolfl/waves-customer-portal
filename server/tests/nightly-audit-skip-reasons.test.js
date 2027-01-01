@@ -15,7 +15,7 @@ const data = (over = {}) => ({
 });
 const compose = (over) => _private.composeNightlyAuditEmail(data(over));
 const REASONS = [
-  { code: 'OFFICE_SHARED_HOUR', count: 20 }, { code: 'RECURRING_FIRST_VISIT', count: 10 },
+  { code: 'CUSTOMER_ASKED_TIME', count: 20 }, { code: 'RECURRING_FIRST_VISIT', count: 10 },
   { code: 'MANUALLY_LOCKED', count: 5 }, { code: 'AUTO_DISPATCH_EXCLUDED', count: 4 },
 ];
 const connFor = (result) => {
@@ -29,7 +29,7 @@ describe('skip reasons in the nightly audit', () => {
 
   test('the email counts skips by reason, out of every visit looked at', () => {
     const email = compose({ skipReasons: REASONS });
-    const line = 'Why skipped (39 of 127 visits): 20 shares an hour with another customer, and a person placed at least one of them; 10 first visit of a plan; 9 staff locked it.';
+    const line = 'Why skipped (39 of 127 visits): 20 the customer asked for this time; 10 first visit of a plan; 9 staff locked it.';
     expect(email.text.split('\n')[1]).toBe(line);
     expect(email.html).toContain(`<p>${line}</p>`);
     expect(email.issues).toEqual([]);
@@ -66,7 +66,7 @@ describe('skip reasons in the nightly audit', () => {
       to: 'contact@wavespestcontrol.com', sendgrid: { sendOne: async () => ({}) },
     });
     expect(info.mock.calls.map((c) => c[0])).toContain(
-      '[auto-dispatch-audit] skips 2026-12-29: 39 of 127 {"OFFICE_SHARED_HOUR":20,"RECURRING_FIRST_VISIT":10,"MANUALLY_LOCKED":5,"AUTO_DISPATCH_EXCLUDED":4}',
+      '[auto-dispatch-audit] skips 2026-12-29: 39 of 127 {"CUSTOMER_ASKED_TIME":20,"RECURRING_FIRST_VISIT":10,"MANUALLY_LOCKED":5,"AUTO_DISPATCH_EXCLUDED":4}',
     );
   });
 
