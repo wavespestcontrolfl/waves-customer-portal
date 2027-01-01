@@ -319,7 +319,7 @@ describe("invoice row bar", () => {
       fireEvent.click(screen.getByRole("button", { name: "More actions" }));
       fireEvent.click(within(screen.getByRole("dialog", { name: "More" })).getByRole("button", { name: "Edit" }));
       fireEvent.click((await screen.findAllByRole("button", { name: /^Save/ }))[0]);
-      expect(screen.queryAllByLabelText("Notes (optional)")).toHaveLength(boxes);
+      expect(screen.queryAllByLabelText("Notes")).toHaveLength(boxes);
       const saved = () => fetch.mock.calls.find(([, options]) => options?.method === "PUT");
       await waitFor(() => expect(saved()).toBeTruthy());
       expect(JSON.parse(saved()[1].body)).toMatchObject({ edit_version: "v1" });

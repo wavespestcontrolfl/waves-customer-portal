@@ -220,7 +220,7 @@ async function failureWorkflows(page,server,state,report,name) {
   const createKey='POST /api/admin/invoices';
   const create=page.getByRole('button',{name:'Create draft',exact:true});
   await pendingFailure(page,state,create,createKey);
-  assert.equal(await page.getByLabel('Notes (optional)',{exact:true}).inputValue(),'Synthetic invoice notes retained on failure.');
+  assert.equal(await page.getByLabel('Notes',{exact:true}).inputValue(),'Synthetic invoice notes retained on failure.');
   assert.equal(await page.getByLabel('Price ($)',{exact:true}).inputValue(),'120');
   await create.click();
   await page.getByRole('button',{name:/WPC-QA-004/}).waitFor();
@@ -243,13 +243,13 @@ async function failureWorkflows(page,server,state,report,name) {
   await dialog.getByText(/billing@example.invalid/).waitFor();
   await dialog.getByRole('button',{name:'Zelle',exact:true}).click();
   await dialog.getByLabel('Zelle confirmation #').fill('SYNTHETIC-123');
-  await dialog.getByLabel('Note (optional)').fill('Keep this payment note.');
+  await dialog.getByLabel('Note').fill('Keep this payment note.');
   await dialog.getByRole('switch',{name:/Send receipt now/}).uncheck();
   let key=`POST /api/admin/invoices/${invoice.id}/record-payment`;
   let submit=dialog.getByRole('button',{name:'Record payment',exact:true});
   await pendingFailure(page,state,submit,key);
   assert.equal(await dialog.getByLabel('Zelle confirmation #').inputValue(),'SYNTHETIC-123');
-  assert.equal(await dialog.getByLabel('Note (optional)').inputValue(),'Keep this payment note.');
+  assert.equal(await dialog.getByLabel('Note').inputValue(),'Keep this payment note.');
   await screenshot(page,report,`${name}-payment-error`);
   await submit.click();await dialog.waitFor({state:'hidden'});
   let writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);
@@ -276,10 +276,10 @@ async function failureWorkflows(page,server,state,report,name) {
   await dialog.getByText(/Couldn't load account credit/).waitFor();
   assert.equal(await dialog.getByText('$0.00',{exact:true}).count(),0,'Credit read failure is not zero');
   state.failures.delete(key);await dialog.getByRole('button',{name:'Try again',exact:true}).click();
-  await dialog.getByLabel('Note (optional)').fill('Retain account credit note.');
+  await dialog.getByLabel('Note').fill('Retain account credit note.');
   await dialog.getByRole('switch',{name:'Record the setup fee as waived'}).check();
   submit=dialog.getByRole('button',{name:'Apply & mark prepaid',exact:true});key=`POST /api/admin/invoices/${invoice.id}/apply-credit`;
-  await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note (optional)').inputValue(),'Retain account credit note.');
+  await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note').inputValue(),'Retain account credit note.');
   await submit.click();await dialog.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);
   assert.deepEqual(writes.map(request=>request.body),Array(2).fill({waiveSetupFee:true,note:'Retain account credit note.'}));
@@ -289,7 +289,7 @@ async function failureWorkflows(page,server,state,report,name) {
   await dialog.getByLabel('Payment amount',{exact:true}).fill('40');
   await dialog.getByLabel('Start date',{exact:true}).fill('2099-01-01');
   await dialog.getByLabel('Next payment',{exact:true}).fill('2099-02-01');
-  await dialog.getByLabel('Note (optional)').fill('Three synthetic payments.');
+  await dialog.getByLabel('Note').fill('Three synthetic payments.');
   submit=dialog.getByRole('button',{name:'Create & email plan',exact:true});key=`POST /api/admin/invoices/${invoice.id}/payment-plan`;
   await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Next payment').inputValue(),'2099-02-01');
   await submit.click();await dialog.waitFor({state:'hidden'});
@@ -307,9 +307,9 @@ async function failureWorkflows(page,server,state,report,name) {
   await page.getByRole('button',{name:'Send receipt',exact:true}).click();
   dialog=page.getByRole('dialog',{name:'Send receipt',exact:true});
   await dialog.getByRole('switch',{name:'Text',exact:true}).uncheck();
-  await dialog.getByLabel('Note in the email (optional)').fill('Retain receipt memo.');
+  await dialog.getByLabel('Note in the email').fill('Retain receipt memo.');
   submit=dialog.getByRole('button',{name:'Send receipt',exact:true});key=`POST /api/admin/invoices/${paid.id}/send-receipt`;
-  await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note in the email (optional)').inputValue(),'Retain receipt memo.');
+  await pendingFailure(page,state,submit,key);assert.equal(await dialog.getByLabel('Note in the email').inputValue(),'Retain receipt memo.');
   await submit.click();await dialog.waitFor({state:'hidden'});
   writes=state.requests.filter(request=>`${request.method} ${request.path}`===key);assert.deepEqual(writes.map(request=>request.body),Array(2).fill({memo:'Retain receipt memo.',via:'email'}));
 
@@ -406,16 +406,16 @@ async function initialWorkflow(page, server, state, report, name) {
   await page.getByLabel('Quantity', { exact: true }).fill('1');
   await page.getByLabel('Price ($)', { exact: true }).fill('120');
   await page.getByLabel('Send', { exact: true }).selectOption('draft');
-  await page.getByLabel('Notes (optional)', { exact: true }).fill('Synthetic invoice notes retained on failure.');
+  await page.getByLabel('Notes', { exact: true }).fill('Synthetic invoice notes retained on failure.');
   await page.getByText('No services match. Check Services catalog.', { exact: true }).waitFor({ state: 'hidden' });
   await page.getByText('Searching services...', {exact:true}).waitFor({state:'hidden'});
-  await page.getByLabel('Notes (optional)',{exact:true}).focus();
+  await page.getByLabel('Notes',{exact:true}).focus();
   // The existing service picker closes 150ms after blur to allow option clicks.
   await page.waitForTimeout(200);
   await page.getByLabel('Service',{exact:true}).evaluate(node => { for (let parent=node;parent;parent=parent.parentElement) parent.scrollTop=0; });
   await screenshot(page, report, `${name}-builder`); await geometry(page, state, 'Invoice builder');
   await widths(page,state,'Invoice builder');
-  await page.getByLabel('Notes (optional)', {exact:true}).scrollIntoViewIfNeeded();
+  await page.getByLabel('Notes', {exact:true}).scrollIntoViewIfNeeded();
   await screenshot(page,report,`${name}-delivery`);
   await page.getByRole('button', {name:'Create draft',exact:true}).scrollIntoViewIfNeeded();
   await screenshot(page,report,`${name}-summary`);

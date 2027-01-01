@@ -148,9 +148,9 @@ describe("Invoice foundation workflow preservation", () => {
     const dialog = await dialogFrom("Resend", "Resend invoice");
     await dialog.findByText("billing@example.invalid");
     const submit = dialog.getByRole("button", { name: /Send|Resend/, exact: false });
-    fireEvent.change(dialog.getByLabelText("CC this time (optional)"), { target: { value: "not-an-email" } });
+    fireEvent.change(dialog.getByLabelText("CC this time"), { target: { value: "not-an-email" } });
     expect(submit).toBeDisabled();
-    fireEvent.change(dialog.getByLabelText("CC this time (optional)"), { target: { value: " manager@example.invalid " } });
+    fireEvent.change(dialog.getByLabelText("CC this time"), { target: { value: " manager@example.invalid " } });
     const key = `POST /api/admin/invoices/${invoice.id}/send`;
     overrides.set(key, () => response({ ok: true, sms: { ok: true }, email: { ok: true, cc: ["manager@example.invalid"] } }));
     fireEvent.click(submit);
@@ -237,7 +237,7 @@ describe("Invoice foundation workflow preservation", () => {
     await dialog.findByText(/billing@example.invalid/);
     fireEvent.click(dialog.getByRole("button", { name: "Zelle", exact: true }));
     fireEvent.change(dialog.getByLabelText("Zelle confirmation #"), { target: { value: "SYNTHETIC-123" } });
-    fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Keep this payment note" } });
+    fireEvent.change(dialog.getByLabelText("Note"), { target: { value: "Keep this payment note" } });
     fireEvent.click(dialog.getByRole("switch", { name: /Send receipt now/ }));
     const key = `POST /api/admin/invoices/${invoice.id}/record-payment`, release = pending(key);
     const submit = dialog.getByRole("button", { name: "Record payment", exact: true });
@@ -246,7 +246,7 @@ describe("Invoice foundation workflow preservation", () => {
     expect(dialog.getByRole("button", { name: "Cancel" })).toBeDisabled();
     await act(async () => release(response({ error: "Payment unavailable" }, 503)));
     await dialog.findByText("Record payment failed: Payment unavailable");
-    expect(dialog.getByLabelText("Note (optional)")).toHaveValue("Keep this payment note");
+    expect(dialog.getByLabelText("Note")).toHaveValue("Keep this payment note");
     expect(dialog.getByRole("switch", { name: /Send receipt now/ })).not.toBeChecked();
     expect(requests.find(request => request.key === key).body).toEqual({ method: "zelle", reference: "SYNTHETIC-123", note: "Keep this payment note", totalSeen: 120, sendReceipt: false });
   });
@@ -260,14 +260,14 @@ describe("Invoice foundation workflow preservation", () => {
     expect(dialog.queryByText("$0.00")).not.toBeInTheDocument();
     expect(dialog.queryByText(/This customer has no account credit/)).not.toBeInTheDocument();
     overrides.delete(read); fireEvent.click(dialog.getByRole("button", { name: "Retry" }));
-    await dialog.findByLabelText("Note (optional)");
-    fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Retain waiver note" } });
+    await dialog.findByLabelText("Note");
+    fireEvent.change(dialog.getByLabelText("Note"), { target: { value: "Retain waiver note" } });
     fireEvent.click(dialog.getByRole("switch", { name: "Record the setup fee as waived" }));
     const key = `POST /api/admin/invoices/${invoice.id}/apply-credit`, release = pending(key);
     fireEvent.click(dialog.getByRole("button", { name: "Apply & mark prepaid" }));
     await act(async () => release(response({ error: "Apply unavailable" }, 503)));
     await dialog.findByText("Apply credit failed: Apply unavailable");
-    expect(dialog.getByLabelText("Note (optional)")).toHaveValue("Retain waiver note");
+    expect(dialog.getByLabelText("Note")).toHaveValue("Retain waiver note");
     expect(requests.find(request => request.key === key).body).toEqual({ waiveSetupFee: true, customerId: invoice.customer_id, amountDue: 120, note: "Retain waiver note" });
   });
 
@@ -290,7 +290,7 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.change(dialog.getByLabelText("Payment amount"), { target: { value: "40" } });
     fireEvent.change(dialog.getByLabelText("Start date"), { target: { value: "2099-01-01" } });
     fireEvent.change(dialog.getByLabelText("Next payment"), { target: { value: "2099-02-01" } });
-    fireEvent.change(dialog.getByLabelText("Note (optional)"), { target: { value: "Three payments" } });
+    fireEvent.change(dialog.getByLabelText("Note"), { target: { value: "Three payments" } });
     const key = `POST /api/admin/invoices/${invoice.id}/payment-plan`, release = pending(key);
     const submit = dialog.getByRole("button", { name: "Create & email plan" });
     act(() => { fireEvent.click(submit); fireEvent.click(submit); });
@@ -304,14 +304,14 @@ describe("Invoice foundation workflow preservation", () => {
     rows = [{ ...invoice, status: "draft" }];
     await openPage(); await expand();
     press("Edit");
-    fireEvent.change(await screen.findByLabelText("Notes (optional)"), { target: { value: "Edited notes" } });
+    fireEvent.change(await screen.findByLabelText("Notes"), { target: { value: "Edited notes" } });
     const key = `PUT /api/admin/invoices/${invoice.id}`, release = pending(key);
     const submit = screen.getByRole("button", { name: "Save" });
     act(() => { fireEvent.click(submit); fireEvent.click(submit); });
     expect(screen.getByRole("button", { name: "Invoice list" })).toBeDisabled();
     await act(async () => release(response({ error: "Update unavailable" }, 503)));
     expect(await screen.findAllByText("Error: Update unavailable")).not.toHaveLength(0);
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Edited notes");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Edited notes");
     expect(requests.filter(request => request.key === key)).toHaveLength(1);
     expect(requests.find(request => request.key === key).body).toEqual({ notes: "Edited notes", email_message: null, due_date: "2099-12-31" });
   });
@@ -325,7 +325,7 @@ describe("Invoice foundation workflow preservation", () => {
     try {
       await openPage(); await expand();
       press("Edit");
-      const message = await screen.findByLabelText("Message in the email only (optional)");
+      const message = await screen.findByLabelText("Message in the email only");
       fireEvent.click(screen.getAllByRole("button", { name: "Write with AI" }).at(-1));
       await waitFor(() => expect(message).toHaveValue("Thank you, Avery."));
       expect(requests.find(({ key }) => key === WRITE).body.serviceType).toBe("Quarterly pest control");
@@ -342,14 +342,14 @@ describe("Invoice foundation workflow preservation", () => {
     fireEvent.change(screen.getByLabelText("Service", { exact: true }), { target: { value: "Quarterly pest control" } });
     fireEvent.change(screen.getByLabelText("Price ($)"), { target: { value: "120" } });
     fireEvent.change(screen.getByLabelText("Send", { exact: true }), { target: { value: "draft" } });
-    fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Preserve new draft" } });
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Preserve new draft" } });
     const key = "POST /api/admin/invoices", release = pending(key);
     const submit = screen.getByRole("button", { name: "Create draft", exact: true });
     act(() => { fireEvent.click(submit); fireEvent.click(submit); });
     expect(screen.getByLabelText("Price ($)")).toBeDisabled();
     await act(async () => release(response({ error: "Create unavailable" }, 503)));
     expect(await screen.findAllByText("Error: Create unavailable")).not.toHaveLength(0);
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Preserve new draft");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Preserve new draft");
     const writes = requests.filter(request => request.key.startsWith("POST "));
     expect(writes).toHaveLength(1); expect(writes[0].key).toBe(key);
     expect(writes[0].body).toMatchObject({ customerId: customer.id, serviceRecordId: null, notes: "Preserve new draft", lineItems: [{ description: "Quarterly pest control", quantity: 1, unit_price: 120, amount: 120 }] });
@@ -909,7 +909,7 @@ describe("Invoice foundation workflow preservation", () => {
     overrides.set("GET /api/admin/discounts/stacking", () => response({ error: "stacking probe down" }, 503));
     await openPage(); await expand();
     press("Edit");
-    fireEvent.change(await screen.findByLabelText("Notes (optional)"), { target: { value: "Notes-only edit" } });
+    fireEvent.change(await screen.findByLabelText("Notes"), { target: { value: "Notes-only edit" } });
     const key = `PUT /api/admin/invoices/${invoice.id}`;
     overrides.set(key, () => response({ ...discountedInvoice, status: "draft" }));
     fireEvent.click(screen.getByRole("button", { name: "Save" }));
@@ -1148,15 +1148,15 @@ describe("Invoice form keeps one customer's work together and tells the truth", 
     overrides.set("GET /api/admin/invoices/service-records/customer-other", () => response({ records: [] }));
     overrides.set("GET /api/admin/invoices/customers/customer-other/properties", () => response({ properties: [] }));
     await startInvoice();
-    fireEvent.change(screen.getByLabelText("Notes (optional)"), { target: { value: "Gate by the first customer's lanai" } });
+    fireEvent.change(screen.getByLabelText("Notes"), { target: { value: "Gate by the first customer's lanai" } });
     changeCustomer();
     await answer("Cancel", { says: "Change the customer? This clears the services, notes and files on this invoice." });
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Gate by the first customer's lanai");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Gate by the first customer's lanai");
     changeCustomer();
     await answer("Change customer");
     await waitFor(() => expect(screen.getByLabelText("Find customer")).toHaveValue(""));
     await pickCustomer("Riley");
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("");
+    expect(screen.getByLabelText("Notes")).toHaveValue("");
     expect(screen.getByLabelText("Service", { exact: true })).toHaveValue("");
   });
 

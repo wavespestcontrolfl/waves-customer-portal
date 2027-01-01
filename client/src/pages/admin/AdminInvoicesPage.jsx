@@ -99,14 +99,11 @@ import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import {
-  Banknote,
   FileText,
-  ListChecks,
   Loader2,
   Plus,
   Sparkles,
   Trash2,
-  Upload,
 } from "lucide-react";
 import { formatPhone } from "../../lib/formatPhone";
 import { fmtMoney } from "../../lib/money";
@@ -302,7 +299,7 @@ function TapButton({ className, ...rest }) {
   return <Button onClickCapture={focusOnTap} className={cn("min-w-11", className)} {...rest} />;
 }
 // A note. With `max` it stops there and says so.
-function NoteField({ label = "Note (optional)", value, onChange, max, rows = 2, disabled }) {
+function NoteField({ label = "Note", value, onChange, max, rows = 2, disabled }) {
   return (
     <Field label={label} help={value.length >= max && `${max} characters is the limit.`} className="min-w-0">
       <Textarea
@@ -1134,7 +1131,6 @@ function invoiceHeaderActions({ office, tab, builderPending, builderDirty, confi
   if (tab === "create") {
     return [{
       label: "Invoice list",
-      icon: ListChecks,
       variant: "ghost",
       disabled: builderPending,
       onClick: async () => {
@@ -1145,7 +1141,7 @@ function invoiceHeaderActions({ office, tab, builderPending, builderDirty, confi
     }];
   }
   const actions = [{ label: "Invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) openNew(); } }];
-  return office ? [...actions, { label: "Record check", icon: Banknote, onClick: openCheckModal }] : actions;
+  return office ? [...actions, { label: "Record check", onClick: openCheckModal }] : actions;
 }
 
 const invoiceFormTitle = (editInvoice) =>
@@ -3346,7 +3342,7 @@ function SendInvoiceModal({
 
             {ccOffered && (
               <div style={{ marginTop: 12 }}>
-                <Field label="CC this time (optional)" className="min-w-0">
+                <Field label="CC this time" className="min-w-0">
                   <Input
                     id={`invoice-cc-email-${invoice.id}`}
                     name="invoice_cc_email"
@@ -3595,7 +3591,7 @@ function SendReceiptModal({
         )}
         <div>
           <SwitchRow label="Email" detail={recipientsLoading ? "Loading" : receiptEmail ? `${receiptEmail} · ${contactRoleLabel(receiptEmailRole)}` : "No email on file"} checked={emailOn} disabled={sending || !emailReady} onChange={setSendEmail}>
-            {emailOn && <NoteField label="Note in the email (optional)" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending} />}
+            {emailOn && <NoteField label="Note in the email" value={memo} onChange={setMemo} max={400} rows={3} disabled={sending} />}
           </SwitchRow>
           <SwitchRow label="Text" detail={recipientsLoading ? "Loading" : receiptPhone ? formatPhone(receiptPhone) : "No phone on file"} checked={sendSms && hasPhone} disabled={sending || !hasPhone || recipientsLoading} onChange={setSendSms} />
         </div>
@@ -3915,9 +3911,7 @@ function RecordPaymentModal({
           ? "Venmo transaction ID"
           : method === "paypal"
             ? "PayPal transaction ID"
-            : method === "other"
-              ? "Reference"
-              : "Reference (optional)";
+            : "Reference";
   const referencePlaceholder =
     method === "check"
       ? "e.g. 1042"
@@ -7304,9 +7298,8 @@ function CreateInvoice({
               onClick={() => attachmentInputRef.current?.click()}
               aria-describedby={queuedAttachmentStatusId}
               disabled={builderBusy || !canAddQueuedAttachments}
-              className="w-full gap-2 md:w-auto"
+              className="w-full md:w-auto"
             >
-              <Upload size={18} strokeWidth={1.8} />
               Add files
             </TapButton>
             {queuedAttachments.length > 0 && (
@@ -7398,7 +7391,7 @@ function CreateInvoice({
                 size={38}
               />
             </>}>
-              <Field className="min-w-0" label="Notes (optional)">
+              <Field className="min-w-0" label="Notes">
                 <Textarea
                   data-own-mic="true"
                   value={notes}
@@ -7433,7 +7426,7 @@ function CreateInvoice({
                   size={38}
                 />
               </>}>
-                <Field className="min-w-0" label="Message in the email only (optional)">
+                <Field className="min-w-0" label="Message in the email only">
                   <Textarea
                     data-own-mic="true"
                     value={emailMessage}
@@ -7866,7 +7859,7 @@ export function combinedReminderControls(customerSchedule) {
 const FOLLOWUP_STATUS_WORDS = { paused: "Paused", stopped: "Stopped", completed: "Finished", autopay_hold: "Waiting on autopay" };
 // A reason the system stored as a code reads as words; one the office typed stays as typed.
 const reminderReason = (reason) => (/^[a-z]+(_[a-z]+)+(:\S+)?$/.test(reason) ? reason.replace(/:.*/, "").replaceAll("_", " ") : reason);
-const ASK_REASON = { input: "Reason (optional)", optional: true };
+const ASK_REASON = { input: "Reason", optional: true };
 // The panel's buttons by state. Stopping reminders, and sending one now, is the office's.
 const RESUME_CONTROLS = [
   { control: "resume", label: "Resume", message: "Resume the reminders for this invoice? One that is due goes out on the next run." },
