@@ -43,6 +43,24 @@ it('a store\'s time is asked again when the day is read again, and goes once it 
   await waitFor(() => expect(screen.queryByText(/adds 2 min/)).toBeNull());
 });
 
+it('an open card looks gas up again once the hour is up, and after a failure only on a tap', async () => {
+  const clock = vi.spyOn(Date, 'now');
+  const start = Date.now();
+  adminFetch.mockResolvedValueOnce({ gallons: 20, stations: [station(1)] }).mockResolvedValueOnce({ gallons: 20, stations: [station(2)] }).mockRejectedValueOnce(new Error('Gas prices did not load.'));
+  const { rerender } = render(card(gas, 'hourly', { read: {} }));
+  const readAgain = async (minutes) => { clock.mockReturnValue(start + minutes * 60000); await act(async () => rerender(card(gas, 'hourly', { read: {} }))); };
+  expect(await screen.findByText('Sample Gas 1')).toBeTruthy();
+  await readAgain(30);
+  expect(adminFetch).toHaveBeenCalledTimes(1);
+  await readAgain(61);
+  expect(screen.getByText('Sample Gas 2')).toBeTruthy();
+  await readAgain(122);
+  expect(screen.getByRole('alert').textContent).toContain('did not load');
+  await readAgain(124);
+  expect(adminFetch).toHaveBeenCalledTimes(3);
+  clock.mockRestore();
+});
+
 it('a slow gas answer for the last truck never lands on the one now open', async () => {
   let late;
   adminFetch.mockReturnValueOnce(new Promise((resolve) => { late = resolve; })).mockResolvedValueOnce({ gallons: 20, stations: [station(2)] });

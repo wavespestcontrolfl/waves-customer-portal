@@ -12,7 +12,7 @@ least driving and no visit is reached later. Gallons are the tank (25) less what
 **SiteOne the same** (owner: "if we have site 1 orders to pick up, it should optimize site 1 as well"): its card says when the stop would
 go and the minutes it adds before anyone taps Add stop. Where it goes is as in [2026-12-30](2026-12-30-a-store-stop-moves-no-house.md).
 
-**Cost:** one Google lookup for each truck's day opened, kept an hour while the page is open. The limit of 900 a month (1,000 are free)
+**Cost:** one Google lookup for each truck's day opened, then once an hour while the page stays open. The limit of 900 a month (1,000 are free)
 still stops it. Google's names and prices are still never stored.
 
 **Supersedes:** "only on a tap" and the 20 gallon fill in [2026-12-24](2026-12-24-truck-gas-and-store-stops.md).

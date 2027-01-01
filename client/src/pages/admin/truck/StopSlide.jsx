@@ -2,7 +2,7 @@
 // Gas, or a store with an order waiting. The technician chooses whether it becomes a stop (owner 2026-12-24): the server puts it where
 // it adds the least driving and nobody is reached later, a store's on the next day with room. Once added it says when, with Directions
 // and Remove. An order the store said is ready opens on a tap, with its number for the counter and Picked up (owner 2026-12-30).
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Fuel } from 'lucide-react';
 import { BrandLogo } from '../../../components/admin/BrandLogo';
 import { Button, CloseButton, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, buttonStyles, useUiDensity } from '../../../components/ui';
@@ -108,13 +108,21 @@ function lookUpGas(day) {
   return answer;
 }
 
-function useGas({ technicianId, date }) {
+// Asked again each time the day is read again (`read`), which reaches Google once the hour is up. After a failure it waits for a tap.
+function useGas({ technicianId, date, read }) {
   const [gas, setGas] = useState({});
+  const failed = useRef(false);
   const look = useCallback(async () => {
-    setGas({ busy: true });
-    try { setGas(await lookUpGas({ technicianId, date })); } catch (err) { setGas({ error: err.message || 'Gas prices did not load. Try again.' }); }
+    failed.current = false;
+    setGas((had) => (had.stations ? had : { busy: true }));
+    try {
+      setGas(await lookUpGas({ technicianId, date }));
+    } catch (err) {
+      failed.current = true;
+      setGas({ error: err.message || 'Gas prices did not load. Try again.' });
+    }
   }, [technicianId, date]);
-  useEffect(() => { void look(); }, [look]);
+  useEffect(() => { if (!failed.current) void look(); }, [look, read]);
   return { ...gas, look };
 }
 
@@ -122,7 +130,7 @@ const fillNote = (gallons, price) => [`About ${gallons} gal`, price && `$${Math.
 
 // The best station for the trip shows by itself (owner 2026-12-31). The others are one tap away.
 function GasAction({ technicianId, plan, step, onAdd }) {
-  const { busy, error, gallons, stations, look } = useGas({ technicianId, date: plan.date });
+  const { busy, error, gallons, stations, look } = useGas({ technicianId, date: plan.date, read: plan.read });
   const [open, setOpen] = useState(false);
   if (!stations) {
     return (
