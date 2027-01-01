@@ -86,10 +86,21 @@ it('a forecast that fails for a new window does not keep the old window\'s count
     ? reply({ forecast: { serviceCount: 41, productCount: 3, products: [], counts: { short: 2 } } })
     : String(url).includes('waveguard-forecast') ? { ok: false, status: 503, json: async () => ({}) } : reply({})));
   mount('tab=forecast');
-  expect(await screen.findByText('Visits 41')).toBeInTheDocument();
+  expect(await screen.findByText('WaveGuard visits 41')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '30 days' }));
   expect(await screen.findByRole('alert')).toHaveTextContent('Failed to load the forecast: The server had a problem. Try again.');
   expect(screen.queryByText(/41/)).not.toBeInTheDocument();
+});
+
+it('the forecast counts leave out a warning of zero and keep one that is not', async () => {
+  failing = [];
+  fetch.mockImplementation((url) => Promise.resolve(reply(String(url).includes('waveguard-forecast')
+    ? { forecast: { serviceCount: 0, productCount: 0, products: [], statusCounts: { short: 2, warning: 0, unit_mismatch: 0 } } } : {})));
+  mount('tab=forecast');
+  expect(await screen.findByText('Short 2')).toBeInTheDocument();
+  expect(screen.getByText('WaveGuard visits 0')).toBeInTheDocument();
+  expect(screen.getByText('Products 0')).toBeInTheDocument();
+  expect(screen.queryByText(/^(Warnings|Unit fixes)/)).not.toBeInTheDocument();
 });
 
 it('Units says when the lawn schedule half failed, and never that no issues were found', async () => {
