@@ -27,6 +27,8 @@ function techInvoice(invoice, payerBilled, readOnly) {
   return {
     ...pick(customer, ['first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file']),
     ...pick(invoice, INVOICE_KEYS),
+    // How a third party paid is not theirs to see, as on the customer's page.
+    ...(payerBilled ? { payment_method: null, card_brand: null, card_last_four: null } : {}),
     line_items: linesOf(invoice.line_items).map((line) => pick(line, LINE_KEYS)),
     active_payment_plan: plan ? pick(plan, ['id', 'payment_amount', 'payment_frequency']) : null,
     // Billed to a third party, or not known: yes or no, never who.
@@ -157,6 +159,10 @@ async function refuseSend(conn, tech, invoice) {
   return covered ? 'Nothing is left to pay on this invoice. Ask the office.' : null;
 }
 
+// The customer's phone, email and billing recipient, as one value.
+const reachedAt = async (conn, customerId) => JSON.stringify(await conn('customers as c').where('c.id', customerId)
+  .first('c.phone', 'c.email', conn.raw('(SELECT md5(n::text) FROM notification_prefs n WHERE n.customer_id = c.id) AS prefs')));
+
 // In front of the office's send: only the page's own fields, the invoice as it is now, and the proof the sender runs again as it
 // claims the invoice and before each message. A dispute hold is not theirs to pass, a send never closes a visit, and what cannot go
 // out now is not queued for later.
@@ -169,11 +175,14 @@ async function techInvoiceSend(req, res, next) {
     if (refusal) return res.status(409).json({ ok: false, error: refusal });
     req.body = pick(req.body, SEND_BODY);
     req.techSentTo = invoice.customer_id;
+    const reached = await reachedAt(db, invoice.customer_id);
     req.techSend = {
       holdExempt: null, noLaterSend: true,
       expectedVersion: {
         updatedAtMs: invoice.updated_at?.getTime(), closeoutTarget: 'none', everyLeg: true, neverSettles: true,
-        verifyOwner: (row, conn) => refuseSend(conn, tech, { ...row, scheduled_send_error: row.claimed_send_error ?? row.scheduled_send_error }),
+        verifyOwner: async (row, conn) => (await reachedAt(conn, row.customer_id) === reached
+          ? refuseSend(conn, tech, { ...row, scheduled_send_error: row.claimed_send_error ?? row.scheduled_send_error })
+          : 'The customer\'s phone or email just changed. Open the invoice again.'),
       },
     };
     const send = res.json.bind(res);
@@ -209,7 +218,9 @@ function techReceiptProof(req) {
   if (!tech) return {};
   let standing;
   const theirs = async () => {
-    standing = JSON.stringify(await receiptStanding(tech, req.params.id));
+    // The first answer is the one both messages are held to.
+    const now = JSON.stringify(await receiptStanding(tech, req.params.id));
+    if (now !== (standing ??= now)) return null;
     const refusal = await proveTheirs(db, tech, await invoiceRow(req.params.id), 'send a receipt for');
     return refusal ? null : { theirs: true };
   };

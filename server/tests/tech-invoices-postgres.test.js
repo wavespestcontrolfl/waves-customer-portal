@@ -206,6 +206,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
       for (const invoice of [stamped, assignedLater]) {
         expect((await call('GET', `/invoices/${invoice.id}?full=1`)).body).toMatchObject({ payer_billed: true });
         expect((await call('GET', `/invoices?customerId=${invoice.customer_id}`)).body.invoices).toMatchObject([{ payer_billed: true }]);
+        // How they paid is not shown.
+        await db('invoices').where({ id: invoice.id }).update({ payment_method: 'card', card_brand: 'visa', card_last_four: '4242' });
+        const { body: { invoices: [listed] } } = await call('GET', `/invoices?customerId=${invoice.customer_id}`);
+        for (const copy of [listed, (await call('GET', `/invoices/${invoice.id}?full=1`)).body]) expect(copy).toMatchObject({ payment_method: null, card_brand: null, card_last_four: null });
       }
       expect((await call('GET', `/invoices/${unconfirmed.id}?full=1`)).body).toMatchObject({ payer_billed: false, review_hold: true });
       // Refused before the customer's own open payment is touched.
@@ -396,6 +400,17 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(sent).toEqual(['text']);
   });
 
+  test('a phone or email corrected while it goes out: nothing goes to the old one', async () => {
+    const corrected = { phone: (invoice) => db('customers').where({ id: invoice.customer_id }).update({ phone: testPhone() }), email: newAddress,
+      billing: (invoice) => db('notification_prefs').insert({ customer_id: invoice.customer_id, billing_email: 'books@example.invalid' }) };
+    for (const change of Object.values(corrected)) {
+      const mine = await bill(me.id);
+      mockText.mockImplementationOnce(async (input) => { await change(mine); return input.withProviderHandoff(async () => { sent.push('late text'); return { sent: true }; }); });
+      expect((await call('POST', `/invoices/${mine.id}/send`, { resend: true })).body).toMatchObject({ ok: false });
+      expect(sent).toEqual([]);
+    }
+  });
+
   test('the address they save goes on the customer it was sent to, and nobody else\'s', async () => {
     const saved = async (invoice) => (await db('notification_prefs').where({ customer_id: invoice.customer_id }).first('billing_email'))?.billing_email || null;
     const save = (invoice, email) => call('POST', `/invoices/${invoice.id}/send`, { resend: true, invoiceRecipientEmail: email, saveBillingRecipient: true });
@@ -462,6 +477,15 @@ postgres('the Invoices page of a technician who handles billing', () => {
     spy.mockRestore();
     expect(sent).toEqual(['email']);
     expect((await row('invoices', late.id)).receipt_sent_at).toBeNull();
+    // By both ways: one that changes after the first message stops the second.
+    const both = await bill(me.id, paid);
+    mockEmail.mockImplementationOnce(async (input) => {
+      await input.withProviderHandoff(async (_dispatch, lastCheck) => { await lastCheck(); sent.push('email'); });
+      await newAddress(both);
+      return { sent: true, message: { id: null }, sentAt: new Date() };
+    });
+    expect((await call('POST', `/invoices/${both.id}/send-receipt`, { via: 'both' })).body).toMatchObject({ email: { ok: true }, sms: { ok: false } });
+    expect(sent.splice(1)).toEqual(['email']);
     // Nor when they are given away, or somebody else is named to pay, while it is drawn. That is read off the pool.
     const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
     const named = (table) => (invoice) => db(table).where(table === 'customers' ? { id: invoice.customer_id } : { customer_id: invoice.customer_id }).update({ payer_id: payer.id });
