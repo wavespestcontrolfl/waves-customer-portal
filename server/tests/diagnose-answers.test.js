@@ -120,6 +120,7 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(use('sri-lankan-weevil').repeat).toContain('Once more a year at most');
   expect(use('millipede').repeat).toContain('Not on grass again this year');
   expect(use('mole-cricket').limits).toMatch(/mid June through July only.*1 fl oz per 1,000 sq ft a year at most, all bifenthrin together/);
+  expect(use('mole-cricket').limits).toContain('Water it in right away, up to 1/2 inch');
   expect(use('mole-cricket').repeat).toBe('Once in June and once in July'); // 0.5 fl oz twice is the whole year
   expect(lawn).toContain('At most 1 fl oz per 1,000 sq ft of lawn a calendar year, all bifenthrin together, mounds included');
   expect([use('white-grub').products, use('white-grub').repeat]).toEqual([['Arena 50 WDG'], 'Once a year, chinch bugs and grubs together']);

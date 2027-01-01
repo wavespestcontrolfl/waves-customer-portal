@@ -131,7 +131,7 @@ const ROUND_WORDS = Object.freeze([
   },
   {
     title: "Fall feeding and winter weed barrier",
-    why: "The summer limits end and the soil cools. The fall feeding goes down with a weed barrier where it fits the property, so it is in place before winter weeds come up. Cool, damp nights start large patch season, so mapped patch areas get a preventive treatment. Grubs or mole crickets found on an October visit get a granule, watered in the same day.",
+    why: "The summer limits end and the soil cools. The fall feeding goes down with a weed barrier where it fits the property, so it is in place before winter weeds come up. Cool, damp nights start large patch season, so mapped patch areas get a preventive treatment. Grubs found on an October visit are spot treated and watered in the same day.",
     atHome: "When the rains stop, set the sprinklers back to your dry-season run and check every head.",
     links: [
       {

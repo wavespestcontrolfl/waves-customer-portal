@@ -28,6 +28,11 @@ describe('lawn guide matches v13', () => {
     expect(lawnText).toContain(needle);
   });
 
+  test('fire ant mounds are in the lawn plan (owner 2027-01-01)', () => {
+    const [, insects] = SERVICE_DETAILS_COPY.lawn_care.systemBox.rows.find(([name]) => name === 'Covered insects');
+    expect(insects).toMatch(/treated on evidence\. Fire ant mounds are treated when we find them at your visit\.$/);
+  });
+
   test('still lists three product images', () => {
     expect(SERVICE_DETAILS_COPY.lawn_care.productImages.images.map((i) => i.file)).toEqual([
       'product-lesco-fertilizer-bag.png',
