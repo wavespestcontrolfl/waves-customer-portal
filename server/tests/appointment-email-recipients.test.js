@@ -416,4 +416,24 @@ describe('appointment email recipient resolution (fan-out to appointment contact
     expect(tenantEmail.ok).toBe(true);
     expect(EmailTemplates.sendTemplate.mock.calls.map(([c]) => c.to)).toEqual(['tenant@example.com']);
   });
+
+  test.each([
+    ['on the way', 'sendTechEnRouteEmail'],
+    ['arrived', 'sendTechArrivedEmail'],
+  ])('an added "%s" email leaves out a holder who turned visit notices off', async (_name, sender) => {
+    const customer = {
+      id: 'c11', first_name: 'Owner', email: 'owner@example.com', phone: '+19415551111',
+      service_contact_name: 'Tenant', service_contact_phone: '+19415552222', service_contact_email: null, service_contact_role: 'tenant',
+      service_contacts_consent_at: '2026-12-01T00:00:00Z',
+    };
+    const sentTo = async (contactEmail, skipOptedOutHolderFallback) => {
+      EmailTemplates.sendTemplate.mockClear();
+      mockDb({ customer: { ...customer, service_contact_email: contactEmail }, prefs: { appointment_notify_primary: false } });
+      await AppointmentEmail[sender]({ customerId: 'c11', scheduledServiceId: 'ss11', techName: 'Bryan', skipOptedOutHolderFallback });
+      return EmailTemplates.sendTemplate.mock.calls.map(([c]) => c.to);
+    };
+    expect(await sentTo(null, true)).toEqual([]);
+    expect(await sentTo(null, false)).toEqual(['owner@example.com']);
+    expect(await sentTo('tenant@example.com', true)).toEqual(['tenant@example.com']);
+  });
 });
