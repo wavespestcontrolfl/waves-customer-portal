@@ -215,9 +215,8 @@ function settingsInEffect(rows, dateStr) {
 }
 
 async function settingsRow(db, dateStr) {
-  const query = db('company_financials');
-  if (!dateStr) return query.orderBy(settingsOrder('desc')).first();
-  return await query.where('effective_date', '<=', dateStr).orderBy(settingsOrder('desc')).first()
+  if (!dateStr) return db('company_financials').orderBy(settingsOrder('desc')).first();
+  return await db('company_financials').where('effective_date', '<=', dateStr).orderBy(settingsOrder('desc')).first()
     || db('company_financials').orderBy(settingsOrder('asc')).first();
 }
 
