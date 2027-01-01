@@ -117,3 +117,12 @@ describe('the close-out\'s starting products', () => {
     expect(roach.cardRates).toBeUndefined();
   });
 });
+
+describe('the ant re-service card mixes Crosscheck by mound size', () => {
+  const LIVE = require('../config/protocols.json');
+  const lines = LIVE.pest.visits.find((visit) => visit.forPest === 'ants').lineMeta;
+  const mounds = lines['Fire ant mounds: drench each mound with LESCO Crosscheck Plus'];
+  test('its rate starts blank though the catalog keeps Crosscheck per 1,000 sq ft, so a 2 gal mound never records 2 fl oz', () => {
+    expect(cardStartRateFields(mounds, { name: 'LESCO Crosscheck Plus', default_rate: null, default_unit: null, default_rate_per_1000: '0.5000', rate_unit: 'fl_oz' })).toEqual({ cardStartRate: '' });
+  });
+});

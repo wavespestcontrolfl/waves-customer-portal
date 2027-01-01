@@ -140,6 +140,8 @@ describe("Crosscheck at a tested sprayer's output", () => {
     expect(cardRateRow(tested, { id: 't', name: 'Taurus SC' }).startRate).toBeUndefined();
     expect(mixRateFor(crosscheck, { cardDefaults: tested })).toBe(0.5);
     expect(mixRateFor({ id: 't', name: 'Taurus SC' }, { cardDefaults: tested })).toBe(0.4);
+    // The ant card mixes it by mound size: no strength, not the sprayer's own either.
+    expect(mixRateFor(crosscheck, { cardDefaults: { ...tested, cardRates: [{ id: crosscheck.id, cardStartRate: '' }] } })).toBe('');
     // The defaults read failed: the close-out's own hints carry the same band.
     expect(mixRateFor(crosscheck, { houseMix: true, dosageHints: { pestBand: tested.pestBand } })).toBe(0.5);
   });
