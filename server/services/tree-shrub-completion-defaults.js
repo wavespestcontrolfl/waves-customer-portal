@@ -47,6 +47,8 @@ function monthsAfter(value, count) {
 // days, so a history read needs no further lookback than this.
 const PALM_EARLY_DAYS = 7;
 const PALM_SPACING_LOOKBACK_DAYS = 92;
+// Days before 12 months are up when an application stops counting toward the yearly number.
+const EARLY_DAYS = { f8012: PALM_EARLY_DAYS, f0016: PALM_EARLY_DAYS, stonewall: PALM_EARLY_DAYS, snapshot: 0, f13013: 0 };
 function palmFeedingTooSoon(lastApplicationDate, visitDate) {
   const today = dayNumber(visitDate);
   if (!Number.isFinite(today) || !Number.isFinite(dayNumber(lastApplicationDate))) return false;
@@ -105,7 +107,7 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
   // Future/same-day records also suppress a suggestion; never infer a due
   // product by silently dropping a conflicting application date.
   if (relevant.some(row => dayNumber(row.application_date) >= today)) return 'An application is already recorded on or after this visit.';
-  const earlyDays = ['f8012', 'f0016', 'stonewall'].includes(key) ? PALM_EARLY_DAYS : 0;
+  const earlyDays = EARLY_DAYS[key];
   // A palm feeding 51 weeks old no longer counts toward the four, unless it was in this same calendar year.
   const nextNewYear = value => dayNumber(`${Number(etCalendarDayOf(value).slice(0, 4)) + 1}-01-01`);
   const annual = relevant.filter(row => today < Math.max(monthsAfter(row.application_date, 12) - earlyDays, nextNewYear(row.application_date)));
