@@ -180,6 +180,18 @@ it("counts a shortfall over the lawn visits that have a goal, and no others", as
   expect(await shown([{ ...of(40), planned: null }, other])).toContain("52 visits, $120 short80%27%");
 });
 
+it("says in the headline what the row says, with visits that have no goal among them", async () => {
+  const lawn = fixture.planned.find(({ key }) => key === "lawn_12");
+  const basis = (kept) => ({ ...lawn.made, price: 100, labor: 0, drive: 0, products: 100 - kept, kept, marginPct: kept });
+  const services = [{ ...lawn, should: basis(53), made: { ...basis(31), visits: 55, noGoal: 15 }, planned: { ...basis(33), visits: 40 } }];
+  adminFetch.mockImplementation(() => answer({ ...fixture, planned: services }));
+  show();
+  expect((await screen.findByRole("button", { name: /^Lawn/ })).textContent).toContain("55 visits, $800 short53%31%");
+  const slide = screen.getByText("Lawn keeps 31% and should keep 53%").closest("section, figure, article, div");
+  expect(screen.getByText("Margin points under plan")).toBeInTheDocument();
+  expect(slide.parentElement.textContent).toMatch(/Lawn22/);
+});
+
 it("shows the free returns a service caused, with their cost a visit", async () => {
   const [pest] = fixture.planned;
   adminFetch.mockImplementation(() => answer({ ...fixture, planned: [{ ...pest, made: { ...pest.made, returns: 3, returnsCost: 1.35 } }] }));

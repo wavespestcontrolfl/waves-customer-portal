@@ -11,13 +11,13 @@ export const PLENTY = 30; // under this many visits a margin says that they are 
 /** A service whose margin can be judged: plenty of visits, and under a third of them with no product cost or no time. */
 const sure = ({ visits, noProducts, noTime }) => visits >= PLENTY && Math.max(noProducts, noTime) * 3 < visits;
 
-/** The services that keep the most points less than they should, largest gap first. One with few visits is not judged. */
+/** The services that keep the most points less than they should, largest gap first, by the Should and Made their rows show. One with few visits is not judged. */
 export function underPlan(services) {
   const points = (basis) => Math.round(basis.marginPct);
-  const short = services.filter(({ should, planned }) => should && planned?.marginPct != null && sure(planned))
-    .map((service) => ({ ...service, gap: points(service.should) - points(service.planned) })).filter(({ gap }) => gap > 0).sort((a, b) => b.gap - a.gap).slice(0, 4);
+  const short = services.filter(({ should, made }) => should && made?.marginPct != null && sure(made))
+    .map((service) => ({ ...service, gap: points(service.should) - points(service.made) })).filter(({ gap }) => gap > 0).sort((a, b) => b.gap - a.gap).slice(0, 4);
   if (!short.length) return null;
-  const [{ name, should, planned: made }] = short;
+  const [{ name, should, made }] = short;
   return {
     say: `${name} keeps ${points(made)}% and should keep ${points(should)}%`,
     sub: "Margin points under plan",
