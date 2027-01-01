@@ -283,8 +283,8 @@ async function sourceCosts(source, from, to) {
 
 // What the ad platforms charged from..to (Eastern days), as their daily syncs saved it: source_type → { spend, months },
 // `months` being those with any spend. A source_type of a paid channel is its ad_campaigns.platform.
-async function syncedAdSpend(from, to) {
-  const rows = await db('ad_performance_daily as apd').join('ad_campaigns as ac', 'ac.id', 'apd.campaign_id')
+async function syncedAdSpend(from, to, conn = db) {
+  const rows = await conn('ad_performance_daily as apd').join('ad_campaigns as ac', 'ac.id', 'apd.campaign_id')
     .whereIn('ac.platform', [...POOLED_COST_SOURCE_TYPES])
     .whereRaw("to_char(apd.date, 'YYYY-MM') BETWEEN ? AND ?", [from.slice(0, 7), to.slice(0, 7)])
     .groupByRaw("ac.platform, to_char(apd.date, 'YYYY-MM')").havingRaw('SUM(apd.cost) > 0')
@@ -639,4 +639,5 @@ module.exports = {
   calculateSourceROI,
   calculateAllSourceROI,
   allocatePooledChannelCost,
+  syncedAdSpend,
 };
