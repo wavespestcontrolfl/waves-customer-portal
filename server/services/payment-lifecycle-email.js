@@ -217,7 +217,7 @@ async function invoiceSelfPayNow(invoiceId) {
 
 // No billing-delivery ownership to hold, but a hold-gated notice still needs the final SendGrid boundary check, and an invoice
 // that is not verifiably the homeowner's sends nothing (onPayerOwned tells the caller why the request never ran).
-function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOwned }) {
+function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOwned, stillWanted, customerId, to }) {
   if (!holdBoundaryCheck && !payerOwnershipInvoiceId) return {};
   return {
     withProviderHandoff: async (dispatch) => {
@@ -225,11 +225,20 @@ function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOw
         onPayerOwned();
         return { ok: false };
       }
-      await dispatch(undefined, holdBoundaryCheck || undefined);
+      await dispatch(undefined, stillWanted ? planBoundaryCheck(stillWanted, customerId, to) : holdBoundaryCheck || undefined);
       return { ok: true };
     },
   };
 }
+
+// A payment plan's last look, after the provider's own preparation: the plan as its sender asks it, and still the address billing
+// goes to. Unreadable reads as no (fail closed).
+const planBoundaryCheck = (stillWanted, customerId, to) => async () => {
+  const [customer, prefs] = await Promise.all([loadCustomer(customerId), loadPrefs(customerId)]);
+  const sameAddress = customer && prefs !== PREFS_UNAVAILABLE && cleanEmail(billingRecipient(customer, prefs)?.email) === cleanEmail(to);
+  if (sameAddress && await stillWanted()) return { ok: true };
+  throw Object.assign(new Error('The plan or the billing address changed before the email left'), { providerBoundaryBlocked: true });
+};
 
 function billingRecipient(customer, prefs) {
   return getInvoiceEmailRecipients(customer, prefs === PREFS_UNAVAILABLE ? {} : (prefs || {})).find((entry) => isEmailLike(entry.email));
@@ -259,7 +268,7 @@ async function sendLifecycleTemplate({
   expectedRecipientDigest = undefined,
   // An invoice whose live ownership is re-judged at the provider handoff: a Bill-To assigned through the customer default or the
   // scheduled service leaves invoices.payer_id null, so a payer-owned (or unverifiable) invoice sends nothing.
-  payerOwnershipInvoiceId,
+  payerOwnershipInvoiceId, stillWanted, // the second: a payment plan's own last look
 }) {
   const customer = await loadCustomer(customerId);
   if (!customer) return { ok: false, skipped: true, reason: 'customer_not_found',
@@ -416,7 +425,7 @@ async function sendLifecycleTemplate({
             throw err;
           }
         },
-      } : boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOwned: () => { handoffPayerOwned = true; } })),
+      } : boundaryHandoff({ holdBoundaryCheck, stillWanted, customerId: customer.id, to: recipient.email, payerOwnershipInvoiceId, onPayerOwned: () => { handoffPayerOwned = true; } })),
     });
 
     if (result.deduped) {
@@ -1208,6 +1217,7 @@ async function sendPaymentPlanConfirmed({
   plan = {},
   invoiceId = null,
   idempotencyKey,
+  stillWanted,
 } = {}) {
   // Third-party Bill-To: a payment plan on a payer-billed invoice is the payer's
   // arrangement — don't email the homeowner the plan/balance details.
@@ -1228,6 +1238,7 @@ async function sendPaymentPlanConfirmed({
   return sendLifecycleTemplate({
     customerId,
     templateKey: 'payment.plan_confirmed',
+    stillWanted,
     eventType: 'payment.plan_confirmed',
     payload,
     paymentMethodId,

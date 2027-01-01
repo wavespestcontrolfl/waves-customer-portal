@@ -276,11 +276,11 @@ function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
 }
 
 // What a technician who handles billing may do with a customer's invoice (server/services/tech-invoices.js): send it, take cash or a
-// check, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
+// check, use account credit, set up a payment plan, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
 function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit }) {
   const { payerBilled, chemicalReviewHold } = can;
   if (payerBilled || chemicalReviewHold || reviewHold || noVisit) return { payerBilled, chemicalReviewHold, readOnly: true };
-  return { ...can, copyPayLink: false, chargeCard: false, chargeSavedCard: false, tapToPay: false, applyCredit: false, paymentPlan: false };
+  return { ...can, copyPayLink: false, chargeCard: false, chargeSavedCard: false, tapToPay: false };
 }
 
 function annualPrepayInvoiceLabel(inv = {}) {
@@ -3653,6 +3653,7 @@ function ApplyCreditModal({
     reportError(message);
   };
   const [loading, setLoading] = useState(true);
+  const office = useIsStaffAdmin();
   const [ctx, setCtx] = useState(null);
   const [readError, setReadError] = useState("");
   const [readAttempt, setReadAttempt] = useState(0);
@@ -3665,9 +3666,10 @@ function ApplyCreditModal({
     setReadError("");
     (async () => {
       try {
-        const data = await adminFetch(
-          `/admin/invoices/${invoice.id}/credit-context`,
-        );
+        // A technician reads the balance as on the customer's Billing tab; the bill says what is owed.
+        const data = office
+          ? await adminFetch(`/admin/invoices/${invoice.id}/credit-context`)
+          : { ...await adminFetch(`/admin/customers/${invoice.customer_id}/credits`), amount_due: invoiceStillOwed(invoice) };
         if (!alive) return;
         setCtx(data);
       } catch (err) {
@@ -3679,15 +3681,14 @@ function ApplyCreditModal({
     return () => {
       alive = false;
     };
-  }, [invoice.id, readAttempt]);
+  }, [invoice, office, readAttempt]);
   const balance = Number(ctx?.balance || 0);
   const amountDue = Number(ctx?.amount_due || 0);
   const canCover = amountDue > 0 && balance + 0.005 >= amountDue;
   const shortfall = Math.max(0, amountDue - balance);
   const canApply = !loading && !readError && !saving && canCover;
   const handleApply = async () => {
-    if (savingRef.current) return;
-    if (!canApply) return;
+    if (savingRef.current || !canApply) return;
     savingRef.current = true;
     setActionError("");
     setSaving(true);
@@ -3698,6 +3699,7 @@ function ApplyCreditModal({
           method: "POST",
           body: JSON.stringify({
             waiveSetupFee,
+            customerId: invoice.customer_id, amountDue, // a technician's is held to what this box showed
             note: note.trim() || undefined,
           }),
         },
@@ -3718,9 +3720,7 @@ function ApplyCreditModal({
         <DialogTitle>Apply account credit</DialogTitle>
         {actionError && <ActionFeedback error>{actionError}</ActionFeedback>}
         <div
-          style={{
-            marginBottom: 20,
-          }}
+          style={{ marginBottom: 20 }}
           className="text-ui-body text-ink-secondary"
         >
           Invoice #{invoice.invoice_number} · {invoice.first_name}{" "}
@@ -3794,12 +3794,12 @@ function ApplyCreditModal({
                 {balance <= 0
                   ? "This customer has no account credit. "
                   : `Available credit (${fmtMoney(balance)}) doesn't cover the ${fmtMoney(amountDue)} due, ${fmtMoney(shortfall)} short. `}
-                Credit must cover the whole invoice. Add credit on the
-                customer's profile or lower the invoice, then try again.
+                Credit must cover the whole invoice.
+                <OfficeOnly>{" Add credit on the customer's profile or lower the invoice, then try again."}</OfficeOnly>
               </div>
             ) : (
               <>
-                <SwitchRow label="Record the setup fee as waived" checked={waiveSetupFee} disabled={saving} onChange={setWaiveSetupFee} />
+                <OfficeOnly><SwitchRow label="Record the setup fee as waived" checked={waiveSetupFee} disabled={saving} onChange={setWaiveSetupFee} /></OfficeOnly>
 
                 <NoteField value={note} onChange={setNote} disabled={saving} />
 
@@ -4688,7 +4688,7 @@ function PaymentPlanModal({
   const amount = Number(paymentAmount);
   const validAmount =
     Number.isFinite(amount) &&
-    amount > 0 &&
+    Math.round(amount * 100) > 0 &&
     Math.round(amount * 100) <= Math.round(owed * 100);
   const dateProblem = planDateProblem({ today: startDate, planStartDate, nextPaymentDate });
   const createDisabled =
@@ -4703,7 +4703,7 @@ function PaymentPlanModal({
       const res = await adminFetch(`/admin/invoices/${invoice.id}/payment-plan`, {
         method: "POST",
         body: JSON.stringify({
-          totalBalance: owed,
+          customerId: invoice.customer_id, totalBalance: owed,
           paymentAmount: amount,
           paymentFrequency,
           planStartDate,
