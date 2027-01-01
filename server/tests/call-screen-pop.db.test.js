@@ -28,7 +28,7 @@ describePg('screen-pop calls (PostgreSQL)', () => {
     await db.schema.createTable('call_log', (t) => {
       t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
       for (const column of ['twilio_call_sid', 'from_phone', 'to_phone', 'direction', 'status', 'source', 'google_ads_call_resource_name']) t.string(column);
-      t.uuid('customer_id'); t.integer('duration_seconds'); t.jsonb('metadata'); t.jsonb('transcription_metadata'); t.text('invalid_reason'); t.text('call_summary');
+      t.uuid('customer_id'); t.integer('duration_seconds'); t.jsonb('metadata'); t.jsonb('transcription_metadata'); t.text('invalid_reason'); t.text('call_summary'); t.string('disposition'); t.string('v2_extraction_status'); t.jsonb('ai_extraction_enriched');
       t.timestamp('created_at', { useTz: true }); t.timestamp('updated_at', { useTz: true });
     });
     await db.schema.createTable('lsa_leads', (t) => { t.uuid('call_log_id').unique(); });
@@ -98,6 +98,8 @@ describePg('screen-pop calls (PostgreSQL)', () => {
     const [live] = await db('call_log').insert([
       row('now', { created_at: '2035-01-02T15:04:00Z', call_summary: 'This call' }), row('before', { call_summary: 'Asked what ants cost' }),
       row('customers', { call_summary: 'Another person', customer_id: other }),
+      row('hiring', { call_summary: 'Asked about a job', v2_extraction_status: 'valid', ai_extraction_enriched: JSON.stringify({ call_nature: 'job_applicant' }) }),
+      row('vendor', { call_summary: 'Sells software', disposition: 'vendor_logged' }),
     ]).returning('*');
     const card = await buildScreenPopForCall(live, { now, db });
     expect(card.caller_type).toBe('new');
@@ -105,8 +107,8 @@ describePg('screen-pop calls (PostgreSQL)', () => {
     expect(card.previous_context.recent_texts.map((t) => t.text)).toEqual(['Can you come before Friday?']);
     expect(card.open_questions.map((q) => q.kind)).toEqual(['unanswered_text', 'checklist']);
 
-    // An open applicant's number shows none of it.
-    await db('job_applications').insert({ status: 'new', contact_snapshot: JSON.stringify({ phone: '9415550199' }), comms_history: '[]' });
+    // A number that ever applied shows none of it, even when it was turned down and never sent a text.
+    await db('job_applications').insert({ status: 'rejected', contact_snapshot: JSON.stringify({ phone: '9415550199' }), comms_history: '[]' });
     const applicant = await buildScreenPopForCall(live, { now, db });
     expect(applicant.previous_context).toMatchObject({ recent_calls: [], recent_texts: [] });
     expect(applicant.open_questions.map((q) => q.kind)).toEqual(['checklist']);

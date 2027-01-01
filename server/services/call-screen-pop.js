@@ -30,7 +30,7 @@ const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
 const { partnerLabel, partnerOnCall } = require('./call-referral-partner');
 const { listHomePeople } = require('./home-people');
-const { staleAiRowSql, listOpenCommitments } = require('./call-commitments');
+const { staleAiRowSql, listOpenCommitments, quietCallSql, pagerRows } = require('./call-commitments');
 const { addressKey } = require('./property-lookup/lookup-cache');
 const { excludeRecruitingSmsLog, isRecruitingPhone } = require('../utils/recruiting-thread-scope');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
@@ -395,11 +395,13 @@ async function loadPeopleAtHome(customerId, selectedProp, conn) {
 const LAST10_SQL = (column) => `right(regexp_replace(${column}, '\\D', '', 'g'), 10)`;
 
 // What was said with a caller who has no customer record, by their number. Rows on a customer are left out: that number
-// is shared, and the card cannot tell whose they are. A job applicant's texts and calls are the owner's, so none show.
+// is shared, and the card cannot tell whose they are. A job applicant's texts and calls are the owner's, so a number that
+// ever applied, whatever became of it, shows none, and neither does a hiring, vendor or spam call from any number.
 async function loadProspectHistory(callRow, lead, conn) {
   const none = { questions: [], calls: [], texts: [], estimates: [] };
   const last10 = phoneLast10(callRow.from_phone);
-  if (!last10 || await safeRead('recruiting_phone', async () => await isRecruitingPhone(last10, conn) || isRecruitingPhone(last10, conn, { activeOnly: true }), true)) return none;
+  if (!last10 || await safeRead('recruiting_phone', async () => await isRecruitingPhone(last10, conn)
+    || conn('job_applications').whereRaw(`${LAST10_SQL("contact_snapshot->>'phone'")} = ?`, [last10]).first('id'), true)) return none;
   const theirs = (query) => query.whereNull('customer_id').where((either) => either
     .where((q) => q.where('direction', 'inbound').whereRaw(`${LAST10_SQL('from_phone')} = ?`, [last10]))
     .orWhere((q) => q.whereNot('direction', 'inbound').whereRaw(`${LAST10_SQL('to_phone')} = ?`, [last10])));
@@ -408,7 +410,8 @@ async function loadProspectHistory(callRow, lead, conn) {
       .orderBy('created_at', 'desc').limit(10).select(SMS_COLUMNS), []),
     safeRead('prospect_commitments', () => listOpenCommitments(conn, { ...(lead ? { leadId: lead.id } : { phone: last10 }), limit: 10 }), []),
     safeRead('prospect_calls', () => theirs(whereNotSandboxCall(conn('call_log'))).whereNot('id', callRow.id)
-      .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`).whereRaw("length(trim(COALESCE(call_summary, ''))) > 0")
+      .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`).whereRaw(`NOT COALESCE(${quietCallSql('call_log')}, false)`)
+      .whereRaw("length(trim(COALESCE(call_summary, ''))) > 0")
       .orderBy('created_at', 'desc').limit(2).select('id', 'call_summary', 'created_at'), []),
     // A quote names its lead in one of two places: the lead's own link, or the lead's id inside the quote.
     lead ? safeRead('lead_estimates', () => conn('estimates').whereNull('archived_at').whereIn('status', OPEN_ESTIMATE_STATUSES)
@@ -416,7 +419,7 @@ async function loadProspectHistory(callRow, lead, conn) {
         .orWhereRaw("COALESCE(estimate_data ->> 'lead_id', estimate_data ->> 'leadId', estimate_data -> 'estimatorEngine' ->> 'leadId') = ?", [String(lead.id)]))
       .orderBy('created_at', 'desc').limit(2).select(ESTIMATE_COLUMNS), []) : [],
   ]);
-  const ownPromises = promises.filter((c) => lead || !c.customer_id).slice(0, 3);
+  const ownPromises = pagerRows(promises).filter((c) => lead || !c.customer_id).slice(0, 3);
   return {
     questions: [...deriveUnansweredTexts(smsRows, await loadSmsDraftMap(smsRows, conn)), ...promiseQuestions(ownPromises)],
     calls: callSummaries(calls),

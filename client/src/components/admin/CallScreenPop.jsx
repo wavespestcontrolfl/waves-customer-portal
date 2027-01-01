@@ -175,7 +175,7 @@ function CallerTimes({ caller, onBook }) {
 function CallerAddress({ caller }) {
   return (
     <Field label="Address" error={caller.status === 'unplaced' ? 'Pick this address from the list.' : undefined}>
-      <AddressAutocomplete appearance="admin" className={inputStyles({ density: 'comfortable' })} placeholder="" value={caller.text} onChange={caller.type} onSelect={caller.pick} />
+      <AddressAutocomplete appearance="admin" geocodeOnBlur={false} className={inputStyles({ density: 'comfortable' })} placeholder="" value={caller.text} onChange={caller.type} onSelect={caller.pick} />
     </Field>
   );
 }

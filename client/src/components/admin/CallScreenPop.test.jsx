@@ -25,10 +25,12 @@ vi.mock('../../lib/adminAuth', () => ({
 const navGuardMock = { allow: true };
 // Google's suggestions are not in a test: typing, then the Pick button stands in for tapping one.
 vi.mock('../AddressAutocomplete', () => ({
-  default: ({ value, onChange, onSelect, id }) => (
+  default: ({ value, onChange, onSelect, id, geocodeOnBlur = true }) => (
     <>
-      <input id={id} value={value} onChange={(e) => onChange(e.target.value)} />
+      {/* The real box looks the text up again on blur unless told not to, and that answer has no unit. */}
+      <input id={id} value={value} onChange={(e) => onChange(e.target.value)} onBlur={() => geocodeOnBlur && onSelect({ line1: '100 Example Ct', line2: '', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 })} />
       <button type="button" onClick={() => onSelect({ line1: '100 Example Ct', line2: '', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 })}>Pick</button>
+      <button type="button" onClick={() => onSelect({ line1: '100 Example Ct', line2: 'Unit 4', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 })}>Pick unit</button>
     </>
   ),
 }));
@@ -757,5 +759,23 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     answer({ ok: true, json: async () => ({ address: null, best_slots: [] }) });
     expect(await screen.findByText('Pick this address from the list.')).toBeInTheDocument();
     expect(screen.queryByRole('status', { name: 'Finding times' })).toBeNull();
+  });
+
+  it('keeps the picked unit, and the times, when staff leave the address box', async () => {
+    const call = { ...LEAD_CALL, lead: null, caller_type: 'new' };
+    let searches = 0;
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/times?')) { searches += 1; return { ok: true, json: async () => ({ best_slots: EXISTING_DETAIL.best_slots }) }; }
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [call] }) };
+      return { ok: true, json: async () => ({ enabled: true, call }) };
+    });
+    renderPop();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pick unit' }));
+    await screen.findAllByTestId('screen-pop-slot');
+    fireEvent.blur(screen.getByLabelText('Address'));
+    expect(screen.getByLabelText('Address')).toHaveValue('100 Example Ct Unit 4, Parrish, 34219');
+    expect(searches).toBe(1);
+    fireEvent.click((await screen.findAllByTestId('screen-pop-slot'))[0]);
+    expect(new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]).get('line1')).toBe('100 Example Ct Unit 4');
   });
 });
