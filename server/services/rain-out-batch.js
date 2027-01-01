@@ -687,7 +687,7 @@ function resolvePreviewDeps(conn, deps) {
     loadStopsFn: deps.loadDayStops || loadDayStops, loadGroupMembersFn: deps.loadGroupMembers || defaultLoadGroupMembers,
     loadStopAddonsFn: deps.loadStopAddons || defaultLoadStopAddons, loadReminderOffIdsFn: deps.loadReminderOffIds || loadReminderOffIds,
     withCatalogKeysFn: deps.withCatalogKeys || withCatalogKeys, loadSeriesFn: deps.loadSeries || loadSeriesRows,
-    loadLinkedFn: deps.openLinkedJobs || require('./linked-visits-cancel').openLinkedJobs,
+    loadLinkedFn: deps.openLinkedJobs,
     loadHoldsFn: deps.loadActiveOutdoorHolds || loadActiveOutdoorHolds,
     loadAssignableTechsFn: deps.loadAssignableTechs || defaultLoadAssignableTechs, loadTechShiftsFn: deps.loadTechShifts || loadTechShifts,
     loadAbsentTechDaysFn: deps.loadAbsentTechDays || absentTechDays,
@@ -712,7 +712,8 @@ function willMoveWholePlan(job, targetDate, seriesRow = null) {
  * Linked jobs are one visit (owner 2026-12-30): gives each its `visit` and puts them next to each other in the list. Only
  * jobs this batch has to move, of one technician at one address; an unreadable link leaves every job on its own.
  */
-async function linkStops(stops, { conn, loadLinkedFn }) {
+async function linkStops(stops, conn, loadLinkedFn = require('./linked-visits-cancel').openLinkedJobs) {
+  if (!linkedVisitsTogetherLive()) return stops;
   const placeOf = (stop) => [stop.anchor.customer_id, stop.anchor.technician_id, pointCacheKey(stop.point)].join('|');
   const ordered = [];
   for (const stop of stops) {
@@ -903,7 +904,7 @@ async function previewBatchRainOut({
     : new Map();
 
   const movable = await packMovableStops({
-    reminderOn: linkedVisitsTogetherLive() ? await linkStops(packable, { conn, loadLinkedFn: d.loadLinkedFn }) : packable, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
+    reminderOn: await linkStops(packable, conn, d.loadLinkedFn), date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
     assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
     seriesMap, callList, readForecast: d.readForecast, readAlerts: d.readAlerts, forecastDeadlineMs: deps.forecastDeadlineMs,
     rainOut: d.rainOut, sourceDateClosed, reasonCode,

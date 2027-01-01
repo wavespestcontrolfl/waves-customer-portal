@@ -4186,8 +4186,9 @@ describe('linked jobs in the rain mover (owner 2026-12-30: linked jobs are one v
   const lawn = makeStop({ id: 'lawn', window_start: '09:00:00', window_end: '10:00:00', service_type: 'Lawn Care Service', is_recurring: false });
   const other = makeStop({ id: 'other', customer_id: 'cust-2', property_id: 'prop-2', window_start: '08:30:00', window_end: '09:30:00', is_recurring: false, lat: 27.5 });
   const wetMorning = { '2026-12-01T08': 80, '2026-12-01T09': 85, '2026-12-01T10': 75 };
-  // Booked already: today only 1 PM is open; tomorrow is open all day.
-  const todayOpenAt = (...open) => (_occ, _id, date, win) => (date === '2026-12-01' && !open.includes(win.start) ? [{ id: 'booked' }] : []);
+  const hoursOf = (win) => Array.from({ length: Math.ceil(Number(win.end.slice(0, 2)) + Number(win.end.slice(3)) / 60) - Number(win.start.slice(0, 2)) }, (_, i) => `${String(Number(win.start.slice(0, 2)) + i).padStart(2, '0')}:00`);
+  // Booked already: today only these hours are open; tomorrow is open all day.
+  const todayOpenAt = (...open) => (_occ, _id, date, win) => (date === '2026-12-01' && !hoursOf(win).every((hour) => open.includes(hour)) ? [{ id: 'booked' }] : []);
   const placesOf = async ({ stops = [pest, lawn], openLinkedJobs = async () => [{ id: 'pest' }, { id: 'lawn' }], conflicts = todayOpenAt('13:00'), hourly = makeHourly(wetMorning) } = {}) => {
     const preview = await RainOutBatch.previewBatchRainOut({
       date: '2026-12-01', block: 'morning', now: EARLY_MORNING_ET, conn: makeFakeConn(),
