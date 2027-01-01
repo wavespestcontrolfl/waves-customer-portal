@@ -81,11 +81,11 @@ const forgetOldPins = (conn, now) => conn('calendar_reminders').where({ stop_key
   .where('reminder_date', '<', etDateString(addETDays(now, -28))).update({ lat: null, lng: null })
   .catch((err) => logger.warn(`[truck-stops] old gas pins not cleared: ${err.message}`));
 
-/** Up to three gas stations that fit the technician's day. One paid lookup. */
-async function gasFor({ technicianId, date, now = new Date(), conn = db }) {
+/** The gallons the tank needs, and up to three gas stations that fit the technician's day. One paid lookup. */
+async function gasFor({ technicianId, date, percent, now = new Date(), conn = db }) {
   if (!gasStations.available()) throw stopError('Gas prices are off.', 404);
   await forgetOldPins(conn, now);
-  return gasStations.findStations(await loadRouteDay({ technicianId, date, now, conn }), { now, conn });
+  return gasStations.findStations(await loadRouteDay({ technicianId, date, now, conn }), { percent, now, conn });
 }
 
 // Two people at the same store at the same moment take turns.
@@ -116,9 +116,9 @@ async function endStops(trx, { stopKey, now, addedBy = null }) {
 /**
  * Adds a stop where nobody is reached later and it costs the least driving. `stopKey`: 'gas' with `station`, on the day on screen
  * (`date`), or 'siteone:<branch>', on the first day from it with room for one. `keptUntil`: answers the last day its order is kept, or
- * null, and throws when the order is gone. It is asked once nobody else can add or collect there.
+ * null, and throws when the order is gone. It is asked once nobody else can add or collect there. `preview`: says when it would go and adds nothing.
  */
-async function addStop({ technicianId, date, stopKey, station, keptUntil = () => null, actor, now = new Date(), conn = db }) {
+async function addStop({ technicianId, date, stopKey, station, keptUntil = () => null, preview = false, actor, now = new Date(), conn = db }) {
   const gas = stopKey === 'gas';
   const place = gas ? gasPlace(station) : await siteOnePlace(String(stopKey || ''));
   // Read, checked and saved under the day's own lock, so two stops added at once, or a visit booked meanwhile, cannot take the same time.
@@ -128,6 +128,7 @@ async function addStop({ technicianId, date, stopKey, station, keptUntil = () =>
     for (const day of gas ? [{ date, hours: null }] : storeDays(date, now, until)) {
       await lockTechDays(trx, [{ techId: technicianId, date: day.date }]);
       const slot = await slotOn(trx, { technicianId, place, day, shown: date, now });
+      if (slot && preview) return { date: day.date, time: clock(slot.startMin), addedMin: slot.addedMin };
       if (slot) return saveStop(trx, { place, stopKey, technicianId, date: day.date, slot, actor });
     }
     throw stopError(noRoom(gas, until));

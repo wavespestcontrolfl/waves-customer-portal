@@ -61,7 +61,7 @@ const SEED_RULES = [
   x('google\\W*ads|facebk|meta ads|sticker mule|beehiiv|vistaprint|whitespark|yelp|nextdoor|thumbtack|\\bangi\\b|homeadvisor|semrush|canva|brightlocal|moz\\.com|ahrefs|mamo\\W*social|otc brands|age graphics|indexsy|loominost|kev s best|buylinks|useviral|help-a-marketer|aidirectori|outscraper|peoplefinders|content at scale|gmass|ein presswire|super cheap signs|onlineprintus|dri\\W*printplace|craigslist|serp empire|fatjoe|proxy-seller|linkedin|indeed jobs|onlinejobs\\.ph|the-qrcode-generator|adaired|madwire|usps\\.com every door', 'expense', A, null, 90),
   x('usps po\\b', 'review', A, 'an EDDM postcard drop (advertising) or stamps (office)?', 80),
   // ── vehicle (line 9): actual costs, business share decided at year end
-  x('costco gas|wawa|shell oil|shell service|speedway|racetrac|exxon|circle k|7-eleven|-eleven|\\bbp\\b|bpqr|marathon|sunoco|chevron|mobil\\b|murphy|citgo|love.s|flying j|samsclub.*gas|king soopers fuel', 'expense', V, 'fuel', 90),
+  x('costco gas|wawa|\\bshell\\b|speedway|racetrac|exxon|circle ?k|7-eleven|-eleven|\\bbp\\b|bpqr|marathon|sunoco|chevron|mobil\\b|murphy|citgo|love.s|flying j|samsclub.*gas|king soopers fuel', 'expense', V, 'fuel', 90),
   x('carfax|autozone|o.?reilly auto|advance auto|jiffy lube|take 5|discount tire|\\btire\\b|napa auto|pep boys|car wash|sunpass|\\btoll\\b|parking|pmt\\W*fl license/tag|\\bdmv\\b|mavis|thorntons|bpc\\W*bumper', 'expense', V, 'repair, registration, tolls', 90),
   x('maverick', 'expense', V, 'car wash', 90),
   // ── contract labor (line 11): platforms file their own 1099-K
