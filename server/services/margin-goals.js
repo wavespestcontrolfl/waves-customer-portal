@@ -11,7 +11,7 @@ const featureGates = require('../config/feature-gates');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { computeOpenTime } = require('./open-time');
-const { loadRateBook } = require('./tech-cost-rates');
+const { loadCardBook, loadVisitRates } = require('./tech-cost-rates');
 
 const GOAL_HOUR = 45; // owner 2027-01-01
 const FILLED = 36 / 40;
@@ -40,10 +40,10 @@ async function emptyPaidTime(db, { from, now = new Date() }) {
   if (!owner.id) return { reason: 'No technician is marked as the owner' };
   const hired = clocked.filter((row) => row.technician_id !== owner.id);
   if (!hired.length) return NO_HOURS;
-  const book = await loadRateBook(db, to);
+  const book = await loadCardBook(db);
   const { days } = await computeOpenTime(db, { from, to, book });
   const onTheClock = Map.groupBy(days.filter(({ paidSource }) => paidSource === 'clock'), (day) => day.technicianId);
-  const each = await Promise.all(hired.map(async ({ technician_id: id, days: clockedDays }) => emptyHoursOf(onTheClock.get(id) || [], Number(clockedDays), await book.ratesOf(id, to))));
+  const each = await Promise.all(hired.map(async ({ technician_id: id, days: clockedDays }) => emptyHoursOf(onTheClock.get(id) || [], Number(clockedDays), await loadVisitRates(db, id, to, book))));
   if (each.includes(null)) return { reason: 'A clocked day has no cost card' };
   const sum = (part) => Math.round(each.reduce((total, one) => total + one[part], 0) * 100) / 100;
   return { paidHours: sum('paid'), emptyHours: sum('empty'), cost: sum('cost') };

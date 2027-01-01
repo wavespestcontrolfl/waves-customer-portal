@@ -1,10 +1,12 @@
 // L11b: open time per technician and day (GATE_TECH_OPEN_TIME). Synthetic ids and numbers only.
 jest.mock('../services/tech-cost-rates', () => ({
-  loadRateBook: jest.fn(),
+  cardInEffect: jest.fn(),
+  loadCardBook: jest.fn(),
+  loadVisitRates: jest.fn(),
   dateString: jest.requireActual('../services/tech-cost-rates').dateString,
 }));
 
-const { loadRateBook } = require('../services/tech-cost-rates');
+const { cardInEffect, loadVisitRates } = require('../services/tech-cost-rates');
 const {
   computeOpenTime, openTimeForDay, countedDays, workedDay,
 } = require('../services/open-time');
@@ -40,10 +42,8 @@ const visit = (id, day, onJob, drive, tech = 'tech-1', stamps = {}) => ({
 
 beforeEach(() => {
   jest.clearAllMocks();
-  loadRateBook.mockImplementation(async () => ({
-    cardOf: (techId) => (techId === 'tech-nocard' ? null : { id: 'card-1', paid_hours_per_day: '10.00' }),
-    ratesOf: async (techId) => (techId === 'tech-norate' ? null : { cardId: 'card-1', laborPerWorkedHourCents: RATE }),
-  }));
+  cardInEffect.mockImplementation(async (conn, table, key, techId) => (techId === 'tech-nocard' ? null : { id: 'card-1', paid_hours_per_day: '10.00' }));
+  loadVisitRates.mockImplementation(async (conn, techId) => (techId === 'tech-norate' ? null : { cardId: 'card-1', laborPerWorkedHourCents: RATE }));
 });
 
 describe('computeOpenTime', () => {

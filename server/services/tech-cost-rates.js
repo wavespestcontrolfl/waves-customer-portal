@@ -38,7 +38,7 @@
  * card: callers fall back to company_financials, never to the oldest card.
  */
 const { RATES } = require('./payroll-calc');
-const { payRateBook, payRatesOn } = require('./payroll-rate-steps');
+const { loadRateSteps, payRatesOn } = require('./payroll-rate-steps');
 const { payrollUnits } = require('../utils/payroll-units');
 
 const WEEKS_PER_YEAR = 52;
@@ -181,10 +181,27 @@ const CARD_ORDER = [
   { column: 'id', order: 'desc' },
 ];
 
+/**
+ * Every cost card, newest first, for a reader that asks about many technicians or days (open time, Margins): the
+ * lookups below then answer from these rows and do not ask again for each one. The tables hold a few rows. The pay rates
+ * are for the cards that leave the wage to the profile.
+ */
+async function loadCardBook(conn) {
+  const technicianCards = await conn('technician_cost_cards').orderBy(CARD_ORDER);
+  const ids = [...new Set(technicianCards.map((card) => card.technician_id))];
+  return {
+    technician_cost_cards: technicianCards,
+    vehicle_cost_cards: await conn('vehicle_cost_cards').orderBy(CARD_ORDER),
+    technicians: await conn('technicians').whereIn('id', ids).select('id', 'pay_rate'),
+    rateSteps: await loadRateSteps(conn, ids),
+  };
+}
+
 // The card in effect on a date, or null (before the first card: none).
-async function cardInEffect(conn, table, keyColumn, keyId, onDate) {
+async function cardInEffect(conn, table, keyColumn, keyId, onDate, book = null) {
   const dateStr = dateString(onDate);
   if (!keyId || !dateStr) return null;
+  if (book) return book[table].find((card) => String(card[keyColumn]) === String(keyId) && dateString(card.effective_date) <= dateStr) || null;
   return (await conn(table)
     .where(keyColumn, keyId)
     .where('effective_date', '<=', dateStr)
@@ -192,23 +209,20 @@ async function cardInEffect(conn, table, keyColumn, keyId, onDate) {
     .first()) || null;
 }
 
-/** What the rates below ask for, from the database, one row at a time. loadRateBook answers the same from memory. */
-const fromDatabase = (conn) => ({
-  technicianCard: (technicianId, onDate) => cardInEffect(conn, 'technician_cost_cards', 'technician_id', technicianId, onDate),
-  vehicleCard: (equipmentId, onDate) => cardInEffect(conn, 'vehicle_cost_cards', 'equipment_id', equipmentId, onDate),
-  technicianIdsNaming: (equipmentId) => conn('technician_cost_cards').where({ vehicle_equipment_id: equipmentId }).distinct('technician_id').then((rows) => rows.map((row) => row.technician_id)),
-  // The rate of the visit's own pay week: a pay rate step applied later must not re-price this visit.
-  payRate: async (technicianId, onDate) => {
-    const tech = await conn('technicians').where({ id: technicianId }).first('pay_rate');
-    return tech ? (await payRatesOn(conn, [{ id: technicianId, pay_rate: tech.pay_rate }], dateString(onDate))).get(technicianId) : null;
-  },
-});
-
-async function workedHundredthsOf(source, equipmentId, onDate) {
+/**
+ * The worked hours a year (hundredths) a vehicle's fixed cost is spread over on a date: the sum over
+ * every technician whose card in effect on that date names the vehicle. One driver = that driver's
+ * hours; two drivers share one year of fixed cost. Job costing and the rates screen both use this.
+ */
+async function vehicleWorkedHundredths(conn, equipmentId, onDate, book = null) {
   if (!equipmentId) return 0;
+  const named = book
+    ? [...new Set(book.technician_cost_cards.filter((card) => String(card.vehicle_equipment_id) === String(equipmentId)).map((card) => card.technician_id))]
+      .map((id) => ({ technician_id: id }))
+    : await conn('technician_cost_cards').where({ vehicle_equipment_id: equipmentId }).distinct('technician_id');
   let total = 0;
-  for (const technicianId of await source.technicianIdsNaming(equipmentId)) {
-    const card = await source.technicianCard(technicianId, onDate);
+  for (const { technician_id: technicianId } of named) {
+    const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', technicianId, onDate, book);
     if (!card || String(card.vehicle_equipment_id) !== String(equipmentId)) continue;
     const { workedH } = yearHours(card);
     if (workedH > 0) total += workedH;
@@ -217,66 +231,49 @@ async function workedHundredthsOf(source, equipmentId, onDate) {
 }
 
 /**
- * The worked hours a year (hundredths) a vehicle's fixed cost is spread over on a date: the sum over
- * every technician whose card in effect on that date names the vehicle. One driver = that driver's
- * hours; two drivers share one year of fixed cost. Job costing and the rates screen both use this.
- */
-const vehicleWorkedHundredths = (conn, equipmentId, onDate) => workedHundredthsOf(fromDatabase(conn), equipmentId, onDate);
-
-/** A card's vehicle: zero rates with none on the card, or no vehicle card in effect. */
-async function vehicleRatesOf(source, equipmentId, onDate) {
-  const vehicleCard = equipmentId ? await source.vehicleCard(equipmentId, onDate) : null;
-  if (!vehicleCard) return { cardId: null, equipmentId: null, perMileTenThousandths: 0, fixedPerWorkedHourCents: 0 };
-  const { perMileTenThousandths, fixedPerWorkedHourCents } = computeVehicleRate(vehicleCard, await workedHundredthsOf(source, equipmentId, onDate));
-  return { cardId: vehicleCard.id, equipmentId, perMileTenThousandths, fixedPerWorkedHourCents };
-}
-
-async function visitRatesFrom(source, technicianId, onDate) {
-  const card = await source.technicianCard(technicianId, onDate);
-  if (!card) return null;
-  const payRate = card.kind === 'w2' && !(Number(card.hourly_wage) > 0) ? await source.payRate(technicianId, onDate) : null;
-  const labor = computeTechnicianRate(card, payRate);
-  if (!labor.ok) return null;
-  return {
-    cardId: card.id,
-    kind: card.kind,
-    laborPerWorkedHourCents: labor.laborPerWorkedHourCents,
-    vehicle: await vehicleRatesOf(source, card.vehicle_equipment_id, onDate),
-  };
-}
-
-/**
  * The rates job costing needs for one visit: null when the technician has no
  * card in effect on the visit date, or the card cannot give a rate (W-2 card
  * with no pay rate). Never throws; a read failure is "no rate" so costing falls
  * back to today's path.
  */
-async function loadVisitRates(conn, technicianId, onDate) {
+async function loadVisitRates(conn, technicianId, onDate, book = null) {
   try {
-    return await visitRatesFrom(fromDatabase(conn), technicianId, onDate);
+    const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', technicianId, onDate, book);
+    if (!card) return null;
+    let payRate = null;
+    if (card.kind === 'w2' && !(Number(card.hourly_wage) > 0)) {
+      const tech = book ? book.technicians.find(({ id }) => id === technicianId) : await conn('technicians').where({ id: technicianId }).first('pay_rate');
+      // The rate of the visit's own pay week: a pay rate step applied later must not re-price this visit.
+      const dated = tech && await payRatesOn(conn, [{ id: technicianId, pay_rate: tech.pay_rate }], dateString(onDate), book?.rateSteps);
+      payRate = dated ? dated.get(technicianId) : null;
+    }
+    const labor = computeTechnicianRate(card, payRate);
+    if (!labor.ok) return null;
+    // No vehicle on the card (or no vehicle card in effect): zero vehicle rates.
+    let vehicle = { cardId: null, equipmentId: null, perMileTenThousandths: 0, fixedPerWorkedHourCents: 0 };
+    if (card.vehicle_equipment_id) {
+      const vehicleCard = await cardInEffect(conn, 'vehicle_cost_cards', 'equipment_id', card.vehicle_equipment_id, onDate, book);
+      const rate = vehicleCard
+        ? computeVehicleRate(vehicleCard, await vehicleWorkedHundredths(conn, card.vehicle_equipment_id, onDate, book))
+        : null;
+      if (rate && rate.ok) {
+        vehicle = {
+          cardId: vehicleCard.id,
+          equipmentId: card.vehicle_equipment_id,
+          perMileTenThousandths: rate.perMileTenThousandths,
+          fixedPerWorkedHourCents: rate.fixedPerWorkedHourCents,
+        };
+      }
+    }
+    return {
+      cardId: card.id,
+      kind: card.kind,
+      laborPerWorkedHourCents: labor.laborPerWorkedHourCents,
+      vehicle,
+    };
   } catch {
     return null;
   }
-}
-
-/**
- * The same cards and rates for every technician and any day up to `lastDay`, each table read once.
- * cardOf(technicianId, day) is the card in effect; ratesOf(technicianId, day) is what loadVisitRates gives.
- */
-async function loadRateBook(conn, lastDay) {
-  const cards = async (table, key) => Map.groupBy(await conn(table).where('effective_date', '<=', lastDay).orderBy(CARD_ORDER), (card) => card[key]);
-  const technicianCards = await cards('technician_cost_cards', 'technician_id');
-  const vehicleCards = await cards('vehicle_cost_cards', 'equipment_id');
-  const payRate = await payRateBook(conn, await conn('technicians').whereIn('id', [...technicianCards.keys()]).select('id', 'pay_rate'));
-  // Newest first, as CARD_ORDER reads them.
-  const inEffect = (byKey, id, day) => byKey.get(id)?.find((card) => dateString(card.effective_date) <= day) || null;
-  const source = {
-    technicianCard: (technicianId, day) => inEffect(technicianCards, technicianId, day),
-    vehicleCard: (equipmentId, day) => inEffect(vehicleCards, equipmentId, day),
-    technicianIdsNaming: (equipmentId) => [...technicianCards].filter(([, own]) => own.some((card) => card.vehicle_equipment_id === equipmentId)).map(([id]) => id),
-    payRate,
-  };
-  return { cardOf: source.technicianCard, ratesOf: (technicianId, day) => visitRatesFrom(source, technicianId, day) };
 }
 
 // For the admin screen: every technician and vehicle with the rates in effect on a date.
@@ -319,9 +316,9 @@ module.exports = {
   computeTechnicianRate,
   computeVehicleRate,
   cardInEffect,
+  loadCardBook,
   vehicleWorkedHundredths,
   loadVisitRates,
-  loadRateBook,
   loadRatesForDate,
   dateString,
 };

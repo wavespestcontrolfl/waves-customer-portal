@@ -231,6 +231,9 @@ postgres('margin goals (live Postgres)', () => {
       return [count, found.paidHours];
     };
     const [first, second] = [await person(), await person()];
+    // Hired, with the wage on the profile: a pay rate to look up as well.
+    await trx('technicians').whereIn('id', [first, second]).update({ employment_type: 'w2', pay_rate: 21 });
+    for (const technician_id of [first, second]) await trx('technician_cost_cards').insert({ technician_id, effective_date: '2026-01-02', kind: 'w2', paid_hours_per_week: 40, paid_hours_per_day: 10, paid_days_off_per_year: 0 });
     await clock(first, '2026-12-10', 600);
     await visit(first, '2026-12-10', [300, 120]);
     const [few, hours] = await queries();
