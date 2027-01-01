@@ -2,7 +2,7 @@
 
 December 28, 2026. Rules: [the phone-first contract](../design/admin-ui-consistency-contract.md) (new admin UI, and its No explanatory text, Fewer clicks and No clutter rules, which this report calls anti-slop). Paths are under `client/src/`. Read-only audit: no screen was changed.
 
-Updated December 31: the fixes of December 28 are marked done wherever they were still listed as open, and two counts are corrected (see [Corrections](#corrections)). No screen was opened again for this update, so everything else stands as checked on December 28, and [findings expire after 14 days](../sweep-notes.md#findings-expire-after-14-days).
+Updated December 31: the fixes of December 28 are marked done wherever they were still listed as open, and two counts are corrected (see [Corrections](#corrections)). No screen was opened again for this update, so everything else stands as checked on December 28, and [findings expire after 14 days](../sweep-notes.md#findings-expire-after-14-days). The same day, the words on staff screens were checked against the screen-wording rule: see [Words on staff screens](#words-on-staff-screens).
 
 ## Answer
 
@@ -196,6 +196,33 @@ Why small text does not show: `components/admin/adminTypography.css` raises anyt
 ## Old code no longer on screen
 
 `pages/admin/EstimatePage.jsx:162` (`FollowUpModal`) and `:306` (`DeclineModal`) are the old-look pop-ups. Nothing imports them; the new ones live in `components/admin/EstimateModalsV2.jsx`.
+
+## Words on staff screens
+
+Checked December 31 against the screen-wording rule (`better-microcopy`, [decision](../design/decisions/2026-12-30-words-match-what-the-code-does.md)): do the words say what the tap does? Office and technician screens only. Read in the code, and in the screen text saved on December 28. Only the one screen that changed was opened again.
+
+**Most staff screens already follow the rule.** Seven wording pull requests merged on December 30 (#12098, #12108, #12109, #12125, #12161, #12165, #12199), with three passes on the screen rules (#12281, #12285, #12292). This check fixed one question and found the leftovers listed below.
+
+| Read | In the code | Result |
+| --- | --- | --- |
+| Questions asked through the shared confirm pop-up | 111 calls | All were read. Most say what else happens. Three that only name the thing were followed into the server: it refuses to delete equipment that has records, or a lead source that has leads. The third, a maintenance entry, did not say enough and is fixed. The other short ones were not followed. |
+| "Something went wrong" | 2 | The screen a staff page shows when it crashes, which also shows the error and a Reload button. And a last-resort line on a hiring offer, shown only when the server gives no reason. |
+| "unknown error" | 12 | Last-resort lines of the same kind. |
+| Lines that say only that something failed, such as "Save failed" or "Action failed" | 153 | Read as lines, not followed. Most are a status word on a row, give the reason after the words, or show only when the server gives no reason. Twelve always show the same line: the first item below. |
+| Delete requests | 84 | A script found a question in the 25 lines above 41 of them; those were not read. About a third of the other 43 were read. Most of those ask in a pop-up or where they are called. Three that act at once are listed below. |
+| Screen text saved on December 28 | 743 captures | Scanned for stored-data words, vague errors, filler and vague buttons. A word in a capture can be my own sample data, so each item below was checked in the code. |
+
+**Fixed.** Equipment › Maintenance: deleting an entry that belongs to a schedule now adds "Its schedule's next due date is worked out again without it." The server counts the schedule again (`deleteMaintenance` in `server/services/equipment-maintenance.js`), and the question did not say so. Technicians cannot edit or delete entries, so their view is the same as before.
+
+**Found, not changed:**
+
+- **Messages › Triage and Messages › Portal say only that something failed.** Twelve lines. Both lists say "Failed to load." Triage also says "Action failed. Try again." after five actions, and "Accept failed", "Apply failed", "Confirm failed" or "Save failed" after five more. Outside a few named cases these drop the server's reason, so a tap the server refuses reads the same as an outage. Each action has to be followed into the server before its line is reworded.
+- **Three deletes ask nothing first:** Remove on a time-off entry and Clear on a pay credit (Payroll), and Remove on a backlink target (SEO). Contract rule 2 asks for a confirm step on a destructive action. Adding one changes how the screen works, so it is not a wording fix.
+- **Messages › Templates › Issues shows names as stored:** the template key, the problem kind (such as `missing_payload`), an id for what sent it, and the record type and id. Deliverability's counts show each status as stored (such as `spam_report`).
+- **Autopilot's review lists failed checks by their stored names** after "Hard" and "Soft".
+- **Removing a recap clip says nothing when it fails.** Both the stop's clip tool (`pages/tech/TechRecapCapture.jsx`) and the old Complete form (`RecapCapture` in `pages/admin/SchedulePage.jsx`) ignore the error.
+
+Not covered: customer and job applicant screens, where new wording waits for the owner's yes. Whether a message shown after a save matches what the server did (sent, queued, saved) was not traced.
 
 ## Where to start
 
