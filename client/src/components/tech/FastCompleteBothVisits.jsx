@@ -279,8 +279,8 @@ function stopOf(ctx, done) {
 /** The pest visit's side of a stop sent together. */
 const hostFields = (service, ctx) => ({ hostId: service.id, hostPayLinkOff: isReserviceVisit(ctx.visit), canSkipCard: canSkipCard(service), visits: [] });
 
-// Before the lawn's page has said anything.
-const NO_PART = { missing: '', touched: false, action: null, cannot: false };
+// Until the lawn's form is up there is no completion to send, so Done waits for it.
+const NO_PART = { missing: 'Loading…', touched: false, action: null, cannot: false };
 
 /**
  * The stop's lawn visit, beside `stop` and `pages` (the station visits'). Its page is the lawn sheet's own form (`render`). It is

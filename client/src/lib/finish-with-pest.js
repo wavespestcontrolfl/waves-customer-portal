@@ -121,10 +121,10 @@ export function stationObservations(checks, total, installed = false, program = 
 // The customer's text and pay link choices are made once, for every visit.
 const SHARED_FIELDS = ['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction', 'visitOutcome'];
 
-/** The lawn visit's own body, with the text, pay link and card choices made once for the stop. The review ask and the tip are the pest visit's. */
+/** The lawn visit's own body, with who was home and the text, pay link and card choices made once for the stop. The review ask and the tip are the pest visit's. */
 function lawnBodyOf(own, { canSkipCard, body }, skip) {
   const { reviewTiming: _timing, techTips: _tips, ...lawn } = body;
-  const shared = Object.fromEntries(['backfill', 'sendCompletionSms', 'includePayLink'].filter((key) => key in own).map((key) => [key, own[key]]));
+  const shared = Object.fromEntries(['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction'].filter((key) => key in own).map((key) => [key, own[key]]));
   return { ...lawn, ...shared, ...skip(canSkipCard), requestReview: false };
 }
 

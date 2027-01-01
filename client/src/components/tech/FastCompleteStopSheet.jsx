@@ -30,6 +30,20 @@ export function useStopSheet({ ctx, recordState, service, note, lawn }) {
   return { ...sheet, several: !!pages, list, at: pageAt(list, page), setPage, holds: (reason) => hold || reason };
 }
 
+/**
+ * The visit's pages, then the report. `keep`: the pages stay under the report, so Back finds what was entered on the lawn's page
+ * and nothing is read again.
+ */
+export function StopSteps({ keep, onReport, report, visit }) {
+  if (!keep) return onReport ? report() : visit();
+  return (
+    <>
+      {onReport && report()}
+      <div key="visit" style={{ display: onReport ? 'none' : 'contents' }}>{visit()}</div>
+    </>
+  );
+}
+
 // Stays true once `now` was: a card that came up to be filled in does not leave at the first tap.
 function useOnceTrue(now) {
   const [was, setWas] = useState(false);

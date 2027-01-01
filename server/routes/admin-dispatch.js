@@ -4191,6 +4191,8 @@ const FORM_CATALOG_FIELDS = [
   'use_site_rates', 'target_pests', 'service_lines', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold', 'unit_weight_oz',
 ];
 
+const withLawnFacts = (product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) });
+
 // GET /api/admin/dispatch/products/catalog (?fields=form: only FORM_CATALOG_FIELDS of each product; else the whole row)
 router.get('/products/catalog', async (req, res, next) => {
   try {
@@ -4201,7 +4203,7 @@ router.get('/products/catalog', async (req, res, next) => {
       .select(req.query.fields === 'form' ? FORM_CATALOG_FIELDS : '*');
     const isAdminRequest = req.techRole === 'admin';
     const shown = isAdminRequest ? products : (await closeoutStock(req, { products })).products.map(stripCatalogOwnerPricing);
-    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) })) });
+    res.json({ products: shown.map(withLawnFacts) });
   } catch (err) { next(err); }
 });
 
@@ -4282,13 +4284,17 @@ router.get('/:serviceId/customer-messages', async (req, res, next) => {
 });
 
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
-// ?include=common_products adds the Fast Complete picker's most-used list.
+// ?include=common_products adds the Fast Complete picker's most-used list; `lawn_products` beside it, what the lawn page of the same
+// stop reads of a product, so one sheet reads the products once.
 router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
+    const include = String(req.query.include || '').split(',');
+    const forLawn = include.includes('lawn_products');
     // The stock is read here, never after the ownership check that lets the customer's messages through.
     const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, {
-      includeCommonProducts: req.query.include === 'common_products',
+      includeCommonProducts: include.includes('common_products'),
+      productColumns: forLawn ? FORM_CATALOG_FIELDS : [],
     }));
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
     const gates = require('../config/feature-gates');
@@ -4313,6 +4319,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     const safeHandoff = await stripRecentCommsIfReassigned(req, ctx, handoff);
     res.json({
       ...ctx,
+      ...(forLawn ? { products: ctx.products.map(withLawnFacts) } : {}),
       ...(taurusYearly ? { taurusYearly } : {}),
       ...topchoice,
       ...require('../services/closeout-handoff').phase1ContextField(),

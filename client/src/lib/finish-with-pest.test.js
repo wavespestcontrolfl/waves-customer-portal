@@ -129,15 +129,15 @@ describe('the same stop’s lawn visit', () => {
   // One text choice covers the stop, and the customer is asked for a review and given a tip once.
   test('its completion follows the stop’s text, pay link and card choices', () => {
     const { own, baits, lawn } = splitBothBodies({
-      technicianNotes: 'Report.', products: [{ productId: 'taurus' }], sendCompletionSms: false, includePayLink: false, requestReview: true, skipCardCharge: 'check',
+      technicianNotes: 'Report.', products: [{ productId: 'taurus' }], sendCompletionSms: false, includePayLink: false, requestReview: true, skipCardCharge: 'check', customerInteraction: 'spoke_with_customer',
       alsoFinish: {
         hostId: 'pest', canSkipCard: false, visits: [],
-        lawn: { canSkipCard: true, body: { products: [{ productId: 'celsius' }], sendCompletionSms: true, includePayLink: true, requestReview: true, reviewTiming: 'auto', techTips: { ids: ['x'] } } },
+        lawn: { canSkipCard: true, body: { customerInteraction: 'not_home_full_access', products: [{ productId: 'celsius' }], sendCompletionSms: true, includePayLink: true, requestReview: true, reviewTiming: 'auto', techTips: { ids: ['x'] } } },
       },
     });
     expect(baits).toEqual([]);
     expect([own.requestReview, own.skipCardCharge, own.products]).toEqual([true, undefined, [{ productId: 'taurus' }]]);
-    expect(lawn).toEqual({ products: [{ productId: 'celsius' }], sendCompletionSms: false, includePayLink: false, requestReview: false, skipCardCharge: 'check' });
+    expect(lawn).toEqual({ customerInteraction: 'spoke_with_customer', products: [{ productId: 'celsius' }], sendCompletionSms: false, includePayLink: false, requestReview: false, skipCardCharge: 'check' });
   });
 });
 

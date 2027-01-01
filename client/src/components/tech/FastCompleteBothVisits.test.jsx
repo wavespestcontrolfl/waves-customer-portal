@@ -10,11 +10,14 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
 // The lawn page's own form is tested in FastCompleteLawnSheet.test.jsx; here, what the stop's sheet does with its answers.
 vi.mock('./FastCompleteLawnStopPage', () => ({
-  LawnStopPage: ({ onPart, bodyRef, note }) => {
+  LawnStopPage: ({ onPart, bodyRef, note, catalog }) => {
+    const [gallons, setGallons] = React.useState('');
     bodyRef.current = () => ({ technicianNotes: note, products: [{ productId: 'celsius' }], sendCompletionSms: true, requestReview: true });
     return (
       <>
         <button type="button" onClick={() => onPart({ touched: true, missing: 'Confirm photos', action: { label: 'Confirm photos', disabled: false, onAction: () => onPart({ touched: true, missing: '', action: null }) } })}>Lawn photos</button>
+        <label>Gallons<input value={gallons} onChange={(event) => setGallons(event.target.value)} /></label>
+        <output aria-label="Lawn products">{catalog?.length}</output>
         <button type="button" onClick={() => onPart({ touched: true, missing: 'Add products.', action: null })}>No products</button>
       </>
     );
@@ -583,6 +586,30 @@ describe('the stop’s lawn visit has its own page', () => {
     await press('Send and finish');
     await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait', 'svc-lawn']), { timeout: 5000 });
     expect(request.completes()[2].body).toMatchObject({ products: [{ productId: 'celsius' }], requestReview: false, technicianNotes: NOTE });
+  });
+
+  test('Back from the report finds what was entered on the lawn’s page, and the products are read once', async () => {
+    const request = makeRequest();
+    await toReport(request, { service: WITH_LAWN });
+    await openLawn(NOTE);
+    fireEvent.change(screen.getByLabelText('Gallons'), { target: { value: '12' } });
+    fireEvent.click(button('Lawn photos'));
+    await press('Confirm photos');
+    await press('Done');
+    await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
+    fireEvent.click(button(/^Back/));
+    expect(screen.getByLabelText('Gallons').value).toBe('12');
+    expect(screen.getByLabelText('Lawn products').textContent).toBe(String(CATALOG.length));
+    const reads = request.mock.calls.map(([path]) => path);
+    expect(reads.filter((path) => path.startsWith('/admin/dispatch/svc-pest/pest-recap/context'))).toEqual(['/admin/dispatch/svc-pest/pest-recap/context?include=common_products,lawn_products']);
+    expect(reads.filter((path) => path.includes('/products/catalog'))).toEqual([]);
+  });
+
+  test('a noted lawn whose page has not loaded holds Done', async () => {
+    await toReport(makeRequest(), { service: WITH_LAWN });
+    await openLawn('Ghost ants by the kitchen. Station 3 had light feeding. Fed the lawn.');
+    await screen.findByText(/^Lawn: Loading/);
+    expect(button('Done').disabled).toBe(true);
   });
 
   test('something the lawn still needs holds Done, until it is left open', async () => {

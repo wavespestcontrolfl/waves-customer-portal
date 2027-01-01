@@ -482,7 +482,7 @@ function onSiteAtField(svc) {
   return value ? { onSiteAt: value } : {};
 }
 
-async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false } = {}) {
+async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false, productColumns = [] } = {}) {
   const { ok, reason, svc, profile, eligible } = await resolveEligibility(serviceId, knex);
   if (!ok) return { ok: false, reason };
 
@@ -496,7 +496,7 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
     .catch(() => []);
 
   let catalogLoadFailed = false;
-  const products = await loadRecapCatalogProducts(knex).catch(() => {
+  const products = await loadRecapCatalogProducts(knex, { extraColumns: productColumns }).catch(() => {
     catalogLoadFailed = true;
     return [];
   });

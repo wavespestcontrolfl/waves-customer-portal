@@ -170,8 +170,8 @@ import {
   BaitVisitResults, StaysOpen, baitVisitsOn, baitVisitsWait, noPayLinkOn, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisits,
 } from './FastCompleteBothVisits';
 import { ReportExtras, VisitExtras } from './FastCompleteVisitExtras';
-import { StopFooter, StopPages, useReportCards, useStopSheet } from './FastCompleteStopSheet';
-import { STATION_VISIT_TYPES } from '../../lib/finish-with-pest';
+import { StopFooter, StopPages, StopSteps, useReportCards, useStopSheet } from './FastCompleteStopSheet';
+import { LAWN, STATION_VISIT_TYPES } from '../../lib/finish-with-pest';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
 import { Button, Field, Input, ActionFeedback } from '../ui';
@@ -714,6 +714,8 @@ export function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     contact: data?.contact || null,
     onSiteAt: data?.onSiteAt || null,
     products,
+    // The products as read, for the lawn's page: this visit's own label rates are not the lawn's. Null when the read failed.
+    stopCatalog: data?.catalogLoadFailed ? null : data?.products || null,
     commonProducts: commonProductsFrom(data, cardDefaults),
     rows: initialRows,
     ...protocolContextFields({
@@ -753,6 +755,7 @@ function useFastCompleteContext({
   laneKey = null,
   typedType = null,
   boraCareFlow = false,
+  include = 'common_products',
 }) {
   const [ctx, setCtx] = useState({
     loading: true, loadError: '', blockedReason: '', rows: [], products: [], materials: [], commonProducts: [], visitIdentity: null, visit: null, oneTap: false, fastCompletePhase1: false, oneBreathCloseout: false, taurusYearly: null,
@@ -766,7 +769,7 @@ function useFastCompleteContext({
         const [data, ratingContract, cardDefaults] = await Promise.all([
           // The picker's most-used list is asked for here only; the recap
           // modal and the stock re-read below never run that aggregate.
-          request(`${base}/pest-recap/context?include=common_products`),
+          request(`${base}/pest-recap/context?include=${include}`),
           // A failed read keeps the rating off: never send a rating the
           // server may drop, or show a scale it may not use.
           request(`${base}/tech-rating-allowed`).catch(() => null),
@@ -782,7 +785,7 @@ function useFastCompleteContext({
       }
     })();
     return () => { active = false; };
-  }, [base, request, serviceType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey, reportFlow, laneKey, typedType, boraCareFlow]);
+  }, [base, request, include, serviceType, routedCustomerId, routedScheduledDate, routedPropertyId, routedAddress, routedServiceType, routedServiceKey, reportFlow, laneKey, typedType, boraCareFlow]);
   // The stock on hand the server has now, for a product restocked while the
   // sheet is open; nothing else is re-read. Resolves to the fresh catalog
   // rows by id.
@@ -813,6 +816,10 @@ function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType = null 
 
 const photoTypeFor = (service) => (isDiagnosticInspectionVisit(routedTypedOf(service)) ? 'issue' : 'after');
 
+// A lawn visit at the same stop has its page on this sheet: the one product read brings what that page needs too.
+const hasLawnPage = (service) => [service?.alsoFinish || []].flat().some(({ typedType }) => typedType === LAWN);
+const sheetProductsOf = (service) => (hasLawnPage(service) ? 'common_products,lawn_products' : 'common_products');
+
 // The context a sheet opens on, for the visit the schedule routed it with (nothing is read for no visit).
 function useSheetContext(service, request) {
   return useFastCompleteContext({
@@ -825,6 +832,7 @@ function useSheetContext(service, request) {
     routedAddress: service?.routedAddress,
     routedServiceType: service?.routedServiceType,
     routedServiceKey: service?.routedServiceKey,
+    include: sheetProductsOf(service),
     reportFlow: service?.reportFlow === true,
     laneKey: routedLaneOf(service),
     typedType: routedTypedOf(service),
@@ -2434,7 +2442,7 @@ function ReportFlowForm({
   // A lane or typed visit's own record (or none: a pest visit).
   const recordState = useVisitRecord(service, request, form.note, { ctx, active });
   const { lane, mode, record } = recordState;
-  const stopSheet = useStopSheet({ ctx, recordState, service, note: form.note, lawn: { request, submission: submission.lawn, isMobile, dictationPending, onDictationPending, onOverlay } });
+  const stopSheet = useStopSheet({ ctx, recordState, service, note: form.note, lawn: { catalog: ctx.stopCatalog, request, submission: submission.lawn, isMobile, dictationPending, onDictationPending, onOverlay } });
   const { stop } = stopSheet;
   const { stationBaits, baitAutoAdded } = useStationBaitAutoAdd({
     recordState, ctx, autoAddBaitRow: products.autoAddBaitRow,
@@ -2453,7 +2461,9 @@ function ReportFlowForm({
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
   const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(stop, service), request, base, ...pestWrapRows(active, draft), omitAutoTiming: true, noPayLink: noPayLinkOn(stop, isReservice), reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
-  const [step, setStep] = useDraftState('step', 'visit', (kept) => (draft ? kept : 'visit'));
+  // The lawn's page keeps nothing over a reload, so a stop with one opens on its pages again.
+  const withLawn = hasLawnPage(service);
+  const [step, setStep] = useDraftState('step', 'visit', (kept) => (draft && !withLawn ? kept : 'visit'));
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
   // plain pest visit a spray's way is the note's own read; on a lane or typed
@@ -2659,8 +2669,10 @@ function ReportFlowForm({
     );
   }
   const extras = { several: stopSheet.several, stop, lines: talk.on, wrapUp, tips: diagUi.tips, blog, form, setForm, tipBlog, request, service, clipEnabled: voiceFill };
-  if (step === 'report') {
-    return (
+  return (
+    <StopSteps
+      keep={withLawn} onReport={step === 'report'}
+      report={() => (
       <ReportStep
         extras={extras} onDictationPending={onDictationPending}
         wrapUp={wrapUp} service={service} ctx={ctx} onSiteSince={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} phase1={phase1}
@@ -2698,9 +2710,8 @@ function ReportFlowForm({
         onConfirm={() => submission.confirm(summary())}
         onBackFromPrompt={submission.dismissPrompt}
       />
-    );
-  }
-  return (
+      )}
+      visit={() => (
     <VisitStep
       asks={asks}
       addonCheck={addonCheck}
@@ -2736,6 +2747,8 @@ function ReportFlowForm({
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationBaits={stationBaits} baitAutoAdded={baitAutoAdded} diagUi={diagUi} boraCare={boraCare} materials={materialTiles} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
       capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} extras={extras} stopSheet={stopSheet} inspectionFindingsCard={<>{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{materialsCard(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      )}
+    />
   );
 }
 

@@ -1,3 +1,0 @@
-[
-  {"id":"5053b6cec5afb3a40f50aac3","module":"shared admin","ui":{"file":"client/src/components/tech/FastCompleteLawnStopPage.jsx","line":22,"handler":"LawnStopPage"},"operation":{"method":"GET","endpoint":"/admin/dispatch/products/catalog","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"Dl5hcNcY51uvTgS4VR8xCUWmyvGl7zNJgGMbNDAESOg","exception":{"review":"The lawn page of a stop's Complete sheet (docs/design/decisions/2027-01-01-a-page-for-each-service-of-a-stop.md). FastCompleteBothVisits.test.jsx and FastCompleteLawnSheet.test.jsx.","reason":"The same product list read the lawn sheet makes, when its page is first opened. Not an operator action for the Intelligence Bar."}}
-]
