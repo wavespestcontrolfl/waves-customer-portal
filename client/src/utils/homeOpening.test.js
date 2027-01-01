@@ -1,8 +1,6 @@
 // @vitest-environment jsdom
-import fs from 'node:fs';
-import path from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { homeReads, opensHome, startHomeOpening } from './homeOpening';
+import { openingReads, openingScreen, startHomeOpening } from './homeOpening';
 import { ApiClient } from './api';
 
 const token = (claims = {}) => `h.${btoa(JSON.stringify({ customerId: 'c1', sessionId: 's1', exp: Date.now() / 1000 + 600, ...claims }))}.s`;
@@ -35,23 +33,17 @@ beforeEach(() => {
   opening = stream();
   vi.stubGlobal('fetch', vi.fn(async (url) => {
     asked.push(url);
-    return url === '/api/home-open' ? opening.response : json({ from: 'server' });
+    return url.startsWith('/api/home-open') ? opening.response : json({ from: 'server' });
   }));
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 
 describe('opening Home with one request', () => {
-  it('asks for the same reads as the server route', () => {
-    const route = fs.readFileSync(path.resolve(process.cwd(), '../server/routes/home-open.js'), 'utf8');
-    const list = (source) => source.match(/const homeReads[\s\S]*?\];[\s\S]*?const trackerReads[^;]*;/)[0];
-    const here = fs.readFileSync(path.resolve(process.cwd(), 'src/utils/homeOpening.js'), 'utf8');
-    expect(list(route)).toBe(list(here));
-  });
-
-  it('opens only for the Home addresses', () => {
-    const at = (search, pathname = '/') => opensHome({ pathname, search });
-    expect([at(''), at('?tab=dashboard'), at('?tab=request')]).toEqual([true, true, true]);
-    expect([at('?tab=billing'), at('', '/login')]).toEqual([false, false]);
+  it('knows the screen each address opens', () => {
+    const at = (search, pathname = '/') => openingScreen({ pathname, search });
+    expect([at(''), at('?tab=dashboard'), at('?tab=request')]).toEqual(['home', 'home', 'home']);
+    expect([at('?tab=visits'), at('?tab=schedule'), at('?tab=billing'), at('?tab=plan&service=lawn_care')]).toEqual(['visits', 'visits', 'billing', 'plan']);
+    expect([at('?tab=services'), at('?tab=refer'), at('?tab=billing', '/login')]).toEqual([null, null, null]);
   });
 
   it('gives each card its answer as soon as its line arrives, without waiting for the rest', async () => {
@@ -61,6 +53,35 @@ describe('opening Home with one request', () => {
     opening.raw('tus":200,"body":{"next":{"id":7}}}\n');
     await expect(next).resolves.toEqual({ next: { id: 7 } });
     expect(asked).toEqual(['/api/home-open']);
+  });
+
+  it('opens Billing, Visits and Plan with the reads those screens ask for', async () => {
+    const asks = {
+      visits: () => [client.getSchedule(90), client.getNotificationPrefs(), client.getPropertyNotificationPrefs()],
+      billing: () => [client.getPayments(100, 0), client.getBalance(), client.getCards(), client.getNotificationPrefs(), client.getAutopay()],
+      plan: () => [client.getNextService({ allProperties: true }), client.getSchedule(365, { allProperties: true }), client.getServices({ limit: 50 }),
+        client.getAutopay(), client.getStationMap(), client.getTermiteAnnualPlan(), client.getLawnHealth('c1'), client.getMovingEntry(),
+        client.oneTapOffers(), client.getPestFrequency()],
+    };
+    for (const [screen, ask] of Object.entries(asks)) {
+      opening = stream();
+      asked = [];
+      client.adoptTokens(token(), 'refresh');
+      client.startHomeOpening(screen);
+      openingReads(screen, 'c1').forEach((path) => opening.line({ path, status: 200, body: { from: 'opening' } }));
+      const answers = await Promise.all(ask());
+      expect(answers.every((answer) => answer.from === 'opening')).toBe(true);
+      expect(asked).toEqual([`/api/home-open?screen=${screen}`]);
+    }
+  });
+
+  it('answers the two Auto Pay reads of Billing from one line, and the third from the server', async () => {
+    client.adoptTokens(token(), 'refresh');
+    client.startHomeOpening('billing');
+    opening.line({ path: '/billing/autopay', status: 200, body: { from: 'opening' } });
+    const from = [];
+    for (let i = 0; i < 3; i += 1) from.push((await client.getAutopay()).from);
+    expect(from).toEqual(['opening', 'opening', 'server']);
   });
 
   it('uses an answer once: the next ask goes to the server', async () => {
@@ -171,6 +192,6 @@ describe('opening Home with one request', () => {
     opening.line({ path: '/auth/me', status: 200, body: { from: 'opening' } });
     await expect(client.getMe()).resolves.toEqual({ from: 'opening' });
     expect(asked).toEqual(['/api/auth/refresh', '/api/home-open']);
-    expect(homeReads('c1')).toContain('/auth/me');
+    expect(openingReads('home', 'c1')).toContain('/auth/me');
   });
 });

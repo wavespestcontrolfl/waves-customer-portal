@@ -237,7 +237,7 @@ async function withV13CapMetadata(knex, protocol, products) {
 async function readWindowProducts(knex, window, { strict, includeBermudaRemoval }) {
   const productsQuery = activeProtocolProducts(knex('lawn_protocol_products as lpp'), 'lpp')
     .leftJoin('products_catalog as pc', 'lpp.product_id', 'pc.id')
-    .where('lpp.lawn_protocol_window_id', window.id)
+    .whereIn('lpp.lawn_protocol_window_id', [window].flat().map((one) => one.id))
     .select(
       'lpp.*',
       'pc.name as catalog_product_name',
@@ -256,6 +256,23 @@ async function readWindowProducts(knex, window, { strict, includeBermudaRemoval 
   const productsRead = savepointRead(knex, () => productsQuery);
   const products = strict ? await productsRead : await productsRead.catch(() => []);
   return products.map(normalizeProduct);
+}
+
+// `reads` (a Map) lives as long as one read of a whole program (planned-costs.js): the protocol and the products of all
+// its windows are then read once, not once for each month. Without it every call reads the database, as before.
+function activeProtocol(knex, { reads, ...wanted }) {
+  if (!reads) return getActiveLawnProtocol(knex, wanted);
+  const key = `active:${wanted.grassTrack}:${wanted.region}`;
+  if (!reads.has(key)) reads.set(key, getActiveLawnProtocol(knex, wanted));
+  return reads.get(key);
+}
+
+async function productsOfWindow(knex, protocol, window, { reads, ...read }) {
+  if (!reads) return readWindowProducts(knex, window, read);
+  const key = `products:${protocol.id}:${read.includeBermudaRemoval}`;
+  if (!reads.has(key)) reads.set(key, readWindowProducts(knex, protocol.windows, read));
+  const rows = await reads.get(key);
+  return rows.filter((row) => row.lawn_protocol_window_id === window.id);
 }
 
 // The month whose window a visit reads when it is not pinned: the round's step month for a rounds visit, else the month of its date.
@@ -293,12 +310,12 @@ async function withCatchUpRows(knex, protocol, rows, { roundStep, strict }) {
 // `roundStep` ({ round, month }): a 9x rounds visit. Its program rows come from the window of the ROUND's step month (`roundStep.month`; a
 // pinned `windowKey` still wins, as it does for every visit) and its as-needed rows from the REAL date's window (withRoundSpotRows).
 // The result then also names that window (`spotWindow`). Without `roundStep` nothing here differs from the one-window read.
-async function getProtocolWindowContext(knex = db, { serviceDate = new Date(), grassTrack = 'st_augustine', region = 'swfl', protocolId, protocolKey, protocolVersion, windowKey, strict = false, planning = false, includeBermudaRemoval = false, roundStep } = {}) {
+async function getProtocolWindowContext(knex = db, { serviceDate = new Date(), grassTrack = 'st_augustine', region = 'swfl', protocolId, protocolKey, protocolVersion, windowKey, strict = false, planning = false, includeBermudaRemoval = false, roundStep, reads } = {}) {
   // An appointment's assigned version must not fall through to the currently
   // active protocol when that assignment can no longer be resolved.
   const assignedId = !protocolId && protocolKey ? await resolveAssignedProtocolId(knex, protocolKey, protocolVersion) : protocolId;
   if (!assignedId && protocolKey) return null;
-  const active = (track) => getActiveLawnProtocol(knex, { grassTrack: track, region, strict, planning });
+  const active = (track) => activeProtocol(knex, { reads, grassTrack: track, region, strict, planning });
   let protocol = assignedId ? await getLawnProtocolById(knex, assignedId, { strict }) : await active(grassTrack);
   // A visit pinned to the staged bahia rows plans from the one program (same window keys); a historical read keeps its pin.
   if (planning && v13UnservedRow(protocol)) protocol = await active(protocol.grass_track);
@@ -309,7 +326,7 @@ async function getProtocolWindowContext(knex = db, { serviceDate = new Date(), g
   if (!window) return { protocol, window: null, products: [], gates: protocol.gates };
 
   const read = { strict, includeBermudaRemoval };
-  const windowRows = await readWindowProducts(knex, window, read);
+  const windowRows = await productsOfWindow(knex, protocol, window, { reads, ...read });
   const { rows, spotWindow } = await withRoundSpotRows(knex, protocol, window, windowRows, { roundStep, realMonth, ...read });
 
   return {

@@ -22,6 +22,8 @@ jest.mock('../services/lead-from-extraction', () => ({ createLeadFromExtraction:
 jest.mock('../services/conversations', () => ({ syncVoiceMessageForCall: jest.fn() }));
 jest.mock('../services/call-recording-processor', () => ({ CONTACT_MATCH_PHONE_COLS: ['phone'], summarizePriorCall: jest.fn() }));
 jest.mock('../services/reservice-scheduler', () => ({
+  RESERVICE_FIRE_ANT_RE: jest.requireActual('../services/reservice-scheduler').RESERVICE_FIRE_ANT_RE,
+  laneForFireAntReport: jest.requireActual('../services/reservice-scheduler').laneForFireAntReport,
   openReserviceCallbacks: jest.fn(async () => ({})),
   reserviceLanesForCustomer: jest.fn(async () => ['pest']),
   // The SHARED lane vocabulary + the in-lock dedupe the self-service callback
@@ -188,6 +190,16 @@ describe('GATE ON', () => {
       category: 'lawn_concern', urgency: 'urgent',
     });
     expect(NotificationService.notifyAdmin.mock.calls[0][1]).toMatch(/URGENT/);
+  });
+
+  // Owner 2027-01-01: fire ants in the yard are a lawn problem for a lawn plan customer, and nobody else.
+  test.each([[['lawn'], 'lawn_concern'], [['pest', 'lawn'], 'lawn_concern'], [['pest'], 'pest_issue'], [[], 'pest_issue']])('fire ants in the yard, plan %j → %s', async (plan, category) => {
+    const { reserviceLanesForCustomer } = require('../services/reservice-scheduler');
+    reserviceLanesForCustomer.mockResolvedValue(plan);
+    try {
+      await executeTool('request_reservice', { lane: 'pest', issue: 'fire ant mounds are back in the front yard' }, CTX);
+      expect(builders.service_requests.insert.mock.calls[0][0].category).toBe(category);
+    } finally { reserviceLanesForCustomer.mockResolvedValue(['pest']); }
   });
 
   test('UNMATCHED caller → refused with capture_lead guidance, nothing written', async () => {
