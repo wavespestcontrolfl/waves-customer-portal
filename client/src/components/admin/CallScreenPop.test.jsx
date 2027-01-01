@@ -778,4 +778,51 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     fireEvent.click((await screen.findAllByTestId('screen-pop-slot'))[0]);
     expect(new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]).get('line1')).toBe('100 Example Ct Unit 4');
   });
+
+  it('searches again for the picked service, books with it, and drops it with the X', async () => {
+    const service = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Rodent Exclusion Service' };
+    const searches = [];
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/admin/services?')) return { ok: true, json: async () => ({ services: [service] }) };
+      if (url.includes('/times?')) {
+        searches.push(Object.fromEntries(new URLSearchParams(url.split('?')[1])));
+        return { ok: true, json: async () => ({ address: { line1: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 }, best_slots: EXISTING_DETAIL.best_slots }) };
+      }
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [LEAD_CALL] }) };
+      return { ok: true, json: async () => ({ enabled: true, call: LEAD_CALL }) };
+    });
+    renderPop();
+    await screen.findAllByTestId('screen-pop-slot');
+    const pickService = async () => {
+      fireEvent.change(screen.getByLabelText('Service'), { target: { value: 'rodent' } });
+      fireEvent.click(await screen.findByRole('button', { name: service.name }));
+    };
+    await pickService();
+    await screen.findAllByTestId('screen-pop-slot');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove service' }));
+    await screen.findAllByTestId('screen-pop-slot');
+    const point = { lat: '27.58', lng: '-82.42' };
+    expect(searches).toEqual([{ leadId: LEAD_CALL.lead.id }, { ...point, serviceId: service.id }, point]);
+
+    await pickService();
+    // A new address keeps the service and searches for it.
+    fireEvent.click(screen.getByRole('button', { name: 'Pick' }));
+    expect(searches.at(-1)).toEqual({ ...point, serviceId: service.id });
+    fireEvent.click((await screen.findAllByTestId('screen-pop-slot'))[0]);
+    const booked = new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]);
+    expect(booked.get('service')).toBe(service.name);
+    expect(booked.get('techId')).toBeNull();
+  });
+
+  it('says so when services do not load', async () => {
+    const call = { ...LEAD_CALL, lead: null, caller_type: 'new' };
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/admin/services?')) return { ok: false, json: async () => ({}) };
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [call] }) };
+      return { ok: true, json: async () => ({ enabled: true, call }) };
+    });
+    renderPop();
+    fireEvent.change(await screen.findByLabelText('Service'), { target: { value: 'rodent' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Services could not be loaded');
+  });
 });
