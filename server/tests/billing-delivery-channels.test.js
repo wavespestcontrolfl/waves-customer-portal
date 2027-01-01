@@ -182,6 +182,17 @@ describe('billing delivery channel contract', () => {
     expect(payload.invoiceChannels).toEqual(['email', 'push']);
   });
 
+  test.each([undefined, null, 'sms'])('an untouched billing reminder choice (%s) shows the text and the email it already gets', (legacy) => {
+    const prefs = { billing_channel: legacy };
+    expect(billingChannelsPayload(prefs).billingReminderChannels).toEqual(['email', 'sms']);
+    expect(billingChannelsPayload(prefs, { emailAvailable: false }).billingReminderChannels).toEqual(['sms']);
+    expect(billingChannelsPayload({ ...prefs, billing_channels: ['sms'] }).billingReminderChannels).toEqual(['sms']);
+    // Display only: the senders still read "nothing picked".
+    expect(explicitBillingChannels(prefs, 'billing')).toBeNull();
+    expect(billingChannelAllowed(prefs, 'billing', 'email')).toBeNull();
+    expect(mergedBillingChannelUpdates({ billing_channels: ['push'] }, prefs)).toEqual({});
+  });
+
   test.each(['email', 'both'])('legacy billing %s retains the existing SMS fallback when email is unavailable', (legacy) => {
     const prefs = { billing_channel: legacy };
     expect(billingChannelsPayload(prefs).billingReminderChannels).toEqual(legacy === 'email' ? ['email'] : ['email', 'sms']);
