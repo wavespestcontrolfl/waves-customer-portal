@@ -206,6 +206,17 @@ async function shouldWithholdPayLink(customerId, database = db) {
   }
 }
 
+// The same messages for a bill on a payment plan: its plan pays it, so no link for the whole amount. Unreadable = no link.
+async function payLinkUnlessOnPlan(invoice, payUrl, database = db) {
+  if (!invoice?.id || !payUrl) return payUrl;
+  try {
+    return await database('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id') ? null : payUrl;
+  } catch (err) {
+    require('../logger').warn(`[collection-hold] payment plan lookup failed for invoice ${invoice.id} - omitting the pay link: ${err.message}`);
+    return null;
+  }
+}
+
 // Set of (stringified) invoice ids whose customer has an active dispute hold.
 async function collectionHoldInvoiceIds(invoiceIds, { database = db } = {}) {
   if (!invoiceIds || !invoiceIds.length) return new Set();
@@ -573,6 +584,7 @@ function excludeNeverAttemptedHoldDeferrals(query, alias = 'payments') {
 const excludeHoldDeferralPlaceholders = excludeNeverAttemptedHoldDeferrals;
 
 module.exports = {
+  payLinkUnlessOnPlan,
   storedLifecycleEmailHeld,
   HOLD_GATED_EMAIL_TEMPLATES,
   HOLD_GATED_LIFECYCLE_EMAIL_TEMPLATES,

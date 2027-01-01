@@ -25,7 +25,6 @@ const RETIRED_WHOLE_SERVICES = [[GERMAN_ROACH_INITIAL_LABEL_RE, 'german_roach_in
 // whole name, with or without "Service", so work that only mentions one is not taken for it.
 export const REMOVED_SERVICES = {
   lawn_care_one_time: 'One-Time Lawn Care',
-  area_addon_bed_pre_emergent: 'Bed Pre-Emergent Weed Control',
   area_addon_lawn_insect_spot: 'Lawn Insect Spot Treatment',
   area_addon_lawn_insect_preventive: 'Yearly Lawn Insect Preventive',
   area_addon_hardscape_weed: 'Shell, Rock & Paver Weed Control',

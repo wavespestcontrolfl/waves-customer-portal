@@ -1762,22 +1762,23 @@ const AREA_ADDONS = {
   targetMargin: 0.60,
   adminPerJob: 8,             // booking + invoicing of ONE job (the whole add-on group), charged once
   items: {
-    // Snapshot 2.5TG at 3.45 lb/1,000 ($2.99/lb). Label: 600 lb/acre = 13.8 lb per
-    // 1,000 sq ft in 12 months, at least 60 days apart (owner ruling 2026-10-08). It goes down at 3.4 lb (owner
-    // 2026-12-28, "same price"), so the material cost below stays as priced.
+    // Stonewall 0.43% 0-0-8 at 4 lb/1,000 (174 lb/acre, $24.39 a 50 lb bag), two rounds a year (owner 2027-01-01).
     bed_pre_emergent: {
-      name: 'Bed Pre-Emergent Weed Control',
+      name: 'One-Time Bed Weed Control',
       serviceKey: 'area_addon_bed_pre_emergent',
       category: 'lawn_care',
       areaLabel: 'bed',
-      materialPer1000: 10.32,
+      materialPer1000: 1.96,
+      // The owner's own prices, one per tier (2027-01-01), in place of cost / (1 - targetMargin). The costs still report the margin.
+      ownVisitPrices: [149, 179, 219],
+      addedPrices: [99, 129, 169],
       setupMin: 6,
       minPer1000: 8,
       tiers: [1000, 2000, 3500],
-      // 4 x 3.4 lb = 13.6 lb, under the label's 600 lb/acre (13.77 lb per 1,000 sq ft) in 12 months, program applications counted.
-      maxPerYear: 4,
-      minDaysApart: 60,
-      limitProduct: 'Snapshot 2.5TG',
+      // 2 x 4 lb = 8 lb, under the label's 349 lb/acre (8.01 lb per 1,000 sq ft) a year.
+      maxPerYear: 2,
+      minDaysApart: 112,
+      limitProduct: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer',
     },
     // Arena 50 WDG at 6.2 g (0.2203 oz) per 1,000 (9.6 oz/acre, $7.42/oz), once a year (owner 2026-12-26): a second one
     // would pass the label's 12.8 oz/acre a year. St. Augustine only. Area is the TREATED area (damage plus the green
@@ -1858,7 +1859,7 @@ const AREA_ADDONS = {
 };
 
 // The in-code defaults of the DB-editable knobs (pricing_config key `area_addon_pricing`): the group's target margin and
-// admin charge, and per add-on the material cost, setup minutes, minutes per 1,000 sq ft and the area tiers. Frozen at load
+// admin charge, and per add-on the material cost, setup minutes, minutes per 1,000 sq ft, the area tiers and any set prices. Frozen at load
 // from the table above and NEVER mutated: db-bridge rebases AREA_ADDONS onto it on every sync (a row that is deleted or
 // malformed leaves the code defaults), and a stored estimate without a stamp replays it. The label-bound fields (maxPerYear,
 // minDaysApart, requiresGrassTrack, limitProduct, serviceKey, name, category, areaLabel) are NOT here and no row can edit them.
@@ -1870,6 +1871,7 @@ const AREA_ADDON_PRICING_DEFAULTS = Object.freeze({
     setupMin: cfg.setupMin,
     minPer1000: cfg.minPer1000,
     tiers: cfg.tiers ? Object.freeze([...cfg.tiers]) : null,
+    ...(cfg.ownVisitPrices ? { ownVisitPrices: Object.freeze([...cfg.ownVisitPrices]), addedPrices: Object.freeze([...cfg.addedPrices]) } : {}),
   })]))),
 });
 
