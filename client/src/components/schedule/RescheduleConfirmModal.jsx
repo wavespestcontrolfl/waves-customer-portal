@@ -37,7 +37,7 @@ import { formatETDateOnly } from '../../lib/timezone';
 import { lockMoveFields, lockSeed } from './AutoDispatchLockSwitch';
 import MoveNotificationSection, { rescheduleTimePromiseBlocked } from './TimePromiseChoice';
 import { useOfficeFields } from './useHydratedOfficeService';
-import { LinkedMoveButtons, LinkedMoveLines, linkedFooter, useLinkedJobs } from './linkedJobs';
+import { LinkedMoveButtons, LinkedMoveLines, linkedFooter, onlyLabel, useLinkedJobs } from './linkedJobs';
 import { useSlotConflicts } from './useSlotConflicts';
 import SlotConflictNotice from './SlotConflictNotice';
 import { useBestTimes } from './useBestTimes';
@@ -236,10 +236,10 @@ function useSeriesPlan({ serviceId, newDate, isRecurring }) {
   };
 }
 
-function SeriesLine({ plan }) {
+function SeriesLine({ plan, lead }) {
   return (
     <>
-      <SeriesMoveNotice preview={plan.preview} loading={plan.awaiting} stale={plan.staleAck} />
+      <SeriesMoveNotice preview={plan.preview} lead={lead} loading={plan.awaiting} stale={plan.staleAck} />
       {plan.staleAck && !plan.collective && <p role="alert" className="text-14 text-ink-primary">{plan.staleAck}</p>}
     </>
   );
@@ -330,7 +330,7 @@ function ConfirmMove({
           />
           {!reassignOnly && <MoveChoices office={choices.office} controls={choices.controls} busy={busy} />}
           <LinkedMoveLines linked={linked} serviceId={service.id} newDay={land.date !== fromDate} />
-          <SeriesLine plan={plan} />
+          <SeriesLine plan={plan} lead={linked.together ? onlyLabel('Move', linked.together, service.id) : undefined} />
           <LandingChecks checks={checks} land={land} technicianId={technicianId} onPick={pickTimes && !busy ? pickTime : undefined} />
         </DialogBody>
         <ConfirmFooter

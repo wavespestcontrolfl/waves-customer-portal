@@ -11,7 +11,7 @@ vi.mock('../../lib/adminFetch', () => ({ adminFetch: vi.fn() }));
 vi.mock('./useSlotConflicts', () => ({ useSlotConflicts: () => ({ conflicts: [] }) }));
 vi.mock('./useBestTimes', () => ({ useBestTimes: () => ({}) }));
 
-afterEach(() => { cleanup(); vi.clearAllMocks(); });
+afterEach(() => { cleanup(); vi.clearAllMocks(); vi.unstubAllGlobals(); });
 
 const together = {
   stamp: 's', day: '2035-01-02',
@@ -42,6 +42,15 @@ it('a drag to a new time offers both or only this one, and only "both" carries t
   fireEvent.click(screen.getByRole('button', { name: 'Move lawn only' }));
   await waitFor(() => expect(onConfirm).toHaveBeenCalledTimes(2));
   expect(onConfirm.mock.calls[1][0]).not.toHaveProperty('stamp');
+});
+
+it('the later visits a plan move takes along are said of the button that moves them', async () => {
+  const preview = { enabled: true, collective: true, movableCount: 4, deltaDays: 1, occurrenceIds: ['lawn', 'l2', 'l3', 'l4'] };
+  answer(together);
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => preview })));
+  drag({ isRecurring: true });
+  await waitFor(() => expect(screen.getByTestId('series-move-notice')).toHaveTextContent(/^Move lawn only: Moves this visit and 3 later visits/));
+  expect(screen.getByText('Move both leaves later visits where they are.')).toBeInTheDocument();
 });
 
 it('another technician at the same hour stays one job and asks nothing', async () => {
