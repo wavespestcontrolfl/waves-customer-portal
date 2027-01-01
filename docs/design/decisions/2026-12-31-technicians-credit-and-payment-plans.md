@@ -10,6 +10,8 @@ with the Team switch Can handle billing)
   are never billed.
 - Credit pays a whole bill from what the customer already has. Nobody can add credit here.
 - A new plan emails the customer, as the button says ("Create & email plan").
+- **A technician starts a plan once the visit is done.** Before that, finishing the visit can charge the card or send the bill. A
+  prepaid year, and a bill whose second option is still open, get their plan from the office.
 - **While a plan is active, nothing charges that bill by itself**, for the office's plans too: no visit charge, balance sweep or
   combined payment for another bill takes it. The customer paying it, or the office charging a card on purpose, still works. A
   technician does not send or schedule it, because that message asks for the whole bill.
