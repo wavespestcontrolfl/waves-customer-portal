@@ -223,7 +223,7 @@ describe('Same-Driveway Tech Flow (PR 1B)', () => {
         view.unmount();
         render(<Harness />);
         fireEvent.click(await screen.findByRole('button', { name: 'Open Pat Rivera' }));
-        expect(screen.getByRole('button', { name: 'Take payment now ($95.00)' })).toBeInTheDocument();
+        expect(await screen.findByRole('button', { name: 'Take payment now ($95.00)' })).toBeInTheDocument();
         fireEvent.click(screen.getByRole('button', { name: 'Done' }));
         expect(screen.queryByRole('dialog')).toBeNull();
         expect(box.bridge.holds).toHaveLength(0);

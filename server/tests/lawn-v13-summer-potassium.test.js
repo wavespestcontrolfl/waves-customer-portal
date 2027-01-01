@@ -114,7 +114,7 @@ describe('summer potassium: the recipe and the catalog spec', () => {
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({ Product: NAME, Vendor: 'SiteOne', Size: P.containerSize, Price: '', 'Unit Price': '', Category: 'Fertilizer' });
     expect(hits[0].Status).toBe('Added for lawn program v13 summer potassium (owner 2026-10-29; SiteOne 511644, Available by Request); price set in Inventory');
-    const page = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/SchedulePage.jsx'), 'utf8');
+    const page = fs.readFileSync(path.join(__dirname, '../../client/src/lib/protocol-reference-text.js'), 'utf8');
     expect(page).toContain(`"${P.descriptionKey}":\n    "potassium that helps the lawn handle summer heat and stress",`);
   });
 
@@ -122,10 +122,10 @@ describe('summer potassium: the recipe and the catalog spec', () => {
   test('name traps: no broader key, pattern or family takes the product for the Nutra-TECH T&O micronutrient package', () => {
     const T_AND_O = NUTRA;
     // 1. The schedule description map: the first key that matches the line (word-boundary, in map order) is this product's own.
-    const page = fs.readFileSync(path.join(__dirname, '../../client/src/pages/admin/SchedulePage.jsx'), 'utf8');
+    const page = fs.readFileSync(path.join(__dirname, '../../client/src/lib/protocol-reference-text.js'), 'utf8');
     const block = (start) => page.slice(page.indexOf(start), page.indexOf('\n};', page.indexOf(start)));
     const keysOf = (text) => [...text.matchAll(/^\s+"?([a-z0-9][^":\n]*?)"?:/gm)].map((m) => m[1]);
-    const order = [...new Set([...keysOf(block('const PRODUCT_DESCRIPTIONS = {')), ...keysOf(block('const PRODUCT_DESCRIPTIONS_V13 = {'))])];
+    const order = [...new Set([...keysOf(block('export const PRODUCT_DESCRIPTIONS = {')), ...keysOf(block('export const PRODUCT_DESCRIPTIONS_V13 = {'))])];
     const firstKey = (line) => order.find((key) => new RegExp(`(^|[^a-z0-9])${key.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}($|[^a-z0-9])`).test(line.toLowerCase()));
     expect(firstKey(migration.LINE)).toBe(P.descriptionKey);
     expect(firstKey(`${T_AND_O} \u2014 12 fl oz per 1,000 sq ft, hose`)).not.toBe(P.descriptionKey);
