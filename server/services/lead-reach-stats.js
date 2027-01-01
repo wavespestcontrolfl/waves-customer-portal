@@ -296,9 +296,12 @@ async function personEmails(conn, addresses, since) {
     // The SEO link outreach job sends through the same Gmail account. It stores the Gmail thread (or
     // message) id of every pitch it sends in seo_link_prospects.outreach_thread_ref, and its follow-up
     // joins that thread: a send in one of those threads is automated outreach, not staff contact.
-    .whereRaw('NOT EXISTS (SELECT 1 FROM seo_link_prospects slp WHERE slp.outreach_thread_ref IN (er.gmail_thread_id, er.gmail_id))')
+    // Each id has its own test: with both in one, Postgres compares every email with every pitch.
+    .whereRaw('NOT EXISTS (SELECT 1 FROM seo_link_prospects slp WHERE slp.outreach_thread_ref = er.gmail_thread_id)')
+    .whereRaw('NOT EXISTS (SELECT 1 FROM seo_link_prospects slp WHERE slp.outreach_thread_ref = er.gmail_id)')
     .where('er.received_at', '>', since)
-    .whereRaw(`EXISTS (SELECT 1 FROM unnest(?::text[]) AS a(addr) WHERE strpos(${recipientText}, a.addr) > 0)`, [addresses])
+    .whereRaw(`EXISTS (SELECT 1 FROM (SELECT ${recipientText} AS recipients OFFSET 0) AS sent CROSS JOIN unnest(?::text[]) AS a(addr)
+      WHERE strpos(sent.recipients, a.addr) > 0)`, [addresses])
     .select('er.id', 'er.gmail_thread_id', 'er.to_address', 'er.cc_address', 'er.bcc_address', 'er.received_at as at');
   if (!rows.length) return [];
   // A row whose recipients are not all known (Cc/Bcc never captured) names no one: another customer may
