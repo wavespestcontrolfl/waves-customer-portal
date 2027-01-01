@@ -1,5 +1,6 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -22,7 +23,14 @@ test.each([
   ['a reminder that is no event', '<system-reminder>\nThe date changed'],
   ['a command', '/clear'],
   ['nothing', '  '],
-])('%s gets no reminder', (_, prompt) => expect(reminderFor(prompt)).toBe(''));
+])('%s gets no reminder', (_, prompt) => expect(reminderFor({ prompt })).toBe(''));
+
+test('the line says how full the chat is, as a percentage only', () => {
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'reminder-')), 'chat.jsonl');
+  fs.writeFileSync(transcript, JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 252000 } } }));
+  expect(reminderFor({ prompt: 'No, that is wrong.', transcript_path: transcript })).toContain('`Mistake: <kind> (chat 63% full)`');
+  expect(reminderFor({ prompt: 'No, that is wrong.', transcript_path: '/no/such/file' })).toContain('`Mistake: <kind>`');
+});
 
 test.each([
   ['a review or a test result', '<wake reason="external-event"><event source="github">passed</event></wake>'],
@@ -38,8 +46,8 @@ test.each([
 });
 
 test('words of his that name a tag or a session are still his', () => {
-  expect(reminderFor('The <wake> message is wrong')).toContain('Mistake: <kind>');
-  expect(reminderFor('Another Claude session told me it was done')).toContain('Mistake: <kind>');
+  expect(reminderFor({ prompt: 'The <wake> message is wrong' })).toContain('Mistake: <kind>');
+  expect(reminderFor({ prompt: 'Another Claude session told me it was done' })).toContain('Mistake: <kind>');
 });
 
 test('input it cannot read never holds up a message', () => {
