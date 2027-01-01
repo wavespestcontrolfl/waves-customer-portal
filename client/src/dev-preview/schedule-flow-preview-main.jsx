@@ -70,7 +70,7 @@ const respond = (body, status = 200) => new Response(JSON.stringify(body), {
 const linkedAnswerFor = ({ linked_choice: choice, start_time: start }) => (choice === 'both'
   ? {
     ...(params.has('nofit') ? { success: false, status: 409, error: "That time doesn't fit both jobs, so nothing moved. Pick another time, or move only one.", code: 'LINKED_NO_FIT' } : {}),
-    linkedJobs: landings(payload.linkedJobs.jobs, start), seriesShifted: false,
+    linkedJobs: landings(payload.linkedJobs.jobs, start), texted: true, seriesShifted: false,
   }
   : {});
 
