@@ -20,7 +20,7 @@
 const express = require('express');
 const router = express.Router();
 const logger = require('../services/logger');
-const { getForecastWithFreshness } = require('../services/pest-forecast/forecast');
+const { getForecastForPage } = require('../services/pest-forecast/forecast');
 const { listLocations, nearestFloridaLocation } = require('../services/pest-forecast/locations');
 
 // CORS (Access-Control-Allow-Origin: * + OPTIONS preflight) is handled at the
@@ -55,7 +55,7 @@ router.get('/', async (req, res) => {
     const location = typeof req.query.location === 'string' ? req.query.location.trim() : undefined;
     const zip = typeof req.query.zip === 'string' ? req.query.zip.trim() : undefined;
 
-    const { forecast, freshUntil } = await getForecastWithFreshness({ location, zip });
+    const { forecast, freshUntil } = await getForecastForPage({ location, zip });
 
     // 1h browser / 3h shared-cache; lets the CDN absorb embed traffic while
     // the per-location server cache handles the underlying weather calls.
