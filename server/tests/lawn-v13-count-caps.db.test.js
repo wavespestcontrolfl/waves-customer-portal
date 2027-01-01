@@ -1443,7 +1443,7 @@ describeDb('v13 count caps through PostgreSQL', () => {
 
       test('only Arena (56 days), Certainty (28 days, v13 final pass), Tetrino (28 days, owner 2026-10-22) and Suprado (30 days, EPA 53883-480) carry an interval: Celsius and Blindside get none', async () => {
         const { V13_LIMITS } = require('../config/lawn-v13-count-caps');
-        expect(V13_LIMITS.filter((entry) => entry.minIntervalDays).map((entry) => [entry.name, entry.minIntervalDays])).toEqual([[ARENA, 56], [CERTAINTY, 28], ['Tetrino Insecticide', 28], ['Suprado Insecticide', 30]]);
+        expect(V13_LIMITS.filter((entry) => entry.minIntervalDays).map((entry) => [entry.name, entry.minIntervalDays])).toEqual([[ARENA, 56], [CERTAINTY, 28], ['Tetrino Insecticide', 28], ['Dylox 420 SL T&O Insecticide', 7], ['Suprado Insecticide', 30]]);
       });
     });
 

@@ -10880,7 +10880,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const reported = new Set();
         const reportedSums = new Set();
         const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
-        const checkOpts = closeoutLimitOpts(svc, record);
+        const checkOpts = { ...closeoutLimitOpts(svc, record), lawnReads: new Map() };
         for (const { product_id: productId } of ledgered) {
           const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
           const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);
@@ -10992,18 +10992,15 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // default DATE parser) or a 'YYYY-MM-DD' string depending on
         // the upstream query path. checkLimits feeds proposedDate into
         // getYearStart() / etParts() which call Intl.DateTimeFormat —
-        // a string crashes with RangeError: Invalid time value, and
-        // because this whole block is best-effort the completion would
-        // silently skip MOA alerts. Normalize to a Date upfront.
-        // T12:00:00 keeps us well clear of tz-boundary corner cases.
-        // Codex P1 on PR #324.
+        // a string crashes with RangeError, and this best-effort block would
+        // silently skip MOA alerts. Normalize to a Date upfront, at noon.
         const proposedDate = svc.scheduled_date instanceof Date
           ? svc.scheduled_date
           : new Date(`${svc.scheduled_date}T12:00:00`);
         const alertedMoa = new Set();
-        for (const p of products) {
-          if (!p.productId) continue;
-          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, { propertyId: svc.property_id || null, service: svc, excludeScheduledServiceId: svc.id });
+        const moaOpts = { propertyId: svc.property_id || null, service: svc, excludeScheduledServiceId: svc.id, lawnReads: new Map() };
+        for (const p of products.filter((used) => used.productId)) {
+          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, moaOpts);
           // checkLimits returns blocks (hard_block severity) and
           // warnings (warn/info severity). We surface BOTH for MOA
           // violations — operationally the difference is that hard

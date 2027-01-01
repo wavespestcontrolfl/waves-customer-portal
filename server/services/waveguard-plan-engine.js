@@ -808,6 +808,7 @@ function v13SpotReference(row, product) {
   const gates = row.gates || {};
   const perThousand = (rate, unit) => (Number(rate) > 0 ? `Label rate ${[rate, unit].filter(Boolean).join(' ')} per 1,000 sq ft` : null);
   return (gates.concentration ? `Label concentration ${gates.concentration}` : null)
+    || (gates.flOzPerMound && !row.ratePer1000 ? `${gates.flOzPerMound} fl oz on each mound` : null)
     || perThousand(row.ratePer1000, row.rateUnit)
     || (gates.rateRange ? `Label rate ${gates.rateRange}` : null)
     || perThousand(product?.default_rate_per_1000, product?.rate_unit);
@@ -2294,7 +2295,7 @@ async function lawnProhibitedForVisit(knex, service, product) {
 
 // `place` (GATE_LAWN_TROUBLE_AREAS, lawn-trouble-areas.js) judges the SPOT application of each product at one place of the
 // lawn (application-limits checkLimits opts.place); absent, every product is judged on the whole lawn, as always.
-async function v13Limits(knex, service, serviceDate, items, { strict = false, rows = new Map(), targets = {}, place = null, readWidth = 1 } = {}) {
+async function v13Limits(knex, service, serviceDate, items, { strict = false, rows = new Map(), targets = {}, place = null, lawnReads, readWidth = 1 } = {}) {
   const limits = require('./application-limits');
   // One check per product, for its first selected line.
   const selected = items.filter((item) => item.selected && item.product);
@@ -2314,7 +2315,7 @@ async function v13Limits(knex, service, serviceDate, items, { strict = false, ro
     const propertyId = item.bermudaStep
       ? await bermudaRemoval.effectivePropertyId(knex, service)
       : ((place && await require('./lawn-trouble-areas').propertyOf(knex, service)) || service.property_id || null);
-    const result = await savepointRead(knex, (k) => limits.checkLimits(service.customer_id, item.product.id, serviceDate, k, { proposed, proposal: true, excludeScheduledServiceId: service.id, propertyId, service, ...(place ? { place } : {}), ...(item.bermudaStep ? { program: 'bermuda_removal' } : {}) }))
+    const result = await savepointRead(knex, (k) => limits.checkLimits(service.customer_id, item.product.id, serviceDate, k, { proposed, proposal: true, excludeScheduledServiceId: service.id, propertyId, service, lawnReads, ...(place ? { place } : {}), ...(item.bermudaStep ? { program: 'bermuda_removal' } : {}) }))
       .catch((err) => {
         if (strict) throw err;
         return { blocks: [{ message: `${item.product.name}: application limits could not be read.` }], warnings: [] };
@@ -2451,7 +2452,7 @@ function v13NorthPortReferenceWarnings(items) {
 // block notices for what it capped. Gate off or no visit (no customer): nothing is checked.
 async function v13VisitLimits(knex, service, items, rows, targets = {}, { place = null, strict = false, readWidth = 1 } = {}) {
   if (!service || featureGates.lawnV13Live?.() !== true) return { capped: new Map(), uses: new Map(), warnings: [], blocks: [] };
-  const found = await v13Limits(knex, service, toServiceDate(service.scheduled_date), items, { rows, targets, place, strict, readWidth });
+  const found = await v13Limits(knex, service, toServiceDate(service.scheduled_date), items, { rows, targets, place, strict, lawnReads: new Map(), readWidth });
   return { ...found, blocks: v13LineNotices([], found.capped, new Set()).blocks };
 }
 
@@ -2489,6 +2490,9 @@ function v13UnavailableField(line) {
   return { reason, ...(line.state === 'held' ? { kind: CITY_HOLD_KIND } : {}) };
 }
 
+// What a pest takes that is not the row's own rate: Arena's on grubs, and the ounces of a fire ant mound, whatever water they go in.
+const pestDosesOf = ({ grubRatePer1000, flOzPerMound } = {}) => ({ ...(grubRatePer1000 && { grubRatePer1000 }), ...(flOzPerMound && { flOzPerMound }) });
+
 function v13SpotField(row, product) {
   return {
     note: 'Spot: enter the area treated and the amount used.',
@@ -2496,6 +2500,7 @@ function v13SpotField(row, product) {
     ratePer1000: Number(row?.ratePer1000) > 0 ? Number(row.ratePer1000) : null,
     rateUnit: Number(row?.ratePer1000) > 0 ? row.rateUnit || null : null,
     carrierGalPer1000: Number(row?.carrierGalPer1000) > 0 ? Number(row.carrierGalPer1000) : null,
+    ...pestDosesOf(row?.gates),
   };
 }
 
@@ -2750,12 +2755,12 @@ async function buildPlanForService(serviceId, options = {}) {
     municipality: resolvedOrdinanceCity,
     productionMode: structuredProtocol?.window?.productionMode,
   };
-  const v13Limit = v13Active ? await v13Limits(knex, service, serviceDate, candidateItems, { strict, rows: v13Rows, targets: nutrientTargets, readWidth: options.readWidth }) : { capped: new Map(), warnings: [] };
+  const lawnReads = new Map();
+  const v13Limit = v13Active ? await v13Limits(knex, service, serviceDate, candidateItems, { strict, rows: v13Rows, targets: nutrientTargets, lawnReads, readWidth: options.readWidth }) : { capped: new Map(), warnings: [] };
   // The catch-up is settled before anything reads the lines again (settleCatchUpLines).
   const catchUp = settleCatchUpLines({ items: candidateItems, v13Active, v13Rows, v13Limit, structuredProtocol });
-  candidateItems = catchUp.items;
+  ({ items: candidateItems, protocol: structuredProtocol } = catchUp);
   plannedCandidateItems = candidateItems.filter((item) => item.selected);
-  structuredProtocol = catchUp.protocol;
   const catchUpKept = candidateItems.some(roundsCatchUp.isCatchUpItem);
   const cappedProducts = v13Limit.capped;
   const v13LineOf = (item) => (v13Active && item.product ? v13LineState(item.product, v13Rows, cappedProducts, gateContext, item) : null);
@@ -2798,7 +2803,7 @@ async function buildPlanForService(serviceId, options = {}) {
   // linked, products active, no limit capped, then settled (warning or product-scoped
   // blocks) with the cultivar's test-patch note.
   const bermudaProjection = await step.project(planItems, {
-    enabled: v13Active, rows: v13Rows, probeLimits: (probe, stagedRows) => v13Limits(knex, service, serviceDate, probe, { strict, rows: stagedRows }),
+    enabled: v13Active, rows: v13Rows, probeLimits: (probe, stagedRows) => v13Limits(knex, service, serviceDate, probe, { strict, rows: stagedRows, lawnReads }),
     productOf: (id) => products.find((product) => String(product.id) === String(id)) || null,
   });
   planItems = bermudaProjection.items;

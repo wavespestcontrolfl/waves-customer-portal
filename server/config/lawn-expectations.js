@@ -186,6 +186,8 @@ const PRODUCT_CLASS_ENTRIES = [
   // Dylox 6.2 G is a curative grub / mole cricket granule: the v13 program uses it only for those pests
   // once seen. Its short residual makes "works ahead of the pests" untrue, so it is locked curative.
   ['Dylox 6.2 G Granular Insecticide', FAMILY.INSECTICIDE, { modeLock: 'curative' }],
+  // Dylox 420 SL, the same active as a spray (lawn v13 chinch bug and large grub spots, owner 2027-01-01): curative only, for the same reason.
+  ['Dylox 420 SL T&O Insecticide', FAMILY.INSECTICIDE, { modeLock: 'curative' }],
   // Acelepryn is a preventive grub/caterpillar product: never curative.
   ['Acelepryn Xtra', FAMILY.INSECTICIDE, { modeLock: 'preventive' }],
   ['Acelepryn Insecticide', FAMILY.INSECTICIDE, { modeLock: 'preventive' }],
@@ -219,7 +221,7 @@ const PRODUCT_CLASS_ENTRIES = [
   ['Tenacity Herbicide', null],
   ['Certainty Turf Herbicide', null],
   ['Blindside Herbicide', null],
-  // Fire ant granule (optional add-on the office prices): no result timing the owner has approved.
+  // Fire ant granule, off the lawn plan since 2027-01-01 (mounds are in the plan, with Crosscheck) and still loggable: no result timing the owner has approved.
   ['Topchoice Granular Insecticide', null],
   // The old fire ant bait left the program 2026-10-09; its catalog row stays loggable, so the entry stays.
   ['Advion Fire Ant Bait', null],
