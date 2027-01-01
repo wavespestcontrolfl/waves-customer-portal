@@ -72,7 +72,7 @@ function areaAddOnKnobSignalForReplay(estDataRaw) {
     const stamp = row.pricingKnobs && typeof row.pricingKnobs === 'object' ? row.pricingKnobs : null;
     if (items[row.addOnKey] && !stamp) continue;
     const knobs = stamp ? areaAddOnKnobsFor(row.addOnKey, { ...stamp, items: { [row.addOnKey]: stamp } }) : (UNSTAMPED.items[row.addOnKey] || DEFAULTS.items[row.addOnKey]);
-    items[row.addOnKey] = { materialPer1000: knobs.materialPer1000, setupMin: knobs.setupMin, minPer1000: knobs.minPer1000, tiers: knobs.tiers ? [...knobs.tiers] : null };
+    items[row.addOnKey] = { materialPer1000: knobs.materialPer1000, setupMin: knobs.setupMin, minPer1000: knobs.minPer1000, tiers: knobs.tiers ? [...knobs.tiers] : null, ...(knobs.ownVisitPrices ? { ownVisitPrices: [...knobs.ownVisitPrices], addedPrices: [...knobs.addedPrices] } : {}) };
   }
   // laborRate and driveMinutes are the labor cost's two global inputs. A stamped row freezes them; a row with no stamp
   // (priced before the stamp) leaves them out, so it replays the values current at replay (its other knobs replay the in-code defaults).

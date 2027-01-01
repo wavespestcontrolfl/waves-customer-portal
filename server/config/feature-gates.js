@@ -6,6 +6,7 @@
  * Adam manually enables them after verifying each one works.
  *
  * Set these as environment variables on Railway:
+ *   GATE_BED_WEEDS=true (owner 2027-01-01 "Yes." to building bed weed control at his prices, $0/mo, dark by default because it puts a new price on quotes and he sees the screens first: the office can quote and book bed weed control; read at call time by bedWeedsLive(). Off = it stays on the off-sale list, and a booking already made is done and billed as sold)
  *   GATE_LAWN_ASSESSMENT_CARDS=true (owner 2026-12-24 "ok go", about 15 to 20 cents in paid AI per assessment staff create, dark by default because it spends on paid AI and opens a new customer page: a lawn assessment created in admin or from a visit runs the card analysis [Gemini reads the photos, Claude says what is wrong, code decides what we may promise, fixed checks last] and its report page shows photo cards. Off = today's analysis; any failed step also runs today's analysis. The public form, texted photos and the technician route never use it)
  *   GATE_JUNK_OPEN_LEAD_RINGS=true (owner 2026-12-28 "Yes", about $0/mo, dark by default because an unanswered call can then get the usual missed-call text: a number marked junk that belongs to an open lead rings the office like any other caller; read at call time via junkOpenLeadRingsLive())
  *   GATE_LINKED_VISITS_TOGETHER=true (owner 2026-12-30 "Yes", $0/mo, dark by default because it changes customer texts and late-cancel fees: cancelling or rescheduling a job that is linked to others that day offers all of them or only this one; all of them = one transaction, one text naming them, and on a cancel one late-cancel fee, the higher one. Off = one job at a time, as before. Read at call time via linkedVisitsTogetherLive(), strict 'true'. Kill = unset.)
@@ -11085,3 +11086,10 @@ function entranceAutoScanLive() {
 module.exports.entranceAutoScanLive = entranceAutoScanLive;
 // 'dry' (owner 2026-12-31, "let's do the dry one first"): the nightly scan runs with its rules on, saves nothing, and logs what it would do.
 module.exports.entranceAutoScanDry = () => process.env.GATE_ENTRANCE_AUTO_SCAN === 'dry';
+
+// GATE_BED_WEEDS read at CALL time (owner 2027-01-01, DARK by default). Strict `=== 'true'`. Off = bed weed control is on the off-sale list.
+function bedWeedsLive(env = process.env) {
+  return env.GATE_BED_WEEDS === 'true';
+}
+// GATE_BED_WEEDS reader, on its own line so gate PRs never conflict.
+module.exports.bedWeedsLive = bedWeedsLive;
