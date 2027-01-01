@@ -190,6 +190,21 @@ postgres('cancelling linked jobs together', () => {
     }
   });
 
+  test('from Ask Waves: the card says when the technician may be told', async () => {
+    const { executeLinkedVisitsTool, cardLines } = require('../services/intelligence-bar/linked-visits-tools');
+    const names = ['GATE_IB_CANCEL_APPOINTMENT', 'GATE_TECH_VISIT_NOTIFICATIONS'];
+    const held = names.map((name) => process.env[name]);
+    const told = async () => cardLines(await executeLinkedVisitsTool('change_linked_visits', { appointment_id: lawn.id, action: 'cancel' }, { isAdmin: true })).some((line) => /technician may be told/.test(line.text));
+    try {
+      process.env.GATE_IB_CANCEL_APPOINTMENT = 'true'; delete process.env.GATE_TECH_VISIT_NOTIFICATIONS;
+      expect(await told()).toBe(false);
+      process.env.GATE_TECH_VISIT_NOTIFICATIONS = 'true';
+      expect(await told()).toBe(true);
+    } finally {
+      names.forEach((name, i) => { if (held[i] === undefined) delete process.env[name]; else process.env[name] = held[i]; });
+    }
+  });
+
   test('from Ask Waves: canceling only the visit a linked follow-up hangs on is refused, as it would take that one too', async () => {
     const { questionFor } = require('../services/intelligence-bar/linked-visits-tools');
     const about = () => questionFor({ name: 'cancel_appointment', input: { appointment_id: lawn.id, only_this_one: true } }, { technicianId: lawn.technician_id });

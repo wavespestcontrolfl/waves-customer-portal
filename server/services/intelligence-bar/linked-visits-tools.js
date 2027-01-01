@@ -175,14 +175,19 @@ async function planCancel(input, staff, offer) {
   const jobs = offer.jobs.map((job) => ({ id: job.id, service: job.service, start: job.start, place: job.place || null }));
   // The bar's own rule for a visit it may cancel without listing anything more (cardCancelRefusals).
   const piCache = new Map();
+  let tellsTech = false;
   const notPlain = async (more) => {
-    for (const job of jobs) if ((await computeCancelAppointmentImpact(job.id, { piCache, ...more })).card_cancel_refusals.length) return job;
+    for (const job of jobs) {
+      const impact = await computeCancelAppointmentImpact(job.id, { piCache, ...more });
+      if (impact.card_cancel_refusals.length) return job;
+      tellsTech = tellsTech || impact.technician_notice === 'may_notify';
+    }
     return null;
   };
   const held = await notPlain();
   if (held) return { card: refusal(`${held.service} ${NOT_PLAIN}, so they can't be canceled together here. Nothing was changed. Cancel them on the Schedule: open the visit, Cancel, then the button for ${howMany(jobs)}.`, 'cancel_on_schedule') };
   return {
-    card: { jobs, texts, cancel_reason: input.reason || null },
+    card: { jobs, texts, tells_technician: tellsTech, cancel_reason: input.reason || null },
     pins: texts && await recipientsOf(jobs),
     run: async () => {
       const { notice } = await require('../linked-visits-cancel').cancelTogether(staff, input.appointment_id, {
@@ -253,6 +258,7 @@ function cardLines(card) {
   const operational = [
     `For ${card.customer_name}: ${howMany(card.jobs)} or none`, ...card.jobs.map(line),
     ...(card.overlaps || []).map((text) => `⚠️ ${text}. The move still saves.`),
+    card.tells_technician && 'The technician may be told too',
     card.cancel_reason && `Reason: ${card.cancel_reason}`, 'Only these visits change. Later visits of a plan stay',
   ];
   return [...operational.filter(Boolean).map((text) => ({ kind: 'operational', text })), { kind: 'comms', text: textLine(card) }];
