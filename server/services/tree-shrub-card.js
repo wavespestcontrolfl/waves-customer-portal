@@ -78,7 +78,7 @@ const NOT_SPREAD = {
 const SPREAD = { snapshot: 'Weed barrier', f8012: 'Palm food', f0016: 'Palm food, no nitrogen' };
 const PICTURES = {
   handSpreader: 'LESCO 5 lb handheld spreader', bg: 'B&G 1 gal sprayer N124-S', flowzone: 'FlowZone Typhoon 3.0', gloves: 'Vulcan blue nitrile gloves',
-  glasses: 'safety goggles', blower: 'Milwaukee M18 leaf blower', sign: 'Waves yard sign',
+  glasses: 'safety goggles', sign: 'Waves yard sign',
 };
 // The one product here whose label asks for eyewear (owner 2026-12-29: no goggles for TriStar, whose label has none). Read from each EPA label.
 const EYEWEAR = new Set(['reliant']);

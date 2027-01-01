@@ -74,7 +74,10 @@ suite('the Claude key', () => {
     const names = await tools(key);
     expect(names).toEqual(expect.arrayContaining(['query_customers', 'search_staff_documents', 'get_truck_status', 'read_admin_data', 'get_pnl']));
     const asks = ['find_changes', 'suggest_change', 'promise_check', 'answer_check', 'list_checks', 'save_note', 'find_notes', 'list_fixes', 'suggest_fix', 'fix_shipped', 'start_job'];
-    expect(names.filter((name) => !asks.includes(name) && (ActionRegistry.actions.get(name).kind !== 'read' || ActionRegistry.actions.get(name).approval !== null))).toEqual([]);
+    const own = ['look_up', 'report_missing_fact', 'proof_count'];
+    expect(names).toEqual(expect.arrayContaining(own));
+    expect((await lookUp(key, 'look_up', { question: 'what is the VIN of the truck' })).data.look_ups.map(({ tool }) => tool)).toContain('get_equipment');
+    expect(names.filter((name) => ![...asks, ...own].includes(name) && (ActionRegistry.actions.get(name).kind !== 'read' || ActionRegistry.actions.get(name).approval !== null))).toEqual([]);
     expect(await lookUp(key, 'refund_payment', { payment_id: 'x' })).toEqual({ error: 'unknown tool: refund_payment' });
     expect((await send('GET', '/api/admin/claude-access', key)).status).toBe(401);
   });

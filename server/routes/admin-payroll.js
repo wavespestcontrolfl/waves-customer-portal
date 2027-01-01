@@ -94,7 +94,7 @@
  *
  * Mercury paychecks (owner plan A, 2026-10-30; GATE_PAYROLL_MERCURY_STATUS and GATE_PAYROLL_MERCURY_PAY, both
  * dark; off answers 404 { enabled: false }). Mercury sends a paycheck only after the owner approves the request in
- * the Mercury app. No route here calls Mercury's direct send.
+ * the Mercury app. No route here calls Mercury's direct send: only the automatic paychecks job does (payroll-direct-pay.js).
  * PUT  /technicians/:id/mercury-recipient  { recipientId | null } (status gate) the technician's Mercury recipient
  *                                    id. With a key set it reads the recipient and returns the NAME only (404 from
  *                                    Mercury answers 400).

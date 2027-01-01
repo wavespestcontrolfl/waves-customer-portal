@@ -197,6 +197,25 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       await expect(trx.transaction((sp) => sp('equipment').where({ id: vehicleId }).del())).rejects.toThrow(/foreign key/);
     });
 
+    it('a card book read once answers each day as the database does, ties included', async () => {
+      const { loadCardBook, loadVisitRates } = require('../services/tech-cost-rates');
+      await addTechCard();
+      await addTechCard({ effective_date: '2026-05-01', health_money_monthly: 300 });
+      await addTechCard({ effective_date: '2026-05-01', health_money_monthly: 400, created_at: new Date(Date.now() + 60000) });
+      await addVehicleCard();
+      await addVehicleCard({ effective_date: '2026-08-01', insurance_per_year: 3000 });
+      const book = await loadCardBook(trx);
+      for (const day of ['2025-12-31', '2026-01-01', '2026-04-30', '2026-05-01', '2026-10-26']) {
+        expect(await loadVisitRates(trx, techId, day, book)).toEqual(await loadVisitRates(trx, techId, day));
+      }
+      let asked = 0;
+      const count = ({ sql }) => { if (/_cost_cards/.test(sql)) asked += 1; };
+      trx.on('query', count);
+      await loadVisitRates(trx, techId, '2026-10-26', book);
+      trx.removeListener('query', count);
+      expect(asked).toBe(0);
+    });
+
     it('the card in effect (SQL): greatest effective date on or before the day; tie newest created_at, then id', async () => {
       const { cardInEffect } = require('../services/tech-cost-rates');
       const a = await addTechCard({ effective_date: '2026-03-01', created_at: '2026-03-01T10:00:00Z' });

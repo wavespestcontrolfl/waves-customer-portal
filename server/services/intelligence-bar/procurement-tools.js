@@ -32,7 +32,7 @@ const PROCUREMENT_TOOLS = [
     name: 'query_products',
     description: `Search the product catalog. Filter by name, category, active ingredient, pricing status. 
 Categories: insecticide, herbicide, fungicide, fertilizer, IGR, bait, rodenticide, adjuvant, surfactant, equipment.
-Use for: "what products do we have?", "show me all herbicides", "which products need pricing?"`,
+Use for: "what does a jug of this cost us?", "what products do we have?", "show me all herbicides", "which products need pricing?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -212,7 +212,7 @@ Use for: "where did the Talstar go?", "when did we last restock Prodiamine?", "s
   {
     name: 'get_restock_queue',
     description: `List restock requests (the shopping/purchase queue). Default shows active requests (open + ordered).
-Use for: "what's on the restock list?", "anything ordered but not received?", "show cancelled restock requests"`,
+Use for: "what do we need to reorder?", "what's on the restock list?", "anything ordered but not received?", "show cancelled restock requests"`,
     input_schema: {
       type: 'object',
       properties: {
