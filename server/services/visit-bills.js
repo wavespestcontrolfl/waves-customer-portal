@@ -264,7 +264,8 @@ async function visitsOnBills(db, bills, svc, record) {
   const ids = bills.map((bill) => bill.id);
   const lines = new Map(bills.map((bill) => [bill.id, usableServiceLines(parseInvoiceLines(bill))]));
   const recordIds = [...bills.map((bill) => bill.service_record_id), ...[...lines.values()].flat().map((li) => li.service_record_id).filter((id) => UUID.test(id))].filter(Boolean);
-  const records = recordIds.length ? await db('service_records').whereIn('id', [...new Set(recordIds)]).select('id', 'scheduled_service_id') : [];
+  const unread = [...new Set(recordIds)].filter((id) => id !== record?.id);
+  const records = unread.length ? await db('service_records').whereIn('id', unread).select('id', 'scheduled_service_id') : [];
   const visitOfRecord = new Map([...records.map((row) => [row.id, row.scheduled_service_id]), ...(record?.id ? [[record.id, svc.id]] : [])]);
   const named = await db('visit_billing_dispositions').whereIn('invoice_id', ids).select('invoice_id', 'scheduled_service_id');
   const first = await firstApplicationVisits(db, bills);
@@ -299,16 +300,18 @@ async function addSameDayVisits(db, bills, svc, { on, known }) {
   }
 }
 
+// What the office decided about the visit's billing (one row a visit), or null. The table may be absent before 20260619000001.
+const loadDisposition = (db, svc) => db('visit_billing_dispositions').where({ scheduled_service_id: svc.id }).first().then((row) => row || null, () => null);
+
 // Every live bill that could be the visit's, oldest first: its customer's, and any other linked to it, its record or its name.
-async function liveBillsAround(db, svc, record) {
+async function liveBillsAround(db, svc, record, disposition) {
   const terms = svc.customer_id
     ? await db('annual_prepay_terms').where({ customer_id: svc.customer_id }).whereNotNull('prepay_invoice_id').select('prepay_invoice_id') : [];
   const columns = ['id', 'customer_id', 'scheduled_service_id', 'service_record_id', 'service_date', 'title', 'notes', 'line_items', 'subtotal', 'discount_amount', 'created_at'];
-  const named = await db('visit_billing_dispositions').where({ scheduled_service_id: svc.id }).whereNotNull('invoice_id').select('invoice_id');
   return db('invoices').whereNotIn('status', INVOICE_NO_REVENUE_STATUSES).whereNull('annual_prepay_term_id')
     .whereNotIn('id', terms.map((term) => term.prepay_invoice_id).filter(Boolean))
     .where((any) => {
-      any.where({ scheduled_service_id: svc.id }).orWhereIn('id', named.map((row) => row.invoice_id));
+      any.where({ scheduled_service_id: svc.id }).orWhereIn('id', [disposition?.invoice_id].filter(Boolean));
       if (svc.customer_id) any.orWhere({ customer_id: svc.customer_id });
       if (record?.id) any.orWhere({ service_record_id: record.id });
     }).orderBy('created_at', 'asc').select(...columns);
@@ -324,11 +327,12 @@ const NO_BILL = { total: null, othersCharged: false };
 /**
  * What the visit was billed: the sum of its shares of every live bill it is on. A bill found only by its day and its words
  * (addSameDayVisits) counts when no other bill is the visit's.
+ * disposition: the visit's row when the caller has read it already.
  * @returns {Promise<{total:number|null, othersCharged:boolean}>} dollars (null = no bill), and whether its bills charged only other visits
  */
-async function loadVisitBilled(db, svc, record) {
+async function loadVisitBilled(db, svc, record, disposition) {
   try {
-    const bills = await liveBillsAround(db, svc, record);
+    const bills = await liveBillsAround(db, svc, record, disposition === undefined ? await loadDisposition(db, svc) : disposition);
     const around = await visitsOnBills(db, bills, svc, record);
     await addSameDayVisits(db, bills, svc, around);
     const isOn = (key) => bills.filter((bill) => around.on.get(bill.id)[key]?.includes(svc.id));
@@ -352,4 +356,4 @@ async function loadVisitBilled(db, svc, record) {
   }
 }
 
-module.exports = { loadVisitBilled, splitBill, scheduledServiceKey, serviceFamilyForCosting };
+module.exports = { loadDisposition, loadVisitBilled, splitBill, scheduledServiceKey, serviceFamilyForCosting };

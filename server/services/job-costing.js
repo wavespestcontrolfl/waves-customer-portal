@@ -65,7 +65,7 @@ const { etDateString } = require('../utils/datetime-et');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
 const { visitWasPerformed } = require('./visit-outcomes');
-const { loadVisitBilled, scheduledServiceKey, serviceFamilyForCosting } = require('./visit-bills');
+const { loadDisposition, loadVisitBilled, scheduledServiceKey, serviceFamilyForCosting } = require('./visit-bills');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
 const { flaggedDeductionsOf, storedThousandths } = require('./flagged-product-lines');
@@ -746,12 +746,20 @@ async function loadPlanVisitRevenue(db, svc, customer) {
 // an amount keeps it, whatever costs it again (the nightly run, an expense, Recalculate, a corrected time). Marking it free still makes it $0.
 const BILL_FIRST_FROM = '2027-01-01';
 
+// An operator can dispose a completed visit as intentionally_free in the Billing Recovery workbench
+// (visit_billing_dispositions). That decision is authoritative: never let a derived estimated_price/monthly_rate put revenue
+// on a visit a human marked no-cost (null here, so $0). (disposition='billed' keeps the derived value.) Only a live bill outranks
+// it: a visit marked free while it was closed by mistake, then done and paid, still counted $0.
 // 'exact': only a cost changed (a product corrected after the visit), so a written revenue stands as it is, $0 included.
 async function revenueSources(db, svc, record, opts) {
+  const disposition = await loadDisposition(db, svc);
+  let billed; // the free mark and the revenue below share one read of the bills
+  const readBilled = () => (billed ??= loadVisitBilled(db, svc, record, disposition));
+  if (disposition?.disposition === 'intentionally_free' && !((await readBilled()).total > 0)) return null;
   const older = visitDateString(svc.scheduled_date) < BILL_FIRST_FROM;
   const counted = older ? await db('job_costs').where({ scheduled_service_id: svc.id }).first('revenue') : null;
   const stands = counted || opts.keepRecordedRevenue === 'exact' ? record?.revenue ?? counted?.revenue : null;
-  return stands != null ? { exact: Number(stands) } : loadOwnRevenueSources(db, svc, record, opts);
+  return stands != null ? { exact: Number(stands) } : loadOwnRevenueSources(db, svc, record, { ...opts, readBilled });
 }
 
 const NO_PLAN_RATE = { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
@@ -759,12 +767,12 @@ const NO_PLAN_RATE = { planVisitRevenue: null, suppressAggregateMonthlyFallback:
 // The visit's own revenue sources. The prepay share is always read: it wins over a recorded amount, and a visit with no term
 // returns at once. The bill of a finished visit is read unless there is a share; the plan rate only when no share, no
 // recorded revenue that wins (kept, or not recomputed), no price and no bill comes first.
-async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer = null } = {}) {
+async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer = null, readBilled = () => loadVisitBilled(db, svc, record) } = {}) {
   const prepayShare = await loadPrepayVisitShare(db, svc);
   if (prepayShare > 0) return { prepayShare, invoiceTotal: null, ...NO_PLAN_RATE };
   const recordedWins = Number(record?.revenue) > 0 && (keepRecordedRevenue || !recomputeRevenue);
   const priced = recordedWins || Number(svc.estimated_price) > 0;
-  const { total: invoiceTotal, othersCharged } = priced && svc.status !== 'completed' ? { total: null } : await loadVisitBilled(db, svc, record);
+  const { total: invoiceTotal, othersCharged } = priced && svc.status !== 'completed' ? { total: null } : await readBilled();
   const readPlanRate = !keepRecordedRevenue && !priced && invoiceTotal == null && !isStampedZeroVisit(svc);
   return { prepayShare, invoiceTotal, othersCharged, ...(readPlanRate ? await loadPlanVisitRevenue(db, svc, customer) : NO_PLAN_RATE) };
 }
@@ -1359,19 +1367,6 @@ function serviceRecordDriveAllocationStamp({ record, ambiguous }) {
   ]);
 }
 
-// An operator can dispose a completed visit as intentionally_free in the Billing Recovery workbench
-// (visit_billing_dispositions). That decision is authoritative: never let a derived estimated_price/monthly_rate put revenue
-// on a visit a human marked no-cost. (disposition='billed' keeps the derived value.) Only a live bill outranks it: a visit
-// marked free while it was closed by mistake, then done and paid, still counted $0.
-async function markedFree(db, svc, record) {
-  try {
-    const disposition = await db('visit_billing_dispositions').where({ scheduled_service_id: svc.id }).first();
-    return disposition?.disposition === 'intentionally_free' && !((await loadVisitBilled(db, svc, record)).total > 0);
-  } catch { // table may be absent before 20260619000001
-    return false;
-  }
-}
-
 /**
  * calculateJobCost(scheduledServiceId, db?, opts?)
  * Upserts a job_costs row AND writes the financials through to service_records.
@@ -1488,15 +1483,12 @@ async function calculateJobCost(scheduledServiceId, db, {
     allocatedLaborMinutes = Number.isInteger(frozen) && frozen >= 0 ? frozen : null;
   }
 
-  const intentionallyFree = await markedFree(db, svc, record);
   const { laborRate } = await getFinancials(db, svc.scheduled_date);
-  // The visit's own revenue sources (owner ruling 2026-10-31); an intentionally-free visit books $0 and reads none.
-  const ownRevenue = intentionallyFree
-    ? null
-    : await revenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
-  const revenue = intentionallyFree ? 0 : deriveRevenueFromOwnSources({
+  // The visit's own revenue sources (owner ruling 2026-10-31); an intentionally-free visit has none and books $0.
+  const ownRevenue = await revenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer });
+  const revenue = ownRevenue ? deriveRevenueFromOwnSources({
     serviceRecord: record, scheduledService: svc, customer, ignoreExistingRevenue: recomputeRevenue, keepRecordedRevenue, ownRevenue,
-  });
+  }) : 0;
   // The scheduled estimate is a last resort for COMPLETED visits only: a
   // pending or future visit costed on an expense entry or a manual recalc has
   // done no work yet and books no labor.

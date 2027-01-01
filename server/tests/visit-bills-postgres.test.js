@@ -177,6 +177,34 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
     expect([await counted(pest), await counted(lawn)]).toEqual([100, 50]);
   });
 
+  test('one calculation reads nothing twice, for a priced, a free, a free but billed, an older and a record-billed visit', async () => {
+    const priced = await visit(PEST, 100);
+    await bill(priced, [[PEST, 100]]);
+    const [free, billedFree] = [await visit(LAWN, 80), await visit(LAWN, 80)];
+    await settle(free, 'intentionally_free');
+    await settle(billedFree, 'intentionally_free', await bill(billedFree, [[LAWN, 80]]));
+    const older = await visit(PEST, 90, { scheduled_date: '2026-12-20' });
+    await calculateJobCost(older, trx);
+    const recorded = await visit('Mosquito Service', 70);
+    await record(recorded, 'Mosquito Service');
+    const { id: service_record_id } = await trx('service_records').where({ scheduled_service_id: recorded }).first('id');
+    await bill(null, [['Mosquito Service', 70]], { service_record_id });
+    let reads = [];
+    // What is read again on purpose: the rows checked under the visit's lock before the cost is saved.
+    let locked = false;
+    trx.on('query', ({ sql, bindings }) => {
+      locked ||= / for update$/.test(sql);
+      if (/^select/.test(sql) && !locked) reads.push(`${sql} ${bindings}`);
+    });
+    for (const [id, amount] of [[priced, 100], [free, 0], [billedFree, 80], [older, 90], [recorded, 70]]) {
+      [reads, locked] = [[], false];
+      expect(await counted(id)).toBe(amount);
+      expect(reads.filter((read, index) => reads.indexOf(read) !== index)).toEqual([]);
+      expect(reads.filter((read) => /"visit_billing_dispositions" where "scheduled_service_id"/.test(read))).toHaveLength(1);
+      expect(reads.filter((read) => /"service_records" where "id"/.test(read) && read.includes(service_record_id) && id === recorded)).toEqual([]);
+    }
+  });
+
   test('the bills around a visit are read once', async () => {
     const id = await visit(PEST, 100);
     await bill(id, [[PEST, 100]]);
