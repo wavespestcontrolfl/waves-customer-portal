@@ -25519,6 +25519,10 @@ const CallRecordingProcessor = {
               appointmentResult = { smsSent: false, smsSkippedReason: 'duplicate', scheduledServiceId, service: serviceType, dateTime: extracted.preferred_date_time };
             }
           }
+          await require('./call-booking-prep').sendPrepForCallPass({
+            scheduledServiceId, held: disputeHeldReuse || pendingOfficeReview || isMarinTranscriptOnlyCall,
+            emailBlocked: v2EmailBlocked, textBlocked: v2SmsBlocked || holdImpliedSmsLeg, smsRecipient, stillOwnsClaim,
+          });
           if (followUpCreated) {
             appointmentResult = {
               ...(appointmentResult || {}),

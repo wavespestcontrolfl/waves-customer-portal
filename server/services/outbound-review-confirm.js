@@ -454,6 +454,9 @@ async function runOutboundReviewConfirmHook(db, svc, routeTag = 'outbound-review
     } catch (e) { logger.warn(`[${routeTag}] card-request funnel failed for ${svc.id}: ${e.message}`); }
   }
 
+  // 5. The roach, flea or bed bug prep guide. Never fails the confirm.
+  await require('./call-booking-prep').sendPrepForOfficeConfirm(svc.id, opts);
+
   // ⭐ 0a's MIRROR: a cancellation that landed DURING the legs. The entry check
   // closes the wide window (sweep-path minutes); this closes the narrow one.
   // The cancel path's own cleanup ran before the reminder existed and found
