@@ -212,11 +212,11 @@ function MobileServiceEditModal({
   // may rewrite the stored service type (see handleSave).
   const initialTier = useRef(detectTier(service));
   const [price, setPrice] = useState(() => {
-    const p = service?.estimatedPrice;
+    const p = service.estimatedPrice;
     return p != null ? String(p) : '';
   });
-  const [technicianId, setTechnicianId] = useState(() => service?.technicianId || '');
-  const [duration, setDuration] = useState(() => service?.estimatedDuration || 30);
+  const [technicianId, setTechnicianId] = useState(() => service.technicianId || '');
+  const [duration, setDuration] = useState(() => service.estimatedDuration || 30);
   const [notes, setNotes] = useState(() => initialEditableServiceNotes(service));
   const [saving, setSaving] = useState(false);
   const savingRef = useRef(false);
@@ -235,27 +235,27 @@ function MobileServiceEditModal({
   // like Edit appointment: while the summary loads, or when it cannot be read,
   // there is no choice and the save posts no scope. This visit only is the
   // default: a series-wide reprice is an explicit pick, never a default.
-  const openedPrice = useRef(parsePriceInput(service?.estimatedPrice != null ? String(service.estimatedPrice) : ''));
+  const openedPrice = useRef(parsePriceInput(service.estimatedPrice != null ? String(service.estimatedPrice) : ''));
   const serviceHasSeries = inSeries(service);
-  const isBaseSeriesRow = !!(service?.isRecurring ?? service?.is_recurring);
+  const isBaseSeriesRow = !!(service.isRecurring ?? service.is_recurring);
   const [seriesSummary, setSeriesSummary] = useState(null);
   const [priceScope, setPriceScope] = useState('this_only');
   useEffect(() => {
-    if (!service?.id || !serviceHasSeries || !isBaseSeriesRow) return undefined;
+    if (!service.id || !serviceHasSeries || !isBaseSeriesRow) return undefined;
     let cancelled = false;
     adminFetch(`/admin/schedule/${service.id}/series-summary`)
       .then((data) => { if (!cancelled && data?.series) setSeriesSummary(data); })
       .catch(() => {});
     return () => { cancelled = true; };
-  }, [service?.id, serviceHasSeries, isBaseSeriesRow]);
+  }, [service.id, serviceHasSeries, isBaseSeriesRow]);
   const currentPrice = parsePriceInput(price);
   const priceChanged = currentPrice !== undefined
     && (openedPrice.current === undefined || Math.abs(currentPrice - openedPrice.current) >= 0.005);
   const priceScopeActive = serviceHasSeries && isBaseSeriesRow
     && seriesSummary?.canScopeSheetPrice === true && priceChanged;
 
-  const baseName = useMemo(() => baseServiceName(service?.serviceType), [service?.serviceType]);
-  const headerTitle = service?.serviceType || 'Service';
+  const baseName = useMemo(() => baseServiceName(service.serviceType), [service.serviceType]);
+  const headerTitle = service.serviceType || 'Service';
 
   const initialSnapshot = useRef(makeInitialEditSnapshot(service, initialTier.current, autoDispatchLockedSeed));
 
