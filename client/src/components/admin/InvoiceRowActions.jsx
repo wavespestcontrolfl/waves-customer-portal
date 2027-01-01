@@ -56,7 +56,7 @@ function moreItems(props) {
     can.copyPayLink && { key: "link", label: "Copy link", onClick: () => on.copyLink(inv) },
     pdf && { key: "pdf", label: "Download PDF", onClick: () => window.open(pdf, "_blank", "noopener,noreferrer") },
     isAdmin && { key: "address", label: "Edit address", onClick: () => on.editAddress(inv) },
-    isAdmin && { key: "prepay", label: inv.annual_prepay_term_id ? "Annual prepay ✓" : "Annual prepay", onClick: () => on.annualPrepay(inv) },
+    (isAdmin || !(can.readOnly || inv.active_payment_plan)) && { key: "prepay", label: inv.annual_prepay_term_id || inv.annual_prepay_status ? "Annual prepay ✓" : "Annual prepay", onClick: () => on.annualPrepay(inv) },
     ...takeBackItems(props),
   ];
 }
@@ -120,7 +120,7 @@ function OpenActions(props) {
 }
 
 // The open invoice's buttons: the main step, Payment, More for the rest, and Add files. A technician who handles billing has no
-// prepay, archiving or prepaid reversal.
+// archiving or prepaid reversal.
 export default function InvoiceRowActions(props) {
   const { inv, isAdmin, busy, on, addFiles } = props;
   return (

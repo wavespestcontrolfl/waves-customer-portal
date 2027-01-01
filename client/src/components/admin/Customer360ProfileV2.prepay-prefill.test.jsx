@@ -9,6 +9,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AnnualPrepayModal, AnnualPrepayInvoiceModal, estimateSuggestionMatchesService } from './Customer360ProfileV2';
 
 beforeEach(() => {
+  localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'admin' }));
   vi.stubGlobal('fetch', vi.fn(async (url) => new Response(JSON.stringify(
     String(url).includes('/services/dropdown?') ? [
       { id: 'svc-pest', name: 'Pest Control', base_price: 999 },
@@ -17,7 +18,7 @@ beforeEach(() => {
     ] : {},
   ), { status: 200 })));
 });
-afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
+afterEach(() => { cleanup(); localStorage.clear(); vi.unstubAllGlobals(); });
 
 const BASE_CUSTOMER = {
   id: 'c-1',
@@ -52,6 +53,39 @@ function renderModal(props = {}) {
     />,
   );
 }
+
+describe('a technician who handles billing', () => {
+  const calls = (part) => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes(part));
+  const answers = (routes) => vi.stubGlobal('fetch', vi.fn(async (url) => {
+    const [, body, status = 200] = routes.find(([part]) => String(url).includes(part)) || [null, {}];
+    return new Response(JSON.stringify(body), { status });
+  }));
+  const services = ['/services-dropdown', { groups: [{ items: [{ id: 's1', name: 'Lawn Care', serviceKey: 'lawn' }, { id: 's2', name: 'Old plan', retiredForSale: true }, { name: 'Fallback' }] }] }];
+  beforeEach(() => localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician', canManageBilling: true })));
+
+  it('records cash or a check, and picks from the services they book', async () => {
+    answers([services]);
+    renderModal();
+    expect([...screen.getByRole('combobox', { name: 'Payment already collected by' }).options].map(({ value }) => value)).toEqual(['cash', 'check']);
+    const { list } = screen.getByRole('combobox', { name: 'Service covered' });
+    await waitFor(() => expect([...list.options].map(({ value }) => value)).toContain('Lawn Care'));
+    expect([...list.options].map(({ value }) => value)).toEqual(expect.not.arrayContaining(['Old plan', 'Fallback']));
+    expect(calls('/services/dropdown')).toEqual([]);
+  });
+
+  it.each([
+    ['sends the bill once it is made', {}, [{ ok: true }], { delivery: { ok: true } }, 1],
+    ['says so when it could not be sent', {}, [{ error: 'No phone' }, 409], { delivery: { ok: false, error: 'No phone' } }, 1],
+    ['sends nothing when a deposit paid it all', { settledByDepositCredit: true, sendNext: false }, [{}], { settledByDepositCredit: true }, 0],
+  ])('%s', async (_what, made, sent, saved, sends) => {
+    answers([services, ['/annual-prepay-invoice', { success: true, invoice: { id: 'inv-1' }, sendNext: true, ...made }, 201], ['/invoices/inv-1/send', ...sent]]);
+    const onSaved = vi.fn();
+    render(<AnnualPrepayInvoiceModal customer={{ ...BASE_CUSTOMER, annualValue: 400 }} activeTerm={null} annualPrepayTerms={[]} onClose={() => {}} onSaved={onSaved} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Create & send invoice' }));
+    await waitFor(() => expect(onSaved).toHaveBeenCalledWith(expect.objectContaining(saved)));
+    expect(calls('/invoices/inv-1/send')).toHaveLength(sends);
+  });
+});
 
 describe('AnnualPrepayServiceFields catalog load', () => {
   it('asks for sellable rows scoped to the customer, so every offered plan can be saved (codex r29 on #4786)', async () => {

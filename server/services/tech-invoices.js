@@ -33,6 +33,7 @@ const LINE_KEYS = ['description', 'quantity', 'unit_price', 'amount', 'category'
   'stored_discount_source', 'stacking_regime', 'stack_group', 'stack_sort_kind', 'stack_sort_value', 'stack_sort_cap',
   'custom_discount_amount', 'custom_discount_percentage', 'is_waveguard_tier_discount'];
 const SERVER_LINE_KEYS = ['property_address', 'membership_dues_month', 'off_booking'];
+const PREPAY_KEYS = ['termStart', 'coverageMonths', 'planLabel', 'prepayAmount', 'coverageServiceType', 'coverageVisitCount', 'coverageCadence'];
 const EDITABLE = ['draft', 'scheduled', 'sent', 'viewed', 'overdue'];
 const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : value) || [];
 
@@ -55,6 +56,9 @@ function techInvoice(invoice, { payerBilled, readOnly, editable }) {
     // What the customer reads on the bill and in its email: invoices.notes is printed on both, it is no private note. The one that
     // ties a bill to its estimate is a record for our own code, so neither of them is shown it.
     notes: customerVisibleInvoiceNotes(invoice.notes), notes_locked: isAcceptMintNote(invoice.notes), email_message: invoice.email_message,
+    // What the prepaid year's form opens with.
+    annual_prepay: invoice.annual_prepay ? pick(invoice.annual_prepay, PREPAY_KEYS) : null,
+    suggested_coverage: invoice.suggested_coverage,
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),
     ...(sendError ? { scheduled_send_error: 'Ask the office.' } : {}),
@@ -446,4 +450,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { ring, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { ring, namesEstimate, ESTIMATE_NOTE, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

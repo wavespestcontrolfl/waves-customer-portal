@@ -27,6 +27,7 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const { sendCharts } = require('../services/chart-window');
 const { billingAccess, billingTech, alertTechBilling, alertUnsettledRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const { techPauseClear } = require('../services/tech-credit-plans');
+const { techAnnualPrepay, checkedPrepay } = require('../services/tech-annual-prepay');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -2115,8 +2116,8 @@ function mapAnnualPrepayTerm(term) {
 }
 
 // The Billing tab as a technician reads it, for the customer screen and the Intelligence Bar.
-const billingForTechnician = (req, customerId) => require('../services/customers/tech-customer-billing')
-  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi });
+const billingForTechnician = (req, customerId, officeTerms) => require('../services/customers/tech-customer-billing')
+  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi, officeTerms });
 
 function adminNotificationPrefsDbUpdates(body = {}, existing = {}) {
   const dbUpdates = {};
@@ -4054,7 +4055,7 @@ router.get('/:id', async (req, res, next) => {
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId, hideCodes: await codeHider(req, c.id) });
     const { billingPauseForTechnician, techCustomerAccount } = require('../services/customers/tech-customer-billing');
     const [billing, { payerName, ...account }] = await Promise.all([
-      billingForTechnician(req, c.id),
+      billingForTechnician(req, c.id, payload.annualPrepayTerms),
       techCustomerAccount(req, c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
     ]);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
@@ -6295,7 +6296,7 @@ router.patch('/:id/restore', requireAdmin, async (req, res, next) => {
 // invoice it mints, so the operator enters the FULL plan amount instead of
 // hand-netting the deposit. Read-only; the authoritative read happens again
 // inside the mint transaction.
-router.get('/:id/deposit-credit', requireAdmin, async (req, res, next) => {
+router.get('/:id/deposit-credit', billingAccess(customerOfProfile), async (req, res, next) => {
   try {
     const { pendingDepositCreditForCustomer } = require('../services/estimate-deposits');
     const credit = await pendingDepositCreditForCustomer(req.params.id);
@@ -6343,7 +6344,7 @@ function readAnnualPrepayScopeRequest(body) {
 // unpaid annual prepay invoice. The linked annual_prepay_terms row stays
 // payment_pending until Stripe/manual payment marks the invoice paid; the
 // payment lifecycle then activates the term and stamps covered visits prepaid.
-router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) => {
+router.post('/:id/annual-prepay-invoice', billingAccess(customerOfProfile), techAnnualPrepay('invoice'), async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -6637,7 +6638,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
         }
         pendingCredit = { ...credit, estimateId: requestedCreditEstimateId };
       }
-      invoice = await InvoiceService.create({
+      invoice = await checkedPrepay(req, trx, await InvoiceService.create({
         database: trx,
         customerId: customer.id,
         title: `${coverageServiceType} - Annual Prepay`,
@@ -6660,7 +6661,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
         ...(pendingCredit
           ? { depositCredit: { amount: pendingCredit.amount, estimateId: pendingCredit.estimateId } }
           : {}),
-      });
+      }));
       // Consume exactly what create() applied (it caps the request; payer-billed
       // invoices apply 0 and the ledger stays untouched). A mismatch means the
       // ledger moved under us — roll the whole mint back rather than leave a
@@ -6865,7 +6866,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
     let delivery = null;
     // Nothing to collect on a credit-settled invoice — never send a pay link
     // for $0 due.
-    if (!chargeInPerson && !settledByDepositCredit) {
+    if (![chargeInPerson, settledByDepositCredit, req.sendsNext].some(Boolean)) {
       try {
         delivery = await InvoiceService.sendViaSMSAndEmail(invoice.id, { operatorInitiated: true, holdExempt: 'operator' });
       } catch (err) {
@@ -6933,7 +6934,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
 // POST /api/admin/customers/:id/annual-prepay - record a 12-month prepay that
 // has already been collected, create the paid invoice, and activate/extend the
 // annual prepay term used by renewal alerts and Customer 360.
-router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
+router.post('/:id/annual-prepay', billingAccess(customerOfProfile), techAnnualPrepay('record'), async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -7109,7 +7110,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         coverageErr.switchConflict = true;
         throw coverageErr;
       }
-      const invoice = await InvoiceService.create({
+      const invoice = await checkedPrepay(req, trx, await InvoiceService.create({
         database: trx,
         customerId: customer.id,
         // Annual prepay is created and PAID in this same transaction (below), so
@@ -7132,7 +7133,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         }] : [])],
         notes: invoiceNotes,
         dueDate: termStart,
-      });
+      }));
 
       const [updatedInvoice] = await trx('invoices')
         .where({ id: invoice.id })

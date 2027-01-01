@@ -276,7 +276,7 @@ function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
 }
 
 // What a technician who handles billing may do with a customer's invoice (server/services/tech-invoices.js): send it, take cash or a
-// check, use account credit, set up a payment plan, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
+// check, use account credit, set up a payment plan, make it a prepaid year, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
 function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit, active_payment_plan: plan }) {
   const { payerBilled, chemicalReviewHold } = can;
   if (payerBilled || chemicalReviewHold || reviewHold || noVisit) return { payerBilled, chemicalReviewHold, readOnly: true };
@@ -4411,7 +4411,7 @@ function AnnualPrepayModal({
       await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/invoices/${invoice.id}/annual-prepay`, {
         method: "POST",
         body: JSON.stringify({
-          ...ack,
+          ...ack, customerId: invoice.customer_id, // a technician's is held to the customer this box showed
           termStart: start || undefined,
           months: Number(months) || undefined,
           planLabel: planLabel.trim() || undefined,
@@ -4466,13 +4466,14 @@ function AnnualPrepayModal({
       setRemoving(false);
     }
   };
-  const locked = loading || !!readError || saving || removing;
+  const office = useIsStaffAdmin();
+  const moving = saving || removing;
+  const busy = [loading, readError, moving].some(Boolean);
+  // A technician makes the bill a prepaid year as it is, or undoes that. Only the office changes one.
+  const mayChange = office || !existing;
+  const locked = busy || !mayChange;
   return (
-    <Dialog
-      open={true}
-      layer={400}
-      onClose={saving || removing ? undefined : onClose}
-    >
+    <Dialog open={true} layer={400} onClose={moving ? undefined : onClose}>
       {confirmDialog}
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
         <DialogTitle>
@@ -4590,22 +4591,22 @@ function AnnualPrepayModal({
             step="0.01"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            disabled={locked}
+            disabled={locked || !office}
           />
         </Field>
         {existing && (
-          <TapButton onClick={handleRemove} disabled={locked} variant="ghost" className="w-full">
+          <TapButton onClick={handleRemove} disabled={busy} variant="ghost" className="w-full">
             {removing ? "Removing…" : "Remove annual prepay"}
           </TapButton>
         )}
       </DialogBody>
       <DialogFooter>
-        <TapButton onClick={onClose} disabled={saving || removing} variant="ghost">
+        <TapButton onClick={onClose} disabled={moving} variant="ghost">
           Cancel
         </TapButton>
-        <TapButton onClick={handleSave} loading={saving} disabled={locked || coverageInvalid}>
+        {mayChange && <TapButton onClick={handleSave} loading={saving} disabled={busy || coverageInvalid}>
           {existing ? "Update" : "Mark prepaid"}
-        </TapButton>
+        </TapButton>}
       </DialogFooter>
     </Dialog>
   );

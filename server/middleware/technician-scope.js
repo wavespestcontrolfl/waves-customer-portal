@@ -200,10 +200,12 @@ const TECHNICIAN_ALLOW_LIST = [
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices\/[^/]+\/(record-payment|void)$/ },
   // The Invoices page of one customer on their route (owner 2026-12-30): list, create, edit, send, schedule, receipt, files and reminders (tech-invoices.js), account credit and payment plans (tech-credit-plans.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/invoices(\/[^/]+\/(recipients|followup|attachments|attachments\/[^/]+\/url)|\/service-records\/[^/]+)?$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices(\/[^/]+\/(send|schedule-send|send-receipt|attachments|followup\/(pause|resume)|apply-credit|payment-plan|payment-plan\/cancel))?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices(\/[^/]+\/(send|schedule-send|send-receipt|attachments|followup\/(pause|resume)|apply-credit|payment-plan|payment-plan\/cancel|annual-prepay))?$/ },
   { bucket: 'own-visits', methods: ['PUT'], pattern: /^\/api\/admin\/invoices\/[^/]+$/ },
-  { bucket: 'own-visits', methods: ['DELETE'], pattern: /^\/api\/admin\/invoices\/[^/]+\/attachments\/[^/]+$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/customers\/[^/]+\/(dunning-schedule\/(pause|resume)|resume-service)$/ },
+  { bucket: 'own-visits', methods: ['DELETE'], pattern: /^\/api\/admin\/invoices\/[^/]+\/(attachments\/[^/]+|annual-prepay)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/customers\/[^/]+\/(dunning-schedule\/(pause|resume)|resume-service|annual-prepay|annual-prepay-invoice)$/ },
+  // A prepaid year billed or recorded (owner 2026-12-30, tech-annual-prepay.js), and the deposit on file its form takes off.
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/customers\/[^/]+\/deposit-credit$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/pricing-config\/(estimate|quick-quote)$/ },
   // Job costs (/api/admin/job-costs) are not on the list (owner 2026-10-03,
   // "narrow"): per-job cost and margin data is the owner's.

@@ -1,5 +1,5 @@
 /**
- * Account credit, payment plans and a billing pause for a technician who handles billing (owner 2026-12-30: "Yes, they can."),
+ * Account credit, payment plans, an invoice's prepaid year and a billing pause for a technician who handles billing (owner 2026-12-30: "Yes, they can."),
  * for a customer on their own route. The office's handlers do the work: in front of them, only the form's own fields are kept, and
  * `req.techHold` is what each handler asks first inside its own transaction, on locks it keeps, so a customer, a payer or a hold
  * that changed meanwhile refuses the whole change.
@@ -7,6 +7,7 @@
 const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech-billing');
 const { lockedInvoiceCheck, ring } = require('./tech-invoices');
 const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
+const { refuseMark, refuseUnmark, officeAmount } = require('./tech-annual-prepay');
 const { invoiceAmountDue, neverRanVisitStatus } = require('./invoice-helpers');
 const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
 const { unsettledDispute, onPrepayTerm } = require('./invoice-manual-payment');
@@ -80,6 +81,15 @@ const ACTIONS = {
     act: 'cancel the payment plan of', body: ['paymentPlanId'], answer: ['ok', 'alreadyCancelled', 'completedInsteadOfCancelled', 'message'],
     bell: ({ completedInsteadOfCancelled, alreadyCancelled }) => (completedInsteadOfCancelled || alreadyCancelled ? null : { what: 'payment plan', did: 'cancelled the payment plan' }),
   },
+  prepay: {
+    act: 'mark a prepaid year on', answer: ['ok'], also: refuseMark,
+    body: ['customerId', 'termStart', 'termEnd', 'months', 'planLabel', 'prepayAmount', 'coverageServiceType', 'coverageVisitCount', 'coverageCadence'],
+    bell: (term) => (term ? { what: 'annual prepay', did: `marked a prepaid year (${money(term.prepay_amount)})` } : null),
+  },
+  unprepay: {
+    act: 'remove the prepaid year from', body: [], answer: ['ok'], also: refuseUnmark,
+    bell: (refusal) => (refusal ? null : { what: 'annual prepay', did: 'removed the prepaid year' }),
+  },
 };
 
 const techInvoiceAction = (name) => (req, res, next) => {
@@ -96,7 +106,7 @@ const techInvoiceAction = (name) => (req, res, next) => {
     const locked = await theirs(trx, id);
     if (planChoicePairKey(locked) !== planChoicePairKey(invoice)) throw refused('This invoice changed. Open it again.');
     if (seen) refuseStale(locked, { customerId: req.body.customerId, due: req.body[seen] });
-    await also?.(trx, locked);
+    await also?.(trx, locked, req);
     return locked;
   };
   // Once for what was saved: not for a repeat, and still when a step after the save failed.
@@ -107,7 +117,7 @@ const techInvoiceAction = (name) => (req, res, next) => {
   const send = res.json.bind(res);
   res.json = (result) => {
     if (/\bpi_/.test(result.error)) result.error = OPEN_CARD;
-    return send({ ...pick(result, [...answer, 'error', 'code']), ...(result.email ? { email: pick(result.email, ['ok', 'skipped', 'reason', 'error']) } : {}) });
+    return send({ ...pick(officeAmount(result), [...answer, 'error', 'code']), ...(result.email ? { email: pick(result.email, ['ok', 'skipped', 'reason', 'error']) } : {}) });
   };
   return next();
 };
