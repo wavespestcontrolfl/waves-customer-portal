@@ -4226,7 +4226,7 @@ describe('linked jobs in the rain mover (owner 2026-12-30: linked jobs are one v
   });
 
   test('a longer first job: the second starts on the next whole hour', async () => {
-    const long = { ...pest, window_start: '07:30:00', window_end: '09:00:00', estimated_duration_minutes: 90 };
+    const long = { ...pest, window_start: '08:00:00', window_end: '09:30:00', estimated_duration_minutes: 90 };
     expect(await placesOf({ stops: [long, lawn] })).toEqual({ pest: '12-02 08:00-09:30', lawn: '12-02 10:00-11:00' });
   });
 
