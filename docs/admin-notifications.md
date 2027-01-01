@@ -572,6 +572,7 @@ customer's message by this rule.
 | `home-saved-twice:` | one customer has the same address on two properties | one property is left |
 | `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it was last confirmed; the alert never shows the code | it works again, or the office confirms, changes or retires it |
 | `siteone-ready:` | SiteOne emailed that an order is ready to pick up (`procurement/siteone-ready.js`); one per order number, never past the last day SiteOne keeps it | Picked up is tapped on the Truck tab, its stop there is done, SiteOne sends the invoice, or SiteOne canceled the order |
+| `order-late:` | a SiteOne order is past the day it was asked for and more than 3 days old with no ready email, or Amazon emailed that an order of a product we stock is late (`procurement/late-orders.js`); a new day changes its words without ringing | the order is ready, ships, comes or is canceled, or is no longer followed (SiteOne: 30 days after it was placed; Amazon: 60 days after its last delay email) |
 | `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
 | `visit-alert:` | a customer's concern, a product over its limit, a visit status that did not save, or a dispatch alert of a kind added later | the alert is resolved: Done here or in Follow-ups, or by itself |
 | `visit-check:` (list, never rings) | visit photos to check, or a product to rotate next time | the same |

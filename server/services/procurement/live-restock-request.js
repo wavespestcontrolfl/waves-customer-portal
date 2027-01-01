@@ -19,6 +19,11 @@ const sentSql = (t = '') => `(${t}source IS DISTINCT FROM 'tech_cart' OR ${t}met
 // `t`: the requests' alias with its dot ('prr.'), when the query joins other tables.
 const exceptDrafts = (query, t) => query.whereRaw(sentSql(t));
 
+// A store canceled part of an order bought by hand: that part is its own line, which names the one still on its way (siteone-canceled.js).
+// Ordering the part again is not a second order of the rest. Every other live request still counts.
+const exceptSplitRest = (query, lineIds) => query.whereRaw(`NOT EXISTS (SELECT 1 FROM product_restock_requests split
+  WHERE split.id = ANY(?::uuid[]) AND split.metadata->>'splitFrom' = product_restock_requests.id::text)`, [lineIds]);
+
 async function findLiveRestockRequest(conn, productId, { preferActorId = null } = {}) {
   let query = conn('product_restock_requests')
     .where({ product_id: productId })
@@ -31,4 +36,4 @@ async function findLiveRestockRequest(conn, productId, { preferActorId = null } 
   return query.orderBy('created_at', 'asc').first();
 }
 
-module.exports = { findLiveRestockRequest, exceptDrafts, SOURCE_TECH_CART, LIVE_RESTOCK_STATUSES };
+module.exports = { findLiveRestockRequest, exceptDrafts, exceptSplitRest, SOURCE_TECH_CART, LIVE_RESTOCK_STATUSES };
