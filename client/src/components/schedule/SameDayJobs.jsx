@@ -2,7 +2,7 @@
 // "Same-day jobs" on a visit (owner 2026-12-24): the customer's jobs that day, which ones are linked (one visit, owner
 // 2026-12-30), which share one invoice, and the office's Link or Unlink on each. GET/POST /admin/schedule/:id/same-day-jobs. The server decides what links and who may change
 // it; a technician sees the same box without the buttons. A customer with one job that day has no box.
-// A linked job that a move left on another day is listed too, with Bring here (POST .../bring): it moves and texts, so it asks first.
+// A linked job that a move left on another day, or the home's other plan within a week, is listed too, with Bring here (POST .../bring): it moves and texts, so it asks first.
 // Send (POST .../send) lets the finished jobs go out while a linked one is still open. It bills and texts, so it asks first.
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
@@ -73,7 +73,7 @@ function JobRow({ job, apart, busy, onChange }) {
 
 const dayLabel = (day) => formatETDateOnly(day, { weekday: 'short', month: 'short', day: 'numeric' });
 
-// A job that was one visit with this one until a move took one of them to another day.
+// A job that was one visit with this one until a move took one of them to another day, or the home's other plan within a week.
 function BehindRow({ job, busy, onBring }) {
   return (
     <li className="py-3 border-b border-hairline border-zinc-200 flex items-center justify-between gap-3">
