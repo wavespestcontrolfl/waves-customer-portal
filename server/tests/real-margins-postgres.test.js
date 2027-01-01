@@ -382,6 +382,25 @@ postgres('real margins (live Postgres)', () => {
     expect((await lines())[0]).toMatchObject({ price: 10, previousPrice: null });
   });
 
+  it('lists what each ad platform charged in the months shown, and puts none of it on a visit', async () => {
+    await trx('ad_performance_daily').del();
+    await visit('2026-12-10', 'Lawn Care Service', { labor_cost: 40, total_cost: 40, revenue: 100 });
+    const before = await read();
+    expect(before.ads).toEqual([]);
+    const charged = async (platform, days) => {
+      const campaign_id = randomUUID();
+      await trx('ad_campaigns').insert({ id: campaign_id, campaign_name: `Sample ${platform}`, platform });
+      await trx('ad_performance_daily').insert(Object.entries(days).map(([date, cost]) => ({ campaign_id, date, cost })));
+    };
+    await charged('google_lsa', { '2026-11-20': 50.05, '2026-12-01': 20 });
+    await charged('google_ads', { '2026-09-30': 500, '2026-10-01': 10.1, '2026-12-02': 5.2 }); // September is before the three months
+    await charged('google_ads', { '2026-12-02': 100 });
+    await charged('facebook', { '2026-12-02': 0 });
+    const after = await read();
+    expect(after.ads).toEqual([{ name: 'Google Ads', spend: 115.3 }, { name: 'Google Local Services', spend: 70.05 }]);
+    expect([after.total, after.services]).toEqual([before.total, before.services]);
+  });
+
   it('takes the booked office bills, without the owner time allowance, off that month alone', async () => {
     await visit('2026-11-10', 'Lawn Care Service', { labor_cost: 40, drive_cost: 0, total_cost: 40, revenue: 100 });
     await visit('2026-12-10', 'Lawn Care Service', { labor_cost: 40, drive_cost: 0, total_cost: 40, revenue: 900 });

@@ -28,6 +28,7 @@ const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
+const { syncedAdSpend } = require('./lead-attribution');
 const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
@@ -367,6 +368,15 @@ async function officeLine(db, visits, from, buyerRate) {
   return { month, bills, onVisits: carried, yours: after(yours), buyer: after(buyer) };
 }
 
+const AD_PLATFORMS = { google_ads: 'Google Ads', google_lsa: 'Google Local Services', facebook: 'Facebook' };
+
+/** What each ad platform charged, as its daily sync saved it, largest first. No visit carries it: a charge names no service. */
+async function adLines(db, from, to) {
+  const spent = await syncedAdSpend(from, to, db);
+  return [...spent].map(([platform, { spend }]) => ({ name: AD_PLATFORMS[platform] || platform, spend: toCents(spend) / 100 }))
+    .filter(({ spend }) => spend > 0).sort((a, b) => b.spend - a.spend);
+}
+
 /** The same mark means the very same visits, timed the same way ('gps'), so a figure that moved was changed after the fact (margin-days.js). */
 const markOf = (visits) => createHash('sha256').update(['gps', ...visits.map((visit) => visit.id).sort()].join()).digest('hex').slice(0, 16);
 
@@ -435,6 +445,7 @@ async function readMargins(db, months, now) {
     byName: Object.fromEntries([...named].map(([name, own]) => [name, { ...figures(own, buyerRate), unbilled: own.filter((visit) => !(visit.billed > 0)).length }])),
     total,
     office: await officeLine(db, visits, from, buyerRate),
+    ads: await adLines(db, from, to),
     leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
   };

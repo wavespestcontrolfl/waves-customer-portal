@@ -156,6 +156,22 @@ it("names the largest gap under plan and takes the office bills off one month", 
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
 
+it("shows what the ads cost under the services, and each platform on a tap", async () => {
+  show();
+  const ads = await screen.findByRole("button", { name: /^Ads/ });
+  expect(ads).toHaveTextContent("Ads2% of sales$300");
+  fireEvent.click(ads);
+  expect(screen.getByText("Google Ads").parentElement).toHaveTextContent("$115.30");
+  expect(screen.getByText("Google Local Services").parentElement).toHaveTextContent("$184.70");
+});
+
+it("says $0 when no ads ran", async () => {
+  adminFetch.mockImplementation(() => answer({ ...fixture, ads: [] }));
+  show();
+  expect((await screen.findByText("Ads")).parentElement).toHaveTextContent("Ads$0");
+  expect(screen.queryByRole("button", { name: /^Ads/ })).not.toBeInTheDocument();
+});
+
 it("says when the services do not add up to the job costs", async () => {
   adminFetch.mockImplementation(() => answer({ ...fixture, reconciled: false }));
   show();

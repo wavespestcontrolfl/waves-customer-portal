@@ -144,6 +144,24 @@ function FreeRow({ service, driveMinutes }) {
   return <VisitsRow name={name} visits={service}><Details service={service} driveMinutes={driveMinutes} /></VisitsRow>;
 }
 
+/** What the ad platforms charged. It stays off the services: a charge names none. */
+function Ads({ ads, billed }) {
+  const [open, setOpen] = useState(false);
+  const spent = ads.reduce((sum, ad) => sum + ad.spend, 0);
+  const share = billed > 0 && spent > 0 && (spent / billed) * 100;
+  const figure = <span className="u-nums shrink-0 text-16 font-semibold text-ink-primary">{money(spent)}</span>;
+  if (!spent) return <Card className="flex max-w-[720px] items-center justify-between py-3 pl-4 pr-12"><span className="text-16 font-medium text-ink-primary">Ads</span>{figure}</Card>;
+  return (
+    <Card className="max-w-[720px] overflow-hidden">
+      <PricingRow name="Ads" facts={share && `${share < 1 ? "Under 1" : Math.round(share)}% of sales`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
+        <div className="pb-4 pl-4 pr-12">
+          {ads.map(({ name, spend }) => <div key={name} className="flex justify-between gap-3 py-1 text-14 text-ink-primary"><span>{name}</span><span className="u-nums">{cents(spend)}</span></div>)}
+        </div>
+      </PricingRow>
+    </Card>
+  );
+}
+
 function FreeVisits({ rows, driveMinutes }) {
   return (
     <Card role="group" aria-label="Cost of free visits" className="max-w-[720px] overflow-hidden">
@@ -164,6 +182,7 @@ function Margins({ value, old }) {
         {office && <Exhibit headline={office}><BarRows rows={office.rows} /></Exhibit>}
       </ChartSlides>
       <PlannedMargins services={value.planned} target={value.targetPct} />
+      <Ads ads={value.ads} billed={value.total.billed} />
       <FreeVisits rows={value.free} driveMinutes={value.plannedDriveMinutes} />
     </div>
   );

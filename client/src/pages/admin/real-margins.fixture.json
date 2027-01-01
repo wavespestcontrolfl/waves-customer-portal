@@ -3,6 +3,8 @@
   "to": "2026-12-28",
   "buyerRate": 35,
   "reconciled": true,
+  "total": { "billed": 20000 },
+  "ads": [{ "name": "Google Ads", "spend": 115.3 }, { "name": "Google Local Services", "spend": 184.7 }],
   "office": {
     "month": "2026-11",
     "bills": 1000,
