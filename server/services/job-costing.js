@@ -2099,6 +2099,8 @@ module.exports = {
   backfillServiceRecordFinancials,
   deriveRevenueFromOwnSources,
   loadOwnRevenueSources,
+  lineOwnVisitId,
+  PREPAY_UNCOUNTED_VISIT_STATUSES,
   computeServiceRecordFinancials,
   JOB_COST_STANDARD,
   standardLaborMinutesFor,

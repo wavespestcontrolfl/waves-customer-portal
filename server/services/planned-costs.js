@@ -100,20 +100,28 @@ async function lawnPlans(db, recordIds) {
   return plans;
 }
 
-/** What the products of visits still to come should cost, in whole cents by visit: a lawn by the step of its round, else its month, a listed
- * service by its list. A visit with a product that cannot be priced is left out, so its cost is never understated. */
-async function productsAhead(db, { lawn, listed }) {
-  const ahead = new Map();
-  const program = lawn.length ? await pricedLawnProgram(db) : null;
-  const lawns = program ? await db('scheduled_services as ss').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', lawn)
+/** Each lawn visit with a lawn size on file and a plan, at the step of its round, else its month: whole cents of products for that lawn, or
+ * null when one of them cannot be priced. `plans` tells the visits a year of a visit's plan where the caller knows them. */
+async function lawnSteps(db, visitIds, plans = new Map()) {
+  const program = visitIds.length ? await pricedLawnProgram(db) : null;
+  if (!program) return [];
+  const lawns = await db('scheduled_services as ss').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', visitIds)
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
-    .select('ss.id', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type') : [];
+    .select('ss.id', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
+  const visits = [];
   for (const row of lawns) {
     const month = engine.roundRouting(row, TRACK)?.month || row.month;
-    const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, null, { trackKey: TRACK });
+    const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, plans.get(row.id) || null, { trackKey: TRACK });
     const { per1000, missing } = program.steps.get(stepKey(step));
-    if (!missing.length) ahead.set(row.id, Math.round((per1000 * row.lawn_sqft) / 10));
+    visits.push({ ...row, month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });
   }
+  return visits;
+}
+
+/** What the products of visits still to come should cost, in whole cents by visit: a lawn by its step, a listed service by its list.
+ * A visit with a product that cannot be priced is left out, so its cost is never understated. */
+async function productsAhead(db, { lawn, listed }) {
+  const ahead = new Map((await lawnSteps(db, lawn)).filter(({ cents }) => cents != null).map(({ id, cents }) => [id, cents]));
   for (const { id, rows, areaSqFt } of listed.length ? await usageOfRecords(db, listed, { booked: true }) : []) {
     const priced = rows.map((row) => costLineFromUsage(row, areaSqFt));
     if (priced.length && priced.every((line) => line.source)) ahead.set(id, Math.round(sum(priced, (line) => line.cost) * 100));
@@ -123,8 +131,9 @@ async function productsAhead(db, { lawn, listed }) {
 
 const LAWN_PLANS = [6, 9, 12]; // applications a year
 
-async function quotedLawn(db, { booked, visitsPerYear, sizes }) {
-  const program = LAWN_PLANS.includes(visitsPerYear) && sizes.lawn > 0 ? await pricedLawnProgram(db) : null;
+/** `priced` is the program where the caller has read it: it is the same for every size and plan. */
+async function quotedLawn(db, { booked, visitsPerYear, sizes, priced }) {
+  const program = LAWN_PLANS.includes(visitsPerYear) && sizes.lawn > 0 ? priced || await pricedLawnProgram(db) : null;
   if (!program) return null;
   const steps = [];
   for (const { month, ...visit } of booked) {
@@ -208,4 +217,4 @@ function productsBesidePlan(visits) {
   };
 }
 
-module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, pricedLawnProgram, productsAhead, productsBesidePlan, quotedProducts, unpricedUsage };
+module.exports = { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, lawnSteps, listedPlans, pricedLawnProgram, productsAhead, productsBesidePlan, quotedProducts, unpricedUsage };
