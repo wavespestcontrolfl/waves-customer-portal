@@ -860,8 +860,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
 
     const { numTechs, techWorkDays } = techState;
     const availableHours = workDaysIn(start, endDate, techWorkDays) * 8;
-    const utilization = availableHours > 0 && laborHoursTotal > 0
-      ? Math.round((laborHoursTotal / availableHours) * 100) : null;
+    const utilization = availableHours > 0 && laborHoursTotal > 0 ? Math.round((laborHoursTotal / availableHours) * 100) : null;
 
     // Route efficiency — stops per hour (completed stops / labor hours)
     const stopsPerHour = laborHoursTotal > 0 ? Math.round((jobsDone / laborHoursTotal) * 10) / 10 : null;
