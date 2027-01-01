@@ -6,11 +6,12 @@
   the portal placed it or staff marked it as ordered in the last 30 days, or when the SiteOne account lists it as open.
   The standing alert follows the order: one placed later makes it "on the way" without ringing, and one that came and was not enough makes it
   "restock" again, which rings. When the orders cannot be read, it stays as it is.
-- **Late:** one notice for each order, which closes itself once the order is ready, ships, comes or is canceled. One nobody settles is followed for 30
+- **Late:** one notice for each order, which closes itself once the order is ready, ships, comes or is canceled, and never for being old. One nobody settles is followed for 30
   days after it was placed (SiteOne) or 60 days after Amazon's last delay email. SiteOne: past the day it was
   asked for and more than 3 days after it was placed, with no ready email. Amazon: when Amazon emails that it is late. A new day from Amazon
   changes the words of the notice and does not ring again.
-- **Amazon canceled it:** what staff had marked as ordered goes back in the cart, with one notice. SiteOne's canceled orders are in
+- **Amazon canceled it:** what staff had marked as ordered goes back in the cart, with one notice. When only part was
+  canceled, only that part goes back and the rest is still on its way. SiteOne's canceled orders are in
   [the order reader](2027-01-01-siteone-orders-read-from-the-account.md).
 - Amazon's emails count only for products we stock. The office buys other things there too.
 

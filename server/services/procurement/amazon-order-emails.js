@@ -11,7 +11,7 @@ const { hasAlignedAuth } = require('../email/inbox-hygiene');
 const { domainFromAddress } = require('../email/spam-blocker');
 const { extractText, parseAmazonOrder, AMAZON_SHIPPED_FROM, AMAZON_DELIVERY_FROM } = require('../purchase-receipts/amazon-delivery-parser');
 const { matchTitleInCatalog, loadMatchCatalog } = require('../purchase-receipts/product-matcher');
-const { reopenByHand, tellOffice } = require('./siteone-canceled');
+const { storeLines, reopenByHand, tellOffice } = require('./siteone-canceled');
 const { findLiveRestockRequest } = require('./live-restock-request');
 const { addETDays } = require('../../utils/datetime-et');
 
@@ -35,8 +35,8 @@ async function amazonEmails(conn, { days, now }) {
   return rows.filter((email) => hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
 }
 
-// The products we stock that an email names. `catalog`: loadMatchCatalog, read once in a pass.
-const stocked = (items, catalog) => items.map(({ title }) => matchTitleInCatalog(title, catalog)).filter(({ matched }) => matched).map(({ product }) => product);
+// The products we stock that an email names, each with how many. `catalog`: loadMatchCatalog, read once in a pass.
+const stocked = (items, catalog) => items.map(({ title, quantity }) => ({ quantity, ...matchTitleInCatalog(title, catalog) })).filter(({ matched }) => matched).map(({ product, quantity }) => ({ ...product, quantity }));
 
 const saysLate = (email) => LATE.test(email.subject) && /Your Shipment is Delayed/i.test(extractText(email));
 
@@ -83,9 +83,10 @@ async function returnCanceled(email, { conn, now, catalog }) {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`cart-stopped:${key}`]);
     if (await trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`cart-stopped:${key}`]).first('id')) return;
     const requestIds = [];
-    for (const { id } of [...products].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+    const lines = await storeLines(trx, products.map(({ id, quantity }) => ({ productId: String(id), quantity })), now);
+    for (const id of [...new Set(products.map((product) => product.id))].sort()) {
       await trx('products_catalog').where({ id }).forUpdate().first('id');
-      requestIds.push(await reopenByHand(trx, await findLiveRestockRequest(trx, id), { now, when: isFor(email) }));
+      requestIds.push(await reopenByHand(trx, await findLiveRestockRequest(trx, id), { now, canceled: lines.find((line) => line.product_id === id), when: isFor(email) }));
     }
     await tellOffice(trx, { key, action: `Amazon order ${orderNumber} was canceled`, names: products.map(({ name }) => name) }, requestIds.filter(Boolean));
   });

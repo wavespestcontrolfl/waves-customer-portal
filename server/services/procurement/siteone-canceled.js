@@ -12,6 +12,7 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { restockMeta } = require('../inventory-restock-queue');
+const { convertInventoryQuantity } = require('../inventory-units');
 const { buildOrderSize, loadVerifiedPackSizes } = require('../inventory-order-sizes');
 const { findLiveRestockRequest } = require('./live-restock-request');
 const { accountOrders, stopOf } = require('./siteone-account-orders');
@@ -50,12 +51,9 @@ function lineAgain(request, now) {
   return { ...keptOf(request), source: before?.source || OFFICE_CART, metadata: { ...(before?.cart ? { cart: before.cart } : {}), stop: stopMark(now) } };
 }
 
-async function canceledLines(trx, rows, order, now) {
-  if (rows.length) {
-    const requests = await trx('product_restock_requests').whereIn('id', rows.map((row) => row.restock_request_id)).where({ status: 'cancelled' }).orderBy('product_id');
-    return requests.map((request) => lineAgain(request, now));
-  }
-  const ours = order.items.filter(({ productId, quantity }) => productId && quantity > 0);
+// A cart line for each of our products a store canceled, in the amount it canceled. `items`: { productId, quantity } in containers.
+async function storeLines(trx, items, now) {
+  const ours = items.filter(({ productId, quantity }) => productId && quantity > 0);
   const products = await trx('products_catalog').whereIn('id', ours.map(({ productId }) => productId)).orderBy('id').select('id', 'inventory_unit', 'container_size', 'inventory_on_hand');
   const packSizes = await loadVerifiedPackSizes(trx, products.map(({ id }) => id));
   return products.flatMap((product) => {
@@ -65,13 +63,27 @@ async function canceledLines(trx, rows, order, now) {
   });
 }
 
+async function canceledLines(trx, rows, order, now) {
+  if (rows.length) {
+    const requests = await trx('product_restock_requests').whereIn('id', rows.map((row) => row.restock_request_id)).where({ status: 'cancelled' }).orderBy('product_id');
+    return requests.map((request) => lineAgain(request, now));
+  }
+  return storeLines(trx, order.items, now);
+}
+
 const addLine = async (trx, line) => (await trx('product_restock_requests').insert({ ...line, status: 'open', metadata: JSON.stringify(line.metadata) }).returning('id'))[0].id;
 
 // The request staff marked as bought, whatever became of an automatic order before it: open again in the office's cart. The cart leaves
 // out one the portal ever tried to order, so a new line takes its place.
-async function reopenBought(trx, live, stop) {
+async function reopenBought(trx, live, stop, canceled) {
   const { lastManualAction: _bought, ...metadata } = restockMeta(live.metadata);
   const change = (values) => trx('product_restock_requests').where({ id: live.id }).update({ ...values, updated_at: new Date() });
+  const amount = canceled ? convertInventoryQuantity(canceled.requested_quantity, canceled.unit, live.unit) : null;
+  // The store canceled only part of it: that part goes in the cart, and the rest is still on its way.
+  if (amount > 0 && Number(live.requested_quantity) - amount > 0.001) {
+    await change({ requested_quantity: Number(live.requested_quantity) - amount });
+    return addLine(trx, { ...keptOf(live), requested_quantity: amount, source: OFFICE_CART, metadata: { stop } });
+  }
   if (await trx('vendor_orders').where({ restock_request_id: live.id }).first('id')) {
     await change({ status: 'cancelled' });
     return addLine(trx, { ...keptOf(live), source: OFFICE_CART, metadata: { stop } });
@@ -80,14 +92,14 @@ async function reopenBought(trx, live, stop) {
   return live.id;
 }
 
-/** Opens the request staff marked as bought by hand again. `when`: whether it is the one. Its id in a cart, or null when nothing of it is in one. */
-async function reopenByHand(trx, found, { now, when = () => true }) {
+/** Opens the request staff marked as bought by hand again. `canceled`: the line the store canceled (storeLines), all of it without one. `when`: whether it is the one. Its id in a cart, or null when nothing of it is in one. */
+async function reopenByHand(trx, found, { now, canceled = null, when = () => true }) {
   if (found?.status !== 'ordered') return found?.id || null;
   // The caller holds the product, and a staff action takes the request first, so waiting here could deadlock: one in use fails this pass, and the next tries again.
   const live = await trx('product_restock_requests').where({ id: found.id }).forUpdate().noWait().first();
   if (live.status !== 'ordered') return live.status === 'open' ? live.id : null;
   if (restockMeta(live.metadata).lastManualAction?.action !== 'mark_ordered' || !when(live)) return null;
-  return reopenBought(trx, live, stopMark(now));
+  return reopenBought(trx, live, stopMark(now), canceled);
 }
 
 // One product's line. The one staff marked as bought is the same need, so it opens again; anything else on its way or in a cart already is left alone.
@@ -95,7 +107,7 @@ async function putBack(trx, line) {
   await trx('products_catalog').where({ id: line.product_id }).forUpdate().first('id');
   const live = await findLiveRestockRequest(trx, line.product_id, { preferActorId: line.created_by || null });
   if (!live) return addLine(trx, line);
-  return reopenByHand(trx, live, { now: new Date(line.metadata.stop.at) });
+  return reopenByHand(trx, live, { now: new Date(line.metadata.stop.at), canceled: line });
 }
 
 function noticeWhy(names, back) {
@@ -159,4 +171,4 @@ async function returnCanceledOrders({ conn = db, now = new Date() } = {}) {
   }
 }
 
-module.exports = { returnCanceledOrders, reopenByHand, tellOffice };
+module.exports = { returnCanceledOrders, storeLines, reopenByHand, tellOffice };

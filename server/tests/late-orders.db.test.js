@@ -164,6 +164,18 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await notices('cart-stopped:')).map(({ body: why }) => why)).toEqual([`${name} is back in the cart, and nothing was ordered again.`]);
   });
 
+  test.each([['one order', null], ['one the portal had tried to order', 'tried']])('Amazon canceled two of three containers of %s: two are in the cart, and one is still on its way', async (_name, tried) => {
+    const id = await request({ requested_quantity: 150 });
+    if (tried) await insert('vendor_orders', { restock_request_id: id, vendor_id: (await mockTrx('vendors').first('id')).id, adapter: 'amazon', status: 'failed', error: 'sku_not_found', request_payload: '{}' });
+    await canceled();
+    await returnCanceledAmazonOrders({ conn: mockTrx, now: NOW });
+    const lines = await mockTrx('product_restock_requests').where({ product_id: productId }).orderBy('requested_quantity').select('status', 'source', 'requested_quantity');
+    expect(lines.map(({ requested_quantity: amount, ...line }) => ({ ...line, amount: Number(amount) }))).toEqual([
+      { status: 'ordered', source: 'auto_reorder', amount: 50 }, { status: 'open', source: 'admin_order_screen', amount: 100 },
+    ]);
+    expect(logger.error).not.toHaveBeenCalled();
+  });
+
   test('a canceled order of something we do not stock says nothing, and a pass that cannot read never throws', async () => {
     await canceled(ago(0, 1), 'Round Duster Head, 9 Inch');
     await returnCanceledAmazonOrders({ conn: mockTrx, now: NOW });

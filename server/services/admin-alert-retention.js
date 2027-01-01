@@ -129,7 +129,8 @@ const KEEP_OPEN_CONTACT_CATEGORIES = [
 // alongside new rows filed under 'billing' (owner ruling 2026-12-06).
 // So is "call <customer> to rebook" for a visit on hold (visit-hold.js): it stays until the hold ends (owner 2026-12-28).
 // And the Approvals bell (approvals-bell.js): it stays until every request is decided (owner 2026-12-28).
-const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:', 'approvals:'];
+// And a late order (procurement/late-orders.js): it stays until the order is settled or no longer followed (owner 2027-01-01).
+const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:', 'approvals:', 'order-late:'];
 const isKeptMoneyDedupeKey = (meta) => KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .some((prefix) => String(meta?.dedupeKey || '').startsWith(prefix));
 const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
