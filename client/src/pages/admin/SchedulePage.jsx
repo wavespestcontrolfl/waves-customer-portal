@@ -991,7 +991,7 @@ function detectServiceCategory(serviceType) {
       s.includes("shrub") ||
       s.includes("ornamental") ||
       s.includes("arborjet") ||
-      /\bpalm(s)?\b/.test(s))
+      /\bpalm(s)?\b|bed weed/.test(s))
   )
     return "tree_shrub";
   if (

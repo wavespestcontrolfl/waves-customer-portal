@@ -7,14 +7,17 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const palmSizes = require('../../shared/palm-feed-sizes.json');
-const { resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
+const { resolveVisitProperty, savedPalmSizes } = require('./property-service-areas');
 const { sizingFromPropertyRow } = require('./property-sizing-sync');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
-const { SNAPSHOT_PROGRAM_LB_PER_1000, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
+const { SNAPSHOT_PROGRAM_LB_PER_1000, STONEWALL, STONEWALL_LIMIT, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
+const { isBedWeedJob } = require('../utils/bed-weed-plan-identity');
 const { bedSizeOf, dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
 
 // lb per 1,000 sq ft of bed: Snapshot's program rate and the 13-0-13 Waves rate, which is the county nitrogen limit.
-const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5 };
+const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5, stonewall: STONEWALL_LIMIT.lbPer1000 };
+// A bed weed visit (the plan or the one-time job) spreads its own granules, has no palms to ask about, and always has a barrier.
+const bedGranuleKey = (card) => (STONEWALL.test(card.name || '') ? 'stonewall' : dueKeyFor(card));
 // How a technician measures it: the Snapshot label's 1 lb is 3 cups, so a cup per 100 sq ft is just under the rate (owner 2026-12-28).
 const BED_CUPS = { snapshot: '1 cup per 100 sq ft' };
 const floorTo = (value, step) => Math.floor(value / step + 1e-9) * step;
@@ -28,29 +31,45 @@ function doseFor(key, bedSqft, palms) {
   return { basis: 'palms', ...(total ? amountOf(total) : {}) };
 }
 
+/** The visit's own property. The match needs the visit's id, customer, property, date and service address. */
+async function visitProperty(visit, dbh) {
+  const property = visit && await resolveVisitProperty(visit, dbh);
+  return { visit, property: property?.active ? property : null };
+}
+
+// What the property's history says to skip today. No history or no clear property: skip them all.
+const holdsFor = async ({ visit, property }, keyed, bedBarrier, dbh) => (await filterTreeShrubDefaults({
+  db: dbh, scheduled: { ...visit, property_id: property?.id }, entries: keyed, bedBarrier, zone: inferTreeShrubOrdinanceZone(property || {}),
+}).catch(() => ({ holds: keyed.map(({ name }) => ({ name, reason: 'Application history is unavailable; check before applying.' })) }))).holds;
+
+const keyedBy = (keyOf, cards) => cards.map((card) => ({ productId: String(card.id), name: card.name, treeShrubKey: keyOf(card) })).filter((card) => card.treeShrubKey);
+
+/** Each product's amount at this property and why to skip it: the one answer of the card and the Complete sheet. */
+async function dosesFor(at, keyed, { bedBarrier, palms }, dbh) {
+  const unknown = { sqft: null, confirmed: false };
+  const [beds, holds] = await Promise.all([at.property ? bedSizeOf(at.property, dbh).catch(() => unknown) : unknown, holdsFor(at, keyed, bedBarrier, dbh)]);
+  const doses = keyed.map(({ productId, name, treeShrubKey }) => {
+    const dose = doseFor(treeShrubKey, beds.sqft, palms);
+    const noBeds = dose.basis === 'beds' && beds.sqft === 0 ? 'This property has no beds.' : null;
+    return { productId, ifNeeded: treeShrubKey === 'f13013', ...dose, skip: holds.find((hold) => hold.name === name)?.reason || noBeds };
+  });
+  return { beds, doses };
+}
+
 async function dosePlan(facts, cards, dbh) {
-  const keyed = cards.filter((card) => !card.addOnKey)
-    .map((card) => ({ productId: String(card.id), name: card.name, treeShrubKey: dueKeyFor(card) })).filter((card) => card.treeShrubKey);
-  const visit = await dbh('scheduled_services').where({ id: facts.serviceId }).first();
-  const propertyId = visit && await resolveVisitPropertyId(visit, dbh);
-  const property = propertyId && await dbh('customer_properties').where({ id: propertyId, customer_id: visit.customer_id, active: true }).first();
+  const bedJob = isBedWeedJob(facts.serviceType);
+  const keyed = keyedBy(bedJob ? bedGranuleKey : dueKeyFor, cards.filter((card) => !card.addOnKey));
+  const at = await visitProperty(await dbh('scheduled_services').where({ id: facts.serviceId }).first(), dbh);
+  const { visit, property } = at;
   if (!property) return null;
-  const sizing = sizingFromPropertyRow(property) || {};
-  const beds = await bedSizeOf(property, dbh).catch(() => ({ sqft: null, confirmed: false }));
   const palms = savedPalmSizes(property);
-  const scheduled = { ...visit, property_id: propertyId };
-  const { holds } = await filterTreeShrubDefaults({ db: dbh, scheduled, entries: keyed, bedBarrier: facts.bedBarrier, zone: inferTreeShrubOrdinanceZone(property) })
-    .catch(() => ({ holds: keyed.map(({ name }) => ({ name, reason: 'Application history is unavailable; check before applying.' })) }));
+  const { beds, doses } = await dosesFor(at, keyed, { bedBarrier: bedJob || facts.bedBarrier, palms }, dbh);
   return {
     beds,
     palms,
-    palmsOnFile: palms ? null : (await lastPalmCount(scheduled, dbh).catch(() => null)) ?? sizing.palmCount ?? null,
-    palmSizes,
-    doses: keyed.map(({ productId, name, treeShrubKey }) => {
-      const dose = doseFor(treeShrubKey, beds.sqft, palms);
-      const noBeds = dose.basis === 'beds' && beds.sqft === 0 ? 'This property has no beds.' : null;
-      return { productId, ifNeeded: treeShrubKey === 'f13013', ...dose, skip: holds.find((hold) => hold.name === name)?.reason || noBeds };
-    }),
+    palmsOnFile: palms ? null : (await lastPalmCount({ ...visit, property_id: property.id }, dbh).catch(() => null)) ?? sizingFromPropertyRow(property)?.palmCount ?? null,
+    palmSizes: bedJob ? [] : palmSizes,
+    doses,
   };
 }
 
@@ -66,4 +85,23 @@ async function dosePlanForCard(facts, cards, dbh = db) {
   }
 }
 
-module.exports = { dosePlanForCard, BED_CUPS };
+// The most a label allows, lb per 1,000 sq ft: the Complete sheet asks for a second look above it.
+const BED_LABEL_MAX = { snapshot: 4.6, stonewall: STONEWALL_LIMIT.maxLbPer1000 };
+/** The Complete sheet's products on a bed weed plan visit: what the card says to skip is off it, and each granule has the card's own rate, bed size and pounds. */
+async function withBedDoses(defaults, visit, dbh = db) {
+  if (defaults.programKey !== 'bed_weeds') return defaults;
+  const { beds, doses } = await dosesFor(await visitProperty(visit, dbh), keyedBy(bedGranuleKey, defaults.products), { bedBarrier: true }, dbh);
+  const doseOf = new Map(doses.map((dose) => [dose.productId, dose]));
+  const withDose = (product) => {
+    const key = bedGranuleKey(product);
+    return key ? { ...product, bedDose: { ratePer1000: BED_LB_PER_1000[key], maxPer1000: BED_LABEL_MAX[key], areaSqFt: beds.sqft, lb: doseOf.get(String(product.id)).lb ?? null } } : product;
+  };
+  const skipOf = ({ id }) => doseOf.get(String(id))?.skip;
+  return {
+    ...defaults,
+    holds: defaults.products.filter(skipOf).map((product) => ({ name: product.name, reason: skipOf(product) })),
+    products: defaults.products.filter((product) => !skipOf(product)).map(withDose),
+  };
+}
+
+module.exports = { withBedDoses, dosePlanForCard, BED_CUPS };

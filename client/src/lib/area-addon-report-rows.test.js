@@ -99,3 +99,19 @@ test('a spot spray the bed card allows takes its amount only; the granules still
   // An add-on that allows none is as before.
   expect(withSpotSprays(own, [spray])[0].spotSpray).toBeUndefined();
 });
+
+describe('a Bed Weed Control plan visit', () => {
+  const planOwn = { key: 'area_addon_bed_pre_emergent', governed: null, plan: true };
+  const rows = withSpotSprays(planOwn, [{ productId: 'spray', name: 'Ranger Pro', lane: planOwn.key }, { productId: 'bar', name: 'Stonewall', lane: planOwn.key, bedDose: true }]);
+  test('asks square feet for the granules and only an amount for the spray', () => {
+    expect(rows.map(isAddOnRow)).toEqual([false, true]);
+  });
+  test('granules added by hand are still put down by area', () => {
+    const [row] = withSpotSprays(planOwn, [{ productId: 'snap', lane: planOwn.key, product: { formulation: 'granular (2.5TG)' } }]);
+    expect(isAddOnRow(row)).toBe(true);
+  });
+  test('a month with a spray and no granules is not held', () => {
+    expect(addOnRowsHold(planOwn.key, [rows[0]], () => ({}))).toBe('');
+    expect(addOnRecordMissingProblem({ serviceType: 'Bed Weed Control', serviceKey: 'bed_weed_control', areaAddOnOwn: planOwn }, [rows[0]])).toBeFalsy();
+  });
+});

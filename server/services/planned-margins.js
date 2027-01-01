@@ -47,6 +47,12 @@ const ARENA_MONTHS = [4, 6, 8, 10]; // Celsius in every other month
 const spotSpray = (month) => (ARENA_MONTHS.includes(month) ? ARENA : CELSIUS);
 // A bee or wasp nest (owner 2027-01-01): "I used 4 ounces on every one of them". At the card's strength that is 4 gallons, with its surfactant.
 const NEST_SPRAY = [['LESCO Crosscheck Plus', 4, 'fl_oz'], ['LESCO 90/10 Nonionic Surfactant', 0.25, 'fl_oz']];
+// The average visit of the bed weed plan (protocols.json bed_weeds): Stonewall at 4 lb per 1,000 sq ft twice a year, Snapshot at 3.4 lb
+// once, and a gallon of spot spray at 1 1/3 fl oz on every visit. The gallon is an estimate until the first jobs are timed.
+const BED_WEED_YEAR = [
+  ['LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', (2 * 4 * HOME.beds) / 1000, 'lb'],
+  ['Snapshot 2.5TG', (3.4 * HOME.beds) / 1000, 'lb'], ['Ranger Pro Herbicide', 6 * 1.33, 'fl_oz'],
+];
 const STICKER = [['Termite protection notice sticker 5.5x4', 1, 'each']];
 // A one-time lawn visit treats the whole sample lawn, per 1,000 sq ft (owner 2027-01-01: a row each, as their products differ). Weeds: the middle
 // Celsius rate with its surfactant. Insects are planned as chinch bugs and fungus as large patch with Artavia (owner 2027-01-01), each at the rate we start at.
@@ -95,6 +101,8 @@ const SERVICES = [
   { key: 'one_time_lawn_fungus', size: `large patch, ${LAWN_SIZE}`, ...oneTimeLawn('fungicide') },
   { key: 'tree_shrub', plan: '6 a year', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
   { key: 'tree_shrub_4', plan: '4 a year', booked: 'Quarterly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true, tier: 'four_x' } }, products: treeShrubProducts },
+  { key: 'bed_weeds', plan: '6 a year', booked: 'Bed Weed Control', services: { bedWeedControl: { areaSqFt: HOME.beds } }, onSale: () => featureGates.bedWeedsLive(),
+    products: ({ catalog }) => named(catalog, BED_WEED_YEAR.map(([name, amount, unit]) => [name, amount / 6, unit])), minutesOn: (line) => [line.estimatedOnSiteMinutes] },
   { key: 'mosquito', plan: 'Monthly', booked: 'Monthly Mosquito Control Service', services: { mosquito: { tier: 'monthly12' } }, list: 'Mosquito Treatment - Monthly Plan', area: 'lot', minutesOn: mosquitoMinutes },
   { key: 'mosquito_seasonal', plan: 'Seasonal', booked: 'Seasonal Mosquito Control Service', services: { mosquito: { tier: 'seasonal9' } }, list: 'Mosquito Treatment - Seasonal Plan', area: 'lot', minutesOn: mosquitoMinutes },
   { key: 'one_time_mosquito', booked: 'One-Time Mosquito Control Service', services: { oneTimeMosquito: {} }, products: oneTimeMosquitoProducts, minutesOn: mosquitoMinutes },
@@ -315,7 +323,7 @@ async function plannedService(service, context) {
 
 /** The products the program names itself, by name, and the short name staff gave any product, by id. */
 async function namedCatalog(db) {
-  const products = [SIGN, CARTRIDGE, FOAM, BORA_CARE, TERMITE_STATION, RODENT_STATION, ADJOURN, TEKKO, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY, ...STICKER, ...Object.values(WHOLE_LAWN).flat()].map(([name]) => name),
+  const products = [SIGN, CARTRIDGE, FOAM, BORA_CARE, TERMITE_STATION, RODENT_STATION, ADJOURN, TEKKO, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY, ...BED_WEED_YEAR, ...STICKER, ...Object.values(WHOLE_LAWN).flat()].map(([name]) => name),
     ...Object.values(SPECIALTY.trenching.products).map(({ catalogProductName }) => catalogProductName)];
   const rows = await db('products_catalog').where((q) => q.where({ active: true }).whereIn('name', products)).orWhereNotNull('display_name').select('active', 'display_name', 'id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   return {
@@ -335,7 +343,7 @@ async function readPlanned(db, now, { buyerRate, programs } = {}) {
     catalog,
   };
   const planned = [];
-  for (const service of SERVICES) planned.push(await plannedService(service, context));
+  for (const service of SERVICES.filter(({ onSale }) => !onSale || onSale())) planned.push(await plannedService(service, context));
   useDisplayNames(planned, shortNames);
   return planned;
 }

@@ -94,7 +94,7 @@ Use for: "what's the protocol for quarterly pest?", "lawn care protocol for St. 
     input_schema: {
       type: 'object',
       properties: {
-        service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), field_nonchemical (work with no product), specialty_pest (pests with no service: powderpost beetles, bird mites, drain flies, pantry pests, scorpions), or assessment' },
+        service_type: { type: 'string', description: 'pest, lawn, mosquito, mosquito_misting (automatic misting system), termite, tree_shrub, rodent, palm_injection, cockroach, bed_bug, flea, bee_wasp, area_addon (one-time add-on treatment), bed_weeds (bed weed control plan), field_nonchemical (work with no product), specialty_pest (pests with no service: powderpost beetles, bird mites, drain flies, pantry pests, scorpions), or assessment' },
         lawn_track: { type: 'string', description: 'For lawn: st_augustine, bermuda, zoysia, or bahia (legacy A/B, C1, C2, D are accepted).' },
       },
       required: ['service_type'],

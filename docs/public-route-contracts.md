@@ -4559,6 +4559,9 @@ may carry the finding-to-product sentences of a version 4 entry; no new key. The
 rules stay in `structured_notes` and never reach the payload. The lawn PDF signature carries `:rf=<hash>` only
 for a record that holds a frozen decision (read from the record's own `structured_notes`, so a partial
 cache-lookup row and a full render row key alike); PDFs cached before the freeze re-render once.
+A Bed Weed Control visit (the plan or the one-time job; decided by the visit's name, no gate) sends `applications[].areaUse`
+as "Your landscape beds" on every product, and `applications[].weedBarrier: true` on its Stonewall or Snapshot row, which
+the report prints as "Weed prevention application". No other visit carries either of these values.
 `GATE_LAWN_REPORT_COPY_FIXES` (dark, strict `true`, read at call time; gate off leaves the
 payload, the PDF and every cached PDF key byte-identical) changes the lawn
 `/api/reports/:token/data` payload and the PDF that share `buildReportV1Data` (lawn

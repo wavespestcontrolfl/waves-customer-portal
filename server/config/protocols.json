@@ -5390,6 +5390,628 @@
       }
     ]
   },
+  "bed_weeds": {
+    "name": "Bed Weed Control Protocol",
+    "one_time": false,
+    "notes": [
+      "Six visits a year, every two months. The month of the visit picks the step, so every plan gets its granules three times a year, four months apart: January or February, May or June, September or October.",
+      "Routed by catalog service key (bed_weed_control), or by the name Bed Weed Control on a visit with no key.",
+      "No pulling (owner 2027-01-01)."
+    ],
+    "safety_rules": [
+      "Keep spray off leaves, green bark, palm trunks and turf. Do not spray in wind.",
+      "Keep granules off driveways, storm drains, ponds and canals.",
+      "Keep people and pets off treated areas until dry, or watered in."
+    ],
+    "visits": [
+      {
+        "visit": 1,
+        "month": "Jan",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Stonewall over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Stonewall over the beds, then water in.": {
+            "catalogProductHints": [
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
+            "where": "Landscape beds only",
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+        ]
+      },
+      {
+        "visit": 2,
+        "month": "Feb",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Stonewall over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Stonewall over the beds, then water in.": {
+            "catalogProductHints": [
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
+            "where": "Landscape beds only",
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+        ]
+      },
+      {
+        "visit": 3,
+        "month": "Mar",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 4,
+        "month": "Apr",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 5,
+        "month": "May",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Snapshot over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Snapshot over the beds, then water in.": {
+            "catalogProductHints": [
+              "Snapshot 2.5TG"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "Snapshot 2.5TG",
+            "where": "Landscape beds only",
+            "dose": "3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 13.8 lb per 1,000 sq ft in 12 months; wait at least 60 days between applications.",
+            "epa": "62719-175"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "Snapshot 2.5TG"
+        ]
+      },
+      {
+        "visit": 6,
+        "month": "Jun",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Snapshot over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Snapshot over the beds, then water in.": {
+            "catalogProductHints": [
+              "Snapshot 2.5TG"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "Snapshot 2.5TG",
+            "where": "Landscape beds only",
+            "dose": "3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 13.8 lb per 1,000 sq ft in 12 months; wait at least 60 days between applications.",
+            "epa": "62719-175"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "Snapshot 2.5TG"
+        ]
+      },
+      {
+        "visit": 7,
+        "month": "Jul",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 8,
+        "month": "Aug",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 9,
+        "month": "Sep",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Stonewall over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Stonewall over the beds, then water in.": {
+            "catalogProductHints": [
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
+            "where": "Landscape beds only",
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+        ]
+      },
+      {
+        "visit": 10,
+        "month": "Oct",
+        "visit_type": "Spot spray and granules",
+        "main_goal": "Kill the weeds that are up, then stop new ones.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.\nSpread Stonewall over the beds, then water in.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.\nSweep stray granules off the turf and hard surfaces, back into the beds\nNot on new plants until the soil has settled\nShrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Shrub plan sold before 2027: skip its Snapshot on this visit, one barrier at a time": {
+            "treatmentApplied": false
+          },
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          },
+          "Spread Stonewall over the beds, then water in.": {
+            "catalogProductHints": [
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+            ],
+            "exactCatalogName": true
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          },
+          {
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
+            "where": "Landscape beds only",
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide",
+          "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
+        ]
+      },
+      {
+        "visit": 11,
+        "month": "Nov",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      },
+      {
+        "visit": 12,
+        "month": "Dec",
+        "visit_type": "Spot spray",
+        "main_goal": "Kill the weeds that are up.",
+        "primary": "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.",
+        "secondary": "Only if you see nutsedge: spot spray it with Sedgehammer while we have it, then Empero, plus surfactant.",
+        "material_cost": "inventory",
+        "labor_cost": "standard",
+        "notes": "Do not pull weeds. They stay standing while they die.",
+        "lineMeta": {
+          "Spot spray the weeds that are up with Ranger Pro. Keep it off leaves, green bark and palm trunks.": {
+            "catalogProductHints": [
+              "Ranger Pro Herbicide"
+            ],
+            "exactCatalogName": true,
+            "completionApplicationMethod": "spot_treatment"
+          }
+        },
+        "mixRates": [
+          {
+            "product": "Ranger Pro Herbicide",
+            "where": "Weeds that are up in the beds only",
+            "perGallon": {
+              "amount": 0.67,
+              "amountMax": 2.67,
+              "unit": "fl oz"
+            },
+            "dose": "Weeds under 6 in: 2/3 fl oz per gallon. Taller, or dry and stressed: 1 1/3 to 2 2/3 fl oz per gallon. Spray to wet, not to drip.",
+            "sprayers": [
+              "bg_1_gal",
+              "flowzone_4_gal"
+            ],
+            "sprayVolume": "spray the weeds to wet, not to drip",
+            "limit": "10.6 quarts an acre a year in all. Kills any green plant it touches.",
+            "epa": "524-517"
+          }
+        ],
+        "completionDefaultProducts": [
+          "Ranger Pro Herbicide"
+        ]
+      }
+    ]
+  },
   "field_nonchemical": {
     "name": "Non-Chemical Field Procedures",
     "one_time": true,

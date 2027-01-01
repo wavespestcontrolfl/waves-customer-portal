@@ -15,7 +15,7 @@ const { yieldToLoop } = require('../utils/yield-to-loop');
 const PROGRAM_NAMES = {
   lawn: 'lawn care', tree_shrub: 'tree and shrub', palm_injection: 'palm injection', pest: 'pest control', cockroach: 'cockroach',
   flea: 'flea', bed_bug: 'bed bug', bee_wasp: 'bee and wasp', mosquito: 'mosquito', mosquito_misting: 'mosquito misting',
-  rodent: 'rodent', termite: 'termite', area_addon: 'yard add-ons',
+  rodent: 'rodent', termite: 'termite', area_addon: 'yard add-ons', bed_weeds: 'bed weeds',
 };
 
 const visitsOf = (key) => (key === 'lawn' ? Object.values(lawnProtocols() || {}).flatMap((track) => track.visits || []) : protocols[key]?.visits || []);

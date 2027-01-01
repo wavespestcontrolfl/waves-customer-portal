@@ -20,6 +20,7 @@
  *     the completion and sent to the office the way every other over-limit application is. It never blocks.
  */
 const logger = require('./logger');
+const { isBedWeedPlan } = require('../utils/bed-weed-plan-identity');
 const protocols = require('../config/protocols.json');
 const { MATCH_RULES } = require('./protocol-matcher');
 const { areaAddOnKeysByVisit } = require('./area-addon-visit-rows');
@@ -179,7 +180,9 @@ function ownAreaAddOnKey(service) {
  * sends no product ID.
  */
 async function areaAddOnFeed(knex, byVisit, serviceRows = []) {
-  const own = new Map();
+  // A Bed Weed Control plan visit is the one-time bed job on a schedule: its granules come with their own amount (withBedDoses), and
+  // `plan` tells the sheet every other product on it is a spot spray.
+  const own = new Map(serviceRows.filter((row) => isBedWeedPlan(row.service_type)).map((row) => [String(row.id), { key: 'area_addon_bed_pre_emergent', governed: null, plan: true }]));
   const ownRows = serviceRows.map((row) => [row, ownAreaAddOnKey(row)]).filter(([, key]) => key && isGoverned(key));
   const attached = [...byVisit.values()].flat().filter((entry) => isGoverned(entry.key));
   if (!ownRows.length && !attached.length) return own;

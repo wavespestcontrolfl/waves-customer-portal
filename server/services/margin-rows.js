@@ -27,6 +27,7 @@ const ROWS = Object.fromEntries(Object.entries({
   'Recurring lawn': ['Lawn Care'],
   'One-time lawn': ['One-Time Lawn Care'], // no treatment named, and no longer sold: the four treatments have a row each
   'Recurring tree and shrub': ['Tree & Shrub Care'],
+  'Recurring bed weed control': ['Bed Weed Control'],
   'Recurring mosquito': ['Mosquito Control', 'WaveGuard Mosquito Treatment', 'Mosquito Barrier Treatment'],
   'One-time mosquito': ['One-Time Mosquito Control'],
   Cockroach: ['Cockroach Treatment', 'Initial Native Roach Knockdown'],
