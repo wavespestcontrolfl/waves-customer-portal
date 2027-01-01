@@ -6,7 +6,8 @@ import { genericFirst } from '@generic-first';
 // approved_product_generics. Catalog usage names (products_catalog.name) and protocol line keys stay unchanged.
 
 const GENERIC_BY_PRODUCT = new Map([
-  ["taurus sc", "Navigator SC"],
+  // Taurus SC has none since 2027-01-01: the plan names Navigator itself. Where it still says Taurus (carpenter bees, a new-construction
+  // work order), Navigator may not take its place.
   ["lesco 90/10 nonionic surfactant", "Surf-AC 910"],
   ["atticus antapex wsg", "formerly Alpine WSG"],
   ["acelepryn insecticide", "Atticus Asenra SC"],

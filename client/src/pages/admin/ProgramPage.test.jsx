@@ -13,10 +13,10 @@ vi.mock('../../lib/adminFetch', () => ({ adminFetch }));
 const row = (name, note, value, more) => ({ name, note, value, ...more });
 const month = (key, rows) => ({ key, sections: [{ title: 'Whole lawn, per 1,000 sq ft', rows }] });
 const PROGRAM = {
-  pictures: { 'Taurus SC': 'data:image/webp;base64,AA' },
+  pictures: { 'Suspend SC': 'data:image/webp;base64,AA' },
   services: [
     { key: 'lawn', visits: [month('Mar', [row('Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide', 'Pre-emergent. Mature, dense lawns only', '0.5 fl oz')]), month('Dec', [row('Velista', 'Large patch', '0.5 to 0.7 oz', { how: ['Only the patches on file'], stop: ['A third time in a row'] })])] },
-    { key: 'pest', visits: [{ key: 'Regular', sections: [{ title: 'Per gallon', rows: [row('Taurus SC', 'Foundation', '0.4 fl oz')] }] }] },
+    { key: 'pest', visits: [{ key: 'Regular', sections: [{ title: 'Per gallon', rows: [row('Suspend SC', 'Foundation', '0.4 fl oz')] }] }] },
   ],
 };
 const pair = (productBId, productBName, verdict, reason, more) => ({ productAId: 'velista', productBId, productBName, verdict, reason, jarTestRequired: verdict === 'ok', entries: [{ verdict, reason }], ...more });
@@ -54,7 +54,7 @@ it('a service with no months opens on its first visit, with the cheaper generic 
   await screen.findByText('Quali-Pro Dithiopyr 2EW (or Dimension 2EW)');
   fireEvent.click(screen.getByRole('button', { name: 'Pest' }));
   expect(screen.getByRole('tab', { name: 'Regular' })).toHaveAttribute('aria-selected', 'true');
-  fireEvent.click(screen.getByText('Navigator SC (or Taurus)'));
+  fireEvent.click(screen.getByText('Adjourn SC (or Suspend SC)'));
   expect(await screen.findByText('0.4 fl oz per gallon')).toBeInTheDocument();
 });
 
@@ -81,7 +81,7 @@ it('a product measured two ways shows both, the amount per gallon first', async 
 it('a service whose program is off is left out, and the next one opens', async () => {
   adminFetch.mockResolvedValueOnce({ ok: true, json: async () => ({ ...PROGRAM, services: PROGRAM.services.slice(1) }) });
   show();
-  expect(await screen.findByText('Navigator SC (or Taurus)')).toBeInTheDocument();
+  expect(await screen.findByText('Adjourn SC (or Suspend SC)')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Lawn' })).toBeNull();
 });
 

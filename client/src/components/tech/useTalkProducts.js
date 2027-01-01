@@ -28,7 +28,7 @@ export function useTalkSheet({ ctx, service, enabled, makeRow }) {
         on: true,
         rowFor: (product) => [...fromMix(), ...inside].find((row) => String(row.productId) === String(product.id)) || null,
         pick: (product) => pickedRows([...mix(), ...inside], product),
-        rules: (fill, note, rows) => withTalkRules(fill, { note, usualIds, mix: mix(), rows }),
+        rules: (fill, note, rows) => withTalkRules(fill, { note, usualIds, mix: mix(), rows, catalog: ctx.products }),
         planCtx: (sheetCtx) => ({ ...sheetCtx, rows: [...mix(), ...waiting] }),
       },
     };

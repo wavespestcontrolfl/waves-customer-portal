@@ -41,7 +41,7 @@ async function openVisit(key, { feet = 215, pestBand = null, homeSqft = null, la
   const visit = { id, customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1', serviceType, serviceKey, scheduledDate: '2026-12-28', address: { line1: '123 Main St' }, status: 'confirmed' };
   const bodies = [];
   const answers = [
-    ['/pest-recap/context', { ok: true, eligible: false, lane: laneKey, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand, homeSqft, lawnSqft }, topchoiceYearly: { count: 0, eligible: true } }],
+    ['/pest-recap/context', { ok: true, eligible: false, lane: laneKey, typedType, service: visit, products: ROACH_CATALOG, propertySizedAutofill: true, dosageHints: { linearFtPerimeter: feet, pestBand, homeSqft, lawnSqft }, topchoiceYearly: { count: 0, eligible: true, eligibleHigh: true } }],
     ['/default-products', cardRates ? { ...defaults, cardRates } : defaults],
     ['/tech-rating-allowed', { allowed: false }],
     ['/tech-tips', { available: false }],

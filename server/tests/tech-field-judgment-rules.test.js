@@ -212,7 +212,7 @@ describe('Tech field judgment rules — KB seed migration & protocols.json', () 
     expect(pestNotes).toMatch(/FlowZone/i);
     expect(pestNotes).toMatch(/inactive nests only/i);
     expect(pestNotes).toMatch(/B&G/i);
-    expect(pestNotes).toMatch(/after one 0\.06% treatment/i);
+    expect(pestNotes).toMatch(/0\.06% .*2 applications per calendar year/i);
     expect(pestNotes).toMatch(/Trelona termite bait stations/i);
     expect(pestNotes).toMatch(/targeted non-routine baiting only/i);
     expect(pestNotes).toMatch(/locked gate/i);

@@ -48,7 +48,7 @@ const BAIT = sheetOf({
 });
 const PEST = sheetOf({ id: 'svc-pest', serviceType: 'Quarterly Pest Control', reportFlow: true, traceEligible: true, lat: 27.4, lng: -82.5, alsoFinish: [TRAPPING] });
 const LEADS = { ...TRAPPING, alsoFinish: [LAWN] };
-const PRODUCTS = [{ id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' }, { id: 'contrac', name: 'Contrac Blox', category: 'rodenticide', default_unit: 'oz' }];
+const PRODUCTS = [{ id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' }, { id: 'contrac', name: 'Contrac Blox', category: 'rodenticide', default_unit: 'oz' }];
 const pin = (program) => (number) => ({ id: `${program[0]}${number}`, number, program, geometryImage: { type: 'circle', cx: 0.4, cy: 0.5, r: 0.03 } });
 const mapOf = (program, numbers) => ({
   available: true, stationsLoaded: true, stations: numbers.map(pin(program)), nextStationNumberByProgram: { [program]: Math.max(0, ...numbers) + 1 },
@@ -59,7 +59,7 @@ const next = (list) => (list.length > 1 ? list.shift() : list[0]);
 // `maps`: the traps each load of the map answers. `saves`: what each save of it answers. `films`: GATE_VISIT_CAPTURE.
 function makeRequest({ maps = [[1, 2]], saves = [{ success: true }], films = true } = {}) {
   const replies = [
-    ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, products: PRODUCTS, service: { ...STOP, id: 'svc-pest', catalogServiceId: 'cat-1', serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly' } })],
+    ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, products: PRODUCTS, service: { ...STOP, id: 'svc-pest', catalogServiceId: 'cat-1', serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly' } })],
     ['svc-bait/pest-recap/context', () => ({ ok: true, eligible: false, lane: null, typedType: 'rodent_bait_station', products: PRODUCTS, service: { ...STOP, id: 'svc-bait', catalogServiceId: 'cat-2', serviceType: 'Rodent Bait Stations', serviceKey: 'rodent_bait_quarterly' } })],
     ['/rodent-trapping/fast-context', () => ({ enabled: true, eligible: true, reason: null, trapsOut: false, wrapUp: false, service: { ...STOP, id: 'svc-trap', catalogServiceId: 'cat-r', serviceKey: 'rodent_trapping', serviceType: 'Rodent Trapping Service' } })],
     ['svc-trap/property-map', () => { const map = next(maps); if (map instanceof Error) throw map; return mapOf('trapping', map); }],

@@ -21,7 +21,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); lo
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'bait', name: 'Example Termite Bait Cartridge', category: 'Termite Bait', formulation: 'cartridge', active_ingredient: 'noviflumuron' },
 ];
 const REGULAR = {
@@ -91,7 +91,7 @@ function makeRequest({ kind = 'regular', wrapUp = true, service, seeds = { exter
     const bare = path.split('?')[0];
     if (bare.endsWith('/pest-recap/context')) {
       const typed = { roach: 'cockroach', station: 'termite_bait_station' }[kind];
-      return { ok: true, eligible: kind === 'regular', taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, lane: null, ...(typed ? { typedType: typed } : {}), service: visit, products: CATALOG, ...(wrapUp ? { wrapUp: true } : {}) };
+      return { ok: true, eligible: kind === 'regular', taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, lane: null, ...(typed ? { typedType: typed } : {}), service: visit, products: CATALOG, ...(wrapUp ? { wrapUp: true } : {}) };
     }
     if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
     if (bare.endsWith('/tech-tips')) return { available: false };
@@ -375,7 +375,7 @@ describe('the re-entry steppers are asked for with the same spray evidence the f
     await waitFor(() => expect(seedReads(request)).toEqual(['applicationsRecorded=0']));
     addProduct('Example Termite Bait Cartridge', '1');
     await waitFor(() => expect(seedReads(request).slice(1)).toEqual(['applicationsRecorded=0&products=bait%3Abait_placement']));
-    addProduct('Taurus SC', '1');
+    addProduct('Navigator SC', '1');
     await waitFor(() => expect(seedReads(request).slice(2)).toEqual([expect.stringMatching(/^applicationsRecorded=1&products=bait%3Abait_placement%2C/)]));
   });
 });
