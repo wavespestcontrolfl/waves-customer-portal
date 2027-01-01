@@ -1112,8 +1112,9 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
   // (draft-builder#storiesSourceForPricing): the AI stories-fallback
   // carries provenance without any verify flag, and a non-direct or
   // low-confidence inference must price as 'estimated', not 'lookup'.
-  const knownStoriesSource = () => (storiesFromSeed ? propertySeed.storiesSource || 'estimated' : storiesSourceForPricing({ stories, storiesEvidence }));
-  const resolvedStoriesSource = stories ? knownStoriesSource() : 'default';
+  const resolvedStoriesSource = stories
+    ? (storiesFromSeed ? propertySeed.storiesSource || 'estimated' : storiesSourceForPricing({ stories, storiesEvidence }))
+    : 'default';
   const lookupFootprintTrusted = lookupHomeSqFtAdopted && !lookupFootprintUnknown
     && TRUSTED_FOOTPRINT_STORIES_SOURCES.has(resolvedStoriesSource)
     && !(lookupStoriesSource && !TRUSTED_FOOTPRINT_STORIES_SOURCES.has(lookupStoriesSource));
