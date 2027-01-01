@@ -9,6 +9,7 @@ const { lockedInvoiceCheck, ring } = require('./tech-invoices');
 const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
 const { invoiceAmountDue, neverRanVisitStatus } = require('./invoice-helpers');
 const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
+const { unsettledDispute, onPrepayTerm } = require('./invoice-manual-payment');
 const { AUTO_CLEARABLE_REASON } = require('./billing-pause');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
@@ -29,6 +30,10 @@ async function refuseCredit(trx, invoice, _req, otherMayBeOpen = true) {
   const svc = visitId && await trx('scheduled_services').where({ id: visitId }).first();
   if (neverRanVisitStatus(svc?.status)) throw refused('The visit for this invoice was called off. Ask the office.');
   if (svc && await require('./billing-lane').visitCarriesUnappliedPrepayment({ dbConn: trx, svc, invoice })) throw refused('The visit has a payment recorded that this invoice does not show yet. Ask the office.');
+  // As before a cash payment: a deposit not yet taken off the bill, or a dispute that may put an earlier payment back.
+  await require('./estimate-deposits').assertInvoiceDepositSettlementReady(trx, invoice)
+    .catch((err) => { throw err.code === 'DEPOSIT_RECONCILIATION_REQUIRED' ? refused('The customer paid a deposit this invoice does not show yet. Ask the office.') : err; });
+  if (await unsettledDispute(trx, invoice)) throw refused('This invoice has a card dispute that is not settled yet. Ask the office.');
   await assertPlanChoiceCounterpartPayable(trx, invoice, {
     alsoRefuse: async (other) => {
       if (!otherMayBeOpen) throw refused('The customer can still choose another bill for this work. Ask the office.');
@@ -44,7 +49,7 @@ async function refuseCredit(trx, invoice, _req, otherMayBeOpen = true) {
 // settled, a visit still to come (finishing it can charge the card or send the bill), or a prepaid year.
 async function refusePlan(trx, invoice) {
   if (invoice.stripe_payment_intent_id) throw refused(OPEN_CARD);
-  if (invoice.annual_prepay_term_id) throw refused('This invoice is for a prepaid year. Ask the office to set up a plan.');
+  if (await onPrepayTerm(trx, invoice)) throw refused('This invoice is for a prepaid year. Ask the office to set up a plan.');
   if (invoice.status === 'scheduled' || invoice.scheduled_send_at) throw refused('This invoice is set to go out later. Ask the office to change that first.');
   if (await require('./invoice').queuedPayLinkText(invoice.id, { database: trx })) throw refused('A text with this invoice is waiting to go out. Ask the office to change that first.');
   const svc = await refuseCredit(trx, invoice, null, false);
@@ -102,7 +107,7 @@ const techInvoiceAction = (name) => (req, res, next) => {
   const send = res.json.bind(res);
   res.json = (result) => {
     if (/\bpi_/.test(result.error)) result.error = OPEN_CARD;
-    return send({ ...pick(result, [...answer, 'error', 'code']), ...(result.email ? { email: pick(result.email, ['ok', 'skipped', 'error']) } : {}) });
+    return send({ ...pick(result, [...answer, 'error', 'code']), ...(result.email ? { email: pick(result.email, ['ok', 'skipped', 'reason', 'error']) } : {}) });
   };
   return next();
 };

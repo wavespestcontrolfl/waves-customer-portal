@@ -145,8 +145,8 @@ async function loadPaymentMethod(paymentMethodId, ownerCustomerId = null) {
     .first();
 }
 
-async function loadPrefs(customerId, database = db) {
-  return database('notification_prefs')
+async function loadPrefs(customerId) {
+  return db('notification_prefs')
     .where({ customer_id: customerId })
     .first()
     .catch((err) => {
@@ -235,9 +235,8 @@ function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOw
 // address billing goes to. Unreadable reads as no (fail closed).
 const planBoundaryCheck = (stillWanted, customerId, to) => async () => {
   const sameAddress = async (trx) => {
-    await trx('notification_prefs').where({ customer_id: customerId }).forShare().first('customer_id');
-    const prefs = await loadPrefs(customerId, trx);
-    return prefs !== PREFS_UNAVAILABLE && cleanEmail(billingRecipient(await loadCustomer(customerId, trx), prefs)?.email) === cleanEmail(to);
+    const prefs = await trx('notification_prefs').where({ customer_id: customerId }).forShare().first();
+    return cleanEmail(billingRecipient(await loadCustomer(customerId, trx), prefs)?.email) === cleanEmail(to);
   };
   if (await stillWanted(sameAddress)) return { ok: true };
   throw Object.assign(new Error('The plan or the billing address changed before the email left'), { providerBoundaryBlocked: true });

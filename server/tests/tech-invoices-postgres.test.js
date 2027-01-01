@@ -861,6 +861,18 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('scheduled_services').where({ id: cashVisit }).update({ prepaid_method: 'cash', prepaid_amount: 40 });
     expect(await pay(cash)).toEqual({ status: 409, body: { error: expect.stringMatching(/payment recorded that this invoice does not show/) } });
     expect(await creditOf(cash)).toBe(200);
+    // A deposit from their estimate, not taken off this bill yet.
+    const deposited = await bill(me.id, {}, { account_credits: 200 });
+    const [quote] = await db('estimates').insert({ customer_id: deposited.customer_id, status: 'accepted', token: randomUUID() }).returning('id');
+    await db('estimate_deposits').insert({ estimate_id: quote.id, customer_id: deposited.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 49, status: 'received', received_at: db.fn.now() });
+    await db('invoices').where({ id: deposited.id }).update({ notes: `Auto-generated from accepted estimate #${quote.id}` });
+    expect(await pay(deposited)).toEqual({ status: 409, body: { error: expect.stringMatching(/paid a deposit/) } });
+    expect(await creditOf(deposited)).toBe(200);
+    // A card dispute that may still put an earlier payment back.
+    const disputed = await bill(me.id, {}, { account_credits: 200 });
+    await db('payments').insert({ customer_id: disputed.customer_id, amount: 120, status: 'disputed', payment_date: days(0), metadata: { invoice_id: disputed.id } });
+    expect(await pay(disputed)).toEqual({ status: 409, body: { error: expect.stringMatching(/dispute that is not settled/) } });
+    expect(await creditOf(disputed)).toBe(200);
     // The year's bill, while the one for a single visit that it replaces is being paid.
     const visitBill = await bill(me.id, {}, { account_credits: 200 });
     const yearBill = await bill(me.id);
@@ -916,6 +928,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const [text] = await db('sms_log').insert({ customer_id: mine.customer_id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550101', message_body: 'x', status: 'scheduled', scheduled_for: new Date(Date.now() + 86400000), metadata: { invoice_id: mine.id, entry_point: 'invoice_send_deferred' } }).returning('id');
     expect((await make()).body.error).toMatch(/waiting to go out/);
     await db('sms_log').where({ id: text.id }).del();
+    // A prepaid year's bill that only the year itself names.
+    const [year] = await db('annual_prepay_terms').insert({ customer_id: mine.customer_id, prepay_invoice_id: mine.id, plan_label: 'Synthetic', term_start: etDateString(), term_end: '2099-01-01', prepay_amount: 120, status: 'payment_pending' }).returning('id');
+    expect((await make()).body.error).toMatch(/prepaid year/);
+    await db('annual_prepay_terms').where({ id: year.id }).del();
     // Its visit, besides the one that keeps them on the route: still to come, which can charge the card as it is finished, or called off.
     const [itsVisit] = await db('scheduled_services').insert({ customer_id: mine.customer_id, technician_id: me.id, scheduled_date: days(1), service_type: 'Lawn Care', status: 'confirmed' }).returning('id');
     await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: itsVisit.id });

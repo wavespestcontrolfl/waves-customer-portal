@@ -4181,8 +4181,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
     let outcome;
     try {
       outcome = saved(req, await db.transaction(async (trx) => {
-        await heldForTech(req, trx, id);
-        const invoice = await trx('invoices').where({ id }).forUpdate().first();
+        const invoice = await heldForTech(req, trx, id) || await trx('invoices').where({ id }).forUpdate().first();
         if (!invoice) {
           const e = new Error('Invoice not found'); e.statusCode = 404; throw e;
         }
