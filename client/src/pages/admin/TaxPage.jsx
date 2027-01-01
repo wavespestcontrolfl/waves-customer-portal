@@ -1101,14 +1101,16 @@ function OpenFilingRow({ filing: f, disabled, onStatus }) {
   );
 }
 
+// Every filing that is not filed, paid, or skipped is still open, Late included (the
+// server's dashboard and advisor read it the same way).
+const isDoneFiling = (f) => ["filed", "paid", "skipped"].includes(f.status);
+
 export function FilingCalendarTab({ onSaved }) {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
   const [actionError, setActionError] = useState("");
-  const answer = useKeptRead("tax:filings-and-deposits", () => adminFetch("/admin/tax/filings"), ANY_WIDTH);
-  const filings = answer.value?.filings || NO_ROWS;
-  const deposits = answer.value?.deposits || NO_ROWS;
-  const read = { ...answer, rows: filings };
+  const read = useKeptRead("tax:filings-and-deposits", () => adminFetch("/admin/tax/filings"), ANY_WIDTH);
+  const { filings = NO_ROWS, deposits } = read.value || {};
   const { ask, dialog, inform } = useAdminDialogs(filings);
   const load = () => { read.reread(); onSaved?.(); };
   const handleStatusChange = async (id, status) => {
@@ -1173,23 +1175,16 @@ export function FilingCalendarTab({ onSaved }) {
       setPendingAction("");
     }
   };
-  // Every filing that is not filed, paid, or skipped is still open, Late included (the
-  // server's dashboard and advisor read it the same way).
-  const isDone = (f) => f.status === "filed" || f.status === "paid" || f.status === "skipped";
-  const upcoming = filings.filter((f) => !isDone(f));
-  // A deposit scheduled ahead is in the IRS deposits card until its money leaves.
-  const scheduled = new Set(deposits.flatMap((m) => m.payments.map((p) => p.id)));
-  const completed = filings.filter((f) => isDone(f) && !scheduled.has(f.id));
+  // What the IRS deposits card shows is not listed again.
+  const inCard = new Set(deposits?.flatMap((m) => m.filingIds));
+  const upcoming = filings.filter((f) => !isDoneFiling(f) && !inCard.has(f.id));
+  const completed = filings.filter((f) => isDoneFiling(f) && !inCard.has(f.id));
   return (
     <div>
       {dialog}
-      {actionError && (
-        <ActionFeedback error className="mb-4 whitespace-pre-wrap">
-          {actionError}
-        </ActionFeedback>
-      )}{" "}
+      {actionError && <ActionFeedback error className="mb-4 whitespace-pre-wrap">{actionError}</ActionFeedback>}
       <TaxRows read={read} what="filings">
-      <IrsDeposits months={deposits} call={adminFetch} disabled={!!pendingAction || !answer.fresh} onSaved={load} />
+      <IrsDeposits months={deposits || NO_ROWS} call={adminFetch} disabled={!!pendingAction || !read.fresh} onSaved={load} />
       {upcoming.length > 0 && (
         <MoneySectionCard title="Deadlines">
           {upcoming.map((f) => (

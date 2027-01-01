@@ -145,6 +145,7 @@ postgres('IRS deposits scheduled ahead', () => {
     expect(open.notes).toContain("The month's tax is $506.00; $400.00 is paid or scheduled, so $106.00 more is due.");
     const [jan] = await plan('2027-02-01');
     expect(jan).toMatchObject({ short: true, toScheduleCents: gap });
+    expect(jan.filingIds.sort()).toEqual((await rows()).map((r) => r.id).sort());
     await save([['2027-01', gap, 'A2']], '2027-02-01');
     expect((await rows()).map((r) => r.status)).toEqual(['paid', 'paid']);
     expect((await plan('2027-02-01'))[0]).toMatchObject({ short: false, toScheduleCents: 0 });

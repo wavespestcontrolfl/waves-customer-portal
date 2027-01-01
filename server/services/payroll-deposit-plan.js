@@ -114,7 +114,9 @@ async function depositPlan({ conn = db, today = etDateString() } = {}) {
     weeks: fullWeeks(people, today),
   };
   return months.map((month) => {
-    const paid = rows.filter((row) => monthOfKey(row.source_key) === month && isDone(row));
+    const mine = rows.filter((row) => monthOfKey(row.source_key) === month);
+    const paid = mine.filter(isDone);
+    const waiting = paid.filter((row) => row.paid_date > today);
     const scheduledCents = paid.reduce((sum, row) => sum + paidCents(row), 0);
     const taxCents = paydays.filter((p) => p.date.startsWith(month)).reduce((sum, p) => sum + p.cents, 0);
     const blank = blankRow(month);
@@ -124,8 +126,9 @@ async function depositPlan({ conn = db, today = etDateString() } = {}) {
       payOn: payDayFor(blank.due_date, today),
       toScheduleCents: toSchedule({ taxCents, scheduledCents, expected: expectedCents(month, facts) }),
       short: scheduledCents > 0 && taxCents > scheduledCents,
-      payments: paid.filter((row) => row.paid_date > today).map((row) => ({ id: row.id, cents: paidCents(row), payOn: row.paid_date })),
-      scheduledCents,
+      payments: waiting.map((row) => ({ id: row.id, cents: paidCents(row), payOn: row.paid_date })),
+      // the calendar rows this month stands for, so the page lists each once
+      filingIds: [...waiting, ...mine.filter((row) => !isDone(row))].map((row) => row.id),
     };
   }).filter((m) => m.toScheduleCents > 0 || m.payments.length > 0);
 }

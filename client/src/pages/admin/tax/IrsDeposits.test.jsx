@@ -7,7 +7,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { FilingCalendarTab } from '../TaxPage';
 import { _resetAdminReadCacheForTests } from '../../../lib/adminReadCache';
 
-const month = (over) => ({ month: '2099-01', label: 'Jan 2099', payOn: '2099-02-16', toScheduleCents: 0, short: false, scheduledCents: 0, payments: [], ...over });
+const month = (over) => ({ month: '2099-01', label: 'Jan 2099', payOn: '2099-02-16', toScheduleCents: 0, short: false, payments: [], filingIds: [], ...over });
 const TWO = [month({ toScheduleCents: 28000 }), month({ month: '2099-02', label: 'Feb 2099', payOn: '2099-03-16', toScheduleCents: 111000 })];
 let deposits;
 let filings;
@@ -58,7 +58,7 @@ it('sends nothing for an amount that is not dollars, and keeps what was typed wh
 });
 
 it('shows a scheduled payment once, and removes it only after the question', async () => {
-  deposits = [month({ payments: [{ id: 'd1', cents: 40000, payOn: '2099-02-16' }], scheduledCents: 40000 })];
+  deposits = [month({ payments: [{ id: 'd1', cents: 40000, payOn: '2099-02-16' }], filingIds: ['d1'] })];
   filings = [{ id: 'd1', title: 'Federal payroll tax deposit', status: 'paid', dueDate: '2099-02-16', amountPaid: 400, paidDate: '2099-02-16' }];
   render(<FilingCalendarTab />);
   const card = (await screen.findByText('IRS deposits')).closest('form');
@@ -73,10 +73,12 @@ it('shows a scheduled payment once, and removes it only after the question', asy
   await waitFor(() => expect(sent).toEqual([{ method: 'DELETE', path: '/admin/tax/deposits/d1', body: undefined }]));
 });
 
-it('says how much a month is short, and nothing at all when nothing is due', async () => {
-  deposits = [month({ toScheduleCents: 10600, short: true, scheduledCents: 40000, payments: [{ id: 'd1', cents: 40000, payOn: '2099-02-16' }] })];
+it('says how much a month is short, in one place, and nothing at all when nothing is due', async () => {
+  deposits = [month({ toScheduleCents: 10600, short: true, payments: [{ id: 'd1', cents: 40000, payOn: '2099-02-16' }], filingIds: ['d1', 'd2'] })];
+  filings = [{ id: 'd2', title: 'Jan 2099 deposit, still to pay', status: 'upcoming', dueDate: '2099-02-16', amountDue: 106 }];
   const first = render(<FilingCalendarTab />);
   expect(await screen.findByText('$106.00 short')).toBeInTheDocument();
+  expect(screen.queryByText('Jan 2099 deposit, still to pay')).toBeNull();
   first.unmount();
   _resetAdminReadCacheForTests(); localStorage.setItem('waves_admin_token', 'synthetic-test');
   deposits = [];
