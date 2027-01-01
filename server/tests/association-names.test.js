@@ -1,5 +1,7 @@
 const { kindOf, nameKey, mailKey } = require('../services/prospects/association-names');
 
+const { OWNER_WORDS } = require('../services/prospects/association-sync');
+
 describe('kindOf', () => {
   it.each([
     ['SAMPLE OAKS HOMEOWNERS ASSOCIATION INC', 'hoa'],
@@ -7,12 +9,21 @@ describe('kindOf', () => {
     ['SAMPLE MASTER ASSOCATION INC', 'hoa'],
     ['SAMPLE PH 2 HOA INC', 'hoa'],
     ['SAMPLE PARK PROPERTY OWNERS', 'hoa'],
+    ['SAMPLE PARK HOMEOWNER INC', 'hoa'],
+    ['SAMPLE SHORES ASSO INC', 'hoa'],
+    ['SAMPLE LAKES ASSOSIATION INC', 'hoa'],
+    ['SAMPLE POA INC', 'hoa'],
+    ['SAMPLE PARK ASSC INC', 'hoa'],
     ['SAMPLE BAY CONDOMINIUM ASSN INC', 'condo'],
     ['SAMPLE RANCH COMMUNITY DEVELOPMENT DISTRICT 2', 'district'],
     ['SAMPLE PORT COMMUNITY DEVELOP DISTRICT', 'district'],
-  ])('%s is a community: %s', (name, kind) => expect(kindOf(name)).toBe(kind));
+  ])('%s is a community the counties are asked for: %s', (name, kind) => {
+    expect(kindOf(name)).toBe(kind);
+    expect(OWNER_WORDS.some((word) => name.includes(word))).toBe(true);
+  });
 
   it.each([
+    'ASSOULINE JANE', 'ASSON, JANE', 'SAMPLE SOUTHEAST PROPERTY OWNER LP', 'SAMPLE SOUTHEAST PROPERTY OWNER',
     'DOE HOA', 'DOE HOA THI', 'HOANG JANE', 'SAMPLE ASSOCIATES LLC', 'SAMPLE ASSOC LLC', 'SAMPLE NATIONAL MORTGAGE ASSOCIATION',
     'SAMPLE SELF STORAGE CONDOMINIUM OWNERS', 'SAMPLE PROFESSIONAL CENTER ASSN INC', 'SAMPLE COMMUNITY CHURCH ASSOCIATION INC',
     'SAMPLE COMMUNITY LLC', '', null,

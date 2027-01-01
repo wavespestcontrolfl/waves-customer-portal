@@ -149,6 +149,9 @@ export default function AssociationProspectsPage({ view }) {
 function AssociationList({ view }) {
   const { text, setText, q, page, setPage } = useSearch();
   const read = useKeptRead(`associations:${view}:${page}:${q}`, () => api(`?view=${view}&q=${encodeURIComponent(q)}&page=${page}`), { anyWidth: true });
+  // A weekly read can leave fewer pages than the one open: go back to the first.
+  const pastTheEnd = page > 1 && read.value?.rows.length === 0;
+  useEffect(() => { if (pastTheEnd) setPage(1); }, [pastTheEnd]);
   return (
     <UiSurface density="comfortable" className="mx-auto max-w-[1300px]">
       <SearchInput className="mb-3" value={text} onChange={(event) => setText(event.target.value)} aria-label="Search communities and managers" />

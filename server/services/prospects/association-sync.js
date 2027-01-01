@@ -26,7 +26,8 @@ const { eachDbprCsvRow, defaultFetchText } = require('../commercial-suite-size/d
 const { clean, kindOf, nameKey, mailKey } = require('./association-names');
 
 const CONDO_FILE = 'https://www2.myfloridalicense.com/sto/file_download/extracts/Condo_CW.csv';
-const OWNER_WORDS = ['OWNERS', 'HOA', 'ASSN', 'ASSOC', 'COMMUNITY', 'MASTER'];
+// Every name kindOf() takes as a community holds one of these (association-names.test.js checks it).
+const OWNER_WORDS = ['OWNER', 'HOA', 'POA', 'ASSO', 'ASSN', 'ASSC', 'COMMUNITY'];
 const PAGE = 1000;
 const MAX_PAGES = 30;
 // A plat this big is a town (Port Charlotte), not one community: an association owning a lot there tells us nothing.
@@ -257,4 +258,4 @@ async function syncAssociations({ ask = askCounty, fetchText = defaultFetchText 
   return { rows: rows.length };
 }
 
-module.exports = { syncAssociations };
+module.exports = { OWNER_WORDS, syncAssociations };

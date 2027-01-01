@@ -63,6 +63,15 @@ it("turns the page, and new words go back to page 1", async () => {
   await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith("/admin/prospects/associations?view=managers&q=oak&page=1"));
 });
 
+it("goes back to page 1 when the list got shorter than the page asked for", async () => {
+  replies["view=managers&q=&page=2"] = answer({ view: "managers", pageSize: 50, readAt: READ, total: 0, rows: [] });
+  render(<AssociationProspectsPage view="managers" />);
+  fireEvent.click(await screen.findByRole("button", { name: "Next page" }));
+  await waitFor(() => expect(adminFetch).toHaveBeenCalledWith("/admin/prospects/associations?view=managers&q=&page=2"));
+  expect(await screen.findByText("1–50 of 300 managers, read Jan 4")).toBeInTheDocument();
+  expect(screen.getByText("SAMPLE MANAGEMENT")).toBeInTheDocument();
+});
+
 it("never shows an unread or failed list as an empty one", async () => {
   replies["view=managers&q="] = answer({ view: "managers", readAt: null, total: 0, rows: [] });
   const { unmount } = render(<AssociationProspectsPage view="managers" />);

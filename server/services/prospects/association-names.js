@@ -7,9 +7,9 @@
 
 const clean = (value) => String(value ?? '').replace(/\s+/g, ' ').trim();
 
-// County rolls cut and misspell it (ASSOCIAT, ASSOCATION), so any ASSO word counts; ASSOCIATES is a company (NOT_ONE).
+// County rolls cut and misspell it (ASSOCIAT, ASSOCATION), so ASSO, ASSOC, ASSOS and ASSOI words count; ASSOCIATES is a company (NOT_ONE).
 // Hoa is also a person's name, so HOA and POA count only on a name that is a company.
-const ASSOCIATION = /\b(?:ASSO\w*|ASSN|ASSC|(?:HOME|PROPERTY|LOT|UNIT|CONDO|CONDOMINIUM|HOUSE|VILLA)\W*OWNERS?)\b|\b(?:HOA|POA)\b.*\b(?:INC|CORP)\b/;
+const ASSOCIATION = /\b(?:ASSO(?:[CSI]\w*)?|ASSN|ASSC|HOME\W*OWNER|(?:HOME|PROPERTY|LOT|UNIT|CONDO|CONDOMINIUM|HOUSE|VILLA)\W*OWNERS)\b|\b(?:HOA|POA)\b.*\b(?:INC|CORP)\b/;
 const DISTRICT = /\bCOMMUNITY\s+DEV\w*\s+DIST/;
 const CONDO = /\bCONDO/;
 // Companies, people and clubs whose name only looks like one.
