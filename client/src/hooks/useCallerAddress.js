@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../lib/adminFetch';
 
-const EMPTY = { text: null, picked: null, slots: [], status: 'idle' };
+const EMPTY = { text: null, picked: null, slots: [], status: 'idle', service: null };
 
 // The address staff pick on the call card for a caller who is not a customer yet, and the best times there.
 // Kept per call above the drawer, so minimizing the card or a second call never loses or mixes them.
@@ -38,15 +38,22 @@ export default function useCallerAddress(detail) {
     void findTimes({ leadId });
   }, [callId, leadId, findTimes]);
 
-  const type = (text) => { seqRef.current[callId] = (seqRef.current[callId] || 0) + 1; patch({ ...EMPTY, text }); };
+  const type = (text) => { seqRef.current[callId] = (seqRef.current[callId] || 0) + 1; patch({ ...EMPTY, text, service: own.service }); };
   const pick = (parts) => {
     const line1 = [parts.line1 || parts.formatted, parts.line2].filter(Boolean).join(' ');
     const picked = { line1, city: parts.city, state: parts.state, zip: parts.zip, lat: parts.lat, lng: parts.lng };
-    patch({ ...EMPTY, text: [line1, parts.city, parts.zip].filter(Boolean).join(', '), picked });
+    patch({ ...EMPTY, service: own.service, text: [line1, parts.city, parts.zip].filter(Boolean).join(', '), picked });
     if (parts.lat != null && parts.lng != null) void findTimes({ lat: parts.lat, lng: parts.lng });
   };
 
+  const setService = (service) => {
+    patch({ service });
+    if (own.picked) void findTimes({ lat: own.picked.lat, lng: own.picked.lng, ...(service && { serviceId: service.id }) });
+  };
+
   return {
+    service: own.service,
+    setService,
     text: own.text ?? (detail?.lead?.address || ''),
     picked: own.picked,
     slots: own.slots,

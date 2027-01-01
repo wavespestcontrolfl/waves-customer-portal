@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { adminFetch } from '../../lib/adminFetch';
+import ServiceSearchResults from '../schedule/ServiceSearchResults';
 import useCallScreenPop from '../../hooks/useCallScreenPop';
 import useCallerAddress from '../../hooks/useCallerAddress';
 import { formatPhone } from '../../lib/formatPhone';
@@ -6,7 +9,7 @@ import { confirmLeaveIfGuarded } from '../../lib/navigation-guard';
 import { useTechNavigationLock } from '../tech/TechNavigationLock';
 import { CalendarCheck, HelpCircle, MapPin, Phone, User, X } from 'lucide-react';
 import AddressAutocomplete from '../AddressAutocomplete';
-import { ActionFeedback, Button, Card, Field, cn, inputStyles } from '../ui';
+import { ActionFeedback, Button, Card, Field, SearchInput, cn, inputStyles } from '../ui';
 import { MapsMark, sourceMark } from './brandMarks';
 import { StatusItem, StatusTicker } from '../schedule/ScheduleStatusTicker';
 import './callScreenPop.css';
@@ -180,6 +183,41 @@ function CallerAddress({ caller }) {
   );
 }
 
+// Optional: the job sets how long a visit the times must fit, and New Appointment opens with it added.
+function CallerService({ caller }) {
+  const [text, setText] = useState('');
+  const [found, setFound] = useState({ loading: false, rows: [] });
+  const query = text.trim();
+  useEffect(() => {
+    if (!query) return undefined;
+    let live = true;
+    setFound({ loading: true, rows: [] });
+    const timer = setTimeout(async () => {
+      const rows = await adminFetch(`/admin/services?${new URLSearchParams({ search: query, is_active: 'true', picker: '1', sellable: 'true', limit: '50' })}`)
+        .then(async (res) => (res.ok ? (await res.json()).services || [] : null)).catch(() => null);
+      if (live) setFound({ loading: false, rows });
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [query]);
+  if (caller.service) {
+    return (
+      <div className="ui-field">
+        <span className="ui-label">Service</span>
+        <Card className="call-card"><div className="call-row !py-1 !pr-1">
+          <div className="call-row__text"><strong>{caller.service.name}</strong></div>
+          <Button density="comfortable" variant="ghost" aria-label="Remove service" onClick={() => caller.setService(null)} className="call-x"><X size={20} aria-hidden="true" /></Button>
+        </div></Card>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <Field label="Service"><SearchInput aria-label="Service" value={text} onChange={(e) => setText(e.target.value)} /></Field>
+      {query && <ServiceSearchResults query={query} results={found.rows} loading={found.loading} onSelect={(svc) => { setText(''); caller.setService(svc); }} />}
+    </div>
+  );
+}
+
 function Questions({ questions }) {
   if (!questions.length) return null;
   return (
@@ -281,7 +319,7 @@ function CallBody({ detail, caller, onNavigate }) {
   return (
     <>
       <Visits visits={detail.open_visits || []} onNavigate={onNavigate} />
-      {customerId ? <CustomerTimes detail={detail} onBook={onBook} /> : <><CallerAddress caller={caller} /><CallerTimes caller={caller} onBook={onBook} /></>}
+      {customerId ? <CustomerTimes detail={detail} onBook={onBook} /> : <><CallerAddress caller={caller} /><CallerService caller={caller} /><CallerTimes caller={caller} onBook={onBook} /></>}
       <Questions questions={detail.open_questions || []} />
       <History ctx={detail.previous_context || {}} onNavigate={onNavigate} />
     </>
