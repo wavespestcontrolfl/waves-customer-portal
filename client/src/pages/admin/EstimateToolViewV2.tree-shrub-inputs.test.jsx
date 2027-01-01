@@ -87,10 +87,10 @@ describe("tree & shrub access select", () => {
     await waitFor(() => expect(accessSelect()?.value).toBe("easy"));
 
     // The commercial ornamental pricer has a fixed cadence and no access term.
-    const commercial = findSelectWithOption(container, "YES");
-    fireEvent.change(commercial, { target: { value: "YES" } });
+    const commercial = findCheckboxByLabel(container, /^\s*Commercial\s*$/);
+    fireEvent.click(commercial);
     await waitFor(() => expect(accessSelect()).toBeUndefined());
-    fireEvent.change(commercial, { target: { value: "NO" } });
+    fireEvent.click(commercial);
     await waitFor(() => expect(accessSelect()).toBeTruthy());
 
     // Deselecting the service hides it again.

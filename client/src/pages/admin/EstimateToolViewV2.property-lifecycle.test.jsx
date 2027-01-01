@@ -410,7 +410,7 @@ it('retains Wasp service but clears all previous nest scope on the next estimate
   expect(screen.getByLabelText('Nest removal')).toHaveValue('NONE');
   expect(screen.getByLabelText('Aggressiveness')).toHaveValue('NO');
   expect(screen.getByLabelText('Access height')).toHaveValue('GROUND');
-  expect(screen.getByLabelText('Confined space')).toHaveValue('NO');
+  expect(screen.getByRole('switch', { name: 'Confined space' })).not.toBeChecked();
 });
 
 describe('tree & shrub large palms', () => {

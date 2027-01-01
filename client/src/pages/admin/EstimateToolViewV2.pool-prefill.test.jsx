@@ -85,17 +85,17 @@ describe('lookup pool prefill', () => {
       await screen.findByRole('region', { name: 'Property lookup results' });
     };
     await lookUp();
-    expect(screen.getByLabelText('Pool')).toHaveValue('YES');
-    expect(screen.getByLabelText('Pool cage')).toHaveValue('YES');
+    expect(screen.getByRole('switch', { name: 'Pool' })).toBeChecked();
+    expect(screen.getByRole('switch', { name: 'Pool cage' })).toBeChecked();
 
     pool = 'POSSIBLE';
     await lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Pool')).toHaveValue('NO'));
-    expect(screen.getByLabelText('Pool cage')).toHaveValue('NO');
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Pool' })).not.toBeChecked());
+    expect(screen.getByRole('switch', { name: 'Pool cage' })).not.toBeChecked();
 
-    fireEvent.change(screen.getByLabelText('Pool'), { target: { value: 'YES' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'Pool' }));
     await lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Pool')).toHaveValue('YES'));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Pool' })).toBeChecked());
   });
 
   it('a decided pool is, with its cage', async () => {
