@@ -4,6 +4,6 @@ Owner 2026-12-30: "Yes" to the linked visits plan. The Reschedule window names t
 
 - Both land or neither does. The opened job takes the picked time; the others keep their distance to it.
 - "Both" is these visits only. When the date changes and one belongs to a plan, one line says its later visits stay. "Only this one" keeps today's rule, where a plan's later visits move along and the window asks first.
-- One moved text names them all.
+- One moved text names them all. When a job starts two hours or more after the first, the text gives its time too: "first arrival 1:00 PM-3:00 PM, then pest control 5:00 PM-7:00 PM" (owner 2026-12-31: "Do whatever you recommend.").
 - Office and technician use the same window. A technician sees "both" only when every job is theirs.
 - Dragging a job on the calendar (day, week, month) asks the same, in the drag's own window. A drag to a new time on another technician takes every job the first one's technician has. Another technician at the same hour stays one job, as before.

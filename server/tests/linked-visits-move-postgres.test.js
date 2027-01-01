@@ -230,15 +230,18 @@ postgres('moving linked jobs together', () => {
     expect(mockTexts[0].metadata.digest_members[0]).toMatchObject({ scheduled_service_id: lawn.id, rendered_slot_ms: parseETDateTime(`${next}T13:00`).getTime() });
   });
 
-  test('a job hours after the first keeps its own day-before reminder; one in the same window does not', async () => {
-    await moveBoth({ newDate: day });
-    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([true, true]);
+  test('a job hours after the first: the text gives its time too, puts it on record, and stands for its day-before reminder', async () => {
     const tap = { service_date: day, unlinked: false, visit_group: randomUUID(), chosen_by: mockStaff.id };
-    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '17:00', window_end: '18:00' });
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '12:00', window_end: '13:00' });
     await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ ...tap, scheduled_service_id: job.id })));
     expect((await moveBoth({ newDate: day, newWindow: { start: '10:00' } })).status).toBe(200);
     expect(await slot(pest)).toBe(`${day} 14:00-15:00`);
-    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([true, false]);
+    expect(mockTexts).toHaveLength(1);
+    expect(mockTexts[0].body).toMatch(/, first arrival 10:00 AM-12:00 PM, then pest control 2:00 PM-4:00 PM\.\s+Need a different time\? Reply here\.$/i);
+    expect(mockTexts[0].metadata.digest_members[1]).toMatchObject({ scheduled_service_id: pest.id, rendered_slot_ms: parseETDateTime(`${day}T14:00`).getTime() });
+    expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([true, true]);
+    await moveBoth({ newDate: next, newWindow: { start: '10:00' } }); // days out: the day alone, no hours
+    expect(mockTexts[1].body).not.toMatch(/arrival 1|then pest/i);
   });
 
   test('two jobs at one hour are both on record at that hour', async () => {
@@ -313,17 +316,6 @@ postgres('moving linked jobs together', () => {
     label.mockRestore();
     guards.mockRestore();
     expect([(await reminder(lawn)).reminder_24h_sent, (await reminder(pest)).reminder_24h_sent]).toEqual([false, false]);
-  });
-
-  test('a reminder list that could not be read still gives the later job its reminder back', async () => {
-    const choice = { service_date: day, unlinked: false, visit_group: randomUUID(), chosen_by: mockStaff.id };
-    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '12:00', window_end: '13:00' });
-    await trx('linked_day_choices').insert([lawn, pest].map((job) => ({ ...choice, scheduled_service_id: job.id })));
-    const guards = jest.spyOn(require('../routes/admin-dispatch'), 'captureReminderGuards').mockResolvedValue({ failed: true });
-    await moveBoth({ newDate: day, newWindow: { start: '10:00' } });
-    guards.mockRestore();
-    expect(mockTexts).toHaveLength(1);
-    expect((await reminder(pest)).reminder_24h_sent).toBe(false);
   });
 
   test('a job at the same hour is found by its told hour weeks later', async () => {
