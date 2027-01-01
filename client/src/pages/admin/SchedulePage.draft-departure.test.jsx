@@ -2,7 +2,8 @@
 import { StrictMode } from 'react';
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { CompletionPanel, createCompletionIdempotencyKey } from './SchedulePage';
+import { createCompletionIdempotencyKey } from '../../lib/completion-idempotency';
+import { CompletionPanel } from './SchedulePage';
 
 vi.mock('../../hooks/useFeatureFlag', () => ({
   useFeatureFlagReady: () => ({ enabled: false, ready: true }),

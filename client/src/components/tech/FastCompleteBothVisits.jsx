@@ -5,7 +5,8 @@
 // one button, two or three visits (lib/finish-with-pest.js). `service.alsoFinish` lists the bait station visits; without
 // it every part here does nothing.
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
-import useFastCompleteSubmit, { completionFailureOutcome, genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
+import useFastCompleteSubmit, { completionFailureOutcome } from '../../hooks/useFastCompleteSubmit';
+import { genIdempotencyKey } from '../../lib/completion-idempotency';
 import { putFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import { isStationProduct, splitBothBodies, STATION_VISIT_TYPES, stationObservations } from '../../lib/finish-with-pest';
