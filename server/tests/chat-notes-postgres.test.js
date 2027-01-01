@@ -137,6 +137,22 @@ suite('notes about a piece of work', () => {
     expect((await save({ ...NOTE, name: 'Kite flyer', asks: [question('Which blue should the tail of the kite be?')] }, stranger)).asked_before).toBeUndefined();
   });
 
+  test("the chat he answered in is kept as its id", async () => {
+    await save({ ...NOTE, asks: [question('Which blue?', 'answered', `Navy, in https://claude.ai/code/${CHAT}`)] });
+    expect((await find({ name: 'Kite page' })).notes[0].asks).toEqual([question('Which blue?', 'answered', `Navy, in ${CHAT}`)]);
+  });
+
+  test('five full notes still fit in one answer, and a list that grows too long is refused until it is shortened', async () => {
+    const lines = (from, count) => Array.from({ length: count }, (_, i) => asked(`Kite ${from + i} ${'w'.repeat(280)}`, 'live', 's'.repeat(600)));
+    const full = { ...NOTE, goal: 'g'.repeat(600), done: 'd'.repeat(4000), next: 'n'.repeat(2000), waits_on_him: 'w'.repeat(1000), links: Array.from({ length: 12 }, () => 'l'.repeat(300)) };
+    for (const one of ['a', 'b', 'c', 'd', 'e']) expect(await save({ ...full, name: `Kite ${one}`, asks: lines(0, 30) })).toMatchObject({ saved: true });
+    expect((await find({ words: 'kite' })).notes).toHaveLength(5);
+    expect(await use(first, 'save_note', { ...full, name: 'Kite a', version: 1, asks: lines(30, 10) })).toMatchObject({ code: 'invalid_input' });
+    expect((await find({ name: 'Kite a' })).notes[0]).toMatchObject({ version: 1, asks: { length: 30 } });
+    expect(await save({ ...full, name: 'Kite a', version: 1, asks: lines(0, 30).map((line) => ({ ...line, said: 'Seen' })) })).toMatchObject({ saved: true, version: 2 });
+    expect(await save({ ...full, name: 'Kite a', version: 2, asks: lines(30, 10) })).toMatchObject({ saved: true, version: 3 });
+  });
+
   test.each([
     [{ kind: 'asked_for', what: 'A kite', state: 'answered', said: 'x' }], [{ kind: 'asked_for', what: 'A kite', state: 'live' }], [{ kind: 'question', what: '?!', state: 'open' }],
     [{ kind: 'question', what: 'A kite?', state: 'answered', said: ' ' }], [{ kind: 'wish', what: 'A kite', state: 'open' }], [{ kind: 'asked_for', what: 'x'.repeat(301), state: 'open' }],

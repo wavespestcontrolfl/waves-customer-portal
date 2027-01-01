@@ -10,6 +10,7 @@
 const MAX_LINES = 40;
 const MAX_WHAT = 300;
 const MAX_SAID = 600;
+const MAX_KEPT = 30000; // characters of one note's lines: find_notes shows five notes, and its answer may hold 220,000
 const STATES = { asked_for: ['open', 'built', 'live', 'dropped'], question: ['open', 'answered', 'dropped'] };
 const OVER = new Set(['live', 'answered', 'dropped']);
 const MAX_BEFORE = 5;
@@ -37,6 +38,7 @@ function merge(before, given) {
   return [...lines.values()];
 }
 
+const tooLong = (asks) => JSON.stringify(asks).length > MAX_KEPT;
 const stillOpen = (asks) => asks.filter(({ state }) => !OVER.has(state));
 
 const tellingWords = (text) => new Set(wordsOf(text).filter((word) => word.length > 3 && !COMMON.has(word)).map((word) => word.replace(/(ies|ing|ed|es|s)$/, '')));
@@ -69,4 +71,4 @@ const SCHEMA = {
   },
 };
 
-module.exports = { problemWith, merge, stillOpen, askedBefore, SCHEMA };
+module.exports = { problemWith, merge, tooLong, stillOpen, askedBefore, SCHEMA };

@@ -24,6 +24,8 @@ const FILLER = new Set(['the', 'and', 'for', 'with', 'from', 'that', 'this', 'co
 // The door takes private links out of every answer, and a chat's address looks like one. Its id alone goes through.
 const CHAT_ADDRESS = /https:\/\/claude\.ai\/code\/(?=session_)/g;
 
+const withChatId = (text) => text.replace(CHAT_ADDRESS, '');
+
 const wordsOf = (text) => String(text || '').toLowerCase().match(/[\p{L}\p{N}]+/gu) || [];
 const keyOf = (name) => wordsOf(name).join(' ');
 const nameOnly = ({ name, finished, saved_at: savedAt }) => ({ name, finished, saved_at: savedAt });
@@ -54,7 +56,8 @@ async function save(actor, { version = 0, ...given }) {
   const note = { done: '', next: '', waits_on_him: '', asks: [], links: [], ...given };
   const problem = isVersion(version) ? problemWith(note) : 'version is the number find_notes or your last save gave.';
   if (problem) return { error: problem, code: 'invalid_input' };
-  const written = { ...Object.fromEntries(Object.keys(MAX).map((field) => [field, note[field].trim().replace(CHAT_ADDRESS, '')])), links: note.links.map((link) => link.replace(CHAT_ADDRESS, '')), asks: note.asks };
+  const written = { ...Object.fromEntries(Object.keys(MAX).map((field) => [field, withChatId(note[field].trim())])), links: note.links.map(withChatId),
+    asks: note.asks.map((line) => ({ ...line, what: withChatId(line.what), said: withChatId(line.said || '') })) };
   // Kept as it will be read, so no password or signed link is stored either.
   const kept = ClaudeAccess.clean(written);
   const mine = { technician_id: actor.id, name_key: keyOf(note.name) };
@@ -62,6 +65,7 @@ async function save(actor, { version = 0, ...given }) {
     const last = await trx('chat_notes').where(mine).orderBy('version', 'desc').first('version', 'asks');
     if ((last?.version || 0) !== version) return null;
     const asks = Asks.merge(last?.asks || [], kept.asks);
+    if (Asks.tooLong(asks)) return { full: true };
     const left = note.finished === true ? Asks.stillOpen(asks) : [];
     if (left.length) return { left };
     // Of two chats that save at once, the second finds its number taken.
@@ -70,6 +74,7 @@ async function save(actor, { version = 0, ...given }) {
     if (row) await trx('chat_notes').where(mine).where('version', '<=', row.version - KEPT).del();
     return row;
   });
+  if (saved?.full) return { error: 'Not saved: the lines in "asks" are too long together. Send lines that are over again with a shorter "said", or start a second note for the rest.', code: 'invalid_input' };
   if (saved?.left) return { saved: false, still_open: saved.left, next: 'Not saved: this work is not finished. Each line here must be live, answered or dropped by him first. Do them, or save with finished false and tell him what is left.' };
   const cut = JSON.stringify(kept) === JSON.stringify(written) ? '' : ' Something that looks like a secret or a private link was taken out: read the note to see what is left.';
   if (saved) return { saved: true, ...saved, next: `Give version ${saved.version} when you save this note again.${cut}`, ...await askedBefore(actor, mine.name_key, kept.asks) };
