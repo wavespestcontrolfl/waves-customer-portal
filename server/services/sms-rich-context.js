@@ -754,5 +754,6 @@ async function buildRichSmsContext(opts = {}) {
 
 module.exports = {
   buildRichSmsContext, classifyActiveLine, redactUntrustedText, buildEtCalendar,
+  loadVerifiedEmails, resolveEstimateStatus, screenUntrustedLine,
   shapeEstimateSummary, extractEstimateServiceNames, renderCanonicalOnetimeEstimateSentence,
 };

@@ -47,6 +47,7 @@ describe('warnings never fold', () => {
     expect(said(busy)).toMatch(/Sam gets a booking confirmation/);
     expect(said(book({}, { notifies_customer: true }))).toMatch(/gets a message/);
     expect(said(book({}, { notifies_customer: true }))).not.toMatch(/no confirmation/);
+    expect(said(book({}, { notifies_customer: true, effects: [{ kind: 'comms', label: 'the prep guide goes out too' }] }))).toMatch(/Sam also gets the prep guide/);
   });
 
   test('a long card cuts plain facts, never money or messages', () => {

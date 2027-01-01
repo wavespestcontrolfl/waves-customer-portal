@@ -1029,7 +1029,7 @@
   {"method":"POST","endpoint":"/admin/tax/bank-import/suggest","fields":["ids"]},
   {"method":"POST","endpoint":"/admin/tax/bank-import/upload","fields":["accountLabel","accountType","csv","filename","forceDuplicates","forceRowHashes","forceToken"]},
   {"method":"POST","endpoint":"/admin/tax/equipment","fields":["assetCategory","businessUsePct","depreciationConvention","depreciationMethod","description","irsClass","location","luxuryAutoExempt","makeModel","name","notes","purchaseCost","purchaseDate","salvageValue","section179Elected","serialNumber","usefulLifeYears"]},
-  {"method":"PUT","endpoint":"/admin/tax/equipment/:id","fields":["assetCategory","businessUseConfirmed","businessUsePct","depreciationConvention","depreciationMethod","irsClass","luxuryAutoExempt","purchaseDate","usefulLifeYears"]},
+  {"method":"PUT","endpoint":"/admin/tax/equipment/:id","fields":["assetCategory","businessUseConfirmed","businessUsePct","depreciationConvention","depreciationMethod","irsClass","luxuryAutoExempt","purchaseDate","section179Amount","usefulLifeYears"]},
   {"method":"POST","endpoint":"/admin/tax/exemptions","fields":["certificateNumber","customerId","customerName","exemptionType","expiryDate","issueDate","notes"]},
   {"method":"PUT","endpoint":"/admin/tax/exemptions/:id","fields":[]},
   {"method":"POST","endpoint":"/admin/tax/expenses","fields":["amount","categoryId","deductibleAmount","description","expenseDate","isRecurring","notes","paymentMethod","recurrencePeriod","vendorName"]},

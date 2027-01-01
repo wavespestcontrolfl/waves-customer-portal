@@ -13,6 +13,7 @@ jest.mock('../models/db', () => {
   ['fn', 'schema'].forEach((key) => Object.defineProperty(proxy, key, { get: () => mockTrx[key] }));
   return proxy;
 });
+jest.mock('../middleware/admin-auth', () => new Proxy({}, { get: () => (_req, _res, next) => next() }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/messaging/send-customer-message', () => ({ ...jest.requireActual('../services/messaging/send-customer-message'), sendCustomerMessage: jest.fn(async () => ({ sent: true })) }));
 
@@ -24,7 +25,7 @@ const { buildTriageItem } = require('../services/call-routing-gates');
 const { runOutboundReviewConfirmHook } = require('../services/outbound-review-confirm');
 const { armLinkedVisitComms } = require('../services/booking/new-caller-visit');
 const processor = require('../services/call-recording-processor');
-const { sendPrepForCallPass, sendPrepForOfficeConfirm, sendCallBookingPrep } = require('../services/call-booking-prep');
+const { sendPrepForCallPass, sendPrepForOfficeConfirm, sendCallBookingPrep, sendPrepForStaffAccept } = require('../services/call-booking-prep');
 
 const PHONE = '+19415550142';
 const EMAIL = 'caller-prep-test@example.com';
@@ -187,6 +188,83 @@ const owns = async () => true;
   test.each([[true, 1], [false, 0]])('a visit linked to its customer after the call, texts wanted %s: %i prep text', async (sendConfirmation, count) => {
     await armLinkedVisitComms({ visit: await book(), sendConfirmation });
     expect(sendCustomerMessage.mock.calls.filter(([m]) => m.metadata?.original_message_type === 'prep_info')).toHaveLength(count);
+  });
+
+  // The other places staff book (owner 2027-01-01). Each goes through its real route or tool.
+  const prepTo = () => sendCustomerMessage.mock.calls.filter(([m]) => m.metadata?.original_message_type === 'prep_info').map(([m]) => m.to);
+  const settled = async (count) => {
+    for (let i = 0; i < 40 && prepTo().length < count; i += 1) await new Promise((r) => { setTimeout(r, 100); });
+    await new Promise((r) => { setTimeout(r, 300); });
+    return prepTo();
+  };
+  const person = { first_name: 'Test', last_name: 'Caller', phone: PHONE, address_line1: '1 Test Way', city: 'Bradenton', state: 'FL', zip: '34211', active: true };
+
+  test.each([['Cockroach Treatment Service', [PHONE]], ['Quarterly Pest Control Service', []]])('the Leads page books %s', async (serviceType, expected) => {
+    const express = require('express');
+    const app = express();
+    app.use(express.json());
+    app.use((req, _res, next) => { req.techRole = 'admin'; req.technician = { name: 'Office' }; next(); });
+    app.use('/leads', require('../routes/admin-leads'));
+    const server = app.listen(0, '127.0.0.1');
+    await new Promise((resolve) => server.once('listening', resolve));
+    try {
+      const [customer] = await trx('customers').insert(person).returning('*');
+      const [lead] = await trx('leads').insert({ customer_id: customer.id, first_name: 'Test', phone: PHONE }).returning('*');
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/leads/${lead.id}/schedule-appointment`, {
+        method: 'POST', headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ serviceType, date: etDateString(addETDays(new Date(), 7)), time: '10:00' }),
+      });
+      expect([res.status, (await res.json()).error]).toEqual([200, undefined]);
+      expect(await settled(expected.length)).toEqual(expected);
+    } finally { await new Promise((resolve) => server.close(resolve)); }
+  });
+
+  test.each([['Cockroach Treatment Service', [PHONE]], ['Quarterly Pest Control Service', []]])('the portal assistant books %s', async (serviceType, expected) => {
+    const [customer] = await trx('customers').insert(person).returning('*');
+    const result = await require('../services/intelligence-bar/tools').executeTool('create_appointment', {
+      customer_id: customer.id, scheduled_date: etDateString(addETDays(new Date(), 7)), service_type: serviceType, price: 150, _booking_price: 150, // the price the card showed
+    }, {});
+    expect(result).toMatchObject({ success: true });
+    expect(await settled(expected.length)).toEqual(expected);
+  });
+
+  test('a quote staff accepted: the visit booked on it gets prep; one from a call or still on hold does not', async () => {
+    const quote = async () => (await trx('estimates').insert({ status: 'accepted', token: randomUUID() }).returning('id'))[0].id;
+    const [call] = await trx('call_log').insert({ twilio_call_sid: `CA${randomUUID().replace(/-/g, '')}`, direction: 'inbound', from_phone: PHONE, to_phone: '+19415550100' }).returning('id');
+    for (const over of [{ source_call_log_id: call.id }, { reservation_expires_at: new Date(Date.now() + 600000) }]) {
+      const estimateId = await quote();
+      await book({ source_estimate_id: estimateId, ...over });
+      await sendPrepForStaffAccept({ estimate: { id: estimateId } });
+    }
+    expect(prepTo()).toEqual([]);
+    const estimateId = await quote();
+    await book({ source_estimate_id: estimateId });
+    await sendPrepForStaffAccept({ estimate: { id: estimateId } });
+    await sendPrepForStaffAccept({ estimate: { id: estimateId } });
+    expect(prepTo()).toEqual([PHONE]);
+  });
+
+  test('marking a quote accepted in the office runs it', async () => {
+    const visit = await book();
+    const [estimate] = await trx('estimates').insert({
+      status: 'sent', token: randomUUID(), customer_id: visit.customer_id, customer_name: 'Test Caller', customer_phone: PHONE, address: '1 Test Way, Bradenton, FL 34211',
+      onetime_total: 350, monthly_total: 0, annual_total: 0,
+      estimate_data: JSON.stringify({ result: { oneTime: { items: [{ name: 'Cockroach Treatment', service: 'cockroach', price: 350 }], total: 350 } } }),
+    }).returning('id');
+    await trx('scheduled_services').where({ id: visit.id }).update({ source_estimate_id: estimate.id });
+    const { markEstimateAcceptedAsStaff } = require('../routes/admin-estimates');
+    const reply = await markEstimateAcceptedAsStaff({ estimateId: estimate.id, body: {}, actor: { technicianId: null } });
+    expect([reply.status, reply.json.error]).toEqual([200, undefined]);
+    expect(await settled(1)).toEqual([PHONE]);
+  });
+
+  test('a second service the Schedule saved as its own visit gets its prep', async () => {
+    const visit = await book();
+    await require('../services/multi-service-booking-split').registerSplitReminders({ registerAppointment: jest.fn() }, {
+      splitAppointments: [{ id: visit.id, date: etDateString(addETDays(new Date(), 7)), serviceType: visit.service_type }], customerId: visit.customer_id, windowStart: '10:00',
+    });
+    expect(prepTo()).toEqual([]); // the save did not wait for the send
+    expect(await settled(1)).toEqual([PHONE]);
   });
 
   test('a failure stays inside', async () => {
