@@ -1,29 +1,29 @@
 // client/src/lib/taurus-yearly-limit.js
 //
-// Taurus SC (EPA 53883-279) has a yearly label limit at each home: the 0.03%
-// perimeter rate on up to 4 applications, fewer when a 0.06% application was
-// used (owner ruling 2026-11-19, "A": the house mix is 1.6 fl oz per 4 gal,
-// 0.03%). Navigator SC and Termidor SC are the same fipronil with the same
-// yearly table, so an application of any of the three counts, and any of them
-// is warned about; only Taurus is in the house mix. The server reads the compliance ledger
+// Navigator SC (EPA 93182-23) has a yearly label limit at each home: two
+// 0.06% perimeter applications, or up to 4 at 0.03%. The house mix is 0.06%
+// twice a year, then Crosscheck alone (owner ruling 2027-01-01). Taurus SC and
+// Termidor SC are the same fipronil with the same yearly table, so an
+// application of any of the three counts, and any of them is warned about; only
+// Navigator is in the house mix. The server reads the compliance ledger
 // (server/services/taurus-yearly-count.js) and sends
-// `taurusYearly: { high, low, count, eligible, eligibleHigh, year, beforeRuling }` with the
+// `taurusYearly: { high, low, count, eligible, eligibleHigh, year, strongHouseMix }` with the
 // close-out's product context, where `eligible` says whether another 0.03%
-// application fits and `eligibleHigh` whether another 0.06% one does. This module turns that into: the house mix without Taurus when it does
-// not fit, a plain line saying so, and a warning when Taurus is added back.
+// application fits and `eligibleHigh` whether another 0.06% one does. This module turns that into: the house mix without Navigator when a 0.06%
+// one does not fit, a plain line saying so, and a warning when it is added back.
 //
 // It filters the selections pestDefaultMixSelections returns, by product name;
 // pest-default-mix.js stays the one place that names the house mix.
-// An UNKNOWN answer (null, a failed request, no home) leaves Taurus out too
+// An UNKNOWN answer (null, a failed request, no home) leaves it out too
 // (Codex P1: never default an application whose label eligibility is not
 // known); the line says so and the tech adds it by hand. Nothing here blocks
 // a save.
 
 import {
-  COUNTED_EPA_SOURCE, COUNTED_NAME_SOURCE, LOW_RATE_MAX_FL_OZ_PER_GAL, TAURUS_LOW_RATE_SINCE, flOzAmount, flOzPerGal, isFlOzPerGalUnit, isHouseTaurusFlOz, taurusConcentration,
+  COUNTED_EPA_SOURCE, COUNTED_NAME_SOURCE, HOUSE_FL_OZ_PER_GAL, flOzAmount, flOzPerGal, isFlOzPerGalUnit, isHouseTaurusFlOz, isStrongHouseMixDay, taurusConcentration,
 } from '@taurus-concentration';
-const TAURUS_RE = /^taurus\s*sc\b/i;
-const TAURUS_EPA_RE = /(?:^|[^0-9])53883-279(?:[^0-9]|$)/;
+const FOUNDATION_RE = /^(?:navigator|taurus)\s*sc\b/i;
+const FOUNDATION_EPA_RE = /(?:^|[^0-9])(?:93182-23|53883-279)(?:[^0-9]|$)/;
 const COUNTED_RE = new RegExp(`${COUNTED_NAME_SOURCE}\\b`, 'i');
 const COUNTED_EPA_RE = new RegExp(COUNTED_EPA_SOURCE);
 const TERMITE_LIQUID_KEY_RE = /^(?:termite_(?:liquid|trench|pre|slab|sub_?slab|soil|barrier|spot|foam)|foam_(?:drill|recurring)$)/;
@@ -57,8 +57,8 @@ const matchesProduct = (product, nameRe, epaRe) => {
   if (epa && epaRe.test(epa)) return true;
   return nameRe.test(String(product.name || product.product_name || product.productName || '').trim());
 };
-// Taurus itself: the house mix's own row.
-export const isTaurusProduct = (product) => matchesProduct(product, TAURUS_RE, TAURUS_EPA_RE);
+// The house mix's own row: Navigator, or a Taurus bottle picked by hand.
+export const isFoundationProduct = (product) => matchesProduct(product, FOUNDATION_RE, FOUNDATION_EPA_RE);
 // Any product the yearly count covers: Taurus SC, Navigator SC or Termidor SC.
 export const isCountedFipronil = (product) => matchesProduct(product, COUNTED_RE, COUNTED_EPA_RE);
 
@@ -87,58 +87,52 @@ export function taurusYearlyOf(taurusYearly) {
 }
 
 const known = (taurusYearly) => taurusYearlyOf(taurusYearly) !== null;
-const exhausted = (taurusYearly) => known(taurusYearly) && taurusYearly.eligible === false;
+// Whether the house mix, a 0.06% application, still fits this home's year.
+const hasRoom = (taurusYearly) => known(taurusYearly) && taurusYearly.eligibleHigh === true;
 
-// The house mix's Taurus concentration: 1.6 fl oz in the 4-gal FlowZone = 0.4 fl oz/gal (0.03%).
-export const HOUSE_FL_OZ_PER_GAL = LOW_RATE_MAX_FL_OZ_PER_GAL;
-// A per-gallon fl oz unit (the house Taurus row's seed applies only in "fl_oz/gal" / "oz/gal").
+export { HOUSE_FL_OZ_PER_GAL };
+// A per-gallon fl oz unit (the house row's seed applies only in "fl_oz/gal" / "oz/gal").
 export const isFlOzPerGal = isFlOzPerGalUnit;
-// Whether a row's amount is the house mix's 1.6 fl oz (tsp, gal and mL converted; a unitless amount reads as fl oz).
+// Whether a row's amount is the house mix's (tsp, gal and mL converted; a unitless amount reads as fl oz).
 export const isHouseTaurusAmount = (totalAmount, amountUnit) => isHouseTaurusFlOz(flOzAmount(totalAmount, amountUnit, { nullUnitIsFlOz: true }));
 // A selected row that is a 0.06% application, by the rule the yearly count applies to the saved ledger row
 // (shared/taurus-concentration.cjs): its dilution, else its per-gallon rate, else its amount against the
-// 1.6 fl oz house mix. A reopened recap's recorded row carries the ledger's dilution and application date; a row
-// being entered is dated by `beforeRuling` (the server's `taurusYearly.beforeRuling`: the visit may be dated before
-// the 0.03% ruling).
-export const isHighTaurusRate = (row, { beforeRuling = false } = {}) => taurusConcentration({
+// 1.6 fl oz a 4 gal tank takes at 0.03%. A reopened recap's recorded row carries the ledger's dilution and application date; a row
+// being entered is dated by `strongHouseMix` (the server's `taurusYearly.strongHouseMix`: the visit may be dated on a
+// day whose house mix was 0.06%).
+export const isHighTaurusRate = (row, { strongHouseMix = false } = {}) => taurusConcentration({
   dilution: row?.dilution,
   rate: row?.rate,
   rateUnit: row?.rateUnit,
   amount: row?.totalAmount,
   amountUnit: row?.amountUnit,
-  beforeRuling: typeof row?.applicationDate === 'string' ? row.applicationDate < TAURUS_LOW_RATE_SINCE : beforeRuling,
+  strongHouseMix: typeof row?.applicationDate === 'string' ? isStrongHouseMixDay(row.applicationDate) : strongHouseMix,
   nullAmountUnitIsFlOz: true,
 }) === 'high';
 
-// pestDefaultMixSelections(...) rows, minus Taurus SC unless the home is known to have room under the label.
+// pestDefaultMixSelections(...) rows, minus Navigator SC (or Taurus) unless the home is known to have room under the label.
 export function applyTaurusYearlyLimit(selections, taurusYearly) {
   const list = Array.isArray(selections) ? selections : [];
-  return known(taurusYearly) && taurusYearly.eligible ? list : list.filter(({ product }) => !isTaurusProduct(product));
+  return hasRoom(taurusYearly) ? list : list.filter(({ product }) => !isFoundationProduct(product));
 }
 
-const UNKNOWN_LINE = 'Skip Taurus: yearly count unavailable.';
-export const UNKNOWN_SELECTED_WARNING = "This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.";
+const UNKNOWN_LINE = 'Skip Navigator and Taurus: yearly count unavailable.';
+export const UNKNOWN_SELECTED_WARNING = "This year's Navigator count is unavailable. Confirm this home is still within the label's yearly limit before applying.";
 
-// The line under the house mix when Taurus was left out; null when the answer says it stays.
+// The line under the house mix when Navigator was left out; null when the answer says it stays.
 export function taurusLeftOutLine(taurusYearly) {
   if (!known(taurusYearly)) return UNKNOWN_LINE;
-  return exhausted(taurusYearly)
-    ? `Skip Taurus: yearly label limit reached (${taurusYearly.count} this year).`
-    : null;
+  return hasRoom(taurusYearly) ? null : `Skip Navigator and Taurus: yearly label limit reached (${taurusYearly.count} this year).`;
 }
 
-// What the visit card says of Taurus at this home: `skip` (a line in place of the amounts), `lowOnly` (why High is not there), or neither.
-export function taurusForSheet(card, product) {
-  if (card.serviceLine !== 'pest' || !isTaurusProduct(product)) return {};
-  const taurusYearly = card.pestSizing?.taurusYearly;
-  const skip = taurusLeftOutLine(taurusYearly);
-  if (skip || taurusYearly.eligibleHigh) return { skip };
-  return { lowOnly: `Low only: this home has had ${taurusYearly.count} Taurus ${taurusYearly.count === 1 ? 'treatment' : 'treatments'} this year.` };
-}
+/** What the visit card says in place of Navigator's amounts at this home; null when it stays. */
+export const foundationSkipLine = (card, product) => (
+  card.serviceLine === 'pest' && isFoundationProduct(product) ? taurusLeftOutLine(card.pestSizing?.taurusYearly) : null
+);
 
-const SHARED_COUNT_LINE = 'Taurus, Navigator and Termidor SC share one yearly count.';
-// A tech who picked Navigator or Termidor sees why the line talks about Taurus.
-const withSharedLine = (line, list) => (list.some((p) => isCountedFipronil(p) && !isTaurusProduct(p)) ? `${line} ${SHARED_COUNT_LINE}` : line);
+const SHARED_COUNT_LINE = 'Navigator, Taurus and Termidor SC share one yearly count.';
+// A tech who picked Taurus or Termidor sees why the line talks about Navigator.
+const withSharedLine = (line, list) => (list.some((p) => isCountedFipronil(p) && !/^navigator/i.test(p.name || '')) ? `${line} ${SHARED_COUNT_LINE}` : line);
 
 // The warning when a counted row is on the list although the label has no room for it at this home; null otherwise.
 // A row mixed above 0.4 fl_oz/gal is a 0.06% application and is judged by `eligibleHigh`, any other by `eligible`.
@@ -148,11 +142,11 @@ export function taurusOverLimitWarning(taurusYearly, products) {
   const list = Array.isArray(products) ? products : [];
   const over = list.some((p) => {
     if (!isCountedFipronil(p)) return false;
-    const high = isHighTaurusRate(p, { beforeRuling: taurusYearly.beforeRuling === true });
+    const high = isHighTaurusRate(p, { strongHouseMix: taurusYearly.strongHouseMix === true });
     const fits = high && typeof taurusYearly.eligibleHigh === 'boolean' ? taurusYearly.eligibleHigh : taurusYearly.eligible;
     return fits === false;
   });
-  return over ? withSharedLine("Over the label's yearly Taurus limit at this home.", list) : null;
+  return over ? withSharedLine("Over the label's yearly Navigator limit at this home.", list) : null;
 }
 
 // The one note a close-out shows:

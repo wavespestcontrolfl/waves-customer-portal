@@ -131,7 +131,7 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
     await application({ cust, property: propB, date: NEW }); // another home
     await application({ cust, property: propA, date: '2025-12-31' }); // last year
     await application({ cust, property: propA, date: '2027-01-01' }); // next year
-    expect(await count(cust, propA)).toEqual({ high: 1, low: 1, count: 2, eligible: true, eligibleHigh: false, year: 2026, beforeRuling: false });
+    expect(await count(cust, propA)).toEqual({ high: 1, low: 1, count: 2, eligible: true, eligibleHigh: false, year: 2026, strongHouseMix: false });
   });
 
   it('leaves out only the rows of the visit being completed', async () => {
@@ -344,7 +344,7 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
       const full = randomUUID();
       const oneHigh = randomUUID();
       const handedOver = randomUUID();
-      for (let i = 0; i < 3; i += 1) await application({ cust: roomy, property: propA });
+      for (let i = 0; i < 2; i += 1) await application({ cust: roomy, property: propA });
       for (let i = 0; i < 4; i += 1) await application({ cust: full, property: propB });
       await application({ cust: oneHigh, property: randomUUID(), date: OLD });
       await application({ cust: oneHigh, property: null, date: OLD, withVisit: false });
@@ -356,15 +356,15 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
       expect(failed).toBe(false);
       for (const v of visits) {
         const single = await count(v.customer_id, v.property_id);
-        expect(fits.get(v.id)).toBe(single.eligible);
+        expect(fits.get(v.id)).toBe(single.eligibleHigh); // what is sprayed is 0.06%
       }
-      // roomy (3 at 0.03%) fits, full (4) does not, a visit with no home counts the whole account (two at 0.06%: used up)
+      // roomy (2 at 0.03%) fits, full (4) does not, a visit with no home counts the whole account (two at 0.06%: used up)
       expect(visits.map((v) => fits.get(v.id))).toEqual([true, false, false, true, true]);
     });
 
     it('judges two visits at one home in date order, whoever drives them: the last application that fits uses the year up', async () => {
       const cust = randomUUID();
-      for (let i = 0; i < 3; i += 1) await application({ cust, property: propA });
+      for (let i = 0; i < 2; i += 1) await application({ cust, property: propA });
       const early = { id: randomUUID(), customer_id: cust, property_id: propA, scheduled_date: '2026-12-08' };
       const late = { id: randomUUID(), customer_id: cust, property_id: propA, scheduled_date: '2026-12-10' };
       const { fits } = await project([late, early]); // asked out of order
@@ -374,7 +374,7 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
 
     it('visits the same day are judged by window start (an unset time last), then id', async () => {
       const cust = randomUUID();
-      for (let i = 0; i < 2; i += 1) await application({ cust, property: propA }); // two at the home: room for two more
+      // none at the home yet: room for two
       const mk = (id, window_start) => ({ id, customer_id: cust, property_id: propA, scheduled_date: '2026-12-10', window_start });
       // ids sort the opposite way to the times: the afternoon stop has the smallest id
       const afternoon = mk('00000000-0000-4000-8000-000000000001', '14:00:00');
@@ -386,7 +386,7 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
       const tieA = mk('00000000-0000-4000-8000-0000000000a1', '09:00:00');
       const tieB = mk('00000000-0000-4000-8000-0000000000b1', '09:00:00');
       const tie = await project([tieB, tieA, { ...morning, id: '00000000-0000-4000-8000-0000000000c1', scheduled_date: '2026-12-09' }]);
-      expect([tieA, tieB].map((v) => tie.fits.get(v.id))).toEqual([true, false]); // the earlier-day visit took the third; one more fits
+      expect([tieA, tieB].map((v) => tie.fits.get(v.id))).toEqual([true, false]); // the earlier-day visit took the first; one more fits
     });
 
     it('a visit with no customer, or a failed read, leaves Taurus off', async () => {
@@ -406,30 +406,30 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
       const jan1 = { id: randomUUID(), customer_id: cust, property_id: propA, scheduled_date: '2027-01-01' };
       const jan2 = { id: randomUUID(), customer_id: cust, property_id: propA, scheduled_date: '2027-01-02' };
       const { fits } = await project([dec, jan1, jan2], now);
-      expect(fits.get(dec.id)).toBe(false); // 2026 has four
+      expect(fits.get(dec.id)).toBe(false); // 2026 is used up
       expect(fits.get(jan1.id)).toBe(true); // 2027 has none
       expect(fits.get(jan2.id)).toBe(true);
     });
 
     it('charges a projected use to the new year only: three January visits in a row are all judged in 2027 and use it up one by one', async () => {
       const cust = randomUUID();
-      for (let i = 0; i < 2; i += 1) await application({ cust, property: propA, date: '2027-01-02' }); // already 2 in 2027 (ledger rows may be future-dated in a test)
+      await application({ cust, property: propA, date: '2027-01-02' }); // already one at 0.06% in 2027 (ledger rows may be future-dated in a test)
       const visits = ['2027-01-03', '2027-01-04', '2027-01-05'].map((scheduled_date) => ({ id: randomUUID(), customer_id: cust, property_id: propA, scheduled_date }));
       const { fits } = await project(visits, new Date('2026-12-28T15:00:00Z'));
-      expect(visits.map((v) => fits.get(v.id))).toEqual([true, true, false]); // 2 + 2 = 4
+      expect(visits.map((v) => fits.get(v.id))).toEqual([true, false, false]); // 1 + 1 = 2
     });
 
     it('two accounts at one property share the count: a use projected for one is charged to the other', async () => {
       const oldOwner = randomUUID();
       const newOwner = randomUUID();
-      for (let i = 0; i < 3; i += 1) await application({ cust: oldOwner, property: propA });
+      for (let i = 0; i < 2; i += 1) await application({ cust: oldOwner, property: propA });
       const first = { id: randomUUID(), customer_id: oldOwner, property_id: propA, scheduled_date: '2026-12-11' };
       const second = { id: randomUUID(), customer_id: newOwner, property_id: propA, scheduled_date: '2026-12-12' };
       const { fits } = await project([second, first]);
-      expect(fits.get(first.id)).toBe(true); // the fourth application at the home
+      expect(fits.get(first.id)).toBe(true); // the last application that fits the home
       expect(fits.get(second.id)).toBe(false); // the home has none left, whoever's account the visit is on
       // the one-visit count agrees about the new owner's visit once the first has happened
-      expect((await count(newOwner, propA)).count).toBe(3);
+      expect((await count(newOwner, propA)).count).toBe(2);
     });
 
     it('a visit with no property charges the account-wide counter, and an account-wide count sees every property use', async () => {
@@ -440,9 +440,9 @@ describeOrSkip('taurus yearly count on PostgreSQL', () => {
       const c = { id: randomUUID(), customer_id: cust, property_id: propB, scheduled_date: '2026-12-10' }; // propB: sees only the account-wide (no-property) use of a
       const d = { id: randomUUID(), customer_id: cust, property_id: null, scheduled_date: '2026-12-11' }; // account-wide again: 2 + a + b + c
       const { fits } = await project([d, c, b, a]);
-      // a: 2 -> fits; b: 2 + a(no property counts for any home of the account) = 3 -> fits; c: propB has 0 + a = 1 -> fits;
-      // d: account-wide 2 + a + b + c = 5 -> does not fit
-      expect([a, b, c, d].map((v) => fits.get(v.id))).toEqual([true, true, true, false]);
+      // a: two at 0.03% -> fits; b: those two + a (no property counts for any home of the account) -> does not fit;
+      // c: propB has only a -> fits; d: account-wide, all of them -> does not fit
+      expect([a, b, c, d].map((v) => fits.get(v.id))).toEqual([true, false, true, false]);
     });
   });
 });

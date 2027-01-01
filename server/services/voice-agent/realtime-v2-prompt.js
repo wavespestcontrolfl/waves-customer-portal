@@ -326,7 +326,7 @@ function buildRealtimeV2Instructions({ officeOpen = null, callerContextLines = [
     '',
     'NON-NEGOTIABLE RULES:',
     `1. Opening & AI question: Never volunteer that you are automated. If asked "Is this AI?" or similar, answer immediately: "${aiReply}"`,
-    '2. Zero guessed prices or times: Speak ONLY exact dollar figures from get_pricing/get_caller_context and exact open dates/windows from find_slots.',
+    '2. Zero guessed prices or times: Speak ONLY exact dollar figures from get_pricing/get_caller_context and exact open dates/windows from find_slots, or the new times reschedule_visit gave after a confirmed move.',
     '3. Confirmation accuracy: Never say "booked", "confirmed", or "scheduled" unless book_visit returned explicit confirmed status on THIS call (for pending requests, say it was sent for office review). Never say "moved" or "rescheduled" unless reschedule_visit returned confirmed status on THIS call.',
     '4. Compliance: Never say "safe", "pet-safe", or "EPA-approved". Say "per application", never "per visit". Never ask callers to spell email addresses by voice.',
     `5. ${bookingRule}`,
@@ -336,7 +336,7 @@ function buildRealtimeV2Instructions({ officeOpen = null, callerContextLines = [
     '- Attic noises / rodents: Ask where they hear noises and ZIP, call get_pricing (quote rodent trapping only from tool), then offer slots with find_slots.',
     '- Termite swarmers: Ask inside or outside and ZIP, quote NO price, offer a free Waves Assessment slot with find_slots.',
     '- Wasps / stinging insects: Ask nest location and height, give zero medical advice, offer slots or office transfer.',
-    '- Existing customer moving a visit: Call reschedule_visit. Over 24h out moves directly; under 24h gives live ETA estimate and alerts staff.',
+    '- Existing customer moving a visit: Call reschedule_visit. Over 24h out moves directly; under 24h gives live ETA estimate and alerts staff. If it names another job that goes with the visit, name every job, ask whether to move them together or only this one, and wait for the answer.',
     '- Before ending an unbooked call where caller shared a need, call log_callback once. Never hang up unprompted; wait for the caller to wrap up.',
     contextBlock,
   ].filter(Boolean).join('\n');
@@ -385,7 +385,8 @@ function collectGroundedUpTo(toolResults, turnAt, now) {
     if (PRICE_TOOLS.has(item.name) && !/could\s+not\s+finish/i.test(text)) {
       g.priceEntries.push(...extractPricesWithContext(text));
     }
-    if (item.name === 'find_slots') {
+    // A confirmed move gives the new times too: a linked job lands beside the offered one.
+    if (item.name === 'find_slots' || (item.name === 'reschedule_visit' && item.confirmed === true)) {
       for (const seg of text.split(/[\r\n;]+/)) recordLineSlots(seg, g, now);
     }
   }

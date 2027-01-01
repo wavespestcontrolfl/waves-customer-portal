@@ -35,7 +35,7 @@
 // opts in by passing both serviceId and operatorId; without them the hook
 // keeps the in-memory submit above.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { shouldResetCompletionIdempotencyKey } from '../lib/completion-idempotency';
+import { genIdempotencyKey, shouldResetCompletionIdempotencyKey } from '../lib/completion-idempotency';
 import useUndoSendStage from './useUndoSendStage';
 import {
   deleteFastCompletionAttempt,
@@ -99,13 +99,6 @@ export function outcomeMessage(outcome, err) {
 // the server's message, and its code.
 function failureView(outcome, err) {
   return { failure: outcome === 'correctable' ? null : outcome, error: outcomeMessage(outcome, err), code: String(err?.code || '') };
-}
-
-export function genIdempotencyKey() {
-  try {
-    if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID();
-  } catch { /* fall through */ }
-  return `fastcomplete_${Date.now()}_${Math.random().toString(36).slice(2)}`;
 }
 
 function scopeOf(serviceId, operatorId, epoch) {

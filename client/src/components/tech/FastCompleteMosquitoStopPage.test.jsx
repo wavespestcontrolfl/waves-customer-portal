@@ -40,9 +40,9 @@ function makeRequest(mosquito = {}) {
     ['svc-m/mosquito/fast-context', { enabled: true, eligible: true, service: { ...STOP, id: 'svc-m', catalogServiceId: 'cat-m', serviceType: 'Mosquito Control' }, wrapUp: false, products: PRODUCTS, typed: false, yardSqft: 6500, ...mosquito }],
     ['svc-i/termite-inspection/fast-context', { enabled: true, eligible: true, service: { ...STOP, id: 'svc-i', catalogServiceId: 'cat-i', serviceType: 'Termite Inspection Service' }, wrapUp: false }],
     ['svc-pest/pest-recap/context', {
-      ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true,
+      ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true,
       service: { ...STOP, id: 'svc-pest', catalogServiceId: 'cat-1', serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly' },
-      products: [{ id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' }],
+      products: [{ id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' }],
     }],
     ['/tech-rating-allowed', { allowed: true, firstVisit: false }],
     ['/tech-tips', { available: false }],

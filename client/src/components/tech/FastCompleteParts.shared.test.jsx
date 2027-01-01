@@ -29,7 +29,6 @@ describe('Fast Complete shared parts', () => {
     expect(typeof useFastCompleteSubmit).toBe('function');
     expect(typeof Submit.completionFailureOutcome).toBe('function');
     expect(typeof Submit.outcomeMessage).toBe('function');
-    expect(typeof Submit.genIdempotencyKey).toBe('function');
   });
 
   it('keeps the pest sheet import path for isSendableRateUnit', () => {

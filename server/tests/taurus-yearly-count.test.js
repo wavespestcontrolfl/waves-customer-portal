@@ -8,9 +8,10 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const {
   taurusYearlyCount, taurusEligible, applicationConcentration, etYearBounds,
-  TAURUS_LOW_RATE_SINCE, TAURUS_NAME_PATTERN, TAURUS_EPA_PATTERN,
+  TAURUS_NAME_PATTERN, TAURUS_EPA_PATTERN,
   TERMITE_METHOD_PATTERN, TERMITE_KEY_PATTERN, TERMITE_SERVICE_PATTERN, NON_LIQUID_TERMITE_PATTERN,
 } = require('../services/taurus-yearly-count');
+const { TAURUS_LOW_RATE_SINCE } = require('../../shared/taurus-concentration.cjs');
 
 const VISIT = { id: 'visit-1', customer_id: 'cust-1', property_id: 'prop-1' };
 const ledger = (rows) => ({ raw: jest.fn().mockResolvedValue({ rows }) });
@@ -58,6 +59,13 @@ describe('applicationConcentration', () => {
     expect(applicationConcentration(row({ application_date: '2026-11-19', rate_unit: 'oz', application_rate: '4' }))).toBe('high');
     expect(applicationConcentration(row({ application_date: '2026-11-19', rate_unit: 'oz', application_rate: '1.6' }))).toBe('high');
     expect(applicationConcentration(row({ application_date: '2026-04-08' }))).toBe('high');
+  });
+
+  it('counts a row from 2027-01-02 on as 0.06% unless it says otherwise: the house mix is 0.06% again', () => {
+    expect(applicationConcentration(row({ application_date: '2027-01-01', quantity_applied: '0.600', quantity_unit: 'fl_oz' }))).toBe('low');
+    expect(applicationConcentration(row({ application_date: '2027-01-02', quantity_applied: '0.600', quantity_unit: 'fl_oz' }))).toBe('high');
+    expect(applicationConcentration(row({ application_date: '2027-03-01', application_rate: '0.6', rate_unit: 'fl_oz' }))).toBe('high');
+    expect(applicationConcentration(row({ application_date: '2027-03-01', application_rate: '0.4', rate_unit: 'fl_oz/gal' }))).toBe('low');
   });
 
   it('lets a recorded concentration decide before the ruling date too (the rollout day)', () => {
@@ -164,7 +172,7 @@ describe('taurusYearlyCount', () => {
   it('passes the home, the visit to leave out, the ET year window and the name rule; one read-only query', async () => {
     const knex = ledger([]);
     const out = await taurusYearlyCount(VISIT, { knex, now: new Date('2027-01-01T04:00:00Z') });
-    expect(out).toEqual({ high: 0, low: 0, count: 0, eligible: true, eligibleHigh: true, year: 2026, beforeRuling: false });
+    expect(out).toEqual({ high: 0, low: 0, count: 0, eligible: true, eligibleHigh: true, year: 2026, strongHouseMix: false });
     expect(knex.raw).toHaveBeenCalledTimes(1);
     const [sql, bindings] = knex.raw.mock.calls[0];
     expect(bindings).toEqual({
@@ -198,7 +206,7 @@ describe('taurusYearlyCount', () => {
       row({ service_record_id: null, application_date: NEW }),
     ]);
     // rec-a: one 0.06%; rec-b: two rows, one 0.06% -> one 0.06%; the record-less row is its own 0.03% application.
-    expect(await taurusYearlyCount(VISIT, { knex, now: new Date('2026-12-10T15:00:00Z') })).toEqual({ high: 2, low: 1, count: 3, eligible: false, eligibleHigh: false, year: 2026, beforeRuling: false });
+    expect(await taurusYearlyCount(VISIT, { knex, now: new Date('2026-12-10T15:00:00Z') })).toEqual({ high: 2, low: 1, count: 3, eligible: false, eligibleHigh: false, year: 2026, strongHouseMix: false });
   });
 
   it.each([
@@ -214,14 +222,15 @@ describe('taurusYearlyCount', () => {
     expect(await taurusYearlyCount(VISIT, { knex: ledger(rows) })).toMatchObject(expected);
   });
 
-  it('says when the visit may be dated before the 0.03% ruling (its day or today), for the close-out warning', async () => {
+  it('says when the visit may be dated on a 0.06% day (its day or today), for the close-out warning', async () => {
     const knex = ledger([]);
     const at = (scheduled_date, now) => taurusYearlyCount({ ...VISIT, scheduled_date }, { knex, now: new Date(now) });
-    expect(await at('2026-11-19', '2026-11-25T15:00:00Z')).toMatchObject({ beforeRuling: true });
-    expect(await at('2026-11-21', '2026-11-19T20:00:00Z')).toMatchObject({ beforeRuling: true });
-    expect(await at('2026-11-20', '2026-11-20T15:00:00Z')).toMatchObject({ beforeRuling: false });
-    expect(await at(null, '2026-11-20T04:30:00Z')).toMatchObject({ beforeRuling: true }); // 11:30 PM ET on Nov 19
-    expect(await at(null, '2026-12-10T15:00:00Z')).toMatchObject({ beforeRuling: false });
+    expect(await at('2026-11-19', '2026-11-25T15:00:00Z')).toMatchObject({ strongHouseMix: true });
+    expect(await at('2026-11-21', '2026-11-19T20:00:00Z')).toMatchObject({ strongHouseMix: true });
+    expect(await at('2026-11-20', '2026-11-20T15:00:00Z')).toMatchObject({ strongHouseMix: false });
+    expect(await at(null, '2026-11-20T04:30:00Z')).toMatchObject({ strongHouseMix: true }); // 11:30 PM ET on Nov 19
+    expect(await at(null, '2026-12-10T15:00:00Z')).toMatchObject({ strongHouseMix: false });
+    expect(await at(null, '2027-01-02T15:00:00Z')).toMatchObject({ strongHouseMix: true }); // 0.06% again
   });
 
   it('checks both years for a visit scheduled in another year than today, and is eligible only when both are', async () => {

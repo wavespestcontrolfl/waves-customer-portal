@@ -293,11 +293,9 @@ function AdminSafariShell() {
     if (!active) return undefined;
     let cancelled = false;
     let cleanup;
-    trackStaffImport(() => import('./lib/adminRoutePreload'))
+    trackStaffImport(() => import('./pages/adminRouteLoaders'))
       .then((mod) => {
-        if (cancelled || !mod) return;
-        mod.preloadAdminRouteForPath(pathname);
-        cleanup = mod.scheduleDailyAdminPrefetch();
+        if (!cancelled && mod) cleanup = mod.startAdminRoutePreload(pathname);
       })
       .catch(() => {});
     return () => {
