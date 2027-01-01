@@ -529,12 +529,12 @@ function billsNothingByKind(svc, rec, serviceType) {
 }
 
 // Rules 1 and 2 of deriveRevenueFromOwnSources: the visit's share of its paid year, else its part of its live bills (visit-bills.js),
-// else $0 when its bills charged only other visits or nobody performed it (its record says inspection only or declined: the completion never bills one), else null. An add-on
+// else $0 when its bills charged only other visits, its money was refunded, or nobody performed it (its record says inspection only or declined: the completion never bills one), else null. An add-on
 // invoice on a covered visit is not added: invoice.js voids a covered visit's invoice that carries extras today (invoiceHasNonBaseCharges).
 function chargedVisitRevenue(svc, rec, serviceType, ownRevenue) {
   if (ownRevenue.exact != null) return ownRevenue.exact;
   const charged = billsNothingByKind(svc, rec, serviceType) ? null : positiveMoney(ownRevenue.prepayShare) ?? positiveMoney(ownRevenue.invoiceTotal);
-  return charged ?? (!ownRevenue.othersCharged && visitWasPerformed(parseJsonObject(rec.structured_notes).visitOutcome) ? null : 0);
+  return charged ?? (!ownRevenue.chargedNothing && visitWasPerformed(parseJsonObject(rec.structured_notes).visitOutcome) ? null : 0);
 }
 
 // The visit's revenue (owner ruling 2026-10-31; its bill first, 2027-01-01). Order:
@@ -775,11 +775,12 @@ async function revenueSources(db, svc, record, opts) {
   return stands != null ? { exact: Number(stands) } : loadOwnRevenueSources(db, svc, record, { ...opts, readBilled });
 }
 
-// Does the amount the visit counts come from money that no longer stands: a bill void, cancelled or refunded since, or a paid year taken back?
+// Does the amount the visit counts come from money that no longer stands: a bill void or cancelled since, or a paid year taken back?
+// (Refunded money is decided before this: visit-bills.js chargedNothing.)
 // A visit with a price goes back to it once its bill is gone. With no price there is only the amount to go by, so it must be the one that
 // bill or year gave; any other amount nothing decides, and it stays as stored.
 async function countsWithdrawnMoney(db, svc, amounts, own) {
-  if (own.prepayShare > 0 || own.invoiceTotal > 0 || own.othersCharged) return false;
+  if (own.prepayShare > 0 || own.invoiceTotal > 0 || own.chargedNothing) return false;
   if (own.withdrawn.length && Number(svc.estimated_price) > 0) return true;
   const gave = (share) => share > 0 && amounts.some((amount) => amount != null && round2(amount) === round2(share));
   if (own.withdrawn.some(gave)) return true;
@@ -796,7 +797,8 @@ async function revenueAsBilled(db, svc, record, { stored = null, customer = null
   const withdrawn = await countsWithdrawnMoney(db, svc, [record?.revenue, stored], own);
   if (!withdrawn && !(own.prepayShare > 0) && own.invoiceTotal == null) return null;
   const recost = withdrawn ? { recomputeRevenue: true } : keep;
-  const ownRevenue = withdrawn ? await revenueSources(db, svc, record, { ...recost, asBilled: true, customer }) : own;
+  // Without the old amount only the plan rate can be new: the bills and the year are read already.
+  const ownRevenue = withdrawn ? { ...own, ...await planRateFor(db, svc, customer, own.invoiceTotal) } : own;
   const billed = deriveRevenueFromOwnSources({
     serviceRecord: record, scheduledService: svc, customer, ignoreExistingRevenue: withdrawn, keepRecordedRevenue: !withdrawn, ownRevenue,
   });
@@ -804,6 +806,10 @@ async function revenueAsBilled(db, svc, record, { stored = null, customer = null
 }
 
 const NO_PLAN_RATE = { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+
+// The plan rate, for a visit that no recorded amount, no price and no bill decides first.
+const planRateFor = async (db, svc, customer, invoiceTotal) => (
+  Number(svc.estimated_price) > 0 || invoiceTotal != null || isStampedZeroVisit(svc) ? NO_PLAN_RATE : loadPlanVisitRevenue(db, svc, customer));
 
 // The visit's own revenue sources. The prepay share is always read: it wins over a recorded amount, and a visit with no term
 // returns at once. The bill of a finished visit is read unless there is a share; the plan rate only when no share, no
@@ -813,9 +819,9 @@ async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, rec
   if (prepayShare > 0) return { prepayShare, invoiceTotal: null, ...NO_PLAN_RATE };
   const recordedWins = Number(record?.revenue) > 0 && (keepRecordedRevenue || !recomputeRevenue);
   const priced = recordedWins || Number(svc.estimated_price) > 0;
-  const { total: invoiceTotal, othersCharged, withdrawn } = priced && svc.status !== 'completed' ? { total: null, withdrawn: [] } : await readBilled();
-  const readPlanRate = !keepRecordedRevenue && !priced && invoiceTotal == null && !isStampedZeroVisit(svc);
-  return { prepayShare, invoiceTotal, othersCharged, withdrawn, ...(readPlanRate ? await loadPlanVisitRevenue(db, svc, customer) : NO_PLAN_RATE) };
+  const { total: invoiceTotal, chargedNothing, withdrawn } = priced && svc.status !== 'completed' ? { total: null, withdrawn: [] } : await readBilled();
+  const planRate = keepRecordedRevenue || recordedWins ? NO_PLAN_RATE : await planRateFor(db, svc, customer, invoiceTotal);
+  return { prepayShare, invoiceTotal, chargedNothing, withdrawn, ...planRate };
 }
 
 /**

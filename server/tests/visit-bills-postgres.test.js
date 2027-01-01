@@ -6,7 +6,7 @@ const postgres = SKIP ? describe.skip : describe;
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const { randomUUID } = require('node:crypto');
-const { calculateJobCost } = require('../services/job-costing');
+const { calculateJobCost, revenueAsBilled } = require('../services/job-costing');
 const { recostNightly } = require('../services/job-cost-recost');
 
 jest.setTimeout(60000);
@@ -247,6 +247,24 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
     expect(await counted(discounted)).toBe(90);
   });
 
+  test('a refunded bill or year counts $0 the first time, on a Recalculate and for an amount recorded before', async () => {
+    const day = (scheduled_date) => ({ scheduled_date });
+    const billed = await visit(PEST, 100, day('2027-01-11'));
+    await record(billed, PEST, { service_date: '2027-01-11', revenue: 100 });
+    await bill(billed, [[PEST, 80]], { status: 'refunded', service_date: '2027-01-11' });
+    const [term, invoice] = [randomUUID(), await bill(null, [['12 months prepaid', 348]], { status: 'refunded' })];
+    await trx('annual_prepay_terms').insert({ id: term, customer_id, term_start: '2027-01-01', term_end: '2028-01-01', prepay_amount: 348, coverage_visit_count: 4, prepay_invoice_id: invoice, status: 'cancelled' });
+    await trx('invoices').where({ id: invoice }).update({ annual_prepay_term_id: term });
+    const covered = await visit(PEST, 100, { ...day('2027-01-12'), annual_prepay_term_id: term, prepaid_amount: 87, prepaid_method: 'annual_prepay_invoice' });
+    for (const id of [billed, covered]) {
+      expect(await counted(id)).toBe(0);
+      for (const options of [{ recomputeRevenue: true }, { keepRecordedRevenue: true }]) {
+        await calculateJobCost(id, trx, options);
+        expect(await stored(id)).toBe(0);
+      }
+    }
+  });
+
   test('one calculation reads nothing twice, for a priced, a free, a free but billed, an older and a record-billed visit', async () => {
     const priced = await visit(PEST, 100);
     await bill(priced, [[PEST, 100]]);
@@ -272,6 +290,24 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
       expect(reads.filter((read, index) => reads.indexOf(read) !== index)).toEqual([]);
       expect(reads.filter((read) => /"visit_billing_dispositions" where "scheduled_service_id"/.test(read))).toHaveLength(1);
       expect(reads.filter((read) => /"service_records" where "id"/.test(read) && read.includes(service_record_id) && id === recorded)).toEqual([]);
+    }
+  });
+
+  test('the bills of a visit whose bill was voided are read once to compare it, and its plan rate only when it has no price', async () => {
+    for (const [price, planReads] of [[100, 0], [null, 1]]) {
+      const id = await visit(PEST, price);
+      await record(id, PEST);
+      await bill(id, [[PEST, 80]]);
+      await counted(id);
+      await trx('invoices').where({ scheduled_service_id: id }).update({ status: 'void' });
+      const [svc, rec] = [await trx('scheduled_services').where({ id }).first(), await trx('service_records').where({ scheduled_service_id: id }).first()];
+      const reads = [];
+      const listen = ({ sql }) => reads.push(sql);
+      trx.on('query', listen);
+      expect(await revenueAsBilled(trx, svc, rec, { stored: 80, customer: { id: customer_id, monthly_rate: 29 } })).toMatchObject({ billed: price ?? 29, withdrawn: true });
+      trx.removeListener('query', listen);
+      for (const table of ['invoices', 'visit_billing_dispositions" where "scheduled_service_id']) expect(reads.filter((sql) => sql.startsWith('select') && sql.includes(`from "${table}"`))).toHaveLength(1);
+      expect(reads.filter((sql) => sql.includes('"customer_plan_rates"'))).toHaveLength(planReads);
     }
   });
 
@@ -381,11 +417,17 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
     beforeEach(() => gates.forEach((name) => { process.env[name] = 'true'; }));
     afterEach(() => gates.forEach((name, index) => { if (before[index] === undefined) delete process.env[name]; else process.env[name] = before[index]; }));
 
-    const paidYear = async (id) => {
+    const paidYear = async (id, stamp = {}) => {
       const [term, invoice] = [randomUUID(), await bill(null, [['12 months prepaid', 348]])];
       await trx('annual_prepay_terms').insert({ id: term, customer_id, term_start: '2027-01-01', term_end: '2028-01-01', prepay_amount: 348, coverage_visit_count: 4, prepay_invoice_id: invoice, status: 'active' });
       await trx('invoices').where({ id: invoice }).update({ annual_prepay_term_id: term });
-      await trx('scheduled_services').where({ id }).update({ annual_prepay_term_id: term });
+      await trx('scheduled_services').where({ id }).update({ annual_prepay_term_id: term, ...stamp });
+    };
+    const STAMP = { prepaid_amount: 87, prepaid_method: 'annual_prepay_invoice' };
+    const takeBack = async (id, status) => {
+      const { annual_prepay_term_id: term } = await trx('scheduled_services').where({ id }).first();
+      await trx('invoices').where({ annual_prepay_term_id: term }).update({ status });
+      await trx('annual_prepay_terms').where({ id: term }).update({ status: 'cancelled' });
     };
 
     test('counts again a visit whose year was paid after it was done, and writes the costs of one closed by hand', async () => {
@@ -410,26 +452,30 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
     // Every way a bill can reach a visit, by what became of the bill, by whose visit it is. Priced $100, billed $80 (a home), cut again at $70.
     // The visits were costed while the bill stood. [one visit, several homes, marked free, in a paid year]
     const CELLS = {
-      visit: { live: [80, 80, 80, 87], draft: [80, 80, 80, 87], void: [100, 100, 0, 87], refunded: [100, 100, 0, 87], replaced: [70, 70, 70, 87] },
-      record: { live: [80, 80, 80, 87], draft: [80, 80, 80, 87], void: [100, 100, 0, 87], refunded: [100, 100, 0, 87], replaced: [70, 70, 70, 87] },
-      line: { live: [80, 80, 80, 87], draft: [80, 80, 80, 87], void: [100, 100, 0, 87], refunded: [100, 100, 0, 87], replaced: [70, 70, 70, 87] },
+      visit: { live: [80, 80, 80, 87], draft: [80, 80, 80, 87], void: [100, 100, 0, 87], refunded: [0, 0, 0, 87], replaced: [70, 70, 70, 87] },
+      record: { live: [80, 80, 80, 87], draft: [80, 80, 80, 87], void: [100, 100, 0, 87], refunded: [0, 0, 0, 87], replaced: [70, 70, 70, 87] },
+      // An old service record that names no visit: alone it is its visit's bill, with other homes on it nobody can say.
+      oldRecord: { live: [80, 100, 80, 87], draft: [80, 100, 80, 87], void: [100, 100, 0, 87], refunded: [0, 100, 0, 87], replaced: [70, 100, 70, 87] },
+      line: { live: [80, 80, 80, 87], draft: [80, 80, 80, 87], void: [100, 100, 0, 87], refunded: [0, 0, 0, 87], replaced: [70, 70, 70, 87] },
       // By its day and its words: two homes of one service answer to the same line, so neither takes it.
-      day: { live: [80, 100, 80, 87], draft: [80, 100, 80, 87], void: [100, 100, 0, 87], refunded: [100, 100, 0, 87], replaced: [70, 100, 70, 87] },
+      day: { live: [80, 100, 80, 87], draft: [80, 100, 80, 87], void: [100, 100, 0, 87], refunded: [0, 100, 0, 87], replaced: [70, 100, 70, 87] },
       none: { live: [100, 100, 0, 87], draft: [100, 100, 0, 87], void: [100, 100, 0, 87], refunded: [100, 100, 0, 87], replaced: [100, 100, 0, 87] },
     };
     const WHOSE = ['one', 'homes', 'free', 'year'];
     const cut = async (link, ids, amount, status) => {
-      const { id: service_record_id } = await trx('service_records').where({ scheduled_service_id: ids[0] }).first('id');
-      const at = { visit: [ids[0], {}], record: [null, { service_record_id }], line: [null, {}], day: [null, {}], none: [null, { service_date: '2027-01-02' }] }[link];
+      const { id: service_record_id } = await trx('service_records').where({ customer_id, scheduled_service_id: link === 'oldRecord' ? null : ids[0] }).first('id');
+      const at = { visit: [ids[0], {}], record: [null, { service_record_id }], oldRecord: [null, { service_record_id }], line: [null, {}], day: [null, {}], none: [null, { service_date: '2027-01-02' }] }[link];
       const lines = ids.map((id) => ({ description: PEST, quantity: 1, unit_price: amount, amount, ...(link === 'line' ? { scheduled_service_id: id } : {}) }));
       const invoice = await bill(at[0], ids.map(() => [PEST, amount]), { ...at[1], status, line_items: JSON.stringify(lines) });
-      if (['visit', 'record'].includes(link)) for (const id of ids.slice(1)) await trx('visit_billing_dispositions').insert({ scheduled_service_id: id, disposition: 'billed_elsewhere', invoice_id: invoice }).onConflict('scheduled_service_id').merge();
+      if (['visit', 'record', 'oldRecord'].includes(link)) for (const id of ids.slice(1)) await trx('visit_billing_dispositions').insert({ scheduled_service_id: id, disposition: 'billed_elsewhere', invoice_id: invoice }).onConflict('scheduled_service_id').merge();
       return invoice;
     };
     const cell = async (link, state, whose) => {
       customer_id = randomUUID(); // bills are read by customer
       await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142', monthly_rate: 29 });
-      const ids = [await made(PEST, 100), ...(whose === 'homes' ? [await made(PEST, 100), await made(PEST, 100)] : [])];
+      const own = link === 'oldRecord' ? await visit(PEST, 100, { scheduled_date: '2027-01-09' }) : await made(PEST, 100); // alone on its day, so its record is found
+      if (link === 'oldRecord') await record(null, PEST, { service_date: '2027-01-09' });
+      const ids = [own, ...(whose === 'homes' ? [await made(PEST, 100), await made(PEST, 100)] : [])];
       if (whose === 'free') await settle(ids[0], 'intentionally_free');
       if (whose === 'year') await paidYear(ids[0]);
       const invoice = await cut(link, ids, 80, 'paid');
@@ -508,10 +554,23 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
         visits: () => [made(PEST, null)], costed: async ([id]) => { await trx('service_records').where({ scheduled_service_id: id }).update({ revenue: 44 }); await bill(id, [[PEST, 80]], { status: 'void' }); },
         then: () => {}, counts: [44],
       },
-      'a paid year taken back': {
-        visits: () => [made(PEST, 100)], costed: ([id]) => paidYear(id),
-        then: async ([id]) => { const { annual_prepay_term_id: term } = await trx('scheduled_services').where({ id }).first(); await trx('invoices').where({ annual_prepay_term_id: term }).update({ status: 'refunded' }); await trx('annual_prepay_terms').where({ id: term }).update({ status: 'cancelled' }); },
-        counts: [100],
+      'a paid year voided': { visits: () => [made(PEST, 100)], costed: ([id]) => paidYear(id, STAMP), then: ([id]) => takeBack(id, 'void'), counts: [100] },
+      'a paid year refunded': { visits: () => [made(PEST, 100)], costed: ([id]) => paidYear(id, STAMP), then: ([id]) => takeBack(id, 'refunded'), counts: [0] },
+      'a paid year refunded, and no stamp on the visit': { visits: () => [made(PEST, 100)], costed: ([id]) => paidYear(id), then: ([id]) => takeBack(id, 'refunded'), counts: [100] },
+      'a paid year refunded, and the visit billed since': {
+        visits: () => [made(PEST, 100)], costed: ([id]) => paidYear(id, STAMP), then: async ([id]) => { await takeBack(id, 'refunded'); await bill(id, [[PEST, 95]]); }, counts: [95],
+      },
+      'a bill refunded, and no price': {
+        visits: () => [made(PEST, null)], costed: ([id]) => bill(id, [[PEST, 80]]),
+        then: ([id]) => trx('invoices').where({ scheduled_service_id: id }).update({ status: 'refunded' }), counts: [0],
+      },
+      'a bill refunded, with a setup fee bill still standing': {
+        visits: () => [made(PEST, 100)], costed: ([id]) => bill(id, [[PEST, 80]]),
+        then: async ([id]) => { await trx('invoices').where({ scheduled_service_id: id }).update({ status: 'refunded' }); await bill(id, FEE); }, counts: [0],
+      },
+      'only the setup fee refunded': {
+        visits: () => [made(PEST, 100)], costed: ([id]) => bill(id, FEE),
+        then: ([id]) => trx('invoices').where({ scheduled_service_id: id }).update({ status: 'refunded' }), counts: [100],
       },
       'two cost rows': {
         visits: () => [made(PEST, 90)],

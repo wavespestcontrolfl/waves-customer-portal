@@ -15,7 +15,8 @@ const { dateOnlyString } = require('../utils/date-only');
 const { firstApplicationVisits } = require('./estimate-first-application-invoice');
 
 // Invoice statuses that bill nothing (annual-prepay-invoice-statuses.js).
-const INVOICE_NO_REVENUE_STATUSES = ['void', 'voided', 'cancelled', 'canceled', 'refunded'];
+const WITHDRAWN = ['void', 'voided', 'cancelled', 'canceled']; // a mistake, or replaced: the visit goes back to its price
+const REFUNDED = 'refunded'; // all of the money given back: the visit counts $0. A part given back leaves the bill paid, and it counts in full.
 // A one-time setup, membership or onboarding fee is not the visit's service revenue. Real descriptions:
 // "WaveGuard Membership — one-time setup", "One-time setup fee", "setup fee — waived ...". Tax is never a line.
 const INVOICE_NON_SERVICE_LINE_RE = /set[- ]?up|onboarding|membership fee|enrollment fee|\btax\b/i;
@@ -265,7 +266,9 @@ function splitBill(bill, { owner, visits, visitOfRecord, sameDay = null }) {
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i; // a line's ids are free text
 
 // Who is on each bill: the visit it is linked to (itself or through its service record), the ones the office named on it in
-// Billing Recovery, the ones its plan's first bill covers, and the ones its lines name.
+// Billing Recovery, the ones its plan's first bill covers, and the ones its lines name. An old service record may name no visit: only the
+// visit that answers to it knows it is its own. So a bill on such a record and on anyone else, with a charge that
+// names no visit, does not say (unsure), whichever visit asks.
 async function visitsOnBills(db, bills, svc, record) {
   const ids = bills.map((bill) => bill.id);
   const lines = new Map(bills.map((bill) => [bill.id, usableServiceLines(parseInvoiceLines(bill))]));
@@ -273,14 +276,20 @@ async function visitsOnBills(db, bills, svc, record) {
   const unread = [...new Set(recordIds)].filter((id) => id !== record?.id);
   const records = unread.length ? await db('service_records').whereIn('id', unread).select('id', 'scheduled_service_id') : [];
   const visitOfRecord = new Map([...records.map((row) => [row.id, row.scheduled_service_id]), ...(record?.id ? [[record.id, svc.id]] : [])]);
+  const namesNoVisit = new Set([...records, ...(record?.id ? [record] : [])].filter((row) => !row.scheduled_service_id).map((row) => row.id));
   const named = await db('visit_billing_dispositions').whereIn('invoice_id', ids).select('invoice_id', 'scheduled_service_id');
   const first = await firstApplicationVisits(db, bills);
   const on = new Map(bills.map((bill) => {
-    const owner = bill.scheduled_service_id || visitOfRecord.get(bill.service_record_id) || (bill.service_record_id ? `rec:${bill.service_record_id}` : null);
+    const byRecord = bill.scheduled_service_id ? null : bill.service_record_id; // the bill's own link comes first
+    const owner = bill.scheduled_service_id || visitOfRecord.get(byRecord) || (byRecord ? `rec:${byRecord}` : null);
     const bucketMap = buildClientIdBucketMap(lines.get(bill.id));
     const tagged = lines.get(bill.id).map((li) => lineOwnVisitId(li, bucketMap) || visitOfRecord.get(li.service_record_id));
     const others = [named, first].flatMap((rows) => rows.filter((row) => row.invoice_id === bill.id).map((row) => row.scheduled_service_id));
-    return [bill.id, { owner, linked: [owner, visitOfRecord.get(bill.service_record_id), ...others].filter(Boolean), tagged: tagged.filter(Boolean), sameDay: new Map() }];
+    const linked = [owner, ...others].filter(Boolean);
+    const charges = billBuckets(bill);
+    const nameless = [byRecord, ...lines.get(bill.id).map((li) => li.service_record_id)].filter((id) => namesNoVisit.has(id));
+    const everyone = new Set([...linked, ...tagged, ...nameless.map((id) => visitOfRecord.get(id) || `rec:${id}`)].filter(Boolean));
+    return [bill.id, { owner, linked, tagged: tagged.filter(Boolean), sameDay: new Map(), unsure: nameless.length > 0 && everyone.size > 1 && !(charges.length && charges.every((charge) => !isUntagged(charge))) }];
   }));
   const wanted = [...new Set([...on.values()].flatMap(({ linked, tagged }) => [...linked, ...tagged]))].filter((id) => id !== svc.id && UUID.test(id));
   const rows = wanted.length ? await db('scheduled_services').whereIn('id', wanted).select('*') : [];
@@ -329,7 +338,7 @@ async function billsAround(db, svc, record, disposition) {
 const chargeKey = ({ cents, lines }, svc) => JSON.stringify([cents, ...lines.map((line) => [
   lineIsForService(line, svc) ? 'its own service' : String(line.description || '').trim().toLowerCase(), ...(lines.length > 1 ? [signedLineAmount(line)] : [])].join(' ')).sort()]);
 
-const NO_BILL = { total: null, othersCharged: false, withdrawn: [] };
+const NO_BILL = { total: null, chargedNothing: false, withdrawn: [] };
 
 // The visit's share of each of these bills, by charge, and whether they charged anyone. A bill found only by its day and its words
 // (addSameDayVisits) counts when no other of them is the visit's.
@@ -339,7 +348,8 @@ function chargesOn(bills, svc, { on, known, visitOfRecord }) {
   const charges = new Map();
   let anyoneCharged = false;
   for (const bill of sure.length ? sure : isOn(({ sameDay: guessed }) => [...guessed.values()])) {
-    const { owner, linked, tagged, sameDay: guessed } = on.get(bill.id);
+    const { owner, linked, tagged, sameDay: guessed, unsure } = on.get(bill.id);
+    if (unsure) continue;
     const visits = [...new Set([...linked, ...tagged, ...guessed.values()])].sort().map((id) => known.get(id) || { id });
     const shares = splitBill(bill, { owner, visits, visitOfRecord, sameDay: linked.length ? null : guessed });
     const share = shares?.get(svc.id);
@@ -352,24 +362,32 @@ function chargesOn(bills, svc, { on, known, visitOfRecord }) {
 
 const sumOf = (amounts) => amounts.reduce((sum, amount) => sum + amount, 0);
 
+// Was the visit done under a paid year whose money was all given back since? A finished visit keeps the year's stamp; a refund clears it from
+// the visits still to come (clearPrepaidStampsForTerm), which bill as usual. So a visit with no stamp does not say, and is not taken for one.
+async function yearRefunded(db, svc) {
+  if (!svc.annual_prepay_term_id || !(Number(svc.prepaid_amount) > 0) || svc.prepaid_method !== require('./annual-prepay-renewals').ANNUAL_PREPAY_PREPAID_METHOD) return false;
+  return Boolean(await db('annual_prepay_terms as t').join('invoices as i', 'i.id', 't.prepay_invoice_id').where({ 't.id': svc.annual_prepay_term_id, 'i.status': REFUNDED }).first('t.id'));
+}
+
 /**
- * What the visit was billed: the sum of its shares of every live bill it is on.
+ * What the visit was billed: the sum of its shares of every live bill it is on; with none above $0, $0 when its bill or its year was refunded.
  * disposition: the visit's row when the caller has read it already.
- * @returns {Promise<{total:number|null, othersCharged:boolean, withdrawn:number[]}>} dollars (null = no live bill), whether its bills charged
- * only other visits, and what its void, cancelled or refunded bills gave it, each and together
+ * @returns {Promise<{total:number|null, chargedNothing:boolean, withdrawn:number[]}>} dollars (null = no bill decides), whether its bills leave
+ * it $0 (they charged only other visits, or the money was given back), and what its void or cancelled bills gave it, each and together
  */
 async function loadVisitBilled(db, svc, record, disposition) {
   try {
     const bills = await billsAround(db, svc, record, disposition === undefined ? await loadDisposition(db, svc) : disposition);
     const around = await visitsOnBills(db, bills, svc, record);
     await addSameDayVisits(db, bills, svc, around);
-    const stands = (bill) => !INVOICE_NO_REVENUE_STATUSES.includes(bill.status);
-    const live = chargesOn(bills.filter(stands), svc, around);
-    const gone = chargesOn(bills.filter((bill) => !stands(bill)), svc, around).charges;
+    const chargesOf = (among) => chargesOn(bills.filter((bill) => among(bill.status)), svc, around);
+    const live = chargesOf((status) => status !== REFUNDED && !WITHDRAWN.includes(status));
+    const gone = chargesOf((status) => WITHDRAWN.includes(status)).charges;
     const total = sumOf(live.charges);
+    const chargedNothing = total === 0 && (live.anyoneCharged || chargesOf((status) => status === REFUNDED).anyoneCharged || await yearRefunded(db, svc));
     return {
-      total: live.charges.length ? total / 100 : null,
-      othersCharged: live.anyoneCharged && total === 0,
+      total: live.charges.length || chargedNothing ? total / 100 : null,
+      chargedNothing,
       withdrawn: gone.length ? [...gone, sumOf(gone)].map((cents) => cents / 100) : [],
     };
   } catch (err) {
