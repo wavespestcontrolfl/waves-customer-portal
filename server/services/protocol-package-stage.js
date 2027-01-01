@@ -103,21 +103,20 @@ async function packageSeriesOf(dbh, visits) {
 }
 
 // visit: { id, recurring_parent_id, recurring_ongoing }.
-async function isLaterPackageVisit(dbh, visit, { protocols = null, series: known = null } = {}) {
+async function isLaterPackageVisit(dbh, visit, { protocols = null, series: known } = {}) {
   if (!dbh || visit?.id == null || visit.recurring_ongoing !== false) return false;
   const seriesId = seriesIdOf(visit);
-  const rows = known ? known.get(seriesId) : await readSeries(dbh, [seriesId]);
-  const series = Array.isArray(rows) ? rows : [];
+  const series = (known || new Map([[seriesId, await readSeries(dbh, [seriesId])]])).get(seriesId).filter((row) => row.recurring_ongoing === false);
   if (series.length < 2) return false;
   const self = series.find((row) => String(row.id) === String(visit.id));
-  if (!self || self.recurring_ongoing !== false) return false;
+  if (!self) return false;
   const protocolSet = protocols || require('../config/protocols.json');
   const own = packageStageOf(self, protocolSet);
   if (!own) return false;
   const ownDay = dayOf(self.scheduled_date);
   if (!ownDay) return false;
   return series.some((row) => {
-    if (String(row.id) === String(self.id) || row.recurring_ongoing !== false) return false;
+    if (String(row.id) === String(self.id)) return false;
     if (!VISIT_STANDS.has(String(row.status || '').toLowerCase())) return false;
     const day = dayOf(row.scheduled_date);
     if (!day || day >= ownDay) return false;
