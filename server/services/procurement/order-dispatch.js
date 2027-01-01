@@ -94,7 +94,7 @@ const GATE = 'GATE_AUTO_ORDER';
 const SOURCE_AUTO_INVENTORY = 'auto_inventory';
 // A cart line: a technician's, inside the weekly limit or approved by the office, or the office's own (tech-cart.js).
 const SOURCE_CART_ORDER = 'cart_order';
-const { exceptDrafts } = require('./live-restock-request');
+const { exceptDrafts, exceptSplitRest } = require('./live-restock-request');
 const DISPATCHABLE_SOURCES = ['auto_reorder', SOURCE_AUTO_INVENTORY, SOURCE_CART_ORDER];
 const RESTOCK_TAB = '/admin/inventory?tab=restock';
 // Ledger outcomes AFTER the vendor call was dispatched: the order may or does
@@ -973,7 +973,7 @@ async function cancelAtClaim(trx, { request, product, m, ineligible }) {
  * the reconciliation.
  */
 async function lockedProductGuards(trx, { request }) {
-  const siblings = exceptDrafts(trx('product_restock_requests').where({ product_id: request.product_id }).whereIn('status', ['open', 'ordered'])).whereNot('id', request.id);
+  const siblings = exceptSplitRest(exceptDrafts(trx('product_restock_requests').where({ product_id: request.product_id }).whereIn('status', ['open', 'ordered'])), [request.id]).whereNot('id', request.id);
   // A second technician asking for the product, before or after the office decides, does not stop the order already approved:
   // that one never goes through the portal beside this one (tech-cart.js comingFrom).
   if (request.source === SOURCE_CART_ORDER) siblings.whereRaw("metadata->'cart' IS NULL");
