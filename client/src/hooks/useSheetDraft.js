@@ -65,7 +65,7 @@ export function createSheetDraft({ service, operatorId }) {
   const visit = visitOf(service);
   const parts = new Map(); // name -> () => what changed, or undefined
   const listeners = new Set();
-  const pages = new Set(); // the drafts of the other visits on this sheet
+  const pages = new Set(); // the drafts of the other visits on this sheet, one left open and off the sheet too
   // A visit put back by Undo opens on what was sent, and with nobody signed in there is no one to keep it for.
   let off = !service?.id || !operator || Boolean(service.restoredFromUndo);
   let sent = false;
@@ -136,7 +136,7 @@ export function createSheetDraft({ service, operatorId }) {
     drop,
     // "Discard & close": what was entered on the sheet's other pages goes too.
     discard: () => { drop(); pages.forEach((page) => page.drop()); },
-    addPage: (page) => { pages.add(page); return () => pages.delete(page); },
+    addPage: (page) => { pages.add(page); },
     subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     status: () => status,
   };
@@ -171,7 +171,7 @@ export function useSheetDraft(options) {
 export function usePageDraft(options) {
   const sheet = useContext(SheetDraftContext);
   const draft = useSheetDraft(options);
-  useEffect(() => sheet?.addPage(draft), [sheet, draft]);
+  useEffect(() => { sheet?.addPage(draft); }, [sheet, draft]);
   return draft;
 }
 

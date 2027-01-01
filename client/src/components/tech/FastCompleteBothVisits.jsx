@@ -18,6 +18,7 @@ import { lazyPanel } from '../LazyPanel';
 import { ActionFeedback, Button } from '../ui';
 import { GuidedQueueClearer } from './FastCompletePhotoSlots';
 import { CollectPayment, SentSummary } from './FastCompleteReport';
+import useVisitAssessment from '../../hooks/useVisitAssessment';
 import { useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { NO_PART } from './useStopPart';
 
@@ -92,9 +93,11 @@ function useBaitPlace(bait, { request, operatorId, useContext }) {
     invoiceFields: visit && completionInvoiceFields(visit),
   });
   useClearLawnDraftOnSave(visit?.typedType === LAWN ? visit : null, submission);
+  // Held here, above its page and the finished screen: an assessment still building when its page goes is the same paid build after.
+  const assessment = useVisitAssessment(visit?.id, request);
   // Its completion, once the pest visit's send holds one.
   const bodyRef = useRef(null);
-  return { bait, ctx, choice, setChoice, visit, setSaved, submission, bodyRef, request };
+  return { bait, ctx, choice, setChoice, visit, setSaved, submission: { ...submission, assessment }, bodyRef };
 }
 
 /** The sheet's context for every visit, and each bait station visit's own send. */
@@ -170,7 +173,7 @@ export function useBothSubmissions({ places }, own) {
       return extras.length ? { ...pest, alsoFinish: extras } : pest;
     }, ...rest),
     forms: Object.fromEntries(FORM_VISIT_TYPES.map((type) => [type, places[PLACES.indexOf(type)].submission])),
-    baits: known.map(({ visit, submission, bodyRef, request }) => ({ visit, submission, request, sent: !!bodyRef.current })),
+    baits: known.map(({ visit, submission, bodyRef }) => ({ visit, submission, sent: !!bodyRef.current })),
   };
 }
 
@@ -400,7 +403,7 @@ function BaitVisitProblem({ name, submission }) {
 export const baitVisitsWait = (baits) => (baits || []).some(({ visit, submission, sent }) => sent
   && (!submission.done || visit.typedType === ASSESSMENT || !!finishedVisitNeeds(submission.done.response, { visitId: visit.id, collects: !collectibleBill(submission.done.response)?.linkWent })));
 
-function BaitVisitResult({ bait: { visit, submission, request, sent }, onPaymentOpen }) {
+function BaitVisitResult({ bait: { visit, submission, sent }, onPaymentOpen }) {
   const name = nameOf(visit);
   if (!sent) return <p className="tech-visit-muted">{`${name} is still open.`}</p>;
   if (submission.done) {
@@ -409,7 +412,7 @@ function BaitVisitResult({ bait: { visit, submission, request, sent }, onPayment
         {hasForm(visit) && visit.typedType !== LAWN && <GuidedQueueClearer serviceId={visit.id} response={submission.done.response} />}
         <SentSummary result={submission.done.response} />
         <CollectPayment result={submission.done.response} service={visit} onPaymentOpen={onPaymentOpen} opens={false} />
-        {visit.typedType === ASSESSMENT && <Suspense fallback={null}><SendAssessment serviceId={visit.id} request={request} /></Suspense>}
+        {visit.typedType === ASSESSMENT && <Suspense fallback={null}><SendAssessment submission={submission} /></Suspense>}
       </>
     );
   }

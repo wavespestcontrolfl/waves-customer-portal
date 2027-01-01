@@ -37,7 +37,7 @@ const SERVICE = {
 };
 const NOTE = 'Ghost ants by the kitchen, sprayed around the outside.';
 
-function makeRequest({ photos = [[]], offer = {}, pestComplete = async () => ({ success: true }) } = {}) {
+function makeRequest({ photos = [[]], offer = {}, build = async () => ({ success: true, id: 'assess-1', type: 'lawn' }), pestComplete = async () => ({ success: true }) } = {}) {
   const calls = [];
   const replies = [
     ['svc-pest/pest-recap/context', () => ({
@@ -50,7 +50,7 @@ function makeRequest({ photos = [[]], offer = {}, pestComplete = async () => ({ 
     ['/blog-posts', () => ({ available: false, posts: [] })],
     ['/consultations/svc-a/estimate', () => ({ estimate: { state: 'none' } })],
     ['/photo-assessments/visit/svc-a/photos', () => offer],
-    ['/photo-assessments/lawn', () => ({ success: true, id: 'assess-1', type: 'lawn' })],
+    ['/photo-assessments/lawn', () => build()],
     ['/services/svc-a/photos', () => {
       const next = photos.length > 1 ? photos.shift() : photos[0];
       if (next === 'down') throw new Error('offline');
@@ -178,6 +178,30 @@ describe('beside a pest visit', () => {
     await open(makeRequest({ offer: { enabled: true, photos: [PHOTO], max_photos: 5, on_site: true } }));
     fireEvent.click(await page().findByRole('button', { name: 'Build lawn assessment' }));
     await screen.findByRole('button', { name: 'Leave open: Waves Assessment' });
+  });
+
+  test.each([
+    ['the stop is finished', async () => {
+      await toReport();
+      await press('Send and finish');
+      await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+      return within(await screen.findByRole('region', { name: 'Send assessment' }, { timeout: 5000 }));
+    }, 'Review and send'],
+    ['the visit is left open and added back', async () => {
+      await press('Leave open: Waves Assessment');
+      await press('Add back: Waves Assessment');
+      return within(await page().findByRole('region', { name: 'Photo assessment' }, { timeout: 5000 }));
+    }, 'Review assessment'],
+  ])('one still building when %s is not built, or paid for, twice', async (_, leave, review) => {
+    let land;
+    const request = makeRequest({ offer: { enabled: true, photos: [PHOTO], max_photos: 5, on_site: true }, build: () => new Promise((resolve) => { land = () => resolve({ success: true, id: 'assess-1', type: 'lawn' }); }) });
+    await open(request);
+    fireEvent.click(await page().findByRole('button', { name: 'Build lawn assessment' }));
+    const section = await leave();
+    expect(section.getByRole('button', { name: /Build lawn assessment/ }).disabled).toBe(true);
+    land();
+    await section.findByRole('link', { name: review });
+    expect(request.mock.calls.filter(([path]) => path.endsWith('/photo-assessments/lawn'))).toHaveLength(1);
   });
 
   test('closed while the pest visit is still sending: its saved copy opens the assessment’s own sheet', async () => {

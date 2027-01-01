@@ -5,13 +5,12 @@
 import React, { useEffect } from 'react';
 import { SheetDraftContext, usePageDraft } from '../../hooks/useSheetDraft';
 import { usePhotoManager } from './FastCompleteParts';
-import { AssessmentForm, VisitAssessment, useVisitAssessment } from './FastCompleteAssessmentSheet';
+import { AssessmentForm, VisitAssessment } from './FastCompleteAssessmentSheet';
 import TechServicePhotosModal from './TechServicePhotosModal';
 
 export function AssessmentStopPage({ service, request, operatorId, submission, locked, isMobile: _phone, dictationPending, onDictationPending, products: _own, onOverlay, ...stop }) {
   // The visit's own draft, the one its own sheet keeps.
   const draft = usePageDraft({ service, operatorId, submission });
-  const assessment = useVisitAssessment(service.id, request);
   const photos = usePhotoManager(service);
   // The photos open over the whole sheet.
   const { isOpen, close } = photos;
@@ -24,13 +23,13 @@ export function AssessmentStopPage({ service, request, operatorId, submission, l
   return (
     <div onInputCapture={touch} onChangeCapture={touch} onClickCapture={touch}>
       <SheetDraftContext.Provider value={draft}>
-        <AssessmentForm stop={stop} service={service} request={request} submission={submission} locked={locked} photos={photos} assessment={assessment} dictationPending={dictationPending} onDictationPending={onDictationPending} />
+        <AssessmentForm stop={stop} service={service} request={request} submission={submission} locked={locked} photos={photos} assessment={submission.assessment} dictationPending={dictationPending} onDictationPending={onDictationPending} />
       </SheetDraftContext.Provider>
     </div>
   );
 }
 
 /** As on its own saved view: built from the finished visit's photos, then reviewed and sent. */
-export function SendAssessment({ serviceId, request }) {
-  return <VisitAssessment title="Send assessment" assessment={useVisitAssessment(serviceId, request)} />;
+export function SendAssessment({ submission }) {
+  return <VisitAssessment title="Send assessment" assessment={submission.assessment} />;
 }
