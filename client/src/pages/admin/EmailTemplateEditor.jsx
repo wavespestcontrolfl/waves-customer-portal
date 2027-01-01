@@ -1,5 +1,6 @@
 // admin-ui-standard: v1
 import ActionSlider from "../../components/admin/ActionSlider";
+import { categoryLabel } from "./SmsTemplateList";
 import { Badge, Button, Card, CardBody, CardHeader, CardTitle, Input, Select, Tab, TabList, TabPanel, Tabs, Textarea } from "../../components/ui";
 
 export function asArray(value) {
@@ -21,6 +22,8 @@ function Field({ id, label, children }) {
     </div>
   );
 }
+
+export const blockWord = (type) => (type === "cta" ? "Button" : categoryLabel(type));
 
 const TABS = [["write", "Write"], ["preview", "Preview"], ["settings", "Settings"]];
 
@@ -79,10 +82,10 @@ export function EmailWritePane({ versions, versionId, onVersion, variables, draf
               {canEdit ? null : <span>Create a draft to edit</span>}
             </div>
             {canEdit ? children : (
-              <div className="space-y-2">
+              <div className="divide-x-0 divide-y divide-solid divide-zinc-200">
                 {draft.blocks.map((block, index) => (
-                  <div key={index} className="rounded-sm border-hairline border-zinc-200 p-3 text-14 text-ink-secondary">
-                    <Badge tone="neutral">{block.type}</Badge>
+                  <div key={index} className="py-3 text-14 text-ink-secondary">
+                    <Badge tone="neutral">{blockWord(block.type)}</Badge>
                     <div className="mt-2 whitespace-pre-wrap">{blockText(block)}</div>
                   </div>
                 ))}
