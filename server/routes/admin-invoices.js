@@ -4108,11 +4108,9 @@ const paymentPlanCreateHandler = async (req, res, next) => {
       if (!held) await trx('customers').where({ id: planCustomerId }).forUpdate().first('id');
       const live = held || await trx('invoices').where({ id }).forUpdate().first();
       assertInvoiceCollectible(live);
-      if (live.customer_id !== planCustomerId || live.payer_id) return false; // Somebody else's bill by now.
-      const planNow = await trx('payment_plans')
-        .where({ id: paymentPlan.id })
-        .first('status');
-      return !!(planNow && planNow.status === 'active') && sameAddress(trx);
+      const theirs = live.customer_id === planCustomerId && !live.payer_id; // Not somebody else's bill by now.
+      const planNow = await trx('payment_plans').where({ id: paymentPlan.id, status: 'active' }).first('id');
+      return !!(theirs && planNow) && sameAddress(trx);
     }).catch(() => false);
     const emailResult = await planStillActive()
       ? await PaymentLifecycleEmail.sendPaymentPlanConfirmed({
