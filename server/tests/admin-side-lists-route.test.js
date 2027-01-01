@@ -62,6 +62,18 @@ it.each([
   expect(asked).toEqual([]);
 });
 
+it('starts with the quick lists, four at a time, whatever order they are asked in', async () => {
+  const held = [];
+  answer = (path, res) => { held.push(() => res.json({ path })); };
+  const slow = ['/admin/schedule/recurring-alerts', '/admin/command-center/stale-visits?limit=200&offset=0', '/admin/schedule/forgotten-money', '/admin/dispatch/alerts'];
+  const response = ask([...slow, HOLD, CALLERS, '/tech/truck-day/ready']);
+  await new Promise((resolve) => { setTimeout(resolve, 150); });
+  expect(asked.map(({ path }) => path).sort()).toEqual([CALLERS, HOLD, '/tech/truck-day/ready', '/admin/dispatch/alerts'].sort());
+  answer = (path, res) => res.json({ path });
+  held.forEach((send) => send());
+  expect(await linesOf(await response)).toHaveLength(7);
+});
+
 it('a list asked for twice is read once', async () => {
   expect(await linesOf(await ask([HOLD, HOLD]))).toHaveLength(1);
 });

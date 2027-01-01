@@ -10,9 +10,9 @@ const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const SILENT_MS = 5000;
 // The same list as server/routes/admin-side-lists.js (joinedReads.test.js compares them).
 const LISTS = new Set([
-  '/admin/schedule/reminders', '/admin/schedule/held-visits', '/admin/schedule/unassigned', '/admin/schedule/recurring-alerts',
-  '/admin/schedule/forgotten-money', '/admin/schedule/on-hold', '/admin/command-center/stale-visits', '/admin/dispatch/alerts',
-  '/admin/inventory/order-cart', '/admin/inventory/tech-cart', '/tech/follow-ups', '/tech/truck-day/ready',
+  '/tech/truck-day/ready', '/admin/schedule/held-visits', '/admin/schedule/reminders', '/admin/schedule/unassigned',
+  '/admin/schedule/on-hold', '/admin/inventory/order-cart', '/admin/inventory/tech-cart', '/tech/follow-ups',
+  '/admin/dispatch/alerts', '/admin/schedule/forgotten-money', '/admin/command-center/stale-visits', '/admin/schedule/recurring-alerts',
 ]);
 
 // A plain read of one of them: nothing of its own (a body, headers, a signal) to carry.

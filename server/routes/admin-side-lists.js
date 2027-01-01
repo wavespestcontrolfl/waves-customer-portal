@@ -11,15 +11,17 @@ const { sendReads } = require('../services/joined-reads');
 
 // Together they stay under 10 database connections.
 const AT_ONCE = 4;
-const LISTS = new Set([
-  '/admin/schedule/reminders', '/admin/schedule/held-visits', '/admin/schedule/unassigned', '/admin/schedule/recurring-alerts',
-  '/admin/schedule/forgotten-money', '/admin/schedule/on-hold', '/admin/command-center/stale-visits', '/admin/dispatch/alerts',
-  '/admin/inventory/order-cart', '/admin/inventory/tech-cart', '/tech/follow-ups', '/tech/truck-day/ready',
-]);
-const isList = (path) => typeof path === 'string' && LISTS.has(path.split('?')[0]);
+// Quick ones first, so that none of them waits behind a slow one.
+const LISTS = [
+  '/api/tech/truck-day/ready', '/api/admin/schedule/held-visits', '/api/admin/schedule/reminders', '/api/admin/schedule/unassigned',
+  '/api/admin/schedule/on-hold', '/api/admin/inventory/order-cart', '/api/admin/inventory/tech-cart', '/api/tech/follow-ups',
+  '/api/admin/dispatch/alerts', '/api/admin/schedule/forgotten-money', '/api/admin/command-center/stale-visits', '/api/admin/schedule/recurring-alerts',
+];
+const placeOf = (path) => (typeof path === 'string' ? LISTS.indexOf(`/api${path.split('?')[0]}`) : -1);
 
 router.get('/', adminAuthenticate, requireTechOrAdmin, (req, res) => {
-  const reads = [...new Set([req.query.ask].flat())].filter(isList).slice(0, LISTS.size);
+  const reads = [...new Set([req.query.ask].flat())].filter((path) => placeOf(path) >= 0)
+    .sort((a, b) => placeOf(a) - placeOf(b)).slice(0, LISTS.length);
   return sendReads(req, res, { reads, atOnce: AT_ONCE, tag: 'side-lists' });
 });
 

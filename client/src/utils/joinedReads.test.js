@@ -5,7 +5,7 @@ import { adminFetch } from './admin-fetch';
 
 const sourceList = (file) => {
   const source = readFileSync(new URL(file, import.meta.url), 'utf8');
-  return source.match(/const LISTS = new Set\(\[([\s\S]*?)\]\)/)[1].match(/'([^']+)'/g);
+  return source.match(/const LISTS = (?:new Set\()?\[([\s\S]*?)\]/)[1].match(/'[^']+'/g).map((path) => path.replace("'/api/", "'/"));
 };
 const json = (body, status = 200) => new Response(JSON.stringify(body), { status, headers: { 'Content-Type': 'application/json' } });
 const askedOf = (url) => new URL(url, 'https://portal.test').searchParams.getAll('ask');
