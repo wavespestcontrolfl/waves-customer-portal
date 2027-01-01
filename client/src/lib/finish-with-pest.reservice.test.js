@@ -1,4 +1,4 @@
-// The lawn re-service among a stop's visits with a page (lib/finish-with-pest.js).
+// The lawn re-service and the Waves Assessment among a stop's visits with a page (lib/finish-with-pest.js).
 import { describe, expect, test } from 'vitest';
 import { alsoFinishFields, noteNamesVisit, splitBothBodies, visitsBeside } from './finish-with-pest';
 
@@ -42,4 +42,34 @@ describe('the lawn re-service', () => {
   test.each([['Sprayed the weeds by the drive.', true], ['Pest re-service done, ants in the kitchen.', false], ['Fertilized the palms.', false]])(
     'with no other lawn visit there, "%s": %s', (note, named) => expect(noteNamesVisit('lawn_reservice', note, ['lawn_reservice', 'tree_shrub'])).toBe(named),
   );
+});
+
+describe('the Waves Assessment', () => {
+  const ASSESSMENT = {
+    ...STOP, id: 'a', serviceType: 'Waves Assessment', serviceTypeRaw: 'Waves Assessment', assessmentFastCompleteEnabled: true,
+    completionProfile: { serviceKey: 'lawn_inspection', category: 'inspection', projectBacked: false },
+  };
+  test('goes to the sheet before the lawns, as its own sheet is given it, and leads no stop', () => {
+    const { alsoFinish } = alsoFinishFields(PEST, [PEST, LAWN, ASSESSMENT, LAWN_RE, TREE], {});
+    expect(kinds({ alsoFinish })).toEqual([['ts', 'tree_shrub'], ['a', 'assessment'], ['lr', 'lawn_reservice'], ['lawn', 'lawn']]);
+    expect(alsoFinish[1]).toMatchObject({ routedServiceType: 'Waves Assessment', routedPropertyId: 'p1', completionProfile: { serviceKey: 'lawn_inspection' } });
+    expect(visitsBeside(ASSESSMENT, [ASSESSMENT, LAWN], {})).toEqual({});
+  });
+  test('takes none of the stop’s text, pay link or card choices, only its date', () => {
+    const { forms } = splitBothBodies({
+      products: [], sendCompletionSms: true, includePayLink: true, customerInteraction: 'home', requestReview: true, backfill: true, skipCardCharge: 'other',
+      alsoFinish: { hostId: 'pest', visits: [], forms: { assessment: { canSkipCard: false, body: { technicianNotes: 'x', sendCompletionSms: false, requestReview: false } } } },
+    });
+    expect(forms.assessment).toEqual({ technicianNotes: 'x', sendCompletionSms: false, requestReview: false, backfill: true });
+  });
+  test.each([
+    ['Did the assessment.', true, false, false],
+    ['Assessed the lawn, thin turf.', true, false, false],
+    ['Lawn assessment done.', true, false, false],
+    ['Fed the lawn.', false, false, true],
+    ['Did the lawn re-service.', false, true, false],
+  ])('"%s" beside both lawns', (note, ...named) => {
+    const all = ['assessment', 'lawn_reservice', 'lawn'];
+    expect(all.map((type) => noteNamesVisit(type, note, all))).toEqual(named);
+  });
 });

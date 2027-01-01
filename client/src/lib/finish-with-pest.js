@@ -8,6 +8,7 @@ import { fastCompleteSheetFor } from './dispatchCompletionRouting';
 import { wrapUpSheetFields } from './completion-billing-facts';
 import { isFastCompleteReportEligible, reportFlowFields } from './pest-fast-complete';
 import { stationStatusLabel } from './station-checks';
+import { assessmentSheetService } from '../pages/tech/assessmentSheetService';
 import { lawnSheetService } from '../pages/tech/lawnSheetService';
 import { shortFormSheetService } from '../pages/tech/shortFormSheetService';
 import { treeShrubSheetService } from '../pages/tech/treeShrubSheetService';
@@ -39,6 +40,7 @@ export const STATION_VISIT_TYPES = Object.keys(STATION_VISITS);
 export const LAWN = 'lawn';
 export const TREE_SHRUB = 'tree_shrub';
 export const LAWN_RESERVICE = 'lawn_reservice';
+export const ASSESSMENT = 'assessment';
 // In page order. The lawn is last: its Confirm photos takes the place of Done. Each kind's key is the sheet it opens
 // (fastCompleteSheetFor). `named`: what a technician says of it. `sentAs`: as its own sheet sends it, which a saved copy is opened and refused by.
 const FORM_VISITS = {
@@ -62,6 +64,11 @@ const FORM_VISITS = {
     word: 'Tree & shrub', serviceOf: treeShrubSheetService, sentAs: { serviceLine: 'tree_shrub' },
     // "Ants on the palm" is the pest visit's, so a plant counts only as what was fed or drenched.
     named: /\btrees?\s*(?:and|&|\+)\s*shrubs?\b|\b(?:fed|fertili[sz]\w*|drench\w*)\s+(?:\w+\s+){0,2}(?:trees?|shrubs?|palms?|hedges?|ornamentals?)\b/i,
+  },
+  // Internal: the customer gets no text for it, so it takes none of the stop's text, pay link or card choices (`noText`).
+  [ASSESSMENT]: {
+    word: 'Assessment', serviceOf: assessmentSheetService, sentAs: { sheet: 'assessment' }, noText: true,
+    named: /\bassess(?:ed|ments?)\b/i,
   },
   // Free, so its text carries no pay link, whatever the stop's other visits send (`noPayLink`).
   [LAWN_RESERVICE]: {
@@ -88,11 +95,14 @@ const NAMED = {
   termite_bait_station: /\b(?:termites?|trelona)\b/i,
   ...Object.fromEntries(Object.entries(FORM_VISITS).map(([type, { named }]) => [type, named])),
 };
-// "Fertilized the palms" names no lawn. Nor, with both there, does "did the lawn re-service"; with no other lawn visit there, any lawn work is the re-service's.
+// "Fertilized the palms" names no lawn. Nor does "did the lawn re-service" or "assessed the lawn", with that visit there too.
+// With no other lawn visit there, any lawn work is the re-service's.
 function namesForm(type, sentence, beside) {
-  const lawnOf = (said) => NAMED[LAWN].test(said.replace(NAMED[TREE_SHRUB], ''));
-  if (type === LAWN) return lawnOf(beside.includes(LAWN_RESERVICE) ? sentence.replace(NAMED[LAWN_RESERVICE], '') : sentence);
-  return NAMED[type].test(sentence) || (type === LAWN_RESERVICE && !beside.includes(LAWN) && lawnOf(sentence));
+  const assessed = beside.includes(ASSESSMENT) && NAMED[ASSESSMENT].test(sentence);
+  const others = type === LAWN && beside.includes(LAWN_RESERVICE) ? [TREE_SHRUB, LAWN_RESERVICE] : [TREE_SHRUB];
+  const namesLawn = () => !assessed && NAMED[LAWN].test(others.reduce((said, other) => said.replace(NAMED[other], ''), sentence));
+  if (type === LAWN) return namesLawn();
+  return NAMED[type].test(sentence) || (type === LAWN_RESERVICE && !beside.includes(LAWN) && namesLawn());
 }
 const STATIONS = /\bstations?\b/i;
 const NOT_DONE = /\b(?:did ?n[o'’]?t|could ?n[o'’]?t|could not)\s+(?:do|get to|finish|service)\b|\bskip(?:ped|ping)?\b|\bnot done\b/i;
@@ -190,8 +200,10 @@ const SHARED_FIELDS = ['backfill', 'sendCompletionSms', 'includePayLink', 'custo
 /** The own body of a visit with a page, with who was home and the text, pay link and card choices made once for the stop. The review ask and the tip are the pest visit's. */
 function formBodyOf(type, own, { canSkipCard, body }, skip) {
   const { reviewTiming: _timing, techTips: _tips, ...kept } = body;
-  const shared = Object.fromEntries(['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction'].filter((key) => key in own).map((key) => [key, own[key]]));
-  return { ...kept, ...shared, ...(FORM_VISITS[type].noPayLink ? { includePayLink: false } : {}), ...skip(canSkipCard), requestReview: false };
+  const { noText, noPayLink } = FORM_VISITS[type];
+  const taken = noText ? ['backfill'] : ['backfill', 'sendCompletionSms', 'includePayLink', 'customerInteraction'];
+  const shared = Object.fromEntries(taken.filter((key) => key in own).map((key) => [key, own[key]]));
+  return { ...kept, ...shared, ...(noPayLink ? { includePayLink: false } : {}), ...skip(canSkipCard), requestReview: false };
 }
 
 /**

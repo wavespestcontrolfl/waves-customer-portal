@@ -414,11 +414,7 @@ function useProductRows(ctx) {
   const addProduct = useCallback((product, { fromPick = false } = {}) => {
     setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: true, fromPick } : row)) : [
       ...prev,
-      {
-        ...productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }),
-        active: true,
-        fromPick,
-      },
+      { ...productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }), active: true, fromPick },
     ]));
   }, [lastAmounts, ctx]);
   const addPick = useCallback((product) => addProduct(product, { fromPick: true }), [addProduct]);
