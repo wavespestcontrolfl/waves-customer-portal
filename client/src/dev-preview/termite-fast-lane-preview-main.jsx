@@ -36,6 +36,7 @@ const [Sheet, SERVICE_TYPE] = {
 
 // ── synthetic data ──────────────────────────────────────────────────────────
 const CATALOG = [
+  { id: 'taurus', name: 'Taurus SC', category: 'termiticide / insecticide', service_lines: ['termite', 'pest'], epa_reg_number: '53883-279', formulation: 'SC' },
   { id: 'sc', name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', formulation: 'SC' },
   { id: 'foam', name: 'Termidor Foam', category: 'termiticide', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%', formulation: 'liquid' },
   { id: 'bora', name: 'Bora-Care', category: 'termiticide', epa_reg_number: '64405-1', formulation: 'liquid' },

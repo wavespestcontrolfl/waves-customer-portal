@@ -85,7 +85,7 @@ function MosquitoForm(props) {
   const { rows, active } = products;
   const state = useTermiteForm({ service, readNote: readMosquitoNote });
   const { heard } = state;
-  const picker = useProductPicker({ products: ctx.products, commonProducts: [], rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
+  const picker = useProductPicker({ line: 'mosquito', products: ctx.products, commonProducts: [], rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
 
   return (
     <TermiteVisitForm

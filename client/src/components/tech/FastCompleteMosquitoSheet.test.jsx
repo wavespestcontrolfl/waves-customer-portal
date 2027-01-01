@@ -181,7 +181,7 @@ test('with no size the tech taps the gallons; a visit with no spray needs none',
 test('a product the tech adds shows its picture beside its name', async () => {
   forgetProductPhotos();
   vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { extra: 'https://signed.example/extra' } }) });
-  await open({ products: [...PRODUCTS, { id: 'extra', name: 'Synthetic extra', category: 'insecticide' }] });
+  await open({ products: [...PRODUCTS, { id: 'extra', name: 'Synthetic extra', category: 'insecticide', service_lines: ['mosquito'] }] });
   fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Synthetic' } });
   tap(/Synthetic extra/);
   const editor = screen.getByRole('group', { name: 'Synthetic extra' });

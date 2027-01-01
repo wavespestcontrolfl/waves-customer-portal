@@ -593,7 +593,7 @@ const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text)
 // inspections are diagnostic-only (owner 2026-12-16): never auto-seed chemical
 // products, protocol picker pills, or property-sized spray/bait defaults.
 // What Video and Photos read on this sheet (server/services/visit-capture/work.js).
-const PICKER_LINE = { termite_bait_station: 'stations' };
+const PICKER_LINE = { termite_bait_station: 'stations', rodent_bait_station: 'rodent', mosquito_event: 'mosquito', palm_injection: 'palm' };
 const captureFor = (service, stations = null) => stations || ({ work: routedTypedOf(service) === 'rodent_exclusion' ? 'exclusion' : 'general' });
 const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping';
 const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspection';
