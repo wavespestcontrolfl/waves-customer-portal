@@ -28,10 +28,13 @@ const SKIP = !process.env.DATABASE_URL;
     expect(line('Fender washers')).toMatchObject({ step: 10, productIds: [rows[0].id] });
   });
 
-  test('leaves an item the office already lists', async () => {
-    await trx('products_catalog').insert({ name: 'Our fender washers', category: 'supplies', active: false });
+  test('keeps an item the office already lists, with its taps', async () => {
+    await trx('products_catalog').insert({ name: 'Our fender washers', category: 'supplies', active: true });
     await migration.up(trx);
     expect((await found()).map(({ name }) => name)).toEqual(['Galvanized steel, 24 gauge, 12 x 16 in pieces', 'Our fender washers']);
+    const { sheetMaterials } = require('../services/visit-stock-usage');
+    const line = (await sheetMaterials(trx, { serviceKey: 'rodent_exclusion' })).find(({ label }) => label === 'Fender washers');
+    expect(line?.productIds).toEqual([(await found())[1].id]);
   });
 
   test('names both on the rodent truck checklist, and leaves a line the office rewrote', async () => {

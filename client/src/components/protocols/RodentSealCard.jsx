@@ -16,11 +16,12 @@ const SEALED = "Sealed", NO_GAP = "No gap", NO_REACH = "Cannot reach", OFFICE = 
 const MESH = ["hardware_cloth", "hex_screws", "fender_washers", "concrete_screws"];
 const METAL = ["hardware_cloth", "sheet_metal", "hex_screws", "fender_washers", "seal_washers", "concrete_screws"];
 const PLACES = [
-  // A bird box: the estimate prices the cover by itself (bird-box-prices.js). A soffit that comes down waits on what our license allows (owner 2027-01-01).
-  { name: "Bird box, where rooflines meet", id: "roofline", office: ["Tile, metal or flat roof", "Soft wood", "Soffit must come down"], how: [
+  // A bird box: the estimate prices the cover by itself (bird-box-prices.js). A soffit may come down for it (owner 2027-01-01).
+  { name: "Bird box, where rooflines meet", id: "roofline", office: ["Tile, metal or flat roof", "Soft wood"], how: [
     "Lets air in: wire mesh, never a solid cover",
     "Cut steel 4 in wider and taller than the gap",
     "Gloves and glasses on. Fold 1 in under, file the edges",
+    "Soffit comes out whole: steel goes behind it, then the soffit back up",
     "Screw to solid wood or block, never thin trim or shingles",
     "Seal the edges. Leave drain gaps open",
   ], use: [...METAL, "tin_snips", "wall_sealant", "metal_sealant"] },

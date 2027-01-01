@@ -33,10 +33,10 @@ const FASTENERS = [count('Screws', [/^self-tapping screw/i], 10), count('Rubber-
 const SEALING = [
   { ...count('Steel wool pads', [/steel wool, grade #2$/i]), perUnit: 12 }, // the go-to grade
   { label: 'Wire mesh', names: [/hardware cloth/i], choices: [{ label: '6 × 9', amount: 1 }, { label: '12 × 9', amount: 2 }] },
-  count('Steel, 12 × 16', [/^galvanized steel, 24 gauge/i]),
+  count('Steel, 12 × 16', [/galvanized steel, 24 gauge, 12 x 16/i]),
   slide('Concrete sealant', /^dap concrete sealant/i),
   slide('Silicone, on metal', /^asi 502/i),
-  count('Fender washers', [/^fender washers/i], 10), // on mesh (owner 2027-01-01)
+  count('Fender washers', [/fender.*washer/i], 10), // on mesh (owner 2027-01-01)
   ...FASTENERS, // no zip ties: we do not use them (owner 2026-12-29)
 ];
 const GLUE_BOARDS = [count('Glue boards', [/glue board/i])];

@@ -75,7 +75,8 @@ it("names the bird boxes that go to the office before the steps", () => {
   open();
   tab("Seal");
   fireEvent.click(part("Every place").getByRole("button", { name: /^Bird box/ }));
-  expect(lines("Call the office first")).toEqual(["Tile, metal or flat roof", "Soft wood", "Soffit must come down"]);
+  expect(lines("Call the office first")).toEqual(["Tile, metal or flat roof", "Soft wood"]);
+  expect(lines("Gap: do this").join()).toContain("Soffit comes out whole: steel goes behind it");
   expect(part("Use").getByText("fender_washers")).toBeInTheDocument();
 });
 
