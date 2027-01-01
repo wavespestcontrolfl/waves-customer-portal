@@ -87,6 +87,13 @@ const owns = async () => true;
     expect(texts()).toEqual([[PHONE, 'standalone']]);
   });
 
+  test('the call holds the email but its review card was never saved: still no email, the steps go by text', async () => {
+    const visit = await book({ email: EMAIL });
+    await pass(visit, { emailHeld: true });
+    expect(await emails(visit)).toEqual([]);
+    expect(texts()).toEqual([[PHONE, 'standalone']]);
+  });
+
   test.each([
     ['held on the call', {}, { holds: [false, true] }],
     ['another pass owns the call', {}, { stillOwnsClaim: async () => false }],

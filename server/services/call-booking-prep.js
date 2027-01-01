@@ -24,13 +24,14 @@ async function emailAwaitsReview(callLogId) {
 
 // textTo: the number this booking may text. undefined = the customer's own; null = no text at all.
 // The tagger drops the prep text, never the email, when that is not the customer's own number.
-async function sendCallBookingPrep({ scheduledServiceId, textTo }) {
+// emailHeld: the call pass holds the email itself, even when its review card could not be saved.
+async function sendCallBookingPrep({ scheduledServiceId, textTo, emailHeld }) {
   try {
     // A call can be processed again once the technician is on the way: no prep then.
     const open = await db('scheduled_services')
       .where({ id: scheduledServiceId }).whereIn('status', BEFORE_THE_VISIT).whereNotNull('customer_id').first('source_call_log_id');
     if (!open) return;
-    const holdEmail = await emailAwaitsReview(open.source_call_log_id);
+    const holdEmail = emailHeld || await emailAwaitsReview(open.source_call_log_id);
     await AppointmentTagger.onServiceScheduled(scheduledServiceId, { prepOnly: true, textTo, holdEmail });
   } catch (err) {
     logger.error(`[call-booking-prep] prep failed for visit ${scheduledServiceId}: ${err.code || err.name || 'error'}`);
@@ -40,10 +41,10 @@ async function sendCallBookingPrep({ scheduledServiceId, textTo }) {
 // The call pass's own holds, the ones its confirmation obeys: nothing for a visit waiting on the
 // office or an address, a Marin call, or a caller who asked for no contact; the email alone when
 // texts are blocked.
-async function sendPrepForCallPass({ scheduledServiceId, holds, textHolds, smsRecipient, stillOwnsClaim }) {
+async function sendPrepForCallPass({ scheduledServiceId, holds, textHolds, emailHeld, smsRecipient, stillOwnsClaim }) {
   if (!scheduledServiceId || holds.some(Boolean)) return;
   if (!(await stillOwnsClaim())) return;
-  await sendCallBookingPrep({ scheduledServiceId, textTo: textHolds.some(Boolean) ? null : smsRecipient });
+  await sendCallBookingPrep({ scheduledServiceId, textTo: textHolds.some(Boolean) ? null : smsRecipient, emailHeld });
 }
 
 // The office confirmed a booking the call left pending. A technician's confirm at the door sends

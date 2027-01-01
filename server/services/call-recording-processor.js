@@ -25521,7 +25521,7 @@ const CallRecordingProcessor = {
           }
           await require('./call-booking-prep').sendPrepForCallPass({
             scheduledServiceId, holds: [disputeHeldReuse, pendingOfficeReview, isMarinTranscriptOnlyCall, v2EmailBlocked],
-            textHolds: [v2SmsBlocked, holdImpliedSmsLeg], smsRecipient, stillOwnsClaim,
+            textHolds: [v2SmsBlocked, holdImpliedSmsLeg], emailHeld: emailReviewHeldThisRun, smsRecipient, stillOwnsClaim,
           });
           if (followUpCreated) {
             appointmentResult = { ...(appointmentResult || {}), followUpScheduledServiceId: followUpCreated.id, followUpDate: followUpCreated.scheduled_date };
