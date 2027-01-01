@@ -136,7 +136,7 @@ postgres('a technician is out, and two of the jobs are linked', () => {
 
   test('a linked job does not read the crew again', async () => {
     const reads = [];
-    const note = ({ sql }) => { if (/from "technicians".*"technicians"\."id" <> /.test(sql)) reads.push(sql); };
+    const note = ({ sql }) => { if (/^select "technicians"."id", "technicians"."name" from "technicians"/.test(sql)) reads.push(sql); };
     await require('../services/tech-out').markTechOut({ technicianId: out, date: day, reason: 'sick', actorId: null });
     trx.on('query', note);
     await require('../services/tech-out-auto-move').autoAssignTechDay({ technicianId: out, date: day, actorId: null });
