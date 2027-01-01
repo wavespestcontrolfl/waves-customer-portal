@@ -2,13 +2,13 @@
  * Daily dollar limit for the automatic "Suggested reply" drafts on inbound
  * texts (estimate-conversion-agent.js#generateLlmReviewDraft).
  *
- * Two amounts, added together, must stay under the limit:
- *   - Set aside: each draft takes DRAFT_CENTS and each person check CHECK_CENTS from the shared daily counter (one atomic add,
- *     every server) before its first call, and never gives them back. Ledger writes can fail without a word, so money that may
- *     be spent counts as spent.
- *   - The call ledger's own estimate for today (Eastern), over every lane a draft is charged to. The fact-check and service
- *     lanes are shared with other SMS drafting. A call the price list does not cover counts at UNPRICED_CALL_USD.
- * A finished draft is in both, so the limit is reached early (about a dozen drafts a day at $3), never passed.
+ * Each of two counts must stay under the limit by itself. A finished draft is in both, so they are never added together:
+ *   - Set aside, in a shared daily counter (one atomic add, every server). A draft takes DRAFT_CENTS before its first call and
+ *     keeps FINISHED_DRAFT_CENTS of it when it is done; a person check takes CHECK_CENTS. Ledger writes can fail without a word,
+ *     so this count holds the limit alone. A draft cut off by a restart keeps the whole amount.
+ *   - The call ledger's own estimate for today (Eastern), over every lane a draft is charged to, plus the drafts this server is
+ *     writing now, which the ledger cannot show yet. The fact-check and service lanes are shared with other SMS drafting. A call
+ *     the price list does not cover counts at UNPRICED_CALL_USD.
  *
  * Fails CLOSED: with the ledger or the price list off, empty or unreadable,
  * nothing is drafted. Never throws.
@@ -22,10 +22,13 @@ const LANES = ['estimate_followup', 'sms_verifier', 'sms_service_identity', 'sms
 const DEFAULT_CAP_USD = 3;
 const UNPRICED_CALL_USD = 0.1;
 const DRAFT_CENTS = 20; // about three drafts and three fact checks
+const FINISHED_DRAFT_CENTS = 12; // two of each: one draft and its check cost about 5.6 cents (December 2026)
 const CHECK_CENTS = 1;
 const RESERVE_BUCKET = 'sms-review-draft-cents';
 
-/** Adds cents to the day's shared count (negative only for a request that was refused) and returns the new total. */
+let openCents = 0; // taken on this server and not finished, so the ledger cannot show it yet
+
+/** Adds cents to the day's shared count (negative for a request that was refused or a draft that is done) and returns the new total. */
 async function addReserved(day, cents) {
   const result = await db.raw(
     `INSERT INTO public_llm_daily_usage (bucket, day, count)
@@ -53,6 +56,7 @@ async function takeSpend(cents, { now = new Date() } = {}) {
   }
   const day = etDateString(now);
   let taken = false;
+  openCents += cents;
   try {
     const total = await addReserved(day, cents);
     taken = true;
@@ -62,16 +66,30 @@ async function takeSpend(cents, { now = new Date() } = {}) {
       const lane = byLane.get(id);
       return sum + (lane ? lane.usd + lane.unpricedCalls * UNPRICED_CALL_USD : 0);
     }, 0);
-    if (spent + total / 100 <= dailyCapUsd()) return true;
+    if (spent + openCents / 100 <= dailyCapUsd() && total / 100 <= dailyCapUsd()) return true;
     logger.warn(`[sms-draft-spend] no draft: daily limit reached ($${spent.toFixed(2)} spent, $${(total / 100).toFixed(2)} set aside, limit $${dailyCapUsd().toFixed(2)})`);
   } catch (err) {
     logger.warn(`[sms-draft-spend] no draft: today's spend could not be read (${err.message})`);
   }
+  openCents -= cents;
   if (taken) await addReserved(day, -cents).catch((err) => logger.warn(`[sms-draft-spend] a refused request stays counted until midnight (${err.message})`));
   return false;
 }
 
+/** True: one draft may be written now. Whoever takes it calls finishDraft when it is done, however it ended. */
 const takeDraft = (opts) => takeSpend(DRAFT_CENTS, opts);
-const takeCheck = (opts) => takeSpend(CHECK_CENTS, opts);
 
-module.exports = { takeDraft, takeCheck, dailyCapUsd };
+/** The draft is done: the ledger has its real cost, so only the usual cost stays set aside on the day it began. Never throws. */
+async function finishDraft(startedAt) {
+  openCents = Math.max(openCents - DRAFT_CENTS, 0);
+  await addReserved(etDateString(startedAt), FINISHED_DRAFT_CENTS - DRAFT_CENTS)
+    .catch((err) => logger.warn(`[sms-draft-spend] a finished draft keeps its full amount until midnight (${err.message})`));
+}
+/** A person check is one short call: it is not followed until it ends. */
+async function takeCheck(opts) {
+  const taken = await takeSpend(CHECK_CENTS, opts);
+  if (taken) openCents -= CHECK_CENTS;
+  return taken;
+}
+
+module.exports = { takeDraft, finishDraft, takeCheck, dailyCapUsd };

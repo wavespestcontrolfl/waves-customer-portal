@@ -12,7 +12,7 @@ const { laneCosts } = require('../services/llm-cost');
 const { routeEstimateOrCustomerReply, deliveryModeUnlessHeld, _test } = require('../services/estimate-conversion-agent');
 const { dispatchWithFallback } = require('../services/llm/call');
 const { personCheck } = require('../services/sms-person-check');
-const { takeDraft, takeCheck } = require('../services/sms-draft-spend');
+const { takeDraft, finishDraft, takeCheck } = require('../services/sms-draft-spend');
 const db = require('../models/db');
 
 const PHONE = '+19415550123';
@@ -326,7 +326,9 @@ describe('daily spend limit', () => {
     byLane: new Map(Object.entries(lanes).map(([id, usd]) => [id, { usd, unpricedCalls: 0, calls: 1 }])), priced,
   });
   const reserved = new Map(); // the shared counter every server adds to, one total per day
-  beforeEach(() => {
+  const NOON = new Date('2026-12-28T17:00:00Z');
+  beforeEach(async () => {
+    for (let i = 0; i < 50; i += 1) await finishDraft(NOON); // drafts other tests took and never finished
     reserved.clear();
     db.raw.mockReset().mockImplementation(async (_sql, [, day, cents]) => {
       reserved.set(day, Math.max((reserved.get(day) || 0) + cents, 0));
@@ -376,6 +378,41 @@ describe('daily spend limit', () => {
     expect(results.filter(Boolean).length).toBeLessThanOrEqual(2);
     db.raw.mockRejectedValue(new Error('db down'));
     expect(await takeDraft()).toBe(false);
+  });
+
+  test('$1 covers 7 finished drafts with their checks, one after another, and not 8', async () => {
+    process.env.SMS_DRAFT_DAILY_CAP_USD = '1';
+    const day = { now: NOON };
+    let done = 0;
+    for (; done < 12; done += 1) {
+      spent({ estimate_followup: done * 0.06, sms_verifier: done * 0.05 }); // what the ledger shows for the ones before
+      if (!((await takeCheck(day)) && (await takeDraft(day)))) break;
+      await finishDraft(NOON);
+    }
+    expect(done).toBe(7);
+  });
+
+  test('a finished draft that cost more than was set aside still counts in full', async () => {
+    process.env.SMS_DRAFT_DAILY_CAP_USD = '1';
+    spent({});
+    expect(await takeDraft({ now: NOON })).toBe(true);
+    await finishDraft(NOON);
+    spent({ estimate_followup: 0.5, sms_verifier: 0.35 });
+    expect(await takeDraft({ now: NOON })).toBe(false);
+  });
+
+  test('a draft being written counts in full on top of what the ledger shows', async () => {
+    process.env.SMS_DRAFT_DAILY_CAP_USD = '1';
+    spent({ estimate_followup: 0.65 });
+    expect(await takeDraft({ now: NOON })).toBe(true);
+    expect(await takeDraft({ now: NOON })).toBe(false);
+  });
+
+  test('a draft that ends after midnight settles on the day it began', async () => {
+    spent({});
+    expect(await takeDraft({ now: new Date('2026-12-29T04:59:00Z') })).toBe(true);
+    await finishDraft(new Date('2026-12-29T04:59:00Z'));
+    expect([...reserved.entries()]).toEqual([['2026-12-28', 12]]);
   });
 
   test('a call with no known price counts against the limit', async () => {

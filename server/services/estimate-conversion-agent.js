@@ -761,9 +761,12 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     return null;
   }
   if (noReplyNeeded(decision, recentSmsThread, body)) return null;
+  const startedAt = new Date();
+  let finish = () => {};
   try {
     // First: reading the context can look up a live drive time, which is paid for too.
     if (!(await admitDraft({ customer, smsLogId, body }))) return null;
+    finish = require('./sms-draft-spend').finishDraft;
     const drafter = require('./sms-shadow-drafter');
     const ContextAggregator = require('./context-aggregator');
     const { hasSchedulingIntent } = require('./sms-intent');
@@ -860,6 +863,8 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
   } catch (err) {
     logger.warn(`[estimate-conversion-agent] LLM review draft failed (${err.message})`);
     return null;
+  } finally {
+    await finish(startedAt);
   }
 }
 
