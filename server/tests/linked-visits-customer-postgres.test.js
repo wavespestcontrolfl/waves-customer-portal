@@ -518,9 +518,20 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     const two = await reads();
     await visit('Mosquito', '10:00', { customer_asked_time: true });
     const three = await reads();
-    // Who pays is the shared day read's own rule (linked-day-jobs.js, payer.js resolveForInvoice), job by job.
-    const own = (list) => list.filter((sql) => !/^select "payer_id"/.test(sql));
-    expect(own(three)).toHaveLength(own(two).length);
+    expect(three).toHaveLength(two.length);
+  });
+
+  test('who pays, read for all jobs at once, is what the single read says', async () => {
+    const payer = require('../services/payer');
+    const mk = async (active) => (await trx('payers').insert({ display_name: 'Synthetic Payer', active }).returning('id'))[0].id;
+    const [on, off] = [await mk(true), await mk(false)];
+    const jobs = [await visit('A', '09:00'), await visit('B', '09:00', { payer_id: on }), await visit('C', '09:00', { payer_id: off }), await visit('D', '09:00', { self_pay_override: true })];
+    for (const [account, expected] of [[null, [null, on, null, null]], [on, [on, on, null, null]], [off, [null, on, null, null]]]) {
+      await trx('customers').where({ id: customerId }).update({ payer_id: account });
+      const many = await payer.payerIdsForVisits(trx, jobs.map(({ id }) => id));
+      expect(jobs.map(({ id }) => many.get(id))).toEqual(expected);
+      for (const { id } of jobs) expect((await payer.resolveForInvoice({ database: trx, customerId, scheduledServiceId: id, throwOnError: true })).payerId).toBe(many.get(id));
+    }
   });
 
   test('the batched intent and restore count answer as the single ones do', async () => {

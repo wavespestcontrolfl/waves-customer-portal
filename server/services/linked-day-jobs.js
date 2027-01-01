@@ -142,12 +142,12 @@ async function markBilling(conn, jobs) {
       from service_records where scheduled_service_id = any(:ids::uuid[]) order by scheduled_service_id, created_at desc) r
     where outcome = any(:notDone)`, { ids, notDone: [...NON_CHARGEABLE_CLOSEOUT_OUTCOMES] });
   const freeIds = new Set(free.map((r) => String(r.id)));
+  const payers = await require('./payer').payerIdsForVisits(conn, ids);
   for (const job of jobs) {
     const annualCovered = await Prepay.annualCoverageVerdictForPrediction(job, conn, { deferredCustomerIds });
     const { coverage } = await siblingCoverageForSchedule({ svc: job, dbConn: conn });
-    const { payerId } = await require('./payer').resolveForInvoice({ database: conn, customerId: job.customer_id, scheduledServiceId: job.id, throwOnError: true });
     job.free = freeIds.has(String(job.id));
-    job.ownInvoice = ownInvoiceReason(job, { payer: payerId, invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true })
+    job.ownInvoice = ownInvoiceReason(job, { payer: payers.get(String(job.id)), invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true })
       || (await carriesOwnMoney(conn, job) ? 'Own invoice' : null);
   }
 }
