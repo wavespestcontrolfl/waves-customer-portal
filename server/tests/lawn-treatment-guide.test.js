@@ -12,7 +12,7 @@ const {
 
 const uuid = (n) => `00000000-0000-4000-8000-${String(n).padStart(12, '0')}`;
 const P_ARENA = uuid(1);
-const P_TETRINO = uuid(2);
+const P_DYLOX = uuid(2);
 const P_ART = uuid(3);
 const P_VEL = uuid(4);
 const P_ACE = uuid(5);
@@ -161,9 +161,9 @@ describe('buildCards: the rule table', () => {
   test('chinch: no product to offer (both at their limit), no card; the fallback note rides the card', () => {
     expect(kinds(run({ insect: 'severe' }, { offers: { ...OFFERS, chinch: { item: null, note: 'limit' } } }))).toEqual(['caterpillars']);
     expect(kinds(run({ insect: 'severe' }, { offers: { ...OFFERS, chinch: null } }))).toEqual(['caterpillars']);
-    const fallback = { item: item(P_TETRINO, 'Tetrino Insecticide'), note: 'Arena yearly limit reached; Tetrino is used in its place.' };
+    const fallback = { item: item(P_DYLOX, 'Dylox 420 SL T&O Insecticide'), note: 'Arena yearly limit reached; Dylox is used in its place.' };
     const cards = run({ insect: 'severe' }, { offers: { ...OFFERS, chinch: fallback } });
-    expect(cards[0]).toMatchObject({ kind: 'chinch', productIds: [P_TETRINO], note: fallback.note, detail: 'Chinch bugs at the edge of the damage: Tetrino Insecticide, spot treatment, recheck at 5 and 12 days.' });
+    expect(cards[0]).toMatchObject({ kind: 'chinch', productIds: [P_DYLOX], note: fallback.note, detail: 'Chinch bugs at the edge of the damage: Dylox 420 SL T&O Insecticide, spot treatment, recheck at 5 and 12 days.' });
   });
 
   test('caterpillars: no Acelepryn add-on this month, no card', () => {
@@ -195,7 +195,7 @@ describe('buildCards: the rule table', () => {
 });
 
 describe('weedOffer: only what the Weed spots entry can add', () => {
-  const items = [{ productId: P_CEL, name: 'Celsius WG' }, { productId: P_CERT, name: 'Certainty' }, { productId: P_TETRINO, name: 'Other' }];
+  const items = [{ productId: P_CEL, name: 'Celsius WG' }, { productId: P_CERT, name: 'Certainty' }, { productId: P_DYLOX, name: 'Other' }];
   test('lead mode offers the entry\'s products with their names', () => {
     expect(weedOffer({ mode: 'lead', productIds: [P_CEL, P_CERT], note: 'n' }, items)).toEqual({ productIds: [P_CEL, P_CERT], names: ['Celsius WG', 'Certainty'], items: items.slice(0, 2), note: 'n' });
   });
@@ -432,12 +432,12 @@ describe('blockedProductIds: what the fresh read kept out, per governed kind', (
   test('a product closed only by a read limit is warned, with the limit\'s words; a city hold or the Group 11 hold stays blocked', () => {
     const input = {
       offers: { blocked: [P_ART], limitWarned: { [P_ACE]: 'Acelepryn: 3/3 — LIMIT REACHED.' } },
-      chinch: { blockedIds: [P_ARENA, P_TETRINO], limitedIds: [P_ARENA], limitMessages: { [P_ARENA]: 'Arena: 2/2 — LIMIT REACHED.' } },
+      chinch: { blockedIds: [P_ARENA, P_DYLOX], limitedIds: [P_ARENA], limitMessages: { [P_ARENA]: 'Arena: 2/2 — LIMIT REACHED.' } },
       weedMix: { mode: 'none', groupProductIds: [P_CEL, P_CERT], productIds: [], blockedIds: [P_CEL], limitMessages: { [P_CEL]: 'Celsius: LIMIT REACHED.' } },
     };
     expect(limitWarnedProducts(input)).toEqual({ [P_ACE]: 'Acelepryn: 3/3 — LIMIT REACHED.', [P_ARENA]: 'Arena: 2/2 — LIMIT REACHED.', [P_CEL]: 'Celsius: LIMIT REACHED.' });
     // Blocked: the held pick, and what no limit explains (a rung a sibling holds, the other weed member), never a warned id.
-    expect(blockedProductIds(input).sort()).toEqual([P_ART, P_TETRINO, P_CERT].sort());
+    expect(blockedProductIds(input).sort()).toEqual([P_ART, P_DYLOX, P_CERT].sort());
     // A limited id with no words still warns, with the fallback line.
     expect(limitWarnedProducts({ chinch: { limitedIds: [P_ARENA] } })).toEqual({ [P_ARENA]: 'A yearly limit is reached for this product.' });
     // A weed member whose read failed is unreadable, not warned.
@@ -446,10 +446,10 @@ describe('blockedProductIds: what the fresh read kept out, per governed kind', (
   test('the picks, the chinch rungs and the weed group are all named, each once', () => {
     const ids = blockedProductIds({
       offers: { blocked: [P_ART, P_ACE] },
-      chinch: { blockedIds: [P_ARENA, P_TETRINO] },
+      chinch: { blockedIds: [P_ARENA, P_DYLOX] },
       weedMix: { mode: 'none', groupProductIds: [P_CEL, P_CERT], productIds: [] },
     });
-    expect(ids.sort()).toEqual([P_ART, P_ACE, P_ARENA, P_TETRINO, P_CEL, P_CERT].sort());
+    expect(ids.sort()).toEqual([P_ART, P_ACE, P_ARENA, P_DYLOX, P_CEL, P_CERT].sort());
     expect(blockedProductIds({ offers: { blocked: [P_ART] }, chinch: { blockedIds: [P_ART] } })).toEqual([P_ART]);
   });
   test('the weed group: the replacement tap blocks the lead side, an unreadable limit blocks none, lead mode blocks none', () => {
@@ -470,10 +470,10 @@ describe('unreadableProductIds: what the fresh read could not read (not forbidde
   test('the picks, the chinch rungs and an unavailable weed group are named once, and never also blocked', () => {
     const input = {
       offers: { blocked: [], unreadable: [P_ART, P_ACE] },
-      chinch: { blockedIds: [], unreadableIds: [P_ARENA, P_TETRINO] },
+      chinch: { blockedIds: [], unreadableIds: [P_ARENA, P_DYLOX] },
       weedMix: { mode: 'unavailable', groupProductIds: [P_CEL, P_CERT], productIds: [] },
     };
-    expect(unreadableProductIds(input).sort()).toEqual([P_ART, P_ACE, P_ARENA, P_TETRINO, P_CEL, P_CERT].sort());
+    expect(unreadableProductIds(input).sort()).toEqual([P_ART, P_ACE, P_ARENA, P_DYLOX, P_CEL, P_CERT].sort());
     expect(blockedProductIds(input)).toEqual([]);
   });
   test('an unavailable weed mix: members read as at a limit are warned (not blocked); the rest are released (the mix is withheld as a whole)', () => {
@@ -596,18 +596,18 @@ describe('per-place offers: a product is held back only when NO place permits it
       return { capped: new Map(items.map((i) => i.product.id).filter((id) => answer[id]).map((id) => [id, answer[id]])), warnings: [], blocks: [] };
     });
 
-    test('chinch: Front takes Tetrino, Back\'s Arena read fails, the others cap Arena: Arena stays unreadable at the top level', async () => {
+    test('chinch: Front takes Dylox, Back\'s Arena read fails, the others cap Arena: Arena stays unreadable at the top level', async () => {
       readsBy({ front: { [P_ARENA]: TYPED }, back: { [P_ARENA]: TYPELESS }, left_side: { [P_ARENA]: TYPED }, right_side: { [P_ARENA]: TYPED } }, { [P_ARENA]: TYPED });
       engine.v13ProtocolRows.mockReturnValue(new Map([[P_ART, {}]]));
       const found = await resolveChinch({ svc, structured: { id: 'protocol-1', version: 'v13' }, knex: fakeKnex([
-        { product_id: P_ARENA, product_name: 'Arena 50 WDG', gates: { trigger: 'chinch_20_to_25_per_sqft' }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month: 4, catalog_id: P_ARENA, catalog_name: 'Arena 50 WDG', catalog_active: true },
-        { product_id: P_TETRINO, product_name: 'Tetrino Insecticide', gates: { trigger: 'chinch_second_product' }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month: 7, catalog_id: P_TETRINO, catalog_name: 'Tetrino Insecticide', catalog_active: true },
+        { product_id: P_ARENA, product_name: 'Arena 50 WDG', gates: { trigger: 'chinch_first_product_or_grubs' }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month: 4, catalog_id: P_ARENA, catalog_name: 'Arena 50 WDG', catalog_active: true },
+        { product_id: P_DYLOX, product_name: 'Dylox 420 SL T&O Insecticide', gates: { trigger: 'chinch_second_product_or_large_grubs' }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month: 7, catalog_id: P_DYLOX, catalog_name: 'Dylox 420 SL T&O Insecticide', catalog_active: true },
       ]), places: PLACES });
-      expect(found).toMatchObject({ productId: P_TETRINO });
+      expect(found).toMatchObject({ productId: P_DYLOX });
       expect(found.unreadableIds).toContain(P_ARENA);
       expect(found.blockedIds).not.toContain(P_ARENA);
       // Each place keeps its own answer: Front is capped (blocked), Back is unknown (unreadable, nothing offered there).
-      expect(found.byPlace.front).toMatchObject({ productId: P_TETRINO, blockedIds: [P_ARENA] });
+      expect(found.byPlace.front).toMatchObject({ productId: P_DYLOX, blockedIds: [P_ARENA] });
       expect(found.byPlace.back).toMatchObject({ productId: null, unreadableIds: expect.arrayContaining([P_ARENA]) });
       expect(found.byPlace.left_side.unreadableIds).toEqual([]);
     });
@@ -638,14 +638,14 @@ describe('per-place offers: a product is held back only when NO place permits it
       expect(offers.unreadable).toEqual([]);
     });
 
-    test('chinch per place: Arena capped at the front while Tetrino\'s read fails there stays closed (blocked), Tetrino stays unreadable; a different place is judged on its own', async () => {
-      readsBy({ front: { [P_ARENA]: TYPED, [P_TETRINO]: TYPELESS }, back: {}, left_side: {}, right_side: {} }, { [P_ARENA]: TYPED });
+    test('chinch per place: Arena capped at the front while Dylox\'s read fails there stays closed (blocked), Dylox stays unreadable; a different place is judged on its own', async () => {
+      readsBy({ front: { [P_ARENA]: TYPED, [P_DYLOX]: TYPELESS }, back: {}, left_side: {}, right_side: {} }, { [P_ARENA]: TYPED });
       engine.v13ProtocolRows.mockReturnValue(new Map([[P_ART, {}]]));
       const found = await resolveChinch({ svc, structured: { id: 'protocol-1', version: 'v13' }, knex: fakeKnex([
-        { product_id: P_ARENA, product_name: 'Arena 50 WDG', gates: { trigger: 'chinch_20_to_25_per_sqft' }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month: 4, catalog_id: P_ARENA, catalog_name: 'Arena 50 WDG', catalog_active: true },
-        { product_id: P_TETRINO, product_name: 'Tetrino Insecticide', gates: { trigger: 'chinch_second_product' }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month: 7, catalog_id: P_TETRINO, catalog_name: 'Tetrino Insecticide', catalog_active: true },
+        { product_id: P_ARENA, product_name: 'Arena 50 WDG', gates: { trigger: 'chinch_first_product_or_grubs' }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month: 4, catalog_id: P_ARENA, catalog_name: 'Arena 50 WDG', catalog_active: true },
+        { product_id: P_DYLOX, product_name: 'Dylox 420 SL T&O Insecticide', gates: { trigger: 'chinch_second_product_or_large_grubs' }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month: 7, catalog_id: P_DYLOX, catalog_name: 'Dylox 420 SL T&O Insecticide', catalog_active: true },
       ]), places: PLACES });
-      expect(found.byPlace.front).toMatchObject({ productId: null, blockedIds: [P_ARENA], unreadableIds: [P_TETRINO] });
+      expect(found.byPlace.front).toMatchObject({ productId: null, blockedIds: [P_ARENA], unreadableIds: [P_DYLOX] });
       expect(found.byPlace.back).toMatchObject({ productId: P_ARENA, blockedIds: [], unreadableIds: [] });
     });
 
@@ -686,29 +686,29 @@ describe('per-place offers: a product is held back only when NO place permits it
   test('the weeds card and the chinch card carry a set per place; other cards and the lawn-wide form carry none', () => {
     const weeds = { productIds: ['a'], names: ['Lead'], items: [{ productId: 'a', name: 'Lead' }], note: null, byPlace: { back: { productIds: ['a'], names: ['Lead'], items: [{ productId: 'a', name: 'Lead' }], note: null } } };
     const chinchItem = { productId: P_ARENA, name: 'Arena' };
-    const tetrino = { productId: P_TETRINO, name: 'Tetrino' };
-    const offers = { chinch: { item: tetrino, note: 'n', byPlace: { front: { item: tetrino, note: 'n' }, back: { item: chinchItem, note: null }, left_side: { item: null, note: 'none' } } } };
+    const dylox = { productId: P_DYLOX, name: 'Dylox' };
+    const offers = { chinch: { item: dylox, note: 'n', byPlace: { front: { item: dylox, note: 'n' }, back: { item: chinchItem, note: null }, left_side: { item: null, note: 'none' } } } };
     const cards = buildCards({ signals: { insect: 'severe' }, month: 7, offers, weeds, namedWeeds: ['clover'] });
     expect(cards.find((c) => c.kind === 'weeds').byPlace).toEqual(weeds.byPlace);
     expect(cards.find((c) => c.kind === 'chinch').byPlace).toEqual({
-      front: { productIds: [P_TETRINO], names: ['Tetrino'], items: [tetrino], note: 'n' },
+      front: { productIds: [P_DYLOX], names: ['Dylox'], items: [dylox], note: 'n' },
       back: { productIds: [P_ARENA], names: ['Arena'], items: [chinchItem], note: null },
     });
-    const plain = buildCards({ signals: { insect: 'severe' }, month: 7, namedWeeds: ['clover'], offers: { chinch: { item: tetrino, note: null } }, weeds: { ...weeds, byPlace: undefined } });
+    const plain = buildCards({ signals: { insect: 'severe' }, month: 7, namedWeeds: ['clover'], offers: { chinch: { item: dylox, note: null } }, weeds: { ...weeds, byPlace: undefined } });
     for (const card of plain) expect(card).not.toHaveProperty('byPlace');
   });
 });
 
-describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged rows', () => {
+describe('resolveChinch: Arena, then Dylox 420 SL (owner 2027-01-01), from the staged rows', () => {
   const STRUCTURED = { id: 'protocol-1', version: 'v13' };
   const staged = (productId, name, trigger, month, extra = {}) => ({
     product_id: productId, product_name: name, gates: { trigger }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month,
     catalog_id: productId, catalog_name: name, catalog_active: true, ...extra,
   });
   const ROWS = () => [
-    staged(P_ARENA, 'Arena 50 WDG', 'chinch_20_to_25_per_sqft', 5),
-    staged(P_ARENA, 'Arena 50 WDG', 'chinch_20_to_25_per_sqft', 4),
-    staged(P_TETRINO, 'Tetrino Insecticide', 'chinch_second_product', 7),
+    staged(P_ARENA, 'Arena 50 WDG', 'chinch_first_product_or_grubs', 5),
+    staged(P_ARENA, 'Arena 50 WDG', 'chinch_first_product_or_grubs', 4),
+    staged(P_DYLOX, 'Dylox 420 SL T&O Insecticide', 'chinch_second_product_or_large_grubs', 7),
   ];
   const run = (rows = ROWS(), structured = STRUCTURED) => resolveChinch({ svc, structured, knex: fakeKnex(rows) });
   const CAP = [{ type: 'annual_max_apps', message: 'Arena: 2/2 other applications — LIMIT REACHED.' }];
@@ -717,16 +717,16 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
   test('Arena first, with no note', async () => {
     const found = await run();
     // Both rungs are governed; none is blocked when Arena is offered.
-    expect(found).toMatchObject({ productId: P_ARENA, name: 'Arena 50 WDG', note: null, rungIds: [P_ARENA, P_TETRINO], blockedIds: [] });
+    expect(found).toMatchObject({ productId: P_ARENA, name: 'Arena 50 WDG', note: null, rungIds: [P_ARENA, P_DYLOX], blockedIds: [] });
     // The earliest window's row stands for the product.
     expect(found.stagedRow.month).toBe(4);
     const asked = engine.v13VisitLimits.mock.calls[0][2];
-    expect(asked.map((entry) => entry.product.id)).toEqual([P_ARENA, P_TETRINO]);
+    expect(asked.map((entry) => entry.product.id)).toEqual([P_ARENA, P_DYLOX]);
   });
 
-  test('Arena at its yearly cap: Tetrino, and the note says so', async () => {
+  test('Arena at its yearly cap: Dylox, and the note says so', async () => {
     limited([[P_ARENA, CAP]]);
-    expect(await run()).toMatchObject({ productId: P_TETRINO, name: 'Tetrino Insecticide', note: 'Arena yearly limit reached; Tetrino is used in its place.', rungIds: [P_ARENA, P_TETRINO], blockedIds: [P_ARENA] });
+    expect(await run()).toMatchObject({ productId: P_DYLOX, name: 'Dylox 420 SL T&O Insecticide', note: 'Arena yearly limit reached; Dylox is used in its place.', rungIds: [P_ARENA, P_DYLOX], blockedIds: [P_ARENA] });
   });
 
   test('a rung at a limit that was read carries the limit\'s words for the sheet\'s warning (Arena stays reachable by the search)', async () => {
@@ -738,30 +738,30 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
   });
 
   test('both at their yearly cap: nothing to offer, and why', async () => {
-    limited([[P_ARENA, CAP], [P_TETRINO, CAP]]);
-    expect(await run()).toMatchObject({ productId: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_TETRINO], blockedIds: [P_ARENA, P_TETRINO] });
+    limited([[P_ARENA, CAP], [P_DYLOX, CAP]]);
+    expect(await run()).toMatchObject({ productId: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_DYLOX], blockedIds: [P_ARENA, P_DYLOX] });
   });
 
   test('Suprado (chinch_nymph_hot_spot) joins as the third chinch rung ONLY in Apr-Oct with confirmed nymph activity', async () => {
     const P_SUPRADO = '00000000-0000-4000-8000-000000000099';
     const withSuprado = [...ROWS(), staged(P_SUPRADO, 'Suprado Insecticide', 'chinch_nymph_hot_spot', 5)];
-    limited([[P_ARENA, CAP], [P_TETRINO, CAP]]);
+    limited([[P_ARENA, CAP], [P_DYLOX, CAP]]);
 
     // Default / adult-only in April/July: Suprado is NOT offered, yet stays in rungIds so Fast Complete hides it from one-tap add-ons.
     const adultOnly = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado) });
-    expect(adultOnly).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TETRINO, P_SUPRADO], blockedIds: [P_ARENA, P_TETRINO] });
+    expect(adultOnly).toMatchObject({ productId: null, rungIds: [P_ARENA, P_DYLOX, P_SUPRADO], blockedIds: [P_ARENA, P_DYLOX] });
 
     // Outside Apr-Oct (January) even with confirmedChinchNymphs: Suprado is NOT offered, and stays governed in rungIds.
     const winter = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-01-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
-    expect(winter).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TETRINO, P_SUPRADO], blockedIds: [P_ARENA, P_TETRINO] });
+    expect(winter).toMatchObject({ productId: null, rungIds: [P_ARENA, P_DYLOX, P_SUPRADO], blockedIds: [P_ARENA, P_DYLOX] });
 
-    // Apr-Oct with confirmed nymph activity once Arena + Tetrino hit yearly caps: Suprado IS offered.
+    // Apr-Oct with confirmed nymph activity once Arena + Dylox hit yearly caps: Suprado IS offered.
     const nymphHotSpot = await resolveChinch({ svc: { ...svc, scheduled_date: '2027-07-15' }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
     expect(nymphHotSpot).toMatchObject({
       productId: P_SUPRADO,
       name: 'Suprado Insecticide',
-      rungIds: [P_ARENA, P_TETRINO, P_SUPRADO],
-      blockedIds: [P_ARENA, P_TETRINO],
+      rungIds: [P_ARENA, P_DYLOX, P_SUPRADO],
+      blockedIds: [P_ARENA, P_DYLOX],
     });
     expect(nymphHotSpot.note).toMatch(/Suprado is used in its place/);
 
@@ -769,7 +769,7 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
     const apr1Utc = await resolveChinch({ svc: { ...svc, scheduled_date: new Date('2027-04-01T00:00:00.000Z') }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
     expect(apr1Utc).toMatchObject({ productId: P_SUPRADO, name: 'Suprado Insecticide' });
     const nov1Utc = await resolveChinch({ svc: { ...svc, scheduled_date: new Date('2027-11-01T00:00:00.000Z') }, structured: STRUCTURED, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
-    expect(nov1Utc).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TETRINO, P_SUPRADO] });
+    expect(nov1Utc).toMatchObject({ productId: null, rungIds: [P_ARENA, P_DYLOX, P_SUPRADO] });
 
     // Production lawn-fast-complete entry points require explicit boolean confirmation (never free-text notes).
     const { confirmedChinchNymphsFrom, chinchOffer } = require('../services/lawn-fast-complete');
@@ -779,43 +779,43 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
     expect(confirmedChinchNymphsFrom({ tetrinoScout: { tetrinoTarget: 'chinch', tetrinoCurrentObservations: 'Adults only; no nymphs' } })).toBe(false);
     const fastAddOns = [{ productId: P_SUPRADO, name: 'Suprado Insecticide' }];
     const viaFastConfirmed = await chinchOffer({ svc: { ...svc, scheduled_date: '2027-04-15' }, structured: STRUCTURED, sheetAddOns: fastAddOns, knex: fakeKnex(withSuprado), confirmedChinchNymphs: true });
-    expect(viaFastConfirmed).toMatchObject({ item: { productId: P_SUPRADO, name: 'Suprado Insecticide' }, rungIds: [P_ARENA, P_TETRINO, P_SUPRADO] });
+    expect(viaFastConfirmed).toMatchObject({ item: { productId: P_SUPRADO, name: 'Suprado Insecticide' }, rungIds: [P_ARENA, P_DYLOX, P_SUPRADO] });
     const viaFastAdultOnly = await chinchOffer({ svc: { ...svc, scheduled_date: '2027-04-15' }, structured: STRUCTURED, sheetAddOns: fastAddOns, knex: fakeKnex(withSuprado) });
-    expect(viaFastAdultOnly).toMatchObject({ item: null, rungIds: [P_ARENA, P_TETRINO, P_SUPRADO] });
+    expect(viaFastAdultOnly).toMatchObject({ item: null, rungIds: [P_ARENA, P_DYLOX, P_SUPRADO] });
   });
 
   // The rule table, PER RUNG. A rung is blocked (a typed limit that was read), unreadable (only a block with
   // no limit type: its own read failed) or clean; a whole-read failure (the limits call threw) makes all unreadable.
-  //   Arena          Tetrino          offered        blocked        unreadable (released)
-  //   clean          any            Arena          -              -   (Tetrino not reached: only not offered)
-  //   yearly-capped  clean          Tetrino (+note)  Arena          -
-  //   yearly-capped  unreadable     nothing        Arena          Tetrino
+  //   Arena          Dylox          offered        blocked        unreadable (released)
+  //   clean          any            Arena          -              -   (Dylox not reached: only not offered)
+  //   yearly-capped  clean          Dylox (+note)  Arena          -
+  //   yearly-capped  unreadable     nothing        Arena          Dylox
   //   yearly-capped  yearly-capped  nothing        both           -
-  //   unreadable     clean          nothing        -              Arena (Tetrino not offered: Arena's state is unknown)
-  //   unreadable     blocked        nothing        Tetrino          Arena
+  //   unreadable     clean          nothing        -              Arena (Dylox not offered: Arena's state is unknown)
+  //   unreadable     blocked        nothing        Dylox          Arena
   //   unreadable     unreadable     nothing        -              both
   //   other limit    any            nothing (held) both           -
   //   read threw     read threw     nothing        -              both
   const NOTE = 'The limits could not be checked. Use Search products for what you applied; the office will review it.';
   const UNREAD = [{ message: 'application limits could not be read.' }];
-  const RUNGS = [P_ARENA, P_TETRINO];
+  const RUNGS = [P_ARENA, P_DYLOX];
   test.each([
-    ['Arena clean, Tetrino unreadable: Arena offered; Tetrino is not reached (hidden, neither blocked nor released)', [], [[P_TETRINO, UNREAD]], { productId: P_ARENA, blockedIds: [], unreadableIds: [] }],
-    ['Arena capped, Tetrino clean: Tetrino offered', [], [[P_ARENA, CAP]], { productId: P_TETRINO, blockedIds: [P_ARENA], unreadableIds: [] }],
-    ['Arena capped, Tetrino unreadable: nothing offered; Arena stays blocked, only Tetrino is released', [], [[P_ARENA, CAP], [P_TETRINO, UNREAD]], { productId: null, note: NOTE, blockedIds: [P_ARENA], unreadableIds: [P_TETRINO] }],
-    ['Arena unreadable, Tetrino clean: nothing offered (Arena may not be exhausted); only Arena is released', [], [[P_ARENA, UNREAD]], { productId: null, note: NOTE, blockedIds: [], unreadableIds: [P_ARENA] }],
-    ['Arena unreadable, Tetrino capped: Tetrino stays blocked, Arena is released', [], [[P_ARENA, UNREAD], [P_TETRINO, CAP]], { productId: null, note: NOTE, blockedIds: [P_TETRINO], unreadableIds: [P_ARENA] }],
-    ['both unreadable: both released', [], [[P_ARENA, UNREAD], [P_TETRINO, UNREAD]], { productId: null, note: NOTE, blockedIds: [], unreadableIds: RUNGS }],
-    ['both capped: nothing, both blocked', [], [[P_ARENA, CAP], [P_TETRINO, CAP]], { productId: null, blockedIds: RUNGS, unreadableIds: [] }],
-    ['a named limit and an unreadable one on one rung: blocked (the read forbids it)', [], [[P_ARENA, [...UNREAD, ...CAP]], [P_TETRINO, UNREAD]], { productId: null, blockedIds: [P_ARENA], unreadableIds: [P_TETRINO] }],
+    ['Arena clean, Dylox unreadable: Arena offered; Dylox is not reached (hidden, neither blocked nor released)', [], [[P_DYLOX, UNREAD]], { productId: P_ARENA, blockedIds: [], unreadableIds: [] }],
+    ['Arena capped, Dylox clean: Dylox offered', [], [[P_ARENA, CAP]], { productId: P_DYLOX, blockedIds: [P_ARENA], unreadableIds: [] }],
+    ['Arena capped, Dylox unreadable: nothing offered; Arena stays blocked, only Dylox is released', [], [[P_ARENA, CAP], [P_DYLOX, UNREAD]], { productId: null, note: NOTE, blockedIds: [P_ARENA], unreadableIds: [P_DYLOX] }],
+    ['Arena unreadable, Dylox clean: nothing offered (Arena may not be exhausted); only Arena is released', [], [[P_ARENA, UNREAD]], { productId: null, note: NOTE, blockedIds: [], unreadableIds: [P_ARENA] }],
+    ['Arena unreadable, Dylox capped: Dylox stays blocked, Arena is released', [], [[P_ARENA, UNREAD], [P_DYLOX, CAP]], { productId: null, note: NOTE, blockedIds: [P_DYLOX], unreadableIds: [P_ARENA] }],
+    ['both unreadable: both released', [], [[P_ARENA, UNREAD], [P_DYLOX, UNREAD]], { productId: null, note: NOTE, blockedIds: [], unreadableIds: RUNGS }],
+    ['both capped: nothing, both blocked', [], [[P_ARENA, CAP], [P_DYLOX, CAP]], { productId: null, blockedIds: RUNGS, unreadableIds: [] }],
+    ['a named limit and an unreadable one on one rung: blocked (the read forbids it)', [], [[P_ARENA, [...UNREAD, ...CAP]], [P_DYLOX, UNREAD]], { productId: null, blockedIds: [P_ARENA], unreadableIds: [P_DYLOX] }],
   ])('%s', async (_name, _unused, entries, expected) => {
     limited(entries);
     expect(await run()).toMatchObject({ rungIds: RUNGS, ...expected });
   });
 
   test('another limit on Arena holds the offer, but a rung whose own read failed stays unreadable (a sibling\'s known limit does not make it forbidden)', async () => {
-    limited([[P_ARENA, [{ type: 'min_interval_days', message: 'Arena: wait 14 days.' }]], [P_TETRINO, UNREAD]]);
-    expect(await run()).toMatchObject({ productId: null, note: 'Arena: wait 14 days.', blockedIds: [P_ARENA], unreadableIds: [P_TETRINO] });
+    limited([[P_ARENA, [{ type: 'min_interval_days', message: 'Arena: wait 14 days.' }]], [P_DYLOX, UNREAD]]);
+    expect(await run()).toMatchObject({ productId: null, note: 'Arena: wait 14 days.', blockedIds: [P_ARENA], unreadableIds: [P_DYLOX] });
   });
 
   test('the whole read threw: nothing offered, every rung unreadable, none blocked', async () => {
@@ -825,18 +825,18 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
 
   test('another limit on Arena (not the yearly count) holds the offer with the limit\'s words; it does not fall through', async () => {
     limited([[P_ARENA, [{ type: 'min_interval_days', message: 'Arena: wait 14 days.' }]]]);
-    expect(await run()).toMatchObject({ productId: null, note: 'Arena: wait 14 days.', blockedIds: [P_ARENA, P_TETRINO] });
+    expect(await run()).toMatchObject({ productId: null, note: 'Arena: wait 14 days.', blockedIds: [P_ARENA, P_DYLOX] });
   });
 
-  test('Arena not staged: Tetrino alone, with no note', async () => {
-    expect(await run([ROWS()[2]])).toMatchObject({ productId: P_TETRINO, note: null });
+  test('Arena not staged: Dylox alone, with no note', async () => {
+    expect(await run([ROWS()[2]])).toMatchObject({ productId: P_DYLOX, note: null });
   });
 
   test('a product the catalog no longer has, or has retired, is skipped', async () => {
     const rows = ROWS();
     rows[0].catalog_id = null;
     rows[1].catalog_active = false;
-    expect(await run(rows)).toMatchObject({ productId: P_TETRINO, note: null });
+    expect(await run(rows)).toMatchObject({ productId: P_DYLOX, note: null });
     expect(await run(rows.slice(0, 2))).toBeNull();
   });
 
@@ -872,12 +872,12 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
       expect(engine.v13VisitLimits).toHaveBeenCalledTimes(1);
     });
 
-    test('Arena at its yearly count at the front only: the front gets Tetrino, the others Arena; the top level is the first place with a product', async () => {
+    test('Arena at its yearly count at the front only: the front gets Dylox, the others Arena; the top level is the first place with a product', async () => {
       cappedAt('front');
       const found = await withPlaces();
-      expect(found.byPlace.front).toMatchObject({ productId: P_TETRINO, note: 'Arena yearly limit reached; Tetrino is used in its place.', blockedIds: [P_ARENA] });
+      expect(found.byPlace.front).toMatchObject({ productId: P_DYLOX, note: 'Arena yearly limit reached; Dylox is used in its place.', blockedIds: [P_ARENA] });
       expect(found.byPlace.back).toMatchObject({ productId: P_ARENA, note: null });
-      expect(found).toMatchObject({ productId: P_TETRINO });
+      expect(found).toMatchObject({ productId: P_DYLOX });
       expect(engine.v13VisitLimits.mock.calls.map((call) => call[5]?.place)).toEqual([undefined, 'front', 'back', 'left_side', 'right_side']);
     });
 
@@ -894,7 +894,7 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
     });
 
     test('both rungs capped at every place: nothing anywhere, and why', async () => {
-      engine.v13VisitLimits.mockImplementation(async () => ({ capped: new Map([[P_ARENA, CAP], [P_TETRINO, CAP]]), warnings: [], blocks: [] }));
+      engine.v13VisitLimits.mockImplementation(async () => ({ capped: new Map([[P_ARENA, CAP], [P_DYLOX, CAP]]), warnings: [], blocks: [] }));
       const found = await withPlaces();
       for (const place of PLACES) expect(found.byPlace[place]).toMatchObject({ productId: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.' });
       expect(found).toMatchObject({ productId: null });
@@ -906,8 +906,8 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
         return { capped: new Map([[P_ARENA, CAP]]), warnings: [], blocks: [] };
       });
       const found = await withPlaces();
-      expect(found.byPlace.back).toMatchObject({ productId: null, unreadableIds: [P_ARENA, P_TETRINO] });
-      expect(found.byPlace.front).toMatchObject({ productId: P_TETRINO });
+      expect(found.byPlace.back).toMatchObject({ productId: null, unreadableIds: [P_ARENA, P_DYLOX] });
+      expect(found.byPlace.front).toMatchObject({ productId: P_DYLOX });
     });
   });
 
@@ -924,7 +924,7 @@ describe('resolveChinch: Arena, then Tetrino (owner 2026-12-29), from the staged
     });
     test('(3) rows found but the limit read failed: unreadable, with the rungs known', async () => {
       engine.v13VisitLimits.mockRejectedValue(new Error('limits down'));
-      expect(await run()).toMatchObject({ productId: null, rungIds: [P_ARENA, P_TETRINO], blockedIds: [], unreadableIds: [P_ARENA, P_TETRINO], note: expect.stringMatching(/could not be checked/) });
+      expect(await run()).toMatchObject({ productId: null, rungIds: [P_ARENA, P_DYLOX], blockedIds: [], unreadableIds: [P_ARENA, P_DYLOX], note: expect.stringMatching(/could not be checked/) });
     });
   });
 });

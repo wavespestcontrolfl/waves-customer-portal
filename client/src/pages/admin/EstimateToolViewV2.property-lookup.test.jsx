@@ -48,14 +48,14 @@ function mount() {
   render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
 }
 function editAddress(address) {
-  fireEvent.change(screen.getByPlaceholderText("Start typing an address..."), { target: { value: address } });
+  fireEvent.change(screen.getByLabelText("Service address"), { target: { value: address } });
 }
 async function lookUp() {
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup" }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup" }));
   await screen.findByRole("region", { name: "Property lookup results" });
 }
-const home = () => screen.getByPlaceholderText("2000");
-const lot = () => screen.getByPlaceholderText("8000");
+const home = () => screen.getByLabelText("Home sq ft");
+const lot = () => screen.getByLabelText("Lot sq ft");
 
 describe("estimate property lookup accuracy", () => {
   it("finishes property status while optional customer suggestions are still pending", async () => {
@@ -104,7 +104,7 @@ describe("estimate property lookup accuracy", () => {
     fetchMock.mockImplementation((url) => url === "/api/admin/estimator/property-lookup"
       ? new Promise((resolve) => { resolveLookup = resolve; }) : json({}));
     mount(); editAddress(ADDRESS);
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup" }));
     editAddress(SECOND);
     resolveLookup({ ok: true, json: async () => complete });
     await waitFor(() => expect(screen.queryByText(/Checking property records/)).not.toBeInTheDocument());
@@ -121,6 +121,6 @@ describe("estimate property lookup accuracy", () => {
     await screen.findByRole("button", { name: "Check address" });
     expect(screen.queryByRole("button", { name: /^Verify home/ })).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Check address" }));
-    expect(screen.getByPlaceholderText("Start typing an address...")).toHaveFocus();
+    expect(screen.getByLabelText("Service address")).toHaveFocus();
   });
 });

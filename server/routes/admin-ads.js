@@ -943,7 +943,7 @@ router.post('/call-bridge/apply', requireAdmin, async (req, res, next) => {
       getGoogleCallBridge().applyBridge({ days: periodDays, limit })
     ), { recordHealth: false });
     if (result?.skipped && result?.reason) {
-      return res.status(409).json({ error: 'Call bridge is currently running (daily cron or another apply) — try again in a minute.' });
+      return res.status(409).json({ error: 'Call matching is already running. Try again in a minute.' });
     }
     res.json(result);
   } catch (err) { next(err); }
@@ -961,9 +961,9 @@ const paidLeadsSince = (since) => db('ad_service_attribution as asa').where('asa
 
 // What to make of a kind of job. A kind without the number it is judged by gets no words.
 const BUCKET_VERDICTS = {
-  recurring: { by: 'ltvToCAC', good: (ratio) => ratio > 10, yes: 'Strong: high LTV justifies higher acquisition cost', no: 'Monitor: LTV:CAC could improve' },
-  one_time_entry: { by: 'roas', good: (roas) => roas >= 3, yes: 'Good: fast close, decent margin. Push WaveGuard conversion.', no: 'Marginal: review CPA and close rate' },
-  high_ticket_specialty: { by: 'roas', good: (roas) => roas >= 4, yes: 'High value: fewer leads but massive ticket. Worth the higher CPA.', no: 'Low volume: expand keyword coverage' },
+  recurring: { by: 'ltvToCAC', good: (ratio) => ratio > 10, yes: 'Strong: the 12-month value justifies a higher cost per booked job', no: 'Monitor: the 12-month value could be higher for what a booked job costs' },
+  one_time_entry: { by: 'roas', good: (roas) => roas >= 3, yes: 'Good: fast close, decent margin. Push WaveGuard conversion.', no: 'Marginal: review the cost per booked job and how many leads book' },
+  high_ticket_specialty: { by: 'roas', good: (roas) => roas >= 4, yes: 'High value: fewer leads but massive ticket. Worth the higher cost per booked job.', no: 'Low volume: expand keyword coverage' },
   lawn_seasonal: { by: 'roas', good: (roas) => roas >= 2, yes: 'Seasonal opportunity: time-limited upside', no: 'Marginal: better as upsell to existing customers than standalone ad target.' },
 };
 function verdictOf(bucket, ratios) {

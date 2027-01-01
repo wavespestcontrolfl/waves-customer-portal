@@ -142,12 +142,12 @@ async function markBilling(conn, jobs) {
       from service_records where scheduled_service_id = any(:ids::uuid[]) order by scheduled_service_id, created_at desc) r
     where outcome = any(:notDone)`, { ids, notDone: [...NON_CHARGEABLE_CLOSEOUT_OUTCOMES] });
   const freeIds = new Set(free.map((r) => String(r.id)));
+  const payers = await require('./payer').payerIdsForVisits(conn, ids);
   for (const job of jobs) {
     const annualCovered = await Prepay.annualCoverageVerdictForPrediction(job, conn, { deferredCustomerIds });
     const { coverage } = await siblingCoverageForSchedule({ svc: job, dbConn: conn });
-    const { payerId } = await require('./payer').resolveForInvoice({ database: conn, customerId: job.customer_id, scheduledServiceId: job.id, throwOnError: true });
     job.free = freeIds.has(String(job.id));
-    job.ownInvoice = ownInvoiceReason(job, { payer: payerId, invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true })
+    job.ownInvoice = ownInvoiceReason(job, { payer: payers.get(String(job.id)), invoiced: invoiced.has(String(job.id)), sibling: coverage.state, annualCovered: annualCovered === true })
       || (await carriesOwnMoney(conn, job) ? 'Own invoice' : null);
   }
 }
@@ -208,8 +208,18 @@ function dayFrom(unsorted, others) {
   return { customerId, day, jobs, linked, visits: links ? visitsOf(jobs, linked) : [], locked };
 }
 
-/** Every customer's day with two or more live jobs, or one still held: [{ customerId, day, jobs, linked: Set, visits: [Set], locked }]. */
-async function loadDays(conn, days, customerId = null) {
+// Sharing an invoice can only add a job to a visit: with every job of the day in one already, what each bills changes nothing.
+function oneVisitAlready(jobs) {
+  const free = jobs.filter((job) => !job.unlinked);
+  return free.length < 2 || visitsOf(free, new Set())[0]?.size === free.length;
+}
+
+/**
+ * Every customer's day with two or more live jobs, or one still held: [{ customerId, day, jobs, linked: Set, visits: [Set], locked }].
+ * `visitsOnly`: the caller reads `visits` and `jobs` as booked, never what a job bills (`linked`, `ownInvoice`, `free`): that is then
+ * read only for a day where it can change the visits.
+ */
+async function loadDays(conn, days, customerId = null, { visitsOnly = false } = {}) {
   const rows = (await dayRows(conn, days)).map((row) => Object.assign(row, { start: null, end: null, address: homeAddress(row) }, occupancyBlockFor(row)));
   const byCustomerDay = new Map();
   for (const row of rows.filter((r) => r.customer_id && (!customerId || same(r.customer_id, customerId)))) {
@@ -219,7 +229,8 @@ async function loadDays(conn, days, customerId = null) {
   // One finished job can be all that is left of a group that still waits.
   const shared = [...byCustomerDay.values()].filter((jobs) => jobs.length > 1 || jobs[0].unsent);
   if (!shared.length) return [];
-  await markBilling(conn, shared.flat());
+  const billed = visitsOnly ? shared.filter((jobs) => !oneVisitAlready(jobs)) : shared;
+  if (billed.length) await markBilling(conn, billed.flat());
   return shared.map((jobs) => dayFrom(jobs, rows.filter((r) => r.day === jobs[0].day && !same(r.customer_id, jobs[0].customer_id))));
 }
 

@@ -1,14 +1,17 @@
 // admin-ui-standard: v1
 import { swipeHold } from "../../../components/admin/PageSwipe";
+import { MobileCreateAction, MobileInlineFormReveal } from "../../../components/admin/AdminMobileActionSlot";
 import { PayeeName } from "../../../components/admin/BrandLogo";
+import { MoneySectionCard } from "../../../components/admin/MoneyLayout";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
   ActionFeedback,
   Button,
-  Card,
-  CardBody,
+  CloseButton,
   Switch,
   Field,
+  FormGrid,
+  FormWide,
   Input,
   Select,
   Table,
@@ -136,7 +139,7 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
           <TH>Business %</TH>
           <TH>Category</TH>
           <TH>On</TH>
-          <TH>Remove</TH>
+          <TH><span className="sr-only">Remove</span></TH>
         </TR>
       </THead>
       <TBody>
@@ -176,11 +179,42 @@ function BillsTable({ bills, categories, busy, onChange, onDelete }) {
   );
 }
 
+const EMPTY_BILL = { label: "", pattern: "", business_pct: "", category_id: "" };
+
+function BillForm({ form, set, categories, busy, error, onSubmit, onClose }) {
+  const box = (key, label, extra) => (
+    <Field label={label}>
+      <Input value={form[key]} disabled={busy} onChange={set(key)} {...extra} />
+    </Field>
+  );
+  return (
+    <MoneySectionCard title="Add shared bill" className="md:max-w-[640px]" right={<CloseButton disabled={busy} onClick={onClose} />}>
+      <form onSubmit={onSubmit} className="space-y-4 p-4">
+        <FormGrid>
+          <FormWide>{box("label", "Bill name")}</FormWide>
+          <FormWide>{box("pattern", "Bank text (whole words)")}</FormWide>
+          {box("business_pct", "Business %", { placeholder: "0 to 100", inputMode: "decimal" })}
+          <Field label="Category">
+            <Select value={form.category_id} disabled={busy} onChange={set("category_id")}>
+              <option value="">None</option>
+              {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
+            </Select>
+          </Field>
+        </FormGrid>
+        {error && <ActionFeedback error>{error}</ActionFeedback>}
+        <Button type="submit" className="min-w-[88px]" disabled={busy}>Save</Button>
+      </form>
+    </MoneySectionCard>
+  );
+}
+
 function BillsBox({ categories, ask }) {
   const [bills, setBills] = useState([]);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
-  const [form, setForm] = useState({ label: "", pattern: "", business_pct: "", category_id: "" });
+  const [adding, setAdding] = useState(false);
+  const [addError, setAddError] = useState("");
+  const [form, setForm] = useState(EMPTY_BILL);
 
   const load = useCallback(() => {
     adminFetch(`${T}/shared-bills`)
@@ -189,14 +223,15 @@ function BillsBox({ categories, ask }) {
   }, []);
   useEffect(() => { load(); }, [load]);
 
-  const run = async (fn) => {
+  const run = async (fn, say = setError) => {
     setBusy(true);
     setError("");
+    say("");
     try {
       await fn();
       load();
     } catch (e) {
-      setError(e.message);
+      say(e.message);
     } finally {
       setBusy(false);
     }
@@ -211,50 +246,36 @@ function BillsBox({ categories, ask }) {
 
   const add = async (e) => {
     e.preventDefault();
-    if (!form.label.trim()) { setError("Enter a name for the bill."); return; }
-    if (!form.pattern.trim()) { setError("Enter the text the bank prints for this bill."); return; }
-    if (form.business_pct.trim() === "") { setError("Enter the business share, from 0 to 100."); return; }
+    if (!form.label.trim()) { setAddError("Enter a name for the bill."); return; }
+    if (!form.pattern.trim()) { setAddError("Enter the text the bank prints for this bill."); return; }
+    if (form.business_pct.trim() === "") { setAddError("Enter the business share, from 0 to 100."); return; }
     const body = { label: form.label.trim(), pattern: form.pattern.trim(), business_pct: form.business_pct.trim() };
     if (form.category_id) body.category_id = form.category_id;
     await run(async () => {
       await post(`${T}/shared-bills`, body);
-      setForm({ label: "", pattern: "", business_pct: "", category_id: "" });
-    });
+      setForm(EMPTY_BILL);
+      setAdding(false);
+    }, setAddError);
   };
 
+  const openForm = (open) => { setAddError(""); setAdding(open); };
   const set = (k) => (e) => setForm((f) => ({ ...f, [k]: e.target.value }));
 
   return (
-    <Card>
-      <CardBody className="flex flex-col gap-3 min-w-0">
-        <strong>Shared bills</strong>
+    <>
+      {adding && (
+        <MobileInlineFormReveal>
+          <BillForm form={form} set={set} categories={categories} busy={busy} error={addError} onSubmit={add} onClose={() => openForm(false)} />
+        </MobileInlineFormReveal>
+      )}
+      <MoneySectionCard
+        title="Shared bills"
+        right={<MobileCreateAction aria-label="Add shared bill" className="min-w-[88px]" disabled={busy || adding} onClick={() => openForm(true)}>+ Bill</MobileCreateAction>}
+      >
         <div data-swipe-free className="contents"><BillsTable bills={bills} categories={categories} busy={busy} onChange={change} onDelete={remove} /></div>
-        <form onSubmit={add} className="flex flex-col gap-2">
-          <strong>Add shared bill</strong>
-          <Field label="Bill name" className="min-w-0">
-            <Input value={form.label} onChange={set("label")} />
-          </Field>
-          <Field label="Bank text (whole words)" className="min-w-0">
-            <Input value={form.pattern} onChange={set("pattern")} />
-          </Field>
-          <div className="flex flex-wrap items-end gap-2">
-            <Field label="Business %" className="flex-1 min-w-[140px]">
-              <Input placeholder="0 to 100" inputMode="decimal" value={form.business_pct} onChange={set("business_pct")} />
-            </Field>
-            <Field label="Category" className="flex-1 min-w-[160px]">
-              <Select value={form.category_id} onChange={set("category_id")}>
-                <option value="">No category</option>
-                {categories.map((c) => <option key={c.id} value={c.id}>{c.name}</option>)}
-              </Select>
-            </Field>
-          </div>
-          <div>
-            <Button type="submit" variant="primary" disabled={busy}>Add shared bill</Button>
-          </div>
-        </form>
-        {error && <ActionFeedback error>{error}</ActionFeedback>}
-      </CardBody>
-    </Card>
+        {error && <ActionFeedback error className="p-4">{error}</ActionFeedback>}
+      </MoneySectionCard>
+    </>
   );
 }
 
@@ -327,9 +348,8 @@ function HomeOfficeBox({ ask }) {
   for (let y = thisYear + 1; y >= 2020; y -= 1) years.push(y);
 
   return (
-    <Card>
-      <CardBody className="flex flex-col gap-3 min-w-0">
-        <strong>Home office</strong>
+    <MoneySectionCard title="Home office">
+      <div className="flex min-w-0 flex-col gap-3 p-4">
         {form.method !== "actual" && (
           <div className="text-sm text-ink-secondary">Only for an original return filed on time. A late return needs the actual method.</div>
         )}
@@ -368,7 +388,7 @@ function HomeOfficeBox({ ask }) {
               ))}
             </div>
           )}
-          <Field label="Notes (optional)" className="min-w-0">
+          <Field label="Notes" className="min-w-0">
             <Input value={form.notes} onChange={set("notes")} />
           </Field>
           <div className="text-sm" data-testid="home-office-deduction">
@@ -380,10 +400,10 @@ function HomeOfficeBox({ ask }) {
             {loading && error && <Button onClick={load}>Retry</Button>}
           </div>
         </form>
-        {notice && <div className="text-sm text-ink-secondary">{notice}</div>}
+        {notice && <ActionFeedback>{notice}</ActionFeedback>}
         {error && <ActionFeedback error>{error}</ActionFeedback>}
-      </CardBody>
-    </Card>
+      </div>
+    </MoneySectionCard>
   );
 }
 
@@ -398,7 +418,7 @@ export default function SharedBillsPanel() {
   }, []);
 
   return (
-    <div className="flex flex-col gap-4 min-w-0">
+    <div className="min-w-0">
       <BillsBox categories={categories} ask={ask} />
       <HomeOfficeBox ask={ask} />
       {dialog}

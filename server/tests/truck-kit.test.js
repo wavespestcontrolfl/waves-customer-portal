@@ -631,7 +631,7 @@ describe('tool gaps by kit key', () => {
     expect(truckKit.serviceLinesFor('Fire Ant Yard Treatment', { serviceCategory: 'inspection' })).toEqual(['lawn']);
     // Specialized lawn add-ons are one-tool jobs, never the whole lawn kit.
     expect(truckKit.requirementsFor('Shell, Rock & Paver Weed Control', { serviceKey: 'area_addon_hardscape_weed', serviceCategory: 'lawn_care' })).toEqual({ lines: ['tree_shrub'], promote: new Set(), restrict: { tree_shrub: new Set(['backpack_sprayer']) } });
-    expect(truckKit.requirementsFor('Bed Pre-Emergent Weed Control', { serviceKey: 'area_addon_bed_pre_emergent' }).restrict).toEqual({ tree_shrub: new Set(['hand_spreader']) });
+    expect(truckKit.requirementsFor('One-Time Bed Weed Control', { serviceKey: 'area_addon_bed_pre_emergent' }).restrict).toEqual({ tree_shrub: new Set(['backpack_sprayer', 'hand_spreader']) });
     expect(truckKit.requirementsFor('Yearly Lawn Insect Preventive', { serviceKey: 'area_addon_lawn_insect_preventive' })).toEqual({ lines: ['lawn'], promote: new Set(), restrict: { lawn: new Set(['push_spreader']) } });
     // A full-kit pest visit with a focused lawn add-on: the whole pest list, only the lawn spreader.
     expect(truckKit.requirementsFor('Quarterly Pest Control', { addons: [{ name: 'Fire Ant Yard Treatment', serviceKey: 'area_addon_fire_ant_yard', category: 'lawn_care' }] }).restrict).toEqual({ pest: null, lawn: new Set(['push_spreader']) });

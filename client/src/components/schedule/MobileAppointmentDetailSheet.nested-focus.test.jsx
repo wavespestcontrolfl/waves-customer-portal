@@ -82,7 +82,7 @@ describe('MobileAppointmentDetailSheet nested focus containment', () => {
     const details = await screen.findByRole('dialog', { name: 'Appointment details' });
     await waitFor(() => expect(details).toHaveFocus());
 
-    const quickMoveOpener = screen.getByRole('button', { name: 'Quick Move Appointment' });
+    const quickMoveOpener = screen.getByRole('button', { name: 'Move' });
     quickMoveOpener.focus();
     fireEvent.click(quickMoveOpener);
     const quickMove = screen.getByRole('dialog', { name: 'Quick Move Appointment' });

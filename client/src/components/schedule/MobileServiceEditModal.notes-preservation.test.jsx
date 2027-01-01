@@ -66,7 +66,7 @@ describe('Schedule appointment notes preservation & sidebar UX', () => {
       notesRedacted: true,
     };
     render(<MobileServiceEditModal desktopVisible service={redactedService} onClose={vi.fn()} onSaved={onSaved} />);
-    const box = screen.getByPlaceholderText('Add Note');
+    const box = screen.getByLabelText('Notes');
     expect(box).toHaveValue('Gate [redacted], call first');
     expect(box).toHaveAttribute('readonly');
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

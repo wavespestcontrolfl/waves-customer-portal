@@ -178,7 +178,7 @@ describe('CreateAppointmentModal schedule cleanup', () => {
     fireEvent.change(screen.getByLabelText(/What is the reminder/i), {
       target: { value: 'Check bait stations on Canta Rina' },
     });
-    fireEvent.click(screen.getByRole('button', { name: 'Save Reminder' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save reminder' }));
 
     await waitFor(() => {
       expect(reminderRequest).toHaveBeenCalledWith(

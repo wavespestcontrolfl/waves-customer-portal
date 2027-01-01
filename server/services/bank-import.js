@@ -15,6 +15,7 @@
 const crypto = require('crypto');
 const { parse } = require('csv-parse/sync');
 const db = require('../models/db');
+const { etDateString } = require('../utils/datetime-et');
 const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const payrollMatch = require('./payroll-bank-match');
@@ -328,6 +329,10 @@ async function refundCandidatesForRow(row, dbOrTrx = db) {
   return list;
 }
 
+// The expense a refund line reduced: an applied refund names it one way, a released one the other. Written as one value
+// so Postgres can match all refunds to all expenses in a single pass; an OR of the two made it try every pair.
+const REFUNDED_EXPENSE_SQL = "(case rbt.status when 'refund_applied' then rbt.suggestion->>'refundAppliedTo' when 'ignored' then rbt.suggestion->>'releasedRefundOf' end)";
+
 // The COMPLETE expense-candidate survey for one bank row — net and gross
 // identities, unbounded (uniqueness must be judged over the full set). Used
 // by the matcher, its in-transaction recheck and post-claim verify, the
@@ -354,7 +359,7 @@ async function surveyExpenseCandidatesForRow(row, rejected, dbOrTrx = db, { wind
     // unexplained. Refunded expenses match ONLY through the gross path.
     .whereNotExists(function refunded() {
       this.select(1).from('bank_transactions as rbt')
-        .whereRaw("((rbt.status = 'refund_applied' and rbt.suggestion->>'refundAppliedTo' = expenses.id::text) or (rbt.status = 'ignored' and rbt.suggestion->>'releasedRefundOf' = expenses.id::text))");
+        .whereRaw(`${REFUNDED_EXPENSE_SQL} = expenses.id::text`);
     })
     // UNBOUNDED on purpose: uniqueness must be judged over the COMPLETE
     // candidate set — a cap could hide a second strong candidate and fake
@@ -373,7 +378,7 @@ async function surveyExpenseCandidatesForRow(row, rejected, dbOrTrx = db, { wind
   let grossQuery = dbOrTrx('expenses as e')
     .join('bank_transactions as rbt', function refundLink() {
       // applied OR released — both leave the expense reduced
-      this.on(db.raw("((rbt.status = 'refund_applied' and rbt.suggestion->>'refundAppliedTo' = e.id::text) or (rbt.status = 'ignored' and rbt.suggestion->>'releasedRefundOf' = e.id::text))"));
+      this.on(db.raw(`${REFUNDED_EXPENSE_SQL} = e.id::text`));
     })
     .whereBetween('e.expense_date', [dateFrom, dateTo])
     .whereNotExists(function claimed() {
@@ -1014,17 +1019,17 @@ async function healEditedExpenseLinks() {
     .join('expenses as e', 'e.id', 'bt.matched_expense_id')
     // a paycheck link clears weeks after payday: its window reaches back to the check's pay date
     .leftJoin('payroll_checks as pc', 'pc.id', 'bt.matched_payroll_check_id')
-    .joinRaw(`left join lateral (
-        select coalesce(sum(case when rbt.status = 'refund_applied' then (rbt.suggestion->>'refundAmount')::numeric else rbt.amount end), 0) as rsum
+    .joinRaw(`left join (
+        select ${REFUNDED_EXPENSE_SQL} as expense_id, sum(case when rbt.status = 'refund_applied' then (rbt.suggestion->>'refundAmount')::numeric else rbt.amount end) as rsum
         from bank_transactions rbt
-        where (rbt.status = 'refund_applied' and rbt.suggestion->>'refundAppliedTo' = e.id::text)
-           or (rbt.status = 'ignored' and rbt.suggestion->>'releasedRefundOf' = e.id::text)
-      ) rs on true`)
+        where rbt.status in ('refund_applied', 'ignored')
+        group by 1
+      ) rs on rs.expense_id = e.id::text`)
     .where('bt.status', 'matched_expense')
     .select(db.raw("to_char(pc.pay_date, 'YYYY-MM-DD') as pay_date"), 'bt.id as id', 'bt.amount as bt_amount', 'bt.txn_date as txn_date', 'bt.description as description',
       'bt.account_type as account_type', 'bt.match_method as match_method', 'bt.matched_expense_id as expense_id',
       'e.amount as e_amount', 'e.expense_date as e_date', 'e.vendor_name as vendor_name', 'e.payment_method as payment_method',
-      db.raw('rs.rsum as rsum'));
+      db.raw('coalesce(rs.rsum, 0) as rsum'));
   const linkOk = (link, exp, rsum) => {
     const txn = toDateStr(link.txn_date);
     const expDate = toDateStr(exp.expense_date);
@@ -1475,9 +1480,12 @@ async function loadPayrollMatchContext(conn = db) {
     .leftJoin('bank_transactions as bt', 'bt.matched_tax_filing_id', 'f.id')
     .where(function payrollRows() { this.where('f.source_key', 'like', 'payroll:941_deposit:%').orWhere('f.source_key', 'like', 'payroll:rt6:%'); })
     .whereRaw("COALESCE(f.status, '') <> 'skipped'")
+    .where('f.filing_type', '<>', 'payroll_941_credit') // an overpayment carried over: no money leaves the bank
     .whereNull('bt.id')
     .whereRaw('coalesce(f.amount_paid, f.amount_due) is not null')
-    .select('f.id', 'f.source_key', 'f.title', 'f.amount_due', 'f.amount_paid', conn.raw("to_char(f.due_date, 'YYYY-MM-DD') as due_date"));
+    // a deposit scheduled for a later day has not left the bank, so no line can be it
+    .whereRaw("(f.paid_date is null or f.status <> 'paid' or f.paid_date <= ?::date)", [etDateString()])
+    .select('f.id', 'f.source_key', 'f.title', 'f.amount_due', 'f.amount_paid', conn.raw("to_char(f.due_date, 'YYYY-MM-DD') as due_date, to_char(f.paid_date, 'YYYY-MM-DD') as paid_date"));
   const peerRows = await conn('bank_transactions')
     .where({ status: 'unmatched', direction: 'debit', account_type: 'bank' })
     .select('id', 'txn_date', 'description', 'amount', 'direction', 'account_type');
@@ -1534,7 +1542,7 @@ const PAYROLL_TARGET_KINDS = {
     pool: 'filings',
     counter: 'payrollTaxLinked',
     lock: (trx, id) => trx('tax_filing_calendar').where({ id }).forUpdate()
-      .first('id', 'source_key', 'title', 'amount_due', 'amount_paid', trx.raw("to_char(due_date, 'YYYY-MM-DD') as due_date")),
+      .first('id', 'source_key', 'title', 'amount_due', 'amount_paid', trx.raw("to_char(due_date, 'YYYY-MM-DD') as due_date, to_char(paid_date, 'YYYY-MM-DD') as paid_date")),
     usable: (t) => !!payrollMatch.taxWindow(t),
     plausible: (row, t) => payrollMatch.isPlausibleTaxLink(row, t),
     payDates: () => [],

@@ -7,7 +7,7 @@
  * the linked ids its box showed (409 when they changed since): admins only. Texts and charges nobody.
  * POST /send { stamp } = the office's Send: the finished jobs go out now, with their invoice, charge, text and email
  * (linked-day-release.js, seconds later); admins only.
- * POST /bring { jobId, stamp } = "Bring here" on a linked job left behind on another day (services/linked-left-behind.js):
+ * POST /bring { jobId, stamp } = "Bring here" on a linked job left behind on another day, or the home's other plan within a week (services/linked-left-behind.js):
  * that one visit moves next to this one and the customer gets the usual moved text; admins only. 409 with nothing moved.
  */
 const express = require('express');

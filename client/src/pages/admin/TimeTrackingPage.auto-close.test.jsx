@@ -154,7 +154,7 @@ describe("the week detail", () => {
     const days = screen.getByRole("table", { name: "Daily breakdown" });
     expect(days.parentElement).toHaveClass("ui-records-table");
     const cells = within(days).getAllByRole("cell");
-    expect(cells.map((cell) => cell.getAttribute("data-label"))).toEqual([null, "Shift", "Jobs", "OT", "Revenue", "Status"]);
+    expect(cells.map((cell) => cell.getAttribute("data-label"))).toEqual([null, "Shift", "Jobs", "Overtime", "Revenue", "Status"]);
     expect(cells[0]).toHaveTextContent("Tue, Oct 20");
 
     expect(within(entries).getAllByRole("row")).toHaveLength(4);

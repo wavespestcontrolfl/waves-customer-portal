@@ -40,7 +40,7 @@
 // Complete link). Its saved attempts carry the 'assessment' tag, so the Today
 // page reopens one here, too, to retry or discard it alone (`recoveryOnly`):
 // no fresh form and no Full form there, since its row may hold only the id.
-import React, { useCallback, useEffect, useId, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useRef, useState } from 'react';
 import { Link, useOutletContext } from 'react-router-dom';
 import { isPathAdminOnly } from '../../config/adminNavigation';
 import useIsMobile from '../../hooks/useIsMobile';
@@ -67,6 +67,9 @@ import TechServicePhotosModal from './TechServicePhotosModal';
 import { ActionFeedback, Button, buttonStyles, useUiDensity } from '../ui';
 import '../../styles/tech-workflow.css';
 import { useDraftState } from '../../hooks/useSheetDraft';
+import useVisitAssessment from './useVisitAssessment';
+import { SheetEditedContext } from './FastCompleteHeaderParts';
+import { useStopPart } from './useStopPart';
 
 // The visit the tech tapped, in the keys the server compares under its row
 // lock (pest-recap.js recapVisitIdentityChanged). A key the row does not carry
@@ -182,68 +185,13 @@ function EstimateLine({ summary, service }) {
   );
 }
 
-// Build assessment: before Complete while the visit is on site, so the estimate
-// can carry it while Treat today is still open (owner 2026-12-22), and on the
-// saved view as Send assessment. The server answers this visit's photos only
-// while the switch is on, only for an assessment visit and, to a technician, only
-// for their own. Anything else, a failed read included, shows no
-// section: it is an extra and never holds the sheet.
-//
-// Held above both views, so a run started before Complete is still the same run
-// after it. `built` is what the visit already has, the server's list first: a
-// sheet opened again offers the review, not a second paid build.
-function useVisitAssessment(serviceId, request) {
-  const [offer, setOffer] = useState(null);
-  const [run, setRun] = useState({ state: 'idle' });
-  const latest = useRef(0);
-  const load = useCallback(async () => {
-    const mine = ++latest.current;
-    try {
-      const data = await request(`/admin/photo-assessments/visit/${encodeURIComponent(serviceId)}/photos`);
-      if (mine !== latest.current || data?.enabled !== true || !Array.isArray(data.photos)) return;
-      setOffer((prev) => ({ photos: data.photos, max: data.max_photos, onSite: data.on_site === true, built: mergeBuilt(data.built, prev?.built) }));
-    } catch { /* the last answer stands */ }
-  }, [serviceId, request]);
-  const build = async (kind, photoIds, note) => {
-    setRun({ state: 'building' });
-    try {
-      const created = await request(`/admin/photo-assessments/${kind}`, {
-        method: 'POST',
-        body: JSON.stringify({ visit_photos: { scheduled_service_id: serviceId, photo_ids: photoIds }, ...(note ? { note } : {}) }),
-      });
-      setOffer((prev) => ({ ...prev, built: mergeBuilt([{ type: created.type, id: created.id }], prev.built) }));
-      setRun({ state: 'idle' });
-    } catch (err) {
-      setRun({ state: 'failed', error: buildFailureText(err) });
-    }
-  };
-  return { offer, run, load, build };
-}
-
-function mergeBuilt(first, rest) {
-  const all = [...(Array.isArray(first) ? first : []), ...(rest || [])];
-  return all.filter((each, index) => all.findIndex((other) => other.id === each.id) === index);
-}
-
 const ASSESSMENT_KINDS = [['lawn', 'Lawn'], ['pest', 'Pest']];
-
-// A refusal built nothing and says why in the server's own words: a 4xx, or
-// the server's own 503 with its reason (a photo it could not read, an analysis
-// that failed). Anything else may still have built the assessment, because the
-// analysis outlasts a dropped connection and an edge timeout on a long run, and
-// a server error can land after the row is written. Building again would run,
-// and pay for, a second one, so the sheet says to look first.
-function buildFailureText(err) {
-  const refused = err?.status >= 400 && err.status < 500;
-  if (refused || (err?.status === 503 && err.details?.error)) return err.message;
-  return 'Could not confirm the build. The assessment may still have been built: check Assessments before building again.';
-}
 
 // Building runs the paid photo analysis, so nothing starts before the button, and
 // the button holds while a run is out. It reads this visit's photos, the first
 // ones when there are more than one assessment takes. `version` moves when the
 // visit's photos change, and the list is read again.
-function VisitAssessment({ title, assessment, version, beforeComplete = false }) {
+export function VisitAssessment({ title, assessment, version, beforeComplete = false }) {
   const { offer, load } = assessment;
   useEffect(() => { load(); }, [load, version]);
   if (!offer || (beforeComplete && (!offer.onSite || !(offer.photos.length || offer.built.length)))) return null;
@@ -413,7 +361,18 @@ function SheetBody({ service, request, submission, locked, photos, dictationPend
   );
 }
 
-function AssessmentForm({ service, request, submission, locked, photos, assessment, dictationPending, onDictationPending }) {
+// What was done on a stop's page for this visit, kept with its draft. Photos count once one was added or taken off after Add a photo
+// was tapped: the ones already on the visit are known only once a read of them lands.
+function useTouched({ photos: { length: count }, read, failed }) {
+  const sheetEdited = useContext(SheetEditedContext);
+  const [worked, setWorked] = useDraftState('worked', false);
+  const [before, setBefore] = useDraftState('photosBefore', null);
+  const touch = useCallback(() => { sheetEdited(); setWorked(true); }, [sheetEdited, setWorked]);
+  return { touched: worked || (read && before !== null && count !== before), touch, ready: read || failed, adding: () => { if (read) setBefore((prev) => prev ?? count); } };
+}
+
+/** `stop`: this visit is one page of a stop's sheet (FastCompleteAssessmentStopPage.jsx), which has the note, the closeout and the button. */
+export function AssessmentForm({ stop, service, request, submission, locked, photos, assessment, dictationPending, onDictationPending }) {
   const serviceId = service?.id;
   const estimate = useAssessmentEstimate(serviceId, request);
   const [note, setNote] = useDraftState('note', '');
@@ -425,11 +384,11 @@ function AssessmentForm({ service, request, submission, locked, photos, assessme
   const [photoReloads, setPhotoReloads] = useState(0);
   const [photoHold, setPhotoHold] = useState('');
   const version = photos.version + photoReloads;
-  const visitPhotos = useVisitPhotos({ serviceId: serviceId, request, version, keepOnFailure: true });
+  const visitPhotos = useVisitPhotos({ serviceId, request, version, keepOnFailure: true });
   const reloadPhotos = useCallback(() => setPhotoReloads((count) => count + 1), []);
-  const appendNote = useCallback((text) => {
-    setNote((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
-  }, []);
+  const ownNote = useCallback((text) => setNote((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text)), []);
+  const appendNote = stop?.onNote || ownNote;
+  const { touched, touch, ready, adding } = useTouched(visitPhotos);
 
   const missingReason = [
     dictationPending && 'Finish dictating before you complete.',
@@ -437,22 +396,46 @@ function AssessmentForm({ service, request, submission, locked, photos, assessme
     !note.trim() && 'Tell me about the visit.',
   ].find(Boolean) || '';
 
+  const buildBody = () => assessmentCompletionBody({
+    note, backdated: backdate.on, offerCredit: creditShown ? offerCredit : null, expectedVisit: assessmentVisitIdentity(service),
+  });
   const submit = () => {
     // A held completion (a retry) resends as it is.
     if (submission.hasPendingBody()) { submission.retry(); return; }
     if (missingReason) return;
-    submission.submit(
-      () => assessmentCompletionBody({
-        note,
-        backdated: backdate.on,
-        offerCredit: creditShown ? offerCredit : null,
-        expectedVisit: assessmentVisitIdentity(service),
-      }),
-      'Assessment',
-    );
+    submission.submit(buildBody, 'Assessment');
   };
 
   const formLocked = locked || dictationPending;
+  const notePhotos = (
+    <TechNoteBoxPhotos
+      serviceId={serviceId} request={request} photos={visitPhotos.photos} disabled={formLocked} readFailed={visitPhotos.failed}
+      onUpdate={visitPhotos.update} onChanged={stop ? () => { touch(); reloadPhotos(); } : reloadPhotos} onRetry={reloadPhotos} onHold={setPhotoHold}
+    />
+  );
+  const rest = (held) => (
+    <>
+      <VisitAssessment title="Photo assessment" assessment={held} version={version} beforeComplete />
+      <EstimateLine summary={estimate} service={service} />
+      {creditShown && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={setOfferCredit} />}
+    </>
+  );
+  const setForm = useCallback((update) => setNote((prev) => update({ note: prev }).note), []);
+  useStopPart(stop, { missing: missingReason, touched: touched || !offerCredit, barAction: null, buildBody, setForm });
+  if (stop) {
+    return (
+      <fieldset className="tech-visit-form" disabled={locked}>
+        <section className="tech-visit-choice-section" aria-label="Photos">
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={[formLocked, !ready].some(Boolean)} onClick={() => { adding(); photos.open(); }}>Add a photo</Button>
+          {notePhotos}
+        </section>
+        <SheetEditedContext.Provider value={touch}>
+          <VisitCapture service={service} request={request} work="general" onNote={appendNote} locked={formLocked} withClip={false} />
+        </SheetEditedContext.Provider>
+        {rest({ ...assessment, build: (...of) => { touch(); return assessment.build(...of); } })}
+      </fieldset>
+    );
+  }
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={NO_CONTEXT} contact={<CustomerContact service={service} request={request} />}>
@@ -462,15 +445,10 @@ function AssessmentForm({ service, request, submission, locked, photos, assessme
             note={note} onChange={setNote} onDictated={appendNote} onDictationPending={onDictationPending} serviceId={serviceId}
             locked={locked || !!photoHold} micInside addPhoto={{ onAdd: photos.open, disabled: formLocked }} placeholder="What did you find?"
           >
-            <TechNoteBoxPhotos
-              serviceId={serviceId} request={request} photos={visitPhotos.photos} disabled={formLocked} readFailed={visitPhotos.failed}
-              onUpdate={visitPhotos.update} onChanged={reloadPhotos} onRetry={reloadPhotos} onHold={setPhotoHold}
-            />
+            {notePhotos}
           </VisitNote>
           <VisitCapture service={service} request={request} work="general" onNote={appendNote} locked={formLocked} />
-          <VisitAssessment title="Photo assessment" assessment={assessment} version={version} beforeComplete />
-          <EstimateLine summary={estimate} service={service} />
-          {creditShown && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={setOfferCredit} />}
+          {rest(assessment)}
           <BackdatedCloseout backdate={backdate} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
