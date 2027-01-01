@@ -12,7 +12,6 @@
   "/admin/timetracking": {"requests": 5},
   "/admin/banking": {"requests": 6},
   "/admin/pricing-logic": {"requests": 4},
-  "customer home": {"requests": 24},
   "customer visits": {"requests": 9},
   "customer billing": {"requests": 11, "repeats": 1},
   "customer plan": {"requests": 15},

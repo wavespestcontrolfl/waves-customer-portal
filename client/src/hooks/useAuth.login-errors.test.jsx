@@ -12,6 +12,7 @@ vi.mock('../utils/api', () => ({
     sendCode: vi.fn(),
     verifyCode: vi.fn(),
     getMe: vi.fn(),
+    startHomeOpening: vi.fn(),
     getAuthProperties: vi.fn(async () => ({ properties: [] })),
     setTokens: vi.fn(),
     adoptTokens: vi.fn(function adoptTokens(token, refreshToken) {

@@ -24,7 +24,12 @@ for (const protocol of ['node:http', 'node:https']) {
   module.request = () => { throw new Error('QA blocked an unexpected outbound HTTP request'); };
   module.get = module.request;
 }
-global.fetch = async () => { throw new Error('QA blocked an unexpected outbound fetch'); };
+// The server may ask itself (the customer Home opening does). Any other address is outside.
+const fetchSelf = global.fetch;
+global.fetch = async (url, options) => {
+  if (new URL(url).origin !== `http://127.0.0.1:${process.env.PORT}`) throw new Error('QA blocked an unexpected outbound fetch');
+  return fetchSelf(url, { ...options, redirect: 'manual' });
+};
 // Node closes a kept-open connection after 5 idle seconds. A journey that sent its next request at that moment got
 // "read ECONNRESET", so this server keeps them open for longer than a run.
 const http = require('node:http');
