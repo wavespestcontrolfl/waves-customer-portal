@@ -125,6 +125,22 @@ function alreadyOpenText(lane, openRequest, speakDate) {
     + 'already with the office and a Waves team member will reach out to get them on the schedule.';
 }
 
+// The lines the customer's plans cover now; [] when it cannot be read. Never returns a token.
+async function readCoveredLanes(db, customerId) {
+  try {
+    const { reserviceLanesForCustomer } = require('../reservice-scheduler');
+    const customer = await db('customers')
+      .where({ id: customerId })
+      .whereNull('deleted_at')
+      // NOTE: reservice_token is deliberately NOT selected here.
+      .first('id', 'active', 'waveguard_tier', 'monthly_rate');
+    return customer ? await reserviceLanesForCustomer(customer) : [];
+  } catch (err) {
+    logger.warn(`[voice-relay-reservice] lane lookup failed for ${customerId}: ${err.message}`);
+    return [];
+  }
+}
+
 /**
  * File a re-service request for the matched caller.
  *
@@ -156,8 +172,8 @@ async function requestReserviceText(input = {}, ctx = {}) {
       + 'them back about it. Do NOT tell the caller a re-service has been scheduled or filed.';
   }
 
-  const lane = String(input.lane || '').trim().toLowerCase();
-  if (!LANE_CATEGORY[lane]) {
+  const pickedLane = String(input.lane || '').trim().toLowerCase();
+  if (!LANE_CATEGORY[pickedLane]) {
     return 'The lane is unknown. Ask the caller an OPEN-ENDED question about what they are seeing and '
       + 'where (never "pest control or lawn care?"), work out from their answer whether it is a pest or '
       + 'lawn problem, then call request_reservice again with lane set to "pest" or "lawn".';
@@ -180,10 +196,15 @@ async function requestReserviceText(input = {}, ctx = {}) {
     return 'Ask the caller what exactly is happening (what they are seeing and where), then call '
       + 'request_reservice again with that in `issue`.';
   }
-  const category = LANE_CATEGORY[lane];
   const urgency = input.urgent === true ? 'urgent' : 'routine';
 
   const db = require('../../models/db');
+
+  // Fire ants the lawn plan covers are filed as a lawn problem (owner 2027-01-01), whichever line the caller's words were put under.
+  const { RESERVICE_FIRE_ANT_RE, laneForFireAntReport } = require('../reservice-scheduler');
+  const lane = RESERVICE_FIRE_ANT_RE.test(issue)
+    ? laneForFireAntReport(issue, pickedLane, await readCoveredLanes(db, customerId)) : pickedLane;
+  const category = LANE_CATEGORY[lane];
 
   // Already-open ticket in this lane → never file a second one. Covers both a
   // model retry inside one call and a caller who already reported it. This is
@@ -249,19 +270,7 @@ async function requestReserviceText(input = {}, ctx = {}) {
 
   // Plan coverage, for the SCRIPT only (never for permission). Ownership rows
   // only — this call cannot return a token.
-  let coveredLanes = [];
-  try {
-    const { reserviceLanesForCustomer } = require('../reservice-scheduler');
-    const customer = await db('customers')
-      .where({ id: customerId })
-      .whereNull('deleted_at')
-      // NOTE: reservice_token is deliberately NOT selected here.
-      .first('id', 'active', 'waveguard_tier', 'monthly_rate');
-    if (customer) coveredLanes = await reserviceLanesForCustomer(customer);
-  } catch (err) {
-    logger.warn(`[voice-relay-reservice] lane lookup failed for ${customerId}: ${err.message}`);
-  }
-  const covered = coveredLanes.includes(lane);
+  const covered = (await readCoveredLanes(db, customerId)).includes(lane);
 
   // The stamp goes FIRST on both columns so it survives every truncation the
   // admin surfaces apply (CustomerRequestsPanel, the unworked-comms digest,
