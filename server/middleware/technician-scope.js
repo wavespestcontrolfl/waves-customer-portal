@@ -198,12 +198,12 @@ const TECHNICIAN_ALLOW_LIST = [
   // Billing by a technician whose Can handle billing switch is on (GATE_TECH_BILLING, owner 2026-12-22): the
   // routes check the switch and that the invoice's customer is on their route (tech-billing.js).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices\/[^/]+\/(record-payment|void)$/ },
-  // The Invoices page of one customer on their route (owner 2026-12-30): list, create, edit, send, schedule, receipt, files and reminders (tech-invoices.js).
+  // The Invoices page of one customer on their route (owner 2026-12-30): list, create, edit, send, schedule, receipt, files and reminders (tech-invoices.js), account credit and payment plans (tech-credit-plans.js).
   { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/invoices(\/[^/]+\/(recipients|followup|attachments|attachments\/[^/]+\/url)|\/service-records\/[^/]+)?$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices(\/[^/]+\/(send|schedule-send|send-receipt|attachments|followup\/(pause|resume)))?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices(\/[^/]+\/(send|schedule-send|send-receipt|attachments|followup\/(pause|resume)|apply-credit|payment-plan|payment-plan\/cancel))?$/ },
   { bucket: 'own-visits', methods: ['PUT'], pattern: /^\/api\/admin\/invoices\/[^/]+$/ },
   { bucket: 'own-visits', methods: ['DELETE'], pattern: /^\/api\/admin\/invoices\/[^/]+\/attachments\/[^/]+$/ },
-  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/customers\/[^/]+\/dunning-schedule\/(pause|resume)$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/customers\/[^/]+\/(dunning-schedule\/(pause|resume)|resume-service)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/pricing-config\/(estimate|quick-quote)$/ },
   // Job costs (/api/admin/job-costs) are not on the list (owner 2026-10-03,
   // "narrow"): per-job cost and margin data is the owner's.

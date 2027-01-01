@@ -87,6 +87,15 @@ describe('Customer 360 billing-pause banner', () => {
     expect(screen.queryByRole('button', { name: /Clear billing pause/i })).not.toBeInTheDocument();
   });
 
+  it.each([['Auto Pay put on', 'autopay_final_failure', true], ['a person set', null, false]])('a technician clears a pause %s: %s %s', async (_, servicePauseReason, clears) => {
+    localStorage.setItem('waves_admin_user', JSON.stringify({ role: 'technician', canManageBilling: true }));
+    vi.stubGlobal('fetch', vi.fn((url) => response(String(url).endsWith('/admin/customers/customer-a')
+      ? customerDetail({ servicePausedAt: '2026-05-02T23:30:00Z', servicePausedOn: '2026-05-02', servicePauseReason }) : {})));
+    render(<Customer360ProfileV2 customerId="customer-a" onClose={vi.fn()} initialTab="billing" />);
+    expect(await screen.findByText(/Billing paused since May 2, 2026/i)).toBeInTheDocument();
+    expect(Boolean(screen.queryByRole('button', { name: 'Clear billing pause' }))).toBe(clears);
+  });
+
   it('shows why dues stopped, that visits are unaffected, and that nothing is back-billed', async () => {
     vi.stubGlobal('fetch', vi.fn((url) => {
       const path = String(url);

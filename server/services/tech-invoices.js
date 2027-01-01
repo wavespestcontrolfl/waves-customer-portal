@@ -1,7 +1,7 @@
 /**
  * The Invoices page for a technician who handles billing (owner 2026-12-30: "Yes, they can."), one customer on their route at a
  * time: what their copy of an invoice carries, and what is checked again when they create, change, send or schedule one, or change
- * its files or reminders.
+ * its files or reminders. Account credit and payment plans: tech-credit-plans.js.
  * The routes mount billingAccess first (tech-billing.js: the switch, and the customer is on their route).
  */
 const { randomUUID } = require('node:crypto');
@@ -441,4 +441,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { ring, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

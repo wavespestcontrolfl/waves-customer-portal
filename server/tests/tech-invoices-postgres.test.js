@@ -121,6 +121,21 @@ postgres('the Invoices page of a technician who handles billing', () => {
   const CREATE = (i) => ['POST', '/invoices', newBill(i.customer_id)];
   const MONEY = [(i) => ['POST', `/invoices/${i.id}/void`, {}], (i) => ['POST', `/invoices/${i.id}/record-payment`, { method: 'cash', totalSeen: 120 }]];
   const COMBINED = [(i) => ['POST', `/customers/${i.customer_id}/dunning-schedule/pause`, {}], (i) => ['POST', `/customers/${i.customer_id}/dunning-schedule/resume`, {}]];
+  const days = (n) => etDateString(new Date(Date.now() + n * 86400000));
+  const plan = (fields = {}) => ({ totalBalance: 120, paymentAmount: 40, paymentFrequency: 'monthly', planStartDate: days(0), nextPaymentDate: days(30), ...fields });
+  const CREDIT = [
+    (i) => ['POST', `/invoices/${i.id}/apply-credit`, {}],
+    (i) => ['POST', `/invoices/${i.id}/payment-plan`, plan()],
+    (i) => ['POST', `/invoices/${i.id}/payment-plan/cancel`, { paymentPlanId: randomUUID() }],
+  ];
+  const PAUSE = (i) => ['POST', `/customers/${i.customer_id}/resume-service`];
+  const plansOf = (invoice) => db('payment_plans').where({ invoice_id: invoice.id }).orderBy('created_at');
+  const creditOf = async (invoice) => Number((await row('customers', invoice.customer_id)).account_credits);
+  // A change that lands once the route has let the request in, just before the save takes its locks.
+  const meanwhile = (change) => jest.spyOn(require('../services/invoice'), 'lockInvoiceOwnershipRows').mockImplementationOnce(async (trx, id) => {
+    await change();
+    return require('../services/invoice').lockInvoiceOwnershipRows(trx, id);
+  });
   const statuses = async (routes, invoice, attachment) => {
     const out = [];
     for (const route of routes) out.push((await call(...route(invoice, attachment))).status);
@@ -178,7 +193,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const theirs = await bill((await person('technician')).id);
     await reminders(theirs);
     const attachment = await file(theirs);
-    const all = [...READS, ...WRITES, ...MONEY, ...COMBINED, CREATE];
+    const all = [...READS, ...WRITES, ...MONEY, ...COMBINED, ...CREDIT, PAUSE, CREATE];
     expect(await statuses(all, theirs, attachment)).toEqual(all.map(() => 404));
     await untouched(theirs, attachment);
 
@@ -236,6 +251,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
         // A receipt is refused for not being paid first.
         expect(await statuses(WRITES, invoice, attachment)).toEqual(WRITES.map((_, i) => (i === 2 ? 400 : 409)));
         if (invoice !== unconfirmed) expect(await statuses(MONEY, invoice)).toEqual([409, 409]);
+        await db('customers').where({ id: invoice.customer_id }).update({ account_credits: 500 });
+        // The office's own check answers 400 for a plan on a bill with its payer written on it, or one held for its price.
+        expect(await statuses(CREDIT, invoice)).toEqual([409, [stamped, held].includes(invoice) ? 400 : 409, 409]);
+        expect([await creditOf(invoice), await plansOf(invoice)]).toEqual([500, []]);
         await untouched(invoice, attachment);
       }
       for (const invoice of [stamped, assignedLater]) {
@@ -789,6 +808,114 @@ postgres('the Invoices page of a technician who handles billing', () => {
       expect(await row('invoices', invoice.id)).toMatchObject({ status: invoice.status, scheduled_send_at: null });
     }
     expect(await bells(2)).toHaveLength(1);
+    expect(sent).toEqual([]);
+  });
+
+  test('the customer\'s own credit pays their bill, all of it, once, and not when they are moved meanwhile', async () => {
+    const mine = await bill(me.id, {}, { account_credits: 200 });
+    await reminders(mine);
+    // What the pop-up shows: the balance their Billing tab already reads.
+    expect((await call('GET', `/customers/${mine.customer_id}/credits`)).body.balance).toBe(200);
+    const pay = (invoice, body = {}) => call('POST', `/invoices/${invoice.id}/apply-credit`, { amountDue: 120, ...body });
+    // Moved after the first look, just before the credit is taken.
+    const Invoices = require('../services/invoice');
+    const lock = Invoices.lockInvoiceOwnershipRows;
+    const moved = jest.spyOn(Invoices, 'lockInvoiceOwnershipRows').mockImplementationOnce((...args) => lock(...args)).mockImplementationOnce(async (...args) => { await giveAway(mine); return lock(...args); });
+    expect(await pay(mine)).toMatchObject({ status: 409 });
+    expect(moved).toHaveBeenCalledTimes(2);
+    moved.mockRestore();
+    expect([await creditOf(mine), (await row('invoices', mine.id)).status]).toEqual([200, 'sent']);
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
+    // The bill is not what their box showed.
+    for (const amountDue of [100, undefined]) expect((await pay(mine, { amountDue })).status).toBe(409);
+    // With a card payment open, a refused tap leaves it open; one that cannot be ended names no Stripe id.
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect((await pay(mine, { amountDue: 100 })).body.error).toMatch(/amount due changed/);
+    expect(await pay(mine)).toEqual({ status: 409, body: { error: 'A card payment is open on this invoice. Ask the office.' } });
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
+    // Waiving a setup fee is the office's.
+    expect(await pay(mine, { note: 'Asked for it', waiveSetupFee: true })).toEqual({ status: 200, body: { ok: true, applied: 120, fully_covered: true, balance: 80 } });
+    expect([await creditOf(mine), await row('invoices', mine.id)]).toMatchObject([80, { status: 'prepaid', setup_fee_waived: false }]);
+    expect((await pay(mine)).status).toBe(409);
+    expect(await creditOf(mine)).toBe(80);
+    // Not enough of it: nothing is taken.
+    const short = await bill(me.id, {}, { account_credits: 50 });
+    expect((await pay(short)).status).toBe(400);
+    expect(await creditOf(short)).toBe(50);
+    expect(await bells(1)).toEqual([expect.stringMatching(/\$120\.00 account credit/)]);
+    expect(sent).toEqual([]);
+  });
+
+  test('a payment plan: the form\'s own fields, emailed once, and cancelled by its own id', async () => {
+    const mine = await bill(me.id);
+    await reminders(mine);
+    const make = (fields) => call('POST', `/invoices/${mine.id}/payment-plan`, plan(fields));
+    const moved = meanwhile(() => giveAway(mine));
+    expect(await make()).toMatchObject({ status: 409 });
+    moved.mockRestore();
+    expect([await plansOf(mine), sent]).toEqual([[], []]);
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
+    expect((await make({ totalBalance: 100 })).status).toBe(409);
+    // A saved card is not theirs to name.
+    const made = await make({ paymentMethodId: randomUUID(), notes: 'Paid monthly' });
+    expect(made).toEqual({ status: 201, body: { ok: true, email: expect.objectContaining({ ok: true }) } });
+    const [saved] = await plansOf(mine);
+    expect(saved).toMatchObject({ customer_id: mine.customer_id, status: 'active', payment_method_id: null, notes: 'Paid monthly', payment_amount: '40.00' });
+    expect(sent).toEqual(['email']);
+    expect((await make()).status).toBe(409);
+    const open = async () => (await call('GET', `/invoices/${mine.id}?full=1`)).body;
+    expect(await db('invoice_followup_sequences').where({ invoice_id: mine.id }).first()).toMatchObject({ status: 'stopped' });
+    // A bill on a plan is not edited.
+    expect((await call('PUT', `/invoices/${mine.id}`, { notes: 'Changed' })).status).toBe(409);
+    expect((await call('GET', `/invoices?customerId=${mine.customer_id}`)).body.invoices).toMatchObject([{ can_edit: false, active_payment_plan: { id: saved.id } }]);
+    const cancel = (body) => call('POST', `/invoices/${mine.id}/payment-plan/cancel`, body);
+    expect((await cancel({ paymentPlanId: randomUUID() })).status).toBe(409);
+    const gone = meanwhile(() => giveAway(mine));
+    expect((await cancel({ paymentPlanId: saved.id })).status).toBe(409);
+    gone.mockRestore();
+    expect((await plansOf(mine))[0].status).toBe('active');
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
+    expect(await cancel({ paymentPlanId: saved.id, reason: 'x' })).toEqual({ status: 200, body: { ok: true } });
+    expect((await plansOf(mine))[0].status).toBe('cancelled');
+    expect(await open()).toMatchObject({ can_edit: false, active_payment_plan: null });
+    expect(await bells(2)).toHaveLength(2);
+    expect(sent).toEqual(['email']);
+  });
+
+  test('a plan for a customer moved as it is saved is kept, and nothing is emailed', async () => {
+    const mine = await bill(me.id);
+    const real = require('../services/invoice').lockInvoiceOwnershipRows;
+    let asked = 0;
+    const spy = jest.spyOn(require('../services/invoice'), 'lockInvoiceOwnershipRows').mockImplementation(async (trx, id) => {
+      asked += 1;
+      if (asked === 2) await giveAway(mine);
+      return real(trx, id);
+    });
+    expect((await call('POST', `/invoices/${mine.id}/payment-plan`, plan())).body).toMatchObject({ ok: true, email: { ok: false, skipped: true } });
+    spy.mockRestore();
+    expect(await plansOf(mine)).toHaveLength(1);
+    expect(sent).toEqual([]);
+  });
+
+  test('the pause Auto Pay put on can be cleared, and one the office set cannot', async () => {
+    const paused = (reason) => ({ service_paused_at: new Date(Date.now() - 86400000), service_pause_reason: reason });
+    const mine = await bill(me.id, {}, paused('autopay_final_failure'));
+    const clear = (invoice) => call(...PAUSE(invoice));
+    const facts = async (invoice) => (await call('GET', `/customers/${invoice.customer_id}`)).body.customer;
+    expect(await facts(mine)).toMatchObject({ servicePausedOn: days(-1), servicePauseReason: 'autopay_final_failure' });
+    expect(await clear(mine)).toEqual({ status: 200, body: { success: true, resumed: true } });
+    expect(await row('customers', mine.customer_id)).toMatchObject({ service_paused_at: null, service_pause_reason: null });
+    expect(await db('audit_log').where({ resource_id: mine.customer_id, action: 'customer.billing_pause_cleared' }).first()).toMatchObject({ actor_type: 'technician', actor_id: me.id });
+    expect((await clear(mine)).body).toMatchObject({ resumed: false });
+    const office = await bill(me.id, {}, paused('owner_request'));
+    expect((await facts(office)).servicePauseReason).toBe(null);
+    expect((await clear(office)).status).toBe(409);
+    expect((await row('customers', office.customer_id)).service_pause_reason).toBe('owner_request');
+    // Without the switch, a pause is not shown.
+    await db('technicians').where({ id: me.id }).update({ can_manage_billing: false });
+    mockStaff = { ...me, can_manage_billing: false };
+    expect(await facts(office)).not.toHaveProperty('servicePausedAt');
+    expect(await bells(1)).toHaveLength(1);
     expect(sent).toEqual([]);
   });
 

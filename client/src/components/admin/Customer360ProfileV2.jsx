@@ -5408,7 +5408,7 @@ function CustomerProfileBilling({
       <TechnicianBilling
         c={c}
         balance={<CustomerBalance owed={balanceOwed} overdue={overdueBalance} />}
-        plans={plans}
+        plans={plans || (c.servicePausedAt && billingSummary)}
         invoices={invoices}
         payments={payments}
         setRefundPayment={setRefundPayment}
@@ -7598,7 +7598,8 @@ function CustomerBillingPause({
             block only. Other billing guards (autopay state, plan type, prepaid
             coverage) still apply, and the paused months are never back-billed.
           </div>
-          {isAdmin && (
+          {/* A technician clears only the one Auto Pay put on. */}
+          {(isAdmin || c.servicePauseReason === "autopay_final_failure") && (
             <Button
               className="mt-2 w-full sm:w-auto"
               onClick={resumeBilling}

@@ -268,7 +268,7 @@ describe("Invoice foundation workflow preservation", () => {
     await act(async () => release(response({ error: "Apply unavailable" }, 503)));
     await dialog.findByText("Apply credit failed: Apply unavailable");
     expect(dialog.getByLabelText("Note (optional)")).toHaveValue("Retain waiver note");
-    expect(requests.find(request => request.key === key).body).toEqual({ waiveSetupFee: true, note: "Retain waiver note" });
+    expect(requests.find(request => request.key === key).body).toEqual({ waiveSetupFee: true, amountDue: 120, note: "Retain waiver note" });
   });
 
   it("keeps annual-prepay writes disabled until its existing coverage is available", async () => {

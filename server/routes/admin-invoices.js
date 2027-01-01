@@ -25,6 +25,7 @@ const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
 const { techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoiceAction } = require('../services/tech-credit-plans');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -36,7 +37,7 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 // the flow false-fails into recovery. (2) Card on file at the visit
 // (charge-card-quote and charge-card), only while GATE_TECH_CARD_ON_FILE is
 // on; each handler pins a technician to its own visit today. (3) Record a
-// payment, void, create, edit, send, schedule, receipt, files and reminders, for a technician who
+// payment, void, create, edit, send, schedule, receipt, files, reminders, credit and payment plans, for a technician who
 // handles billing (tech-billing.js, tech-invoices.js), on an invoice of a
 // customer on their route, and that one customer's list. The other named GET
 // siblings (/stats, search, credit-context) and every other mutation
@@ -49,7 +50,7 @@ const SINGLE_INVOICE_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i');
 const CARD_ON_FILE_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(charge-card|charge-card-quote)$`, 'i');
 const TECH_BILLING_RE = {
   GET: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(recipients|followup|attachments|attachments/${INVOICE_ID_SEGMENT}/url)|service-records/${INVOICE_ID_SEGMENT})?$`, 'i'),
-  POST: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(record-payment|void|send|schedule-send|send-receipt|attachments|followup/(pause|resume)))?$`, 'i'),
+  POST: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(record-payment|void|send|schedule-send|send-receipt|attachments|followup/(pause|resume)|apply-credit|payment-plan|payment-plan/cancel))?$`, 'i'),
   PUT: new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i'),
   DELETE: new RegExp(`^/${INVOICE_ID_SEGMENT}/attachments/${INVOICE_ID_SEGMENT}$`, 'i'),
 };
@@ -3375,6 +3376,9 @@ async function recordCardCloseoutPin(trx, invoiceId, req) {
     .recordApprovedPaidCloseoutTarget(invoiceId, approvedTarget, { conn: trx, actorTechnicianId: req.technicianId, approvedVisit });
 }
 
+// A technician's own check, asked first on the locks of the save (tech-credit-plans.js). The office has none.
+const heldForTech = async (req, trx, id) => req.techHold?.(trx, id);
+
 async function runApplyCreditPostCommitEffects({
   id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole, approvedCredit,
 }) {
@@ -3429,7 +3433,7 @@ async function runApplyCreditPostCommitEffects({
   return final;
 }
 
-router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
+router.post('/:id/apply-credit', billingAccess(customerOfInvoice), mayActOnInvoice('apply credit to'), techInvoiceAction('credit'), async (req, res, next) => {
   try {
     const { id } = req.params;
     const { waiveSetupFee = false, note } = req.body || {};
@@ -3463,8 +3467,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
     const balance = (await CustomerCredit.getBalance(invoice.customer_id)) || 0;
     if (balance + 0.005 < amountDue) {
       return res.status(400).json({
-        error: `Insufficient account credit — balance is $${balance.toFixed(2)}, `
-          + `invoice needs $${amountDue.toFixed(2)}. Issue more credit first, or lower the invoice.`,
+        error: `Insufficient account credit — balance is $${balance.toFixed(2)}, invoice needs $${amountDue.toFixed(2)}. Issue more credit first, or lower the invoice.`,
       });
     }
 
@@ -3479,6 +3482,7 @@ router.post('/:id/apply-credit', requireAdmin, async (req, res, next) => {
     let outcome;
     try {
       outcome = await db.transaction(async (trx) => {
+        await heldForTech(req, trx, id);
         // Codex pre-push P2 (round 2 of the owner's audit): lock the
         // customer row before the invoice row — postCreditMovement below
         // also locks the customer, and this route's old invoice-then-
@@ -3962,9 +3966,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     if (parseFloat(invoice.total || 0) <= 0) {
       return res.status(400).json({ error: 'Invoice has no amount to collect (total is $0)' });
     }
-    const activePlan = await db('payment_plans')
-      .where({ invoice_id: invoice.id, status: 'active' })
-      .first('id');
+    const activePlan = await db('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id');
     if (activePlan) {
       return res.status(409).json({ error: 'Invoice already has an active payment plan' });
     }
@@ -4001,6 +4003,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     try {
       const adminId = req.user?.id || req.technicianId || null;
       paymentPlan = await db.transaction(async (trx) => {
+        await heldForTech(req, trx, id);
         // Re-read the invoice under a row lock so a concurrent seam auto-apply can't
         // lower amount due between the earlier read and this insert and leave a plan
         // that over-collects the now-applied credit. Re-clamp the balance to the FRESH
@@ -4011,8 +4014,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
         // plan attributed from a stale snapshot of a row that no longer
         // exists.
         if (!lockedInvoice) {
-          const e = new Error('Invoice no longer exists');
-          e.statusCode = 409; throw e;
+          const e = new Error('Invoice no longer exists'); e.statusCode = 409; throw e;
         }
         // req.ibApprovedPlan is set only by createPaymentPlanFromBar (never an HTTP field): the invoice edit time the
         // card showed, checked on this locked row. The page's call is unchanged.
@@ -4103,6 +4105,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     // landing in that window owns its own messaging. Fail closed: an
     // unreadable status suppresses the confirmation.
     const planStillActive = await db.transaction(async (trx) => {
+      await heldForTech(req, trx, id); // A technician's: still their customer, and nobody else's bill.
       await trx('invoices').where({ id }).forUpdate().first();
       const planNow = await trx('payment_plans')
         .where({ id: paymentPlan.id })
@@ -4150,7 +4153,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/payment-plan', requireAdmin, paymentPlanCreateHandler);
+router.post('/:id/payment-plan', billingAccess(customerOfInvoice), techInvoiceAction('plan'), paymentPlanCreateHandler);
 
 // POST /:id/payment-plan/cancel — cancel the invoice's active payment plan.
 // Plans are record-only (no collector yet), but an `active` row blocks invoice
@@ -4175,6 +4178,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
     let outcome;
     try {
       outcome = await db.transaction(async (trx) => {
+        await heldForTech(req, trx, id);
         const invoice = await trx('invoices').where({ id }).forUpdate().first();
         if (!invoice) {
           const e = new Error('Invoice not found'); e.statusCode = 404; throw e;
@@ -4212,8 +4216,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
         // processing refusal.
         if (String(invoice.status || '') === 'processing') {
           const e = new Error('A payment is processing on this invoice — wait for it to settle (the plan completes) or fail (then cancel), and retry.');
-          e.statusCode = 409;
-          throw e;
+          e.statusCode = 409; throw e;
         }
         // Settlement may have won the race (codex PR r4 P2): the paid flip
         // committed, but the webhook's post-commit plan completion hasn't
@@ -4328,7 +4331,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/payment-plan/cancel', requireAdmin, paymentPlanCancelHandler);
+router.post('/:id/payment-plan/cancel', billingAccess(customerOfInvoice), techInvoiceAction('cancelPlan'), paymentPlanCancelHandler);
 
 // ─────────────────────────────────────────────────────────────
 // Per-invoice follow-up sequence (Day 0/3/7/14/30 reminder chain)

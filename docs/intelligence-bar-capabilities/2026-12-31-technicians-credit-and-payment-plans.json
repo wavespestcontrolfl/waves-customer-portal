@@ -1,0 +1,3 @@
+[
+  {"id":"eba69cd80dd09757341df522","module":"AdminInvoicesPage.jsx","ui":{"file":"client/src/pages/admin/AdminInvoicesPage.jsx","line":3671,"handler":"ApplyCreditModal"},"operation":{"method":"GET","endpoint":"/admin/customers/:param/credits","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"TwDIWVuY30t3jonknvQB4zSCoJCGKk2-HZdUnuQM0ls","exception":{"review":"2026-12-31 a technician who handles billing uses a customer's own credit","reason":"Reads the credit balance the customer's Billing tab already shows a technician on that route; the bar's own account credit reads and its apply_credit card cover the same work."}}
+]

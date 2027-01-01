@@ -17299,7 +17299,7 @@
       },
       "baselineFingerprint": "YinClvMgXOwJ93iHlWR7Om9yM8T8DQzN1q4kJGjcM98",
       "status": "partially_verified",
-      "reviewedFingerprint": "YinClvMgXOwJ93iHlWR7Om9yM8T8DQzN1q4kJGjcM98",
+      "reviewedFingerprint": "_u0cJTrbUH2fIMt1COyRheKv-kdOh_sDzmsuqFzEZCc",
       "tools": [
         "apply_account_credit"
       ],
@@ -35101,7 +35101,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "cTiOlnIi_PATTZKjRkXX60a3I4RArpPXGBoxCWtGKnc",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "yBvxeALD_QZZkTJd0cStWMd1Kv_NqoXVT2gjJJoK_tc",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing uses a customer's own credit",
+        "reason": "The office's read of this invoice's credit and amount due is unchanged; it now sits beside the read a technician uses. The bar has its own apply credit card."
+      }
     },
     {
       "id": "d3fd6c29ea4f5b81491a8002",
