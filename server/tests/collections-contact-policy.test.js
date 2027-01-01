@@ -166,6 +166,7 @@ describe('baseline', () => {
       call_log: [chain({ first: undefined })],
       invoice_followup_sequences: [chain({ first: { touches_sent: 2 } })],
       activity_log: [chain({ result: [{ count: '0' }] })],
+      payment_plans: [chain()],
     }));
     const heldDatabase = jest.fn((table) => {
       const queue = tableQueues.get(table);
