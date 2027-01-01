@@ -115,4 +115,32 @@ postgres('a technician is out, and two of the jobs are linked', () => {
     await run();
     expect(await takers(lawn, pest)).toEqual([first, second]);
   });
+
+  test.each([
+    ['unlinked since', async () => trx('linked_day_choices').insert({ scheduled_service_id: lawn.id, service_date: day, linked: false, unlinked: true })],
+    ['now at another home', async () => {
+      const [{ id }] = await trx('customer_properties').insert({ customer_id: home.customer_id, address_line1: '90 Example Ln', city: 'Bradenton', state: 'FL', zip: '34208', active: true }).returning('id');
+      await trx('scheduled_services').where({ id: lawn.id }).update({ property_id: id });
+    }],
+  ])('a remembered job %s counts as a clash again', async (_name, change) => {
+    // Both in one hour; the lawn goes first while the other waits for the office.
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '08:00', window_end: '09:00', status: 'pending' });
+    await run();
+    const [taker] = await takers(lawn);
+    expect([first, second]).toContain(taker);
+    await trx('scheduled_services').where({ id: pest.id }).update({ status: 'confirmed' });
+    await change();
+    await require('../services/tech-out-auto-move').autoAssignTechDay({ technicianId: out, date: day, actorId: null });
+    expect(await takers(pest)).toEqual([taker === first ? second : first]);
+  });
+
+  test('a linked job does not read the crew again', async () => {
+    const reads = [];
+    const note = ({ sql }) => { if (/from "technicians".*"technicians"\."id" <> /.test(sql)) reads.push(sql); };
+    await require('../services/tech-out').markTechOut({ technicianId: out, date: day, reason: 'sick', actorId: null });
+    trx.on('query', note);
+    await require('../services/tech-out-auto-move').autoAssignTechDay({ technicianId: out, date: day, actorId: null });
+    trx.removeListener('query', note);
+    expect(reads).toHaveLength(2); // one for each of the two jobs placed
+  });
 });

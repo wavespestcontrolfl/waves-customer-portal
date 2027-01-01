@@ -73,33 +73,70 @@ const MAX_MOVE_ATTEMPTS = 3;
  * A failed read places the stop on its own, as before.
  */
 async function goesWith(stop, absentTechId, linkedWith) {
+  // The jobs its card remembers, while they are still one visit with it: on the technician who took them, at the same home
+  // within two hours, and nobody unlinked one since. Linked by hand, openLinkedJobs finds them itself.
+  const remembered = async () => {
+    if (!linkedWith) return [];
+    const rows = await db('scheduled_services as job').leftJoin('linked_day_choices as said', 'said.scheduled_service_id', 'job.id')
+      .whereIn('job.id', [stop.id, ...linkedWith.job_ids]).where({ 'job.customer_id': stop.customer_id, 'job.scheduled_date': stop.scheduled_date })
+      .whereNotIn('job.status', FIT_EXCLUDE_STATUSES).whereRaw('said.unlinked IS NOT TRUE')
+      .select('job.id', 'job.technician_id', 'job.property_id', 'job.window_start');
+    const own = rows.find((job) => job.id === stop.id);
+    return rows.filter((job) => own?.property_id && job.property_id === own.property_id && job.technician_id === linkedWith.technician_id
+      && Math.abs(timeToMinutes(job.window_start) - timeToMinutes(own.window_start)) < 120);
+  };
   const alone = { ids: [], waiting: [], taker: null };
   if (!linkedVisitsTogetherLive()) return alone;
   try {
     const mates = (await require('./linked-visits-cancel').openLinkedJobs(db, stop.id)).filter((job) => String(job.id) !== String(stop.id));
     const waiting = mates.filter((job) => String(job.technician_id) === String(absentTechId)).map((job) => job.id);
-    const placed = mates.find((job) => job.technician_id && !waiting.includes(job.id));
-    return {
-      ids: [...new Set([...mates.map((job) => job.id), ...(linkedWith?.job_ids || [])])].filter((id) => id !== stop.id),
-      waiting, taker: placed?.technician_id || linkedWith?.technician_id || null,
-    };
+    const taken = [...mates.filter((job) => job.technician_id && !waiting.includes(job.id)), ...await remembered()];
+    return { ids: [...new Set([...mates, ...taken].map((job) => job.id))], waiting, taker: taken[0]?.technician_id || null };
   } catch (err) {
     logger.warn(`[tech-out-auto-move] linked jobs of ${stop.id} not read: ${err.message}`);
     return alone;
   }
 }
 
-/** One technician for linked jobs when one can take them (owner 2026-12-30): an order, never a refusal. */
-async function togetherFirst(ranked, { ids, waiting, taker }, absentTechId, date) {
+/**
+ * One technician for linked jobs when one can take them (owner 2026-12-30): an order, never a refusal. Each technician's day is
+ * read once for all the linked jobs; what this reads is less than the mover's own check, which still decides.
+ */
+async function togetherFirst(ranked, { ids, waiting, taker }, date) {
   if (ranked.length < 2) return ranked;
   const takes = new Map(ranked.map(({ tech }) => [tech.id, tech.id === taker ? 1 : 0]));
-  for (const jobId of waiting) {
-    const mate = { ...await readStop(jobId), linkedIds: ids };
-    for (const { tech } of await eligibleRankedCandidates(mate, absentTechId, date)) {
-      if (takes.has(tech.id)) takes.set(tech.id, takes.get(tech.id) + 1);
+  if (waiting.length) {
+    const techIds = [...takes.keys()];
+    const [mates, stops, blocks, shiftOf] = await Promise.all([
+      db('scheduled_services').whereIn('id', waiting).select('service_type', 'service_id', 'service_key_snapshot as service_key', ...SPAN_COLUMNS),
+      occupyingStops(db, techIds, date).whereNotIn('id', ids).select('technician_id', ...SPAN_COLUMNS),
+      require('./scheduling/day-blocks').loadDayBlocks(db, { date, technicianIds: techIds }),
+      require('./technician-eligibility').loadTechShifts(db, { technicianIds: techIds }),
+    ]);
+    const unskilled = new Set((await inactiveCapabilitiesForServices(db, techIds, mates)).map((row) => row.technician_id));
+    const free = (techId, { startMin, endMin }) => {
+      const shift = shiftOf(techId, date);
+      return !(shift && (shift.startMin > startMin || shift.endMin < endMin))
+        && !stops.some((row) => row.technician_id === techId && overlaps(rowBlockMinutes(row), { startMin, endMin }))
+        && !require('./scheduling/day-blocks').blocksForTechDate(blocks, techId).some((block) => overlaps(block, { startMin, endMin }));
+    };
+    for (const techId of techIds.filter((id) => !unskilled.has(id))) {
+      takes.set(techId, takes.get(techId) + mates.filter((mate) => free(techId, rowBlockMinutes(mate))).length);
     }
   }
   return [...ranked].sort((a, b) => takes.get(b.tech.id) - takes.get(a.tech.id));
+}
+
+const SPAN_COLUMNS = ['window_start', 'window_end', 'estimated_duration_minutes'];
+const overlaps = (a, b) => a.startMin != null && windowsOverlap(a.startMin, a.endMin, b.startMin, b.endMin);
+
+// What takes up these technicians' hours: a finished visit occupies nothing (the rebooker's own status set, never stricter than
+// the commit, Codex r9 P2), nor does a lapsed estimate hold (same predicate as the kept-tech check and scheduling/occupancy.js).
+function occupyingStops(conn, techIds, date) {
+  return require('./visit-hold').excludeHeld(conn('scheduled_services')
+    .where({ scheduled_date: date }).whereIn('technician_id', techIds)
+    .whereNotIn('status', FIT_EXCLUDE_STATUSES), 'scheduled_services')
+    .where((q) => q.whereNull('reservation_expires_at').orWhereRaw('reservation_expires_at > NOW()'));
 }
 
 function autoMoveEnabled() {
@@ -171,16 +208,7 @@ async function fitsWindow(stop, tech, date, conn = db) {
     });
     if (!fit.feasible) return { fits: false, conflict_reason: fit.reason };
   } else {
-    const others = await require('./visit-hold').excludeHeld(conn('scheduled_services')
-      .where({ scheduled_date: date, technician_id: tech.id })
-      .whereNotIn('id', ownIds)
-      // Same status set as the rebooker's commit probe: a finished visit
-      // occupies nothing (never stricter than the commit, Codex r9 P2).
-      .whereNotIn('status', FIT_EXCLUDE_STATUSES), 'scheduled_services')
-      // A lapsed estimate hold occupies nothing — same predicate as the
-      // rebooker's kept-tech check and scheduling/occupancy.js.
-      .where((q) => q.whereNull('reservation_expires_at').orWhereRaw('reservation_expires_at > NOW()'))
-      .select('window_start', 'window_end', 'estimated_duration_minutes');
+    const others = await occupyingStops(conn, [tech.id], date).whereNotIn('id', ownIds).select(...SPAN_COLUMNS);
     const conflict = others.some((row) => {
       const oStart = timeToMinutes(row.window_start);
       if (oStart == null) return false;
@@ -709,7 +737,7 @@ async function autoAssignParkedAlert({ alertId, actorId, qualityDates = null } =
     if (conflicts.length) return refuseOrClose(alertId, 'window_occupied', stop.id, absentTechId, date);
   }
 
-  const ranked = await togetherFirst(await eligibleRankedCandidates(stop, absentTechId, date), linked, absentTechId, date);
+  const ranked = await togetherFirst(await eligibleRankedCandidates(stop, absentTechId, date), { ...linked, ids: [stop.id, ...linked.ids] }, date);
   if (!ranked.length) return refuseOrClose(alertId, 'no_eligible_candidate', stop.id, absentTechId, date);
 
   const outcome = await attemptMoves({
