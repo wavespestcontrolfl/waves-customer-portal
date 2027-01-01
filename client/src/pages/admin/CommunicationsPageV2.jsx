@@ -1181,8 +1181,7 @@ function ConversationViewV2({
           );
         })}
       </div>{" "}
-      {suggestedReply}
-      {callDialog}{likeView.olderHistory}
+      {callDialog}{suggestedReply}{likeView.olderHistory}
     </div>
   );
 }
