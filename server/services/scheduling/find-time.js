@@ -278,9 +278,9 @@ async function arrivalTargetServicesForCapabilityCheck(baseServices, opts, targe
 // which the rest then take from the cache.
 const ROUTE_READS_AT_ONCE = 4;
 const routeKey = (date, tech) => `${tech.id}:${date}`;
-async function loadRouteContexts(days, load) {
+async function loadRouteContexts(dates, techs, skipped, load) {
   const found = new Map();
-  const queue = [...days];
+  const queue = dates.flatMap((date) => techs.filter((tech) => !skipped(date, tech)).map((tech) => ({ date, tech })));
   const readOne = async () => {
     const { date, tech } = queue.shift();
     found.set(routeKey(date, tech), await load(date, tech));
@@ -326,8 +326,7 @@ async function findArrivalWindowSlots(opts) {
   let evaluated = 0;
   const routes = [];
   const dates = enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends }).filter((date) => date >= today);
-  const contexts = await loadRouteContexts(
-    dates.flatMap((date) => techs.filter((tech) => !absentDays.has(routeKey(date, tech))).map((tech) => ({ date, tech }))),
+  const contexts = await loadRouteContexts(dates, techs, (date, tech) => absentDays.has(routeKey(date, tech)),
     // `changes` is the caller's pending edit (duration, a re-picked
     // service address) — the same shape the save probe hands the
     // checker, so the ranking simulates the visit being saved, not the
@@ -535,15 +534,11 @@ async function findCapacitySlots(opts) {
   const rejectionsByDate = {};
   const reject = (reason, date) => {
     rejections[reason] = (rejections[reason] || 0) + 1;
-    if (!date) return;
-    if (!rejectionsByDate[date]) rejectionsByDate[date] = {};
-    rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + 1;
+    if (date) recordDateRejection(rejectionsByDate, date, reason);
   };
   const candidates = [];
   const dates = enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends }).filter((date) => date >= today && !blackout.has(date));
-  const contexts = await loadRouteContexts(
-    dates.flatMap((date) => techs.filter((tech) => !inactiveTechs.has(tech.id) && !absentDays.has(routeKey(date, tech)))
-      .map((tech) => ({ date, tech }))),
+  const contexts = await loadRouteContexts(dates, techs, (date, tech) => inactiveTechs.has(tech.id) || absentDays.has(routeKey(date, tech)),
     (date, tech) => loadArrivalRouteContext({ date, technicianId: tech.id, now, travel,
       excludeServiceIds: opts.excludeServiceIds,
       // The requesting estimate's OWN uncommitted hold must not occupy the
