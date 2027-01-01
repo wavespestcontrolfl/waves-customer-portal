@@ -2,10 +2,10 @@
  * The unsent-draft check against live Postgres: a draft tied to an open visit is left out, one tied to a closed visit or to
  * no real visit is listed, and the visit is found by its key (not by comparing every visit as text). Fixtures only.
  */
-const maybeDescribe = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
 const { randomUUID } = require('crypto');
 
-maybeDescribe('unsent drafts tied to a visit (live Postgres)', () => {
+(SKIP ? describe.skip : describe)('unsent drafts tied to a visit (live Postgres)', () => {
   let trx;
   beforeAll(async () => { trx = await require('../models/db').transaction(); });
   afterAll(async () => { await trx.rollback(); await require('../models/db').destroy(); });
