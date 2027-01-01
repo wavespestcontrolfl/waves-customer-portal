@@ -2215,13 +2215,13 @@ const ICON_FAMILY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const ICON_CARD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M3 10h18M6.5 14.5h4"/></svg>';
 
 // SSR top bar — phone on the LEFT, full Waves logo on the RIGHT. The
-// logo is /waves-logo.png served from client/public so the static and
+// logo is /waves-logo-small.png served from client/public so the static and
 // React surfaces share the exact same artwork (and cache line).
 function shellTopBar() {
   return `<header class="top-bar">
     <div class="top-bar-inner">
       <a href="${WAVES_SUPPORT_PHONE_TEL}" class="top-phone">${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-      <img src="/waves-logo.png" alt="Waves" class="top-logo"/>
+      <img src="/waves-logo-small.png" alt="Waves" class="top-logo"/>
     </div>
   </header>`;
 }
