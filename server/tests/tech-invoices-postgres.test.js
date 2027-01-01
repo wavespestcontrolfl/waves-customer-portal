@@ -916,6 +916,16 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const [text] = await db('sms_log').insert({ customer_id: mine.customer_id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550101', message_body: 'x', status: 'scheduled', scheduled_for: new Date(Date.now() + 86400000), metadata: { invoice_id: mine.id, entry_point: 'invoice_send_deferred' } }).returning('id');
     expect((await make()).body.error).toMatch(/waiting to go out/);
     await db('sms_log').where({ id: text.id }).del();
+    // Its visit: still to come, which can charge the card as it is finished, or called off.
+    const itsVisit = await visitOf(mine);
+    const { status: visitWas } = await row('scheduled_services', itsVisit);
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: itsVisit });
+    for (const [status, says] of [['confirmed', /Finish the visit first/], ['cancelled', /called off/]]) {
+      await db('scheduled_services').where({ id: itsVisit }).update({ status });
+      expect((await make()).body.error).toMatch(says);
+    }
+    await db('scheduled_services').where({ id: itsVisit }).update({ status: visitWas });
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
     const [charge] = await db('stripe_orphan_charges').insert({ invoice_id: mine.id, customer_id: mine.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 120, original_db_error: 'x' }).returning('id');
     expect((await make()).body).toEqual({ error: expect.stringMatching(/card payment open/) });
     await db('stripe_orphan_charges').where({ id: charge.id }).del();
@@ -937,7 +947,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(await db('invoice_followup_sequences').where({ invoice_id: mine.id }).first()).toMatchObject({ status: 'stopped' });
     // Nor is it chased, though it never had reminders.
     await db('invoice_followup_sequences').where({ invoice_id: mine.id }).del();
-    expect(await require('../services/invoice-followups').isDunningStopped(mine.id)).toBe(true);
+    const { loadEligibleInvoices } = require('../services/collections/contact-policy');
+    expect(await loadEligibleInvoices(mine.customer_id)).toEqual([]);
     const planVisit = await visitOf(mine);
     await db('scheduled_services').where({ id: planVisit }).update({ is_recurring: true });
     await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: planVisit, due_date: days(-30) });
@@ -945,6 +956,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(await overdueRecurringInvoices(mine.customer_id)).toEqual([]);
     await db('payment_plans').where({ invoice_id: mine.id, status: 'active' }).update({ status: 'cancelled' });
     expect((await overdueRecurringInvoices(mine.customer_id)).map(({ id }) => id)).toEqual([mine.id]);
+    expect((await loadEligibleInvoices(mine.customer_id)).map(({ id }) => id)).toEqual([mine.id]);
     await db('payment_plans').where({ invoice_id: mine.id }).update({ status: 'active' });
     await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
     // A bill on a plan is not set to go out, or edited.

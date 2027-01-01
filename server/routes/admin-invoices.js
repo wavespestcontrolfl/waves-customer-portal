@@ -3377,6 +3377,13 @@ async function recordCardCloseoutPin(trx, invoiceId, req) {
 
 // A technician's own check, asked first on the locks of the save (tech-credit-plans.js). The office has none.
 const heldForTech = async (req, trx, id) => req.techHold?.(trx, id);
+// The same, and for the office the customer's row first, then the invoice's.
+async function lockedForCaller(req, trx, id, customerId) {
+  const held = await heldForTech(req, trx, id);
+  if (held) return held;
+  await trx('customers').where({ id: customerId }).forUpdate().first('id');
+  return trx('invoices').where({ id }).forUpdate().first();
+}
 
 async function runApplyCreditPostCommitEffects({
   id, covered, cover, balanceAfter, recordedBy, trimmedNote, technicianId, actorRole, approvedCredit,
@@ -3481,15 +3488,13 @@ router.post('/:id/apply-credit', billingAccess(customerOfInvoice), mayActOnInvoi
     let outcome;
     try {
       outcome = saved(req, await db.transaction(async (trx) => {
-        await heldForTech(req, trx, id);
         // Codex pre-push P2 (round 2 of the owner's audit): lock the
         // customer row before the invoice row — postCreditMovement below
         // also locks the customer, and this route's old invoice-then-
         // customer order could deadlock against the customer-first order
         // settleZeroBalance now uses (server/services/invoice.js). The
         // pre-transaction `invoice` read above already carries customer_id.
-        await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
-        const locked = await trx('invoices').where({ id }).forUpdate().first();
+        const locked = await lockedForCaller(req, trx, id, invoice.customer_id);
         if (!locked) {
           const err = new Error('Invoice not found'); err.statusCode = 404; err.isOperational = true; throw err;
         }
@@ -4104,9 +4109,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     // landing in that window owns its own messaging. Fail closed: an
     // unreadable status suppresses the confirmation. Asked again at the provider handoff.
     const planStillActive = (sameAddress = async () => true) => db.transaction(async (trx) => {
-      const held = await heldForTech(req, trx, id); // A technician's: still their customer, and nobody else's bill.
-      if (!held) await trx('customers').where({ id: planCustomerId }).forUpdate().first('id');
-      const live = held || await trx('invoices').where({ id }).forUpdate().first();
+      const live = await lockedForCaller(req, trx, id, planCustomerId); // A technician's: still their customer.
       assertInvoiceCollectible(live);
       const theirs = live.customer_id === planCustomerId && !live.payer_id; // Not somebody else's bill by now.
       const planNow = await trx('payment_plans').where({ id: paymentPlan.id }).first('status');

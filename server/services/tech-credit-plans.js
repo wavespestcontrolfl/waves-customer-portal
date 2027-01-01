@@ -7,7 +7,7 @@
 const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech-billing');
 const { lockedInvoiceCheck, ring } = require('./tech-invoices');
 const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
-const { invoiceAmountDue } = require('./invoice-helpers');
+const { invoiceAmountDue, neverRanVisitStatus } = require('./invoice-helpers');
 const { planChoicePairKey, lockPlanChoicePair, assertPlanChoiceCounterpartPayable } = require('./pay-plan-choice');
 const { AUTO_CLEARABLE_REASON } = require('./billing-pause');
 
@@ -22,27 +22,33 @@ async function refuseWhileSending(trx, { id, status }) {
   if (reminder?.touch_claimed_at > new Date(Date.now() - TOUCH_CLAIM_TTL_MS)) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
 }
 
-// An accepted estimate can leave two bills, one visit or the whole year, and only one of them is ever paid.
-async function refuseCredit(trx, invoice) {
+// An accepted estimate can leave two bills, one visit or the whole year, and only one of them is ever paid. Gives the bill's visit.
+async function refuseCredit(trx, invoice, _req, otherMayBeOpen = true) {
   await refuseWhileSending(trx, invoice);
   const visitId = await require('./invoice').linkedScheduledServiceId(invoice, trx);
   const svc = visitId && await trx('scheduled_services').where({ id: visitId }).first();
+  if (neverRanVisitStatus(svc?.status)) throw refused('The visit for this invoice was called off. Ask the office.');
   if (svc && await require('./billing-lane').visitCarriesUnappliedPrepayment({ dbConn: trx, svc, invoice })) throw refused('The visit has a payment recorded that this invoice does not show yet. Ask the office.');
   await assertPlanChoiceCounterpartPayable(trx, invoice, {
     alsoRefuse: async (other) => {
+      if (!otherMayBeOpen) throw refused('The customer can still choose another bill for this work. Ask the office.');
       // A card page left open on it could still charge it.
       if (other.stripe_payment_intent_id) throw refused('The customer has a card payment open on the other bill for this work. Ask the office.');
       if (await trx('payment_plans').where({ invoice_id: other.id, status: 'active' }).first('id')) throw refused('The other bill for this work is on a payment plan. Ask the office.');
     },
   });
+  return svc;
 }
 
-// A plan is for money still owed: not for a bill set to go out later, which asks for all of it, or a card charge not yet settled.
+// A plan is for money owed that nothing else is about to collect: not for a bill set to go out later, a card charge not yet
+// settled, a visit still to come (finishing it can charge the card or send the bill), or a prepaid year.
 async function refusePlan(trx, invoice) {
   if (invoice.stripe_payment_intent_id) throw refused(OPEN_CARD);
+  if (invoice.annual_prepay_term_id) throw refused('This invoice is for a prepaid year. Ask the office to set up a plan.');
   if (invoice.status === 'scheduled' || invoice.scheduled_send_at) throw refused('This invoice is set to go out later. Ask the office to change that first.');
   if (await require('./invoice').queuedPayLinkText(invoice.id, { database: trx })) throw refused('A text with this invoice is waiting to go out. Ask the office to change that first.');
-  await refuseCredit(trx, invoice);
+  const svc = await refuseCredit(trx, invoice, null, false);
+  if (svc && svc.status !== 'completed') throw refused('Finish the visit first, then set up the plan.');
   await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx, { readOnly: true })
     .catch((err) => { throw err.code ? refused(OPEN_CARD) : err; });
 }
