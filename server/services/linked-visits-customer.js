@@ -234,7 +234,7 @@ async function doneBefore(id, date, start) {
     .select('scheduled_service_id as id', 'original_date', 'new_window');
   const ids = together.map((move) => move.id);
   if (ids.length < 2) return null;
-  const jobs = await db('scheduled_services').whereIn('id', ids).whereIn('status', ['pending', 'confirmed']);
+  const jobs = await require('./visit-hold').excludeHeld(db('scheduled_services').whereIn('id', ids).whereIn('status', ['pending', 'confirmed']));
   const opened = jobs.find((job) => same(job.id, id));
   const landed = (job) => dateOnlyString(job.scheduled_date) === date && clock(job.window_start) === clock(together.find((move) => same(move.id, job.id)).new_window);
   if (jobs.length !== ids.length || clock(opened?.window_start) !== start || !jobs.every(landed)) return null;

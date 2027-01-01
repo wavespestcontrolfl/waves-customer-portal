@@ -311,6 +311,16 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect((await call(lawn, request)).status).toBe(409);
   });
 
+  test('the same request again, when the office has put the other job on hold since', async () => {
+    process.env.GATE_VISIT_HOLD = 'true';
+    try {
+      const request = pick('13:00', { linked_choice: 'both', linked_stamp: (await call(lawn)).body.linkedJobs.stamp });
+      expect((await call(lawn, request)).status).toBe(200);
+      await trx('scheduled_services').where({ id: pest.id }).update({ held_at: new Date() });
+      expect((await call(lawn, request)).status).toBe(409);
+    } finally { delete process.env.GATE_VISIT_HOLD; }
+  });
+
   test("a move the customer's own limits refuse keeps that answer", async () => {
     const internals = require('../routes/reschedule-public')._internals;
     const limit = jest.spyOn(internals, 'assertMoveLimitAllows').mockRejectedValue(Object.assign(new Error('Text or call us.'), { statusCode: 409, code: 'MOVE_LIMIT' }));
@@ -361,7 +371,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
   });
 
   // A reschedule link never expires: a tenant who left may still hold it.
-  test.each([['no key', () => ''], ["another visit's key", () => keyOf(pest)], ["another day's key", () => keyOf(lawn, next)]])('a link with %s names no other job, moves its own one and cannot move both', async (_name, key) => {
+  test.each([['no key', () => ''], ["another visit's key", () => keyOf(pest)], ["another day's key", () => keyOf(lawn, next)], ['a garbled key', () => encodeURIComponent('é'.repeat(40))]])('a link with %s names no other job, moves its own one and cannot move both', async (_name, key) => {
     const { stamp } = (await call(lawn)).body.linkedJobs;
     expect((await call(lawn, undefined, key())).body).not.toHaveProperty('linkedJobs');
     const refused = await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }), key());
