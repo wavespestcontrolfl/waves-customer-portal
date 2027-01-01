@@ -77,7 +77,7 @@ function labelFactsOf(product, source, limitsOf, said = '') {
 }
 
 // By card: the step's lines are judged by the Bermuda step's own limits, so they are read apart from the other spots.
-async function readYearUse(cards, { products, serviceId, structured, dbh }) {
+async function readYearUse(cards, { products, serviceId, structured, dbh, readWidth }) {
   const engine = require('./waveguard-plan-engine');
   const visit = await engine.loadVisitForPlan(dbh, serviceId);
   if (!visit) throw new Error('visit not found');
@@ -87,7 +87,7 @@ async function readYearUse(cards, { products, serviceId, structured, dbh }) {
   for (const bermudaStep of [false, true]) {
     const group = cards.filter((card) => Boolean(card.bermudaStep) === bermudaStep);
     const items = group.map((card) => ({ selected: true, product: products.get(card.id), ...(bermudaStep ? { bermudaStep } : {}) }));
-    const { uses, capped } = await engine.v13VisitLimits(dbh, visit, items, rows);
+    const { uses, capped } = await engine.v13VisitLimits(dbh, visit, items, rows, {}, { readWidth });
     for (const card of group) found.set(card, yearUseOf({ uses: uses.get(String(card.id)), blocks: capped.get(String(card.id)), visitDay }));
   }
   return found;
@@ -111,10 +111,10 @@ async function yearUseForProduct(dbh, visit, productId, proposed = null) {
 }
 
 /** Adds `labelFacts` to every card, and `yearUse` to a lawn plan's products a technician picks ("Only if you see it"), and to a one-time weed visit's own mix. */
-async function attachProductFacts(cards, { catalog, labelSources, limitsOf, serviceId, structured, dbh }) {
+async function attachProductFacts(cards, { catalog, labelSources, limitsOf, serviceId, structured, dbh, readWidth }) {
   const products = new Map(catalog.map((product) => [product.id, product]));
   const spots = cards.filter((card) => card.lawnDose && (card.conditional || card.planOption || card.visitMix));
-  const yearUse = spots.length ? await readYearUse(spots, { products, serviceId, structured, dbh }).catch((err) => {
+  const yearUse = spots.length ? await readYearUse(spots, { products, serviceId, structured, dbh, readWidth }).catch((err) => {
     logger.warn(`[job-card] yearly use not read for ${serviceId}: ${err.message}`);
     return new Map(spots.map((card) => [card, yearUseOf({ blocks: [{}] })]));
   }) : new Map();
