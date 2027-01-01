@@ -3,7 +3,10 @@ import { adminFetch } from '../lib/adminFetch';
 
 const EMPTY = { text: null, picked: null, slots: [], status: 'idle', service: null };
 
-// The address and service staff pick on the call card for a caller who is not a customer yet, and the best times for them.
+// The customer's picked home: its place, and whose it is, so the length fits that home.
+const homeQuery = (detail) => Object.fromEntries(Object.entries({ ...detail?.place, customerId: detail?.customer?.id, propertyId: detail?.selected_property_id }).filter(([, value]) => value != null));
+
+// The service staff pick on the call card, the address of a caller who is not a customer yet, and the best times for them.
 // Kept per call above the drawer, so minimizing the card or a second call never loses or mixes them.
 export default function useCallerAddress(detail) {
   const [byCall, setByCall] = useState({});
@@ -49,11 +52,19 @@ export default function useCallerAddress(detail) {
   };
 
   // A lead's own address, still being placed or already placed, is searched again by its picked point or its id.
-  const place = own.picked ? { lat: own.picked.lat, lng: own.picked.lng } : { leadId };
+  // A customer's is the picked home.
+  const { lat, lng } = detail?.place || {};
+  const home = homeQuery(detail);
+  const place = lat != null ? home : own.picked ? { lat: own.picked.lat, lng: own.picked.lng } : { leadId };
   const setService = (service) => {
-    patch({ service });
-    if (['loading', 'ready', 'error'].includes(own.status)) void findTimes(place, service?.id || null);
+    patch({ service, ...(lat != null && { status: 'loading', slots: [] }) });
+    if (lat == null && ['loading', 'ready', 'error'].includes(own.status)) void findTimes(place, service?.id || null);
   };
+
+  // A customer's service is searched as it is picked, and again at the next home picked on the card.
+  useEffect(() => {
+    if (lat != null && serviceId) void findTimes(home);
+  }, [lat, lng, home.customerId, home.propertyId, serviceId, findTimes]);
 
   return {
     service: own.service,
