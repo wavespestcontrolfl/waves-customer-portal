@@ -27,7 +27,7 @@ export function opensHome({ pathname, search }) {
   return pathname === '/' && (!tab || tab === 'dashboard' || tab === 'request');
 }
 
-async function readLines(response, onPart, onLine) {
+export async function readLines(response, onPart, onLine) {
   const reader = response.body.getReader();
   const decoder = new TextDecoder();
   let rest = '';

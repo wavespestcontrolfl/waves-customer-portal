@@ -37,8 +37,9 @@ describe('office-only schedule strips', () => {
       </MemoryRouter>,
     );
   }
-  const heldVisitsAsked = () => vi.mocked(adminFetch).mock.calls.some(([path]) => String(path).startsWith('/admin/schedule/held-visits'));
-  const alertsAsked = () => fetch.mock.calls.some(([url]) => String(url).includes('/admin/schedule/recurring-alerts'));
+  const asked = (list) => vi.mocked(adminFetch).mock.calls.some(([path]) => String(path).startsWith(list));
+  const heldVisitsAsked = () => asked('/admin/schedule/held-visits');
+  const alertsAsked = () => asked('/admin/schedule/recurring-alerts');
 
   it('load for an admin', async () => {
     mountDay('admin');

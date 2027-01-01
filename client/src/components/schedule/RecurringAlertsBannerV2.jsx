@@ -9,6 +9,7 @@ import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 // action); warning emoji dropped; action buttons flatten to zinc+alert pattern.
 import { useState } from 'react';
 import useKeptRead from '../../hooks/useKeptRead';
+import { adminFetch as readStaff } from '../../utils/admin-fetch';
 import { HoldUntilFresh } from '../../hooks/usePhoneListReturn';
 import { Button, cn, useConfirmDialog } from '../ui';
 
@@ -32,7 +33,7 @@ function adminFetch(path, options = {}) {
   });
 }
 
-export const readRecurringAlerts = async () => (await adminFetch('/admin/schedule/recurring-alerts')).alerts || [];
+export const readRecurringAlerts = async () => (await readStaff('/admin/schedule/recurring-alerts')).alerts || [];
 
 // The Schedule page reads them beside the day, so the banner is there when the day is.
 export function useRecurringAlerts({ enabled = true } = {}) {

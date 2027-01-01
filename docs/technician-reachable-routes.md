@@ -431,6 +431,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | PATCH | `/api/admin/schedule/reminders/:id` | admin-calendar-reminders |
 | GET | `/api/admin/schedule/reminders/teammates` | admin-calendar-reminders |
 | GET | `/api/admin/schedule/services-dropdown` | admin-schedule |
+| GET | `/api/admin/schedule/side-lists` | admin-side-lists |
 | GET | `/api/admin/schedule/vehicle-location` | admin-schedule |
 | GET | `/api/admin/schedule/week` | admin-schedule |
 | GET | `/api/admin/sms-templates` | admin-sms-templates |

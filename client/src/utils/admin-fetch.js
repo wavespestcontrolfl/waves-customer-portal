@@ -21,6 +21,7 @@
 
 import { countRequestWait, subscribeApiWrites, writesInFlight } from '../lib/portalVersion';
 import { requestReason } from '../lib/requestReason';
+import { staffFetch } from './joinedReads';
 import {
   getTransientRefreshError, handleAdminUnauthorized, isSameStaffSessionRenewal, refreshAdminSession,
 } from '../lib/adminAuth';
@@ -206,7 +207,7 @@ async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}
 
   while (true) {
     const sentToken = storedToken();
-    const r = await fetch(`${API_BASE}${path}`, {
+    const init = {
       ...options,
       headers: {
         // A FormData body (a recorded clip) sets its own multipart boundary.
@@ -214,7 +215,8 @@ async function executeAdminFetch(path, { redirectOn401 = true, ...options } = {}
         ...authHeader(),
         ...options.headers,
       },
-    });
+    };
+    const r = await staffFetch(path, init, options);
 
     if (r.status === 401) {
       const action = await handleUnauthorizedResponse(r, sentToken, {

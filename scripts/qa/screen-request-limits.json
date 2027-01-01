@@ -2,7 +2,7 @@
   "/admin/dashboard": {"requests": 10},
   "/admin/pipeline": {"requests": 5},
   "/admin/communications": {"requests": 4},
-  "/admin/dispatch": {"requests": 10, "repeats": 1},
+  "/admin/dispatch": {"requests": 6, "repeats": 1},
   "/admin/agents": {"requests": 4},
   "/admin/referrals": {"requests": 6},
   "/admin/social-media": {"requests": 4},
