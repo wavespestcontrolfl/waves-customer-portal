@@ -638,7 +638,7 @@ function compactLineItem(item = {}) {
     ...(typeof item.legacyWholeHomeSizing === 'boolean' ? { legacyWholeHomeSizing: item.legacyWholeHomeSizing } : {}),
     ...(typeof item.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: item.legacyLawnOneLane } : {}),
     ...(typeof item.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: item.legacySpecialty1126 } : {}),
-    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyBahiaLawnPrice', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('./pricing-engine/one-time-minimum').STAMPS, 'legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
+    ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(item, ['legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyBahiaLawnPrice', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBirdBoxPrices', ...require('./pricing-engine/one-time-minimum').STAMPS, 'legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228', 'pestLargeHomeBrackets', 'oneTimePestMemberPerkUnclamped', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp']),
     annual: item.annualAfterDiscount ?? item.annual ?? null,
     monthly: item.monthlyAfterDiscount ?? item.monthly ?? null,
     price: item.priceAfterDiscount ?? item.price ?? null,
@@ -811,7 +811,7 @@ function compactLeadPricingExtraFlags(estimate) {
     ...(typeof estimate.pricingMetadata.legacyLawnOneLane === 'boolean' ? { legacyLawnOneLane: estimate.pricingMetadata.legacyLawnOneLane } : {}),
     ...(typeof estimate.pricingMetadata.legacySpecialty1126 === 'boolean' ? { legacySpecialty1126: estimate.pricingMetadata.legacySpecialty1126 } : {}),
     ...require('./estimate-floor-signal-replay').pickBooleanRuleStamps(estimate.pricingMetadata, [
-      'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyBahiaLawnPrice', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', ...require('./pricing-engine/one-time-minimum').STAMPS,
+      'legacyTermiteBaitPercentDiscount', 'legacyLawnMinRaiseList', 'legacyBahiaLawnPrice', 'legacyMosquitoWaterFlat', 'legacyMosquitoPlanPrices', 'legacySealSpotPrice', 'legacyBirdBoxPrices', ...require('./pricing-engine/one-time-minimum').STAMPS,
       'legacyBedBugSubcontractFloor', 'legacyBedBugPrices1228', 'memberFreeTier1Wasp', 'legacyMemberFreeTier1Wasp',
     ]),
   };

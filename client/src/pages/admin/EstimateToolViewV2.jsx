@@ -1737,6 +1737,10 @@ export function roofStyleReset() {
 // A reopened quote shows the price it was made at; false = the price has not loaded, so no number is shown.
 const spotRepairPrice = (form, saved, live) => (form.exclSealScope === "whole_home" ? null : saved?.sealSpotPrice ?? (live === undefined ? false : live));
 const keptSpotPrice = (saved, id, form) => (saved && saved.id === id && form.svcExclusion ? { sealSpotPrice: saved.sealSpotPrice } : {});
+// What each bird box costs, from the server: the saved quote's own prices, else a new quote's.
+const keptBoxRates = (saved, id, form) => (saved && saved.id === id && form.svcExclusion ? { birdBoxRates: saved.birdBoxRates } : {});
+const quotedBoxRates = (saved, live) => saved?.birdBoxRates ?? live;
+const perBox = (rates, key, more = "") => (rates ? `$${rates[key]}${more}` : "price not loaded");
 const perSpot = (spotPrice, older) => (spotPrice === false ? "price not loaded" : `$${spotPrice || older}/pt`);
 const exclusionStandardLabel = (spotPrice) => `Standard: ${perSpot(spotPrice, 75)}`;
 
@@ -3663,7 +3667,7 @@ function EstimateToolViewV2({
           customerName: d.customerName || "",
           // The address the estimate was saved with, for the roof read's estimate link.
           address: seeded.address || "", oneShrubProgram: sentWithOneShrubProgram(d),
-          hasInputs: !!d.inputs, sealSpotPrice: d.sealSpotPrice, // the saved quote's own spot price; 0 = the older rates
+          hasInputs: !!d.inputs, birdBoxRates: d.birdBoxRates, sealSpotPrice: d.sealSpotPrice, // the saved quote's own spot price; 0 = the older rates
         });
         setMoveEstimate(d.moveEstimate ? { ...d.moveEstimate, estimateId: d.id } : null);
         setAddressUnverified(d.addressUnverified && d.addressUnverified.reason ? d.addressUnverified : null);
@@ -4619,7 +4623,7 @@ function EstimateToolViewV2({
   const [deadAnimalAvailable, setDeadAnimalAvailable] = useState(false);
   const [exclusionWholeHomeAvailable, setExclusionWholeHomeAvailable] = useState(false);
   const [roofReadAvailable, setRoofReadAvailable] = useState(false);
-  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(); const spotPrice = spotRepairPrice(form, editMode, sealSpotPrice);
+  const [exclusionRoofStyleAvailable, setExclusionRoofStyleAvailable] = useState(false); const exclusionPricingV2 = useExclusionPricingV2(exclusionWholeHomeAvailable, editMode, form, setForm); const [sealSpotPrice, setSealSpotPrice] = useState(); const spotPrice = spotRepairPrice(form, editMode, sealSpotPrice); const [liveBoxRates, setLiveBoxRates] = useState(); const boxRates = quotedBoxRates(editMode, liveBoxRates);
   const [lawnStandardSold, setLawnStandardSold] = useState(() => isLawnStandardSold());
   useEffect(() => {
     let active = true;
@@ -4720,8 +4724,8 @@ function EstimateToolViewV2({
         const r = await adminFetch(`${pricingConfigPrefix}/${key}`);
         if (r.status === 404) return { ok: true, data: null };
         if (!r.ok) return { ok: false, data: null };
-        const body = await r.json();
-        return { ok: true, data: body?.data ?? null, effective: body?.effective ?? null, boraCareAtticV2: body?.boraCareAtticV2 === true, wholeHome: body?.exclusionWholeHome === true, roofRead: body?.roofEntryRead === true, roofStyle: body?.exclusionRoofStyle === true, exclusionPricingV2: body?.exclusionPricingV2 === true, sealSpotPrice: Number(body?.sealSpotPrice) || null };
+        const body = (await r.json()) || {};
+        return { ok: true, data: body.data ?? null, effective: body.effective ?? null, boraCareAtticV2: body.boraCareAtticV2 === true, wholeHome: body.exclusionWholeHome === true, roofRead: body.roofEntryRead === true, roofStyle: body.exclusionRoofStyle === true, exclusionPricingV2: body.exclusionPricingV2 === true, sealSpotPrice: Number(body.sealSpotPrice) || null, birdBoxRates: body.birdBoxRates };
       } catch {
         return { ok: false, data: null };
       }
@@ -4740,7 +4744,7 @@ function EstimateToolViewV2({
       fetchRow("termite_annual_plan").then((annualRow) => applyConfigRowIfActive(active, annualRow, applyServerTermiteAnnualPlanPricingConfig));
       setExclusionWholeHomeAvailable(waveguardRow.wholeHome === true);
       setRoofReadAvailable(waveguardRow.roofRead === true);
-      setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true); exclusionPricingV2.setAvailable(waveguardRow.exclusionPricingV2 === true); setSealSpotPrice(waveguardRow.sealSpotPrice);
+      setExclusionRoofStyleAvailable(waveguardRow.roofStyle === true); exclusionPricingV2.setAvailable(waveguardRow.exclusionPricingV2 === true); setSealSpotPrice(waveguardRow.sealSpotPrice); setLiveBoxRates(waveguardRow.birdBoxRates);
       // ALL THREE rows or nothing (codex #3591 r55 local P1): applying a
       // partial set leaves module defaults beside live values — the sidebar
       // could advertise a Silver/discounted posture the server's disabled
@@ -6251,7 +6255,7 @@ function EstimateToolViewV2({
         setConfirmAddress(false);
       }
       // The address this save persisted, so the roof read stays linked to this estimate through non-address edits.
-      setEditMode((current) => ({ ...keptSpotPrice(current, id, form), oneShrubProgram: !!current?.oneShrubProgram && current.id === id, id, status: d.status || "draft", editVersion: d.editVersion, customerName: form.customerName || "", address: String(form.address || "").trim(), hasInputs: true }));
+      setEditMode((current) => ({ ...keptSpotPrice(current, id, form), ...keptBoxRates(current, id, form), oneShrubProgram: !!current?.oneShrubProgram && current.id === id, id, status: d.status || "draft", editVersion: d.editVersion, customerName: form.customerName || "", address: String(form.address || "").trim(), hasInputs: true }));
       if (!isEditRevision && moveRequestId) {
         const savedMove = moveSeed.data?.move || {};
         setMoveEstimate({ estimateId: id, moveId: moveRequestId, moveOutDate: savedMove.moveOutDate || null, moveInDate: savedMove.moveInDate || null });
@@ -9070,7 +9074,7 @@ function EstimateToolViewV2({
                       estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)}
                       customerId={form.customerId || null}
                     />
-                  )}</OfficeOnly><OfficeOnly hide={isWalkupScope}><ExclusionStudioLauncher spotPrice={spotPrice} form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} /></OfficeOnly>
+                  )}</OfficeOnly><OfficeOnly hide={isWalkupScope}><ExclusionStudioLauncher spotPrice={spotPrice} boxRates={boxRates} form={form} estimate={estimate} estimateId={roofReadEstimateIdFor(savedId, editMode, form.address)} editMode={editMode} savedViewUrl={savedViewUrl} lookupMeta={lookupMeta} studio={exclusionStudio} onStudioChange={handleExclusionStudioChange} onApplyForm={applyExclusionStudio} /></OfficeOnly>
                   {(exclusionRoofStyleAvailable || form.exclRoofStyle) && (
                     <ExclusionRoofStyle
                       evidence={roofEvidenceLine(enrichedProfile) || roofEvidenceLine(estimate?.engineRequest?.profile)}
@@ -9088,13 +9092,13 @@ function EstimateToolViewV2({
                   </div>
                   <p className="text-14 text-zinc-400 font-medium">Bird Boxes</p>
                   <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                    <Field label="Standard: $150" id="estimate-exclStandardBirdBox" className="mb-4">
+                    <Field label={`Standard: ${perBox(boxRates, "standard")}`} id="estimate-exclStandardBirdBox" className="mb-4">
                       <InputV2 k="exclStandardBirdBox" type="number" min="0" />
                     </Field>
-                    <Field label="Tile/High: $210" id="estimate-exclTileHighBirdBox" className="mb-4">
+                    <Field label={`Tile/High: ${perBox(boxRates, "tileHighAccess")}`} id="estimate-exclTileHighBirdBox" className="mb-4">
                       <InputV2 k="exclTileHighBirdBox" type="number" min="0" />
                     </Field>
-                    <Field label="Custom: $250+" id="estimate-exclCustomBirdBox" className="mb-4">
+                    <Field label={`Custom: ${perBox(boxRates, "customOversized", "+")}`} id="estimate-exclCustomBirdBox" className="mb-4">
                       <InputV2 k="exclCustomBirdBox" type="number" min="0" />
                     </Field>
                   </div>
