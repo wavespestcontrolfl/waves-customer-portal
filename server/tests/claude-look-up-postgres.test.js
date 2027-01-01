@@ -4,7 +4,8 @@ const { randomUUID } = require('crypto');
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
 const QUESTIONS = require('./fixtures/owner-questions.json');
-const suite = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const suite = SKIP ? describe.skip : describe;
 
 suite('one search for a Claude chat', () => {
   const kept = { ...process.env };
@@ -58,6 +59,9 @@ suite('one search for a Claude chat', () => {
     expect(await run('report_missing_fact', fact)).toMatchObject({ saved: true, times_seen: 2 });
     const { listRecentGaps } = require('../services/agent-gap-reports');
     expect(await listRecentGaps({ days: 1 })).toEqual(expect.arrayContaining([expect.objectContaining({ source: 'claude', summary: fact.fact })]));
+    const listed = async (source) => (await registry.execute('list_gap_reports', { days: 1, source }, { role: 'admin', context: 'platform', actionContext: { isAdmin: true, fullAccess: true } })).groups.flatMap(({ gaps }) => gaps.map(({ wanted }) => wanted));
+    expect(await listed('claude')).toContain(fact.fact);
+    expect(await listed('tech-bar')).not.toContain(fact.fact);
     expect(await db('notifications').where('title', 'like', 'Gap #%').whereRaw('metadata::text like ?', ['%"source":"claude"%'])).toEqual([]);
   });
 

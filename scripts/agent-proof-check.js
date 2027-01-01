@@ -22,7 +22,8 @@ const LOOK_UP_TOOL = /^mcp__.*waves/i;
 const MAX_QUOTES = 3;
 
 const blocksOf = ({ message }) => (Array.isArray(message?.content) ? message.content : [{ type: 'text', text: message?.content }]);
-const isAdam = (line) => line.type === 'user' && !line.isMeta && line.origin?.kind === 'human';
+// A chat on a computer saves no `origin`; there, his words are the user lines that are not a tool result, a note of the app or a summary.
+const isAdam = (line) => line.type === 'user' && !line.isMeta && !line.isCompactSummary && (line.origin?.kind || 'human') === 'human' && blocksOf(line).every(({ type }) => type !== 'tool_result');
 const textOf = (content) => (typeof content === 'string' ? content : (content || []).map(({ text = '' }) => text).join('\n'));
 
 /** What the chat was given (tool results and Adam's words), and whether it asked the portal or the rulings in this turn. */

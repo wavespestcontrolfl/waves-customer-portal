@@ -27,6 +27,17 @@ test('what the chat itself wrote before proves nothing', () => {
   expect(counts('The tank holds 31 gallons.', lines).unproven).toBe(1);
 });
 
+test('his words count without an origin field; another agent\'s, a summary and the app\'s own notes do not', () => {
+  const said = { type: 'user', message: { content: 'The tank holds 31 gallons.' } };
+  const look = call('Bash', { command: 'node scripts/ask-first.js tank' });
+  expect(counts('The tank holds 31 gallons.', [said]).unproven).toBe(0);
+  expect(counts('It is probably fine.', [said, look, said]).guesses).toBe(1);
+  expect(counts('It is probably fine.', [said, look, result('found')]).guesses).toBe(0);
+  for (const other of [{ isMeta: true }, { isCompactSummary: true }, { origin: { kind: 'peer' } }]) {
+    expect(counts('The tank holds 31 gallons.', [{ ...said, ...other }]).unproven).toBe(1);
+  }
+});
+
 test('the difference of two proven figures in the answer is proven', () => {
   const lines = [result('38719.34 and 39797')];
   expect(counts('One says $38,719 and one $39,797, so the gap is $1,078.', lines).unproven).toBe(0);
