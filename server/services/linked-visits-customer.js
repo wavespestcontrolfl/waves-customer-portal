@@ -119,7 +119,9 @@ async function openHour(svc, { window, room, ids, date, config }) {
 
 // The mover checks each job's own length against everybody else's visits; the room one technician's jobs need together is
 // checked here, with the days locked and on the routes they go to.
-async function assertRoomForAll(trx, plans, date) {
+async function assertRoomForAll(trx, planned, locked, date) {
+  // The lengths as they are now.
+  const plans = planned.map((plan) => ({ ...plan, job: locked.find((job) => same(job.id, plan.job.id)) }));
   const excludeServiceIds = plans.map(({ job }) => job.id);
   const hhmm = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
   for (const plan of plans) {
@@ -154,6 +156,8 @@ async function customerPlans(jobs, id, { date, start }) {
     const svc = visits.find((visit) => same(visit.id, landing.job.id));
     return { ...landing, svc, at: { lat: svc?.latitude ?? null, lng: svc?.longitude ?? null } };
   });
+  // A plan's day change rounds to the hour: never another time than the one picked.
+  if (landings.find(({ job }) => same(job.id, id)).window.start !== start) throw noFit(jobs.length);
   const plans = [];
   for (const landing of landings) {
     const { job, window, svc, at } = landing;
@@ -189,12 +193,13 @@ async function doneBefore(id, date, start) {
   const moves = () => db('reschedule_log');
   const last = moves().where({ scheduled_service_id: id }).orderBy('created_at', 'desc').limit(1);
   const together = await moves().where({ initiated_by: 'customer_self_serve', new_date: date }).where('created_at', last.select('created_at')).where('customer_id', last.clone().clearSelect().select('customer_id'))
-    .select('scheduled_service_id as id', 'original_date');
+    .select('scheduled_service_id as id', 'original_date', 'new_window');
   const ids = together.map((move) => move.id);
   if (ids.length < 2) return null;
   const jobs = await db('scheduled_services').whereIn('id', ids).whereIn('status', ['pending', 'confirmed']);
   const opened = jobs.find((job) => same(job.id, id));
-  if (jobs.length !== ids.length || clock(opened?.window_start) !== start) return null;
+  const landed = (job) => dateOnlyString(job.scheduled_date) === date && clock(job.window_start) === clock(together.find((move) => same(move.id, job.id)).new_window);
+  if (jobs.length !== ids.length || clock(opened?.window_start) !== start || !jobs.every(landed)) return null;
   if (await moves().whereIn('scheduled_service_id', ids).where('created_at', '>', last.clone().clearSelect().select('created_at')).first('id')) return null;
   return { from: dateOnlyString(together.find((move) => same(move.id, id))?.original_date), jobs, answer: { jobs: shown(jobs, id), ids, window: { start, end: clock(opened.window_end) }, texted: false } };
 }
@@ -265,7 +270,7 @@ async function customerMoveTogether(svc, { stamp, date, start, key, guard }) {
     const onceLocked = async (trx, locked) => {
       if (!await mayHandle(trx, svc, locked, { key })) throw listChanged();
       if (guard) await guard(trx);
-      await assertRoomForAll(trx, plans, date);
+      await assertRoomForAll(trx, plans, locked, date);
     };
     moved = await carryOut({ req: NO_STAFF, id: svc.id, stamp: stampOf(jobs), plans, newDate: date, notify: true, reason: 'customer_request', byCustomer: true, onceLocked });
   } catch (err) {

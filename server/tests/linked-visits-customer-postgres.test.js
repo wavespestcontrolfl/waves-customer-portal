@@ -215,6 +215,30 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect(target.windowEnd > '15:00').toBe(true);
   });
 
+  test('a job that got longer while it waited for the locks: nothing moves', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00' });
+    await neighbor('16:00');
+    const longer = () => trx('scheduled_services').where({ id: pest.id }).update({ estimated_duration_minutes: 180 });
+    expect(await asItLocks(longer, () => both(lawn, '13:00'))).toMatchObject({ status: 409 });
+    expect(await places()).toEqual([STAYED[0], STAYED[0]]);
+  });
+
+  test('half past the hour is never turned into another time', async () => {
+    await trx('scheduled_services').where({ id: lawn.id }).update({ is_recurring: true, recurring_pattern: 'quarterly' });
+    process.env.GATE_COLLECTIVE_SERIES_ANCHOR = 'true';
+    const refused = await both(lawn, '13:30');
+    delete process.env.GATE_COLLECTIVE_SERIES_ANCHOR;
+    expect(refused).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+    expect(await places()).toEqual(STAYED);
+  });
+
+  test('the same request again, when the office has moved the other job since without a log line', async () => {
+    const request = pick('13:00', { linked_choice: 'both', linked_stamp: (await call(lawn)).body.linkedJobs.stamp });
+    expect((await call(lawn, request)).status).toBe(200);
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '16:00', window_end: '17:00' });
+    expect((await call(lawn, request)).status).toBe(409);
+  });
+
   test("a move the customer's own limits refuse keeps that answer", async () => {
     const internals = require('../routes/reschedule-public')._internals;
     const limit = jest.spyOn(internals, 'assertMoveLimitAllows').mockRejectedValue(Object.assign(new Error('Text or call us.'), { statusCode: 409, code: 'MOVE_LIMIT' }));
