@@ -1,7 +1,8 @@
 'use strict';
 
 /**
- * Products added to, corrected on or taken off a pest or lawn visit after it was finished (owner 2026-12-30, "build it").
+ * Products added to, corrected on or taken off a pest, bee and wasp or lawn visit after it was finished (owner 2026-12-30, "build it";
+ * bee and wasp 2027-01-01).
  *
  * A line is written by the completion's own steps (complete-scheduled-service.js recordProductLine, compliance.js, nutrient-ledger.js,
  * lawn-protocol-completion.js) and counts on the VISIT's day. Nothing here texts, emails, bills, or changes the visit's status or times.
@@ -26,6 +27,8 @@ const FIRST_DAY = '2026-10-01';
 const CATEGORIES = { pest: 'pest_control', lawn: 'lawn_care' };
 // Pest and lawn services whose form has no product step.
 const NO_PRODUCT_STEP = /inspection|assessment|appointment|estimate|web sweep|soil test|aeration|dethatch|top dress|plugging/i;
+// The one specialty service with products to record here, by its catalog name: it is a pest visit (owner 2027-01-01).
+const BEE_WASP = /^bee\s*\/\s*wasp nest removal( service)?$/i;
 const REMOVED = 'late_product_removed';
 const MAX_LINES = 40;
 
@@ -46,6 +49,7 @@ function lineOf(svc, record, category) {
   const finished = svc.status === 'completed' && record && [null, 'completed'].includes(record.status ?? null)
     && visitWasPerformed(record.structured_notes?.visitOutcome);
   if (!finished || !CATEGORIES[line] || NO_PRODUCT_STEP.test(svc.service_type || '')) return null;
+  if (BEE_WASP.test(String(svc.service_type).trim())) category = 'pest_control';
   if (category ? category !== CATEGORIES[line] : !new RegExp(`\\b${line}\\b`, 'i').test(svc.service_type || '')) return null;
   return dateOnlyString(record.service_date) >= FIRST_DAY ? line : null;
 }
