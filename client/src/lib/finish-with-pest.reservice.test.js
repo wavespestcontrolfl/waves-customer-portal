@@ -73,3 +73,18 @@ describe('the Waves Assessment', () => {
     expect(all.map((type) => noteNamesVisit(type, note, all))).toEqual(named);
   });
 });
+
+describe('a plan or a no is not work', () => {
+  test.each([
+    'Recommend a lawn assessment.', 'No assessment today.', 'Customer wants an assessment next week.', 'Assessment is scheduled for Friday.', 'Assessment was not needed.',
+    'Recommend a lawn re-service.', 'No lawn re-service today.', 'Lawn re-service is due next month.', 'Lawn needs a re-service, customer will call.', 'Did not treat the lawn.',
+  ])('"%s" finishes neither', (note) => {
+    const beside = ['assessment', 'lawn_reservice'];
+    expect(beside.map((type) => noteNamesVisit(type, note, beside))).toEqual([false, false]);
+    expect(noteNamesVisit('lawn_reservice', note, ['lawn_reservice'])).toBe(false);
+  });
+  test.each([
+    ['assessment', 'No ants inside, did the assessment.'], ['assessment', 'Assessed the lawn, customer wants a quote.'],
+    ['lawn_reservice', 'No ants inside, did the lawn re-service.'], ['lawn_reservice', 'Treated the lawn again, recommend more water.'],
+  ])('%s: "%s" still does', (type, note) => expect(noteNamesVisit(type, note, [type])).toBe(true));
+});

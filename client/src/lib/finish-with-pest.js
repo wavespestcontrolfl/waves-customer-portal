@@ -95,14 +95,24 @@ const NAMED = {
   termite_bait_station: /\b(?:termites?|trelona)\b/i,
   ...Object.fromEntries(Object.entries(FORM_VISITS).map(([type, { named }]) => [type, named])),
 };
+// "Recommend an assessment" and "no lawn re-service today" are not work done. What comes before is read back to the last comma.
+const PLANNED = /\b(?:no|not|never|without|unable|if|recommend\w*|suggest\w*|should|will|would|could|needs?|needed|wants?|wanted|ask\w*|interested|offer\w*|quot\w*|schedul\w*|book\w*|declin\w*|cancel\w*|next|last|previous|since|after|before)\b|n['’]t\b/i;
+const LATER = /\b(?:next|last|previous|yesterday|tomorrow|later|ago|due|needs?|needed|wants?|not|recommended|scheduled|declined|cancell?ed)\b|n['’]t\b/i;
+function saysDone(named, sentence) {
+  const said = named.exec(sentence);
+  if (!said) return false;
+  const before = sentence.slice(0, said.index).split(/[,;]|\b(?:but|then)\b/).pop();
+  return !PLANNED.test(before) && !LATER.test(sentence.slice(said.index).split(/[,;]/)[0]);
+}
 // "Fertilized the palms" names no lawn. Nor does "did the lawn re-service" or "assessed the lawn", with that visit there too.
 // With no other lawn visit there, any lawn work is the re-service's.
 function namesForm(type, sentence, beside) {
   const assessed = beside.includes(ASSESSMENT) && NAMED[ASSESSMENT].test(sentence);
   const others = type === LAWN && beside.includes(LAWN_RESERVICE) ? [TREE_SHRUB, LAWN_RESERVICE] : [TREE_SHRUB];
-  const namesLawn = () => !assessed && NAMED[LAWN].test(others.reduce((said, other) => said.replace(NAMED[other], ''), sentence));
-  if (type === LAWN) return namesLawn();
-  return NAMED[type].test(sentence) || (type === LAWN_RESERVICE && !beside.includes(LAWN) && namesLawn());
+  const lawn = assessed ? '' : others.reduce((said, other) => said.replace(NAMED[other], ''), sentence);
+  if (type === LAWN) return NAMED[LAWN].test(lawn);
+  if (![ASSESSMENT, LAWN_RESERVICE].includes(type)) return NAMED[type].test(sentence);
+  return saysDone(NAMED[type], sentence) || (type === LAWN_RESERVICE && !beside.includes(LAWN) && saysDone(NAMED[LAWN], lawn));
 }
 const STATIONS = /\bstations?\b/i;
 const NOT_DONE = /\b(?:did ?n[o'’]?t|could ?n[o'’]?t|could not)\s+(?:do|get to|finish|service)\b|\bskip(?:ped|ping)?\b|\bnot done\b/i;
