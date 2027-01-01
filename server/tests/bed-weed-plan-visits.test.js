@@ -74,7 +74,7 @@ test('the spray is recorded as a spot treatment, never a leaf spray', () => {
 
 describe('the Complete sheet on a plan visit', () => {
   const { withBedDoses } = require('../services/tree-shrub-dose-plan');
-  const HOME = { id: 'home', customer_id: 'c1', active: true };
+  const HOME = { id: 'home', customer_id: 'c1', active: true, address_line1: '100 Fixture St', city: 'Sarasota', zip: '34231' };
   const visit = { id: 'v1', customer_id: 'c1', property_id: 'home', scheduled_date: '2027-05-04', service_type: 'Bed Weed Control' };
   const products = [{ id: 1, name: SPRAY }, { id: 2, name: STONEWALL }, { id: 3, name: SNAPSHOT }];
   const bed = { programKey: 'bed_weeds', products };
@@ -109,6 +109,14 @@ describe('the Complete sheet on a plan visit', () => {
     const out = await withBedDoses(bed, visit, database({ history: [put(SNAPSHOT, '2027-04-01')] }).conn);
     expect([names(out), out.holds]).toEqual([[SPRAY, STONEWALL], [{ name: SNAPSHOT, reason: expect.stringMatching(/60 days/) }]]);
     expect(names(await withBedDoses(bed, visit, database({ history: [put(STONEWALL, '2027-03-01')] }).conn))).toEqual([SPRAY, SNAPSHOT]);
+  });
+
+  test('agrees with the card at a home staff measured with no beds', async () => {
+    const { addressKey } = require('../services/customer-properties');
+    const reviewed = { areas: { beds: { sqft: 0, source: 'field', reviewedAt: '2027-01-02', reviewedBy: 't1' } } };
+    const bare = { ...HOME, bed_sqft: 0, service_area_measurements: { addressKey: addressKey(HOME), ...reviewed } };
+    const out = await withBedDoses(bed, visit, database({ properties: [bare] }).conn);
+    expect([names(out), out.holds[0]]).toEqual([[SPRAY], { name: STONEWALL, reason: 'This property has no beds.' }]);
   });
 
   test('offers only the spray when it is not clear which home the visit is at', async () => {
