@@ -778,8 +778,9 @@ const REQUIRED_FINDINGS_FIELDS = {
     'epa_registration',
     'posted_notice',
   ],
-  termite_bait_station: ['stations_checked', 'termite_activity', 'bait_consumption'],
-  rodent_bait_station: ['stations_checked', 'bait_consumption'],
+  // How much bait was eaten is never asked (owner 2027-01-01): it is recorded when the technician says it.
+  termite_bait_station: ['stations_checked', 'termite_activity'],
+  rodent_bait_station: ['stations_checked'],
   // Owner 2026-12-22: the tech types no scope and no condition. Treatments
   // derive from the products applied and conditions come from the AI photo
   // review, so nothing on the primary form is required.
