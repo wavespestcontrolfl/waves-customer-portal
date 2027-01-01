@@ -5,8 +5,8 @@
  * Asks the person check (services/sms-person-check.js) about invented texts, one at a time as the live call does, and scores it.
  * It texts nobody and reads no customer. It is a paid run: a few hundred small model calls.
  *
- * Usage: node server/scripts/eval-sms-person-check.js --provider anthropic|openai [--input <texts.json>]
- * --provider runs one leg of the chain alone, by hiding the other provider's key. Exit 1 = the check did not pass.
+ * Usage: node server/scripts/eval-sms-person-check.js --provider anthropic|openai|both [--input <texts.json>]
+ * One provider runs that leg of the chain alone, by hiding the other's key; both runs the chain as it is live. Exit 1 = the check did not pass.
  */
 
 const path = require('path');
@@ -44,15 +44,37 @@ async function askAll(texts, ask) {
   return answers;
 }
 
+/** Leaves only `provider` with a key. Settings load first: a local .env would put the hidden key back when the check is loaded. */
+function onlyProvider(provider) {
+  require('../config');
+  if (provider === 'both') return;
+  if (!KEY[provider]) throw new Error('--provider must be anthropic, openai or both');
+  Object.keys(KEY).filter((name) => name !== provider).forEach((name) => { delete process.env[KEY[name]]; });
+}
+
+/** Counts why a leg gave no answer, which the check itself keeps quiet about. */
+function countFailures() {
+  const llm = require('../services/llm/call');
+  const counts = {};
+  const dispatch = llm.dispatchWithFallback;
+  llm.dispatchWithFallback = async (...args) => {
+    const response = await dispatch(...args);
+    (response?.failures || []).filter((leg) => leg.reason !== 'no_key')
+      .forEach((leg) => { const why = `${leg.provider}: ${leg.reason}`; counts[why] = (counts[why] || 0) + 1; });
+    return response;
+  };
+  return counts;
+}
+
 async function main(argv) {
   const value = (name) => (argv.includes(name) ? argv[argv.indexOf(name) + 1] : null);
   const provider = value('--provider');
-  if (!KEY[provider]) throw new Error('--provider must be anthropic or openai');
-  Object.keys(KEY).filter((name) => name !== provider).forEach((name) => { delete process.env[KEY[name]]; });
+  onlyProvider(provider);
+  const failedLegs = countFailures();
   const texts = require(path.resolve(value('--input') || path.join(__dirname, '../tests/fixtures/sms-person-check-texts.json')));
   const { personCheck } = require('../services/sms-person-check');
   const result = score(texts, await askAll(texts, personCheck));
-  console.log(JSON.stringify({ provider, ...result }, null, 2));
+  console.log(JSON.stringify({ provider, failedLegs, ...result }, null, 2));
   return result.passed;
 }
 
@@ -60,4 +82,4 @@ if (require.main === module) {
   main(process.argv.slice(2)).then((passed) => process.exit(passed ? 0 : 1), (err) => { console.error(err.message); process.exit(1); });
 }
 
-module.exports = { score };
+module.exports = { score, onlyProvider };
