@@ -6808,7 +6808,7 @@ router.post('/:id/annual-prepay-invoice', billingAccess(customerOfProfile), tech
       });
       if (!term) throw new Error('Annual prepay term could not be created');
 
-      await trx('activity_log').insert({
+      await trx.transaction((log) => log('activity_log').insert({
         customer_id: customer.id,
         action: 'annual_prepay_invoice_created',
         description: `Annual prepay invoice ${invoice.invoice_number} created for ${coverageServiceType}: $${amount.toFixed(2)} covering ${visitCount} visit(s)`
@@ -6828,7 +6828,7 @@ router.post('/:id/annual-prepay-invoice', billingAccess(customerOfProfile), tech
           term_start: termStart,
           term_end: termEnd,
         }),
-      }).catch((err) => logger.warn(`[customers:annual-prepay-invoice] activity_log insert failed: ${err.message}`));
+      })).catch((err) => logger.warn(`[customers:annual-prepay-invoice] activity_log insert failed: ${err.message}`));
     });
 
     // A credit-settled invoice has no webhook behind it — run the payment
@@ -7208,7 +7208,7 @@ router.post('/:id/annual-prepay', billingAccess(customerOfProfile), techAnnualPr
         }),
       }).returning('*');
 
-      await trx('activity_log').insert({
+      await trx.transaction((log) => log('activity_log').insert({
         customer_id: customer.id,
         action: 'annual_prepay_recorded',
         description: `Annual prepay recorded for ${coverageServiceType}: $${Number(updatedInvoice.total).toFixed(2)} covering ${visitCount} visit(s) via ${method.replace(/_/g, ' ')}`,
@@ -7223,7 +7223,7 @@ router.post('/:id/annual-prepay', billingAccess(customerOfProfile), techAnnualPr
           term_start: termStart,
           term_end: termEnd,
         }),
-      }).catch((err) => logger.warn(`[customers:annual-prepay] activity_log insert failed: ${err.message}`));
+      })).catch((err) => logger.warn(`[customers:annual-prepay] activity_log insert failed: ${err.message}`));
 
       if (sendReceipt) {
         // Persist delivery with the payment so a restart cannot lose its receipt.

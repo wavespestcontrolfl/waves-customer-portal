@@ -154,6 +154,7 @@ beforeEach(() => {
     const trx = (name) => table(transactionWrites, name);
     trx.fn = db.fn;
     trx.raw = jest.fn(async () => ({}));
+    trx.transaction = async (inner) => inner(trx);
     await callback(trx);
     if (commitError) throw commitError;
     committed = transactionWrites;

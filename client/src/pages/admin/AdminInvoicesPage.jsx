@@ -4207,6 +4207,7 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
 }
 
 // By whether the office is asking: a technician's year always names its service.
+const COVERAGE_PROBLEM = { true: "Enter 1 to 24 visits for this service, or clear the service name.", false: "Enter the service and 1 to 24 visits." };
 const COVERED_SERVICE_LABEL = { true: "Service name on the schedule (optional)", false: "Service name on the schedule" };
 
 // Cadence → default visit count, mirroring the Customer 360 annual-prepay form
@@ -4395,6 +4396,7 @@ function AnnualPrepayModal({
     const preset = ANNUAL_PREPAY_CADENCE_VISITS[value];
     if (preset) setVisitCount(preset);
   };
+  const office = useIsStaffAdmin();
   const trimmedService = serviceType.trim();
   const parsedVisits = parseInt(visitCount, 10);
   const coverageVisitsValid =
@@ -4402,7 +4404,7 @@ function AnnualPrepayModal({
   // A service type with no valid visit count is incomplete coverage: the server
   // would store the service type but skip stamping (which needs both), leaving
   // an invoice that still re-bills its visits. Block the save in that state.
-  const coverageInvalid = trimmedService !== "" && !coverageVisitsValid;
+  const coverageInvalid = trimmedService ? !coverageVisitsValid : !office && !existing;
   const handleSave = async () => {
     if (loading || readError) return;
     if (savingRef.current) return;
@@ -4469,7 +4471,6 @@ function AnnualPrepayModal({
       setRemoving(false);
     }
   };
-  const office = useIsStaffAdmin();
   const moving = saving || removing;
   const busy = [loading, readError, moving].some(Boolean);
   // A technician makes the bill a prepaid year as it is, or undoes that. Only the office changes one.
@@ -4570,14 +4571,14 @@ function AnnualPrepayModal({
             </Field>
           </div>
         </div>
-        {coverageInvalid && (
+        {coverageInvalid && !loading && (
           <div
             style={{
               marginTop: 4,
             }}
             className="text-ui-body text-alert-fg"
           >
-            Enter 1 to 24 visits for this service, or clear the service name.
+            {COVERAGE_PROBLEM[office]}
           </div>
         )}
         <Field label={<>Plan label</>} className="min-w-0">

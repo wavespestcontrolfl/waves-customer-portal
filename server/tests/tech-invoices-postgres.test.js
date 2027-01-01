@@ -1076,6 +1076,26 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect([failed, (await termsOf(cash)).length]).toEqual([{ status: 201, body: expect.objectContaining({ success: true, sendNext: false }) }, 1]);
     expect(await db('check_deposits').where({ customer_id: cash })).toEqual([]);
     expect((await bells(4)).filter((title) => /annual prepay/.test(title))).toHaveLength(3);
+    // A history line that cannot be written takes nothing with it, and a year that did not stay is never said to be saved.
+    await db.raw('ALTER TABLE activity_log ADD CONSTRAINT synthetic_no_prepay CHECK (action NOT LIKE \'annual_prepay%\') NOT VALID');
+    try {
+      for (const [path, more] of PREPAYS) {
+        const quiet = await household();
+        expect((await call('POST', `/customers/${quiet}/${path}`, { ...YEAR, ...more })).status).toBe(201);
+        expect([(await billsOf(quiet)).length, (await termsOf(quiet)).length]).toEqual([1, 1]);
+      }
+    } finally { await db.raw('ALTER TABLE activity_log DROP CONSTRAINT synthetic_no_prepay'); }
+    const Renewals = require('../services/annual-prepay-renewals');
+    const createTerm = Renewals.createTermForAnnualPrepay;
+    const broken = jest.spyOn(Renewals, 'createTermForAnnualPrepay').mockImplementationOnce(async (fields) => {
+      const term = await createTerm(fields);
+      await fields.conn.raw('SELECT 1/0').catch(() => {});
+      return term;
+    });
+    const nobody = await household();
+    expect(await call('POST', `/customers/${nobody}/annual-prepay-invoice`, YEAR)).toEqual({ status: 500, body: { error: 'The prepaid year was not saved. Try again.' } });
+    expect(await billsOf(nobody)).toEqual([]);
+    broken.mockRestore();
     // A second year over the same dates.
     for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more, termStart: etDateString(), allowOverlap: true })).status).toBe(409);
     expect(await termsOf(paid)).toHaveLength(1);
@@ -1146,6 +1166,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // A year that only the year itself ties to this bill.
     const [loose] = await db('annual_prepay_terms').insert({ customer_id: customerId, prepay_invoice_id: mine.id, plan_label: 'Synthetic', term_start: '2001-01-01', term_end: '2002-01-01', prepay_amount: 400, status: 'payment_pending' }).returning('id');
     expect((await mark()).body.error).toMatch(/already has a prepaid year/);
+    // A termite agreement waiting for the customer's signature is a year too.
+    const [agreement] = await db('estimates').insert({ customer_id: customerId, status: 'accepted', token: randomUUID(), annual_plan_activation_status: 'awaiting_signature' }).returning('id');
+    await db('annual_prepay_terms').where({ id: loose.id }).update({ prepay_invoice_id: null, status: 'cancelled' });
+    expect((await mark()).body.error).toMatch(/awaiting the customer's signature/);
+    await db('estimates').where({ id: agreement.id }).del();
     // The bill of a finished visit of a year, before either side names the other.
     const [ofYear] = await db('scheduled_services').where({ customer_id: customerId }).select('id');
     await db('annual_prepay_terms').where({ id: loose.id }).update({ prepay_invoice_id: null });

@@ -197,16 +197,21 @@ describe("invoice row bar", () => {
     };
 
     it("makes a bill a prepaid year for its own total", async () => {
-      await openYear({}, { annual_prepay: null });
+      await openYear({}, { annual_prepay: null, suggested_coverage: { serviceType: "Quarterly Pest Control", cadence: "quarterly" } });
       expect(screen.getByLabelText("Prepay amount")).toBeDisabled();
       expect(screen.getByLabelText("Plan label")).toBeEnabled();
       expect(screen.getByLabelText("Service name on the schedule")).toBeEnabled();
       expect(screen.getByRole("button", { name: "Mark prepaid" })).toBeEnabled();
+      // The server takes no year from a technician that names no service.
+      fireEvent.change(screen.getByLabelText("Service name on the schedule"), { target: { value: " " } });
+      expect(screen.getByRole("button", { name: "Mark prepaid" })).toBeDisabled();
+      expect(screen.getByText("Enter the service and 1 to 24 visits.")).toBeInTheDocument();
     });
 
     it("can undo a prepaid year, not change it", async () => {
       await openYear({ annual_prepay_status: "payment_pending" }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01" } });
       expect(screen.getByLabelText("Plan label")).toBeDisabled();
+      expect(screen.queryByText(/Enter the service/)).not.toBeInTheDocument();
       expect(screen.queryByRole("button", { name: "Update" })).not.toBeInTheDocument();
       // It says whose year, and which one, this box showed.
       fireEvent.click(screen.getByRole("button", { name: "Remove annual prepay" }));

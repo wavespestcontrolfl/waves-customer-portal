@@ -14,6 +14,7 @@ const { isInvoiceCollectibleStatus, invoiceAmountDue, invoiceDepositCreditCents 
 const { visitBusy } = require('./technician-visit-scope');
 const { TERMINAL_STATUSES } = require('./waveguard-existing-services');
 const { dateOnlyString } = require('../utils/date-only');
+const { etDateString } = require('../utils/datetime-et');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 const refused = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
@@ -64,7 +65,10 @@ async function refuseUnmark(trx, invoice, req) {
 
 // What the customer page asks of a new year (routes/admin-customers.js), for one made from a bill: a plan still sold or already
 // theirs, no station setup left to bill with it, and no monthly dues or other plan it would silence.
-async function refuseYear(trx, { customerId, coverageServiceType, planLabel, coverageCadence, visitCount, scheduledServiceId }) {
+async function refuseYear(trx, { customerId, coverageServiceType, planLabel, coverageCadence, visitCount, scheduledServiceId, termStart }) {
+  // Their years, and a termite agreement still waiting for the customer's signature.
+  await require('../routes/admin-customers')._private.lockAndAssertNoAnnualPrepayOverlap(trx, customerId, termStart, false, 'Customer already has a prepaid year through')
+    .catch((err) => { throw err.annualPrepayOverlap ? refused(err.message) : err; });
   const serviceTypes = require('./prepay-cadence').annualPrepayRetiredPlanLabels({ coverageServiceType, planLabel, coverageCadence, visitCount });
   const [retired] = await require('./service-library').retiredServicesNotHeldBy({ customerId, serviceTypes });
   if (retired) throw refused(`${retired.name} is retired for new sales and this customer is not on that plan.`);
@@ -96,14 +100,11 @@ async function refuseMark(trx, invoice, req) {
   if (Number(req.body.prepayAmount) !== Number(total)) throw refused('The prepaid amount is the invoice total. Open the invoice again.');
   if ([planLabel, coverageServiceType].some(namesEstimate)) throw refused(ESTIMATE_NOTE);
   await wholeAccountTheirs(trx, customerId);
-  await refuseYear(trx, { customerId, coverageServiceType, planLabel: planLabel || invoice.title, coverageCadence, visitCount, scheduledServiceId: invoice.scheduled_service_id });
+  await refuseYear(trx, { customerId, coverageServiceType, planLabel: planLabel || invoice.title, coverageCadence, visitCount, scheduledServiceId: invoice.scheduled_service_id, termStart: req.body.termStart || dateOnlyString(invoice.service_date) || etDateString() });
 }
 
 // Once for a year that was saved.
-async function ringSaved(req, bill, did) {
-  const term = await db('annual_prepay_terms').where({ prepay_invoice_id: bill.id }).first('coverage_service_type').catch(() => null);
-  await ring(req, { invoiceId: bill.id, what: 'annual prepay', did: `${did} ${term?.coverage_service_type || 'service'} (${money(Number(bill.total) + invoiceDepositCreditCents(bill) / 100)})` });
-}
+const ringSaved = (req, bill, did) => ring(req, { invoice: bill, what: 'annual prepay', did: `${did} ${String(req.body.serviceType || 'service').trim()} (${money(Number(bill.total) + invoiceDepositCreditCents(bill) / 100)})` });
 
 const techAnnualPrepay = (name) => (req, res, next) => {
   if (!billingTech(req)) return next();
@@ -124,7 +125,9 @@ const techAnnualPrepay = (name) => (req, res, next) => {
   const send = res.json.bind(res);
   // A refused year left no bill. One whose bill is there was saved, whatever failed after it: told as a failure, it would be made twice.
   res.json = async (answer) => {
-    const bill = (made && await db('invoices').where({ id: made }).first().catch(() => null)) || answer.invoice;
+    // Only a bill that is really there was saved. One that cannot be looked up is believed from the answer.
+    const bill = made && await db('invoices').where({ id: made }).first().catch(() => answer.invoice);
+    if (!bill && answer.success) return res.status(500) && send({ error: 'The prepaid year was not saved. Try again.' });
     if (!bill) return send(pick(officeAmount(answer), REFUSAL));
     void ringSaved(req, bill, did);
     const settledByDepositCredit = bill.status === 'prepaid';
