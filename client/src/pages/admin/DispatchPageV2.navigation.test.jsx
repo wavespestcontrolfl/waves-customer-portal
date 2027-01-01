@@ -932,7 +932,7 @@ it.each([
   appointmentModalState.props = null;
   vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
   render(
-    <MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&book=1&date=2026-09-30&windowStart=09%3A00&service=Rodent%20Exclusion%20Service${params}`]}>
+    <MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&book=1&date=2026-09-30&windowStart=09%3A00&service=Rodent%20Exclusion%20Service&servicePicked=1${params}`]}>
       <CurrentQuery />
       <DispatchPageV2 />
     </MemoryRouter>,
@@ -940,6 +940,6 @@ it.each([
   await screen.findByRole('dialog');
   expect(appointmentModalState.props.defaultAddress).toEqual(address);
   expect(appointmentModalState.props.defaultWindowStart).toBe('09:00');
-  expect(appointmentModalState.props.defaultServiceName).toBe('Rodent Exclusion Service');
-  expect(screen.queryByText(/line1|lat=|service=/)).toBeNull();
+  expect(appointmentModalState.props.defaultService).toEqual({ name: 'Rodent Exclusion Service', picked: true });
+  expect(screen.queryByText(/line1|lat=|service=|servicePicked=/)).toBeNull();
 });
