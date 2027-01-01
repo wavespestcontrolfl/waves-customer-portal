@@ -19,11 +19,12 @@ function NewPayer({ draft, setDraft, saving, error, onSave, onCancel }) {
       <div className="grid gap-4 md:grid-cols-2">
         <Field label="Name"><Input {...box('displayName')} /></Field>
         <Field label="Company"><Input {...box('companyName')} /></Field>
-        <Field label="Invoice email" help="Without an email, this payer’s invoices can’t be delivered.">
-          <Input type="email" {...box('apEmail')} />
-        </Field>
+        <Field label="Invoice email"><Input type="email" {...box('apEmail')} /></Field>
         <Field label="Phone"><Input type="tel" {...box('apPhone')} /></Field>
       </div>
+      {draft.displayName.trim() && !draft.apEmail.trim() && (
+        <p className="m-0 text-14 text-alert-fg">Without an email, this payer’s invoices can’t be delivered.</p>
+      )}
       {error && <p role="alert" className="m-0 text-14 text-alert-fg">{error}</p>}
       <div className="flex gap-2">
         <Button disabled={saving || !draft.displayName.trim()} onClick={onSave}>{saving ? 'Saving…' : '+ Payer'}</Button>

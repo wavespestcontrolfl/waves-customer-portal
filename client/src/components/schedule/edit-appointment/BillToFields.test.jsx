@@ -47,10 +47,14 @@ it('a new payer needs a name, and warns that no email means no invoices', () => 
   const newPayer = { draft, setDraft: vi.fn(), saving: false, error: 'Not saved', onSave, onCancel: vi.fn() };
   show({ newPayer });
   expect(screen.getByRole('button', { name: '+ Payer' })).toBeDisabled();
-  expect(screen.getByLabelText('Invoice email')).toHaveAccessibleDescription(/invoices can’t be delivered/);
+  expect(screen.queryByText(/invoices can’t be delivered/)).toBeNull();
   expect(screen.getByRole('alert')).toHaveTextContent('Not saved');
   cleanup();
+  show({ newPayer: { ...newPayer, draft: { ...draft, displayName: 'New Sample', apEmail: 'ap@example.com' } } });
+  expect(screen.queryByText(/invoices can’t be delivered/)).toBeNull();
+  cleanup();
   show({ newPayer: { ...newPayer, draft: { ...draft, displayName: 'New Sample' } } });
+  expect(screen.getByText(/invoices can’t be delivered/)).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: '+ Payer' }));
   expect(onSave).toHaveBeenCalledTimes(1);
 });
