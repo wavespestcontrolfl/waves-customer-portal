@@ -28,10 +28,10 @@
  */
 const db = require('../models/db');
 const { fuelCharges } = require('./vehicle-mileage');
-const { TANK_GALLONS } = require('./gas-stations');
 const { distanceMeters } = require('./gps-arrival-detector');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 
+const TANK_GALLONS = 25; // the Transit (owner 2027-01-01). The gas card reads each truck's own size from its record.
 const FILL_PERCENT = 15;
 const POST_DAYS = 5;
 const MIN_PRICE = 2;
