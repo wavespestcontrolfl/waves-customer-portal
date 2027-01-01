@@ -91,7 +91,8 @@ postgres('linked jobs moved for rain get one text', () => {
     expect(mockSend).not.toHaveBeenCalled();
     const [first, other] = await held();
     expect(await told(first)).toBeNull();
-    expect(await told(other)).toMatchObject({ eligible: false, retryable: true });
+    // It asks again after the first one's own time, so the wait costs it no try.
+    expect((await told(other)).retryAt.getTime()).toBe(Math.max(Date.now(), first.scheduled_for.getTime()) + 2 * 60 * 1000);
     const close = jest.spyOn(require('../services/appointment-reminders'), 'markRescheduleNoticeSent').mockResolvedValue();
     await release(first);
     expect(mockSend.mock.calls[0][0].body).toMatch(/Pest Control and Lawn Care/);
@@ -178,6 +179,22 @@ postgres('linked jobs moved for rain get one text', () => {
     taken.mockRestore();
     expect(mockSend.mock.calls.map(([{ body }]) => /Lawn Care/.test(body))).toEqual([false]);
     expect(result.results.find(({ id }) => id === lawn)).toMatchObject({ smsSent: false, leaseLost: true });
+  });
+
+  test('another run took one over and they would be texted apart: it gets no text here', async () => {
+    await trx('linked_day_choices').insert({ scheduled_service_id: lawn, service_date: next, linked: false, unlinked: true });
+    const rebooker = require('../services/rebooker');
+    const real = rebooker.reschedule;
+    let moves = 0;
+    const mover = jest.spyOn(rebooker, 'reschedule').mockImplementation(async (...args) => {
+      moves += 1;
+      if (moves === 2) await trx('system_settings').where({ key: batch().stopClaimKey('rain-synthetic', pest) }).update({ value: JSON.stringify({ state: 'moved', leaseToken: 'other' }) });
+      return real.apply(rebooker, args);
+    });
+    const result = await commit('10:00');
+    mover.mockRestore();
+    expect(mockSend.mock.calls.map(([{ body }]) => /Pest Control/.test(body))).toEqual([false]);
+    expect(result.results.find(({ id }) => id === pest)).toMatchObject({ smsSent: false, leaseLost: true });
   });
 
   test('a run keeps on the second one\'s claim what a retry needs', async () => {

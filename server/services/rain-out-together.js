@@ -158,7 +158,11 @@ function createTeller({ requestedIds, liveById, notifyCustomer, conn, finish, lo
       const results = result ? [result] : [];
       const customer = liveById.get(id)?.customer_id;
       if (lastOf.get(customer) !== id) return results;
-      const mine = waiting.filter((entry) => entry.job.customer_id === customer);
+      // They waited: a job another run took over meanwhile is that run's to tell, alone or not.
+      const mine = [];
+      for (const entry of waiting.filter((one) => one.job.customer_id === customer)) {
+        if (await hold(entry, {})) mine.push(entry); else results.push(await lost(entry));
+      }
       for (const visit of await visitsOf(mine, { conn, loadLinkedFn: load })) results.push(...await tellVisit(visit));
       return results;
     },
@@ -197,8 +201,10 @@ async function toldByFirst(meta, conn) {
   if (!meta.told_with_key) return null;
   try {
     const rows = await conn('sms_log').whereRaw("metadata->>'notificationEventKey' = ? AND jsonb_exists(metadata, 'told_members')", [meta.told_with_key])
-      .select('status', conn.raw("metadata->'told_ids' as told_ids"));
-    if (rows.some(({ status }) => PENDING.includes(status))) return { eligible: false, reason: 'linked-job-text-pending', retryable: true };
+      .select('status', 'scheduled_for', conn.raw("metadata->'told_ids' as told_ids"));
+    const pending = rows.find(({ status }) => PENDING.includes(status));
+    // `retryAt`: waiting for it is no failed try.
+    if (pending) return { eligible: false, reason: 'linked-job-text-pending', retryable: true, retryAt: new Date(Math.max(Date.now(), new Date(pending.scheduled_for).getTime() || 0) + AFTER_FIRST_MS) };
     const named = rows.some((row) => TOLD.includes(row.status) && row.told_ids?.some((id) => same(id, meta.scheduled_service_id)));
     return named ? { eligible: false, reason: 'told-with-linked-job' } : null;
   } catch (err) {
