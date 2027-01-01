@@ -488,8 +488,7 @@ async function runOutboundReviewConfirmHook(db, svc, routeTag = 'outbound-review
       if (String(post.status) === 'cancelled') {
         // The cancelled path also takes the cancellation-notice claim (a
         // sendNotification:false caller claims to BLOCK a later auto-send).
-        const AppointmentReminders = require('./appointment-reminders');
-        await AppointmentReminders.handleCancellation(svc.id, { sendNotification: false }).catch(() => {});
+        await require('./appointment-reminders').handleCancellation(svc.id, { sendNotification: false }).catch(() => {});
       }
       logger.info(`[${routeTag}] visit ${svc.id} went ${post.status} during the confirm hook — reminder closed, activation stood down`);
       return false;

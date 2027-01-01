@@ -25524,11 +25524,7 @@ const CallRecordingProcessor = {
             textHolds: [v2SmsBlocked, holdImpliedSmsLeg], smsRecipient, stillOwnsClaim,
           });
           if (followUpCreated) {
-            appointmentResult = {
-              ...(appointmentResult || {}),
-              followUpScheduledServiceId: followUpCreated.id,
-              followUpDate: followUpCreated.scheduled_date,
-            };
+            appointmentResult = { ...(appointmentResult || {}), followUpScheduledServiceId: followUpCreated.id, followUpDate: followUpCreated.scheduled_date };
           }
         }
         }
