@@ -1151,7 +1151,6 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
   // capacityEnabled() alone would silently drop back to the legacy
   // window/estimate rule on a rollback.
   const rows = context.preserveCapacity ? context.rows.map(row => ({ ...row, preserveCapacity: true })) : context.rows;
-  if (capacity) dayEndMin = Math.min(dayEndMin, SHIFT.endMinutes);
   const target = buildPlacementTarget(context, windowStart, windowEnd, durationMinutes);
   const dayOf = () => (target.technician_id ? rows.filter(row => row.technician_id === target.technician_id
     && (capacity || row.reservation_expires_at == null)) : []);

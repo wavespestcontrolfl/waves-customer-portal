@@ -218,7 +218,7 @@ describe('a far pair in one hour', () => {
     const fits = async (h) => {
       const stops = day(h);
       const verify = jest.spyOn(shared, 'verifyTechDaySharedHours').mockImplementation(async (_db, cfg) => shared.routeFitsSharedHour({
-        stops, maxPairMiles: cfg.maxPairMiles, allowEqualHourPermutations: true, returnByMin: cfg.enforceReturnBySix ? H(18) : null,
+        stops, maxPairMiles: cfg.maxPairMiles, allowEqualHourPermutations: true, returnByMin: cfg.enforceShiftReturn ? H(18) : null,
       }));
       jest.spyOn(shared, 'loadTechDayForSharedCheck').mockResolvedValue({ stops, blockedIntervals: [] });
       const out = await farPairVerdict(fakeDb({ visits: stops, log: [move('a', h, 'admin')] }), stops[0], DAY);

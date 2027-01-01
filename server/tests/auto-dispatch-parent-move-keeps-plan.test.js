@@ -64,8 +64,8 @@ describe('flex-tier series keys (owner 2026-11-26)', () => {
 
   test('a one-time visit has no neighbors and the ±5 band, with no read', async () => {
     const db = jest.fn(() => { throw new Error('must not query'); });
-    const map = await flexTier.loadSeriesNeighbors(db, [{ id: 'o1', is_recurring: false, recurring_parent_id: null }], { withRadius: true });
-    expect(map.get('o1')).toEqual({ prev: null, next: null, radiusDays: 5, nearestDays: null });
+    const map = await flexTier.loadSeriesNeighbors(db, [{ id: 'o1', is_recurring: false, recurring_parent_id: null }]);
+    expect(map.get('o1')).toEqual({ prev: null, next: null, radiusDays: 5, gapFrom: null, gapTo: null });
   });
 });
 

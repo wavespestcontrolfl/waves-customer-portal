@@ -756,8 +756,7 @@ function resolvedSharedMode(env) {
 function techDayEnv(env, techId, dateStr) {
   const shift = typeof env.shiftOf === 'function' ? env.shiftOf(techId, dateStr) : null;
   if (resolvedSharedMode(env) === 'true') {
-    const role = env.techRoles ? env.techRoles.get(String(techId)) ?? null : null;
-    const policy = packingPolicyForTech({ role, shift });
+    const policy = packingPolicyForTech({ shift });
     const openMin = shift ? Math.max(env.openMin, Math.ceil(shift.startMin / 60) * 60) : env.openMin;
     return {
       ...env,
@@ -1188,7 +1187,7 @@ function figureDelta(planned, ref, key) {
 /**
  * Split shadow open-time gains into apples-to-apples capacity before live day
  * close (5:00 PM / shift end — online-bookable window) vs the extra 5:00-6:00
- * PM office-only tail added by `home 6`.
+ * PM office-only tail.
  */
 function shadowOpenMetrics({ sSims, sBounds, sameCloseBounds, liveStanding, livePacked }) {
   const sNow = openTime(sSims.current, sBounds);
@@ -1216,7 +1215,7 @@ function shadowOpenMetrics({ sSims, sBounds, sameCloseBounds, liveStanding, live
 
 /**
  * Pure in-memory shadow comparison for GATE_SHARED_ARRIVAL_WINDOWS=shadow:
- * evaluates shared arrival windows + `home 6` on the exact same entries/blocks
+ * evaluates shared arrival windows on the exact same entries/blocks
  * without changing any live plan, DB row, or spending Google API quota ($0).
  */
 function computeSharedWindowShadow(env, plan, { techId, livePacked, liveStanding = null, liveBounds = null }) {
@@ -1248,7 +1247,6 @@ function computeSharedWindowShadow(env, plan, { techId, livePacked, liveStanding
       driveSavedMin: finalShadow.verdict.savedMin || 0,
       ...open,
       returnAtMin: sSims.planned ? Math.round(sSims.planned.returnAtMin) : null,
-      homeBySixEnforced: sEnv.returnByMin != null,
       changedCount: finalShadow.verdict.accepted ? (finalShadow.result.changes || []).length : 0,
     };
     logger.info(
@@ -1256,7 +1254,7 @@ function computeSharedWindowShadow(env, plan, { techId, livePacked, liveStanding
       + `accepted=${record.accepted} reason=${record.reason} sharedHours=${record.sharedHourCount} `
       + `driveSaved=${record.driveSavedMin} endSaved=${record.endSavedMin} `
       + `extraSlotsBeforeClose=${record.extraSlotsBeforeClose} tailExtraSlots=${record.tailExtraSlots} `
-      + `returnAt=${record.returnAtMin != null ? minToHhmm(record.returnAtMin) : 'none'} homeBySix=${record.homeBySixEnforced}`,
+      + `returnAt=${record.returnAtMin != null ? minToHhmm(record.returnAtMin) : 'none'}`,
     );
     return record;
   } catch (err) {
@@ -1526,16 +1524,6 @@ async function planDate(conn, env, dateStr, now, summary) {
  * @returns {Promise<{status: string, runId?: string, days?: number, accepted?: number, packed?: number, savedMin?: number,
  *   changedVisits?: number, skipped?: object[], failed?: object[]}>}
  */
-async function loadTechRoles(conn) {
-  try {
-    const rows = await conn('technicians').select('id', 'role');
-    return new Map((rows || []).map((r) => [String(r.id), r.role || null]));
-  } catch (err) {
-    logger.warn(`[day-replan] technician roles unreadable (${err.message}); defaulting to hired-tech home-6 cutoff`);
-    return new Map();
-  }
-}
-
 /** The run's environment: start points, the departure minute, the occupancy rule, the night pass's day bounds. */
 async function buildEnv(conn, { apply, run, deps, now }) {
   // Same reader occupancy.js uses: tech-blind (another technician's row blocks an hour too) unless the gate is on.
@@ -1553,7 +1541,6 @@ async function buildEnv(conn, { apply, run, deps, now }) {
     openMin: DAY_OPEN,
     closeMin: DAY_CLOSE,
     sharedWindowsMode,
-    techRoles: await loadTechRoles(conn),
     // GATE_TECH_SHIFT_HOURS: each technician's hours (techDayEnv). Gate off: nothing is read and no day has a shift.
     // A failed read throws, and the run plans nothing.
     shiftOf: await require('../technician-eligibility').loadTechShifts(conn, { now }),

@@ -57,33 +57,32 @@ describe('GATE_AUTO_DISPATCH_FULL_DAY_REPACK gate & eligibility', () => {
     expect(featureGates.autoDispatchFullDayRepackMode()).toBe('off');
   });
 
-  test('shared arrival window maxPerHour and hired-tech home-6 cutoff gate strictly on sharedWindowsMode === true', () => {
-    const hiredEnvOff = {
+  test('shared arrival window maxPerHour and the set-hours return gate strictly on sharedWindowsMode === true', () => {
+    const shiftEnvOff = {
       openMin: 8 * 60,
       closeMin: 17 * 60,
       sharedWindowsMode: 'off',
-      techRoles: new Map([['t1', 'technician']]),
-      shiftOf: () => null,
+      shiftOf: () => ({ startMin: 8 * 60, endMin: 18 * 60 }),
     };
-    const pOff = R.resolveTechDayPolicy(hiredEnvOff, 't1', '2026-12-08');
+    const pOff = R.resolveTechDayPolicy(shiftEnvOff, 't1', '2026-12-08');
     expect(pOff.liveMaxPerHour).toBe(1);
     expect(pOff.returnByMin).toBeNull();
 
-    const pShadow = R.resolveTechDayPolicy({ ...hiredEnvOff, sharedWindowsMode: 'shadow' }, 't1', '2026-12-08');
+    const pShadow = R.resolveTechDayPolicy({ ...shiftEnvOff, sharedWindowsMode: 'shadow' }, 't1', '2026-12-08');
     expect(pShadow.liveMaxPerHour).toBe(1);
     expect(pShadow.returnByMin).toBeNull();
 
-    const pLiveHired = R.resolveTechDayPolicy({ ...hiredEnvOff, sharedWindowsMode: 'true' }, 't1', '2026-12-08');
-    expect(pLiveHired.liveMaxPerHour).toBe(2);
-    expect(pLiveHired.returnByMin).toBe(18 * 60);
+    const pLiveShift = R.resolveTechDayPolicy({ ...shiftEnvOff, sharedWindowsMode: 'true' }, 't1', '2026-12-08');
+    expect(pLiveShift.liveMaxPerHour).toBe(2);
+    expect(pLiveShift.returnByMin).toBe(18 * 60);
 
-    const pLiveAdmin = R.resolveTechDayPolicy(
-      { ...hiredEnvOff, sharedWindowsMode: 'true', techRoles: new Map([['t1', 'admin']]) },
+    const pNoSetHours = R.resolveTechDayPolicy(
+      { ...shiftEnvOff, sharedWindowsMode: 'true', shiftOf: () => null },
       't1',
       '2026-12-08',
     );
-    expect(pLiveAdmin.liveMaxPerHour).toBe(2);
-    expect(pLiveAdmin.returnByMin).toBeNull();
+    expect(pNoSetHours.liveMaxPerHour).toBe(2);
+    expect(pNoSetHours.returnByMin).toBeNull();
   });
 
   test('isEligibleEntry admits only standalone placed flex no_change visits with coords', () => {
@@ -214,7 +213,6 @@ describe('full-day repack planner helpers, dry_time relaxation, ranking, and sin
       openMin: 8 * 60,
       closeMin: 17 * 60,
       sharedWindowsMode: 'off',
-      techRoles: new Map([['t1', 'technician']]),
       shiftOf: () => ({ startMin: 8 * 60 + 30, endMin: 17 * 60 }),
     };
     const policy = R.resolveTechDayPolicy(env, 't1', '2026-12-08');
