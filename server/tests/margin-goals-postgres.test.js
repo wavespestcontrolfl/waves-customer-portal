@@ -64,6 +64,7 @@ postgres('margin goals (live Postgres)', () => {
     }
   });
   afterEach(async () => {
+    jest.restoreAllMocks();
     await trx.rollback();
     for (const [name, value] of SAVED) { if (value === undefined) delete process.env[name]; else process.env[name] = value; }
   });
@@ -125,6 +126,8 @@ postgres('margin goals (live Postgres)', () => {
     expect(await shown()).toEqual([70, 70]);
     on();
     expect(await shown()).toEqual([51, 51]);
+    jest.spyOn(require('../services/real-margins'), 'jobMargins').mockRejectedValueOnce(new Error('made up'));
+    expect(await shown()).toEqual([null, null]); // not known, and not the stored margin at another hour
   });
 
   it('moves no quote, no price setting and no stored job cost', async () => {

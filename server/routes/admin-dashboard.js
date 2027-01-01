@@ -670,9 +670,22 @@ async function applyCallbackSourceTechCredit(leaderboard, start, endDate) {
 const REVENUE_PER_HOUR_SQL = 'SUM(revenue) FILTER (WHERE labor_hours > 0) / NULLIF(SUM(labor_hours) FILTER (WHERE labor_hours > 0), 0)';
 
 const roundedOrNull = (value) => (value == null ? null : Math.round(parseFloat(value)));
+const numberOrNull = (value) => (value ? parseFloat(value) : null);
+
+/** The job margins at the hour of Pricing > Margins (margin-goals.js), which replace the stored ones. Null while that is off. A failed read is
+ * not known, never the stored margin: that one is at another hour. */
+async function queryGoalMargins(start, endDate) {
+  if (!featureGates.marginGoalsLive()) return null;
+  try {
+    return await require('../services/real-margins').jobMargins(db, start, endDate);
+  } catch (err) {
+    logger.error(`[admin-dashboard] goal margins failed: ${err.message}`);
+    return { all: null, byTechnician: new Map() };
+  }
+}
 
 // Tech leaderboard — revenue + jobs + RPMH per tech in window (keeps Unassigned bucket).
-async function queryCoreLeaderboard(start, endDate) {
+async function queryCoreLeaderboard(start, endDate, atGoal) {
   try {
     const rows = await db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
       .where('service_date', '>=', start).where('service_date', '<=', endDate)
@@ -688,7 +701,6 @@ async function queryCoreLeaderboard(start, endDate) {
         db.raw("COUNT(*) FILTER (WHERE is_callback = true) as callbacks")
       )
       .orderByRaw('SUM(revenue) DESC NULLS LAST');
-    const atGoal = featureGates.marginGoalsLive() && await require('../services/real-margins').jobMargins(db, start, endDate);
     const leaderboard = rows.map((r) => ({
       techId: r.tech_id,
       name: r.tech_name || 'Unassigned',
@@ -741,8 +753,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       if (endDate < start) endDate = start;
     }
 
-    // Run the 8 independent top-half KPI queries concurrently under the shared
-    // 4-slot pool (exact same SQL, error logging, and fallbacks as before).
+    // Run the 8 independent top-half KPI queries concurrently under the shared 4-slot pool.
     const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState, atGoal] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
       // Service completion rate — scheduled_services in window
       () => db('scheduled_services').modify(whereNotInternalTestCustomer, 'scheduled_services.customer_id')
@@ -817,8 +828,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       },
       () => queryCoreLeadMetrics(start, endDate),
       () => queryCoreArMetrics(),
-      // The job margin at the hour of Pricing > Margins (margin-goals.js), in place of the stored costs.
-      async () => (featureGates.marginGoalsLive() ? require('../services/real-margins').jobMargins(db, start, endDate) : null),
+      () => queryGoalMargins(start, endDate),
     ]);
 
     const svcTotal = parseInt(svcAgg?.total || 0);
@@ -844,9 +854,8 @@ async function computeCoreKpis(period = 'mtd', range = null) {
 
     const revPerJob = srFin?.avg_rev ? parseFloat(srFin.avg_rev) : null;
     const rpmh = srFin?.rpmh ? parseFloat(srFin.rpmh) : null;
-    const grossMarginAvg = srFin?.avg_margin ? parseFloat(srFin.avg_margin) : null;
-    const storedMargin = srFin?.weighted_margin ? parseFloat(srFin.weighted_margin) : null;
-    const grossMarginWeighted = atGoal ? atGoal.all : storedMargin;
+    const grossMarginAvg = numberOrNull(srFin?.avg_margin);
+    const grossMarginWeighted = atGoal ? atGoal.all : numberOrNull(srFin?.weighted_margin);
     const jobsDone = parseInt(srFin?.jobs || 0);
     const laborHoursTotal = parseFloat(srFin?.hours_total || 0);
 
@@ -868,7 +877,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
         const momentum = ret.retentionOk ? await queryCoreMomentum(start, endDate, ret.lost, ret.lostMRR) : null;
         return { ...ret, momentum };
       },
-      () => queryCoreLeaderboard(start, endDate),
+      () => queryCoreLeaderboard(start, endDate, atGoal),
     ]);
     const { collectionRate, collectedCount, issuedCount, collectedTotal, billedTotal, collectionFailed } = collectionState;
     const { autopayPct, autopayCount, customerBase } = autopayState;
