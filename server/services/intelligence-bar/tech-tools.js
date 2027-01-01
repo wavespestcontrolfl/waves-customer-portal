@@ -148,7 +148,7 @@ Use for: "how do I treat chinch bugs in St. Augustine?", "what causes brown patc
   {
     name: 'search_staff_documents',
     description: `Search the company's staff documents: policies, step-by-step procedures (SOPs) and forms, as issued and in force now. It holds only the ones this person can open.
-Use for: "what's the policy on time off?", "what do I do after a spill?", "can I take the truck home?", "what are the paid holidays?"
+Use for: "what does the handbook say about overtime?", "what's the policy on time off?", "what do I do after a spill?", "can I take the truck home?", "what are the paid holidays?"
 Say which document and section the answer is from. If results do not answer it, pick the closest title in documents and call again with document set to it. If nothing covers it, say the staff documents do not cover it and to ask the office; never fill in a rule yourself. It cannot sign or fill in anything.`,
     input_schema: {
       type: 'object',
@@ -211,7 +211,7 @@ Use for: "what's my morning tank mix plan?", "I have 35 gallons left in Tank 1, 
         rate_per_1000: { type: 'number', description: 'Label product rate per 1,000 sq ft for top_off' },
         rate_unit: { type: 'string', description: 'Rate unit (default fl oz) for top_off' },
         carrier_gal_per_1000: { type: 'number', description: 'Carrier gallons per 1,000 sq ft (default 2.0 lawn / 1.0 pest FlowZone). Tree and shrub or palm: always pass one, whatever the sprayer: the product\'s own label volume or the sprayer\'s tested one if known, else 4.0' },
-        tank_capacity_gal: { type: 'number', description: 'Tank capacity in gallons (never 65 — fresh water only)' },
+        tank_capacity_gal: { type: 'number', description: 'Tank capacity in gallons (never 50: that tank is fresh water only)' },
         old_concentration_factor: { type: 'number', description: 'Existing tank concentration multiplier (0 = clean water, 1.0 = full target strength)' },
         total_sqft: { type: 'number', description: 'Total lawn sq ft for spreader' },
         product_name: { type: 'string', description: 'Granular or palm product name' },

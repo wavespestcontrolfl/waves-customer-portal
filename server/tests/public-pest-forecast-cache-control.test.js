@@ -9,9 +9,9 @@
  */
 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
-jest.mock('../services/pest-forecast/forecast', () => ({ getForecastWithFreshness: jest.fn() }));
+jest.mock('../services/pest-forecast/forecast', () => ({ getForecastForPage: jest.fn() }));
 
-const { getForecastWithFreshness } = require('../services/pest-forecast/forecast');
+const { getForecastForPage } = require('../services/pest-forecast/forecast');
 const router = require('../routes/public-pest-forecast');
 
 // Only Date is faked.
@@ -25,7 +25,7 @@ function forecastHandler() {
 }
 
 async function cacheControlFor(freshUntil) {
-  getForecastWithFreshness.mockResolvedValueOnce({ forecast: { ok: true }, freshUntil });
+  getForecastForPage.mockResolvedValueOnce({ forecast: { ok: true }, freshUntil });
   const res = { set: jest.fn(), json: jest.fn() };
   res.status = jest.fn(() => res);
   await forecastHandler()({ query: { location: 'bradenton-fl' } }, res);

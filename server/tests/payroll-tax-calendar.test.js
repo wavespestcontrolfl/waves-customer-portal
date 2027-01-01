@@ -238,9 +238,9 @@ describe('withBalances', () => {
     expect(rows).toHaveLength(1);
     expect(rows[0]).toMatchObject({
       source_key: `${BASE}:balance:1`, filing_type: 'payroll_941_deposit', period_label: 'Jan 2027',
-      due_date: '2027-02-16', amount_due: '100.00', title: 'Federal payroll tax deposit — Jan 2027 — balance after a correction',
+      due_date: '2027-02-16', amount_due: '100.00', title: 'Federal payroll tax deposit — Jan 2027 — still to pay',
     });
-    expect(rows[0].notes).toBe('Pay on EFTPS. A pay run changed after this was marked done; $100.00 more is due. A corrected return may be needed.');
+    expect(rows[0].notes).toBe("Pay on EFTPS. The month's tax is $700.00; $600.00 is paid or scheduled, so $100.00 more is due.");
   });
 
   test('the liability fell to the amount paid or below: no row', () => {

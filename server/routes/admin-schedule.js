@@ -186,7 +186,7 @@ const {
   buildOnSiteLifecycleUpdates,
   buildCompletionLifecycleUpdates,
 } = require('../utils/service-duration-capture');
-const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
+const { resolveCompletionProfileForScheduledService, completionProfileReader } = require('../services/service-completion-profiles');
 const { resolveSeriesChildIdentity } = require('../services/service-catalog-names');
 const { detectServiceLine } = require('../services/service-report/service-line-configs');
 const { validateTreeShrubReviewForReport } = require('../services/tree-shrub-assessment');
@@ -1859,12 +1859,13 @@ async function recordOfficeMoveIntent(conn, ids, body) {
 // per fact for the whole payload (time-promise.loadOfficeToldFields), never per row.
 // A technician's feed is the field view and gets only `told`, and only with GATE_BOOKING_ROUTE_OFFERS on (a stop
 // may then start later than the hour its customer was told). Never throws: a failed read leaves the payload as is.
-async function attachOfficeToldFields(req, rows) {
+// `reading`: the same read, started earlier (readOfficeToldFields, the day feed: it is the longest chain of lookups in a day).
+async function attachOfficeToldFields(req, rows, reading) {
   try {
-    if (!Array.isArray(rows) || !rows.length) return;
+    if (!rows.length) return;
     const technician = isTechnicianRequest(req);
     if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
-    const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
+    const fields = await (reading || require('../services/time-promise').loadOfficeToldFields(db, rows));
     const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
     for (const row of rows) {
       const found = fields.get(row.id) || {};
@@ -1899,10 +1900,19 @@ async function orderFeedStops(rows, lists, rawRows) {
   for (const row of rows) delete row.linkedVisit; // only for the order: it can name another technician's job
 }
 
-async function attachScheduleFeedExtras(req, rows) {
-  await attachOfficeToldFields(req, rows);
-  await attachPrepaidYearEnds(rows);
-  await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
+function readOfficeToldFields(req, rows) {
+  if (!rows.length || (isTechnicianRequest(req) && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn())) return null;
+  const reading = require('../services/time-promise').loadOfficeToldFields(db, rows);
+  reading.catch(() => {}); // attachOfficeToldFields reports it
+  return reading;
+}
+
+async function attachScheduleFeedExtras(req, rows, toldReading) {
+  await Promise.all([
+    attachOfficeToldFields(req, rows, toldReading),
+    attachPrepaidYearEnds(rows),
+    require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req),
+  ]);
 }
 
 // GATE_DAY_ONLY_PROMISE part E: { office } for ONE visit (the same fields attachOfficeToldFields stamps on a feed row), or {} for a
@@ -2113,7 +2123,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
           const at = parseETDateTime(`${dateStr}T${start || '08:00'}`);
           return at && !Number.isNaN(at.getTime()) ? at.getTime() : undefined;
         })(),
-        move_notice_at: noticeAt.toISOString(), staff_action_confirmation: true,
+        move_notice_at: noticeAt.toISOString(), staff_action_confirmation: options.byCustomer !== true,
       }, dayState, noticeSlotMs), {
         // Final recheck at the provider handoff: a concurrent move or a
         // terminal transition (cancel/complete/skip/no-show) means this
@@ -6411,21 +6421,20 @@ async function loadProjectCompletionContextByServiceId(services) {
   // Every tech completes Tree & Shrub on the Fast Complete sheet (owner
   // 2026-10-01, no per-tech flag); constant true for pre-deploy client tabs.
   const treeShrubFastCompleteEnabled = true;
-  const linkedProjectsByServiceId = await loadLinkedProjectsByServiceId(rows.map((s) => s.id));
-  const linkedProjectLookupFailed = linkedProjectsByServiceId === null;
-  const addOnVisits = await areaAddOnVisitIdsForFeed(rows);
-  // GATE_REPORT_AFTER_PAY: the visits a payment holds open for the report (invoice-issued-closeout.js reportAfterPayHeldVisitIds;
-  // empty with the gate off). A failed lookup shows no badge.
-  const heldForReport = await require('../services/invoice-issued-closeout').reportAfterPayHeldVisitIds(db, rows.map((s) => s.id))
-    .catch((e) => {
+  const [linkedProjectsByServiceId, addOnVisits, heldForReport, activeStagedHolds, onsiteTreatTodayOffers, profileResults] = await Promise.all([
+    loadLinkedProjectsByServiceId(rows.map((s) => s.id)),
+    areaAddOnVisitIdsForFeed(rows),
+    // GATE_REPORT_AFTER_PAY: the visits a payment holds open for the report (invoice-issued-closeout.js reportAfterPayHeldVisitIds;
+    // empty with the gate off). A failed lookup shows no badge.
+    require('../services/invoice-issued-closeout').reportAfterPayHeldVisitIds(db, rows.map((s) => s.id)).catch((e) => {
       logger.warn(`[schedule] report-after-pay hold lookup failed: ${e.message}`);
       return new Set();
-    });
-  const [activeStagedHolds, onsiteTreatTodayOffers] = await Promise.all([
+    }),
     require('../services/staged-service-completion').loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id)).catch(() => new Map()),
     require('../services/onsite-assessment-treat-today').loadOnsiteTreatTodayOffersForSchedule(db, rows).catch(() => new Map()),
+    completionProfileReader(rows, (service) => resolveCompletionProfileForScheduledService(service)).then((readProfile) => resolveCompletionProfilesBatched(rows, readProfile, logger, db)),
   ]);
-  const profileResults = await resolveCompletionProfilesBatched(rows, (service) => resolveCompletionProfileForScheduledService(service), logger, db);
+  const linkedProjectLookupFailed = linkedProjectsByServiceId === null;
   const entries = rows.map((service, idx) => {
     const { completionProfile, completionProfileLookupFailed } = profileResults[idx];
     const entry = {
@@ -7450,6 +7459,66 @@ async function loadBatchCheckoutInvoices(serviceIds) {
   }
   return map;
 }
+// Customer-sent visit-prep photos chip (customer-visit-photos scope doc
+// §5.4 item 2, PR 3b) — dark unless visitPrepPhotosLive() (gate off
+// keeps the payload byte-identical: the field is omitted below, not
+// sent false). Codex r1 P2 on this PR: the day-view `services` array is
+// ALREADY filtered to live statuses (`.whereNotIn(... 'cancelled',
+// 'rescheduled')`), so grouping off it alone misses a HIDDEN member of
+// a frozen visit (e.g. a cancelled row a regroup left behind) that
+// still carries photos — that member's own stop would read false. This
+// resolves membership with its OWN batched query straight off
+// scheduled_services (every status), one extra query, never per-row:
+// for a row with a visit_id, its members are every scheduled_services
+// row sharing that visit_id with the SAME technician_id (null-safe —
+// two nulls match) AND the SAME calendar date (`dateOnlyString`, since
+// pg returns a DATE column as a JS Date), in ANY status, plus the row
+// itself. This is deliberately the SAME technician+date restriction PR
+// 3a's Visit Brief section uses (its own techStopMemberIds, Codex r1
+// P1 there) — a frozen visit can keep visit_id on a member dispatch
+// reassigned or moved to another day, and that member's photos belong
+// to someone ELSE's stop now; the chip and the brief must always agree
+// on who owns a photo. The ONE photo query then runs over the UNION of
+// every candidate id this membership query found (not just today's
+// `services` ids), so a hidden member's own photos are found too.
+async function loadCustomerSentPhotos(services) {
+  if (!services.length) return new Map();
+  const visitIds = [...new Set(services.map((s) => s.visit_id).filter(Boolean))];
+  const members = visitIds.length
+    ? await db('scheduled_services').whereIn('visit_id', visitIds).select('id', 'visit_id', 'technician_id', 'scheduled_date')
+    : [];
+  const ids = [...new Set([...services, ...members].map((row) => row.id))];
+  const withPhotos = new Set(await db('visit_prep_photos').whereIn('scheduled_service_id', ids).distinct('scheduled_service_id').pluck('scheduled_service_id'));
+  const stopOf = (row) => [row.visit_id, row.technician_id || '', dateOnlyString(row.scheduled_date)].join('|');
+  const stopsWithPhotos = new Set(members.filter((row) => withPhotos.has(row.id)).map(stopOf));
+  return new Map(services.map((s) => [s.id, withPhotos.has(s.id) || (Boolean(s.visit_id) && stopsWithPhotos.has(stopOf(s)))]));
+}
+
+// Requested-date rain chance (office point) + per-zone chances for the
+// zones actually on this day's board. Office and every zone resolve in
+// ONE parallel bounded wave — total added wait is capped by the bounded
+// helper's deadline regardless of zone count, and any NWS failure or
+// deadline leaves rainChance null / zoneRain values null (Codex
+// 2026-07-20: decorative weather must never hold the payload).
+// The per-zone HOURLY outlook rides the same wave and stamps each row's
+// rainAtStop (chance at its window-start hour in its zone) for the day
+// list card — bounded the same way, null when the forecast is late.
+// So does the weather bar: temp, wind and chance for the hour now at the
+// office point (owner 2026-10-30: NWS in place of Open-Meteo, which now
+// answers only when NWS fails); `{}` when the forecast is late. Never throws.
+async function readDayWeather(date, zones, rainOutlookPromise) {
+  const chanceOn = (outlook) => (Number.isFinite(outlook?.[date]?.rainChance) ? outlook[date].rainChance : null);
+  try {
+    const { zoneHourlyOutlooks, weatherNow } = require('../services/scheduling/stop-rain');
+    const [outlook, perZone, hourlyByZone, weather] = await Promise.all([
+      rainOutlookPromise,
+      Promise.all(zones.map(async (z) => [z, chanceOn(await getDailyRainOutlookBounded(ZONE_COORDS[z].lat, ZONE_COORDS[z].lng).catch(() => null))])),
+      zoneHourlyOutlooks(zones, ZONE_COORDS).catch(() => ({})),
+      weatherNow(OFFICE_LAT, OFFICE_LNG).catch(() => ({})),
+    ]);
+    return { rainChance: chanceOn(outlook), zoneRain: perZone.length ? Object.fromEntries(perZone) : undefined, weather, hourlyByZone };
+  } catch { return { rainChance: null, zoneRain: undefined, weather: {}, hourlyByZone: {} }; } // rain outlook is optional
+}
 
 router.get('/', async (req, res, next) => {
   try {
@@ -7532,12 +7601,41 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const [addonsByServiceId, lawnNameOf] = [await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id)), await oneTimeLawnNamer(services)];
-    const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
-    // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
+    // From the raw rows: the feed's own rows carry only the display zone.
+    const forecastZoneById = new Map(services.map((s) => [s.id, stopForecastZone(s)]));
+    const weatherReading = readDayWeather(date, [...new Set(forecastZoneById.values())].filter((z) => ZONE_COORDS[z]), rainOutlookPromise);
+    // None of these reads needs another's answer, so they are made together: one after another they were most of the wait.
+    const toldReading = readOfficeToldFields(req, services);
+    const prepPhotosLive = visitPrepPhotosLive();
+    const [
+      addonsByServiceId, lawnNameOf, projectCompletionContextByServiceId,
+      // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
+      { neighborhoodGateByVisit, gateWaypointByVisit, gateGuidanceByVisit, gateActionVisits },
+      deferredPrepayCustomerIds, gpsOnSite, activeHomesByCustomer, customerSentPhotosByServiceId,
+    ] = await Promise.all([
+      loadAddonsByServiceId(services.map((s) => s.id)), oneTimeLawnNamer(services), loadProjectCompletionContextByServiceId(services),
+      require('../services/community-gates').loadDayGateContext(db, services, logger),
+      // GATE_PAF_PREPAY: which customers have a deferred annual prepay at all
+      // (one query), so the billing card checks only their unstamped visits.
+      require('../services/annual-prepay-renewals').deferredPrepayHoldCustomerIds(db, services.map((s) => s.customer_id)).catch(() => null),
+      // Truck-GPS time on site for the completed visits (one query); the visit card marks its source.
+      loadGpsOnSiteMinutes(db, services.filter((s) => s.status === 'completed').map((s) => s.id)),
+      // For technicians, raw property access codes and away-mode dates follow
+      // access-code-capture.js#listForVisit: only active (non-completed/terminal)
+      // visits in [yesterday..tomorrow] ET at the matching home receive them.
+      loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id)),
+      prepPhotosLive ? loadCustomerSentPhotos(services) : null,
+      require('../services/email-bounce-notice').markBouncedEmails(services),
+    ]);
+    // After the reads above, not with them: one opened day must not hold every database connection (20).
+    const dayNow = new Date();
     const {
-      neighborhoodGateByVisit, gateWaypointByVisit, gateGuidanceByVisit, gateActionVisits,
-    } = await require('../services/community-gates').loadDayGateContext(db, services, logger);
+      lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
+      prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
+      monthlyDuesBatchPromise, dayPreferencesPromise,
+    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date, withCodeSources: isTechnicianRequest(req) });
+    // Here and not with the reads above: its savepoints and the completion profiles' must not overlap on one connection.
+    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
 
     // Trace-eligibility flag for the tech portal's per-row "🛰️ Zone"
     // button (GATE_TRACE_ELIGIBILITY, dark): resolved from the catalog key
@@ -7601,85 +7699,9 @@ router.get('/', async (req, res, next) => {
       }
     }
 
-    // Customer-sent visit-prep photos chip (customer-visit-photos scope doc
-    // §5.4 item 2, PR 3b) — dark unless visitPrepPhotosLive() (gate off
-    // keeps the payload byte-identical: the field is omitted below, not
-    // sent false). Codex r1 P2 on this PR: the day-view `services` array is
-    // ALREADY filtered to live statuses (`.whereNotIn(... 'cancelled',
-    // 'rescheduled')`), so grouping off it alone misses a HIDDEN member of
-    // a frozen visit (e.g. a cancelled row a regroup left behind) that
-    // still carries photos — that member's own stop would read false. This
-    // resolves membership with its OWN batched query straight off
-    // scheduled_services (every status), one extra query, never per-row:
-    // for a row with a visit_id, its members are every scheduled_services
-    // row sharing that visit_id with the SAME technician_id (null-safe —
-    // two nulls match) AND the SAME calendar date (`dateOnlyString`, since
-    // pg returns a DATE column as a JS Date), in ANY status, plus the row
-    // itself. This is deliberately the SAME technician+date restriction PR
-    // 3a's Visit Brief section uses (its own techStopMemberIds, Codex r1
-    // P1 there) — a frozen visit can keep visit_id on a member dispatch
-    // reassigned or moved to another day, and that member's photos belong
-    // to someone ELSE's stop now; the chip and the brief must always agree
-    // on who owns a photo. The ONE photo query then runs over the UNION of
-    // every candidate id this membership query found (not just today's
-    // `services` ids), so a hidden member's own photos are found too.
-    const prepPhotosLive = visitPrepPhotosLive();
-    const customerSentPhotosByServiceId = new Map();
-    if (prepPhotosLive) {
-      const visitIds = [...new Set(services.map((s) => s.visit_id).filter(Boolean))];
-      const visitMemberRows = visitIds.length
-        ? await db('scheduled_services').whereIn('visit_id', visitIds)
-          .select('id', 'visit_id', 'technician_id', 'scheduled_date')
-        : [];
-      const candidatesByVisitId = new Map();
-      for (const row of visitMemberRows) {
-        if (!candidatesByVisitId.has(row.visit_id)) candidatesByVisitId.set(row.visit_id, []);
-        candidatesByVisitId.get(row.visit_id).push(row);
-      }
-      const allCandidateIds = new Set(services.map((s) => s.id));
-      for (const row of visitMemberRows) allCandidateIds.add(row.id);
-      const photoRows = allCandidateIds.size
-        ? await db('visit_prep_photos').whereIn('scheduled_service_id', [...allCandidateIds]).distinct('scheduled_service_id')
-        : [];
-      const serviceIdsWithPhotos = new Set(photoRows.map((r) => r.scheduled_service_id));
-      for (const s of services) {
-        let memberIds;
-        if (s.visit_id) {
-          const sDate = dateOnlyString(s.scheduled_date);
-          memberIds = (candidatesByVisitId.get(s.visit_id) || [])
-            .filter((c) => (c.technician_id || null) === (s.technician_id || null) && dateOnlyString(c.scheduled_date) === sDate)
-            .map((c) => c.id);
-          if (!memberIds.includes(s.id)) memberIds.push(s.id);
-        } else {
-          memberIds = [s.id];
-        }
-        customerSentPhotosByServiceId.set(s.id, memberIds.some((id) => serviceIdsWithPhotos.has(id)));
-      }
-    }
-
     // Enrich with property prefs and last service
-    // GATE_PAF_PREPAY: which customers have a deferred annual prepay at all
-    // (one query), so the billing card checks only their unstamped visits.
-    let deferredPrepayCustomerIds = null;
-    try {
-      deferredPrepayCustomerIds = await require('../services/annual-prepay-renewals')
-        .deferredPrepayHoldCustomerIds(db, services.map((s) => s.customer_id));
-    } catch { deferredPrepayCustomerIds = null; }
-    // Truck-GPS time on site for the completed visits (one query); the visit card marks its source.
-    const gpsOnSite = await loadGpsOnSiteMinutes(db, services.filter((s) => s.status === 'completed').map((s) => s.id));
-    // For technicians, raw property access codes and away-mode dates follow
-    // access-code-capture.js#listForVisit: only active (non-completed/terminal)
-    // visits in [yesterday..tomorrow] ET at the matching home receive them.
-    const activeHomesByCustomer = await loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id));
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
     const techRecheckCandidates = [];
-    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
-    const dayNow = new Date();
-    const {
-      lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
-      prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
-      monthlyDuesBatchPromise, dayPreferencesPromise,
-    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date, withCodeSources: isTechnicianRequest(req) });
 
     const enriched = await Promise.all(services.map(async (s) => {
       // A failed read fails the whole list on purpose: without the stored codes, the notes below could show them.
@@ -8084,20 +8106,6 @@ router.get('/', async (req, res, next) => {
     }));
     require('../services/visit-groups').visitSummariesForRows(enriched);
     require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services, allowPrimaryIds: techPrimaryAllowedIds });
-    const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
-    const closeouts = visitIds.length
-      ? await db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')
-      : [];
-    const closeoutByVisit = new Map(closeouts.map((packet) => [packet.visit_id, { id: packet.id, status: packet.status }]));
-    const closeoutVisits = visitIds.length
-      ? await db('service_visits').whereIn('id', visitIds).where('behavior_version', '>=', 2).select('id')
-      : [];
-    const closeoutVisitIds = new Set(closeoutVisits.map((visit) => visit.id));
-    const legacyCloseoutEnabled = isEnabled('visitCloseout') && Boolean(process.env.DATA_HYGIENE_VAULT_KEY);
-    for (const service of enriched) {
-      service.visitCloseoutPacket = closeoutByVisit.get(service.visitId) || null;
-      service.visitCloseoutEnabled = Boolean(service.visitCloseoutPacket) || closeoutVisitIds.has(service.visitId) || legacyCloseoutEnabled;
-    }
 
     // Group by technician
     const byTech = {};
@@ -8121,18 +8129,35 @@ router.get('/', async (req, res, next) => {
     // order badge can break a window-start tie by drive-time proximity to
     // the previous stop, instead of booking order. Nothing is written to the DB: `enriched` (and every response field built
     // from it) keeps its DB-query order; only `displayOrder` is added. Linked jobs are read first: they sit together.
-    await orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services));
-
     // Pre-fetch reminder/block/start-point inputs BEFORE the final auth recheck
     // (all awaits stay before applyTechScheduleFeedRecheck; drive legs and
     // planned arrivals are then computed synchronously AFTER recheck pruning so
     // removed visits can never leak customer names into reminder drive labels).
     const legsToday = date === etDateString();
-    const departureMin = await require('../services/scheduling/departure-time').dayDepartureMinutes(db).catch(() => 8 * 60);
     const scheduleFeedReminders = require('../services/scheduling/schedule-feed-reminders');
-    const reminderFeedInputs = await scheduleFeedReminders.loadScheduleDayReminderInputs({
-      conn: db, date, req, byTech, legsToday, loadTechStartPoints,
-    });
+    const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
+    const ofVisits = (read) => (visitIds.length ? read : []);
+    const [departureMin, reminderFeedInputs, roster, absent, closeouts, closeoutVisits] = await Promise.all([
+      require('../services/scheduling/departure-time').dayDepartureMinutes(db).catch(() => 8 * 60),
+      scheduleFeedReminders.loadScheduleDayReminderInputs({ conn: db, date, req, byTech, legsToday, loadTechStartPoints }),
+      // Assignment picker roster: assignable staff only (technician-eligibility.js).
+      applyAssignable(db('technicians')).select('technicians.id', 'technicians.name').orderBy('technicians.name'),
+      // Marked out for this date (GATE_TECH_OUT_REDISTRIBUTE): the day list
+      // shows no open hours for them, since assertAssignableTechnician would
+      // refuse the booking. An unreadable absence table hides nothing.
+      absentTechDays(db, { dateFrom: date, dateTo: date }).catch(() => new Set()),
+      ofVisits(db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')),
+      ofVisits(db('service_visits').whereIn('id', visitIds).where('behavior_version', '>=', 2).select('id')),
+      orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services)),
+      attachScheduleFeedExtras(req, enriched, toldReading),
+    ]);
+    const closeoutByVisit = new Map(closeouts.map((packet) => [packet.visit_id, { id: packet.id, status: packet.status }]));
+    const closeoutVisitIds = new Set(closeoutVisits.map((visit) => visit.id));
+    const legacyCloseoutEnabled = isEnabled('visitCloseout') && Boolean(process.env.DATA_HYGIENE_VAULT_KEY);
+    for (const service of enriched) {
+      service.visitCloseoutPacket = closeoutByVisit.get(service.visitId) || null;
+      service.visitCloseoutEnabled = Boolean(service.visitCloseoutPacket) || closeoutVisitIds.has(service.visitId) || legacyCloseoutEnabled;
+    }
 
     // Calculate tech summaries
     Object.values(byTech).forEach(tech => {
@@ -8150,68 +8175,28 @@ router.get('/', async (req, res, next) => {
       tech.loadList = Object.keys(materials);
     });
 
-    // Assignment picker roster: assignable staff only (technician-eligibility.js).
-    const roster = await applyAssignable(db('technicians')).select('technicians.id', 'technicians.name').orderBy('technicians.name');
-    // Marked out for this date (GATE_TECH_OUT_REDISTRIBUTE): the day list
-    // shows no open hours for them, since assertAssignableTechnician would
-    // refuse the booking. An unreadable absence table hides nothing.
-    const absent = await absentTechDays(db, { dateFrom: date, dateTo: date }).catch(() => new Set());
     // A technician sees only itself: who else is out today is the office's view.
     const technicians = roster
       .filter((t) => !isTechnicianRequest(req) || t.id === req.technicianId)
       .map((t) => ({ ...t, outToday: absent.has(`${t.id}:${date}`) }));
 
-    // Requested-date rain chance (office point) + per-zone chances for the
-    // zones actually on this day's board. Office and every zone resolve in
-    // ONE parallel bounded wave — total added wait is capped by the bounded
-    // helper's deadline regardless of zone count, and any NWS failure or
-    // deadline leaves rainChance null / zoneRain values null (Codex
-    // 2026-07-20: decorative weather must never hold the payload).
-    // The per-zone HOURLY outlook rides the same wave and stamps each row's
-    // rainAtStop (chance at its window-start hour in its zone) for the day
-    // list card — bounded the same way, null when the forecast is late.
-    // So does the weather bar: temp, wind and chance for the hour now at the
-    // office point (owner 2026-10-30: NWS in place of Open-Meteo, which now
-    // answers only when NWS fails); `{}` when the forecast is late.
-    let rainChance = null;
-    let zoneRain;
-    let weather = {};
-    const { attachStopRain, zoneHourlyOutlooks, weatherNow } = require('../services/scheduling/stop-rain');
-    attachStopRain(enriched, date, {});
-    try {
-      // From the raw rows: `enriched` carries only the display zone.
-      const forecastZoneById = new Map(services.map((s) => [s.id, stopForecastZone(s)]));
-      const forecastZoneOf = (stop) => forecastZoneById.get(stop.id) || null;
-      const zonesPresent = [...new Set(enriched.map(forecastZoneOf))].filter((z) => ZONE_COORDS[z]);
-      const [outlook, perZone, hourlyByZone, officeWeather] = await Promise.all([
-        rainOutlookPromise,
-        Promise.all(zonesPresent.map(async (z) => {
-          const zoneOutlook = await getDailyRainOutlookBounded(ZONE_COORDS[z].lat, ZONE_COORDS[z].lng).catch(() => null);
-          const chance = zoneOutlook?.[date]?.rainChance;
-          return [z, Number.isFinite(chance) ? chance : null];
-        })),
-        zoneHourlyOutlooks(zonesPresent, ZONE_COORDS).catch(() => ({})),
-        weatherNow(OFFICE_LAT, OFFICE_LNG).catch(() => ({})),
-      ]);
-      weather = officeWeather;
-      const officeChance = outlook?.[date]?.rainChance;
-      rainChance = Number.isFinite(officeChance) ? officeChance : null;
-      if (perZone.length > 0) zoneRain = Object.fromEntries(perZone);
-      attachStopRain(enriched, date, hourlyByZone, forecastZoneOf);
-    } catch { /* rain outlook is optional */ }
-
-    await attachScheduleFeedExtras(req, enriched);
+    const { attachStopRain } = require('../services/scheduling/stop-rain');
+    const { rainChance, zoneRain, weather, hourlyByZone } = await weatherReading;
+    attachStopRain(enriched, date, hourlyByZone, (stop) => forecastZoneById.get(stop.id) || null);
     sanitizeTechScheduleRows(req, enriched);
     // Final authorization + access-code recheck runs AFTER all enrichment,
     // closeout, roster, weather, and office-told awaits so reassigned visits
     // are removed and completed/changed stops never serialize raw credentials.
-    await applyTechScheduleFeedRecheck(db, req, techRecheckCandidates, { enriched, byTech, unassigned, date });
+    const [unfinishedPriorVisits] = await Promise.all([
+      loadUnfinishedPriorVisits(req, date).catch(() => []),
+      applyTechScheduleFeedRecheck(db, req, techRecheckCandidates, { enriched, byTech, unassigned, date }),
+    ]);
     const { calendarReminders, scheduleBlocks, dayDriveMinutes } = scheduleFeedReminders.applyScheduleDayReminders({
       inputs: reminderFeedInputs, byTech, legsToday, departureMin, homeFromMap,
     });
 
     res.json({
-      date, services: enriched, unfinishedPriorVisits: await loadUnfinishedPriorVisits(req, date).catch(() => []),
+      date, services: enriched, unfinishedPriorVisits,
       visitCloseout: legacyCloseoutEnabled,
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
@@ -15411,14 +15396,14 @@ function retiredSaleKeysVouchedByAcceptedEstimate(linkedEstimate) {
   // accepted legacy 12x Premium T&S quote vouches for nothing while accepted
   // retired T&S or 4x/6x Lawn quotes vouch only for their exact retired key.
   const { acceptanceServiceLists, recurringServiceKey, soldOfficeFourVisits } = require('./estimate-public');
-  const { REMOVED_SERVICES, retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
+  const { quotedBeforeStillBooks, retiredSaleServiceKeys, retiredSaleKeyForLabel } = require('../services/pricing-engine/retired-sale-catalog');
   const activeRetired = retiredSaleServiceKeys();
   const vouched = new Set();
   const { recurringSvcList: rows, oneTimeList } = acceptanceServiceLists(data);
   if (require('../services/estimate-german-roach-replay').soldGermanCleanout(data)) vouched.add('german_roach');
   // One-time work off the list since 2026-12-27: whoever was quoted it can still be booked for it.
   oneTimeList.flatMap((row) => [row.catalogServiceKey, `area_addon_${row.addOnKey}`, row.service, retiredSaleKeyForLabel(row.name), { one_time_lawn: 'lawn_care_one_time' }[row.treatmentType || row.service]])
-    .filter((key) => REMOVED_SERVICES[key]).forEach((key) => vouched.add(key));
+    .filter(quotedBeforeStillBooks).forEach((key) => vouched.add(key));
   for (const svc of linkedEstimate.status === 'accepted' ? rows : rows.filter((row) => recurringServiceKey(row) === 'tree_shrub' && soldOfficeFourVisits(data))) {
     const prefix = VOUCHED_ESTIMATE_FAMILY_PREFIX[recurringServiceKey(svc)];
     if (!prefix) continue;
@@ -21427,6 +21412,7 @@ async function acquireRecurringSeriesMaintenanceLock(conn, parentId, wait = true
 // anchors can never drift apart again. `exceptIds` leaves rows out of the
 // search: a frequency change asks for the latest live visit BEFORE the
 // pending ones it may replace (changeSeriesFrequencyWithLocks).
+const SERIES_POSITION_SQL = 'COALESCE(date_exception_cadence_date, recurring_dispatch_due_date, scheduled_date)';
 function latestLiveSeriesVisit(conn, parentId, exceptIds = []) {
   const query = conn('scheduled_services')
     .where(function () { this.where('recurring_parent_id', parentId).orWhere('id', parentId); })
@@ -21442,7 +21428,7 @@ function latestLiveSeriesVisit(conn, parentId, exceptIds = []) {
     // days away still occupies its recurring_dispatch_due_date. Matters only
     // when 2+ live rows compete for "latest" (e.g. a booster sitting past an
     // exception's raw moved date).
-    .orderBy(conn.raw('COALESCE(date_exception_cadence_date, recurring_dispatch_due_date, scheduled_date)'), 'desc')
+    .orderBy(conn.raw(SERIES_POSITION_SQL), 'desc')
     .first();
 }
 
@@ -21758,17 +21744,17 @@ const SECURE_PREPAY_COVERAGE_COLUMNS = ['customer_id', 'scheduled_date', 'window
 // comment above) and returns every held term, grouped by customer id.
 async function lockAndLoadHeldPrepayTerms(conn, customerIds) {
   const { ANNUAL_PREPAY_LOCK_NS } = require('./admin-customers')._private;
-  for (const customerId of customerIds) {
-    const lockResult = await conn.raw(
-      'SELECT pg_try_advisory_xact_lock(?, hashtext(?)) AS locked',
-      [ANNUAL_PREPAY_LOCK_NS, String(customerId)],
+  // Every customer's try-lock in one look-up: none of them waits, and one miss refuses the whole save, which gives
+  // back the rest.
+  const lockResult = await conn.raw(
+    'SELECT bool_and(pg_try_advisory_xact_lock(?, hashtext(customer_id))) AS locked FROM unnest(?::text[]) AS customer_id',
+    [ANNUAL_PREPAY_LOCK_NS, customerIds.map(String)],
+  );
+  if (!advisoryTryLockAcquired(lockResult)) {
+    throw Object.assign(
+      new Error('An annual prepay selection for this customer is being confirmed right now — try the price change again in a moment.'),
+      { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
     );
-    if (!advisoryTryLockAcquired(lockResult)) {
-      throw Object.assign(
-        new Error('An annual prepay selection for this customer is being confirmed right now — try the price change again in a moment.'),
-        { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
-      );
-    }
   }
   // Every term that holds money at the price it was minted with, whose
   // canonical coverage decides which visits it stamps:
@@ -30634,57 +30620,69 @@ function whereAlertableCustomer(query, prefix = '') {
     });
 }
 
+// What the alert check asks about one plan, each read when it is needed: an action's own fresh look. The list answers the
+// same questions from groupedPlanReads.
+function freshPlanReads(conn) {
+  const series = (parentId) => conn('scheduled_services')
+    .where(function () { this.where('recurring_parent_id', parentId).orWhere('id', parentId); });
+  return {
+    parent: (parentId) => conn('scheduled_services').where({ id: parentId }).first(),
+    alertableCustomer: (parent) => conn('customers')
+      .where({ id: parent.customer_id }).modify(whereAlertableCustomer).first('id'),
+    profile: (template) => resolveCompletionProfileForScheduledService(template, conn, { strict: true }),
+    decision: (parent) => conn('recurring_plan_alerts')
+      .where({ recurring_parent_id: parent.id, customer_id: parent.customer_id })
+      .whereNotNull('resolved_at').orderBy('resolved_at', 'desc').orderBy('id', 'desc').first(),
+    upcoming: (parentId) => countUpcomingSeriesVisits(conn, parentId),
+    latestLive: (parentId) => latestLiveSeriesVisit(conn, parentId),
+    completed: (parentId) => series(parentId).where({ is_recurring: true, status: 'completed' }).first('id'),
+    lastVisit: (parentId, remainingVisits) => series(parentId)
+      .where('is_recurring', true)
+      .modify((query) => remainingVisits > 0
+        ? query.whereIn('status', UPCOMING_VISIT_STATUSES)
+        : query.whereNotIn('status', ['cancelled', 'rescheduled']))
+      .orderBy('scheduled_date', 'desc').first(),
+  };
+}
+
 // Shared read/action fence: only an explicit plan decision stops a series;
 // individually cancelled appointments do not establish that decision.
-async function recurringAlertTemplate(conn, parent, cols) {
+async function recurringAlertTemplate(parent, cols, reads) {
   if (!parent?.is_recurring || !parent.recurring_pattern
     || parent.recurring_pattern === 'one_time') return null;
-  const customer = await conn('customers')
-    .where({ id: parent.customer_id }).modify(whereAlertableCustomer).first('id');
-  if (!customer) return null;
+  if (!await reads.alertableCustomer(parent)) return null;
   const template = overlayRecurringTemplateOverrides(parent, cols);
-  const profile = await resolveCompletionProfileForScheduledService(template, conn, { strict: true });
+  const profile = await reads.profile(template);
   if (profile.billingType === 'one_time') return null;
-  const decision = await conn('recurring_plan_alerts')
-    .where({ recurring_parent_id: parent.id, customer_id: parent.customer_id })
-    .whereNotNull('resolved_at').orderBy('resolved_at', 'desc').orderBy('id', 'desc').first();
+  const decision = await reads.decision(parent);
   if (decision?.resolved_action === 'cancel_series') return null;
   if (decision?.resolved_action === 'let_lapse'
-    && await countUpcomingSeriesVisits(conn, parent.id) === 0) return null;
+    && await reads.upcoming(parent.id) === 0) return null;
   return template;
 }
 
 // Queue rows are historical hints, not current plan eligibility. Revalidate
 // derived rows too, so both sources share the same customer/catalog fences.
-async function refreshRecurringPlanAlert(conn, alert, cols) {
-  const parent = await conn('scheduled_services').where({ id: alert.parentId }).first();
+async function refreshRecurringPlanAlert(conn, alert, cols, reads = freshPlanReads(conn)) {
+  const parent = await reads.parent(alert.parentId);
   cols ||= await conn('scheduled_services').columnInfo();
-  const template = await recurringAlertTemplate(conn, parent, cols);
+  const template = await recurringAlertTemplate(parent, cols, reads);
   if (!template || String(alert.customerId) !== String(parent.customer_id)) return null;
   // A lapse is an explicit operational hold, not an ending reminder. Keep
   // its resolution available even after visits are added or prepaid.
   if (alert.alertType === 'plan_lapsed') {
-    const latest = await latestLiveSeriesVisit(conn, parent.id);
+    const latest = await reads.latestLive(parent.id);
     return { ...alert, lastVisitDate: dateOnly(latest?.scheduled_date),
-      remainingVisits: await countUpcomingSeriesVisits(conn, parent.id),
+      remainingVisits: await reads.upcoming(parent.id),
       serviceType: template.service_type, pattern: template.recurring_pattern };
   }
 
   // An accepted estimate awaiting its first service is not a renewal.
-  const completedVisit = await conn('scheduled_services')
-    .where(function () { this.where('recurring_parent_id', parent.id).orWhere('id', parent.id); })
-    .where({ is_recurring: true, status: 'completed' }).first('id');
-  if (!completedVisit) return null;
+  if (!await reads.completed(parent.id)) return null;
 
-  const remainingVisits = await countUpcomingSeriesVisits(conn, parent.id);
+  const remainingVisits = await reads.upcoming(parent.id);
   if (remainingVisits > (parent.recurring_ongoing ? 0 : 1)) return null;
-  const lastVisit = await conn('scheduled_services')
-    .where(function () { this.where('recurring_parent_id', parent.id).orWhere('id', parent.id); })
-    .where('is_recurring', true)
-    .modify((query) => remainingVisits > 0
-      ? query.whereIn('status', UPCOMING_VISIT_STATUSES)
-      : query.whereNotIn('status', ['cancelled', 'rescheduled']))
-    .orderBy('scheduled_date', 'desc').first();
+  const lastVisit = await reads.lastVisit(parent.id, remainingVisits);
   // Use the current end of the series, not the historical anchor's paid
   // allocation. A term ID can survive refunds or a switch to per-application.
   const { annualPrepayCoversVisit } = require('../services/annual-prepay-renewals');
@@ -30695,8 +30693,9 @@ async function refreshRecurringPlanAlert(conn, alert, cols) {
 }
 
 
-// Of these alerts, the ones refreshRecurringPlanAlert could still keep, in one read. It drops only what that check is
-// certain to drop (customer, plan decision, no finished visit, visits still ahead); the check decides on the rest.
+// Of these alerts, the ones refreshRecurringPlanAlert could still keep, in one read, and what that read knows of each
+// plan. It drops only what that check is certain to drop (customer, plan decision, no finished visit, visits still
+// ahead); the check decides on the rest.
 async function alertsWorthChecking(conn, alerts) {
   const today = etDateString();
   const plans = await conn('scheduled_services as p')
@@ -30716,19 +30715,58 @@ async function alertsWorthChecking(conn, alerts) {
     .modify((query) => whereAlertableCustomer(query, 'c.'))
     .whereRaw("decision.resolved_action IS DISTINCT FROM 'cancel_series'")
     .whereRaw("NOT (decision.resolved_action IS NOT DISTINCT FROM 'let_lapse' AND series.upcoming = 0)")
-    .select('p.id', 'p.customer_id', 'p.recurring_ongoing', 'series.*');
+    .select('p.id', 'p.customer_id', 'p.recurring_ongoing', 'series.*', 'decision.resolved_action');
   const planById = new Map(plans.map((plan) => [String(plan.id), plan]));
   const soon = etDateString(addETDays(new Date(), 14));
-  return alerts.filter((alert) => {
+  const worthChecking = alerts.filter((alert) => {
     const plan = planById.get(String(alert.parentId));
     if (!plan || String(plan.customer_id) !== String(alert.customerId)) return false;
     if (alert.alertType === 'plan_lapsed') return true;
     const upcoming = Number(plan.upcoming);
     return plan.completed && upcoming <= (plan.recurring_ongoing ? 0 : 1) && !(upcoming && dateOnly(plan.latest) > soon);
   });
+  return { worthChecking, planById };
 }
 
-// The alerts that still apply, as they stand now: narrowed in one read, then checked a few at a time.
+// freshPlanReads for a whole list, from grouped reads. `planById` (alertsWorthChecking) already holds only plans whose
+// customer may be alerted, with their plan decision, upcoming count and whether a visit was finished.
+async function groupedPlanReads(conn, parentIds, planById, cols) {
+  const ids = [...new Set(parentIds.map(String))];
+  const ahead = ids.filter((id) => Number(planById.get(id).upcoming) > 0);
+  const [parents, ends] = await Promise.all([
+    conn('scheduled_services').whereIn('id', ids),
+    conn('scheduled_services as p')
+      .joinRaw(`LEFT JOIN LATERAL (SELECT scheduled_date FROM scheduled_services v
+        WHERE (v.recurring_parent_id = p.id OR v.id = p.id) AND v.is_recurring AND v.status NOT IN ('cancelled', 'rescheduled')
+        ORDER BY ${SERIES_POSITION_SQL} DESC LIMIT 1) AS live ON true`)
+      .joinRaw(`LEFT JOIN LATERAL (SELECT v.* FROM scheduled_services v
+        WHERE (v.recurring_parent_id = p.id OR v.id = p.id) AND v.is_recurring
+          AND CASE WHEN p.id = ANY(?::uuid[]) THEN v.status = ANY(?) ELSE v.status NOT IN ('cancelled', 'rescheduled') END
+        ORDER BY v.scheduled_date DESC LIMIT 1) AS last ON true`, [ahead, UPCOMING_VISIT_STATUSES])
+      .whereIn('p.id', ids)
+      .select('last.*', 'p.id as plan_id', 'live.scheduled_date as live_date'),
+  ]);
+  const parentById = new Map(parents.map((parent) => [String(parent.id), parent]));
+  const endsById = new Map(ends.map((end) => [String(end.plan_id), end]));
+  const profile = await completionProfileReader(
+    parents.map((parent) => overlayRecurringTemplateOverrides(parent, cols)), freshPlanReads(conn).profile, conn,
+  );
+  const planOf = (parentId) => planById.get(String(parentId));
+  const endOf = (parentId) => endsById.get(String(parentId));
+  return {
+    parent: (parentId) => parentById.get(String(parentId)),
+    alertableCustomer: () => true,
+    profile,
+    decision: (parent) => planOf(parent.id),
+    upcoming: (parentId) => Number(planOf(parentId).upcoming),
+    latestLive: (parentId) => ({ scheduled_date: endOf(parentId).live_date }),
+    completed: (parentId) => planOf(parentId).completed,
+    lastVisit: (parentId) => (endOf(parentId).id ? endOf(parentId) : undefined),
+  };
+}
+
+// The alerts that still apply, as they stand now: narrowed and read in groups, then checked a few at a time (what is
+// left to read is whether a prepaid year covers the last visit). If a grouped read fails, every alert reads its own plan.
 async function currentRecurringAlerts(conn, alerts, knownCols) {
   if (!alerts.length) return [];
   const cols = knownCols || await conn('scheduled_services').columnInfo().catch(() => null);
@@ -30736,14 +30774,20 @@ async function currentRecurringAlerts(conn, alerts, knownCols) {
     logger.warn('[recurring-alerts] schema lookup failed; skipping recurring alerts');
     return [];
   }
-  const worthChecking = await alertsWorthChecking(conn, alerts).catch((e) => {
+  let toCheck = alerts;
+  let reads;
+  try {
+    const { worthChecking, planById } = await alertsWorthChecking(conn, alerts);
+    toCheck = worthChecking;
+    if (!toCheck.length) return [];
+    reads = await groupedPlanReads(conn, toCheck.map((alert) => alert.parentId), planById, cols);
+  } catch (e) {
     logger.warn(`[recurring-alerts] grouped check failed: ${e.message}`);
-    return alerts;
-  });
+  }
   const current = [];
-  for (let offset = 0; offset < worthChecking.length; offset += 5) {
-    const batch = await Promise.all(worthChecking.slice(offset, offset + 5)
-      .map(alert => refreshRecurringPlanAlert(conn, alert, cols).catch(() => {
+  for (let offset = 0; offset < toCheck.length; offset += 8) {
+    const batch = await Promise.all(toCheck.slice(offset, offset + 8)
+      .map(alert => refreshRecurringPlanAlert(conn, alert, cols, reads).catch(() => {
         logger.warn(`[recurring-alerts] revalidation failed for alert ${alert.id}`);
         return null;
       })));
@@ -30769,26 +30813,46 @@ router.get('/recurring-anomalies', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Parent id -> the last date that actually occupied a slot = the plan's last activity (any row of the series that is
+// not cancelled or rescheduled).
+async function lastLiveSeriesDates(conn, parentIds) {
+  const rows = await conn('scheduled_services')
+    .where(function () { this.whereIn('recurring_parent_id', parentIds).orWhereIn('id', parentIds); })
+    .whereNotIn('status', ['cancelled', 'rescheduled'])
+    .groupByRaw('COALESCE(recurring_parent_id, id)')
+    .select(conn.raw('COALESCE(recurring_parent_id, id) AS parent_id'), conn.raw('max(scheduled_date) AS last_date'));
+  return new Map(rows.map((row) => [String(row.parent_id), row.last_date]));
+}
+
+// Starts a read now, beside the others. It is awaited, and a failure is handled, where its answer is used.
+function startRead(query) {
+  const read = query.then((answer) => answer);
+  read.catch(() => {});
+  return read;
+}
+
 // requireAdmin: office triage queue — joins customer identity across the
 // whole recurring book, and its actions (renew/cancel/switch) are office
 // decisions.
 router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
   try {
     const alerts = [];
+    const columnsRead = startRead(db('scheduled_services').columnInfo());
 
     // 1. Open alerts in the queue
+    const openQueueRead = startRead(db('recurring_plan_alerts as a')
+      .leftJoin('customers as c', 'a.customer_id', 'c.id')
+      .leftJoin('scheduled_services as s', 'a.recurring_parent_id', 's.id')
+      .whereNull('a.resolved_at')
+      .select(
+        'a.id', 'a.recurring_parent_id', 'a.customer_id', 'a.alert_type',
+        'a.last_visit_date', 'a.recurring_pattern', 'a.remaining_visits', 'a.created_at',
+        'c.first_name', 'c.last_name', 'c.phone', 'c.email',
+        's.service_type',
+      )
+      .orderBy('a.created_at', 'desc'));
     try {
-      const open = await db('recurring_plan_alerts as a')
-        .leftJoin('customers as c', 'a.customer_id', 'c.id')
-        .leftJoin('scheduled_services as s', 'a.recurring_parent_id', 's.id')
-        .whereNull('a.resolved_at')
-        .select(
-          'a.id', 'a.recurring_parent_id', 'a.customer_id', 'a.alert_type',
-          'a.last_visit_date', 'a.recurring_pattern', 'a.remaining_visits', 'a.created_at',
-          'c.first_name', 'c.last_name', 'c.phone', 'c.email',
-          's.service_type',
-        )
-        .orderBy('a.created_at', 'desc');
+      const open = await openQueueRead;
       alerts.push(...open.map(a => ({
         id: a.id,
         source: 'queue',
@@ -30811,18 +30875,12 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
     // drop anyway (whereAlertableCustomer).
     let scheduledCols = null;
     try {
-      const cols = await db('scheduled_services').columnInfo();
+      const cols = await columnsRead;
       scheduledCols = cols;
       if (cols.recurring_ongoing) {
         const today = etDateString();
         const soonStr = etDateString(addETDays(new Date(), 14));
-        // An old owner's queue row cannot suppress this owner's derived alert:
-        // an open queue row counts only for the same plan AND customer.
-        const openQueueKeys = new Set((await db('recurring_plan_alerts').whereNull('resolved_at')
-          .select('recurring_parent_id', 'customer_id'))
-          .map((row) => `${row.recurring_parent_id}:${row.customer_id}`));
-        const hasOpenQueueRow = (plan) => openQueueKeys.has(`${plan.id}:${plan.customer_id}`);
-        const ending = await db('scheduled_services as s')
+        const endingRead = startRead(db('scheduled_services as s')
           .leftJoin('customers as c', 's.customer_id', 'c.id')
           .where('s.is_recurring', true)
           .where(function () { this.where('s.recurring_ongoing', false).orWhereNull('s.recurring_ongoing'); })
@@ -30831,35 +30889,7 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
           .select(
             's.id', 's.customer_id', 's.service_type', 's.recurring_pattern', 's.scheduled_date',
             'c.first_name', 'c.last_name', 'c.phone', 'c.email',
-          );
-        // Confirmed visits are upcoming too — counting only pending made a
-        // customer-confirmed plan read as ending and raised false alerts.
-        const endingStats = await upcomingSeriesVisitStats(db, ending.map((plan) => plan.id), today);
-
-        for (const plan of ending) {
-          const upcoming = endingStats.get(String(plan.id));
-          if (!upcoming) continue;
-          if (dateOnly(upcoming.latest) > soonStr) continue;
-          const pendingCount = upcoming.count;
-          if (pendingCount > 1) continue;
-          if (hasOpenQueueRow(plan)) continue;
-
-          alerts.push({
-            id: `derived-${plan.id}`,
-            source: 'derived',
-            parentId: plan.id,
-            customerId: plan.customer_id,
-            customerName: `${plan.first_name || ''} ${plan.last_name || ''}`.trim(),
-            phone: plan.phone, email: plan.email,
-            serviceType: plan.service_type,
-            alertType: 'plan_ending_soon',
-            lastVisitDate: dateOnly(upcoming.latest),
-            pattern: plan.recurring_pattern,
-            remainingVisits: pendingCount,
-            createdAt: null,
-          });
-        }
-
+          ));
         // 2b. Derived: ONGOING plans whose series is EXHAUSTED (zero upcoming
         // pending/confirmed visits). The completion-time auto-extend only
         // fires when a visit completes, so a series that already ran dry has
@@ -30868,7 +30898,7 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
         // recurring_ongoing parents by design, and its latestPending guard
         // skips zero-upcoming series anyway. Surfacing them as
         // plan_ending-style alerts lets the office one-click extend.
-        const exhausted = await db('scheduled_services as s')
+        const exhaustedRead = startRead(db('scheduled_services as s')
           .leftJoin('customers as c', 's.customer_id', 'c.id')
           .where('s.is_recurring', true)
           .where('s.recurring_ongoing', true)
@@ -30885,23 +30915,45 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
           .select(
             's.id', 's.customer_id', 's.service_type', 's.recurring_pattern', 's.scheduled_date',
             'c.first_name', 'c.last_name', 'c.phone', 'c.email',
-          );
+          ));
+        // An old owner's queue row cannot suppress this owner's derived alert:
+        // an open queue row counts only for the same plan AND customer.
+        const openQueueKeys = new Set((await openQueueRead)
+          .map((row) => `${row.recurring_parent_id}:${row.customer_id}`));
+        const hasOpenQueueRow = (plan) => openQueueKeys.has(`${plan.id}:${plan.customer_id}`);
+        const ending = await endingRead;
+        // Confirmed visits are upcoming too — counting only pending made a
+        // customer-confirmed plan read as ending and raised false alerts.
+        const endingStats = await upcomingSeriesVisitStats(db, ending.map((plan) => plan.id), today);
+
+        const endsSoon = (upcoming) => upcoming && upcoming.count <= 1 && !(dateOnly(upcoming.latest) > soonStr);
+        for (const plan of ending.filter((p) => endsSoon(endingStats.get(String(p.id))) && !hasOpenQueueRow(p))) {
+          const upcoming = endingStats.get(String(plan.id));
+          alerts.push({
+            id: `derived-${plan.id}`,
+            source: 'derived',
+            parentId: plan.id,
+            customerId: plan.customer_id,
+            customerName: `${plan.first_name || ''} ${plan.last_name || ''}`.trim(),
+            phone: plan.phone, email: plan.email,
+            serviceType: plan.service_type,
+            alertType: 'plan_ending_soon',
+            lastVisitDate: dateOnly(upcoming.latest),
+            pattern: plan.recurring_pattern,
+            remainingVisits: upcoming.count,
+            createdAt: null,
+          });
+        }
+
+        const exhausted = await exhaustedRead;
         const exhaustedIds = exhausted.map((plan) => plan.id);
         // Re-confirm with the shared counter's filters (single source of truth
         // for what counts as "upcoming") before alerting.
-        const exhaustedStats = await upcomingSeriesVisitStats(db, exhaustedIds, today);
-        // Last date that actually occupied a slot = the plan's last activity
-        // (any row of the series that is not cancelled or rescheduled).
-        const lastLiveDates = new Map((await db('scheduled_services')
-          .where(function () { this.whereIn('recurring_parent_id', exhaustedIds).orWhereIn('id', exhaustedIds); })
-          .whereNotIn('status', ['cancelled', 'rescheduled'])
-          .groupByRaw('COALESCE(recurring_parent_id, id)')
-          .select(db.raw('COALESCE(recurring_parent_id, id) AS parent_id'), db.raw('max(scheduled_date) AS last_date')))
-          .map((row) => [String(row.parent_id), row.last_date]));
-        for (const plan of exhausted) {
-          // Any upcoming visit (a stats entry) means the series has not run dry.
-          if (exhaustedStats.has(String(plan.id))) continue;
-          if (hasOpenQueueRow(plan)) continue;
+        const [exhaustedStats, lastLiveDates] = await Promise.all([
+          upcomingSeriesVisitStats(db, exhaustedIds, today), lastLiveSeriesDates(db, exhaustedIds),
+        ]);
+        // Any upcoming visit (a stats entry) means the series has not run dry.
+        for (const plan of exhausted.filter((p) => !exhaustedStats.has(String(p.id)) && !hasOpenQueueRow(p))) {
           alerts.push({
             id: `derived-${plan.id}`,
             source: 'derived',

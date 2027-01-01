@@ -12,12 +12,13 @@ const { NONTERMINAL_SCHEDULED_SERVICE_STATUSES } = require('./scheduled-service-
 const { checkBookingDrive } = require('./scheduling/booking-drive-check');
 const { assignableTechnicians } = require('./scheduling/office-auto-technician');
 const { loadDayStopPoints } = require('./scheduling/day-stop-points');
+const { sharedReads } = require('../utils/shared-reads');
 const { tidyName, fullName } = require('./admin-alert-names');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString, deriveWindowEnd } = require('../utils/datetime-et');
 
 const LISTED = 20; // the soonest stops; the next ones come up as these are given out
-const AT_ONCE = 4;
+const AT_ONCE = 10;
 
 /** Live booked visits with no technician, as `s`: not on hold, not an estimate's held slot, not waiting on an address. */
 function unassignedVisits(conn) {
@@ -100,8 +101,9 @@ async function listUnassignedVisits({ conn = db, now = new Date(), todayOnly = f
   ]);
   const places = new Map(points.map((point) => [point.id, point]));
   const visits = [];
+  const shared = sharedReads(conn); // who works, who is out and what a service needs are the same for most stops
   for (let i = 0; i < stops.length; i += AT_ONCE) {
-    visits.push(...await Promise.all(stops.slice(i, i + AT_ONCE).map((stop) => describeStop(conn, stop, { places, addons }))));
+    visits.push(...await Promise.all(stops.slice(i, i + AT_ONCE).map((stop) => describeStop(shared, stop, { places, addons }))));
   }
   return visits;
 }

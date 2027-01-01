@@ -28,7 +28,7 @@ const PRODUCTS = [
 
 function mockSheetRequest({
   service, defaultProducts = { source: 'none', products: [] }, dosageHints = null,
-  lane = null, typedType = null, typedValues = {}, registry = null, eligible = true, onComplete = null,
+  lane = null, typedType = null, typedValues = {}, stationExceptions = [], registry = null, eligible = true, onComplete = null,
 } = {}) {
   return vi.fn(async (path) => {
     const clean = path.split('?')[0];
@@ -53,7 +53,7 @@ function mockSheetRequest({
     if (clean.endsWith('/treatment-zone')) return { enabled: false, treatmentZone: null };
     if (clean.endsWith('/property-map') && registry) return registry;
     if (clean.endsWith('/typed-facts')) {
-      return { available: true, status: 'read', type: typedType, heard: {}, unclearFields: [], values: typedValues, stationRead: 'read', stationExceptions: [] };
+      return { available: true, status: 'read', type: typedType, heard: {}, unclearFields: [], values: typedValues, stationRead: 'read', stationExceptions };
     }
     if (clean === '/admin/schedule/generate-report') {
       return { report: 'WHAT WE FOUND\nStations checked.\n\nWHAT WE DID AND WHY\nService complete.' };
@@ -306,6 +306,7 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     const request = mockSheetRequest({
       service: svc,
       typedType: 'termite_bait_station',
+      stationExceptions: [{ id: 'st-1', number: 1, status: 'activity', quote: 'station 1 had activity' }],
       typedValues: { termite_activity: 'None observed', bait_consumption: 'None — bait intact' },
       eligible: false,
       dosageHints: {
@@ -318,16 +319,13 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: 'Generate AI report' });
 
-    // No bait row seeded while both stations start clean.
-    expect(screen.queryByLabelText('Trelona Compressed Termite Bait Cartridges')).toBeNull();
+    // The bait has its line from the start, blank.
+    expect(screen.getByLabelText('Trelona Compressed Termite Bait Cartridges').value).toBe('');
 
-    // Generate the report so the Bait stations card is shown, then flag Station 1 -> bait auto-adds.
-    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Checked stations.' } });
+    // A station the note says had activity opens the bait's amount.
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Station 1 had activity.' } });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('Report the customer will see');
-
-    fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Station 1' }));
 
     const baitRegion = await screen.findByRole('region', { name: 'Bait used' });
     const baitInput = within(baitRegion).getByLabelText('Trelona Compressed Termite Bait Cartridges');
@@ -347,12 +345,8 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
     rejectComplete(Object.assign(new Error('Validation error'), { status: 422 }));
     await waitFor(() => expect(within(baitRegion).getByRole('button', { name: 'Remove' }).disabled).toBe(false));
 
-    // Removing the bait row keeps it removed even if Station 2 is also flagged.
+    // Taken off, it stays off.
     fireEvent.click(within(baitRegion).getByRole('button', { name: 'Remove' }));
     await waitFor(() => expect(screen.queryByRole('region', { name: 'Bait used' })).toBeNull());
-
-    fireEvent.click(screen.getByRole('button', { name: 'Flag a station' }));
-    fireEvent.click(screen.getByRole('button', { name: 'Station 2' }));
-    expect(screen.queryByRole('region', { name: 'Bait used' })).toBeNull();
   });
 });

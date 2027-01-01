@@ -29,6 +29,8 @@ const limits = require('../services/pricing-engine/area-addon-limits');
 const { generateEstimate, areaAddOnCatalog } = require('../services/pricing-engine');
 const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
 const service = require('../services/area-addon-limits');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const CUSTOMER = '11111111-1111-4111-8111-111111111111';
 const PROPERTY = '22222222-2222-4222-8222-222222222222';
@@ -59,10 +61,10 @@ afterEach(() => {
 describe('the rule table: each add-on at its limit and one under it', () => {
   // [key, dates that are AT the limit today, dates one under it]
   test.each([
-    // Snapshot: 4 in any 12 months, 60 days apart. Four spread applications fill it; three do not.
-    ['bed_pre_emergent', [daysBefore(300), daysBefore(220), daysBefore(140), daysBefore(70)], [daysBefore(300), daysBefore(220), daysBefore(140)]],
-    // Snapshot: 60 days since the last one, whatever the count.
-    ['bed_pre_emergent', [daysBefore(59)], [daysBefore(60)]],
+    // Stonewall: 2 in any 12 months, 112 days apart. Two spread applications fill it; one does not.
+    ['bed_pre_emergent', [daysBefore(300), daysBefore(140)], [daysBefore(300)]],
+    // Stonewall: 112 days since the last one, whatever the count.
+    ['bed_pre_emergent', [daysBefore(111)], [daysBefore(112)]],
     // Arena: once in 12 months (owner 2026-12-26).
     ['lawn_insect_spot', [daysBefore(364)], [daysBefore(365)]],
     ['fire_ant_yard', [daysBefore(364)], [daysBefore(365)]],
@@ -93,8 +95,8 @@ describe('the rule table: each add-on at its limit and one under it', () => {
 
   test('the verdict names the last application and when the next one is allowed', () => {
     const verdict = limits.areaAddOnLimitVerdict('bed_pre_emergent', hist({ bed_pre_emergent: [daysBefore(20)] }));
-    expect(verdict).toMatchObject({ lastAppliedOn: daysBefore(20), nextAllowedOn: limits.addDays(daysBefore(20), 60) });
-    expect(verdict.detail).toBe(`Snapshot 2.5TG was applied or booked 1 time at this property in the 12 months up to ${TODAY} (limit 4 in 12 months, at least 60 days apart). Last on ${daysBefore(20)}. The next one is allowed on ${limits.addDays(daysBefore(20), 60)}.`);
+    expect(verdict).toMatchObject({ lastAppliedOn: daysBefore(20), nextAllowedOn: limits.addDays(daysBefore(20), 112) });
+    expect(verdict.detail).toBe(`LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer was applied or booked 1 time at this property in the 12 months up to ${TODAY} (limit 2 in 12 months, at least 112 days apart). Last on ${daysBefore(20)}. The next one is allowed on ${limits.addDays(daysBefore(20), 112)}.`);
     expect(verdict).toMatchObject({ count: 1, bookedAfter: 0 });
     const year = limits.areaAddOnLimitVerdict('fire_ant_yard', hist({ fire_ant_yard: [daysBefore(100)] }));
     expect(year.nextAllowedOn).toBe(limits.addDays(daysBefore(100), 365));
@@ -103,14 +105,14 @@ describe('the rule table: each add-on at its limit and one under it', () => {
   test('a booked visit in the future counts (two estimates cannot each book the one allowed application)', () => {
     const verdict = limits.areaAddOnLimitVerdict('fire_ant_yard', hist({ fire_ant_yard: [limits.addDays(TODAY, 14)] }));
     expect(verdict).toMatchObject({ reason: 'area_addon_yearly_limit_reached' });
-    // ... and a booked Snapshot visit next week holds a new one inside the 60 days either side of it.
+    // ... and a booked bed visit next week holds a new one inside the 112 days either side of it.
     expect(limits.areaAddOnLimitVerdict('bed_pre_emergent', hist({ bed_pre_emergent: [limits.addDays(TODAY, 7)] }))).toMatchObject({ reason: 'area_addon_yearly_limit_reached' });
   });
 
   test('the day it will be applied is judged, not only today', () => {
     const h = hist({ bed_pre_emergent: [daysBefore(30)] });
     expect(limits.areaAddOnLimitVerdict('bed_pre_emergent', h)).not.toBeNull();
-    expect(limits.areaAddOnLimitVerdict('bed_pre_emergent', h, { day: limits.addDays(TODAY, 40) })).toBeNull();
+    expect(limits.areaAddOnLimitVerdict('bed_pre_emergent', h, { day: limits.addDays(TODAY, 82) })).toBeNull();
   });
 
   test('an unreadable summary fails closed for a limited add-on, a missing one means no limit', () => {
@@ -165,12 +167,12 @@ describe('the engine: a limited add-on is a custom-quote line (injected history,
     const [line] = lines(run([{ key: 'bed_pre_emergent', areaSqFt: 1000 }], hist({ bed_pre_emergent: [daysBefore(20)] })));
     expect(line).toMatchObject({ price: null, quoteRequired: true, requiresCustomQuote: true, customQuoteReason: 'area_addon_yearly_limit_reached', carriesJobAdmin: false, carriesVisitDrive: false });
     expect(line.detail).toContain(`Last on ${daysBefore(20)}`);
-    expect(line.limit).toEqual({ count: 1, max: 4, lastAppliedOn: daysBefore(20), nextAllowedOn: limits.addDays(daysBefore(20), 60) });
+    expect(line.limit).toEqual({ count: 1, max: 2, lastAppliedOn: daysBefore(20), nextAllowedOn: limits.addDays(daysBefore(20), 112) });
   });
 
   test('under the limit, with no history (a new lead) or for the web sweep: priced as before', () => {
-    expect(lines(run([{ key: 'bed_pre_emergent', areaSqFt: 1000 }], hist({ bed_pre_emergent: [daysBefore(90)] })))[0].price).toBe(99);
-    expect(lines(run([{ key: 'bed_pre_emergent', areaSqFt: 1000 }], undefined))[0].price).toBe(99);
+    expect(lines(run([{ key: 'bed_pre_emergent', areaSqFt: 1000 }], hist({ bed_pre_emergent: [daysBefore(112)] })))[0].price).toBe(149);
+    expect(lines(run([{ key: 'bed_pre_emergent', areaSqFt: 1000 }], undefined))[0].price).toBe(149);
     expect(lines(run([{ key: 'web_sweep' }], { available: false }))[0].price).toBe(89);
   });
 
@@ -206,7 +208,7 @@ describe('the engine: a limited add-on is a custom-quote line (injected history,
     expect(mapped.oneTime.items.filter((i) => i.service === 'area_addon')).toEqual([]);
     expect(mapped.oneTime.specItems).toEqual([expect.objectContaining({
       service: 'area_addon', addOnKey: 'bed_pre_emergent', price: null, quoteRequired: true, customQuoteReason: 'area_addon_yearly_limit_reached',
-      detail: expect.stringContaining(`Last on ${daysBefore(20)}. The next one is allowed on ${limits.addDays(daysBefore(20), 60)}.`),
+      detail: expect.stringContaining(`Last on ${daysBefore(20)}. The next one is allowed on ${limits.addDays(daysBefore(20), 112)}.`),
     })]);
   });
 
@@ -219,7 +221,7 @@ describe('the engine: a limited add-on is a custom-quote line (injected history,
 const { fakeDb } = require('./helpers/area-addon-fake-db');
 
 const CATALOG = [
-  { id: 'p-snap', name: 'Snapshot 2.5TG', active: true }, { id: 'p-arena', name: 'Arena 50 WDG', active: true },
+  { id: 'p-snap', name: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', active: true }, { id: 'p-arena', name: 'Arena 50 WDG', active: true },
   { id: 'p-top', name: 'Topchoice Granular Insecticide', active: true }, { id: 'p-acel', name: 'Acelepryn Insecticide', active: true },
   { id: 'p-round', name: 'Roundup QuikPro SC', active: true },
 ];
@@ -246,11 +248,11 @@ const rowVisit = (serviceKey, date, extra = {}) => ({ 'a.service_key_snapshot': 
 describe('the history reader', () => {
   const load = (tables, extra = {}) => service.loadAreaAddOnHistory(fakeDb(tables), { customerId: CUSTOMER, propertyId: PROPERTY, asOf: TODAY, keys: ['bed_pre_emergent', 'web_sweep'], ...extra });
 
-  test('program applications and add-on applications both count: the ledger holds every completed Snapshot application', async () => {
-    // A Tree & Shrub visit applied Snapshot this quarter (program), a bed add-on did last spring.
+  test('program applications and add-on applications both count: the ledger holds every completed Stonewall application', async () => {
+    // A Tree & Shrub visit applied Stonewall this quarter, a bed add-on did last spring.
     const out = await load(world({ property_application_history: [ledger('p-snap', 25), ledger('p-snap', 200), ledger('p-other', 10)] }));
     expect(out).toEqual({ available: true, asOf: TODAY, byKey: { bed_pre_emergent: { dates: [daysBefore(200), daysBefore(25)] } } });
-    expect(limits.areaAddOnLimitVerdict('bed_pre_emergent', out)).toMatchObject({ reason: 'area_addon_yearly_limit_reached', nextAllowedOn: limits.addDays(daysBefore(25), 60) });
+    expect(limits.areaAddOnLimitVerdict('bed_pre_emergent', out)).toMatchObject({ reason: 'area_addon_yearly_limit_reached', nextAllowedOn: limits.addDays(daysBefore(200), 365) });
   });
 
   test('older than 12 months, retracted, or at another property: not counted; unplaced rows still count', async () => {
@@ -301,20 +303,20 @@ describe('the history reader', () => {
   // job card, the feed and the completion use.
   test('a product renamed in the Service Library, its old name kept as an alias, keeps its history in the limit', async () => {
     const catalog = CATALOG.map((row) => (row.id === 'p-snap' ? { ...row, name: 'Snapshot Pro Granular' } : row));
-    const out = await load(world({ products_catalog: catalog, product_aliases: [{ product_id: 'p-snap', alias_name: 'Snapshot 2.5TG' }], property_application_history: [ledger('p-snap', 25)] }));
+    const out = await load(world({ products_catalog: catalog, product_aliases: [{ product_id: 'p-snap', alias_name: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer' }], property_application_history: [ledger('p-snap', 25)] }));
     expect(out.byKey.bed_pre_emergent.dates).toEqual([daysBefore(25)]);
   });
 
   test('duplicate-named active and inactive rows of one product: the history counts both ids', async () => {
-    const catalog = [...CATALOG, { id: 'p-snap-old', name: 'Snapshot 2.5TG', active: false }];
+    const catalog = [...CATALOG, { id: 'p-snap-old', name: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', active: false }];
     const out = await load(world({ products_catalog: catalog, property_application_history: [ledger('p-snap', 25), ledger('p-snap-old', 40)] }));
     expect(out.byKey.bed_pre_emergent.dates).toEqual([daysBefore(40), daysBefore(25)]);
   });
 
-  test('a Quali-Pro T/I application counts toward the Snapshot add-on', async () => {
-    const catalog = [...CATALOG, { id: 'p-ti', name: 'Quali-Pro T/I 2.5 G', active: true, epa_reg_number: '53883-435' }];
-    const out = await load(world({ products_catalog: catalog, property_application_history: [ledger('p-snap', 90), ledger('p-ti', 25)] }));
-    expect(out.byKey.bed_pre_emergent.dates).toHaveLength(2);
+  test('an Asenra application counts toward the Acelepryn add-on', async () => {
+    const catalog = [...CATALOG, { id: 'p-acel', name: 'Acelepryn Insecticide', active: true }, { id: 'p-asenra', name: 'Asenra', active: true, epa_reg_number: '91234-365' }];
+    const out = await load(world({ products_catalog: catalog, property_application_history: [ledger('p-asenra', 25)] }), { keys: ['lawn_insect_preventive'] });
+    expect(out.byKey.lawn_insect_preventive.dates).toEqual([daysBefore(25)]);
   });
 
   test('an Asenra application counts toward the Acelepryn lawn insect preventive', async () => {
@@ -369,7 +371,7 @@ describe('quote time: attached to the engine input by the route, never by the cl
     const v1 = await service.attachQuoteAreaAddOnHistory(db, { ...HOME, services: { areaAddOns: entries } }, {}, { requesterRole: 'admin' });
     expect(v1.services.areaAddOnHistory).toBeUndefined();
     expect(db.calls).toEqual([]);
-    expect(generateEstimate(v1).lineItems.find((l) => l.addOnKey === 'bed_pre_emergent').price).toBe(99);
+    expect(generateEstimate(v1).lineItems.find((l) => l.addOnKey === 'bed_pre_emergent').price).toBe(149);
     // A customer with two properties and none named: the whole customer history counts (nothing can be proven elsewhere).
     const two = fakeDb(world({ customer_properties: [{ id: PROPERTY, customer_id: CUSTOMER, active: true }, { id: OTHER_PROPERTY, customer_id: CUSTOMER, active: true }], property_application_history: [ledger('p-snap', 25, { property_id: OTHER_PROPERTY })] }));
     const out = await service.attachQuoteAreaAddOnHistory(two, { ...HOME, services: { areaAddOns: entries } }, { existingCustomerId: CUSTOMER }, { requesterRole: 'admin' });
@@ -422,7 +424,7 @@ describe('accept time: the recheck inside the transaction (history can change be
   test('quote vs accept race: priced at quote time, then another Snapshot application lands: the accept is refused with its own code', async () => {
     const before = fakeDb(world());
     const quoted = await service.attachQuoteAreaAddOnHistory(before, { ...HOME, services: { areaAddOns: [{ key: 'bed_pre_emergent', areaSqFt: 1000 }] } }, { existingCustomerId: CUSTOMER, propertyId: PROPERTY }, { requesterRole: 'admin' });
-    expect(generateEstimate(quoted).lineItems.find((l) => l.addOnKey === 'bed_pre_emergent').price).toBe(99);
+    expect(generateEstimate(quoted).lineItems.find((l) => l.addOnKey === 'bed_pre_emergent').price).toBe(149);
     await expect(service.assertAreaAddOnLimitsOpen(before, { estimate: estimate(['bed_pre_emergent']) })).resolves.toBeUndefined();
     // A Tree & Shrub visit applies Snapshot, or a second estimate books the add-on, before this one is accepted.
     for (const changed of [
@@ -460,10 +462,10 @@ describe('accept time: the recheck inside the transaction (history can change be
     await expect(service.assertAreaAddOnLimitsOpen(db, { estimate: estimate(['bed_pre_emergent']) })).rejects.toMatchObject({ message: expect.not.stringContaining(daysBefore(3)) });
   });
 
-  test('the booked day is judged, so a visit 60 days out is open even though today is not', async () => {
+  test('the booked day is judged, so a visit 112 days out is open even though today is not', async () => {
     const db = fakeDb(world({ property_application_history: [ledger('p-snap', 30)] }));
     await expect(service.assertAreaAddOnLimitsOpen(db, { estimate: estimate(['bed_pre_emergent']) })).rejects.toMatchObject({ code: 'AREA_ADDON_YEARLY_LIMIT_REACHED' });
-    await expect(service.assertAreaAddOnLimitsOpen(db, { estimate: estimate(['bed_pre_emergent']), appliedOn: limits.addDays(TODAY, 40) })).resolves.toBeUndefined();
+    await expect(service.assertAreaAddOnLimitsOpen(db, { estimate: estimate(['bed_pre_emergent']), appliedOn: limits.addDays(TODAY, 82) })).resolves.toBeUndefined();
   });
 
   test('a history read failure fails closed for a chemical add-on with its own code; the web sweep alone reads nothing', async () => {
@@ -1163,11 +1165,11 @@ describe('the history is the place\'s, whoever the customer record is (Codex rou
         .rejects.toMatchObject({ message: expect.not.stringContaining(CUSTOMER_B) });
     });
 
-    test('a Tree & Shrub program application (Snapshot) recorded under another customer at the same property counts toward the bed add-on', async () => {
+    test('a Stonewall application recorded under another customer at the same property counts toward the bed add-on', async () => {
       const programRow = ledger('p-snap', 40, { customer_id: CUSTOMER_B, property_id: PROPERTY_B, service_record_id: 'sr-program' });
       await expect(check({ property_application_history: [programRow] }, second({ customer_id: CUSTOMER, property_id: PROPERTY }))).rejects.toMatchObject(refused);
-      // ... and it opens again when the next one is allowed (60 days) and when the product differs
-      await expect(check({ property_application_history: [programRow] }, second({ customer_id: CUSTOMER, property_id: PROPERTY }), { appliedOn: limits.addDays(TODAY, 30) })).resolves.toBeUndefined();
+      // ... and it opens again when the next one is allowed (112 days) and when the product differs
+      await expect(check({ property_application_history: [programRow] }, second({ customer_id: CUSTOMER, property_id: PROPERTY }), { appliedOn: limits.addDays(TODAY, 72) })).resolves.toBeUndefined();
       await expect(check({ property_application_history: [{ ...programRow, product_id: 'p-other' }] }, second({ customer_id: CUSTOMER, property_id: PROPERTY }))).resolves.toBeUndefined();
     });
 

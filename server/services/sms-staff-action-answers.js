@@ -14,7 +14,8 @@
  * customer id only, never by phone), happened after the text and within
  * STAFF_ACTION_WINDOW_HOURS of it, and is one of:
  *   - a visit a person created in the admin (visitFacts below);
- *   - a payment a person recorded (paymentFacts below).
+ *   - a payment a person recorded (paymentFacts below);
+ *   - a visit a person moved to another day (moveFilter below).
  * Pure definitions and SQL fragments: nothing here reads the db.
  */
 
@@ -64,11 +65,19 @@ const SYSTEM_PAYMENT_RECORDERS = Object.freeze(['zelle-notice-reconciler']);
 
 const KIND_VISIT = 'visit';
 const KIND_PAYMENT = 'payment';
+const KIND_MOVE = 'move';
+
+// reschedule_log rows that mean a PERSON moved the visit in the admin, one visit or its series (owner 2027-01-01, "close
+// texts that need no answer"). Auto-dispatch, day re-plans, rain-outs, no-shows and the customer's own moves are written
+// with another initiated_by or reason_code. A change of time on the same day is route tidying, so it answers nothing.
+const STAFF_MOVE_INITIATORS = Object.freeze(['admin', 'admin_ib']);
+const STAFF_MOVE_REASONS = Object.freeze(['admin', 'admin_edit', 'admin_series']);
 
 // What the admin alert and the digest say, in plain words.
 const STAFF_ACTION_REASONS = Object.freeze({
   [KIND_VISIT]: 'A visit was booked',
   [KIND_PAYMENT]: 'A payment was recorded',
+  [KIND_MOVE]: 'The visit was moved',
 });
 
 const literal = (list) => list.map((value) => `'${String(value).replace(/'/g, "''")}'`).join(', ');
@@ -131,6 +140,11 @@ function paymentFilter(query) {
     .whereNotNull('inv.payment_recorded_at');
 }
 
+// The same for a moved visit: reschedule_log (alias rl) joined to its visit (alias ss).
+const staffMoveSql = (rl, ss) => `${rl}.initiated_by IN (${literal(STAFF_MOVE_INITIATORS)}) AND ${rl}.reason_code IN (${literal(STAFF_MOVE_REASONS)})
+      AND ${rl}.new_date <> ${rl}.original_date AND (${ss}.status IS NULL OR ${ss}.status NOT IN (${literal(VISIT_NEVER_RAN_STATUSES)}))`;
+const moveFilter = (query) => query.join('scheduled_services as ss', 'ss.id', 'rl.scheduled_service_id').whereRaw(staffMoveSql('rl', 'ss'));
+
 // SQL for the Messages reader: is there a staff action for `customerSql` in the
 // 24 hours after `afterSql` (an inbound text's created_at)? No "?" and no
 // ":word" in the text, so db.raw reads no binding in it.
@@ -180,6 +194,12 @@ function staffActionInboundSql(sourceCte = 'enriched_inbound') {
       JOIN invoices staff_payment ON staff_payment.customer_id = li.customer_id AND staff_payment.payment_recorded_at > li.created_at
         AND staff_payment.payment_recorded_at <= li.created_at + INTERVAL '${STAFF_ACTION_WINDOW_HOURS} hours'
         AND NULLIF(BTRIM(staff_payment.payment_recorded_by), '') IS NOT NULL AND staff_payment.payment_recorded_by NOT IN (${literal(SYSTEM_PAYMENT_RECORDERS)})
+      WHERE li.customer_id IS NOT NULL
+      UNION
+      SELECT li.id AS inbound_id FROM ${sourceCte} li
+      JOIN reschedule_log staff_move ON staff_move.customer_id = li.customer_id AND staff_move.created_at > li.created_at
+        AND staff_move.created_at <= li.created_at + INTERVAL '${STAFF_ACTION_WINDOW_HOURS} hours'
+      JOIN scheduled_services moved_visit ON moved_visit.id = staff_move.scheduled_service_id AND ${staffMoveSql('staff_move', 'moved_visit')}
       WHERE li.customer_id IS NOT NULL`;
 }
 
@@ -192,10 +212,12 @@ module.exports = {
   SYSTEM_PAYMENT_RECORDERS,
   KIND_VISIT,
   KIND_PAYMENT,
+  KIND_MOVE,
   STAFF_ACTION_REASONS,
   assessmentIntakeBookingSql,
   visitFilter,
   paymentFilter,
+  moveFilter,
   staffActionExistsSql,
   staffActionInboundSql,
 };

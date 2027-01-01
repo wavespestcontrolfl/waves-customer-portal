@@ -74,7 +74,7 @@ run('the job card of a one-time lawn visit', () => {
     const seen = ({ lawn }) => lawn.spots.map(({ see }) => see);
     const weed = await steps('weed');
     expect(weed.lawn).toMatchObject({ ways: ['Spray'], whole: [], spots: [], weeds: { onLawn: true } });
-    expect(weed.lawn.weeds.mix.map(({ name, addOn }) => [name, addOn])).toEqual([['Celsius WG', undefined], ['Certainty Turf Herbicide', true], ['LESCO 90/10 Nonionic Surfactant', undefined]]);
+    expect(weed.lawn.weeds.mix.map(({ name, addOn }) => [name, addOn])).toEqual([['Celsius WG', undefined], ['LESCO 90/10 Nonionic Surfactant', undefined], ['Certainty Turf Herbicide', true]]);
     expect(Object.keys(weed.lawn.gear)).toEqual(expect.arrayContaining(['lawn_rig', 'weed_backpack']));
     expect(weed.lawn.gear).not.toHaveProperty('bg_sprayer');
     expect([weed.visitNotes, weed.notes]).toEqual([[], []]);
@@ -89,7 +89,7 @@ run('the job card of a one-time lawn visit', () => {
     expect(feeding.visitNotes.join()).toMatch(/No N or P/);
     const insects = await steps('pest', '2027-06-14');
     expect(insects.lawn).toMatchObject({ ways: [], weeds: null });
-    expect(seen(insects)).toEqual(['Chinch bugs', 'Mole crickets', 'Red, sticky blades']);
+    expect(seen(insects)).toEqual(['Chinch bugs', 'Mole crickets', 'Grubs', 'Fire ant mounds', 'Red, sticky blades']);
     const fungus = await steps('fungicide');
     expect(fungus.lawn).toMatchObject({ ways: [], weeds: null });
     expect(seen(fungus)).toEqual(['Large patch']);

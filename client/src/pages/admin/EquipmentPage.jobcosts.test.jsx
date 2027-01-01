@@ -55,21 +55,31 @@ it('keeps cached KPIs when a retry hits a transient summary failure', async () =
  await screen.findByText(/No job costs recorded yet/);
  expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
-it('renders numeric metrics with tabular numerals', async () => {
- handler = async url => (route(url) === 'summary' ? ok({ ...summary, by_service_type: [{ service_type: 'Lawn', total_jobs: 2, total_revenue: 400, total_costs: 100, avg_margin: 75 }] }) : ok({ job_costs: [] }));
+const SERVICE = { service_type: 'lawn_care', total_jobs: 2, total_revenue: 401.5, total_costs: 100.5, avg_margin: 74.97 };
+it('shows every figure as it was worked out, with the service named in words', async () => {
+ handler = async url => (route(url) === 'summary' ? ok({ ...summary, by_service_type: [SERVICE, { ...SERVICE, service_type: 'Pest Control', total_jobs: 1, avg_margin: null }] }) : ok({ job_costs: [] }));
  mount();
- const margins = await screen.findAllByText('75.0%');
- expect(margins).toHaveLength(2);
- margins.forEach(el => expect(el).toHaveClass('u-nums'));
- expect(screen.getByText('2 jobs')).toHaveClass('u-nums');
- expect(screen.getByText(/^Rev:/)).toHaveClass('u-nums');
+ const tile = label => screen.getByText(label).closest('.money-stat');
+ await screen.findByText('Avg Margin');
+ expect(tile('Avg Margin')).toHaveTextContent('75.0%');
+ expect(tile('Avg Revenue/Job')).toHaveTextContent('$200.00');
+ expect(tile('Avg Cost/Job')).toHaveTextContent('$50.00');
+ expect(tile('Total Jobs Costed')).toHaveTextContent(/4$/);
+ const row = name => screen.getByText(name).closest('.money-row');
+ expect(row('Lawn care')).toHaveTextContent(/^Lawn care2 jobsAvg revenue \$200\.75Avg cost \$50\.2575\.0%$/);
+ expect(row('Pest Control')).toHaveTextContent(/^Pest Control1 jobAvg revenue \$401\.50Avg cost \$100\.50—$/);
 });
-it('uses theme CSS tokens for job-costing card metrics so dark mode stays readable', async () => {
- handler = async url => (route(url) === 'summary' ? ok({ ...summary, by_service_type: [{ service_type: 'Lawn', total_jobs: 2, total_revenue: 400, total_costs: 100, avg_margin: 75 }] }) : ok({ job_costs: [] }));
+it('leaves the color of every figure to the theme, so dark mode stays readable', async () => {
+ handler = async url => (route(url) === 'summary' ? ok({ ...summary, by_service_type: [SERVICE] }) : ok({ job_costs: [] }));
  mount();
- const [cardMargin] = await screen.findAllByText('75.0%');
- expect(cardMargin.style.color).toContain('var(--text-primary');
- expect(screen.getByText('$200.00').style.color).toContain('var(--text-primary');
- expect(screen.getByText('$50.00').style.color).toContain('var(--text-secondary');
- expect(screen.getByText('4').style.color).toContain('var(--text-primary');
+ const page = (await screen.findByText('Avg Margin')).closest('.money-page');
+ expect(page.querySelectorAll('[style]')).toHaveLength(0);
+ expect(screen.getByText('75.0%', { selector: '.money-stat-value' })).toBeInTheDocument();
+});
+it('shows no empty service card before any job is costed', async () => {
+ handler = async url => (route(url) === 'summary' ? ok({ overall: { total_jobs: 0, avg_margin: 0 }, by_service_type: [] }) : ok({ job_costs: [] }));
+ mount();
+ await screen.findByText('No job costs recorded yet');
+ expect(screen.getByText('Total Jobs Costed')).toBeInTheDocument();
+ expect(screen.queryByText('Margins by Service Type')).not.toBeInTheDocument();
 });

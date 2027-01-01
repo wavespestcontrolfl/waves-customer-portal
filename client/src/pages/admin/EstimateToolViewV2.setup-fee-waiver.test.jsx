@@ -137,19 +137,19 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
     fireEvent.click(waiverCheckbox);
 
     // Enter home sq ft so Generate passes property validation.
-    const sqFtInput = document.querySelector('input[placeholder="e.g. 2000"]') || screen.getByLabelText(/Home Sq Ft/i);
+    const sqFtInput = document.querySelector('input[placeholder="e.g. 2000"]') || screen.getByLabelText(/Home sq ft/i);
     fireEvent.change(sqFtInput, { target: { value: "2000" } });
 
     // Blank reason blocks Generate cleanly.
-    fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate$/i }));
     const feedback = await screen.findByRole("dialog", { name: "Confirmation" });
     expect(feedback).toHaveTextContent(/internal reason/i);
     await act(async () => { fireEvent.click(within(feedback).getByRole("button", { name: "OK" })); });
 
     // Enter reason, generate, then save.
-    const reasonInput = screen.getByPlaceholderText(/Price match/i);
+    const reasonInput = screen.getByLabelText("Internal reason for setup fee waiver");
     fireEvent.change(reasonInput, { target: { value: "Matched Orkin offer" } });
-    fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate$/i }));
 
     await waitFor(() => {
       expect(screen.getByTestId("operator-setup-fee-waived-banner")).toBeInTheDocument();
@@ -223,12 +223,12 @@ describe("EstimateToolViewV2 $99 setup-fee waiver and preset list", () => {
     const waiverWrap = await screen.findByTestId("waveguard-setup-waiver-control");
     const checkbox = waiverWrap.querySelector('[role="switch"]');
     expect(checkbox).toHaveAttribute('aria-checked', 'true');
-    expect(screen.getByPlaceholderText(/Price match/i)).toHaveValue("Owner comp");
+    expect(screen.getByLabelText("Internal reason for setup fee waiver")).toHaveValue("Owner comp");
     expect(screen.getByTestId("operator-setup-fee-waived-banner")).toBeInTheDocument();
 
     // Uncheck waiver, regenerate, and save revision.
     fireEvent.click(checkbox);
-    fireEvent.click(screen.getByRole("button", { name: /^Generate Estimate$/i }));
+    fireEvent.click(screen.getByRole("button", { name: /^Generate$/i }));
     await waitFor(() => {
       expect(screen.queryByTestId("operator-setup-fee-waived-banner")).toBeNull();
     });

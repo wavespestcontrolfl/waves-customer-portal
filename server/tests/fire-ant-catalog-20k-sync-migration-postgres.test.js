@@ -10,6 +10,8 @@ const knexLib = require('knex');
 const migration = require('../models/migrations/20261130031500_fire_ant_catalog_20k_sync');
 const { AREA_ADDONS } = require('../services/pricing-engine/constants');
 const { priceAreaAddOn } = require('../services/pricing-engine');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 function fakeKnex(db) {
   const knex = (table) => {

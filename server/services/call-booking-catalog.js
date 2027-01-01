@@ -743,6 +743,13 @@ function reServiceLaneEvidence(haystack) {
   ].filter(Boolean);
 }
 
+// The lawn plan covers fire ants (owner 2027-01-01). The call's category and labels file them under pest, so the caller's own words
+// and the live plan decide: a covered fire ant callback in the lawn is the lawn re-service.
+function isLawnPlanFireAntCall(intentText, reServiceLanes, coarse) {
+  const compatible = coarse === null || Object.values(RE_SERVICE_COARSE_COMPATIBLE).some((labels) => labels.has(coarse));
+  return compatible && require('./reservice-scheduler').laneForFireAntReport(intentText, null, reServiceLanes || []) === 'lawn';
+}
+
 function reServiceOverrideRow({ extracted, haystack, reServices, reServiceLanes, coarseServiceLabel, pickPlanLane, v2Extraction }) {
   // Never replace a call that agreed on a one-time visit price or explicitly
   // asks to schedule a regular plan visit with a $0 re-service row.
@@ -758,9 +765,11 @@ function reServiceOverrideRow({ extracted, haystack, reServices, reServiceLanes,
   // multi-category call declines instead of dispatching a pest/lawn re-service.
   const v2CategoryLane = v2CategoryLaneForReService(v2Extraction);
   if (v2CategoryLane === 'blocked') return null;
+  const reServiceRow = (lane) => (reServices || []).find((s) => lane && s.service_key === RE_SERVICE_KEYS[lane]) || null;
+  const coarse = coarseServiceLabel ? String(coarseServiceLabel) : null;
+  if (isLawnPlanFireAntCall(intentText, reServiceLanes, coarse)) return reServiceRow('lawn');
   const effectiveLane = structuredLane || v2CategoryLane;
   const structuredPin = effectiveLane === 'pest' || effectiveLane === 'lawn' ? effectiveLane : null;
-  const coarse = coarseServiceLabel ? String(coarseServiceLabel) : null;
   const candidates = (reServiceLanes || []).filter((lane) => (
     (!pickPlanLane || lane === pickPlanLane)
     && (!structuredPin || lane === structuredPin)
@@ -769,7 +778,7 @@ function reServiceOverrideRow({ extracted, haystack, reServices, reServiceLanes,
   ));
   const evidence = reServiceLaneEvidence(haystack);
   const lane = resolveReServiceLane(candidates, evidence, effectiveLane, pickPlanLane);
-  return (reServices || []).find((s) => lane && s.service_key === RE_SERVICE_KEYS[lane]) || null;
+  return reServiceRow(lane);
 }
 
 // The Assessment pick holds against keyword rules only when it is the call's

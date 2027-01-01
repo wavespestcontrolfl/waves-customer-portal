@@ -4,7 +4,7 @@
  * that data and never from product names:
  *
  *   lead         the add-on the other add-ons name in gates.tankMixWith (Celsius WG)
- *   members      the add-ons that name it (Certainty, the nonionic surfactant)
+ *   members      the add-ons that name it (the nonionic surfactant; Certainty too, which the one tap leaves out)
  *   replacement  the add-on whose gates.trigger is celsius_annual_cap_reached (Blindside)
  *
  * One tap adds the lead and its members. Once the lead is at its yearly cap the tap adds the
@@ -93,13 +93,6 @@ async function currentTempF(svc) {
 // The surfactant is the member that states a concentration (a percent of the tank), not a rate.
 const isSurfactant = (item) => !!item.gates?.concentration;
 
-/** The add-ons a one-time weed visit's one tap is built from: the lead and the surfactant. What else the program mixes in (Certainty) stays its own add-on. */
-function goToAddOns(items) {
-  const group = weedMixGroup(items);
-  const extra = (group?.members || []).filter((item) => !isSurfactant(item));
-  return items.filter((item) => !extra.includes(item));
-}
-
 // Lead mode: the lead and its open members, with the surfactant judged by the air temperature.
 async function leadMix({ base, lead, members, isCapped, svc, readTemp = () => currentTempF(svc) }) {
   // A member at its own yearly cap stays off the tap, as the lead does.
@@ -150,7 +143,10 @@ async function leadMix({ base, lead, members, isCapped, svc, readTemp = () => cu
 async function buildWeedMix({ addOns, svc, structured, knex, places = null }) {
   const group = weedMixGroup(addOns);
   if (!group) return null;
-  const { lead, members, replacement } = group;
+  const { lead, replacement } = group;
+  // A member with a trigger of its own stays its own add-on, with its own limit: Certainty goes in only where sedge, kyllinga or
+  // crowfootgrass is seen (owner 2027-01-01).
+  const members = group.members.filter((item) => !item.gates.trigger);
   const all = [lead, ...members, ...(replacement ? [replacement] : [])];
   const groupProductIds = all.map(idOf);
   const base = {
@@ -277,7 +273,7 @@ async function reserviceWeedMix(svc, knex) {
     const addOns = (structured?.products || []).filter((row) => row.productId && row.applicationMode === 'spot')
       .map((row) => ({ product: { id: row.productId, name: row.productName }, gates: row.gates }));
     const mix = await buildWeedMix({ addOns, svc, structured, knex });
-    // The month's other spot sprays, each with its water, and its rate when the program names one: the sheet enters them in gallons (owner 2026-12-26).
+    // The month's other spot sprays (Certainty too), each with its water, and its rate when the program names one: the sheet enters them in gallons (owner 2026-12-26).
     const inMix = new Set(mix ? mix.groupProductIds : []);
     const { programRateFor } = require('./lawn-fast-complete');
     const itemsOf = (ids) => ids.map((id) => addOns.find((item) => idOf(item) === id))
@@ -416,6 +412,6 @@ function recordedStrength(line, { amount, unit, overCeiling = false }) {
 }
 
 module.exports = {
-  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, goToAddOns, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf, recordedStrength,
+  SURFACTANT_MAX_TEMP_F, SURFACTANT_CHECK_NOTE, weedMixGroup, buildWeedMix, currentTempF, reserviceWeedMix, sprayedGallonsFreeze, sprayedGallonsOf, recordedStrength,
   sprayEntriesFreeze, sprayEntryOf, estimatedAreaIds, enteredIds, withoutEstimatedAreas, withoutLateLines, lateLinesOut, notesNow,
 };

@@ -3,9 +3,9 @@
 // Customer-home-only carry-over, and background Undo Send polling.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { TERMINAL_STATUSES } from './routeStops';
-import { isCarriedCustomerHome } from '../../components/tech/FastCompleteReport';
+import { isCarriedCustomerHome } from '../../lib/customer-home-choices';
 import { deleteFastCompletionAttempt, getFastCompletionAttempt, putFastCompletionAttempt } from '../../lib/completion-resume-store';
-import { genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
+import { genIdempotencyKey } from '../../lib/completion-idempotency';
 import { finishedVisitNeeds } from '../../lib/finished-visit-needs';
 
 const serviceLabelOf = (row) => String(row?.serviceTypeDisplay || row?.serviceType || row?.service_type || 'Service').trim() || 'Service';

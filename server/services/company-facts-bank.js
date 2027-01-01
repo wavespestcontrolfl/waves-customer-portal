@@ -211,12 +211,22 @@ function sectionHasBannedCopy(texts) {
  * `timing: false` is for the whole-section check only: the timing guard also holds any reply over the 2,000-character SMS reply limit,
  * which is not a limit of the bank (each line is already checked alone, at most 400 characters; the bank holds 20 lines).
  */
+// The screens are code, so a text they once found clean stays clean until the next release, and the bank is checked again every
+// minute: 20 lines are up to 190 windows, half a second of the server's only thread (measured 2027-01-01). Only clean answers are
+// kept: a banned text, or a guard that could not load, is always asked again.
+const KEPT_CLEAN_TEXTS = 2000;
+const cleanTexts = new Set();
 function hasBannedCopy(text, { timing = true } = {}) {
+  const key = `${timing ? 'timing' : 'plain'}:${text}`;
+  if (cleanTexts.has(key)) return false;
   try {
-    return require('./sms-shadow-drafter').hasBannedCustomerCopy(text, timing ? { rainTimeGuard: true, labelFactsText: '' } : {}) !== false;
+    if (require('./sms-shadow-drafter').hasBannedCustomerCopy(text, timing ? { rainTimeGuard: true, labelFactsText: '' } : {}) !== false) return true;
   } catch {
     return true;
   }
+  if (cleanTexts.size >= KEPT_CLEAN_TEXTS) cleanTexts.clear();
+  cleanTexts.add(key);
+  return false;
 }
 
 function warningsFor(text) {
@@ -891,5 +901,5 @@ module.exports = {
   invalidate,
   startBankRefresh,
   stopBankRefresh,
-  _test: { setLazyStart: (on) => { lazyStartInTests = on === true; }, sha256, normalise, countSentences, sectionHasBannedCopy, hasNumberInFact, loadVerifiedFacts, resetSnapshot: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; stopped = false; state = { facts: Object.freeze([]), loadedAt: 0 }; approvedHashes = { map: new Map(), loadedAt: 0 }; generation += 1; appliedRead = 0; lastDropKey = ''; } },
+  _test: { setLazyStart: (on) => { lazyStartInTests = on === true; }, sha256, normalise, countSentences, sectionHasBannedCopy, hasNumberInFact, loadVerifiedFacts, resetSnapshot: () => { if (refreshTimer) clearInterval(refreshTimer); refreshTimer = null; stopped = false; state = { facts: Object.freeze([]), loadedAt: 0 }; approvedHashes = { map: new Map(), loadedAt: 0 }; generation += 1; appliedRead = 0; lastDropKey = ''; cleanTexts.clear(); } },
 };

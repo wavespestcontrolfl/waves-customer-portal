@@ -30,6 +30,7 @@ const {
 } = require('../config/lawn-fungicide-equivalents');
 const RESCHEDULE_RULES = require('../config/reschedule-rules');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
+const { planHasBedBarrier } = require('./tree-shrub-completion-defaults');
 const { asInstruction } = require('../config/protocol-step-instructions');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
 const { reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
@@ -1556,7 +1557,7 @@ async function loadLawnPlan(serviceId, { dbh = db, deps = {}, now = new Date(), 
   // as an empty catalog, so an outage is a visible plan block, never
   // "no products matched". The "Use" ticks on "if needed" lines ride in as
   // selectedConditionalProductIds, as on the plan route; none = the base plan.
-  const build = (ids) => (deps.buildPlan || buildPlanForService)(serviceId, { db: dbh, now, strict: true, once: deps.once, ...(ids.length ? { selectedConditionalProductIds: ids } : {}) });
+  const build = (ids) => (deps.buildPlan || buildPlanForService)(serviceId, { db: dbh, now, strict: true, once: deps.once, readWidth: deps.readWidth, ...(ids.length ? { selectedConditionalProductIds: ids } : {}) });
   try {
     const plan = await build(selectedConditionalProductIds);
     const branchIds = selectedConditionalProductIds.length ? branchOverrideIds(plan) : null;
@@ -1980,7 +1981,25 @@ const noProductNote = (addOnKey, lines) => (addOnKey && !lines.length && governe
  * has no per-appointment plan of its own (the plan engine keys on the
  * appointment's service type), so it is reported, never dosed.
  */
-async function resolveVisitLines({ facts, protocols, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
+// A new tree & shrub plan has no weed barrier (owner 2027-01-01), so its months are read without one: steps, amounts and products.
+// Not read: the barrier stays, and its own step says whose it is.
+const monthWithoutBarrier = (visit) => ({
+  ...visit,
+  primary: String(visit.primary || '').split('\n').filter((line) => !/^snapshot\b/i.test(line)).join('\n'),
+  ...(visit.fieldGuide && { fieldGuide: { ...visit.fieldGuide, routine: visit.fieldGuide.routine.filter(({ key }) => key !== 'snapshot') } }),
+});
+async function protocolsInPlan(protocols, facts, dbh) {
+  const shrubs = facts.serviceLine === 'tree_shrub' || (facts.addons || []).some((addon) => addonProgramKey(addon.category, addon.name, protocols, addon.serviceKey) === 'tree_shrub');
+  if (!shrubs || !protocols?.tree_shrub) return { protocols };
+  const bedBarrier = await planHasBedBarrier(dbh, { customer_id: facts.customerId }).catch((err) => {
+    logger.warn(`[job-card] weed barrier plan not read for ${facts.serviceId}: ${err?.code || err?.name || 'Error'}`);
+    return true;
+  });
+  return { bedBarrier, protocols: bedBarrier ? protocols : { ...protocols, tree_shrub: { ...protocols.tree_shrub, visits: protocols.tree_shrub.visits.map(monthWithoutBarrier) } } };
+}
+
+async function resolveVisitLines({ facts, protocols: everyPlan, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
+  const { protocols, bedBarrier } = await protocolsInPlan(everyPlan, facts, dbh);
   const primary = treatmentLines(facts.oneTimeLawn, await resolveVisitProducts({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds }));
   const ownKey = ownAddOnKey(facts);
   const lines = primary.lines.map((line) => ownVisitLine(line, ownKey, facts.areaAddOnScope));
@@ -1993,7 +2012,7 @@ async function resolveVisitLines({ facts, protocols, catalog, dbh = db, deps = {
   // The add-on that IS the visit has no product to select: say so plainly in place of the generic "no protocol products".
   const ownNote = noProductNote(ownKey, primary.lines);
   // No lawn plan read (another program, an outage, a non-primary address): no required notes.
-  return { mixRequired: [], bermudaRequired: [], ...primary, lines, addons, ...(ownNote ? { note: ownNote } : {}) };
+  return { mixRequired: [], bermudaRequired: [], ...primary, lines, addons, bedBarrier, ...(ownNote ? { note: ownNote } : {}) };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -2703,6 +2722,7 @@ function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
 
 // The company-wide tables every card reads.
 // `deps.once`: a batch of cards reads them, and the lawn plan's own tables, one time (utils/read-once.js).
+// `deps.readWidth`: how many of the lawn plan's look-ups may run at once (one, unless the route says how many visits share the connections).
 const readTables = (dbh, deps) => onceFor(deps)('tables', () => Promise.all([loadCatalog(dbh), loadRigCalibrations(dbh), loadRigSystems(dbh)]));
 
 // Once there are two trucks a card's stock is what is on its own technician's (truck-limits.js), before any line is picked by it.
@@ -2729,7 +2749,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     require('./pest-tank-sizing').pestSizingForCard(facts, dbh, { skip: readinessOnly }),
   ]);
   const { catalog, outlook } = await stockOnTruck(facts.technicianId, companyCatalog, { dbh, deps, stockOutlook });
-  const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass, structured } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
+  const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass, structured, bedBarrier } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
   const procedureEntries = [
     { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, oneTimeLawn: facts.oneTimeLawn, lines: lines.filter((l) => !l.source) },
@@ -2770,13 +2790,13 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const [awayWatch, packSizes, reference] = await Promise.all([
     awayWatchCardLines(dbh, serviceId),
     loadPackSizes(dbh, products.map((p) => p.id)),
-    stopReference(facts, procedure, dbh), require('./step-cards').attachStepCards(procedureEntries, { visitId: serviceId, sizing: pestSizing.pestSizing, conn: dbh }),
+    stopReference(facts, procedure, dbh), require('./step-cards').attachStepCards(procedureEntries, { visitId: serviceId, sizing: pestSizing.pestSizing, bedBarrier, conn: dbh }),
   ]);
   // A chemical area add-on's card also says how many applications of its product the property has had in 12 months.
   const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
     await buildProductCards({ facts, lines: cardLines, verdicts: sprayCheck.verdicts, packSizes, blocked: blocks.length > 0, tankReason: tank.calibrated ? null : tank.reason, includePricing, dbh }),
     { serviceId: facts.serviceId, visitDay: facts.scheduledDate, dbh },
-  ), { catalog, labelSources, limitsOf: productLimits, serviceId: facts.serviceId, structured, dbh });
+  ), { catalog, labelSources, limitsOf: productLimits, serviceId: facts.serviceId, structured, dbh, readWidth: deps.readWidth });
 
   // A month reference keeps its scaled mixing amounts whatever the label and weather checks say (owner 2026-11-26:
   // "EVERYTHING SHOULD ONLY BE WARNED, NEVER BLOCKED FROM USING, FOR NOW"). Each check that used to withhold the
@@ -2806,7 +2826,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
     tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
     products: require('../config/grass-notes').withGrassNotes(cards, lawnGrass), equipment: await require('./visit-gear').gearForCard({ facts, procedure, conn: dbh, products: gearUses(cardLines, procedureEntries) }),
-    ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)), ...pestSizing,
+    ...(await require('./tree-shrub-dose-plan').dosePlanForCard({ ...facts, bedBarrier }, cards, dbh)), ...pestSizing,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
     mixRequired,
@@ -2876,6 +2896,12 @@ function resolvePlannedMixForProduct(lawnPlan, product) {
   const rowCarrier = spotCarrier > 0 ? (minCarrier ? Math.max(spotCarrier, minCarrier) : spotCarrier) : null;
   return { planned, plannedRate, rowCarrier, minCarrier };
 }
+
+// The search asks no pest, so it says what another pest takes in place of this amount (waveguard-plan-engine.js pestDosesOf).
+const pestDoseWarnings = (planned) => [
+  planned?.spot?.grubRatePer1000 && `Grubs take ${(planned.spot.grubRatePer1000 * 28.3495).toFixed(1)} g per 1,000 sq ft, not this amount.`,
+  planned?.spot?.flOzPerMound && `A fire ant mound takes ${planned.spot.flOzPerMound} fl oz, not this amount.`,
+].filter(Boolean);
 
 // A product this lawn's grass gets no amount of (config/grass-notes.js). The visit can still record what was sprayed.
 async function withGrassHold(card, { onLawn, visit, dbh }) {
@@ -3053,7 +3079,7 @@ async function mixForProduct(productId, gallons, { serviceId, equipmentSystemId 
       };
     },
   }[doseMode]();
-  const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...doseWarnings];
+  const warnings = [...mixWarnings({ svc, protocolLine, treatment, primaryIsLawn, lawnAddon, planWide, productBlocks, product, tankMixable, sprayCheck, labelPerGallon, governedRows }), ...pestDoseWarnings(planned), ...doseWarnings];
   const packSizes = await loadPackSizes(dbh, [product.id]);
   return withGrassHold({
     productId: product.id,

@@ -1,27 +1,12 @@
 // admin-ui-standard: v1
 // The words over the Margins charts and the warnings on its rows. Fixed rules, filled with the screen's own numbers. Pure.
-import { ENOUGH, longMonth, row } from "../../components/dashboard/slide-parts";
+import { longMonth, row } from "../../components/dashboard/slide-parts";
 import { CHART_BAR, CHART_BAR_SOFT } from "../../components/dashboard/chartPrimitives";
 
 export const money = (n) => `${n < 0 ? "-" : ""}$${Math.abs(Math.round(n)).toLocaleString("en-US")}`;
 export const plural = (n, noun) => `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
 
-/** A service whose margin can be judged: enough visits, and under a third of them with no product cost or no time. */
-const sure = ({ visits, noProducts, noTime }) => visits >= ENOUGH && Math.max(noProducts, noTime) * 3 < visits;
-
-/** The services that keep the most points less than they should, largest gap first. One with few visits is not judged. */
-export function underPlan(services) {
-  const points = (basis) => Math.round(basis.marginPct);
-  const short = services.filter(({ should, made }) => should && made?.marginPct != null && sure(made))
-    .map((service) => ({ ...service, gap: points(service.should) - points(service.made) })).filter(({ gap }) => gap > 0).sort((a, b) => b.gap - a.gap).slice(0, 4);
-  if (!short.length) return null;
-  const [{ name, should, made }] = short;
-  return {
-    say: `${name} keeps ${points(made)}% and should keep ${points(should)}%`,
-    sub: "Margin points under plan",
-    rows: short.map((service) => row(service.key, service.name, service.gap, CHART_BAR, String(service.gap))),
-  };
-}
+export const PLENTY = 30; // under this many visits a margin says that they are few, and leads no chart
 
 /** What the office bills took out of what one month's visits kept. */
 export function afterOffice({ month, bills, buyer }) {
@@ -29,13 +14,12 @@ export function afterOffice({ month, bills, buyer }) {
   const name = longMonth(`${month}-01`);
   const short = buyer.after < 0;
   return {
-    say: short ? `${name} was ${money(-buyer.after)} short after office bills` : `${name} kept ${money(buyer.after)} after office bills`,
+    say: short ? `${name} lost ${money(-buyer.after)} after office overhead` : `${name} earned ${money(buyer.after)} after office overhead`,
     sub: "Buyer, last closed month",
     bad: short,
     rows: [
-      row("kept", "Kept by the visits", Math.max(0, buyer.kept), CHART_BAR, money(buyer.kept)),
-      row("bills", "Office bills", bills, CHART_BAR_SOFT, money(bills)),
-      row("after", "Left", Math.max(0, buyer.after), CHART_BAR, money(buyer.after)),
+      row("kept", "Contribution profit", Math.max(0, buyer.kept), CHART_BAR, money(buyer.kept)),
+      row("bills", "Office overhead", bills, CHART_BAR_SOFT, money(bills)),
     ],
   };
 }

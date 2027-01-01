@@ -516,7 +516,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       .where({ id: serviceId })
       .first(
         'id', 'customer_id', 'property_id', 'service_id', 'technician_id', 'service_type', 'service_key_snapshot',
-        'scheduled_date', 'followup_source_service_id', 'recurring_parent_id', 'recurring_ongoing', ...CARD_COLUMNS,
+        'scheduled_date', 'followup_source_service_id', 'recurring_parent_id', 'recurring_ongoing', 'recurring_pattern', ...CARD_COLUMNS,
       );
     if (!scheduled) return empty;
 

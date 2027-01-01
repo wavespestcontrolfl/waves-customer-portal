@@ -261,9 +261,6 @@ function NegativeKeywordsCard({ highlightId }) {
     <Card className="p-4" aria-label="Blocked search words">
       <div className="flex flex-col [gap:16px]">
         <h2 className="m-0 text-18 font-medium text-zinc-900">Blocked search words</h2>
-        <div className="text-ui-body text-ink-secondary">
-          Ads stop showing for searches that contain these words.
-        </div>
 
         {strayMessages.map(([id, text]) => (
           <ActionFeedback key={id} error>

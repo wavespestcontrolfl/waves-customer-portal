@@ -422,7 +422,7 @@ function MoveNote({ visits }) {
   const name = [own.service, own.address].filter(Boolean).join(' at ');
   return (
     <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
-      This moves your {name}. To move another visit that day, text or call us.
+      This moves your {name}. If another job can move with it, the next page asks. For any other visit that day, text or call us.
     </div>
   );
 }
@@ -698,7 +698,7 @@ function AppointmentPageInner({ token }) {
             Need a different time?
           </div>
           <MoveNote visits={data.dayVisits} />
-          <a href={`/reschedule/${data.rescheduleToken}`} data-glass="chip" style={{ ...QUIET_CTA, marginTop: 8 }}>
+          <a href={`/reschedule/${data.rescheduleToken}${dayQuery()}`} data-glass="chip" style={{ ...QUIET_CTA, marginTop: 8 }}>
             See open times
           </a>
         </Card>

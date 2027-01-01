@@ -26,6 +26,7 @@ const LeadScorer = require('../services/lead-scorer');
 const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../middleware/admin-auth');
 const { sendCharts } = require('../services/chart-window');
 const { billingAccess, billingTech, alertTechBilling, alertUnsettledRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
+const { techPauseClear } = require('../services/tech-credit-plans');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -402,6 +403,7 @@ function adminMembershipStartIdempotencyKey(customerId, before = {}, after = {},
 // Full legal stage list lives in the canonical customer-stages service so
 // every writer (this route, IB single+bulk) validates the same set.
 const CUSTOMER_STAGES = require('../services/customer-stages').ALL_PIPELINE_STAGES;
+const { COMPLETED_RECORD_SQL, VISIT_COUNT_SQL } = require('../services/customer-visit-history');
 const CUSTOMER_STAGE_SET = new Set(CUSTOMER_STAGES);
 
 const SERVICE_KEY_ALIASES = {
@@ -2992,8 +2994,8 @@ function buildCustomerListColumnSelector({ compactEligible, touchSql, healthColu
     db.raw(`${touchSql} as last_touch_at`),
     // Completed visits (days) only, like the customer-detail visitStats: an
     // incomplete record is not a visit and not the customer's last visit.
-    db.raw("(SELECT COUNT(DISTINCT service_date) FROM service_records WHERE service_records.customer_id = customers.id AND COALESCE(service_records.status, 'completed') = 'completed') as services_count"),
-    db.raw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND COALESCE(service_records.status, 'completed') = 'completed') as last_service_date"),
+    db.raw(`(SELECT ${VISIT_COUNT_SQL} FROM service_records WHERE service_records.customer_id = customers.id AND ${COMPLETED_RECORD_SQL}) as services_count`),
+    db.raw(`(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND ${COMPLETED_RECORD_SQL}) as last_service_date`),
     db.raw("(SELECT MIN(scheduled_date) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND scheduled_date >= ? AND status NOT IN ('cancelled','canceled','completed','rescheduled','skipped','no_show')) as next_service_date", [etDateString()]),
     db.raw("(SELECT string_agg(tag, ',') FROM customer_tags WHERE customer_tags.customer_id = customers.id) as tags_str"),
     db.raw("(SELECT string_agg(DISTINCT service_type, ',') FROM service_records WHERE service_records.customer_id = customers.id) as service_types"),
@@ -4051,13 +4053,13 @@ router.get('/:id', async (req, res, next) => {
     });
     if (!isTechnician) return res.json(payload);
     const techPayload = techSafe360Payload(payload, { technicianId: req.technicianId, hideCodes: await codeHider(req, c.id) });
+    const { billingPauseForTechnician, techCustomerAccount } = require('../services/customers/tech-customer-billing');
     const [billing, { payerName, ...account }] = await Promise.all([
       billingForTechnician(req, c.id),
-      require('../services/customers/tech-customer-billing')
-        .techCustomerAccount(req, c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
+      techCustomerAccount(req, c, { scheduleLinesFromEstimate: bookingLinesFromEstimate, indexServicesForSchedule }),
     ]);
     const bookFor = await require('../services/tech-book-visit').newCustomerBooker(req, c.id);
-    res.json({ ...techPayload, ...billing, ...account, customer: { ...techPayload.customer, payerName }, bookFor });
+    res.json({ ...techPayload, ...billing, ...account, customer: { ...techPayload.customer, ...billingPauseForTechnician(req, c), payerName }, bookFor });
   } catch (err) { next(err); }
 });
 
@@ -6004,7 +6006,7 @@ router.put('/:id/stage', requireAdmin, async (req, res, next) => {
  * autopay_log skip reasons remain the authority on why a customer was not
  * charged.
  */
-router.post('/:id/resume-service', requireAdmin, async (req, res, next) => {
+router.post('/:id/resume-service', billingAccess(customerOfProfile), techPauseClear, async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -6027,6 +6029,7 @@ router.post('/:id/resume-service', requireAdmin, async (req, res, next) => {
     // that fails loudly, so a failed insert rolls the resume back rather than
     // being swallowed.
     const resumed = await db.transaction(async (trx) => {
+      await req.techHold?.(trx);
       // Compare-and-swap on THIS pause, not merely "some pause": billing-cron
       // runs on its own schedule, so between the SELECT above and this UPDATE
       // the original pause can be cleared and a NEWER failure applied. A
@@ -6049,7 +6052,7 @@ router.post('/:id/resume-service', requireAdmin, async (req, res, next) => {
       });
 
       await recordAuditEvent({
-        actor_type: 'admin',
+        actor_type: req.techHold ? 'technician' : 'admin',
         actor_id: req.technicianId || null,
         action: 'customer.billing_pause_cleared',
         resource_type: 'customer',
@@ -7429,7 +7432,7 @@ router.get('/:id/credits', ownCustomerOnly, async (req, res, next) => {
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     const [balance, ledger] = await Promise.all([
       CustomerCredit.getBalance(req.params.id),
-      CustomerCredit.getLedger(req.params.id, { limit: 100 }),
+      req.query.only === 'balance' ? [] : CustomerCredit.getLedger(req.params.id, { limit: 100 }),
     ]);
     const credit = { balance: balance || 0, ledger };
     res.json(isTechnicianRequest(req) ? require('../services/customers/tech-customer-billing').creditForTechnician(credit) : credit);

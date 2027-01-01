@@ -1158,7 +1158,7 @@ function liveEtaGroupFor(members, result, state = 'en_route', customer = null) {
 async function routeStatusContextKeys(upcomingServices, enabled, customerId) {
   if (!enabled) return { context: {}, rows: [] };
   const { perRow, groups } = await loadRouteStatusFacts(upcomingServices, customerId);
-  return { context: { routeStatusGroups: groups }, rows: perRow.map((sentence) => (sentence ? { routeStatus: sentence } : {})) };
+  return { context: { routeStatusGroups: groups }, rows: perRow.map((fact) => (fact ? { routeStatus: fact.sentence, ...(fact.arrival ? { arrivalTime: fact.arrival.sentence } : {}) } : {})) };
 }
 // The route read's stop identity must be the visit row the prompt shows (technician, customer, day, slot): a
 // dispatch change between the visit list read and the route read would otherwise hand the old line the new
@@ -1178,17 +1178,17 @@ async function loadRouteStatusFacts(upcomingServices, customerId, todayStr = etD
     ? `${s.technician_id}:${s.window_start ?? ''}` : null);
   const keys = upcomingServices.map(keyOf);
   const groups = [];
-  const sentenceByKey = new Map();
+  const factByKey = new Map();
   for (const key of [...new Set(keys.filter(Boolean))]) {
     const members = upcomingServices.filter((s, i) => keys[i] === key);
     // One read: the sentence, the stop identity it is about, and the single-open-stop-today rule (no sentence
     // when the customer has two physical stops today, or the read fails).
     const read = await routeStatusFactFor(db, members[0].id);
     const fact = read && routeFactMatchesRow(read, members[0], customerId) ? read : null;
-    sentenceByKey.set(key, fact ? fact.sentence : null);
-    if (fact) groups.push({ scheduledServiceId: members[0].id, scheduledServiceIds: members.map((m) => m.id), sentence: fact.sentence, stop: fact.stop });
+    factByKey.set(key, fact);
+    if (fact) groups.push({ scheduledServiceId: members[0].id, scheduledServiceIds: members.map((m) => m.id), sentence: fact.sentence, stop: fact.stop, ...(fact.arrival ? { arrival: fact.arrival } : {}) });
   }
-  return { perRow: keys.map((k) => (k ? sentenceByKey.get(k) || null : null)), groups };
+  return { perRow: keys.map((k) => (k ? factByKey.get(k) || null : null)), groups };
 }
 function liveEtaOnSite(row, todayStr = etDateString()) {
   const { customerTrackState } = require('./track-transitions');
@@ -1444,8 +1444,8 @@ class ContextAggregator {
   // open promises the visit loops list) drops rows created after it, so a draft written minutes after
   // a customer's text cannot see the reply staff sent in between. Unset = today's reads, unchanged.
   // Booking, invoice and visit state still reads as of now; that state has no history to rewind to.
-  // `includeRouteStatus` (texting AI gap 4): TODAY's pre-en-route stop count sentence (loadRouteStatusFacts). Only the shadow drafter
-  // opts in, with the real-answers gate on; every other caller pays no read and gets no key.
+  // `includeRouteStatus` (texting AI gap 4): TODAY's pre-en-route stop count sentence (loadRouteStatusFacts). Only a draft of a customer's
+  // text opts in (sms-shadow-drafter.js draftContextOptions), with the real-answers gate on; every other caller pays no read and gets no key.
   async getContextForCustomer(customer, { includeLiveEta = false, includeVisitLoops = false, includeSmsStaffFacts, includeRouteStatus, smsPrepGuideFamily, asOf = null, focusServiceRecordId } = {}) {
     const asOfDate = asOf instanceof Date && !Number.isNaN(asOf.getTime()) ? asOf : null;
     const cappedAt = (qb) => (asOfDate ? qb.where('created_at', '<=', asOfDate) : qb);

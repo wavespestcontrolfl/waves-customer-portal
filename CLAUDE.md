@@ -10,6 +10,7 @@
 - **Close a finished chat (owner 2027-01-01).** A chat is finished only when all he asked for is done or he dropped it; what it built is merged and checked live; no question waits on him; and nothing still runs, with no later check or scheduled task of this chat to come. Then write "Finished, safe to archive", say in one line what you checked, and ask once whether to archive, with the Archive button (`WrapUp`, `archive`) if you have it, or point to the chat's menu. If you used his Mac, first remind him to disconnect it. If anything is open, say what, and do not offer to archive. The tap is his: archive a chat yourself only when he asks.
 - **If you tell Adam you will check later,** save it with `promise_check` and its answer with `answer_check` ([how](docs/claude-portal-access.md)). He does not reopen finished chats (owner 2026-12-30). Set its task once: change or delete it only if Adam asks. Repeating jobs go on [the portal's list](docs/claude-jobs.md), not in one account.
 - **When Adam says "continue" some work,** read its note first (`find_notes`). Save yours with `save_note` after each finished step and before a turn ends with work left; mark it finished when done ([how](docs/claude-portal-access.md)). Either of his accounts can then carry it on.
+- **Useful fact?** Save it in the [company brain](docs/company-brain.md). Search it before a blog, post, Brief or protocol.
 - Start the app only when the task needs runtime verification, never for a
   read-only audit or explanation. First check the checkout, command hooks,
   database and integration side effects without printing credentials, and follow
@@ -22,7 +23,7 @@
 
 ## Project Overview
 
-Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties). Custom AI-native operations platform.
+Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties).
 
 Three interfaces:
 - **Admin portal** (`/admin/*`) — owner/operator dashboard, full business management, and all new field technician UI
@@ -64,7 +65,7 @@ Three interfaces:
 19. **Remove the code you supersede.** Delete obsolete helpers, flag reads, exports, or branches in the same PR unless compatibility requires keeping them; propose superseded whole-file deletions in the PR body unless already authorized.
 20. **When a complexity or file-size fence fires, delete a branch or case.** Never extract a one-use helper just to pass the count; name observable behavior in tests. For any new test guarding money, billing, or SMS/customer comms, prove it fails on a local production break first before pushing (owner 2026-12-02).
 21. **New or changed admin notifications follow `docs/admin-notifications.md`.** Use `raiseAdminAlert` / `composeAdminAlert` (`admin-alert-compose.js`), never raw `notifyAdmin(` (`admin-alert-raw-callsite-ratchet.test.js`).
-22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree.
+22. **Money code calls the module that computes it.** Call `billing-lane.js` (`completionInvoiceAmount`, `membershipDuesCoverVisit`, `siblingInvoiceCoverageVerdict`), `open-balance.js` (`applyOpenSelfPayPredicates`), `payer.js` (`resolveForInvoice`), and `date-only.js` (`dateOnlyString`) (`billing-rule-home-ratchet.test.js`). Stop and ask if copies disagree. [Every fact's home](docs/one-home-per-fact.md).
 23. **Spending money needs the owner's yes, every time** (see "Always ask Adam" below — unit price, $/day, $/mo, free option; never propose or enable Twilio RCS).
 24. **AI code fences (owner 2026-12-06 "fence now"):** Keep new/rewritten functions under complexity `15`, nesting `3`, and `80` lines (`check-changed-complexity.js`), do not grow `>=1,000`-LOC prod files by `>75` net lines (`check-ai-fences.js`), and do not add new polling crons or `_internals` exports (`check:domain-rules` shrink-only `server/tests/fixtures/ai-fence-baselines.json`).
 25. **Findings expire after 14 days.** Check an older finding again in current code, docs and gates before you build it or ask Adam about it. Old or new, count who it affects now and say in the question how you checked ([the rule](docs/sweep-notes.md#findings-expire-after-14-days)).
@@ -72,18 +73,18 @@ Three interfaces:
 
 ## Always ask Adam (every session, including phone and cloud)
 
-Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are written here (owner 2026-12-23 "share rules").
+Adam's shared rules (owner 2026-12-23 "share rules").
 
 - **Settle small things yourself.** If it costs nothing, touches only staff or our own tools, and can be undone, do it and say so in one line.
 - **One yes covers the whole job** (build, merge, switch on), except anything below that the yes did not name. If the result differs from the yes, ask only about the difference.
 - **Say it back first.** Before you change stock, a price, what we sell or a customer's record because of something Adam said, repeat it in one line, with names and numbers, and wait for his yes. He often dictates, so a word can be wrong. If he already said yes to that exact line, go on. When it meets an earlier ruling, say what the two mean together. His yes stands until he clearly cancels it. A passing remark does not cancel it.
-- **Get access before you ask or guess (owner 2026-12-28).** Never ask Adam for something our systems hold (stock, prices, customers, schedules, settings), and never work around it with a guess or "I can't see it". Look it up. If you are locked out, ask for the access in that same turn, at the start of the job:
+- **Get access before you ask or guess (owner 2026-12-28).** Never ask Adam for something our systems hold (stock, prices, customers, schedules, settings), and never work around it with a guess or "I can't see it". Look it up: `look_up` on the portal names where. If you are locked out, ask for the access in that same turn, at the start of the job:
   - Use the request that puts a yes/no or a secure form on his screen: move to the saved environment that has the key, request a credential, allow a host, add a repository, connect a connector or his computer. For live portal data, follow `docs/claude-portal-access.md`.
   - Say in one line what you need, why, and what it will make better. Ask for everything the job needs together, and only what it needs.
   - Keep working on the rest while you wait. If he says no, do not ask again for that job; say what you could not check.
   - Asking is your job; granting is his. Never go around a block, take a key in chat, or widen access without his yes.
 - **A missing EPA number is yours to add (owner 2026-12-30).** Look it up on the label or EPA's site, check that name, active and strength match, and add it to the catalog in a migration. Do not ask Adam for it.
-- **Look at the shared list first.** Before you ask Adam something or start a job, check [the list of questions and work](docs/questions-for-adam.md). Ask each question once. Record his answer only in his own words, with the message it came from.
+- **Look at the shared list first.** Before you ask Adam something or start a job, search [the portal's list](docs/questions-for-adam.md) (`find_notes`). Save each thing he asks for there. Ask each question once. Record his answer only in his own words, with the message it came from.
 - **Always Adam's decision, even partway through a job:**
   - money or anything paid; prices and bills
   - staff pay, hiring and new duties
@@ -95,7 +96,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
   - a new look Adam has not seen (a small change made of parts our screens already have is not new)
   - facts only Adam knows; Adam's standing rules and what agents may do
 - If one of these waits on Adam, say so and finish the rest.
-- **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). After a conflict-free merge of `main`, both carry over: comment `/ready`, start no new run. A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. GitHub shows the result as the `ready to merge` check, whose text says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
+- **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). After a conflict-free merge of `main`, both carry over: comment `/ready`, start no new run. A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. The `ready to merge` check says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
 
 ## Advisors and Adam's Mac (owner 2026-12-28)
 

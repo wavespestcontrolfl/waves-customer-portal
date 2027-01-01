@@ -72,13 +72,13 @@ const calculateBodies = () => fetchMock.mock.calls
 const renderNew = () => render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
 
 async function lookUp() {
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
   await screen.findByRole("region", { name: "Property lookup results" });
 }
 
 async function generate() {
   const before = calculateBodies().length;
-  fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^(Generate|Regenerate)$/ }));
   await waitFor(() => expect(calculateBodies().length).toBe(before + 1));
   return calculateBodies()[before];
 }
@@ -150,8 +150,8 @@ describe("what the calculate request carries", () => {
     renderNew();
     fireEvent.click(await checkbox());
     fireEvent.click(screen.getByRole("switch", { name: "Rodent Sanitation", exact: true }));
-    fireEvent.change(screen.getByLabelText("Affected Sq Ft"), { target: { value: "400" } });
-    fireEvent.change(screen.getByLabelText("Insulation / Debris Removal (cu ft)"), { target: { value: "0" } });
+    fireEvent.change(screen.getByLabelText("Affected sq ft"), { target: { value: "400" } });
+    fireEvent.change(screen.getByLabelText("Insulation / debris removal (cu ft)"), { target: { value: "0" } });
     await lookUp();
     fireEvent.change(screen.getByLabelText("Access (required)"), { target: { value: "attic" } });
     const body = await generate();

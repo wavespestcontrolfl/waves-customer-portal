@@ -1,7 +1,7 @@
 /**
  * The Invoices page for a technician who handles billing (owner 2026-12-30: "Yes, they can."), one customer on their route at a
  * time: what their copy of an invoice carries, and what is checked again when they create, change, send or schedule one, or change
- * its files or reminders.
+ * its files or reminders. Account credit and payment plans: tech-credit-plans.js.
  * The routes mount billingAccess first (tech-billing.js: the switch, and the customer is on their route).
  */
 const { randomUUID } = require('node:crypto');
@@ -113,14 +113,14 @@ const refused = (message) => Object.assign(new Error(message), { statusCode: 409
 const invoiceRow = (id, conn = db) => conn('invoices').where({ id }).first();
 
 // Refuses (409) a technician who may not `act` on this invoice as it is now. In a transaction their visit stays held until it ends.
-async function proveOrRefuse(conn, tech, invoiceId, act) {
-  const refusal = await proveTheirs(conn, tech, await invoiceRow(invoiceId, conn), act);
+async function proveOrRefuse(conn, tech, invoice, act) {
+  const refusal = await proveTheirs(conn, tech, invoice, act);
   if (refusal) throw refused(refusal);
 }
 async function checkTheirInvoice(req, act) {
   const tech = billingTech(req);
   if (!tech) return undefined;
-  return proveOrRefuse(db, tech, req.params.id, act);
+  return proveOrRefuse(db, tech, await invoiceRow(req.params.id), act);
 }
 
 // In front of a read that only serves such an action, and of an upload.
@@ -139,11 +139,14 @@ const mayRecordPayment = async (req, _res, next) => {
 async function holdTheirs(trx, tech, invoiceId, act) {
   const held = await require('./invoice').lockInvoiceOwnershipRows(trx, invoiceId);
   // Moved to another customer or visit before its row was locked: what is held is no longer what says who pays it.
-  if (!await trx('invoices').where({ id: invoiceId, ...held }).forUpdate().first('id')) throw refused('This invoice changed. Open it again.');
-  await proveOrRefuse(trx, tech, invoiceId, act);
+  const locked = await trx('invoices').where({ id: invoiceId, ...held }).forUpdate().first();
+  if (!locked) throw refused('This invoice changed. Open it again.');
+  await proveOrRefuse(trx, tech, locked, act);
+  return locked;
 }
 
-// For a writer with its own transaction: it runs this there, before it locks the invoice. Nothing for the office.
+// For a writer with its own transaction: it runs this there, before it locks the invoice, and gets the locked row. Nothing for
+// the office.
 function lockedInvoiceCheck(req, act) {
   const tech = billingTech(req);
   return tech ? (trx, invoiceId) => holdTheirs(trx, tech, invoiceId, act) : undefined;
@@ -182,6 +185,8 @@ const SEND_BODY = ['firstDelivery', 'resend', 'invoiceRecipientEmail', 'invoiceR
 async function refuseSend(conn, tech, invoice) {
   const refusal = await proveTheirs(conn, tech, invoice, 'send');
   if (refusal) return refusal;
+  // The message asks for the whole bill.
+  if (await conn('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id')) return 'This invoice is on a payment plan. Cancel the plan first.';
   const covered = invoiceAmountDue(invoice) <= 0 || await require('./customer-credit').autoApplyWouldCover(invoice, conn);
   return covered ? 'Nothing is left to pay on this invoice. Ask the office.' : null;
 }
@@ -441,4 +446,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { ring, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

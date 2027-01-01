@@ -82,10 +82,10 @@ test('runner identifies its checkout, rejects foreign stop requests, and release
   fs.copyFileSync(path.join(sourceRoot, 'client/package.json'), path.join(root, 'client/package.json'));
   fs.copyFileSync(path.join(sourceRoot, 'client/vite.config.js'), path.join(root, 'client/vite.config.js'));
   fs.copyFileSync(path.join(sourceRoot, 'client/coverage-floor-files.json'), path.join(root, 'client/coverage-floor-files.json'));
-  // vite.config.js loads three build steps from the client source: the Field
-  // view's, the stylesheet retry and the customer file list.
+  // vite.config.js loads its build steps from the client source: copy each one it names.
+  const buildSteps = [...fs.readFileSync(path.join(sourceRoot, 'client/vite.config.js'), 'utf8').matchAll(/from '\.\/src\/lib\/([^']+)'/g)];
   fs.mkdirSync(path.join(root, 'client/src/lib'), { recursive: true });
-  for (const file of ['fieldViewAssets.js', 'stylesheetRetry.js', 'customerBuildAssets.js']) {
+  for (const [, file] of buildSteps) {
     fs.copyFileSync(path.join(sourceRoot, 'client/src/lib', file), path.join(root, 'client/src/lib', file));
   }
   fs.cpSync(path.join(sourceRoot, 'shared'), path.join(root, 'shared'), { recursive: true });

@@ -7,6 +7,8 @@
 // blocks the plan; the completion attributes a recorded 2EW to the catch-up's row; the tank sheet reads the same decision.
 const v13 = require('../config/lawn-protocol-v13.json');
 
+// The May Tetrino line left the live recipe (owner 2027-01-01); its code is still tested here.
+jest.mock('../config/lawn-protocol-v13.json', () => require('./helpers/lawn-v13-with-tetrino'));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../config/lawn-v13-count-caps', () => ({
   ...jest.requireActual('../config/lawn-v13-count-caps'),
@@ -124,7 +126,7 @@ function fakeDb(data) {
 // ── The fixture: a staged v13 protocol with the rows round 3, round 4 and a 12x March visit read ─────────────────────────────────
 const WINDOW_KEYS = { 2: 'feb_v13_spreader_green_up', 3: 'mar_v13_pre_m_hose', 5: 'may_v13_tetrino_hose' };
 const NAMES = {
-  F24: 'LESCO 24-0-11 with PolyPlus OPTI',
+  F24: 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag',
   POLY44: 'LESCO 44-0-0 100% PolyPlus OPTI120 Turfgrass Granular Fertilizer',
   DIM2: 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide',
   CEL: 'Celsius WG', CER: 'Certainty Turf Herbicide',
@@ -133,7 +135,7 @@ const NAMES = {
 };
 const fresh = new Date('2026-10-01');
 const CATALOG = [
-  { id: 'p-f24', name: NAMES.F24, category: 'fertilizer', analysis_n: 24, analysis_p: 0, analysis_k: 11, formulation: 'Granular', default_rate_per_1000: 4.17, rate_unit: 'lb', active: true, label_verified_at: fresh, inventory_on_hand: 1000, inventory_unit: 'lb' },
+  { id: 'p-f24', name: NAMES.F24, category: 'fertilizer', analysis_n: 24, analysis_p: 0, analysis_k: 10, formulation: 'Granular', default_rate_per_1000: 4.17, rate_unit: 'lb', active: true, label_verified_at: fresh, inventory_on_hand: 1000, inventory_unit: 'lb' },
   { id: 'p-44', name: NAMES.POLY44, category: 'fertilizer', analysis_n: 44, analysis_p: 0, analysis_k: 0, formulation: 'Granular', default_rate_per_1000: 2.27, rate_unit: 'lb', active: true, label_verified_at: fresh, inventory_on_hand: 1000, inventory_unit: 'lb' },
   { id: 'p-2ew', name: NAMES.DIM2, category: 'herbicide', active_ingredient: 'Dithiopyr', formulation: 'Liquid', default_rate_per_1000: 0.5, rate_unit: 'fl oz', active: true, label_verified_at: fresh, inventory_on_hand: 1000, inventory_unit: 'fl oz' },
   { id: 'p-cel', name: NAMES.CEL, category: 'herbicide', default_rate_per_1000: 0.085, rate_unit: 'oz', active: true, label_verified_at: fresh, inventory_on_hand: 100, inventory_unit: 'oz' },

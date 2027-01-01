@@ -103,12 +103,12 @@ function ProductLine({ row, look, id, open, locked, detail, notice, suggested, e
       />
       {(active || suggested) && notice}
       {open && (
-        <div id={id} className="tech-product-line-editor">
+        <div id={id} className="tech-product-line-editor" data-page-swipe>
           {editor}
           {showMore && more}
           {(onRemove || (more && !showMore)) && (
             <div className="tech-product-line-actions">
-              {more && !showMore && <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => setShowMore(true)}>Different mix</Button>}
+              {more && !showMore && <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={() => setShowMore(true)}>Change amount</Button>}
               {onRemove && <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={onRemove}>Didn’t use</Button>}
             </div>
           )}
@@ -120,7 +120,7 @@ function ProductLine({ row, look, id, open, locked, detail, notice, suggested, e
 
 /**
  * `detail(row)`: the line's right side. `editor(row)`: its amount fields. `notice(row)`: what must stay in sight (a label
- * limit), for a suggestion not used yet too. `more(row)`: the exact amount and rate, behind "Different mix". `onActive(row, on)`: on or off the visit; without it a line has only its editor's own Remove. `suggested`: lines
+ * limit), for a suggestion not used yet too. `more(row)`: the exact amount and rate, behind "Change amount". `onActive(row, on)`: on or off the visit; without it a line has only its editor's own Remove. `suggested`: lines
  * start off, waiting for a tap, so they are not struck through. A row with `toggles` (an optional extra) comes off with a tap on
  * its open line, so it has no "Didn't use".
  */

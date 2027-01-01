@@ -107,7 +107,7 @@ async function openSheet(request = makeRequest(), props = {}) {
 const tile = (name) => screen.getByRole('button', { name: new RegExp(`^${name}`) });
 const editorFor = (name) => openLine(name);
 const enterAmount = (name, amount) => fireEvent.change(within(editorFor(name)).getByLabelText('How much?'), { target: { value: String(amount) } });
-const areaInput = (name) => within(editorFor(name)).getByLabelText('Sq ft treated');
+const areaInput = (name) => within(editorFor(name)).queryByLabelText('Sq ft treated');
 const completeButton = () => screen.getByRole('button', { name: 'Send and finish' });
 const completeBody = async (request) => {
   fireEvent.click(completeButton());
@@ -350,40 +350,31 @@ describe('application method and area', () => {
     expect(within(editorFor('Celsius WG')).getByText('lawn size (estimate)')).toBeTruthy();
   });
 
-  test('area prefills from what that product recorded last time, labeled, else from the lawn size, labeled', async () => {
-    await openSheet();
-    // Talak recorded 5200 sq ft last time.
+  test('the area recorded is the one that product went on last time, else the lawn size, and it is not asked', async () => {
+    const request = await openSheet();
+    // Talak recorded 5200 sq ft last time; Celsius none, and as a broadcast it goes by the property's lawn size.
     fireEvent.click(tile('Talak 7.9%'));
-    expect(areaInput('Talak 7.9%').value).toBe('5200');
-    expect(within(editorFor('Talak 7.9%')).getAllByText('last time').length).toBeGreaterThan(0);
-    // Celsius recorded none: switching it to a broadcast uses the property's lawn size.
     fireEvent.click(tile('Celsius WG'));
-    expect(within(editorFor('Celsius WG')).queryByLabelText('Sq ft treated')).toBeNull();
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
-    expect(areaInput('Celsius WG').value).toBe('6400');
-    expect(within(editorFor('Celsius WG')).getByText('lawn size')).toBeTruthy();
-    // A typed area is the tech's own: the label goes and a method change keeps it.
-    fireEvent.change(areaInput('Celsius WG'), { target: { value: '3000' } });
-    expect(within(editorFor('Celsius WG')).queryByText('lawn size')).toBeNull();
-    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Spot treatment' }));
-    fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
-    expect(areaInput('Celsius WG').value).toBe('3000');
+    expect([areaInput('Talak 7.9%'), areaInput('Celsius WG')]).toEqual([null, null]);
+    expect((await completeBody(request)).products.map((row) => [row.productId, row.areaValue]).sort()).toEqual([['celsius', 6400], ['talak', 5200]]);
   });
 
   test('a spot row never sends an area, even after the tech tried a broadcast method on it', async () => {
     const request = makeRequest();
     await readyVisit(request);
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
-    expect(areaInput('Celsius WG').value).toBe('6400');
+    expect(areaInput('Celsius WG')).toBeNull();
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Spot treatment' }));
     const body = await completeBody(request);
     expect(body.products[0]).toEqual({ productId: 'celsius', applicationMethod: 'spot_treatment', totalAmount: 1.5, amountUnit: 'oz', targets: [] });
   });
 
   test('square feet typed for a broadcast do not go out with a spot treatment', async () => {
-    const request = makeRequest();
+    const request = makeRequest({ context: { ...CONTEXT, lawnSqft: null } });
     await readyVisit(request);
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Broadcast spray' }));
+    // No lawn size on file: the sheet asks.
     fireEvent.change(areaInput('Celsius WG'), { target: { value: '3000' } });
     fireEvent.click(within(howGroup('Celsius WG')).getByRole('button', { name: 'Spot treatment' }));
     const [sent] = (await completeBody(request)).products;
@@ -410,12 +401,12 @@ describe('rate (mirrors the pest sheet)', () => {
 
   test('the rate a product was mixed at on this visit comes before last time\'s and the label\'s', async () => {
     keepVisitRates(VISIT.id, { ['celsius']: { label: 'Low', amount: 2, unit: 'g', per: '1000', carrier: 2 } }, true);
-    await openSheet();
+    const request = await openSheet();
     fireEvent.click(tile('Celsius WG'));
     expect(within(editorFor('Celsius WG')).getByText('0.035 oz per gallon')).toBeTruthy();
     // The water it was mixed in links its gallons to the square feet.
     fireEvent.click(within(within(editorFor('Celsius WG')).getByRole('group', { name: /^Gallons of/ })).getByRole('button', { name: '4' }));
-    expect(within(editorFor('Celsius WG')).getByLabelText('Sq ft treated').placeholder).toBe('about 2,000');
+    expect((await completeBody(request)).products[0].sprayEntry).toMatchObject({ entered: 'gallons', gallons: 4, estimatedSqft: 2000 });
   });
 
   test('a last-visit rate shows, labeled "last time", and goes out with its unit', async () => {
@@ -520,13 +511,11 @@ describe('required taps', () => {
 });
 
 describe('the /complete body', () => {
-  test('Customer is one line, as on every other service, and the answer tapped is the one sent', async () => {
+  test('whether the customer was home comes from the note', async () => {
     const request = makeRequest();
     await readyVisit(request);
-    const line = screen.getByRole('group', { name: 'Customer home?' });
-    expect(line.textContent).toBe('Customer home?Home, spoke with them');
-    fireEvent.click(within(line).getByRole('button'));
-    fireEvent.click(screen.getByRole('button', { name: 'Not home — full access' }));
+    expect(screen.queryByText('Customer home?')).toBeNull();
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Nobody home, full access.' } });
     expect((await completeBody(request)).customerInteraction).toBe('not_home_full_access');
   });
 
@@ -554,7 +543,7 @@ describe('the /complete body', () => {
         values: {},
       },
       technicianNotes: 'Spot-treated the driveway edge.',
-      customerInteraction: 'tech_home_spoke_with_them',
+      customerInteraction: '',
       sendCompletionSms: true,
       requestReview: false,
       includePayLink: true,
@@ -759,8 +748,8 @@ describe('the Weed spots card', () => {
     expect(completeButton().disabled).toBe(true);
     tap('4');
     expect(amounts()).toEqual(['0.17', '1.28']);
-    // 4 gallons at 2 per 1,000 sq ft: worked out, to type over.
-    expect(within(cards()[0]).getByLabelText('Sq ft treated').placeholder).toBe('about 2,000');
+    // 4 gallons at 2 per 1,000 sq ft: worked out, not asked.
+    expect(within(cards()[0]).queryByLabelText('Sq ft treated')).toBeNull();
     await waitFor(() => expect(completeButton().disabled).toBe(false));
     const sent = (await completeBody(request)).products;
     expect(sent).toHaveLength(2);
@@ -775,7 +764,6 @@ describe('the Weed spots card', () => {
     const request = await open();
     fireEvent.change(within(within(cards()[0]).getByRole('group', { name: /^Amount of Celsius/ })).getByRole('spinbutton'), { target: { value: '0.17' } });
     expect(amounts()).toEqual(['0.17', '1.28']);
-    expect(within(cards()[0]).getByLabelText('Sq ft treated').placeholder).toBe('about 2,000');
     const [celsius, surf] = (await completeBody(request)).products;
     expect(celsius).toMatchObject({ totalAmount: 0.17, amountUnit: 'oz', sprayEntry: { entered: 'amount', typed: ['amount'], gallons: 4, estimatedSqft: 2000 } });
     expect(surf).toMatchObject({ totalAmount: 1.28, sprayEntry: { typed: [] } });
@@ -786,36 +774,35 @@ describe('the Weed spots card', () => {
   test('a surfactant with no water of its own on file goes by the mix\'s', async () => {
     const [celsius, surf] = MIXES[0].items;
     await open([{ note: null, items: [{ ...celsius, carrierGalPer1000: 1 }, { ...surf, carrierAssumed: true }] }]);
-    fireEvent.change(within(cards()[0]).getByLabelText('Sq ft treated'), { target: { value: '4000' } });
-    // 4,000 sq ft at 1 gallon: 4 gallons at 0.25%.
+    tap('4');
+    // 4 gallons at 1 per 1,000 sq ft cover 4,000, with the surfactant at 0.25%.
     expect(amounts()).toEqual(['0.34', '1.28']);
     expect(within(cards()[0]).getByRole('button', { name: '4' }).getAttribute('aria-pressed')).toBe('true');
   });
 
-  test('square feet typed for the spots are the ones on the record; Different mix lets the amounts stand apart', async () => {
+  test('an amount typed over the gallons: both stay, and the surfactant keeps the gallons\' own', async () => {
     const request = await open();
-    fireEvent.change(within(cards()[0]).getByLabelText('Sq ft treated'), { target: { value: '1000' } });
-    expect(amounts()).toEqual(['0.085', '0.64']);
-    fireEvent.click(within(cards()[0]).getByRole('switch', { name: 'Different mix' }));
+    tap('4');
     fireEvent.change(within(within(cards()[0]).getByRole('group', { name: /^Amount of Celsius/ })).getByRole('spinbutton'), { target: { value: '0.2' } });
+    expect(amounts()).toEqual(['0.2', '1.28']);
+    tap('2');
     expect(amounts()).toEqual(['0.2', '0.64']);
-    const [celsius] = (await completeBody(request)).products;
-    expect(celsius).toMatchObject({ totalAmount: 0.2, amountUnit: 'oz', areaValue: 1000, areaUnit: 'sqft', sprayEntry: { entered: 'mix' } });
+    const [celsius, surf] = (await completeBody(request)).products;
+    expect(celsius).toMatchObject({ totalAmount: 0.2, amountUnit: 'oz', sprayedGallons: 2, sprayEntry: { entered: 'mix', typed: ['amount', 'gallons'] } });
     expect(celsius.rate).toBeUndefined();
+    expect(surf).toMatchObject({ totalAmount: 0.64, sprayedGallons: 2, sprayEntry: { entered: 'mix', typed: ['gallons'] } });
   });
 
   test('products of one mix with two waters on file went down in the most of them', async () => {
     const [celsius, surf] = MIXES[0].items;
     await open([{ note: null, items: [{ ...celsius, carrierGalPer1000: 1 }, { ...surf, carrierGalPer1000: 2 }] }]);
-    fireEvent.change(within(cards()[0]).getByLabelText('Sq ft treated'), { target: { value: '2000' } });
+    tap('4');
     expect(within(cards()[0]).getByRole('button', { name: '4' }).getAttribute('aria-pressed')).toBe('true');
     expect(amounts()).toEqual(['0.17', '1.28']);
   });
 
-  test('Different mix can be the first thing tapped: each product is on the visit once, for its own amount', async () => {
+  test('an amount typed for each product: each is on the visit once, for its own amount', async () => {
     const request = await open();
-    fireEvent.click(within(cards()[0]).getByRole('switch', { name: 'Different mix' }));
-    expect(within(cards()[0]).getByRole('switch', { name: 'Different mix' }).getAttribute('aria-checked')).toBe('true');
     for (const [name, value] of [[/^Amount of Celsius/, '0.2'], [/^Amount of (?!Celsius)/, '1']]) fireEvent.change(within(within(cards()[0]).getByRole('group', { name })).getByRole('spinbutton'), { target: { value } });
     expect((await completeBody(request)).products.map((row) => [row.productId, row.totalAmount])).toEqual([['celsius', 0.2], ['surf', 1]]);
   });
@@ -880,7 +867,6 @@ describe('a spray entered in gallons', () => {
     fireEvent.click(tile('Velista'));
     enterAmount('Velista', 28.35);
     expect(gallons('Velista').getByRole('button', { name: '4' }).getAttribute('aria-pressed')).toBe('true');
-    expect(within(editorFor('Velista')).getByLabelText('Sq ft treated').placeholder).toBe('about 2,000');
     const [sent] = (await completeBody(request)).products;
     expect(sent).toMatchObject({ totalAmount: 28.35, amountUnit: 'g', rate: 0.5, rateUnit: 'oz', sprayEntry: { entered: 'amount', typed: ['amount'], gallons: 4, estimatedSqft: 2000 } });
     expect(sent.sprayedGallons).toBeUndefined();
@@ -895,17 +881,11 @@ describe('a spray entered in gallons', () => {
     expect((await completeBody(request)).products[0]).toMatchObject({ totalAmount: 181.44, rate: 1, rateUnit: 'oz' });
   });
 
-  test('a granule with a rate on file: pounds and square feet work each other out; past the lawn it warns and records what the lawn got', async () => {
+  test('a granule with a rate on file: past the lawn it warns and records what the lawn got', async () => {
     const granule = { id: 'gran', name: 'Rated Granules', category: 'fertilizer', formulation: 'granular', default_rate_per_1000: 3, default_unit: 'lb', rate_unit: 'lb' };
     const request = makeRequest({ context: { ...CONTEXT, products: [...products, granule], lastVisit: last([recorded('gran', 'Rated Granules', { totalAmount: 10, amountUnit: 'lb', method: 'granular_broadcast', areaValue: 5200, areaUnit: 'sqft' })]) } });
     render(<FastCompleteLawnReserviceSheet service={SERVICE} request={request} onClose={() => {}} />);
     fireEvent.click(await screen.findByRole('button', { name: /^Rated Granules/ }));
-    const area = () => within(editorFor('Rated Granules')).getByLabelText('Sq ft treated');
-    expect(area().value).toBe('5200');
-    enterAmount('Rated Granules', 9);
-    expect([area().value, area().placeholder]).toEqual(['', 'about 3,000']);
-    fireEvent.change(area(), { target: { value: '2000' } });
-    expect(within(editorFor('Rated Granules')).getByLabelText('How much?').value).toBe('6');
     enterAmount('Rated Granules', 38.4);
     expect(within(editorFor('Rated Granules')).getByText('The lawn is 6,400 sq ft.')).toBeTruthy();
     expect((await completeBody(request)).products[0]).toMatchObject({ totalAmount: 38.4, areaValue: 6400, rate: 6, sprayEntry: { entered: 'amount', estimatedSqft: 12800 } });
@@ -913,7 +893,7 @@ describe('a spray entered in gallons', () => {
 
   test('a granule added from the whole list goes by its catalog rate, and records none', async () => {
     const granule = { id: 'gran', name: 'Rated Granules', category: 'fertilizer', formulation: 'granular', default_rate_per_1000: 3, default_unit: 'lb', rate_unit: 'lb' };
-    const request = makeRequest({ context: { ...CONTEXT, products: [...products, granule] } });
+    const request = makeRequest({ context: { ...CONTEXT, lawnSqft: null, products: [...products, granule] } });
     await readyVisit(request);
     pickProduct(/Rated Granules/);
     fireEvent.change(within(editorFor('Rated Granules')).getByLabelText('Sq ft treated'), { target: { value: '2000' } });

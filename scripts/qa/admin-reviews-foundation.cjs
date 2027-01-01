@@ -320,7 +320,7 @@ async function main() {
       await capture("outreach-dashboard");
       await page.getByRole("button", { name: "Texts", exact: true }).click();
       await page.getByText("Held for payment", { exact: true }).waitFor();
-      await page.getByText(/from the record: "Moisture under the kitchen sink"/).waitFor();
+      await page.getByText(/From the record: “Moisture under the kitchen sink”/).waitFor();
       await capture("tech-voice-texts");
       await page.getByRole("button", { name: "Requests", exact: true }).click();
       await page.getByText("To ask", { exact: true }).first().waitFor();

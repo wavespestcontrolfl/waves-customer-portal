@@ -139,7 +139,7 @@ export function StatList({ stats }) {
   return (
     <dl className="m-0 grid grid-cols-3 gap-x-4 gap-y-3 sm:grid-cols-[repeat(auto-fill,minmax(104px,1fr))]">
       {stats.map(([label, value, tone]) => (
-        <div key={label} className="grid gap-0.5">
+        <div key={label} className="grid content-between gap-0.5">
           <dt className="text-ui-caption text-ink-secondary">{label}</dt>
           <dd className={`m-0 u-nums font-semibold ${STAT_TONE[tone] || ""}`}>{value}</dd>
         </div>

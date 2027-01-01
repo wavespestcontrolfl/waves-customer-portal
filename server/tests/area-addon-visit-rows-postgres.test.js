@@ -32,9 +32,9 @@ jest.mock('../config/feature-gates', () => ({
 const mockProfile = () => ({
   serviceMode: 'one_time',
   durationMinutes: 90,
-  serviceLabel: 'Web Sweep + Bed Pre-Emergent Weed Control + Fire Ant Yard Treatment',
+  serviceLabel: 'Web Sweep + One-Time Bed Weed Control + Fire Ant Yard Treatment',
   services: [
-    { service: 'lawn_care', label: 'Bed Pre-Emergent Weed Control', engineKey: 'area_addon', catalogServiceKey: 'area_addon_bed_pre_emergent', durationMinutes: 30, addOnPrice: 139, addOnKey: 'bed_pre_emergent', areaSqFt: 1450, tierSqFt: 2000 },
+    { service: 'lawn_care', label: 'One-Time Bed Weed Control', engineKey: 'area_addon', catalogServiceKey: 'area_addon_bed_pre_emergent', durationMinutes: 30, addOnPrice: 139, addOnKey: 'bed_pre_emergent', areaSqFt: 1450, tierSqFt: 2000 },
     { service: 'pest_control', label: 'Web Sweep', engineKey: 'area_addon', catalogServiceKey: 'area_addon_web_sweep', durationMinutes: 25, addOnPrice: 59, addOnKey: 'web_sweep' },
     { service: 'lawn_care', label: 'Fire Ant Yard Treatment', engineKey: 'area_addon', catalogServiceKey: 'area_addon_fire_ant_yard', durationMinutes: 26, addOnPrice: 69, addOnKey: 'fire_ant_yard', areaSqFt: 4200, tierSqFt: 5000 },
   ],

@@ -14,7 +14,7 @@
 #   2. The self-skipping DB-gated suites run WITH DATABASE_URL (the
 #      `server-db` job) against the migrated database, serially
 #      (--runInBand: they share tables and clash under parallel workers),
-#      as four lanes on two `server-db` jobs, each lane on its own
+#      as eight lanes on four `server-db` jobs, each lane on its own
 #      Postgres server.
 #      products-catalog-label-fields is
 #      excluded — like the golden masters it pins prod-parity data
@@ -846,12 +846,14 @@ jobs:
   # Step 2 of the two-step design, on runners of their own (2026-11-01): the
   # DB-gated suites set the length of every run while they shared the
   # `server` job's 4 vCPU (14.6 of its 16.3 min, median of 160 runs).
-  # Since 2026-11-20 they run as four lanes on two jobs, two lanes per runner
+  # Since 2026-11-20 each of these jobs runs two lanes, never more
   # (a third and fourth jest lane on one 4-vCPU runner slowed every lane,
   # 2026-11-01), each lane serial against its own server. Two halves split by
   # path hash ran 6.3 and 9.2 min (medians of 134 runs, Nov 19-20); `--shard`
   # with the time-balanced sequencer gives every file to exactly one lane,
   # balanced by server/tests/helpers/ci-shard-timings.json.
+  # Eight lanes on four jobs since 2027-01-01: with six, a server-db job ended
+  # last in 21 of 25 green runs (lanes 404 to 532 s, medians).
   server-db:
     needs: scope
     if: ${{ !cancelled() && needs.scope.result != 'skipped' && needs.scope.outputs.server_db != 'false' }}
@@ -871,6 +873,9 @@ jobs:
           - part: 3
             first: 5
             second: 6
+          - part: 4
+            first: 7
+            second: 8
     services:
       postgres:
         image: pgvector/pgvector:pg18
@@ -913,7 +918,7 @@ jobs:
         with:
           ports: '5432 5433'
       # Each lane has its own Postgres server, as before.
-      - name: DB-gated suites, lane ${{ matrix.first }} of 6 (serial, against the migrated database)
+      - name: DB-gated suites, lane ${{ matrix.first }} of 8 (serial, against the migrated database)
         id: db-gated
         background: true
         working-directory: server
@@ -933,8 +938,8 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js
-      - name: DB-gated suites, lane ${{ matrix.second }} of 6 (serial, against the migrated database)
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.first }}/8 --testSequencer=./tests/helpers/time-balanced-sequencer.js
+      - name: DB-gated suites, lane ${{ matrix.second }} of 8 (serial, against the migrated database)
         id: db-gated-2
         background: true
         working-directory: server
@@ -944,7 +949,7 @@ jobs:
           grep -l 'const SKIP = !process.env.DATABASE_URL' tests/*.test.js \
             | grep -v products-catalog-label-fields \
             | tee /dev/stderr \
-            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/6 --testSequencer=./tests/helpers/time-balanced-sequencer.js
+            | xargs npx jest --ci --silent --runInBand --shard=${{ matrix.second }}/8 --testSequencer=./tests/helpers/time-balanced-sequencer.js
       - name: Wait for both lanes (fails if either failed)
         wait-all:
 

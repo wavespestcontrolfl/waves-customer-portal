@@ -4,6 +4,8 @@ require('./config/load-env')();
 require("./instrument.js");
 // AI credit key pool (GATE_AI_CREDIT_KEYS, dark): wraps globalThis.fetch once, before any module builds an Anthropic client.
 require('./services/llm/credit-key-pool').installCreditKeyPool();
+// Names what freezes the server, one recording per release: it must start before the rest of the code loads.
+if (process.env.NODE_ENV === 'production' && process.env.GATE_FREEZE_RECORDER !== 'false') require('./services/freeze-recorder').startFreezeRecorder();
 const Sentry = require("@sentry/node");
 
 // Prevent unhandled promise rejections from crashing the process
@@ -28,6 +30,7 @@ const path = require('path');
 const config = require('./config');
 const logger = require('./services/logger');
 const { errorHandler, uploadHangUp, shouldCaptureSentryError, notFound } = require('./middleware/errors');
+const { precompressedAssets } = require('./middleware/precompressed-assets');
 const { initScheduledJobs, initBankingSync } = require('./services/scheduler');
 const { checkBootSecrets } = require('./utils/boot-secret-check');
 const { applySensitiveSpaHeaders } = require('./utils/sensitive-spa-headers');
@@ -1486,6 +1489,7 @@ if (config.nodeEnv === 'production') {
   app.get(/^\/recap\/[a-f0-9]{32}\/?$/i, reportsPublicRoutes.reportLimiter, sendSpaHtml);
   app.get(/^\/visit\/[a-f0-9]{64}\/?$/, require('./middleware/no-store').noStore, reportsPublicRoutes.reportLimiter, sendSpaHtml);
 
+  app.use(precompressedAssets(clientBuild));
   app.use(express.static(clientBuild, {
     maxAge: '1y',       // Cache hashed assets (/assets/*) for 1 year
     immutable: true,

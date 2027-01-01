@@ -64,7 +64,7 @@ describe('planning minutes table', () => {
     ['Rodent Trapping Follow-Up Visit Service', {}, 20],
     ['Quarterly Rodent Bait Station Service', {}, 16],
     ['Standard Trap-Only Retainer Service', {}, 20],
-    ['Termite Bait Station Service', {}, 30],
+    ['Termite Bait Station Service', {}, 60],
     ['Termite Spot Treatment Service', {}, 45],
     ['Cockroach Treatment Service', {}, 45],
     ['Cockroach Treatment Service', { notes: 'Treatment 2 of 2 — included follow-up' }, 30],
@@ -127,7 +127,7 @@ describe('planning minutes table', () => {
     // its window ends off the hour or on it (Codex #4829 r3 P1).
     expect(plannedWorkMinutes(row('Quarterly Pest Control Service',
       { window_start: '09:00', window_end: '10:30', estimated_duration_minutes: 90 }))).toBe(90);
-    // (owner 2026-11-26 per-service table: Termite Bait Station is a named 30-minute row)
+    // (Termite Bait Station is a named row, 60 minutes with no station count)
     expect(plannedWorkMinutes(row('Termite Bait Station Service',
       { window_start: '09:00', window_end: '11:00', estimated_duration_minutes: 120 }))).toBe(120);
     // A wide window with the default estimate charges the table, not the span.

@@ -31,7 +31,7 @@
  * is not a day's open time.
  */
 const { etDateString, parseETDateTime, addETDays } = require('../utils/datetime-et');
-const { cardInEffect, loadVisitRates, dateString } = require('./tech-cost-rates');
+const { cardInEffect, loadCardBook, loadVisitRates, dateString } = require('./tech-cost-rates');
 
 const DAY_MS = 86400000;
 const MISSING_RELATION_CODES = new Set(['42P01', '42703']);
@@ -133,7 +133,7 @@ async function readClockRows(conn, from, lastDay, technicianId) {
 }
 
 // technician -> day -> { visits: Map(scheduled service id -> {onJob, drive}), clock } for the counted days.
-async function loadDayCells(conn, days, technicianId) {
+async function loadDayCells(conn, days, technicianId, readRows) {
   const counted = new Set(days);
   const first = days[0];
   const last = days[days.length - 1];
@@ -156,7 +156,7 @@ async function loadDayCells(conn, days, technicianId) {
     'ss.completed_at as completed_at', 'ss.scheduled_date as scheduled_date',
     'jc.charged_on_job_minutes as on_job', 'jc.charged_drive_minutes as drive',
   );
-  const clockRows = await readClockRows(conn, first, last, technicianId);
+  const clockRows = readRows || await readClockRows(conn, first, last, technicianId);
 
   const byTech = new Map();
   const cell = (tech, day) => {
@@ -183,11 +183,11 @@ async function loadDayCells(conn, days, technicianId) {
 }
 
 // One technician-day: { leftOut: {reason, visits} } | { row } | {} (a day that does not exist for the report).
-async function evaluateDay(conn, tech, day, { visits: visitMap, clock }) {
+async function evaluateDay(conn, tech, day, { visits: visitMap, clock }, cards) {
   const visits = [...visitMap.values()];
-  const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', tech, day);
+  const card = await cardInEffect(conn, 'technician_cost_cards', 'technician_id', tech, day, cards);
   if (!card) return { leftOut: { technicianId: tech, day, reason: 'no_card', visits: visits.length } };
-  const rates = await loadVisitRates(conn, tech, day);
+  const rates = await loadVisitRates(conn, tech, day, cards);
   const result = openTimeForDay({
     rateCents: rates ? rates.laborPerWorkedHourCents : null,
     paidHoursPerDay: Number(card.paid_hours_per_day),
@@ -200,11 +200,12 @@ async function evaluateDay(conn, tech, day, { visits: visitMap, clock }) {
 }
 
 /**
- * Open time for ET days from..to (inclusive, never `today` or later), per technician and day.
+ * Open time for ET days from..to (inclusive, never `today` or later), per technician and day. `book` is the cost cards,
+ * and `clockRows` the clock rows of from..to (readClockRows), where the caller has read them.
  * @returns {Promise<{from, to, days:object[], leftOut:object[], totals:object, technicians:object[]}>}
  */
 async function computeOpenTime(conn, {
-  from, to, technicianId = null, today = etDateString(),
+  from, to, technicianId = null, today = etDateString(), book = null, clockRows = null,
 } = {}) {
   const days = countedDays(from, to, today);
   const out = {
@@ -214,11 +215,12 @@ async function computeOpenTime(conn, {
     finishTotals(out.totals);
     return out;
   }
-  const byTech = await loadDayCells(conn, days, technicianId);
+  const byTech = await loadDayCells(conn, days, technicianId, clockRows);
+  const cards = book || await loadCardBook(conn);
   const techTotals = new Map();
   for (const [tech, daysMap] of [...byTech.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])))) {
     for (const day of [...daysMap.keys()].sort()) {
-      const { leftOut, row } = await evaluateDay(conn, tech, day, daysMap.get(day));
+      const { leftOut, row } = await evaluateDay(conn, tech, day, daysMap.get(day), cards);
       if (leftOut) out.leftOut.push(leftOut);
       if (!row) continue;
       out.days.push(row);
@@ -232,4 +234,4 @@ async function computeOpenTime(conn, {
   return out;
 }
 
-module.exports = { computeOpenTime, openTimeForDay, countedDays, workedDay };
+module.exports = { computeOpenTime, readClockRows, openTimeForDay, countedDays, workedDay };

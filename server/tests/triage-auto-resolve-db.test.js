@@ -858,6 +858,47 @@ maybeDescribe('triage auto-resolve sweep (live Postgres)', () => {
     expect((await db('call_log').where({ id: late.callId }).first('review_status')).review_status).toBe('open');
   });
 
+  test('promise_settled: a quote or visit card closes once its own promise is settled in Promises, and only then', async () => {
+    const cardWith = async (n, reason, promises) => {
+      const { customerId } = await seedCustomer(`p${n}`);
+      const at = new Date(Date.now() - 60 * 60000);
+      const [call] = await db('call_log').insert({
+        twilio_call_sid: `CA${'8'.repeat(28)}p${n}`, direction: 'inbound', from_phone: PHONE, customer_id: customerId,
+        status: 'completed', processing_status: 'processed', review_status: 'open', created_at: at,
+      }).returning('id');
+      ids.calls.push(call.id);
+      const [card] = await db('triage_items').insert({
+        call_log_id: call.id, category: 'other', severity: 'advisory', reason_code: reason, status: 'open', summary: 'fixture', payload: '{}', created_at: at, updated_at: at,
+      }).returning('id');
+      for (const [i, p] of promises.entries()) {
+        await db('call_commitments').insert({ call_log_id: call.id, party: 'waves', commitment_key: `k${i}`, description: 'fixture', source: 'ai', last_seen_generation: 1, ...p });
+      }
+      return { card: card.id, call: call.id };
+    };
+    const quote = { kind: 'send_estimate' };
+    const visit = { kind: 'schedule_visit' };
+    const kept = { status: 'fulfilled' };
+    const closes = [
+      await cardWith(1, 'quote_promised', [{ ...quote, ...kept }]),
+      await cardWith(2, 'quote_promised', [{ ...quote, status: 'dismissed', human_state: 'dismissed' }]),
+      await cardWith(3, 'not_confirmed', [{ ...visit, ...kept }, { ...quote, status: 'open' }]),
+    ];
+    const stays = [
+      await cardWith(4, 'quote_promised', [{ ...quote, status: 'open' }]),
+      await cardWith(5, 'quote_promised', [{ ...quote, ...kept }, { ...quote, status: 'open' }]),
+      await cardWith(6, 'quote_promised', [{ ...quote, status: 'dismissed', fulfillment: JSON.stringify({ basis: 'no_action_in_30_days' }) }]),
+      await cardWith(7, 'quote_promised', [{ ...visit, ...kept }]),
+      await cardWith(8, 'not_confirmed', [{ ...visit, ...kept }, { kind: 'send_appointment_confirmation', status: 'open' }]),
+      await cardWith(9, 'not_confirmed', [{ kind: 'send_appointment_confirmation', ...kept }]),
+      await cardWith(0, 'prior_complaint_unresolved', [{ ...quote, ...kept }, { ...visit, ...kept }]),
+    ];
+    await sweep.runTriageAutoResolve();
+    const state = async (list) => (await Promise.all(list.map(({ card }) => db('triage_items').where({ id: card }).first('status', 'resolution_rule')))).map((c) => [c.status, c.resolution_rule]);
+    expect(await state(closes)).toEqual(closes.map(() => ['resolved', 'promise_settled']));
+    expect(await state(stays)).toEqual(stays.map(() => ['open', null]));
+    expect((await db('call_log').where({ id: closes[0].call }).first('review_status')).review_status).toBe('resolved');
+  });
+
   test('customer_left: a visit card closes once its customer cancels, and says why', async () => {
     const { callId, cardId } = await seedCall('CA' + '8'.repeat(30) + 'l1', { cardAgeMin: 3 * 24 * 60, bookingAgeMin: 5 * 24 * 60 });
     await sweep.runTriageAutoResolve({});

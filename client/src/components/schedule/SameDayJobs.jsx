@@ -2,7 +2,7 @@
 // "Same-day jobs" on a visit (owner 2026-12-24): the customer's jobs that day, which ones are linked (one visit, owner
 // 2026-12-30), which share one invoice, and the office's Link or Unlink on each. GET/POST /admin/schedule/:id/same-day-jobs. The server decides what links and who may change
 // it; a technician sees the same box without the buttons. A customer with one job that day has no box.
-// A linked job that a move left on another day is listed too, with Bring here (POST .../bring): it moves and texts, so it asks first.
+// A linked job that a move left on another day, or the home's other plan within a week, is listed too, with Bring here (POST .../bring): it moves and texts, so it asks first.
 // Send (POST .../send) lets the finished jobs go out while a linked one is still open. It bills and texts, so it asks first.
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
@@ -73,7 +73,7 @@ function JobRow({ job, apart, busy, onChange }) {
 
 const dayLabel = (day) => formatETDateOnly(day, { weekday: 'short', month: 'short', day: 'numeric' });
 
-// A job that was one visit with this one until a move took one of them to another day.
+// A job that was one visit with this one until a move took one of them to another day, or the home's other plan within a week.
 function BehindRow({ job, busy, onBring }) {
   return (
     <li className="py-3 border-b border-hairline border-zinc-200 flex items-center justify-between gap-3">
@@ -88,7 +88,10 @@ function BehindRow({ job, busy, onBring }) {
   );
 }
 
-function Box({ visitId, onChanged, onLinkedJobs }) {
+const CARD = { box: 'mt-4 rounded-[14px] border border-[var(--border-default)] bg-[var(--surface-primary)] p-4', title: 'font-bold', size: 20 };
+const PLAIN = { box: undefined, title: 'font-medium', size: 16 };
+
+function Box({ visitId, onChanged, onLinkedJobs, look }) {
   const [box, setBox] = useState(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
@@ -128,8 +131,8 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
   };
   if (!box) return error ? <div role="alert" className="text-alert-fg" style={{ fontSize: 14, marginTop: 8 }}>{error}</div> : null;
   return (
-    <section aria-label="Same-day jobs" className="mt-4 rounded-[14px] border border-[var(--border-default)] bg-[var(--surface-primary)] p-4">
-      <h3 className="text-zinc-900 font-bold m-0" style={{ fontSize: 20, marginBottom: 4 }}>Same-day jobs</h3>
+    <section aria-label="Same-day jobs" className={look.box}>
+      <h3 className={`m-0 text-zinc-900 ${look.title}`} style={{ fontSize: look.size, marginBottom: 4 }}>Same-day jobs</h3>
       <ul className="m-0 p-0 list-none">
         {box.jobs.map((job) => (
           // Linked, but not on the invoice other linked jobs share: only the row can say which one.
@@ -156,6 +159,7 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
   );
 }
 
-export default function SameDayJobs({ visitId, ...rest }) {
-  return visitId ? <Box key={visitId} visitId={visitId} {...rest} /> : null;
+/** `plain`: no box of its own, for a section that is already one. */
+export default function SameDayJobs({ visitId, plain, ...rest }) {
+  return visitId ? <Box key={visitId} visitId={visitId} look={plain ? PLAIN : CARD} {...rest} /> : null;
 }

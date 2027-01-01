@@ -2855,6 +2855,20 @@ const closeoutLimitOpts = (svc, record) => ({
   closeout: { recordId: record.id, day: record.service_date || svc.scheduled_date }, // the day the ledger rows carry
 });
 
+// "Billing — bill Pat Example's first visit by hand". stale-rule-check.js groups these by title and reads "by hand".
+function billByHandTitle(svc, what) {
+  const { fullName, fitAction } = require('./admin-alert-names');
+  return `Billing — ${fitAction('Billing', fullName(svc) || 'a customer', [(who) => `bill ${who}'s ${what} by hand`, (who) => `bill ${who} by hand`])}`;
+}
+
+// "Pat Example: Armada 50 WDG was recorded without treated square feet." Left off when the sentence has no room for it.
+function withCustomerName(why, svc) {
+  const { fullName, safeName } = require('./admin-alert-names');
+  const name = safeName(fullName(svc));
+  const named = `${name}: ${why}`;
+  return !name || named.length > require('./admin-alert-compose').MAX_WHY_CHARS ? why : named;
+}
+
 async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
   const { raiseAdminAlert } = require('../services/admin-alert-compose');
   for (const finding of findings) {
@@ -2881,7 +2895,7 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
         || (unchecked ? `review ${name} ${tsOrnamental.UNCHECKED_HEADLINE_WORD[finding.limitType]} not checked`
           : over ? `review ${name} over its limit` : 'review product limits not checked');
       const words = finding.limitType === lawnProhibited.LIMIT_TYPE
-        ? stockAlertWords(fullName, (n) => ({ action: `review ${n} label use`, why: FINDING_WHY[lawnProhibited.LIMIT_TYPE](n) }),
+        ? require('../services/procurement/stock-shortfall-alert').stockAlertWords(fullName, (n) => ({ action: `review ${n} label use`, why: FINDING_WHY[lawnProhibited.LIMIT_TYPE](n) }),
           { action: 'review a product label use', why: 'A product was recorded on a home lawn, and its label prohibits residential use.' })
         : { action: fallbackAction, why };
       const doneWhen = finding.limitType === BERMUDA_CONFIG_TYPE
@@ -2891,7 +2905,7 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
       const created = await raiseAdminAlert('service', {
         area: 'Schedule',
         action: words.action,
-        why: words.why,
+        why: withCustomerName(words.why, svc),
         severity: 'needs-you',
         who: 'person',
         link: `/admin/customers?customerId=${svc.customer_id}`,
@@ -2944,14 +2958,6 @@ function flaggedAmountDetail(fullName, visitLabel, flagged) {
 }
 
 const STOCK_ALERT_VISIT_LABELS = { pest: 'pest', lawn: 'lawn', tree_shrub: 'tree & shrub' };
-// The alert words with the product named, or plain words when the alert rules refuse the name (a code, a bracket, a
-// second sentence). The headline and the one-sentence why carry a short name; the detail keeps it whole.
-function stockAlertWords(fullName, wordsFor, plain) {
-  const { breaksAlertRules, MAX_WHY_CHARS } = require('../services/admin-alert-compose');
-  const named = wordsFor(require('../services/ops-digest').truncateAtWord(fullName, 24));
-  return breaksAlertRules(named.action) || breaksAlertRules(named.why) || named.why.length > MAX_WHY_CHARS ? plain : named;
-}
-
 // Owner 2026-10-20, "dont block": one office alert for each
 // product this pest, lawn or tree & shrub visit took below zero, raised after the record is saved and never blocking. The key is the product's, and only an OPEN row
 // dedupes (dedupeOpenOnly): a retry, a resume or the next visit that overdraws it again finds the standing alert and
@@ -2969,31 +2975,21 @@ async function notifyOfficeOfStockShortfalls({ svc, record, database = db }) {
   // own reads "service".
   const visitLabel = STOCK_ALERT_VISIT_LABELS[detectServiceLine(svc?.service_type)] || 'service';
   const { raiseAdminAlert } = require('../services/admin-alert-compose');
-  const { stockShortfallKey } = require('../services/inventory-operations');
+  const { stockAlertWords, raiseShortfall } = require('../services/procurement/stock-shortfall-alert');
   let notes = record?.structured_notes || {};
   if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { notes = {}; } }
   const lines = Array.isArray(notes.inventoryDeductions) ? notes.inventoryDeductions : [];
   const raise = (words, dedupeKey, spec, opts) => raiseAdminAlert('inventory', {
     area: 'Inventory', action: words.action, why: words.why, severity: 'needs-you', who: 'person', subject: { type: 'check', id: dedupeKey }, ...spec,
   }, { bell: true, dedupeKey, dedupeOpenOnly: true, ...opts, metadata: { ...opts.metadata, dedupeKey } });
-  const sendShortfall = async (deduction) => {
-    const fullName = deduction.productName || 'A product';
-    const words = stockAlertWords(fullName, (n) => ({ action: `restock ${n}`, why: `${n} went below zero in stock after a ${visitLabel} visit.` }),
-      { action: 'restock a product', why: `A product went below zero in stock after a ${visitLabel} visit.` });
-    const unit = String(deduction.inventoryUnit || '').replace(/_/g, ' ');
-    return database.transaction(async (trx) => {
-      const product = await trx('products_catalog').where({ id: deduction.productId }).forUpdate().first('inventory_on_hand');
-      if (!(product?.inventory_on_hand != null && Number(product.inventory_on_hand) < 0)) return 'not_below_zero';
-      return raise(words, stockShortfallKey(deduction.productId), {
-        link: `/admin/inventory?tab=products&search=${encodeURIComponent(fullName)}&productId=${deduction.productId}`,
-        doneWhen: 'stock_restocked',
-      }, {
-        trx,
-        detail: `${fullName} went to ${deduction.stockAfter} ${unit} on hand after a ${visitLabel} visit used ${deduction.deductedAmount} ${unit}. Restock it, or fix the count if the shelf has more.`,
-        metadata: { productId: deduction.productId, scheduledServiceId: svc.id, serviceRecordId: record.id, stockAfter: deduction.stockAfter, inventoryUnit: deduction.inventoryUnit },
-      });
-    });
-  };
+  const comingFrom = require('../services/procurement/late-orders').incomingOrders();
+  const sendShortfall = async ({ productId, productName, stockAfter, deductedAmount, inventoryUnit }) => database.transaction(async (trx) => {
+    const product = await trx('products_catalog').where({ id: productId }).forUpdate().first('inventory_on_hand');
+    if (!(product?.inventory_on_hand != null && Number(product.inventory_on_hand) < 0)) return 'not_below_zero';
+    const about = { productId, productName: productName || 'A product', visitLabel, stockAfter, deductedAmount, inventoryUnit, scheduledServiceId: svc.id, serviceRecordId: record.id };
+    const store = await comingFrom(trx, productId).catch((err) => { logger.warn(`[dispatch] orders on their way not read: ${err.message}`); return null; });
+    return raiseShortfall(trx, about, store);
+  });
   // One alert for each product on the record: it names every flagged group of that product's lines (a host line over the weight
   // ceiling and an add-on line over the volume ceiling are two groups), so staff can correct each.
   const sendAmount = async (deduction) => {
@@ -10884,7 +10880,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const reported = new Set();
         const reportedSums = new Set();
         const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
-        const checkOpts = closeoutLimitOpts(svc, record);
+        const checkOpts = { ...closeoutLimitOpts(svc, record), lawnReads: new Map() };
         for (const { product_id: productId } of ledgered) {
           const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
           const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);
@@ -10996,18 +10992,15 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // default DATE parser) or a 'YYYY-MM-DD' string depending on
         // the upstream query path. checkLimits feeds proposedDate into
         // getYearStart() / etParts() which call Intl.DateTimeFormat —
-        // a string crashes with RangeError: Invalid time value, and
-        // because this whole block is best-effort the completion would
-        // silently skip MOA alerts. Normalize to a Date upfront.
-        // T12:00:00 keeps us well clear of tz-boundary corner cases.
-        // Codex P1 on PR #324.
+        // a string crashes with RangeError, and this best-effort block would
+        // silently skip MOA alerts. Normalize to a Date upfront, at noon.
         const proposedDate = svc.scheduled_date instanceof Date
           ? svc.scheduled_date
           : new Date(`${svc.scheduled_date}T12:00:00`);
         const alertedMoa = new Set();
-        for (const p of products) {
-          if (!p.productId) continue;
-          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, { propertyId: svc.property_id || null, service: svc, excludeScheduledServiceId: svc.id });
+        const moaOpts = { propertyId: svc.property_id || null, service: svc, excludeScheduledServiceId: svc.id, lawnReads: new Map() };
+        for (const p of products.filter((used) => used.productId)) {
+          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, moaOpts);
           // checkLimits returns blocks (hard_block severity) and
           // warnings (warn/info severity). We surface BOTH for MOA
           // violations — operationally the difference is that hard
@@ -12598,7 +12591,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           }
           const created = await require('../services/notification-service').notifyAdmin(
             'billing',
-            `Completed visit needs manual billing — prior invoice was ${terminalCompletionInvoice.status}`,
+            billByHandTitle(svc, 'visit'),
             alertBody,
             { link: `/admin/invoices?invoice=${terminalCompletionInvoice.id}`, bell: true, metadata: { scheduledServiceId: svc.id, serviceRecordId: record.id, terminalInvoiceId: terminalCompletionInvoice.id, ...terminalSetupFeeMeta, ...terminalChemMeta, ...(liveBesideNow ? { liveBesideInvoiceId: liveBesideNow.id } : {}), customerId: svc.customer_id, dedupeKey }, connection: trx },
           );
@@ -12944,7 +12937,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           }
           const created = await require('../services/notification-service').notifyAdmin(
             'billing',
-            'Completed first visit needs manual billing — setup fee was never invoiced',
+            billByHandTitle(svc, 'first visit'),
             alertBody,
             { link: `/admin/customers?customerId=${svc.customer_id}`, bell: true, metadata: { area: 'Billing', severity: 'needs-you', who: 'person', ...(billBothPlain ? { buttons: require('../services/setup-fee-bill-button').billButtons({ applicationCents: expectedAppCentsThisVisit, feeCents: expectedSetupFeeCents, visit: svc }) } : {}), scheduledServiceId: svc.id, serviceRecordId: record.id, sourceEstimateId: unmintedSetupFeeObligation.estimateId, expectedSetupFeeCents, feeOnOpenInvoice: openFeeCoverage.feeOnOpenInvoice, openFeeCents: openFeeCoverage.openFeeCents, ...(unrecordedChemicalAddOnHold ? { chemicalHoldVisitIds: [String(svc.id)] } : {}), ...(expectedAppCentsThisVisit > 0 ? { expectedApplicationCentsByVisit: { [String(svc.id)]: expectedAppCentsThisVisit } } : {}), ...(liveOnVisit ? { liveBesideInvoiceId: liveOnVisit.id } : {}), customerId: svc.customer_id, dedupeKey }, connection: trx },
           );
@@ -15355,17 +15348,16 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // the owner confirms the copy. The autopay_ entry point routes it
     // through the GATE_AUTOPAY_CUSTOMER_SMS rollout gate like every other
     // automated-charge customer text.
+    payUrl = await require('../services/collections/collection-hold').payLinkUnlessOnPlan(invoice, payUrl);
     // Collections dispute hold: the customer was told on a collections call
     // that all billing follow-up is on hold, so NO completion-time text carries
     // the pay link — the decline notice below and the completion/report SMS
     // (allowCompletionInvoiceLinkBase) both honor this. The report link and the
     // rest of the message still send. Read once, fail closed (a lookup failure
     // omits the link). The mobile in-person payment sheet
-    // (invoicePaymentActionRequired) is a tech-facing prompt, not a customer
-    // message, and is left untouched.
+    // (invoicePaymentActionRequired) is a tech-facing prompt, left untouched.
     let payLinkHeldByDisputeHold = (invoiceCreated && payUrl && svc.customer_id)
-      ? await require('../services/collections/collection-hold').shouldWithholdPayLink(svc.customer_id)
-      : false;
+      ? await require('../services/collections/collection-hold').shouldWithholdPayLink(svc.customer_id) : false;
     // Live recheck immediately before each completion-time send that would carry
     // the pay link (the decline notice, then the completion text, both ahead of
     // the message body being composed/committed to the provider). A dispute hold

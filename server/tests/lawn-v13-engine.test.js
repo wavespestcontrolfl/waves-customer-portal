@@ -183,7 +183,7 @@ describe('gate off is byte-identical for the readers', () => {
     withGate('true', () => {
       for (const grass of V13_GRASSES) {
         const got = engine.selectProtocolVisit({ track_key: grass }, new Date(Date.UTC(2026, 1, 15, 16)));
-        expect(got.visit.primary).toContain('LESCO 24-0-11 with PolyPlus OPTI');
+        expect(got.visit.primary).toContain('LESCO 24-0-10 75% PolyPlus OPTI45');
         expect(got.track.name).toContain('v13');
       }
       expect(withoutReclaimedWording({ zoysia: protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'zoysia' }).protocol }).zoysia).toEqual(withoutReclaimedWording({ zoysia: { ...v13.zoysia, visits: v13.zoysia.visits.map(({ addOns, swaps, ...visit }) => visit) } }).zoysia);
@@ -318,8 +318,8 @@ describe('mixed or unknown grass under GATE_LAWN_V13', () => {
 // ── Every line resolves to the intended catalog row ──────────────────────────
 // Blindside is added by migration 20261005140000 (the staged rows of 120000 have none).
 const BLINDSIDE = 'Blindside Herbicide';
-// The Dimension 0.21% 18-0-10 row: the 9x April step still names it (20261007120500 swapped it into October
-// for the staged Stonewall 15-0-15 line; 20261122120000 moved October on to Stonewall 0.37% 18-0-10).
+// The Dimension 0.21% 18-0-10 row: no month plans it now (20261122120000 moved October to Stonewall 0.37% 18-0-10, 20270101080000 the 9x April
+// step); it stays a catalog row.
 const DIMENSION_18 = octoberMigration.NEW_NAME;
 // October's whole-lawn bag since owner ruling 2026-11-21: the same 4.04 lb per 1,000 sq ft, prodiamine instead of dithiopyr.
 const STONEWALL_18 = stonewallMigration.NEW_NAME;
@@ -327,6 +327,8 @@ const matrixMigration = require('../models/migrations/20261007180000_lawn_v13_ma
 const granuleMigration = require('../models/migrations/20261009100000_lawn_v13_fire_ant_granule');
 // June and July mole cricket nymph spots: the Advion Insect Granule catalog row (20261023140000).
 const advionMigration = require('../models/migrations/20261023140000_lawn_v13_advion_insect_granule');
+// February's and April's feeding since owner 2027-01-01 (20270101080000), in place of the staged 24-0-11.
+const F24_10 = require('../models/migrations/20270101080000_lawn_v13_cheaper_spring_products').NEW_FEED;
 // December's whole-lawn bag is the LESCO 10-0-22 row (20261008130000 swaps it in for the staged 24-0-11 line).
 const F10_22 = decemberMigration.NEW_NAME;
 // April's 12x whole-lawn bag is the LESCO 44-0-0 polymer row (20261022195000 swaps it in for the staged 24-0-11 line).
@@ -334,8 +336,8 @@ const F44_0_0 = aprilPolymerMigration.NEW_NAME;
 // The house bifenthrin since owner ruling 2026-11-18 (migration 20261119010000 links the staged Talak rows to it); Talak stays a catalog row.
 const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
 const fungicidePestsMigration = require('../models/migrations/20261208130000_lawn_v13_fungicide_and_2026_pests');
-const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, DIMENSION_18, STONEWALL_18, F10_22, F44_0_0, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, HOUSE_BIFENTHRIN, fungicidePestsMigration.NAMES.SUPRADO];
-const DECOYS = ['Dylox 420 SL T&O Insecticide', 'LESCO 24-2-11 with PolyPlus OPTI', 'Talstar P', 'Prodiamine 65 WDG', 'Acelepryn Xtra', 'Celsius WG Herbicide Pack', 'Velista Pro Kit', 'Three-Way Herbicide'];
+const CATALOG_NAMES = ['Dylox 420 SL T&O Insecticide', ...Object.values(migration.NAMES), BLINDSIDE, DIMENSION_18, STONEWALL_18, F24_10, F10_22, F44_0_0, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, HOUSE_BIFENTHRIN, fungicidePestsMigration.NAMES.SUPRADO];
+const DECOYS = ['LESCO 24-2-11 with PolyPlus OPTI', 'Talstar P', 'Prodiamine 65 WDG', 'Acelepryn Xtra', 'Celsius WG Herbicide Pack', 'Velista Pro Kit', 'Three-Way Herbicide'];
 function buildCatalog(price) {
   // price(name) -> { cost_per_unit, needs_pricing }
   return [...CATALOG_NAMES, ...DECOYS].map((name, i) => ({ id: `p${i}`, name, active: true, ...price(name) }));
@@ -345,7 +347,7 @@ const PRICE_SCENARIOS = {
   'none priced': () => ({ cost_per_unit: 0, needs_pricing: false }),
   'every catalog row unpriced and needing pricing, decoys priced': (name) => (CATALOG_NAMES.includes(name)
     ? { cost_per_unit: 0, needs_pricing: true } : { cost_per_unit: 9, needs_pricing: false }),
-  'only the intended-looking neighbours priced': (name) => (['Acelepryn Insecticide', 'Tetrino Insecticide'].includes(name)
+  'only the intended-looking neighbours priced': (name) => (['Acelepryn Insecticide', 'Dylox 420 SL T&O Insecticide'].includes(name)
     ? { cost_per_unit: 0, needs_pricing: true } : { cost_per_unit: 9, needs_pricing: false }),
 };
 
@@ -371,14 +373,14 @@ describe('every v13 line resolves to its intended catalog row', () => {
   });
 
   test('exact names are a hard rule: a missing product leaves the line unmatched, never a partial-name stand-in', () => {
-    const withoutTetrino = buildCatalog(PRICE_SCENARIOS['all priced']).filter((p) => p.name !== 'Tetrino Insecticide');
-    const raw = rows.find(([label]) => label.includes('Tetrino'))[1];
+    const withoutDylox = buildCatalog(PRICE_SCENARIOS['all priced']).filter((p) => p.name !== 'Dylox 420 SL T&O Insecticide');
+    const raw = rows.find(([label]) => label.includes('Dylox'))[1];
     const [line] = engine.parseProtocolLines(raw, 'base', { exactName: true });
-    expect(engine.matchCatalogProduct(line, withoutTetrino)).toBeNull();
-    expect(engine.resolveProtocolItems([line], withoutTetrino, {}, {})[0].product).toBeNull();
+    expect(engine.matchCatalogProduct(line, withoutDylox)).toBeNull();
+    expect(engine.resolveProtocolItems([line], withoutDylox, {}, {})[0].product).toBeNull();
     // The loose match no longer stands in either: the shared word "Insecticide" names a kind, not a product.
     const [loose] = engine.parseProtocolLines(raw, 'base');
-    expect(engine.matchCatalogProduct(loose, withoutTetrino)).toBeNull();
+    expect(engine.matchCatalogProduct(loose, withoutDylox)).toBeNull();
   });
 
   test('Dylox 6.2 G never resolves to Dylox 420 SL, and the reverse', () => {
@@ -390,14 +392,14 @@ describe('every v13 line resolves to its intended catalog row', () => {
   });
 
   test('a price swing never picks the wrong Insecticide, with or without the exact-name rule', () => {
-    // Tetrino is new and unpriced; Acelepryn is priced. Both share the word "Insecticide", which names a kind only.
-    const catalog = buildCatalog((name) => (name === 'Tetrino Insecticide'
+    // Dylox 420 SL is unpriced; Acelepryn is priced. Both share the word "Insecticide", which names a kind only.
+    const catalog = buildCatalog((name) => (name === 'Dylox 420 SL T&O Insecticide'
       ? { cost_per_unit: 0, needs_pricing: true } : { cost_per_unit: 9, needs_pricing: false }));
-    const raw = rows.find(([label]) => label.includes('Tetrino'))[1];
+    const raw = rows.find(([label]) => label.includes('Dylox'))[1];
     const [plain] = engine.parseProtocolLines(raw, 'base');
-    expect(engine.matchCatalogProduct(plain, catalog).name).toBe('Tetrino Insecticide');
+    expect(engine.matchCatalogProduct(plain, catalog).name).toBe('Dylox 420 SL T&O Insecticide');
     const [exact] = engine.parseProtocolLines(raw, 'base', { exactName: true });
-    expect(engine.matchCatalogProduct(exact, catalog).name).toBe('Tetrino Insecticide');
+    expect(engine.matchCatalogProduct(exact, catalog).name).toBe('Dylox 420 SL T&O Insecticide');
   });
 
   test('the exact-name flag is absent unless asked for (old lines parse as before)', () => {
@@ -522,9 +524,9 @@ describe('completion defaults with the v13 protocol resolved', () => {
   const julyPotassium = require('../models/migrations/20261230223000_lawn_v13_july_potassium');
   const WHOLE = {
     1: [migration.NAMES.NT],
-    2: [migration.NAMES.F24],
+    2: [F24_10],
     3: [migration.NAMES.DIM, migration.NAMES.NT],
-    4: [migration.NAMES.F24],
+    4: [F24_10],
     5: [F44_0_0],
     6: [migration.NAMES.NT],
     7: [julyPotassium.PRODUCT],
@@ -550,9 +552,10 @@ describe('completion defaults with the v13 protocol resolved', () => {
       `nov_v13_spreader_feeding|${migration.NAMES.F24}`,
       `dec_v13_spreader_feeding|${migration.NAMES.F24}`,
     ]);
+    const fed = (spec) => (spec[0] === migration.NAMES.F24 ? [F24_10, ...spec.slice(1)] : spec);
     const swapped = (spec) => (spec[0] === octoberMigration.OLD_NAME
       ? [STONEWALL_18, spec[1], spec[2], stonewallMigration.OCT_RATE, spec[4], spec[5], spec[6], { ...spec[7], ...stonewallMigration.NEW_GATES }]
-      : spec);
+      : fed(spec));
     const matrixName = (name) => (name === migration.NAMES.ART && windowKey === matrixMigration.WINDOWS.APR ? matrixMigration.HEAD : name);
     const staged = migration.PRODUCTS.filter(([key, s]) => key === windowKey && !RETIRED.has(`${key}|${s[0]}`)).map(([, s]) => swapped(s)).map((s) => ({
       productId: idOf(matrixName(s[0])), defaultInPlan: s[0] === migration.NAMES.TET ? false : s[6], gates: s[7], applicationMode: s[2], ratePer1000: s[3], rateUnit: s[4],
@@ -812,11 +815,10 @@ describe('the material-cost audit reads the gate-aware program', () => {
     expect(JSON.stringify(on)).not.toBe(JSON.stringify(off));
   });
 
-  test('the cadence report prices April by the plan: Dimension 18-0-10 at the 9x row, 24-0-11 at 12x and 6x (and May 44-0-0 polymer bridge on all)', () => {
-    const DIM = 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer';
+  test('the cadence report prices April by the plan: Stonewall 18-0-10 at the 9x row, 24-0-10 at 12x and 6x (and May 44-0-0 polymer bridge on all)', () => {
     const catalog = [
-      { id: 'f24', name: migration.NAMES.F24, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 11, cost_per_unit: 1, cost_unit: 'lb', needs_pricing: false },
-      { id: 'dim', name: DIM, aliases: [], default_rate_per_1000: 2.78, rate_unit: 'lb', analysis_n: 18, analysis_k: 10, cost_per_unit: 2, cost_unit: 'lb', needs_pricing: false },
+      { id: 'f24', name: F24_10, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 10, cost_per_unit: 1, cost_unit: 'lb', needs_pricing: false },
+      { id: 'stw18', name: STONEWALL_18, aliases: [], default_rate_per_1000: 4.04, rate_unit: 'lb', analysis_n: 18, analysis_k: 10, cost_per_unit: 2, cost_unit: 'lb', needs_pricing: false },
       { id: 'f44', name: F44_0_0, aliases: [], default_rate_per_1000: 2.27, rate_unit: 'lb', analysis_n: 44, analysis_p: 0, analysis_k: 0, needs_pricing: true },
     ];
     const lbRows = new Map([['f24', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }], ['dim', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }], ['f44', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }]]);
@@ -824,13 +826,12 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const report = withGate('true', () => auditScript.buildCadenceReport(catalog, lawnProtocols(), v13Rows));
     const monthOf = (tier, m) => report.rows.find((r) => r.track === 'st_augustine' && r.tier === tier).visits.find((v) => v.month === m);
     const selected = (result) => result.items.filter((i) => i.selected && i.product).map((i) => i.product.name);
-    expect(selected(monthOf('enhanced', 'Apr'))).toEqual([DIM]);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(4.0556, 2);
-    expect(selected(monthOf('premium', 'Apr'))).toEqual([migration.NAMES.F24]);
-    expect(selected(monthOf('standard', 'Apr'))).toEqual([migration.NAMES.F24]);
-    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75 });
-    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix.ratePer1000).toBeCloseTo(3.125, 3);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.73);
+    expect(selected(monthOf('enhanced', 'Apr'))).toEqual([STONEWALL_18]);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === STONEWALL_18).mix.ratePer1000).toBe(4.04);
+    expect(selected(monthOf('premium', 'Apr'))).toEqual([F24_10]);
+    expect(selected(monthOf('standard', 'Apr'))).toEqual([F24_10]);
+    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === F24_10).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75 });
+    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === F24_10).mix.ratePer1000).toBeCloseTo(3.125, 3);
     expect(selected(monthOf('premium', 'May'))).toEqual([F44_0_0]);
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 1, materialCost: null });
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix.ratePer1000).toBeCloseTo(2.2727, 3);
@@ -840,7 +841,7 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const catalog = Object.values(migration.NAMES).map((name, i) => ({ id: `c${i}`, name, aliases: [], default_rate_per_1000: 1, rate_unit: 'oz', needs_pricing: true }))
       .concat([{ id: 'dec', name: 'Dylox 420 SL T&O Insecticide', aliases: [], default_rate_per_1000: 1, rate_unit: 'oz', cost_per_unit: 9 }, { id: 'ace', name: 'Acelepryn Xtra', aliases: [], cost_per_unit: 9 }]);
     const result = auditScript.analyzeVisit({ trackKey: 'bermuda', track: v13.bermuda, visit: visitFor(5), products: catalog, options: { plan: 'Platinum', includePremiumOnly: true, isFirstYear: true, weedPressure: 'normal' } });
-    expect(result.items.find((i) => i.raw.startsWith('Tetrino'))?.product?.name).toBe('Tetrino Insecticide');
+    expect(result.items.find((i) => i.raw.startsWith('Dylox'))?.product?.name).toBe('Dylox 420 SL T&O Insecticide');
   });
 
   describe('rates come from the matched staged protocol row, as in the plan', () => {
@@ -848,7 +849,7 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const catalog = [
       { id: 'nt', name: N.NT, aliases: [], default_rate_per_1000: 12, rate_unit: 'fl oz', cost_per_unit: 1, needs_pricing: false },
       { id: 'stw', name: N.STW, aliases: [], default_rate_per_1000: null, rate_unit: null, cost_per_unit: 1, needs_pricing: false },
-      { id: 'f24', name: N.F24, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 11, cost_per_unit: 1, needs_pricing: false },
+      { id: 'f24', name: F24_10, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 10, cost_per_unit: 1, needs_pricing: false },
       { id: 'tet', name: N.TET, aliases: [], default_rate_per_1000: 0.367, rate_unit: 'fl oz', cost_per_unit: 1, needs_pricing: false },
     ];
     const options = { plan: 'Platinum', includePremiumOnly: true, isFirstYear: true, weedPressure: 'normal' };
@@ -866,16 +867,10 @@ describe('the material-cost audit reads the gate-aware program', () => {
 
     test('a fertilizer month derives from the visit nutrient target, not the 4.2 lb bag default', () => {
       const rows = rowsFor(2, { f24: { ratePer1000: null, rateUnit: 'lb_n', gates: {} } });
-      const mix = itemOf(analyze(2, rows), N.F24).mix;
+      const mix = itemOf(analyze(2, rows), F24_10).mix;
       expect(mix.rateSource).toBe('target_n_analysis');
       expect(mix.ratePer1000).toBeCloseTo(2.0833, 3);
-      expect(itemOf(analyze(2), N.F24).mix.ratePer1000).toBe(4.2);
-    });
-
-    test('the optional Tetrino line is not costed before a scouting decision selects it', () => {
-      const rows = rowsFor(5, { tet: { ratePer1000: 0.367, rateUnit: 'fl oz', gates: { sunnyTurfOnly: true } } });
-      expect(itemOf(analyze(5, rows), N.TET).mix).toMatchObject({ amount: null, treatedSqft: null, areaFactor: 0 });
-      expect(itemOf(analyze(5), N.TET).mix).toMatchObject({ amount: null, treatedSqft: null, areaFactor: 0 });
+      expect(itemOf(analyze(2), F24_10).mix.ratePer1000).toBe(4.2);
     });
 
     test('a spot row is not priced: no amount, as in the plan; the whole-lawn rows around it still are', () => {
@@ -883,7 +878,6 @@ describe('the material-cost audit reads the gate-aware program', () => {
       const rows = new Map([['bermuda|May', new Map([['are', { applicationMode: 'spot', ratePer1000: null, rateUnit: 'label_rate', gates: {} }], ['tet', { applicationMode: 'broadcast', ratePer1000: 0.367, rateUnit: 'fl oz', gates: {} }]])]]);
       const result = auditScript.analyzeVisit({ trackKey: 'bermuda', track: v13.bermuda, visit: visitFor(5), products: withArena, options, v13Rows: rows });
       expect(itemOf(result, matrixMigration.ARENA_OLD).mix).toBeNull();
-      expect(itemOf(result, N.TET).mix).toMatchObject({ amount: null, treatedSqft: null, areaFactor: 0 });
     });
 
     test('with the gate off the loader returns an empty row set for every track and month', async () => {
@@ -895,7 +889,7 @@ describe('the material-cost audit reads the gate-aware program', () => {
 });
 
 describe('lb_n nutrition rows derive from the visit target (v13)', () => {
-  const f24 = { id: 'f24', name: migration.NAMES.F24, analysis_n: 24, analysis_k: 11, default_rate_per_1000: 4.2, rate_unit: 'lb' };
+  const f24 = { id: 'f24', name: F24_10, analysis_n: 24, analysis_k: 10, default_rate_per_1000: 4.2, rate_unit: 'lb' };
   const dim18 = { id: 'd18', name: DIMENSION_18, analysis_n: 18, analysis_k: 10, default_rate_per_1000: 2.78, rate_unit: 'lb' };
   const rowFor = (windowMonth, name) => {
     const [, windowKey] = migration.WINDOWS.find((w) => w[0] === windowMonth);
@@ -906,7 +900,7 @@ describe('lb_n nutrition rows derive from the visit target (v13)', () => {
     product, lawnSqft: 1000, areaFactor: 1, ...engine.parseVisitNutrientTargets(visitFor(month).notes), ...engine.v13RateOptions(row),
   });
 
-  test.each([[2, 2.0833], [4, 3.125]])('24-0-11 in month %i is %f lb per 1,000 sq ft', (month, lb) => {
+  test.each([[2, 2.0833], [4, 3.125]])('24-0-10 in month %i is %f lb per 1,000 sq ft', (month, lb) => {
     const result = amountFor(f24, month, rowFor(month, migration.NAMES.F24));
     expect(result).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb' });
     expect(result.amount).toBeCloseTo(lb, 3);
@@ -996,6 +990,7 @@ describe('Blindside in the recipe', () => {
     expect(lines(visitFor(2).secondary)).toEqual([
       'Celsius WG — light weed spots only during green-up, 0.085 oz per 1,000 sq ft, alone: no Certainty and no surfactant this month',
       'Velista — mapped large patch, 0.5 to 0.7 oz per 1,000 sq ft, spring prevention pass at 2 gal per 1,000 sq ft, one pass in February on areas mapped for large patch this winter, only when the lawn\'s last large patch product was Artavia (never Velista twice in a row)',
+      expect.stringMatching(/^LESCO Crosscheck Plus — fire ant mounds only/),
     ]);
     const [parsed] = engine.parseProtocolLines(lines(visitFor(2).secondary)[0], 'conditional', { exactName: true });
     expect(parsed).toMatchObject({ scope: 'SPOT_ALLOWANCE', conditional: true });
@@ -1029,11 +1024,11 @@ describe('chinch bug trigger wording (owner 2026-10-08: the edge of a damaged pa
   test('no chinch line in the recipe states a count per square foot; the staged trigger key keeps its name', () => {
     expect(JSON.stringify(v13)).not.toMatch(/20 to 25|20-25/);
     for (const grass of V13_GRASSES) {
-      expect(v13[grass].notes.join('\n')).toContain('Where chinch bugs are found at the edge of a damaged patch, in any month: Arena first, into the thatch in 4 gal per 1,000 sq ft. Tetrino is the backup, once the lawn has had its Arena for the year');
+      expect(v13[grass].notes.join('\n')).toContain('Where chinch bugs are found at the edge of a damaged patch, in any month: Arena first, into the thatch in 4 gal per 1,000 sq ft. Dylox 420 SL is the backup, once the lawn has had its Arena for the year');
       expect(v13[grass].notes.join('\n')).not.toMatch(/float test/);
     }
     const chinch = ['Apr', 'May', 'Jun'].map((m) => lines(v13.st_augustine.visits.find((v) => v.month === m).secondary).find((l) => l.startsWith('Arena 50 WDG')));
-    const tail = ', 6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year (SiteOne: Arena S.E., Florida only)';
+    const tail = ', 6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; grubs found in the soil (look first), 8.3 g per 1,000 sq ft in 4 gal per 1,000 sq ft, watered in through the thatch; one application per lawn per year, chinch bugs and grubs together (SiteOne: Arena S.E., Florida only)';
     expect(chinch).toEqual([
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (look first)${tail}`,
       `Arena 50 WDG — chinch bugs found at the edge of a damaged patch (look first)${tail}`,
@@ -1062,7 +1057,7 @@ describe('chinch check line (owner 2026-12-31) and sugarcane mosaic virus line (
     // The recheck sits on the Arena chinch lines the way the caterpillar line carries "recheck in 7 days".
     const arenaLines = v13[grass].visits.flatMap((visit) => lines(visit.secondary)).filter((l) => l.startsWith('Arena 50 WDG \u2014 chinch'));
     expect(arenaLines).toHaveLength(7);
-    for (const line of arenaLines) expect(line).toContain('into the thatch, recheck at 5 and 12 days; one application per lawn per year');
+    for (const line of arenaLines) expect(line).toContain('into the thatch, recheck at 5 and 12 days; grubs found in the soil (look first), 8.3 g per 1,000 sq ft in 4 gal per 1,000 sq ft, watered in through the thatch; one application per lawn per year, chinch bugs and grubs together');
     expect(notes.filter((n) => n === VIRUS)).toHaveLength(1);
     expect(notes.indexOf(VIRUS)).toBe(notes.indexOf(chinch[0]) + 1);
   });
@@ -1104,10 +1099,10 @@ describe('Arena once a year at 6.2 g (owner 2026-12-26)', () => {
   test('every Arena line states 6.2 g and once a year, and so does the program note, with the yearly limit in grams', () => {
     const arena = Array.from(new Set([4, 5, 6].flatMap((m) => lines(visitFor(m).secondary).filter((l) => l.startsWith('Arena 50 WDG')))));
     expect(arena).toHaveLength(1);
-    for (const line of arena) expect(line).toContain('6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; one application per lawn per year');
+    for (const line of arena) expect(line).toContain('6.2 g per 1,000 sq ft in 4 gal per 1,000 sq ft into the thatch, recheck at 5 and 12 days; grubs found in the soil (look first), 8.3 g per 1,000 sq ft in 4 gal per 1,000 sq ft, watered in through the thatch; one application per lawn per year, chinch bugs and grubs together');
     for (const grass of V13_GRASSES) {
       const note = v13[grass].notes.find((n) => n.startsWith('Chinch bugs'));
-      expect(note).toContain('at least 4 weeks apart. Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
+      expect(note).toContain('Arena: 6.2 g per 1,000 sq ft (up to 8.3 g for heavy bugs), 1 application per lawn per year (app-enforced)');
       expect(note).toContain('yearly limit of 8.3 g per 1,000 sq ft (12.8 oz per acre)');
       expect(note).not.toContain('2(ee)');
       expect(note).not.toMatch(/never treat the same area twice/);

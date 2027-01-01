@@ -152,6 +152,17 @@ async function slotRainPlan(slots, opts = {}) {
   return { rainTierOf: wrapBookingSlotFn(policy.tierOf), isLawn24h: Boolean(policy.isLawn24h) };
 }
 
+// The same plan, started while the list is still being finished: the forecast read does not depend on which hours stay.
+// `pool` must keep its dates in the finished list. With no date the forecast covers, the finished list decides (a
+// make-room hour can be its first one). Returns async (finished list) -> plan.
+function startSlotRainPlan(pool, opts = {}) {
+  const todayYmd = etDateString(asNowDate(opts.today));
+  if (!pool.some((slot) => inRainHorizon(slot?.date, todayYmd))) return (slots) => slotRainPlan(slots, opts);
+  const started = slotRainPlan(pool, opts);
+  started.catch(() => {});
+  return () => started;
+}
+
 // An estimate's services as { name, serviceKey } for the classifier. A row's
 // display label can differ from the catalog name, so its catalog key settles
 // the identity ahead of it. In order: the verified key frozen on the line
@@ -226,6 +237,6 @@ function stampRainTiers(candidates, tierOf) {
 // Tier difference for a comparator's first key; 0 for unstamped rows.
 const rainTierDiff = (a, b) => (a.rain_tier ?? 0) - (b.rain_tier ?? 0);
 
-module.exports = { slotRainPlan, demoteByRainTier, _test: { _forecastStarts, FORECAST_BUDGET }, startCustomerRainRank, customerRainPolicy, stampRainTiers, withDisplayTier, rainTierDiff,
+module.exports = { slotRainPlan, startSlotRainPlan, demoteByRainTier, _test: { _forecastStarts, FORECAST_BUDGET }, startCustomerRainRank, customerRainPolicy, stampRainTiers, withDisplayTier, rainTierDiff,
   // The fill list's rain rule names an estimate's services as this page does (day-replan/fill-list.js).
   estimateServiceIdentities };

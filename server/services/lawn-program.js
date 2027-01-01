@@ -167,7 +167,7 @@ function visitProtocolQuery({ serviceDate, grassTrack, scheduledService }) {
 // the whole-lawn step a plan of that many applications runs INSTEAD of the visit's
 // own step (the 12x one, also the default). v13 has two: July on the 9x plan (no
 // whole-lawn product, in place of the 12x plan's 0-0-50) and April on the 9x plan
-// (LESCO Dimension 0.21% 18-0-10, 0.73 lb N, in place of the 12x plan's LESCO 44-0-0
+// (LESCO Stonewall 0.37% 18-0-10, 0.73 lb N, in place of the 12x plan's LESCO 44-0-0
 // polymer bag, 1.0 lb N; the variant's own notes carry its N rate). This is the one
 // decision of which step a visit runs; the plan, the tank sheet and the
 // completion defaults all read it. `visitsPerYear` is the plan's count, or null
@@ -200,7 +200,7 @@ function roundStepForPlan(row) {
   return lawnRounds.roundStepForVisit(row);
 }
 
-// The weed and spot products of the v13 recipe: the Celsius weed mix (Celsius, Certainty, the nonionic surfactant), Blindside in its
+// The weed and spot products of the v13 recipe: the Celsius weed mix (Celsius and the nonionic surfactant), Certainty, Blindside in its
 // place and Dismiss for sedge. Matched by name because the rows carry no weed flag; a bermuda removal row (gates.bermudaRemoval) is not one.
 const WEED_SPOT_NAME = /^(celsius|certainty|blindside|dismiss)\b|nonionic surfactant/i;
 const isWeedSpotName = (name) => WEED_SPOT_NAME.test(String(name || '').replace(/[^A-Za-z0-9/.]+/g, ' ').trim());

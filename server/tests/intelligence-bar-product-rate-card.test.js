@@ -28,8 +28,9 @@ beforeEach(() => { process.env.GATE_LAWN_V13 = 'true'; mockCatalog = [ARENA, ART
 test.each([['the office', {}], ['a technician', TECH]])('Arena in half a gallon, for %s: the program rate, 4 gal per 1,000 sq ft, once a year', async (_who, context) => {
   const result = await ask({ water_gal: 0.5 }, context);
   expect(result.name).toBe('Arena 50 WDG');
-  expect(result.uses).toHaveLength(1);
-  expect(result.uses[0]).toMatchObject({ use: 'Lawn chinch bugs (4 gal/1k)', water: '4 gal per 1,000 sq ft' });
+  expect(result.uses.map(({ use }) => use)).toEqual(['Chinch bugs', 'Grubs']);
+  expect(result.uses[1].rates).toEqual([expect.objectContaining({ rate: '8.3 g per 1,000 sq ft', amount: '1.04 g', covers_sqft: 125 })]);
+  expect(result.uses[0]).toMatchObject({ water: '4 gal per 1,000 sq ft' });
   expect(result.uses[0].rates[0]).toMatchObject({ step: 'Low', start_here: true, rate: '6.2 g per 1,000 sq ft', amount: '0.775 g', water_gal: 0.5, covers_sqft: 125 });
   expect(result.uses[0].rates.map(({ step }) => step)).toEqual(['Low', 'Medium', 'High']);
   expect(result.yearly_limit).toBe('1 application per lawn per year');
@@ -43,8 +44,8 @@ test('an area gives the amount and the water; with neither there is only the rat
 });
 
 test('each use is sized with its own water', async () => {
-  mockCatalog = [{ ...ARENA, use_site_rates: [CHINCH_USE, GRUB_USE] }];
-  const { uses } = await ask({ water_gal: 4 });
+  mockCatalog = [{ ...ARENA, name: 'Arena Pro WDG', use_site_rates: [CHINCH_USE, GRUB_USE] }];
+  const { uses } = await ask({ product_name: 'Arena Pro WDG', water_gal: 4 });
   expect(uses.map((one) => [one.use, one.rates[0].amount, one.rates[0].covers_sqft])).toEqual([['Lawn chinch bugs (4 gal/1k)', '6.2 g', 1000], ['Lawn grubs', '12.4 g', 2000]]);
 });
 

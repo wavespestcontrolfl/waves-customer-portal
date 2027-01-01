@@ -3,7 +3,7 @@
 // Lawn 9x rounds: the spring pre-emergent catch-up for a NEW customer (owner 2026-10-29, PR 4b of the rounds build).
 //
 // A rounds series joins the calendar where it finds it. A customer whose first visit lands in round 3 (Mar 15 to Apr 23) missed rounds 1
-// and 2, the two rounds that carry the spring pre-emergent, and round 3's bag is a 24-0-11 feeding with no pre-emergent in it. When that
+// and 2, the two rounds that carry the spring pre-emergent, and round 3's bag is a 24-0-10 feeding with no pre-emergent in it. When that
 // first visit finds no pre-emergent (dithiopyr or prodiamine) on the lawn's application ledger since Jan 1 of its year, the plan adds ONE
 // extra selected line: Dimension 2EW at 0.5 fl oz per 1,000 sq ft, hose, 2 gal carrier, the row of the March window. It has no nitrogen, so
 // round 3 stays at 1.0 lb N. Round 4 reads May, where Tetrino has its own spray: no catch-up there, nor in any other round.
