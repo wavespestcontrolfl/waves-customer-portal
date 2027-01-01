@@ -47,7 +47,7 @@ const isCounterStore = (name) => COUNTER_STORE.test(name || '');
 /** Product id -> the counter store it is bought at ({ name, website }), only where it has one. No price. */
 async function counterStoresFor(ids, { now = new Date() } = {}) {
   if (!ids.length) return new Map();
-  const products = await readPlanProducts({ ids, now });
+  const products = await readPlanProducts({ ids, now, deals: false });
   const stores = await readStores(products);
   const pairs = ids.map((id) => [id, stores.get(String(storeIdOf(products.get(String(id)))))]).filter(([, store]) => isCounterStore(store?.name));
   return new Map(pairs.map(([id, { name, website }]) => [id, { name, website }]));
@@ -80,7 +80,7 @@ async function readCartLines(query, { now = new Date(), viewer = OFFICE } = {}) 
 async function linesFor(rows, { now = new Date(), viewer = OFFICE } = {}) {
   const ids = [...new Set(rows.map((row) => String(row.product_id)))];
   if (!ids.length) return [];
-  const [products, orders] = await Promise.all([readPlanProducts({ ids, now }), orderStateFor(ids, viewer)]);
+  const [products, orders] = await Promise.all([readPlanProducts({ ids, now, deals: false }), orderStateFor(ids, viewer)]);
   const stores = await readStores(products);
   return rows.map((row) => {
     const product = products.get(String(row.product_id));
