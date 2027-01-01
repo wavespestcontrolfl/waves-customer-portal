@@ -15,7 +15,7 @@ Safety comes first: money and customer-message buttons stay locked until the dat
 
 | Rule | Check |
 | --- | --- |
-| 1 and 3, requests | `npm run qa:e2e`, step `screens-open-with-few-requests`, in the full tests before every merge. It opens every admin screen in `client/src/App.jsx` and the main customer pages, and fails over 3 requests or a repeated one. What the admin menu asks for on every screen is not counted. |
+| 1 and 3, requests | `npm run qa:e2e`, step `screens-open-with-few-requests`, in the full tests before every merge. It opens every admin screen in `client/src/App.jsx` and the main customer pages, and fails over 3 requests, on a repeated one, or when a read fails. What the admin menu asks for on every screen is not counted. |
 | 1, loading | `server/tests/loading-screen-ratchet.test.js` |
 | 1 and 5, live | The server log line `[admin-timing] slow request` names the lookups, the time and `longestStallMs`. Admin and technician requests only. |
 | The rest | The reviewer, from `AGENTS.md` |

@@ -29,11 +29,23 @@ function customerScreens(fixture) {
   ];
 }
 
+// The only reads that may fail, because of how the test app is set up. Any other failed read fails the step.
+const OFF_IN_TEST_APP = new Set([
+  // The feature's switch is off.
+  '404 /api/photo-id', '404 /api/portal-messages/unread-count', '404 /api/admin/rate-review/batches',
+  '404 /api/admin/social-videos', '404 /api/tech/walkup-estimates/mine',
+  // Only the owner may read it, and the test admin is not the owner.
+  '403 /api/admin/banking/cash-today', '403 /api/admin/banking/cash-forecast/inputs', '403 /api/admin/dashboard/cash-runway',
+  '403 /api/admin/claude-access',
+  // The outside service is blocked.
+  '500 /api/admin/banking/balance', '503 /api/admin/dispatch/storm-warnings',
+]);
+
 // The requests one screen sends, less those the menu and header send on every screen.
 async function requestsOf(context, address, shell = []) {
   const page = await context.newPage();
   const sent = [];
-  const refused = [];
+  const failed = [];
   const waiting = new Set();
   let lastAt = Date.now();
   page.on('request', (request) => {
@@ -46,19 +58,22 @@ async function requestsOf(context, address, shell = []) {
   const answered = (request) => { if (waiting.delete(request)) lastAt = Date.now(); };
   // Not 'requestfinished': it never comes when the page leaves a refused answer unread.
   page.on('response', (response) => {
+    if (waiting.has(response.request()) && response.status() >= 400) failed.push(`${response.status()} ${new URL(response.url()).pathname}`);
     answered(response.request());
-    if ([401, 429].includes(response.status())) refused.push(response.url());
   });
-  page.on('requestfailed', answered);
+  page.on('requestfailed', (request) => {
+    if (waiting.has(request)) failed.push(`no answer ${new URL(request.url()).pathname}`);
+    answered(request);
+  });
   try {
     await page.goto(address, { waitUntil: 'load' });
     const end = Date.now() + LONGEST_MS;
     lastAt = Date.now();
     while (Date.now() < end && (waiting.size || Date.now() - lastAt < QUIET_MS)) await page.waitForTimeout(100);
     assert.deepEqual([...waiting].map((request) => request.url()), [], `${address} still waits for an answer`);
-    // A login page or a refused read asks for little, and must never pass as a fast screen.
+    // A login page or a failed read asks for little, and must never pass as a fast screen.
     assert.equal(new URL(page.url()).pathname, new URL(address).pathname, `${address} did not open`);
-    assert.deepEqual(refused, [], `${address} was refused`);
+    assert.deepEqual(failed.filter((read) => !OFF_IN_TEST_APP.has(read)), [], `${address} had reads that failed`);
   } finally { await page.close(); }
   const left = [...shell];
   return sent.filter((request) => {
@@ -103,7 +118,7 @@ async function measure(screens, results) {
       // A slow moment can make a screen read again. Only a screen that is over twice fails.
       if (problemsOf(name, sent, known[name]).length) {
         const again = await requestsOf(context, address, shell);
-        if (again.length < sent.length) sent = again;
+        if (!problemsOf(name, again, known[name]).length) sent = again;
       }
       results[name] = sent;
     }
