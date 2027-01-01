@@ -248,7 +248,7 @@ describe("Invoice foundation workflow preservation", () => {
     await dialog.findByText("Record payment failed: Payment unavailable");
     expect(dialog.getByLabelText("Note (optional)")).toHaveValue("Keep this payment note");
     expect(dialog.getByRole("switch", { name: /Send receipt now/ })).not.toBeChecked();
-    expect(requests.find(request => request.key === key).body).toEqual({ method: "zelle", reference: "SYNTHETIC-123", note: "Keep this payment note", sendReceipt: false });
+    expect(requests.find(request => request.key === key).body).toEqual({ method: "zelle", reference: "SYNTHETIC-123", note: "Keep this payment note", totalSeen: 120, sendReceipt: false });
   });
 
   it("does not show a failed credit read as zero credit; retry restores the form and preserves a failed-save draft", async () => {
@@ -1390,7 +1390,7 @@ describe("Part payments (GATE_PARTIAL_PAYMENTS)", () => {
     overrides.set(key, () => response({ ok: true, invoice: rows[0], receipt: null, partial: { amount: 45.5, remaining: 74.5 } }));
     fireEvent.click(dialog.getByRole("button", { name: "Record part payment", exact: true }));
     await waitFor(() => expect(screen.queryByRole("dialog", { name: "Add payment" })).not.toBeInTheDocument());
-    expect(requests.find(request => request.key === key).body).toEqual({ method: "cash", amount: 45.5, owedSeen: 120, sendReceipt: false });
+    expect(requests.find(request => request.key === key).body).toEqual({ method: "cash", amount: 45.5, owedSeen: 120, totalSeen: 120, sendReceipt: false });
     expect(await screen.findByText("Part payment recorded · $74.50 still owed")).toBeInTheDocument();
   });
 
