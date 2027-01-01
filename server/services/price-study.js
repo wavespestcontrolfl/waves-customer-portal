@@ -191,7 +191,7 @@ function serviceRow(own, visits, name) {
 /** The name of its Margins row. An old one-time estimate can have only the name of the service family, which alone would read as its plans. */
 function marginsName({ service, name, per }) {
   if (per === 'month') return `Recurring ${KINDS[service].toLowerCase()}`;
-  return name === SERVICE_LINE_LABELS[service] ? `One-time ${KINDS[service].toLowerCase()}` : lineOf(name).of.replace(/^Recurring /, 'One-time ');
+  return name === SERVICE_LINE_LABELS[service] ? `One-time ${(KINDS[service] || name).toLowerCase()}` : lineOf(name).of.replace(/^Recurring /, 'One-time ');
 }
 
 /** One name for each row. Two jobs of one Margins row are two prices here, so each of them keeps its own, and still says it is one-time. */

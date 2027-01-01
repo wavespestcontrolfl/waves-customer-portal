@@ -301,6 +301,12 @@ postgres('the price check (live Postgres)', () => {
     expect(await names()).toEqual({ 'pest:month': 'Recurring pest', 'pest control:once': 'Pest control, one time', 'one-time pest control:once': 'One-time pest control' });
   });
 
+  test('lists old one-time estimates of a service that Margins has no row for', async () => {
+    const bare = { estimate_data: { inputs: { homeSqFt: 2000, leadServiceInterest: 'Bed Weed Control' } }, service_interest: 'Bed Weed Control' };
+    for (let i = 0; i < 4; i += 1) await estimate(0, 'accepted', { ...bare, onetime_total: 99 });
+    expect((await study()).services.map(({ name }) => name)).toContain('One-time bed weed control');
+  });
+
   test('says nothing while there is not enough to say', async () => {
     await estimate(40, 'accepted');
     expect(await runPriceStudyMonthly({ now: NOW })).toEqual({ found: 0 });
