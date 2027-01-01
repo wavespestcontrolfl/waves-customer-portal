@@ -4,6 +4,14 @@
   "buyerRate": 35,
   "reconciled": true,
   "total": { "billed": 20000 },
+  "siteOne": {
+    "known": true, "stops": 14, "untimed": 1, "minutes": 150, "driveMinutes": 190, "miles": 92, "yours": { "labor": 52.5, "drive": 88.1, "van": 30.4, "cost": 171 }, "buyer": { "labor": 87.5, "drive": 110.83, "van": 0, "cost": 198.33 },
+    "months": [
+      { "month": "2026-10", "days": 20, "noGps": 20, "stops": null, "yours": null, "buyer": null },
+      { "month": "2026-11", "days": 20, "noGps": 3, "stops": 5, "untimed": 1, "minutes": 50, "driveMinutes": 70, "miles": 32, "yours": { "labor": 17.5, "drive": 30.1, "van": 10.4, "cost": 58 }, "buyer": { "labor": 29.17, "drive": 40.83, "van": 0, "cost": 70 } },
+      { "month": "2026-12", "days": 20, "noGps": 0, "stops": 9, "untimed": 0, "minutes": 100, "driveMinutes": 120, "miles": 60, "yours": { "labor": 35, "drive": 58, "van": 20, "cost": 113 }, "buyer": { "labor": 58.33, "drive": 70, "van": 0, "cost": 128.33 } }
+    ]
+  },
   "ads": [{ "name": "Google Ads", "spend": 115.3 }, { "name": "Google Local Services", "spend": 184.7 }],
   "office": {
     "month": "2026-11",

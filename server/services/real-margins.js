@@ -29,6 +29,7 @@ const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { syncedAdSpend } = require('./lead-attribution');
+const { siteOneLine } = require('./siteone-runs');
 const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
@@ -446,6 +447,8 @@ async function readMargins(db, months, now) {
     total,
     office: await officeLine(db, visits, from, buyerRate),
     ads: await adLines(db, from, to),
+    // Yesterday is the last day whose trips are linked.
+    siteOne: await siteOneLine(db, { from, to: etDateString(addETDays(now, -1)), days: visits.map((visit) => visit.day), buyerRate, cardCents, cardsOf: (ids) => cardsByTechnician(db, ids, to) }),
     leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
   };

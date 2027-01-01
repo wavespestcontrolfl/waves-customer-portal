@@ -172,6 +172,33 @@ it("says $0 when no ads ran", async () => {
   expect(screen.queryByRole("button", { name: /^Ads/ })).not.toBeInTheDocument();
 });
 
+it("gives the SiteOne trips a line of their own, and says which months have no GPS", async () => {
+  show();
+  const runs = within(await screen.findByRole("group", { name: "Store runs" }));
+  const row = runs.getByRole("button", { name: /^SiteOne/ });
+  expect(row).toHaveTextContent("SiteOne14 stops1 month without GPS$171$198");
+  fireEvent.click(row);
+  const lines = row.closest('[role="group"]');
+  expect(lines).toHaveTextContent("Labor3 hours at the store$53$88Driving92 miles$88$111VanVan cost card$30In labor");
+  expect(lines).toHaveTextContent("OctoberNo GPS");
+  expect(lines).toHaveTextContent("November5 stops, 1 without a time, 3 work days without GPS$58$70");
+  expect(lines).toHaveTextContent("December9 stops$113$128");
+});
+
+it("shows no SiteOne amount when nothing was tracked, and no line before the first work day", async () => {
+  const siteOne = { ...fixture.siteOne, known: false, stops: 0, months: [fixture.siteOne.months[0]] };
+  adminFetch.mockImplementation(() => answer({ ...fixture, siteOne }));
+  const { unmount } = show();
+  const row = await screen.findByRole("button", { name: /^SiteOne/ });
+  expect(row).toHaveTextContent("SiteOneNo GPS");
+  expect(row).not.toHaveTextContent("$");
+  unmount();
+  adminFetch.mockImplementation(() => answer({ ...fixture, siteOne: { ...siteOne, months: [] } }));
+  show();
+  await screen.findByRole("group", { name: "Cost of free visits" });
+  expect(screen.queryByText("SiteOne")).not.toBeInTheDocument();
+});
+
 it("says when the services do not add up to the job costs", async () => {
   adminFetch.mockImplementation(() => answer({ ...fixture, reconciled: false }));
   show();
