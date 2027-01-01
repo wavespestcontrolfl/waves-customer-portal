@@ -36,7 +36,7 @@ it.each([
   ['Equipment', EquipmentTab, 'Synthetic Sprayer', 'Add equipment'],
   ['Expenses', ExpensesTab, `Synthetic ${YEAR}`, 'Add expense'],
   ['Filings', FilingCalendarTab, 'Synthetic filing', null],
-  ['Mileage', MileageTab, 'Synthetic Shop', '+ Add'],
+  ['Mileage', MileageTab, 'Synthetic Shop', 'Add trip'],
 ])('%s keeps its frame on a first load, and opens again on its last rows, locked until the server answers', async (_, Tab, text, button) => {
   waiting = [];
   render(<Tab />);

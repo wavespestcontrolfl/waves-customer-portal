@@ -36,6 +36,7 @@ const { stampSameDayFee } = require('./same-day-fee');
 const { DEAD_RODENT_NAMES, deadRodentKeyForText } = require('./pricing-engine/dead-rodent-lines');
 const { assertAssignableTechnician, shiftExcluding, NOT_ASSIGNABLE } = require('./technician-eligibility');
 const estimateSlotAvailability = require('./estimate-slot-availability');
+const { isBedWeedPlan } = require('../utils/bed-weed-plan-identity');
 const { addETDays, etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { splitSignedSlotId, verifySlotOffer, isRealCalendarDate, CAPACITY_OFFER_POLICY, MAKE_ROOM_OFFER_POLICY } = require('../utils/slot-offer-token');
@@ -315,6 +316,7 @@ function classifierStableServiceType(linkName, canonicalLabel) {
 function serviceKeyForLabel(value = '') {
   const raw = String(value || '').toLowerCase();
   if (/pest|roach|ant|spider|perimeter|general/.test(raw)) return 'pest_control';
+  if (isBedWeedPlan(raw)) return 'bed_weed_control';
   if (/lawn|turf|fertili[sz]|weed|fungus|chinch/.test(raw)) return 'lawn_care';
   if (/mosquito/.test(raw)) return 'mosquito';
   if (/tree|shrub|ornamental/.test(raw)) return 'tree_shrub';
@@ -383,6 +385,8 @@ function treeShrubServiceTypeFromVisits(visitsPerYear) {
   return 'Tree & Shrub';
 }
 
+const ONE_NAME_SERVICES = { ...DEAD_RODENT_NAMES, foam_recurring: 'Recurring Termite Foam Service', bed_weed_control: 'Bed Weed Control' };
+
 function canonicalServiceTypeForProfile(serviceProfile = {}, fallback = 'Estimate service', opts = {}) {
   // The SAME row the catalog stamp picks (catalogLinkForProfile): the label
   // and the catalog identity of one appointment never name different services.
@@ -412,13 +416,12 @@ function canonicalServiceTypeForProfile(serviceProfile = {}, fallback = 'Estimat
   // keeps the unique "Termite Bait" short-name lookup that already worked;
   // the canonical name comes from the engine-key link (codex #3485 r1 P1).
   if (key === 'termite_bait') return 'Termite Bait';
-  if (key === 'foam_recurring') return 'Recurring Termite Foam Service';
   if (key === 'foam_drill') return 'Termite Foam Service';
   if (key === 'palm_injection') return 'Palm Injection';
   if (key === 'rodent_trapping') return 'Rodent Trapping Service';
   if (key === 'rodent_exclusion') return 'Rodent Exclusion Service';
   if (key === 'rodent_sanitation') return 'Rodent Sanitation Service';
-  if (DEAD_RODENT_NAMES[key]) return DEAD_RODENT_NAMES[key];
+  if (ONE_NAME_SERVICES[key]) return ONE_NAME_SERVICES[key];
   if (key === 'rodent_bait') return 'Rodent Bait';
   return cappedServiceType(fallback);
 }
@@ -464,6 +467,11 @@ function canonicalServiceTypeForProfile(serviceProfile = {}, fallback = 'Estimat
 // finite visit counts map; an unknown cadence stays unlinked (fail open).
 const CADENCE_FAMILY_KEYS = new Set(['pest_control', 'lawn_care', 'mosquito', 'tree_shrub']);
 
+const CATALOG_KEY_BY_VISITS = {
+  mosquito: { 12: 'mosquito_monthly', 9: 'mosquito_seasonal' },
+  tree_shrub: { 9: 'tree_shrub_6week', 6: 'tree_shrub_program', 4: 'tree_shrub_quarterly' },
+  bed_weed_control: { 6: 'bed_weed_control' },
+};
 function cadenceCatalogKeyForProfile(primary, isOneTime) {
   if (isOneTime || !primary) return null;
   // Commercial plans collapse to the residential categories in the slot
@@ -499,18 +507,7 @@ function cadenceCatalogKeyForProfile(primary, isOneTime) {
     if (visits === 4) return 'lawn_care_quarterly';
     return null;
   }
-  if (key === 'mosquito') {
-    if (visits === 12) return 'mosquito_monthly';
-    if (visits === 9) return 'mosquito_seasonal';
-    return null;
-  }
-  if (key === 'tree_shrub') {
-    if (visits === 9) return 'tree_shrub_6week';
-    if (visits === 6) return 'tree_shrub_program';
-    if (visits === 4) return 'tree_shrub_quarterly';
-    return null;
-  }
-  return null;
+  return CATALOG_KEY_BY_VISITS[key]?.[visits] || null;
 }
 
 const ONE_TIME_LAWN_CATALOG_KEYS = new Set(ONE_TIME_LAWN_KEYS);

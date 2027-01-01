@@ -562,12 +562,14 @@ function withSelfServeNotice(elig, svc, now = new Date()) {
 // One column list for every loader of this page's visit row: the token route
 // (loadByToken) and the id loader the texting AI's offers use (loadById), so
 // both read the visit through exactly the same booked-property COALESCEs.
+// A list of values reads them all (loadByIds).
 function selectSvc(column, value, database = db) {
+  const many = Array.isArray(value);
   return database('scheduled_services as s')
     .leftJoin('customers as c', 's.customer_id', 'c.id')
     .leftJoin('services as sv', 's.service_id', 'sv.id')
-    .where(column, value)
-    .first(
+    [many ? 'whereIn' : 'where'](column, value)
+    [many ? 'select' : 'first'](
       's.id',
       's.customer_id',
       's.technician_id',
@@ -634,6 +636,8 @@ async function loadByToken(token) {
 async function loadById(id, database = db) {
   return selectSvc('s.id', id, database);
 }
+
+const loadByIds = (ids) => selectSvc('s.id', ids);
 
 // The page's own GET verdict (account state, eligibility incl. grouped
 // visits, then the self-serve move notice window) as one call — the texting
@@ -1137,9 +1141,12 @@ router.get('/:token', async (req, res, next) => {
     const limited = applyDriveLimit(svc, elig, applyMoveLimit(limit, availability, availability, range));
     availability = limited.availability;
     const nextVisit = await loadNextVisitShift(svc, availability);
+    const linked = await require('../services/linked-visits-customer').pageOffer(svc, req.query.day);
 
     return res.json({
       ...base,
+      // The jobs that are one visit with this one. None, or the gate off: key omitted.
+      ...linked,
       weatherMove,
       // Not a handed-off visit: keys omitted.
       ...pickFields,
@@ -1335,7 +1342,9 @@ async function buildReplayResponse(svc, date, startTime) {
   };
 }
 
-router.post('/:token', commitLimiter, async (req, res, next) => {
+// "Move both" and "only this one" for a visit that is one visit with others that day: 'both' ends there, 'one' comes on here.
+const linkedChoice = (req, res, next) => require('../services/linked-visits-customer').commitChoice(req, res, next);
+router.post('/:token', commitLimiter, linkedChoice, async (req, res, next) => {
   if (!TOKEN_RE.test(req.params.token || '')) {
     return res.status(404).json({ error: 'Not found' });
   }
@@ -1863,7 +1872,10 @@ module.exports.requestBoxPreGuard = requestBoxPreGuard;
 module.exports._internals = {
   TOKEN_RE,
   loadById,
+  loadByIds,
+  loadByToken,
   pageEligibility,
+  assertMoveLimitAllows,
   bookingRange,
   rescheduleEligibleDateFor,
   applyMoveLimit,

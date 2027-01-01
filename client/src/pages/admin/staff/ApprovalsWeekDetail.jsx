@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import { Badge, Button, Table, TBody, TD, TH, THead, TR, UiSurface } from "../../../components/ui";
-import { STATUS_TONE, dayWords, entryDay, fmt, fmtHrs, sentenceCase, timeRange, unpaidMinutesOf } from "./staffShared";
+import { PHONE_HIDDEN, STATUS_TONE, dayWords, entryDay, fmt, fmtHrs, sentenceCase, timeRange, unpaidMinutesOf } from "./staffShared";
 
 // One tech's week on the Approvals tab: a card for each day up to 1100px, then
 // the entries the office can act on, each with its own short buttons.
@@ -11,17 +11,20 @@ const needsReview = (e) => Boolean(e.auto_closed_at && !e.auto_close_reviewed_at
 function DayTable({ dailies }) {
   // The Lunch column appears only when a day in this week has one.
   const showLunch = dailies.some((d) => d.no_lunch || unpaidMinutesOf(d) > 0);
+  // So does the Overtime column.
+  const showOvertime = dailies.some((d) => parseFloat(d.overtime_minutes) > 0);
   return (
     <Table aria-label="Daily breakdown" layout="records">
       <THead>
         <TR>
           <TH>Date</TH><TH align="right">Shift</TH>{showLunch && <TH>Lunch</TH>}
-          <TH align="right">Jobs</TH><TH align="right">OT</TH><TH align="right">Revenue</TH><TH>Status</TH>
+          <TH align="right">Jobs</TH>{showOvertime && <TH align="right">Overtime</TH>}<TH align="right">Revenue</TH><TH>Status</TH>
         </TR>
       </THead>
       <TBody>
         {dailies.map((d) => {
           const unpaid = unpaidMinutesOf(d);
+          const overtime = parseFloat(d.overtime_minutes) > 0;
           return (
             <TR key={d.id}>
               <TD className="font-medium">{dayWords(d.work_date)}</TD>
@@ -35,9 +38,11 @@ function DayTable({ dailies }) {
                 </TD>
               )}
               <TD nums align="right" data-label="Jobs">{d.job_count || 0}</TD>
-              <TD nums align="right" data-label="OT">
-                <span className={parseFloat(d.overtime_minutes) > 0 ? "font-semibold text-warn-fg" : "text-ink-secondary"}>{fmtHrs(d.overtime_minutes)}</span>
-              </TD>
+              {showOvertime && (
+                <TD nums align="right" data-label="Overtime" className={overtime ? "" : PHONE_HIDDEN}>
+                  <span className={overtime ? "font-semibold text-warn-fg" : "text-ink-secondary"}>{overtime ? fmtHrs(d.overtime_minutes) : "--"}</span>
+                </TD>
+              )}
               <TD nums align="right" data-label="Revenue">{fmt(d.revenue_generated)}</TD>
               <TD data-label="Status"><Badge tone={STATUS_TONE[d.status || "pending"]}>{sentenceCase(d.status || "pending")}</Badge></TD>
             </TR>

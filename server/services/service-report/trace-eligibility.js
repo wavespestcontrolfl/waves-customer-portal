@@ -193,6 +193,7 @@ const SERVICE_KEY_RULES = {
   area_addon_fire_ant_yard: { eligible: true, variant: 'outline', captionKey: 'lawnCoverage' },
   area_addon_lawn_insect_preventive: { eligible: true, variant: 'outline', captionKey: 'lawnCoverage' },
   area_addon_bed_pre_emergent: { eligible: false, reason: 'localized_treatment_lane' },
+  bed_weed_control: { eligible: false, reason: 'localized_treatment_lane' },
   area_addon_lawn_insect_spot: { eligible: false, reason: 'localized_treatment_lane' },
   area_addon_hardscape_weed: { eligible: false, reason: 'localized_treatment_lane' },
   area_addon_web_sweep: { eligible: false, reason: 'localized_treatment_lane' },

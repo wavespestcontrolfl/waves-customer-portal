@@ -18,7 +18,7 @@ const pick = (from, keys) => Object.fromEntries(keys.map((key) => [key, from[key
 
 /** Whether this finished visit looks like one with products, so its card has its place before the answer is in. The server decides. */
 export const mayHaveProducts = ({ status, serviceType, scheduledDate }) => status === 'completed'
-  && /\b(pest|lawn)\b/i.test(serviceType || '') && !NO_PRODUCTS.test(serviceType) && String(scheduledDate || '').slice(0, 10) >= FIRST_DAY;
+  && /\b(pest|lawn)\b|^bee\s*\/\s*wasp nest removal( service)?$/i.test(serviceType || '') && !NO_PRODUCTS.test(serviceType) && String(scheduledDate || '').slice(0, 10) >= FIRST_DAY;
 
 /** What was recorded for a line: "¾ gal · 0.3 fl oz", "10 g", or '' when no amount was. Gallons only worked out from an amount were never sprayed as such. */
 export function recordedAmount(line) {

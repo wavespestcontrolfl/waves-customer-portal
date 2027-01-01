@@ -556,18 +556,26 @@
     }
   },
   "area_addon_bed_pre_emergent": {
-    "outcome": "One pre-emergent weed-control application to your landscape beds.",
+    "outcome": "One weed control treatment for your landscape beds.",
     "includes": [
-      "Pre-emergent applied to your landscape beds, up to {Area}",
+      "Weeds already up are sprayed, and stay standing while they die",
+      "Granules that stop new weeds, in beds up to {Area}",
       "{Visit}",
       "Treatment documented in your service report"
     ],
     "assurance": null,
     "terms": "One application. Pay on service day. No recurring schedule, no tier discount.",
+    "aiTitle": "Priced from the size of your beds",
+    "aiBody": "Your price is set by the size of your landscape beds.",
+    "askChips": [
+      "What precautions should I follow for pets and children?",
+      "When am I charged?",
+      "What happens after approval?"
+    ],
     "hero": {
-      "eyebrow": "Your bed pre-emergent weed control",
-      "h1": "Hello {first}, your bed pre-emergent weed control quote is ready!",
-      "sub": "One pre-emergent application to your landscape beds, priced from the bed area — approve online and pick a day. Licensed & insured."
+      "eyebrow": "Your bed weed control",
+      "h1": "Hello {first}, your bed weed control quote is ready!",
+      "sub": "One weed control treatment for your landscape beds, priced from the bed area — approve online and pick a day. Licensed & insured."
     }
   },
   "area_addon_lawn_insect_spot": {

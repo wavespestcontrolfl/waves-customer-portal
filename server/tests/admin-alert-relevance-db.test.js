@@ -25,7 +25,7 @@ const DAY = 24 * 60 * 60 * 1000;
 maybeDescribe('alert relevance re-arm (live Postgres)', () => {
   let db;
   let relevance;
-  const made = { notifications: [], message_drafts: [], sms_log: [], call_log: [], emails: [], scheduled_services: [], invoices: [], estimates: [], leads: [], customers: [] };
+  const made = { notifications: [], message_drafts: [], sms_log: [], call_log: [], emails: [], reschedule_log: [], scheduled_services: [], invoices: [], estimates: [], leads: [], customers: [] };
 
   beforeAll(() => {
     db = require('../models/db');
@@ -33,7 +33,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
   });
   afterAll(async () => {
     if (made.notifications.length) await db('audit_log').where({ resource_type: 'notification' }).whereIn('resource_id', made.notifications).del();
-    for (const table of ['notifications', 'message_drafts', 'sms_log', 'call_log', 'emails', 'scheduled_services', 'invoices', 'leads', 'estimates', 'customers']) {
+    for (const table of ['notifications', 'message_drafts', 'sms_log', 'call_log', 'emails', 'reschedule_log', 'scheduled_services', 'invoices', 'leads', 'estimates', 'customers']) {
       if (made[table].length) await db(table).whereIn('id', made[table]).del();
     }
     await db.destroy();
@@ -1463,66 +1463,18 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       for (const open of [textedBefore, reFormed, untouched]) expect(await state(open)).toBeNull();
     }, 30000);
 
-    test('text-note bells (owner 2026-11-02): a person\'s text that reached the customer AND a visit of theirs completed after the bell close it, on any ET day; either alone, contact or a visit from before the bell, a visit that never ran, another customer\'s visit on the same phone and the older failure bell do not', async () => {
-      const now = new Date();
-      const bellAt = mins(now, -60 * 24 * 10);
-      const WENT = 'Answered, and a visit after the text is done';
-      let phoneN = 8701;
-      const noteFor = async (over = {}) => {
-        const phone = `+1555555${phoneN += 1}`;
-        const customer = await customerWith(phone);
-        const smsLog = await insert('sms_log', { direction: 'inbound', from_phone: phone, to_phone: BIZ, customer_id: customer.id, message_body: 'The gate code changed.',
-          message_type: 'customer_reply', status: 'received', twilio_sid: sid('SMN'), created_at: mins(bellAt, -1) });
-        const row = await bell({ category: 'alert', link: `/admin/customers?customerId=${customer.id}&tab=comms`, created_at: bellAt,
-          metadata: { triggerKey: 'sms_operational_exception', dedupeKey: `sms-property-instructions:${smsLog.id}`, doneWhen: 'text_note_checked', customerId: customer.id, sms_log_id: smsLog.id, ...over } });
-        return { customer, phone, row };
-      };
-      const visitFor = (c, completedAt, status = 'completed') => insert('scheduled_services', { customer_id: c.customer.id, scheduled_date: etDateString(completedAt),
-        service_type: 'General Pest Control', status, completed_at: completedAt, created_at: mins(bellAt, -60 * 24 * 7) });
-      const state = async (c) => { const r = await get(c.row.id); return r.done_at ? [r.done_by, r.resolution] : null; };
-
-      const both = await noteFor();
-      const bothLater = await noteFor();
-      const textOnly = await noteFor();
-      const visitOnly = await noteFor();
-      const textBefore = await noteFor();
-      const visitBefore = await noteFor();
-      const cancelled = await noteFor();
-      const automated = await noteFor();
-      const sharedPhone = await noteFor();
-      const failure = await noteFor({ doneWhen: undefined, triggerKey: 'sms_operational_failure' });
-      failure.row = await bell({ category: 'alert', created_at: bellAt, metadata: { triggerKey: 'sms_operational_failure', dedupeKey: `sms-operations-failed:${failure.row.id}`, customerId: failure.customer.id } });
-
-      await staffText(both.customer, both.phone, mins(bellAt, 20));
-      await visitFor(both, mins(bellAt, 60 * 24 * 3));
-      await staffText(bothLater.customer, bothLater.phone, mins(bellAt, 60 * 24 * 4));
-      await visitFor(bothLater, mins(bellAt, 60 * 24 * 5));
-      await staffText(textOnly.customer, textOnly.phone, mins(bellAt, 20));
-      await visitFor(visitOnly, mins(bellAt, 60 * 24 * 3));
-      await staffText(textBefore.customer, textBefore.phone, mins(bellAt, -20));
-      await visitFor(textBefore, mins(bellAt, 60 * 24 * 3));
-      await staffText(visitBefore.customer, visitBefore.phone, mins(bellAt, 20));
-      await visitFor(visitBefore, mins(bellAt, -60 * 24));
-      await staffText(cancelled.customer, cancelled.phone, mins(bellAt, 20));
-      await visitFor(cancelled, mins(bellAt, 60 * 24 * 3), 'cancelled');
-      // An automated text is not a person's answer.
-      await staffText(automated.customer, automated.phone, mins(bellAt, 20), { message_type: 'appointment_reminder', metadata: JSON.stringify({}) });
-      await visitFor(automated, mins(bellAt, 60 * 24 * 3));
-      // Another customer on the same phone: their visit and the text to this customer's id are judged by customer id only.
-      await staffText(sharedPhone.customer, sharedPhone.phone, mins(bellAt, 20));
-      await visitFor({ customer: await customerWith(sharedPhone.phone) }, mins(bellAt, 60 * 24 * 3));
-      await staffText(failure.customer, failure.phone, mins(bellAt, 20));
-      await visitFor(failure, mins(bellAt, 60 * 24 * 3));
-
-      // Closes the two with both facts, leaves every other open.
+    test('a text-note bell stays open after a person answered and the visit was done: neither saves the note (owner 2027-01-01)', async () => {
+      const bellAt = mins(new Date(), -60 * 24 * 10);
+      const phone = '+15555558701';
+      const customer = await customerWith(phone);
+      const row = await bell({ category: 'alert', link: `/admin/customers?customerId=${customer.id}&tab=comms`, created_at: bellAt,
+        metadata: { triggerKey: 'sms_operational_exception', dedupeKey: `sms-property-instructions:${customer.id}`, doneWhen: 'text_note_checked', customerId: customer.id } });
+      await staffText(customer, phone, mins(bellAt, 20));
+      const completedAt = mins(bellAt, 60 * 24 * 3);
+      await insert('scheduled_services', { customer_id: customer.id, scheduled_date: etDateString(completedAt),
+        service_type: 'General Pest Control', status: 'completed', completed_at: completedAt, created_at: mins(bellAt, -60 * 24 * 7) });
       await sweep();
-      expect(await state(both)).toEqual(['relevance', WENT]);
-      expect(await state(bothLater)).toEqual(['relevance', WENT]);
-      for (const open of [textOnly, visitOnly, textBefore, visitBefore, cancelled, automated, sharedPhone, failure]) expect(await state(open)).toBeNull();
-      // The visit completes later for the text-only customer: that closes it on the next sweep.
-      await visitFor(textOnly, mins(now, -5));
-      await sweep();
-      expect(await state(textOnly)).toEqual(['relevance', WENT]);
+      expect((await get(row.id)).done_at).toBeNull();
     }, 60000);
 
     describe('a staff action answers a text', () => {
@@ -1530,10 +1482,17 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       let invoiceN = 0;
       const BOOKED = 'A visit was booked';
       const PAID = 'A payment was recorded';
+      const MOVED = 'The visit was moved';
       const visitRow = (customer, over = {}) => insert('scheduled_services', { customer_id: customer.id, scheduled_date: etDateString(new Date()),
         service_type: 'Lawn Care Re-Service', status: 'pending', source_action: 'admin_manual', is_callback: true, ...over });
       const invoiceRow = (customer, over = {}) => insert('invoices', { token: `f1-${Date.now()}-${invoiceN}`, invoice_number: `F1-${Date.now()}-${invoiceN += 1}`, customer_id: customer.id,
         status: 'paid', total: 108, payment_method: 'zelle', ...over });
+      // The office moved a visit that was already booked; `log` changes what the move's own record says.
+      const moved = async (customer, t0, { at = 10, status = 'pending', ...log } = {}) => {
+        const visit = await visitRow(customer, { created_at: mins(t0, -60 * 24 * 30), status });
+        return insert('reschedule_log', { scheduled_service_id: visit.id, customer_id: customer.id, original_date: '2026-12-20', new_date: '2026-12-22',
+          reason_code: 'admin', initiated_by: 'admin', created_at: mins(t0, at), ...log });
+      };
       // One customer with a text 6 hours ago; `act(customer, t0)` adds the staff action under test.
       const scenario = async (act) => {
         const t0 = mins(new Date(), -360);
@@ -1546,6 +1505,14 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         booked: await scenario((c, t0) => visitRow(c, { created_at: mins(t0, 10) })),
         ibBooked: await scenario((c, t0) => visitRow(c, { created_at: mins(t0, 10), source_action: 'admin_ib' })),
         paid: await scenario((c, t0) => invoiceRow(c, { payment_recorded_by: 'Office Person', payment_recorded_at: mins(t0, 4) })),
+        moved: await scenario((c, t0) => moved(c, t0)),
+        seriesMoved: await scenario((c, t0) => moved(c, t0, { reason_code: 'admin_series' })),
+        movedBefore: await scenario((c, t0) => moved(c, t0, { at: -5 })),
+        movedLate: await scenario((c, t0) => moved(c, t0, { at: 25 * 60 })),
+        movedThenCancelled: await scenario((c, t0) => moved(c, t0, { status: 'cancelled' })),
+        retimed: await scenario((c, t0) => moved(c, t0, { new_date: '2026-12-20' })),
+        rainedOut: await scenario((c, t0) => moved(c, t0, { reason_code: 'weather_rain' })),
+        autoMoved: await scenario((c, t0) => moved(c, t0, { initiated_by: 'auto_dispatch', reason_code: 'auto_dispatch' })),
         child: await scenario(async (c, t0) => {
           const parent = await visitRow(c, { created_at: mins(t0, -60 * 24 * 30) });
           await visitRow(c, { created_at: mins(t0, 10), recurring_parent_id: parent.id });
@@ -1566,8 +1533,8 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         paidLate: await scenario((c, t0) => invoiceRow(c, { payment_recorded_by: 'Office Person', payment_recorded_at: mins(t0, 25 * 60) })),
         none: await scenario(null),
       });
-      const stays = ['child', 'before', 'late', 'cancelled', 'automatic', 'otherCustomer', 'cardPaid', 'reconciler', 'paidBefore', 'paidLate', 'none'];
-      const closes = { booked: BOOKED, ibBooked: BOOKED, paid: PAID };
+      const stays = ['movedBefore', 'movedLate', 'movedThenCancelled', 'retimed', 'rainedOut', 'autoMoved', 'child', 'before', 'late', 'cancelled', 'automatic', 'otherCustomer', 'cardPaid', 'reconciler', 'paidBefore', 'paidLate', 'none'];
+      const closes = { booked: BOOKED, ibBooked: BOOKED, paid: PAID, moved: MOVED, seriesMoved: MOVED };
 
       test('the zelle reconciler constant is the one the module excludes', () => {
         expect(require('../services/sms-staff-action-answers').SYSTEM_PAYMENT_RECORDERS).toContain(require('../services/zelle-notice-reconciler').RECORDED_BY);

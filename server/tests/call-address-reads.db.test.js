@@ -119,6 +119,30 @@ const home = (line1, created, updated, over = {}) => ({
     } finally { delete process.env.GATE_CALL_SECOND_LISTEN_ADDRESS; }
   });
 
+  test('a page of calls is read in three look-ups, and a visit counts for the call only up to seven days later', async () => {
+    const DAY = 24 * HOUR;
+    const extra = [randomUUID(), randomUUID()];
+    await db('call_log').insert(extra.map((id, i) => call(id, JSON.stringify({ property: { service_address: { street_line_1: `${30 + i} Heron Ct` } } }), {
+      created_at: new Date(calledAt.getTime() - (i + 20) * DAY),
+    })));
+    const late = await db('scheduled_services').insert([7 * DAY - 1, 7 * DAY].map((after) => ({
+      customer_id: customerId, service_type: 'Pest Control', scheduled_date: '2027-01-04', status: 'pending', created_at: new Date(calledAt.getTime() - 20 * DAY + after),
+    }))).returning('id');
+    const asked = [];
+    const note = ({ sql }) => asked.push(sql);
+    db.on('query', note);
+    try {
+      const { reads } = await require('../services/call-address-reads').listCallAddressReads(db);
+      expect(asked).toHaveLength(3);
+      expect(reads.find((row) => row.call_id === extra[0]).visits).toHaveLength(1);
+      expect(reads.find((row) => row.call_id === cutOff).homes_today).toHaveLength(3);
+    } finally {
+      db.removeListener('query', note);
+      await db('call_log').whereIn('id', extra).del();
+      await db('scheduled_services').whereIn('id', late.map((row) => row.id)).del();
+    }
+  });
+
   test('a technician login is refused', async () => {
     mockRole = 'technician';
     expect((await fetch(base)).status).toBe(403);

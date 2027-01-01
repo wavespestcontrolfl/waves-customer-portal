@@ -6,6 +6,8 @@
  * is the existing 8:23 ET tax deadline text; this module adds no notification.
  * The portal prepares. The owner pays and files. Nothing here moves money or
  * sends anything to a customer or an employee.
+ * Federal deposits can be scheduled ahead for the quarter (payroll-deposit-plan.js):
+ * each is a row marked paid with the day its money leaves.
  *
  * Periods follow the PAY DATE (Pub 15: a deposit follows the date wages are
  * paid). Rows come only from FINALIZED payroll_checks; drafts and voided
@@ -457,6 +459,15 @@ const reviewNumber = (key) => {
   return m ? Number(m[1]) : 0;
 };
 
+// A federal deposit is short when the payments paid or scheduled ahead (payroll-deposit-plan.js) do not reach the month's tax.
+const balanceWords = (ob, rest, covered) => (ob.filing_type === 'payroll_941_deposit' ? {
+  title: `${ob.title} — still to pay`,
+  notes: `${ob.notes} The month's tax is $${ob.amount_due}; $${dollars(covered)} is paid or scheduled, so $${dollars(rest)} more is due.`,
+} : {
+  title: `${ob.title} — balance after a correction`,
+  notes: `${ob.notes} A pay run changed after this was marked done; $${dollars(rest)} more is due. A corrected return may be needed.`,
+});
+
 function withBalances(obligations, markedRows) {
   const marked = new Map();
   for (const row of markedRows) {
@@ -495,9 +506,8 @@ function withBalances(obligations, markedRows) {
     wanted.push({
       ...ob,
       source_key: `${ob.source_key}${BALANCE_SEPARATOR}${done.length}`,
-      title: `${ob.title} — balance after a correction`,
       amount_due: dollars(rest),
-      notes: `${ob.notes} A pay run changed after this was marked done; $${dollars(rest)} more is due. A corrected return may be needed.`,
+      ...balanceWords(ob, rest, covered),
     });
   }
   return wanted;
@@ -596,6 +606,7 @@ module.exports = {
   rollFlorida,
   previousBusinessDayIrs,
   previousBusinessDayFlorida,
+  depositRow,
   payrollObligations,
   withBalances,
   syncPayrollFilings,

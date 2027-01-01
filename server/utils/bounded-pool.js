@@ -30,8 +30,8 @@ async function runBoundedPool(limit, tasks) {
 }
 
 function effectivePoolConcurrency(conn, cap = 4) {
-  const target = conn?.connection || conn;
-  return target && (target.isTransaction || target.client?.transacting) ? 1 : cap;
+  // A knex handle has its own `connection` function, so the handle itself is looked at too.
+  return [conn, conn?.connection].some((handle) => handle?.isTransaction || handle?.client?.transacting) ? 1 : cap;
 }
 
 module.exports = { runBoundedPool, effectivePoolConcurrency };

@@ -74,13 +74,13 @@ const callsTo = (suffix) => fetchMock.mock.calls.filter(([url]) => String(url).e
 const lastBody = (suffix) => JSON.parse(callsTo(suffix).at(-1)[1].body);
 
 async function lookUp() {
-  fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
   await screen.findByRole('region', { name: 'Property lookup results' });
 }
 async function generate() {
   const before = callsTo('/calculate-estimate').length;
   // "Regenerate" once an estimate is on screen (a reopened quote starts there).
-  fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
   await waitFor(() => expect(callsTo('/calculate-estimate').length).toBe(before + 1));
   return lastBody('/calculate-estimate').profile;
 }
@@ -90,9 +90,9 @@ describe('estimate dimension boxes govern pricing', () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     selectService('Pest Control');
     await lookUp();
-    expect(screen.getByLabelText('Lot Sq Ft')).toHaveValue(9000);
+    expect(screen.getByLabelText('Lot sq ft')).toHaveValue(9000);
 
-    change('Lot Sq Ft', '');
+    change('Lot sq ft', '');
     change('Stories', '');
     const profile = await generate();
     expect(profile.lotSqFt).toBe(0);
@@ -119,7 +119,7 @@ describe('estimate dimension boxes govern pricing', () => {
     // Unchanged lot: the county-prior turf still shows and prices.
     expect(screen.getByText(/County estimate/)).toBeInTheDocument();
     expect((await generate()).estimatedTurfSf).toBe(6000);
-    change('Lot Sq Ft', '12000');
+    change('Lot sq ft', '12000');
     // The turf panel stops offering it the moment the lot changes…
     expect(screen.queryByText(/County estimate/)).not.toBeInTheDocument();
     // …and pricing drops it.
@@ -135,7 +135,7 @@ describe('estimate dimension boxes govern pricing', () => {
     selectService('Lawn Care');
     await lookUp();
     expect(screen.getByText(/County estimate/)).toBeInTheDocument();
-    change('Home Sq Ft', '3000');
+    change('Home sq ft', '3000');
     expect(screen.queryByText(/County estimate/)).not.toBeInTheDocument();
     const profile = await generate();
     expect(profile.lotSqFt).toBe(9000);
@@ -150,7 +150,7 @@ describe('estimate dimension boxes govern pricing', () => {
     fireEvent.click(screen.getByRole('switch', { name: 'Add exterior flea treatment' }));
     await generate();
     expect(lastBody('/calculate-estimate').options).toMatchObject({ fleaExteriorAreaSqFt: 6000, fleaExteriorAreaSource: 'AI_ESTIMATE' });
-    change('Lot Sq Ft', '');
+    change('Lot sq ft', '');
     await generate();
     const { options } = lastBody('/calculate-estimate');
     expect(options.fleaExteriorAreaSource).not.toBe('AI_ESTIMATE');
@@ -162,14 +162,14 @@ describe('estimate dimension boxes govern pricing', () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     selectService('Tree & Shrub');
     await lookUp();
-    expect(screen.getByLabelText('Bed Area (sq ft)')).toHaveValue(900);
+    expect(screen.getByLabelText('Bed area (sq ft)')).toHaveValue(900);
     enriched = CONDO_ON_DEVELOPMENT_PARCEL;
     await lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Bed Area (sq ft)')).toHaveValue(null));
+    await waitFor(() => expect(screen.getByLabelText('Bed area (sq ft)')).toHaveValue(null));
 
-    change('Bed Area (sq ft)', '250');
+    change('Bed area (sq ft)', '250');
     await lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Bed Area (sq ft)')).toHaveValue(250));
+    await waitFor(() => expect(screen.getByLabelText('Bed area (sq ft)')).toHaveValue(250));
   });
 
   it('a cleared Home Sq Ft box clears the footprint too — the lookup\'s own footprint never prices pest', async () => {
@@ -177,7 +177,7 @@ describe('estimate dimension boxes govern pricing', () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     selectService('Pest Control');
     await lookUp();
-    change('Home Sq Ft', '');
+    change('Home sq ft', '');
     const profile = await generate();
     expect(profile.homeSqFt).toBe(0);
     expect(profile.footprint).toBe(0);
@@ -191,8 +191,8 @@ describe('estimate dimension boxes govern pricing', () => {
     render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
     selectService('Pest Control');
     await lookUp();
-    expect(screen.getByLabelText('Lot Sq Ft')).toHaveValue(null);
-    expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(1100);
+    expect(screen.getByLabelText('Lot sq ft')).toHaveValue(null);
+    expect(screen.getByLabelText('Home sq ft')).toHaveValue(1100);
 
     const profile = await generate();
     expect(profile.lotSqFt).toBe(0);
@@ -204,7 +204,7 @@ describe('estimate dimension boxes govern pricing', () => {
     expect(profile.shrubDensity).toBe('HEAVY');
 
     // An operator quoting the whole property types the lot — it prices.
-    change('Lot Sq Ft', '400000');
+    change('Lot sq ft', '400000');
     expect((await generate()).lotSqFt).toBe(400000);
   });
 
@@ -217,7 +217,7 @@ describe('estimate dimension boxes govern pricing', () => {
       result: RESULT,
     };
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-unit-parcel-estimate" /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(1100));
+    await waitFor(() => expect(screen.getByLabelText('Home sq ft')).toHaveValue(1100));
 
     const profile = await generate();
     expect(profile.lotSqFt).toBe(0);

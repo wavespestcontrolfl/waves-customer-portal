@@ -36,7 +36,7 @@ const plan = {
 describe('LawnPlanTab', () => {
   it('shows the lawn facts, nitrogen budget, blocks, warnings, protocol lines and closeout', () => {
     render(<LawnPlanTab plan={plan} loading={false} error="" onRefresh={() => {}} />);
-    for (const text of ['Fixture track', 'Jul / 7', '8,000 sq ft', 'Fixture County', 'Summer ban', '2 gal/1K', '1.5 used / 4 limit', '2 (ok)', '3 entries', 'Before, After', 'Required', 'Fixture recap']) {
+    for (const text of ['Fixture track', 'Jul, visit 7', '8,000 sq ft', 'Fixture County', 'Summer ban', '2 gal/1K', '1.5 used / 4 limit', '2 (ok)', '3 entries', 'Before, After', 'Required', 'Fixture recap']) {
       expect(screen.getByText(text)).toBeTruthy();
     }
     expect(document.body.textContent).not.toContain('82/100');
@@ -114,7 +114,15 @@ describe('LawnPlanTab', () => {
     const { rerender } = render(<LawnPlanTab plan={null} loading error="" onRefresh={() => {}} />);
     expect(screen.getByText('Loading plan…')).toBeTruthy();
     rerender(<LawnPlanTab plan={null} loading={false} error="Boom" onRefresh={() => {}} />);
-    expect(screen.getByText('Plan unavailable')).toBeTruthy();
-    expect(screen.getByText('Boom')).toBeTruthy();
+    expect(screen.getByRole('alert').textContent).toBe('Could not load the plan.');
+    expect(document.body.textContent).not.toMatch(/Boom|load failed/);
+  });
+
+  it('says Unknown for a number the plan does not carry, never a dash or a zero', () => {
+    const { container } = render(<LawnPlanTab plan={{ protocol: {} }} loading={false} error="" onRefresh={() => {}} />);
+    for (const label of ['Month', 'Lawn area', 'Carrier', 'Projected N', 'N remaining', 'N / 1K']) {
+      expect(screen.getByText(label).nextSibling.textContent).toBe('Unknown');
+    }
+    expect(container.textContent).not.toMatch(/—|\b0\b/);
   });
 });

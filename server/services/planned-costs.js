@@ -71,13 +71,28 @@ async function pricedLawnProgram(db) {
   const products = new Map((await engine.getProducts(db, { strict: true })).map((product) => [product.id, product]));
   const steps = new Map();
   const asNeeded = new Set();
+  const reads = new Map(); // the program's rows, read once for all its months
   for (const visit of visits) {
-    const rows = [...(await engine.loadV13RowsForMonth(db, TRACK, visit.month)).values()];
+    const rows = [...(await engine.loadV13RowsForMonth(db, TRACK, visit.month, { reads })).values()];
     for (const row of rows) if (isAsNeededRow(row) && !row.gates?.retired) asNeeded.add(row.productId);
     const variants = [...Object.values(visit.cadenceVariants || {}), ...Object.values(visit.roundVariants || {})];
     for (const step of [visit, ...variants.map((variant) => ({ ...visit, ...variant }))]) steps.set(stepKey(step), { month: visit.month, ...priceStep(step, products, rows) });
   }
   return { visits, steps, asNeeded };
+}
+
+/** The planner's step for booked lawn visits. The applications a year are looked up once for each kind of series, not for each visit. */
+function stepOfVisits(db) {
+  const perYear = new Map();
+  return async (recipe, visit, known = null) => {
+    const kind = JSON.stringify([visit.service_id, visit.recurring_pattern, visit.recurring_interval_days, visit.service_type]);
+    // The planner asks only where the step differs by visits a year, and never for a nine-round visit.
+    const asks = !known && recipe?.cadenceVariants && !engine.roundRouting(visit, TRACK);
+    if (asks && !perYear.has(kind)) perYear.set(kind, await engine.lawnVisitsPerYear(db, visit));
+    const visitsAYear = known || perYear.get(kind);
+    // A series with no known number is not asked about again: with no visit to ask for, the planner takes the step as it is.
+    return (await engine.visitForPlan(db, recipe, asks && !visitsAYear ? null : visit, visitsAYear, { trackKey: TRACK })).visit;
+  };
 }
 
 // `month` is the step the visit was assigned, which stays with it when the visit moves to another month.
@@ -94,8 +109,9 @@ async function lawnPlans(db, recordIds) {
   const plans = new Map();
   if (!program) return plans;
   const rows = await recordedOn(db, recordIds);
+  const stepOf = stepOfVisits(db);
   for (const row of rows) {
-    const { visit: step } = await engine.visitForPlan(db, program.visits[row.month - 1], row, null, { trackKey: TRACK });
+    const step = await stepOf(program.visits[row.month - 1], row);
     const { per1000, ids, missing } = program.steps.get(stepKey(step));
     plans.set(row.service_record_id, { sqft: row.lawn_sqft, cents: Math.round((per1000 * row.lawn_sqft) / 10), ids: new Set([...ids, ...row.on_the_day]), missing, asNeeded: program.asNeeded });
   }
@@ -113,9 +129,10 @@ async function lawnSteps(db, visitIds, plans = new Map(), priced = null) {
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
     .select('ss.id', 'finished.month as finished_step', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
   const visits = [];
+  const stepOf = stepOfVisits(db);
   for (const row of lawns) {
     const month = row.finished_step || engine.roundRouting(row, TRACK)?.month || row.month;
-    const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, plans.get(row.id) || null, { trackKey: TRACK });
+    const step = await stepOf(program.visits[month - 1], row, plans.get(row.id));
     const { per1000, missing } = program.steps.get(stepKey(step));
     visits.push({ ...row, month, calendarMonth: row.month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });
   }

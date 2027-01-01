@@ -318,8 +318,10 @@ test('cron runs forecast and deduplicated alert writes on its locked transaction
   // One schema probe per batch, passed to every plan build (codex #4365 r4 P2).
   expect(customerBillingModeColumnExists).toHaveBeenCalledTimes(1);
   expect(customerBillingModeColumnExists).toHaveBeenCalledWith(trx);
+  const [[, { once }]] = buildPlanForService.mock.calls; // one reader for every visit: the shared tables are read one time
+  expect(once).toEqual(expect.any(Function));
   expect(buildPlanForService.mock.calls).toEqual([
-    ['visit-1', { db: trx, billingModeColumnExists: true }], ['visit-2', { db: trx, billingModeColumnExists: true }], ['visit-3', { db: trx, billingModeColumnExists: true }],
+    ['visit-1', { db: trx, billingModeColumnExists: true, once }], ['visit-2', { db: trx, billingModeColumnExists: true, once }], ['visit-3', { db: trx, billingModeColumnExists: true, once }],
   ]);
   expect(alert.insert).toHaveBeenCalledWith(expect.objectContaining({ dedupe_key: 'waveguard_inventory_forecast', severity: 'high' }));
   expect(alert.onConflict).toHaveBeenCalledWith('dedupe_key');

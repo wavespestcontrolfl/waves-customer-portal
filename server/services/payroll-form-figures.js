@@ -306,7 +306,8 @@ function form941(year, quarter, quarterChecks, depositsCents, history, periodChe
     if (split.rounding < 0) notes.push(`The months include a rounding difference of ${-split.rounding} cents, taken off the latest months with tax, none below zero, so they total line 12.`);
   }
   notes.push('Line 13 counts only deposits you marked paid on the Tax page. A deposit you made but did not mark there is missing.');
-  return { form: '941', year, quarter, rows, notes };
+  // `schedule`: none, monthly, semiweekly or check, for the e-file (payroll-efile.js)
+  return { form: '941', year, quarter, rows, notes, schedule: schedule.kind };
 }
 
 // RT-6 line 5 (rt6Tax) lives in payroll-rt6.js, shared with the Tax page calendar.

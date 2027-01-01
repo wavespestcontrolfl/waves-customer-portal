@@ -233,6 +233,18 @@ describe('planTaxPayment', () => {
     expect(planTaxPayment({ row: irs, filings: [filing()], peers: [irs, twin] }).action).toBe('suggest');
   });
 
+  it('tells two deposits of one amount apart by the day each was saved to be paid', () => {
+    const paid = (month, day, id) => filing({ id, source_key: `payroll:941_deposit:${month}`, due_date: day, paid_date: day, status: 'paid', amount_paid: '350.00' });
+    const both = [paid('2026-10', '2026-11-16', 'oct'), paid('2026-11', '2026-12-15', 'nov')];
+    const [first, second] = [{ ...irs, id: 'line-1', txn_date: '2026-11-17' }, { ...irs, id: 'line-2', txn_date: '2026-12-15' }];
+    const pick = (row, filings = both, peers = [first, second]) => planTaxPayment({ row, filings, peers });
+    expect(pick(first)).toMatchObject({ action: 'link', filing: { id: 'oct' } });
+    expect(pick(second)).toMatchObject({ action: 'link', filing: { id: 'nov' } });
+    // two rows or two lines on the same day are still a question
+    expect(pick(first, [both[0], paid('2026-09', '2026-11-16', 'sep')]).action).toBe('suggest');
+    expect(pick(first, both, [first, { ...first, id: 'line-3' }]).action).toBe('suggest');
+  });
+
   it('never matches review rows, FUTA alerts, rows without an amount, or other filings', () => {
     const rows = [
       filing({ source_key: 'payroll:941_deposit:2026-10:review:1' }),

@@ -415,6 +415,19 @@ it("leaves out ads that cost nothing and free visits nobody had", async () => {
   expect(screen.queryByText("Callbacks and assessments")).not.toBeInTheDocument();
 });
 
+it("shows empty paid time once the server counts it, and never $0 for hours nobody clocked", async () => {
+  const { unmount } = show();
+  await screen.findByRole("group", { name: "Contribution margin" });
+  expect(screen.queryByText("Empty paid time")).not.toBeInTheDocument();
+  unmount();
+  for (const [emptyTime, says] of [[{ reason: "No clocked hours yet" }, "Empty paid timeNo clocked hours yetNot known"], [{ paidHours: 160, emptyHours: 24, cost: 826.4 }, "Empty paid time24 of 160 paid hours$826"]]) {
+    adminFetch.mockImplementation(() => answer({ ...fixture, emptyTime }));
+    const shown = show();
+    expect((await screen.findByRole("group", { name: "Empty paid time" })).textContent).toBe(says);
+    shown.unmount();
+  }
+});
+
 it("says when the services do not add up to the job costs", async () => {
   adminFetch.mockImplementation(() => answer({ ...fixture, reconciled: false }));
   show();
