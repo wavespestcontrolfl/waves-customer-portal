@@ -254,12 +254,39 @@ postgres('planned margins (live Postgres)', () => {
     expect(should).toMatchObject({ price: 175, minutes: 37.5, driveMinutes: 12 }); // a visit's share of the job
   });
 
+  it('adds the row of every visit and the one of the first visit into one product', async () => {
+    await trx('service_product_usage').where({ service_type: 'Cockroach Treatment' }).del();
+    const product_id = await idOf('Taurus SC'); // 320 fl oz for $32
+    await trx('service_product_usage').insert(['Every visit', '[usage:once_per_package] Visit 1 too'].map((notes) => (
+      { service_type: 'Cockroach Treatment', product_id, usage_amount: 4, usage_unit: 'fl_oz', notes })));
+    const { items } = await plan('cockroach');
+    expect(items).toEqual([expect.objectContaining({ id: product_id, amount: 6, cost: expect.closeTo(0.6, 6) })]); // 8 then 4
+  });
+
+  it('times a mosquito visit by the standard figures', async () => {
+    await trx('service_product_usage').where({ service_type: 'Mosquito Treatment - Monthly Plan' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Mosquito Treatment - Monthly Plan', product_id: await idOf('Taurus SC'), usage_amount: 2, usage_unit: 'fl_oz' });
+    expect((await plan('mosquito')).should.minutes).toBe(35); // 10, and 15 for each 1,600 sq ft of the 2,400 sprayed, up to the next 5
+  });
+
+  it('puts the visits booked as Termite Bait Station Service beside the termite bait goal', async () => {
+    await visits(3, 100, 'Termite Bait Station Service');
+    expect((await row('termite_bait')).made).toMatchObject({ visits: 3, price: 100 });
+  });
+
+  it('counts the notice sticker of a WDO inspection', async () => {
+    const name = 'Termite protection notice sticker 5.5x4';
+    await trx('products_catalog').where({ name }).update({ name: 'Old sticker' });
+    await trx('products_catalog').insert({ name, cost_per_unit: 1.25, cost_unit: 'each', active: true });
+    expect((await plan('wdo')).should.products).toBe(1.25);
+  });
+
   it('counts bait blocks for every station of the quote, by the weight of a block', async () => {
     const product_id = await idOf('Taurus SC'); // any product: its package becomes 320 oz of 1 oz blocks
     await trx('products_catalog').where({ id: product_id }).update({ unit_size_oz: 320, unit_weight_oz: 1, container_size: '20 lb' });
     await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).del();
-    await trx('service_product_usage').insert({ service_type: 'Rodent Bait', product_id, usage_amount: 6, usage_unit: 'blocks' });
-    expect((await plan('rodent_bait')).items).toEqual([expect.objectContaining({ amount: 30, cost: expect.closeTo(3, 6) })]); // 5 stations
+    await trx('service_product_usage').insert({ service_type: 'Rodent Bait', product_id, usage_amount: 4, usage_unit: 'blocks' });
+    expect((await plan('rodent_bait')).items).toEqual([expect.objectContaining({ amount: 20, cost: expect.closeTo(2, 6) })]); // 5 stations
   });
 
   it('prices termite bait as the yearly plan a new quote sells, with a year of cartridges', async () => {
@@ -268,6 +295,7 @@ postgres('planned margins (live Postgres)', () => {
     await trx('products_catalog').insert({ name, cost_per_unit: 7, cost_unit: 'each' });
     const { should, items } = await plan('termite_bait');
     expect(should.price).toBeGreaterThan(200); // the yearly fee, never a quarter of it
+    expect(should.minutes).toBe(65); // 13 stations on the quote, 5 minutes each
     expect(items).toEqual([expect.objectContaining({ unit: 'cartridges', cost: expect.closeTo(items[0].amount * 7, 1) })]);
     expect(items[0].amount).toBeGreaterThan(5);
   });
@@ -301,7 +329,7 @@ postgres('planned margins (live Postgres)', () => {
     await trx('service_product_usage').insert({ service_type: 'Quarterly Pest Control', product_id: await idOf('Taurus SC'), usage_amount: 10, usage_unit: 'fl_oz' });
     const [oneTime, quarterly, bora, seal] = [await plan('one_time_pest'), await plan('pest_quarterly'), await plan('bora_care'), await plan('exclusion')];
     delete process.env.GATE_BORACARE_ATTIC_V2;
-    expect(oneTime.should).toMatchObject({ minutes: 30, products: 1 });
+    expect(oneTime.should).toMatchObject({ minutes: 35, products: 1 }); // the first visit of a plan: 25 and 10 to talk
     expect(quarterly.should.products).toBe(1);
     expect(oneTime.should.price).toBeGreaterThan(quarterly.should.price);
     expect(bora.should).toMatchObject({ minutes: 195, products: 700 }); // 7 gallons at 1 to 1
@@ -332,13 +360,13 @@ postgres('planned margins (live Postgres)', () => {
     expect(feeding).not.toHaveProperty('forOwnLawns');
   });
 
-  it('plans a wasp nest at 2 gallons of mix', async () => {
+  it('plans a wasp nest at 4 fl oz of Crosscheck', async () => {
     for (const [name, best_price] of [['LESCO Crosscheck Plus', 128], ['LESCO 90/10 Nonionic Surfactant', 256]]) {
       await trx('products_catalog').where({ name }).update({ name: `Old ${name}` });
       await trx('products_catalog').insert({ name, best_price, unit_size_oz: 128, active: true });
     }
     const nest = await plan('bee_wasp');
-    expect(nest.should).toMatchObject({ minutes: 30, products: 2.25 }); // 2 fl oz at $1 and 0.125 at $2
+    expect(nest.should).toMatchObject({ minutes: 30, products: 4.5 }); // 4 fl oz at $1 and 0.25 at $2
     expect(nest.should.price).toBeGreaterThan(100);
   });
 

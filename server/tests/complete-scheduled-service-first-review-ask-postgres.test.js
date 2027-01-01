@@ -125,14 +125,19 @@ async function complete(f, extra) {
 
 postgres('the first review ask lock', () => {
   const alreadyWas = process.env.GATE_REVIEW_ALREADY_REVIEWED;
+  let cost; // a completion starts the visit's cost and does not wait for it
   beforeAll(async () => {
     process.env.DATA_HYGIENE_VAULT_KEY = 'synthetic-visit-summary-test-key';
     mockPg = knex({ client: 'pg', connection: testUrl, pool: { min: 0, max: 4 } });
+    cost = jest.spyOn(require('../services/job-costing'), 'calculateJobCost');
   });
   afterEach(() => {
     if (alreadyWas === undefined) delete process.env.GATE_REVIEW_ALREADY_REVIEWED; else process.env.GATE_REVIEW_ALREADY_REVIEWED = alreadyWas;
   });
-  afterAll(async () => { if (mockPg) await mockPg.destroy(); });
+  afterAll(async () => {
+    await Promise.allSettled(cost.mock.results.map((run) => run.value));
+    if (mockPg) await mockPg.destroy();
+  });
 
   // One completion. Returns how many review asks were enrolled, the saved record's notes and the customer's
   // reviewed mark. `already` turns GATE_REVIEW_ALREADY_REVIEWED on.

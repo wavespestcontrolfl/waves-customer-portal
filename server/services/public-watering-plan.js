@@ -51,6 +51,7 @@ const { renderWeekPlanReport, _private: planPrivate } = require('./irrigation-we
 const { currentRestrictionPolicy, resolveRestrictionCounty } = require('../config/irrigation-restrictions');
 const { wateringTimeLine } = require('./lawn-watering-time-line');
 const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
+const { answerWithin } = require('../utils/answer-within');
 
 const LANDING_URL = 'https://www.wavespestcontrol.com/tools/lawn-watering-calculator/';
 const BRAND = 'Waves Pest Control';
@@ -417,23 +418,42 @@ const NONE_RETRY_MS = 60 * 1000; // both missing: do not hammer a down upstream
 
 const _cache = new Map(); // slug -> { observed, forecast, freshUntil }
 const _inflight = new Map(); // slug -> Promise<entry>
+// The latest measured week and forecast read on an ET day. Each goes in the moment it is read, and stays until a newer
+// one that day.
+const _today = new Map(); // slug -> { day, observed, forecast }
+
+function observedWeek(o) {
+  return o && (o.rainInches != null || o.et0Inches != null)
+    ? { rainInches: finiteOrNull(o.rainInches), et0Inches: finiteOrNull(o.et0Inches), rainSource: o.rainSource || null }
+    : null;
+}
+
+function readingsOf(slug, day) {
+  if (_today.get(slug)?.day !== day) _today.set(slug, { day });
+  return _today.get(slug);
+}
 
 async function fetchWeatherInputs(location, now) {
   const { fetchServiceWeekWeather } = require('./service-report/application-conditions');
   const { fetchUpcomingWeekForecast } = require('./irrigation-weekly-email');
   const serviceDate = etDateString(addETDays(now, -1));
+  const today = readingsOf(location.slug, etDateString(now));
   const [obs, fc] = await Promise.allSettled([
-    fetchServiceWeekWeather({ latitude: location.lat, longitude: location.lng, serviceDate }),
-    fetchUpcomingWeekForecast({ latitude: location.lat, longitude: location.lng, horizonEnd: planWeekBounds(now).end, now }),
+    fetchServiceWeekWeather({ latitude: location.lat, longitude: location.lng, serviceDate }).then((week) => {
+      const observed = observedWeek(week);
+      if (observed?.rainInches != null) today.observed = observed;
+      return observed;
+    }),
+    fetchUpcomingWeekForecast({ latitude: location.lat, longitude: location.lng, horizonEnd: planWeekBounds(now).end, now }).then((week) => {
+      today.forecast = week || today.forecast;
+      return week || null;
+    }),
   ]);
   for (const [name, result] of [['observed', obs], ['forecast', fc]]) {
     if (result.status === 'rejected') logger.warn(`[public-watering-plan] ${name} weather failed for ${location.slug}: ${result.reason && result.reason.message}`);
   }
-  const o = obs.status === 'fulfilled' ? obs.value : null;
-  const observed = o && (o.rainInches != null || o.et0Inches != null)
-    ? { rainInches: finiteOrNull(o.rainInches), et0Inches: finiteOrNull(o.et0Inches), rainSource: o.rainSource || null }
-    : null;
-  const forecast = fc.status === 'fulfilled' && fc.value ? fc.value : null;
+  const observed = obs.status === 'fulfilled' ? obs.value : null;
+  const forecast = fc.status === 'fulfilled' ? fc.value : null;
 
   const at = now.getTime();
   const ttl = observed && forecast ? FULL_TTL_MS : (observed || forecast ? PARTIAL_RETRY_MS : NONE_RETRY_MS);
@@ -444,6 +464,15 @@ async function fetchWeatherInputs(location, now) {
 async function getWeatherInputs(location, now) {
   const hit = _cache.get(location.slug);
   if (hit && now.getTime() < hit.freshUntil) return hit;
+  // After 2.5 seconds: today's latest rain and forecast. Nothing keeps the answer. With either one not read yet today the
+  // wait goes on: a plan that counts no rain, or no rain to come, could say to water a wet lawn.
+  return answerWithin(readWeatherInputs(location, now), () => {
+    const { observed, forecast } = readingsOf(location.slug, etDateString(now));
+    return observed && forecast ? { observed, forecast, freshUntil: 0 } : null;
+  });
+}
+
+function readWeatherInputs(location, now) {
   if (_inflight.has(location.slug)) return _inflight.get(location.slug);
   const pending = fetchWeatherInputs(location, now)
     .then((entry) => {
@@ -497,6 +526,7 @@ async function getPublicWateringPlan(query, { now = new Date() } = {}) {
 function _clearCache() {
   _cache.clear();
   _inflight.clear();
+  _today.clear();
 }
 
 module.exports = {
