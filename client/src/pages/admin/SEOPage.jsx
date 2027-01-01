@@ -17,6 +17,7 @@ import { LINKS_SECTIONS, SEO_SECTIONS, resolveSeoView, seoSearch, seoUsageTab } 
 import { SeoLoad, SeoPaged, SeoSearchBox, useSeoSearch } from "./seo/SeoLongList";
 import {
   ActionFeedback,
+  Badge,
   Button,
   Card as UiCard,
   SwitchRow,
@@ -38,13 +39,17 @@ import {
   UiSurface,
 } from "../../components/ui";
 import { readVisits } from "./seo/SeoExhibits";
+import { AgentProfiles, AgentQueue, AgentTiles } from "./seo/AgentLists";
 import AnalyticsPanel from "./seo/AnalyticsPanel";
 import CitationsPanel from "./seo/CitationsPanel";
 import GapsPanel from "./seo/GapsPanel";
 import HealthPanel from "./seo/HealthPanel";
 import LinksOverview from "./seo/LinksOverview";
+import { linkWord } from "./seo/linkWords";
 import MentionsPanel from "./seo/MentionsPanel";
+import { ProspectTable, ProspectTiles } from "./seo/ProspectTable";
 import RefreshPanel from "./seo/RefreshPanel";
+import { CELL, some } from "./seo/SeoParts";
 import SitesPanel from "./seo/SitesPanel";
 const SEODashboardPage = lazyPanel(() => import("./SEODashboardPage"));
 // Pillar 3 V2 — real Google-map heat map overlay. Lazy so the Maps SDK only
@@ -1036,20 +1041,6 @@ const PROSPECT_VIEWS = [
   }, // v2: owner decision / unactionable today
 ];
 
-// Outreach (M3b): link types whose prospects can be drafted + sent as one-to-one email.
-const OUTREACH_TYPES_UI = ["editorial", "resource", "guest_post", "haro"];
-const PROSPECT_STATUS_COLOR = {
-  prospect: "var(--text-secondary)",
-  contacted: "var(--waves-ring-gold)",
-  negotiating: "var(--waves-ring-gold)",
-  placed: "var(--text-primary)",
-  live: "var(--waves-ring-quality)",
-  indexed: "var(--waves-ring-quality)",
-  lost: "var(--waves-ring-alert)",
-  rejected: "var(--waves-ring-alert)",
-  awaiting_owner: "var(--waves-ring-gold)",
-  watching: "var(--text-secondary)",
-};
 // What the prospect search reads: the site, our page, the anchor, the link type and the stage.
 const prospectText = (p) =>
   `${p.target_domain} ${p.target_page || ""} ${p.anchor_text || p.anchor_planned || ""} ${p.link_type || ""} ${p.status}`;
@@ -1090,30 +1081,9 @@ function LinkBuildingBoard({ canRun }) {
     });
   };
   const items = search.pages.shown;
-  const inStage = (status) => stats.byStatus?.[status] || 0;
   return (
     <div className="flex flex-col [gap:14px]">
-      {/* KPIs */}
-      {stats && (
-        <div className="flex [gap:10px] flex-wrap">
-          {[
-            ["Prospects", stats.total],
-            ["Placed", inStage("placed")],
-            ["Live", inStage("live")],
-            ["Indexed", inStage("indexed")],
-            ["Lost", inStage("lost")],
-            ["Indexing rate", `${stats.indexingRate || 0}%`],
-          ].map(([label, val]) => (
-            <UiCard
-              key={label}
-              className="bg-white rounded-md [padding:10px_14px] [min-width:96px] border-hairline border-zinc-200"
-            >
-              <div className="text-[18px] font-medium text-zinc-900">{val}</div>
-              <div className="text-ui-body text-ink-secondary">{label}</div>
-            </UiCard>
-          ))}
-        </div>
-      )}
+      <ProspectTiles stats={stats} />
 
       {/* View filters + actions */}
       <div className="flex justify-between items-center flex-wrap [gap:8px]">
@@ -1171,7 +1141,7 @@ function LinkBuildingBoard({ canRun }) {
             className="[flex:1_1_220px]"
           />
           <Input
-            placeholder="Our target page (money page URL)" aria-label="Target page"
+            placeholder="Our page URL" aria-label="Target page"
             value={form.target_page}
             onChange={(e) =>
               setForm({
@@ -1212,7 +1182,7 @@ function LinkBuildingBoard({ canRun }) {
               "social",
             ].map((t) => (
               <option key={t} value={t}>
-                {t}
+                {linkWord(t)}
               </option>
             ))}
           </Select>
@@ -1228,7 +1198,7 @@ function LinkBuildingBoard({ canRun }) {
           >
             {["high", "medium", "low"].map((p) => (
               <option key={p} value={p}>
-                {p}
+                {linkWord(p)}
               </option>
             ))}
           </Select>
@@ -1249,127 +1219,7 @@ function LinkBuildingBoard({ canRun }) {
         ) : (
           <>
           <SeoSearchBox search={search} label="Search prospects" none="No matching prospects." />
-          <div className="overflow-x-auto">
-            <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
-              <THead>
-                <TR className="text-left text-ink-secondary border-b border-hairline border-zinc-200">
-                  {[
-                    "Target",
-                    "Our page",
-                    "Anchor",
-                    "Type",
-                    "Follow",
-                    "Indexed",
-                    "Status",
-                    "DR",
-                    "",
-                  ].map((h) => (
-                    <TH
-                      key={h}
-                      className="[padding:8px_10px] font-medium whitespace-nowrap"
-                    >
-                      {h}
-                    </TH>
-                  ))}
-                </TR>
-              </THead>
-              <TBody>
-                {items.map((p) => (
-                  <TR
-                    key={p.id}
-                    className="text-zinc-900 border-b border-hairline border-zinc-200"
-                  >
-                    <TD className="[padding:8px_10px] [max-width:200px] overflow-hidden text-ellipsis">
-                      {p.live_url ? (
-                        <a
-                          href={p.live_url}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="text-zinc-900"
-                        >
-                          {p.target_domain}
-                        </a>
-                      ) : (
-                        p.target_domain
-                      )}
-                    </TD>
-                    <TD data-label="Our page" className="[padding:8px_10px] [max-width:180px] overflow-hidden text-ellipsis text-ink-secondary">
-                      {(p.target_page || "").replace(/^https?:\/\/[^/]+/, "")}
-                    </TD>
-                    <TD data-label="Anchor" className="[padding:8px_10px]">
-                      {p.anchor_text || (
-                        <span className="text-ink-secondary">
-                          {p.anchor_planned || "—"}
-                        </span>
-                      )}
-                    </TD>
-                    <TD data-label="Type" className="[padding:8px_10px] text-ink-secondary">
-                      {p.link_type || "—"}
-                    </TD>
-                    <TD data-label="Follow" className="[padding:8px_10px]">
-                      {p.is_dofollow == null ? (
-                        "—"
-                      ) : p.is_dofollow ? (
-                        <span className="text-zinc-900">dofollow</span>
-                      ) : (
-                        <span className="text-zinc-700">nofollow</span>
-                      )}
-                    </TD>
-                    <TD data-label="Indexed" className="[padding:8px_10px]">
-                      <span
-                        style={{
-                          color:
-                            p.indexing_status === "indexed"
-                              ? "var(--waves-ring-quality)"
-                              : p.indexing_status === "not_checked"
-                                ? "var(--text-secondary)"
-                                : "var(--waves-ring-gold)",
-                        }}
-                      >
-                        {p.indexing_status === "not_checked"
-                          ? "—"
-                          : p.indexing_status}
-                      </span>
-                    </TD>
-                    <TD data-label="Status" className="[padding:8px_10px]">
-                      <span
-                        style={{
-                          color: PROSPECT_STATUS_COLOR[p.status] || "var(--text-secondary)",
-                        }}
-                        className="font-medium"
-                      >
-                        {p.status}
-                      </span>
-                    </TD>
-                    <TD data-label="DR" className="[padding:8px_10px] text-ink-secondary">
-                      {p.domain_rating ?? "—"}
-                    </TD>
-                    <TD className="[padding:8px_10px] whitespace-nowrap">
-                      {p.status === "prospect" &&
-                        OUTREACH_TYPES_UI.includes(p.link_type) && (
-                          <Button
-                            onClick={() => setDrafting(p)}
-                            className="[margin-right:6px]"
-                          >
-                            {p.outreach_status === "drafted"
-                              ? "Edit"
-                              : "Draft"}
-                          </Button>
-                        )}
-                      {p.live_url && (
-                        <Button
-                          onClick={() => recheck(p.id)}
-                          disabled={busy}
-                        >
-                          Recheck
-                        </Button>
-                      )}
-                    </TD>
-                  </TR>
-                ))}
-              </TBody>
-            </Table>
-          </div>
+          <ProspectTable rows={items} busy={busy} onDraft={setDrafting} onRecheck={recheck} />
           <SeoLoad pages={search.pages} />
           </>
         ))}
@@ -1607,19 +1457,11 @@ function OutreachApprovals({ canRun, onChange }) {
   return (
     <div className="flex flex-col [gap:14px]">
       <div className="flex [gap:12px] flex-wrap items-center">
-        <span
-          style={{
-            background: data.gateOn
-              ? "var(--waves-tint-success-bg)"
-              : "transparent",
-            color: data.gateOn ? "var(--waves-ring-quality)" : "var(--text-secondary)",
-          }}
-          className="text-ui-body [padding:4px_10px] rounded-sm"
-        >
+        <Badge tone={data.gateOn ? "strong" : "neutral"}>
           {data.gateOn
             ? "Outreach is on"
             : "Outreach is off: nothing sends"}
-        </span>
+        </Badge>
         {cap != null && (
           <span className="text-ui-body text-ink-secondary">
             Sent today (ET): {sentToday}/{cap}
@@ -1642,7 +1484,7 @@ function OutreachApprovals({ canRun, onChange }) {
 
       <div>
         <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:8px]">
-          Drafts awaiting approval ({drafts.length})
+          Drafts awaiting approval{drafts.length > 0 && ` (${drafts.length})`}
         </div>
         {(
           drafts.map((p) => (
@@ -1655,7 +1497,7 @@ function OutreachApprovals({ canRun, onChange }) {
                   <div className="text-ui-body text-zinc-900 font-medium">
                     {p.target_domain}{" "}
                     <span className="text-ink-secondary font-normal">
-                      · {p.link_type}
+                      · {linkWord(p.link_type)}
                     </span>
                   </div>
                   <div className="text-ui-body text-ink-secondary">
@@ -1858,6 +1700,18 @@ const REGISTRY_STATES = [
 ];
 const LANE_OWNED_STATES = ["ready_to_acquire", "acquiring", "acquired"];
 
+// What the last press above the registry did.
+function investigatorText(r) {
+  if (r.error) return r.error;
+  if (r.acquireAnyway) return r.text;
+  if (r.gated) return `The investigator is switched off (${r.selected} selected, nothing fetched)`;
+  if (r.dryRun) return `Preview: ${r.selected} selected, up to ${r.wouldFetch ?? 0} fetches and ${r.wouldCall ?? 0} model calls`;
+  if (r.skipped === "lease_held") return "Another investigator run already holds the lease, nothing new was started.";
+  if (r.skipped === "probe_failed") return "Could not check the investigator lease (database busy), nothing was started; try again.";
+  if (r.started) return "Investigator started in the background. Runs are serialized; refresh the table to see results.";
+  return `Investigated ${r.investigated}/${r.selected}: ${r.qualified} qualified, ${r.watching} watching, ${r.notReproducible} not reproducible, ${r.pathsWritten} paths written${r.failed?.length ? `, ${r.failed.length} failed` : ""}${r.skipped ? " (skipped: run already in progress)" : ""}`;
+}
+
 // refreshKey / onMutated: the registry card and the owner queue below it read the same domains — a mutation in
 // either (Acquire anyway parks cards; Reject / Watch hide them) bumps the shared key and both reload.
 function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
@@ -2020,7 +1874,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
     }
   };
   const bestPathLabel = (d) => {
-    if (!d.best_path) return "—";
+    if (!d.best_path) return null;
     const p = d.best_path;
     const cost =
       p.payment_required && p.estimated_cost_cents != null
@@ -2028,49 +1882,24 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
         : p.payment_required
           ? ` · paid (${p.currency})`
           : "";
-    return `${p.acquisition_type}${cost} · ${p.expected_rel}`;
+    return `${linkWord(p.acquisition_type)}${cost} · ${p.expected_rel}`;
   };
   return (
     <UiCard className="p-6">
       <div className="flex justify-between items-center [gap:8px] flex-wrap [margin-bottom:4px]">
         <div className="text-ui-body font-medium text-zinc-900">Registry</div>
         <div className="flex [gap:8px]">
-          <Button onClick={() => runInvestigator(true)} disabled={runBusy}>
-            Preview investigator
+          <Button onClick={() => runInvestigator(true)} disabled={runBusy} aria-label="Preview investigator">
+            Preview
           </Button>
           <Button onClick={() => runInvestigator(false)} disabled={runBusy}>
-            {runBusy ? "Working…" : "Run investigator"}
+            {runBusy ? "Working…" : "Investigate"}
           </Button>
         </div>
       </div>
       {runResult && (
-        <div
-          style={{
-            color: runResult.error
-              ? "var(--waves-ring-alert)"
-              : runResult.acquireAnyway
-                ? "var(--text-primary)"
-                : runResult.gated
-                  ? "var(--waves-ring-gold)"
-                  : "var(--waves-ring-quality)",
-          }}
-          className="[margin-bottom:8px] text-ui-body"
-        >
-          {runResult.error
-            ? runResult.error
-            : runResult.acquireAnyway
-              ? runResult.text
-              : runResult.gated
-                ? `The investigator is switched off (${runResult.selected} selected, nothing fetched)`
-                : runResult.dryRun
-                  ? `Preview: ${runResult.selected} selected, up to ${runResult.wouldFetch ?? 0} fetches and ${runResult.wouldCall ?? 0} model calls`
-                  : runResult.skipped === "lease_held"
-                    ? "Another investigator run already holds the lease, nothing new was started."
-                    : runResult.skipped === "probe_failed"
-                      ? "Could not check the investigator lease (database busy), nothing was started; try again."
-                      : runResult.started
-                        ? "Investigator started in the background. Runs are serialized; refresh the table to see results."
-                        : `Investigated ${runResult.investigated}/${runResult.selected}: ${runResult.qualified} qualified, ${runResult.watching} watching, ${runResult.notReproducible} not reproducible, ${runResult.pathsWritten} paths written${runResult.failed?.length ? `, ${runResult.failed.length} failed` : ""}${runResult.skipped ? " (skipped: run already in progress)" : ""}`}
+        <div className={`[margin-bottom:8px] text-ui-body ${runResult.error ? "text-alert-fg" : "text-zinc-900"}`}>
+          {investigatorText(runResult)}
         </div>
       )}
       <div className="flex [gap:8px] [margin-bottom:10px] flex-wrap">
@@ -2094,7 +1923,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
           <option value="">All states</option>
           {REGISTRY_STATES.map((s) => (
             <option key={s} value={s}>
-              {s.replace(/_/g, " ")}
+              {linkWord(s)}
             </option>
           ))}
         </Select>
@@ -2112,7 +1941,7 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
               <TH className="text-right u-nums">DR</TH>
               <TH className="text-right u-nums">Traffic</TH>
               <TH className="text-right u-nums">Spam</TH>
-              <TH className="text-right u-nums">Comp.</TH>
+              <TH className="text-right u-nums">Competitors</TH>
               <TH>Best path</TH>
               <TH className="text-right u-nums">Score</TH>
               <TH>State</TH>
@@ -2121,10 +1950,10 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
             </TR>
           </THead>
           <TBody>
-            {rows.length === 0 && (
+            {rows.length === 0 && !error && (
               <TR>
                 <TD colSpan={10} className="text-ink-secondary">
-                  {loading ? "Loading…" : "No registry rows match."}
+                  {loading ? "Loading…" : "No domains found"}
                 </TD>
               </TR>
             )}
@@ -2135,25 +1964,25 @@ function BacklinkRegistryCard({ refreshKey = 0, onMutated } = {}) {
                   className="cursor-pointer"
                 >
                   <TD className="u-nums">{d.domain}</TD>
-                  <TD data-label="DR" className="text-right u-nums">
-                    {d.domain_rating ?? "—"}
+                  <TD data-label="DR" className={`text-right u-nums ${CELL}`}>
+                    {d.domain_rating}
                   </TD>
-                  <TD data-label="Traffic" className="text-right u-nums">
+                  <TD data-label="Traffic" className={`text-right u-nums ${CELL}`}>
                     {d.organic_traffic != null
                       ? Number(d.organic_traffic).toLocaleString()
-                      : "—"}
+                      : null}
                   </TD>
-                  <TD data-label="Spam" className="text-right u-nums">{d.spam_score ?? "—"}</TD>
-                  <TD data-label="Comp." className="text-right u-nums">
-                    {d.competitors_linked ?? 0}
+                  <TD data-label="Spam" className={`text-right u-nums ${CELL}`}>{d.spam_score}</TD>
+                  <TD data-label="Competitors" className={`text-right u-nums ${CELL}`}>
+                    {d.competitors_linked || null}
                   </TD>
-                  <TD data-label="Best path">{bestPathLabel(d)}</TD>
-                  <TD data-label="Score" className="text-right u-nums">{d.score ?? "—"}</TD>
+                  <TD data-label="Best path" className={CELL}>{bestPathLabel(d)}</TD>
+                  <TD data-label="Score" className={`text-right u-nums ${CELL}`}>{d.score}</TD>
                   <TD data-label="State">
-                    {d.agent_state.replace(/_/g, " ")}
-                    {d.discovery_priority === "owner_seed" ? " ★" : ""}
+                    {linkWord(d.agent_state)}
+                    {d.discovery_priority === "owner_seed" ? ", investigate first" : ""}
                   </TD>
-                  <TD data-label="Source">{d.source}</TD>
+                  <TD data-label="Source" className={CELL}>{linkWord(d.source)}</TD>
                   <TD className="whitespace-nowrap">
                     {!LANE_OWNED_STATES.includes(d.agent_state) && (
                       <span
@@ -2668,7 +2497,7 @@ function OwnerQueuePanel({ refreshKey = 0, onMutated } = {}) {
       <div className="flex items-center justify-between flex-wrap [gap:8px] [margin-bottom:6px]">
         <div className="text-ui-body font-medium text-zinc-900">
           Owner queue
-          {data
+          {cards.length > 0
             ? ` · ${cards.length} card${cards.length === 1 ? "" : "s"}`
             : ""}
         </div>
@@ -3435,15 +3264,6 @@ function useAgentLists() {
   const held = (list) => !read.known || !last.current.confirmed.includes(list);
   return { ...last.current, read, known: read.known, held, loadError, loadData, setPressError };
 }
-const QUEUE_STATUS_COLOR = {
-  pending: "var(--text-secondary)",
-  processing: "var(--text-primary)",
-  signup_complete: "var(--waves-ring-gold)",
-  verified: "var(--waves-ring-quality)",
-  failed: "var(--waves-ring-alert)",
-  skipped: "var(--text-secondary)",
-};
-
 function BacklinkAgentPanel() {
   const { stats, queue, profiles, targets, read, known, held, loadError, loadData, setPressError } = useAgentLists();
   const { ask, dialog } = useAdminDialogs();
@@ -3543,31 +3363,7 @@ function BacklinkAgentPanel() {
   return (
     <div className="flex flex-col [gap:16px]">
       {dialog}
-      {/* Stats */}
-      {stats?.total > 0 && <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
-        {" "}
-        <KpiCard label="Total queued" value={stats.total} />{" "}
-        <KpiCard
-          label="Pending"
-          value={stats.pending}
-          color={"var(--text-secondary)"}
-        />{" "}
-        <KpiCard
-          label="Completed"
-          value={stats.completed}
-          color={"var(--waves-ring-gold)"}
-        />{" "}
-        <KpiCard
-          label="Verified"
-          value={stats.verified}
-          color={"var(--waves-ring-quality)"}
-        />{" "}
-        <KpiCard
-          label="Success rate"
-          value={`${stats.successRate}%`}
-          color={stats.successRate >= 50 ? "var(--waves-ring-quality)" : "var(--text-secondary)"}
-        />{" "}
-      </div>}
+      <AgentTiles stats={stats} />
       {/* Controls */}
       <div className="u-scroll-strip flex gap-2 [&>*]:shrink-0 [&>*]:whitespace-nowrap -m-1 p-1">
         {" "}
@@ -3577,13 +3373,13 @@ function BacklinkAgentPanel() {
         >
           {processing
             ? "Processing..."
-            : `Process queue (${stats?.pending || 0})`}
+            : "Process queue"}
         </Button>{" "}
         <Button onClick={handlePoll}>
-          Check X targets
+          Check X
         </Button>{" "}
         <Button onClick={handleVerifyEmails}>
-          Verify emails
+          Check email
         </Button>{" "}
       </div>{" "}
       <div className="flex flex-col [gap:16px]">
@@ -3607,7 +3403,7 @@ function BacklinkAgentPanel() {
               placeholder="@username" aria-label="X username"
               className="[flex:1]"
             />{" "}
-            <Button onClick={handleAddTarget}>Add target</Button>{" "}
+            <Button onClick={handleAddTarget} aria-label="Add target">Add</Button>{" "}
           </div>
           <HoldUntilFresh noted held={held("targets")}>
           {targets.length > 0 && (
@@ -3623,12 +3419,7 @@ function BacklinkAgentPanel() {
                     <div className="text-ui-body text-zinc-900 font-medium overflow-hidden text-ellipsis whitespace-nowrap">
                       @{target.x_username}
                     </div>{" "}
-                    <div
-                      style={{
-                        color: target.is_active ? "var(--waves-ring-quality)" : "var(--text-secondary)",
-                      }}
-                      className="text-ui-body"
-                    >
+                    <div className="text-ui-body text-ink-secondary">
                       {[!target.is_active && "Off", target.last_polled_at && String(target.last_polled_at).slice(0, 10)].filter(Boolean).join(", ")}
                     </div>{" "}
                   </div>{" "}
@@ -3649,7 +3440,7 @@ function BacklinkAgentPanel() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:4px]">
-            Add opportunities to the registry
+            Add to registry
           </div>{" "}
           <Textarea
             value={intakeText}
@@ -3672,10 +3463,10 @@ function BacklinkAgentPanel() {
                 Preview
               </Button>{" "}
               <Button
-                onClick={() => runIntake(false)}
+                onClick={() => runIntake(false)} aria-label="Add to registry"
                 disabled={intakeBusy || !intakeText.trim()}
               >
-                {intakeBusy ? "Working…" : "Add to registry"}
+                {intakeBusy ? "Working…" : "Add"}
               </Button>{" "}
             </div>
           </div>
@@ -3707,7 +3498,7 @@ function BacklinkAgentPanel() {
         <UiCard className="p-6">
           {" "}
           <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Add URLs
+            Add to queue
           </div>{" "}
           <Textarea
             value={urlInput}
@@ -3719,165 +3510,21 @@ function BacklinkAgentPanel() {
           <div className="flex justify-between items-center">
             {" "}
             <span className="text-ui-body text-ink-secondary">
-              {urlInput.split("\n").filter((u) => u.trim()).length} URLs
-              detected
+              {some(urlInput.split("\n").filter((u) => u.trim()).length, "URL")}
             </span>{" "}
-            <Button onClick={handleAddUrls}>Add to queue</Button>{" "}
+            <Button onClick={handleAddUrls} aria-label="Add to queue">Add</Button>{" "}
           </div>
           {addResult && (
             <div className="[margin-top:8px] text-ui-body text-zinc-900">
               Added {addResult.added}, skipped {addResult.skipped}
               {addResult.duplicates?.length > 0
-                ? ` (dupes: ${addResult.duplicates.join(", ")})`
+                ? ` (duplicates: ${addResult.duplicates.join(", ")})`
                 : ""}
             </div>
           )}
         </UiCard>
-        {/* Queue Table */}
-        <UiCard className="p-6">
-          {" "}
-          <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-            Queue{read.data && ` (${queue.length})`}
-          </div>{" "}
-          {/* overflowX spelled explicitly (overflow-y alone computes x to auto
-              but never serializes "overflow-x: auto", so the index.css
-              scroll-shadow affordance selector would miss this wrapper). */}
-          <HoldUntilFresh held={held("queue")}>
-          {!read.data && <SeoReadState read={read} what="Queue" />}
-          <div className="[max-height:400px] overflow-y-auto overflow-x-auto">
-            {queue.length > 0 && (
-              <Table layout="records" className="[width:100%] [border-collapse:collapse] text-ui-body">
-                <THead>
-                  <TR className="border-b border-hairline border-zinc-200">
-                    <TH className="[padding:8px_10px] text-left text-ink-secondary text-ui-body">
-                      Domain
-                    </TH>
-                    <TH className="[padding:8px_10px] text-left text-ink-secondary text-ui-body">
-                      Source
-                    </TH>
-                    <TH className="[padding:8px_10px] text-left text-ink-secondary text-ui-body">
-                      Status
-                    </TH>
-                    <TH className="[padding:8px_10px] text-right text-ink-secondary text-ui-body">
-                      Actions
-                    </TH>
-                  </TR>
-                </THead>
-                <TBody>
-                  {queue.map((item) => (
-                    <TR
-                      key={item.id}
-                      className="border-b border-hairline border-zinc-200"
-                    >
-                      <TD className="[padding:8px_10px] text-zinc-900">
-                        <a
-                          href={item.url}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="text-zinc-900 [text-decoration:none]"
-                        >
-                          {item.domain}
-                        </a>
-                      </TD>
-                      <TD data-label="Source" className="[padding:8px_10px] text-ink-secondary">
-                        {item.source}
-                      </TD>
-                      <TD data-label="Status" className="[padding:8px_10px]">
-                        {" "}
-                        <span
-                          style={{
-                            background:
-                              `color-mix(in srgb, ${QUEUE_STATUS_COLOR[item.status] || "var(--text-secondary)"} 18%, transparent)`,
-                            color: "var(--text-primary)",
-                          }}
-                          className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
-                        >
-                          {item.status}
-                        </span>
-                        {item.error_message && (
-                          <div className="text-ui-body text-alert-fg [margin-top:2px]">
-                            {item.error_message.substring(0, 60)}
-                          </div>
-                        )}
-                      </TD>
-                      <TD className="[padding:8px_10px] text-right">
-                        {(item.status === "failed" ||
-                          item.status === "skipped") && (
-                          <Button
-                            onClick={() => handleRetry(item.id)}
-                            className="[margin-right:4px]"
-                          >
-                            Retry
-                          </Button>
-                        )}
-                        {(item.status === "pending" ||
-                          item.status === "failed") && (
-                          <Button
-                            onClick={() => handleSkip(item.id)}
-                            variant="ghost"
-                          >
-                            Skip
-                          </Button>
-                        )}
-                      </TD>
-                    </TR>
-                  ))}
-                </TBody>
-              </Table>
-            )}
-          </div>{" "}
-          </HoldUntilFresh>
-        </UiCard>
-        {/* Profiles */}
-        {profiles.length > 0 && (
-          <UiCard className="p-6">
-            {" "}
-            <div className="text-ui-body font-medium text-zinc-900 [margin-bottom:12px]">
-              Completed profiles ({profiles.length})
-            </div>{" "}
-            <div className="[max-height:300px] overflow-y-auto">
-              {profiles.map((p) => (
-                <div
-                  key={p.id}
-                  className="[padding:8px_0] flex justify-between items-center border-b border-hairline border-zinc-200"
-                >
-                  {" "}
-                  <div>
-                    {" "}
-                    <div className="text-ui-body text-zinc-900">
-                      {p.domain || p.site_url}
-                    </div>
-                    {p.profile_url && (
-                      <a
-                        href={p.profile_url}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="text-ui-body text-zinc-900 [text-decoration:none]"
-                      >
-                        View profile
-                      </a>
-                    )}
-                  </div>{" "}
-                  <span
-                    style={{
-                      background:
-                        p.queue_status === "verified"
-                          ? "var(--waves-tint-success-bg)"
-                          : "transparent",
-                      color:
-                        p.queue_status === "verified" ? "var(--waves-ring-quality)" : "var(--text-secondary)",
-                    }}
-                    className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
-                  >
-                    {p.queue_status === "verified"
-                      ? "Verified"
-                      : "Unverified"}
-                  </span>{" "}
-                </div>
-              ))}
-            </div>{" "}
-          </UiCard>
-        )}
+        <AgentQueue queue={queue} read={read} held={held("queue")} onRetry={handleRetry} onSkip={handleSkip} />
+        <AgentProfiles profiles={profiles} />
       </div>{" "}
     </div>
   );
