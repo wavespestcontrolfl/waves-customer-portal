@@ -268,7 +268,7 @@ describe("Invoice foundation workflow preservation", () => {
     await act(async () => release(response({ error: "Apply unavailable" }, 503)));
     await dialog.findByText("Apply credit failed: Apply unavailable");
     expect(dialog.getByLabelText("Note (optional)")).toHaveValue("Retain waiver note");
-    expect(requests.find(request => request.key === key).body).toEqual({ waiveSetupFee: true, note: "Retain waiver note" });
+    expect(requests.find(request => request.key === key).body).toEqual({ waiveSetupFee: true, customerId: invoice.customer_id, amountDue: 120, note: "Retain waiver note" });
   });
 
   it("keeps annual-prepay writes disabled until its existing coverage is available", async () => {
@@ -297,7 +297,7 @@ describe("Invoice foundation workflow preservation", () => {
     await act(async () => release(response({ error: "Plan unavailable" }, 503)));
     await dialog.findByText("Payment plan failed: Plan unavailable");
     expect(dialog.getByLabelText("Next payment")).toHaveValue("2099-02-01");
-    expect(requests.filter(request => request.key === key).map(request => request.body)).toEqual([{ totalBalance: 120, paymentAmount: 40, paymentFrequency: "monthly", planStartDate: "2099-01-01", nextPaymentDate: "2099-02-01", notes: "Three payments" }]);
+    expect(requests.filter(request => request.key === key).map(request => request.body)).toEqual([{ customerId: invoice.customer_id, totalBalance: 120, paymentAmount: 40, paymentFrequency: "monthly", planStartDate: "2099-01-01", nextPaymentDate: "2099-02-01", notes: "Three payments" }]);
   });
 
   it("keeps an edited invoice draft after failure and omits unchanged line items from the update", async () => {

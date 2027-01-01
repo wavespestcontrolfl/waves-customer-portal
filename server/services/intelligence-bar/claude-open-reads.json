@@ -155,7 +155,7 @@
   {"endpoint":"/admin/customers/:id/collection-holds","blocked":[],"query":[]},
   {"endpoint":"/admin/customers/:id/contact-access","blocked":[],"query":["forShare"]},
   {"endpoint":"/admin/customers/:id/contact-notification-prefs","blocked":[],"query":["forShare"]},
-  {"endpoint":"/admin/customers/:id/credits","blocked":[],"query":[]},
+  {"endpoint":"/admin/customers/:id/credits","blocked":[],"query":["only"]},
   {"endpoint":"/admin/customers/:id/deposit-credit","blocked":[],"query":[]},
   {"endpoint":"/admin/customers/:id/estimates-summary","blocked":[],"query":[]},
   {"endpoint":"/admin/customers/:id/home-note","blocked":[],"query":[]},
