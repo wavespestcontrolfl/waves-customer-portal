@@ -184,7 +184,12 @@ async function techInvoiceSend(req, res, next) {
     req.body = pick(req.body, SEND_BODY);
     req.techSentTo = invoice.customer_id;
     const reached = await reachedAt(db, invoice.customer_id);
-    req.techStillReached = async (trx) => await reachedAt(trx, invoice.customer_id) === reached;
+    // Held first, so an office change under way is seen and not written over.
+    req.techStillReached = async (trx) => {
+      await trx('notification_prefs').where({ customer_id: invoice.customer_id }).forUpdate().first('customer_id');
+      return await reachedAt(trx, invoice.customer_id) === reached;
+    };
+    const typed = req.body.invoiceRecipientEmail || req.body.invoiceCcEmail;
     const { phone } = JSON.parse(reached);
     req.techSend = {
       holdExempt: null, noLaterSend: true,
@@ -203,7 +208,7 @@ async function techInvoiceSend(req, res, next) {
       // Somebody else's send got there first: not this tap's.
       const already = answer.already_delivered || Boolean(answer.sms?.alreadyDelivered || answer.email?.alreadyDelivered);
       const body = already ? { ...answer, already_delivered: true } : answer;
-      if (!already && (body.sms?.ok || body.email?.ok)) void ring(req, { invoice, what: 'sent invoice', did: 'sent the customer the pay link' });
+      if (!already && (body.sms?.ok || body.email?.ok)) void ring(req, { invoice, what: 'sent invoice', did: typed ? 'sent the pay link, with an email address they typed in' : 'sent the customer the pay link' });
       // The visit was called off before either message left: nothing went out, and the sender voided the invoice.
       else if (body.voided) void ring(req, { invoice, what: 'voided invoice', did: 'tapped Send, but its visit was called off: nothing sent, voided' });
       return send(techSendAnswer(body));

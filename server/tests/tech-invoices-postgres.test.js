@@ -188,6 +188,12 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // The single invoice keeps the visit checkout's own rule, which says not found.
     expect(await statuses(all, mine, ours)).toEqual(all.map((_, i) => (i === 1 ? 404 : 403)));
     await untouched(mine, ours);
+    // A check that cannot be made answers, and never hangs.
+    const broken = jest.spyOn(require('../services/invoice-payer-ownership'), 'liveInvoiceOwnership').mockRejectedValueOnce(new Error('down'));
+    mockStaff = me;
+    await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
+    expect((await call('GET', `/invoices/${mine.id}?full=1`)).status).toBe(500);
+    broken.mockRestore();
     // The whole business's list is the office's.
     mockStaff = me;
     await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
@@ -460,6 +466,23 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const mine = await bill(me.id);
     expect((await save(mine, 'books@example.invalid')).body).toMatchObject({ email: { ok: true } });
     expect(await saved(mine)).toBe('books@example.invalid');
+    // The admins are told the address was typed.
+    await bells(1);
+    expect((await db('notifications').whereRaw("metadata->>'technicianId' = ?", [me.id]).first()).body).toMatch(/address they typed in/);
+    // The office is part way through saving another address: that one stands.
+    const slow = await bill(me.id);
+    await db('notification_prefs').insert({ customer_id: slow.customer_id });
+    let office;
+    mockEmail.mockImplementationOnce(async (input) => {
+      await input.withProviderHandoff(async () => { sent.push('email'); });
+      const trx = await db.transaction();
+      await trx('notification_prefs').where({ customer_id: slow.customer_id }).update({ billing_email: 'office@example.invalid' });
+      office = new Promise((done) => { setTimeout(() => trx.commit().then(done), 1500); });
+      return { sent: true, message: { id: null }, sentAt: new Date() };
+    });
+    expect((await save(slow, 'books@example.invalid')).body).toMatchObject({ email: { ok: true } });
+    await office;
+    expect(await saved(slow)).toBe('office@example.invalid');
     // The office saves another address while it goes out: theirs stands.
     const corrected = await bill(me.id);
     mockEmail.mockImplementationOnce(async (input) => {

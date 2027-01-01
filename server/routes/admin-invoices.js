@@ -1031,7 +1031,7 @@ router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
     if (!invoice) return res.status(404).json({ error: 'Not found' });
-    if (wantsFullInvoice(req)) return answerFullInvoice(req, res, invoice);
+    if (wantsFullInvoice(req)) return await answerFullInvoice(req, res, invoice);
     if (!(await technicianMayReadInvoice(req, invoice))) {
       return res.status(404).json({ error: 'Not found' });
     }
