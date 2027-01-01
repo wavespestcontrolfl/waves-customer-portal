@@ -928,12 +928,14 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
     setBusy(false);
   }
 
+  const openFromList = id => { setMessage(''); goToRun.current = true; open(id); };
+
   return <>
   <section hidden={view !== 'runs'} aria-label="Pay runs"><div className="grid grid-cols-[minmax(0,1fr)] gap-4">
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
 
-    <AutoPayCard call={call} autoPay={list.autoPay} onChanged={autoPay => setList(now => ({ ...now, autoPay }))} />
+    <AutoPayCard call={call} autoPay={list.autoPay} onChanged={autoPay => setList(now => ({ ...now, autoPay }))} onOpenRun={openFromList} />
 
     <Card className="p-4">
       <form onSubmit={start} className="grid gap-3 sm:grid-cols-3 sm:items-end" aria-label="New pay run">
@@ -954,7 +956,7 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
       onChanged={changed} onMessage={setMessage} onRunsChanged={onRunsChanged}
     /></div>}
 
-    <RunsList runs={list.runs || []} onOpen={id => { setMessage(''); goToRun.current = true; open(id); }} />
+    <RunsList runs={list.runs || []} onOpen={openFromList} />
 
     {/* After the list, once it has answered, so it never moves down under a finger. */}
     {listAnswered && <PayLinesPanel

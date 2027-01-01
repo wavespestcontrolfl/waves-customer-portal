@@ -20,7 +20,7 @@ const { etDateString } = require('../utils/datetime-et');
 const SCREEN_WAIT_MS = 2500; // docs/speed-rules.md: no outside call holds a screen longer
 const dollars = Joi.number().positive().max(1000000).precision(2);
 const SCHEMAS = {
-  settings: Joi.object({ stopped: Joi.boolean().strict().required(), check: dollars.label('Most for one paycheck'), week: dollars.label('Most for one week') }).and('check', 'week'),
+  settings: Joi.object({ stopped: Joi.boolean().strict().required(), check: dollars.label('Most per paycheck'), week: dollars.label('Most per week') }).and('check', 'week'),
   release: Joi.object({ token: Joi.string().max(200).required() }),
   payee: Joi.object({ token: Joi.string().max(200).required() }),
 };
@@ -72,7 +72,7 @@ async function weekView(conn, week, now) {
   // Release is offered only when it is all that is missing: any other problem would still stop the pay.
   const waits = (week.held_at || week.problems.length) && week.problems.every(({ key }) => RELEASES.test(key));
   return {
-    weekStart, mode: week.mode, payDate: run ? run.payDate : null, sendOn: calendarFor(weekStart).sendOn,
+    weekStart, runId: run ? run.id : null, mode: week.mode, payDate: run ? run.payDate : null, sendOn: calendarFor(weekStart).sendOn,
     noticed: Boolean(week.noticed_at), held: Boolean(week.held_at), checks,
     canHold: left && !week.held_at, canRelease: Boolean(left && waits && !run.stale) && now < new Date(week.send_until), token: run ? run.token : null,
   };
@@ -92,9 +92,10 @@ async function payeesToCheck(conn, problems) {
 function problemsOf(row, found) {
   const serverLimits = limitsOf({ max_check_cents: 1e12, max_week_cents: 1e12 });
   return [
-    ...(serverLimits ? [] : [{ key: 'server', why: 'The server\'s own pay limits are not set, so nothing goes out.' }]),
-    ...(row.max_check_cents && row.max_week_cents ? [] : [{ key: 'limits', why: 'Set the limits. Nothing goes out without them.' }]),
-    ...found.filter(({ key }) => !['held', 'stopped', 'no-limit'].includes(key)),
+    ...(serverLimits ? [] : [{ key: 'server', why: 'The safety limits on the server are missing. Ask Claude to set them.' }]),
+    ...(row.max_check_cents && row.max_week_cents ? [] : [{ key: 'limits', why: 'Set the limits in Settings. Nothing goes out without them.' }]),
+    ...found.filter(({ key }) => !['held', 'stopped', 'no-limit'].includes(key))
+      .map((one) => (one.key.startsWith('blocked-') ? { ...one, why: 'The pay run cannot work out this paycheck.' } : one)),
   ];
 }
 

@@ -165,6 +165,7 @@ const MIGRATED_ADMIN_FILES = [
   'components/tech/DictationTalkBar.jsx',
   'components/tech/FastCompleteVoiceFill.jsx',
   'components/tech/NoteDictationAssist.jsx',
+  'components/payroll/AutoPayCard.jsx',
   'components/payroll/PayrollForms.jsx',
   'components/payroll/PayrollSettings.jsx',
   'components/payroll/PayRuns.jsx',

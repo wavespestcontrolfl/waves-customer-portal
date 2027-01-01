@@ -2,20 +2,22 @@
 import '@testing-library/jest-dom/vitest';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { useState } from 'react';
+import { MemoryRouter } from 'react-router-dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import AutoPayCard, { headline } from './AutoPayCard';
 
 const row = (patch = {}) => ({ technicianId: 'a', name: 'Sample Alpha', netCents: 81263, hours: '42.00', status: 'left', ...patch });
 const weekOf = (patch = {}) => ({
-  weekStart: '2026-09-14', mode: 'live', payDate: '2026-09-25', sendOn: '2026-09-23', noticed: true, held: false,
+  weekStart: '2026-09-14', runId: 'run-1', mode: 'live', payDate: '2026-09-25', sendOn: '2026-09-23', noticed: true, held: false,
   checks: [row(), row({ technicianId: 'c', name: 'Sample Gamma', netCents: 70155, status: 'hand', hours: '38.50' })], canHold: true, canRelease: false, token: 'token-1', ...patch,
 });
 const view = (patch = {}) => ({ mode: 'live', stopped: false, problems: [], limits: { check: 1500, week: 4000 }, payees: [], week: weekOf(), ...patch });
 
 let call;
+const onOpenRun = vi.fn();
 function Screen({ start }) {
   const [autoPay, setAutoPay] = useState(start);
-  return <AutoPayCard call={call} autoPay={autoPay} onChanged={setAutoPay} />;
+  return <MemoryRouter><AutoPayCard call={call} autoPay={autoPay} onChanged={setAutoPay} onOpenRun={onOpenRun} /></MemoryRouter>;
 }
 beforeEach(() => { call = vi.fn(async () => ({ autoPay: view() })); });
 afterEach(cleanup);
@@ -30,8 +32,8 @@ describe('the sentence on top', () => {
     ['a problem', { problems: [{ key: 'balance', why: 'x' }] }, 'Last week\'s pay needs you'],
     ['pay that left', { week: weekOf({ checks: [row({ status: 'out' })] }) }, '$812.63 to 1 person is on its way'],
     ['a payment Mercury did not confirm', { week: weekOf({ checks: [row({ status: 'unsure' }), row({ status: 'out' })] }) }, 'Mercury did not confirm $812.63 to 1 person'],
-    ['nothing this week', { week: null }, 'No pay is on its way'],
-    ['before the notice', { week: weekOf({ noticed: false }) }, 'Working out last week\'s pay'],
+    ['nothing this week', { week: null }, 'Automatic pay'],
+    ['before the notice', { week: weekOf({ noticed: false }) }, 'Last week\'s pay'],
   ])('says %s', (_what, patch, words) => { expect(headline(view(patch))).toBe(words); });
 });
 
@@ -75,25 +77,25 @@ describe('automatic pay', () => {
   });
 
   it('asks for missing limits and saves them', async () => {
-    render(<Screen start={view({ limits: { check: null, week: null }, problems: [{ key: 'limits', why: 'Set the limits. Nothing goes out without them.' }], week: null })} />);
-    expect(screen.getByText('Set the limits. Nothing goes out without them.')).toBeVisible();
-    press('Limits');
+    render(<Screen start={view({ limits: { check: null, week: null }, problems: [{ key: 'limits', why: 'Set the limits in Settings. Nothing goes out without them.' }], week: null })} />);
+    expect(screen.getByText('Set the limits in Settings. Nothing goes out without them.')).toBeVisible();
+    press('Settings');
     expect(screen.getByRole('button', { name: 'Save' })).toBeDisabled();
     fireEvent.change(screen.getByLabelText(/Most per paycheck/), { target: { value: '$1,500' } });
     fireEvent.change(screen.getByLabelText(/Most per week/), { target: { value: '4000' } });
     press('Save');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(call.mock.calls).toEqual([['/auto-pay/settings', { method: 'PUT', body: { stopped: false, check: '1500', week: '4000' } }]]);
-    expect(screen.queryByText('Set the limits. Nothing goes out without them.')).toBeNull();
+    expect(screen.queryByText('Set the limits in Settings. Nothing goes out without them.')).toBeNull();
   });
 
   it('the switch waits for Save, and Cancel leaves pay as it was', async () => {
     render(<Screen start={view()} />);
-    press('Limits');
+    press('Settings');
     fireEvent.click(screen.getByRole('switch', { name: 'Send pay by itself' }));
     press('Cancel');
     expect(call).not.toHaveBeenCalled();
-    press('Limits');
+    press('Settings');
     fireEvent.click(screen.getByRole('switch', { name: 'Send pay by itself' }));
     call.mockResolvedValue({ autoPay: view({ stopped: true }) });
     press('Save');
@@ -101,24 +103,49 @@ describe('automatic pay', () => {
     expect(call.mock.calls).toEqual([['/auto-pay/settings', { method: 'PUT', body: { stopped: true } }]]);
   });
 
-  it('Hold works while Mercury is slow to answer a Check', async () => {
+  it('each thing that stops pay has the button that fixes it beside it, and each person is named once', () => {
+    const problems = [
+      { key: 'hours-a', name: 'Sample Alpha', why: 'Tue, Sep 15 has a missing clock-out.' }, { key: 'payee-b', name: 'Sample Beta', why: 'The bank details changed.' },
+      { key: 'blocked-d', name: 'Sample Delta', why: 'The pay run cannot work out this paycheck.' }, { key: 'payee-e', name: 'Sample Epsilon', why: 'No Mercury recipient.' },
+    ];
+    render(<Screen start={view({ problems, payees: [{ technicianId: 'b', name: 'Sample Beta' }, { technicianId: 'f', name: 'Sample Zeta' }] })} />);
+    const rows = within(screen.getByRole('list', { name: 'What stops this pay' })).getAllByRole('listitem').map(item => item.textContent);
+    expect(rows).toEqual([
+      'Sample Alpha: Tue, Sep 15 has a missing clock-out.Open', 'Sample Beta: The bank details changed.Review',
+      'Sample Delta: The pay run cannot work out this paycheck.Open', 'Sample Epsilon: No Mercury recipient.', 'Sample Zeta: You have not approved this bank account.Review',
+    ]);
+    expect(screen.getByRole('link', { name: 'Open Sample Alpha\'s hours' })).toHaveAttribute('href', '/admin/timetracking?tab=approvals&weekStart=2026-09-14');
+    press('Open Sample Delta\'s paycheck');
+    expect(onOpenRun).toHaveBeenCalledWith('run-1');
+  });
+
+  it('says sent beside a name only while others are still to go', () => {
+    const out = row({ status: 'out' });
+    const { unmount } = render(<Screen start={view({ week: weekOf({ checks: [out] }) })} />);
+    expect(screen.queryByText(/, sent/)).toBeNull();
+    unmount();
+    render(<Screen start={view({ week: weekOf({ checks: [out, row({ technicianId: 'b', name: 'Sample Beta' })] }) })} />);
+    expect(screen.getByText('42 hours, sent')).toBeVisible();
+  });
+
+  it('Hold works while Mercury is slow to answer a Review', async () => {
     render(<Screen start={view({ payees: [{ technicianId: 'a', name: 'Sample Alpha' }] })} />);
     call.mockReturnValueOnce(new Promise(() => {}));
-    press('Check where Sample Alpha is paid');
-    expect(screen.getByRole('button', { name: 'Check where Sample Alpha is paid' })).toBeDisabled();
+    press('Review Sample Alpha\'s bank account');
+    expect(screen.getByRole('button', { name: 'Review Sample Alpha\'s bank account' })).toBeDisabled();
     press('Hold');
     await waitFor(() => expect(call).toHaveBeenLastCalledWith('/auto-pay/weeks/2026-09-14/hold', { method: 'POST', body: undefined }));
   });
 
-  it('shows the name Mercury has before the OK', async () => {
+  it('shows the name Mercury has before he approves', async () => {
     render(<Screen start={view({ payees: [{ technicianId: 'a', name: 'Sample Alpha' }] })} />);
     call.mockResolvedValueOnce({ payee: { token: 'salt:seal', mercuryName: 'S Alpha' } });
-    press('Check where Sample Alpha is paid');
+    press('Review Sample Alpha\'s bank account');
     expect(await screen.findByText('S Alpha')).toBeVisible();
     expect(call).toHaveBeenCalledTimes(1);
-    press('OK');
+    press('Approve');
     await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
     expect(call).toHaveBeenLastCalledWith('/auto-pay/payees/a/ok', { method: 'POST', body: { token: 'salt:seal' } });
-    expect(screen.queryByRole('button', { name: 'Check where Sample Alpha is paid' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Review Sample Alpha\'s bank account' })).toBeNull();
   });
 });

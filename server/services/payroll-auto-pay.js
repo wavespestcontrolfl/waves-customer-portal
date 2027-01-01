@@ -161,8 +161,8 @@ function settingProblems({ settings, week, limits, checks }) {
 }
 
 const PAYEE_WHY = {
-  recipient_not_ok: 'You have not said OK to where this pay goes, or it changed in the portal since.',
-  recipient_changed: 'The bank details in Mercury changed since you said OK.',
+  recipient_not_ok: 'You have not approved this bank account, or it changed in the portal since.',
+  recipient_changed: 'The bank details in Mercury changed since you approved them.',
   recipient_unread: 'Mercury did not show where this pay goes, so it waits.',
 };
 
