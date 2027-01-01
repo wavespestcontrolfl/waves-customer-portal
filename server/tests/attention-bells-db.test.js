@@ -181,6 +181,15 @@ maybeDescribe('self-clearing admin bells (live Postgres)', () => {
     await change('leads', lead, { estimate_id: null });
   });
 
+  test('a caller whose estimate names only their customer: one sent after they asked clears it, an earlier one does not', async () => {
+    const prospect = await insert('customers', { first_name: 'Ray', last_name: 'Fixture', phone: '+15555557307', active: true, pipeline_stage: 'new_lead' });
+    const lead = await insert('leads', { first_name: 'Ray', last_name: 'Fixture', phone: '+15555557307', customer_id: prospect.id, status: 'new', created_at: addETDays(new Date(), -4) });
+    await estimate({ customer_id: prospect.id, sent_at: addETDays(new Date(), -30) });
+    await estimate({ customer_id: prospect.id, status: 'draft', sent_at: null });
+    await opensThenClears('needs-estimate:', lead.id,
+      () => estimate({ customer_id: prospect.id, status: 'viewed', sent_at: addETDays(new Date(), -2) }), 'No longer waiting for an estimate');
+  });
+
   test('a caller older than the two-week list still needs an estimate, named or counted', async () => {
     const caller = (name) => insert('leads', { first_name: name, last_name: 'Fixture', phone: '+15555557306', status: 'new', created_at: addETDays(new Date(), -4) });
     const age = (lead) => change('leads', lead, { created_at: addETDays(new Date(), -20) });

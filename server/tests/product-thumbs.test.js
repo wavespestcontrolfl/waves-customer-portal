@@ -205,7 +205,7 @@ test.each([
 // Supplies and hand tools, by the names on their rows (owner 2026-12-25).
 test.each([
   ['3M half-face respirator with pink/yellow cartridges', '3m-half-face-respirator-pink-yellow-cartridges'],
-  ['65-Gallon Fresh Water Tank', '65-gallon-fresh-water-tank'],
+  ['50-Gallon Fresh Water Tank', 'romotech-water-tank-50-gal'],
   ['AIDY-PRO hardware case (screws and anchors)', 'aidy-pro-hardware-case'],
   ['ASI 502 silicone sealant (10.2 oz)', 'asi-502-silicone-sealant'],
   ['Adjustable wrench (gray and orange grip)', 'adjustable-wrench-gray-and-orange-grip'],

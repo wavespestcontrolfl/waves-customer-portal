@@ -15,6 +15,7 @@ const { normalizeModelId } = require('../services/llm-cost');
 const review = require('../../ops/agents/lead-draft-review');
 const modelTest = require('../../ops/agents/sms-draft-model-test');
 const retest = require('../../ops/agents/sms-suggestion-retest');
+const { testPhone } = require('./helpers/test-phone');
 
 jest.setTimeout(60000);
 
@@ -99,43 +100,74 @@ postgres('text draft scripts, on real tables', () => {
   });
 
   describe('sms-suggestion-retest', () => {
-    const draft = (inbound, over = {}) => trx('message_drafts').insert({
-      inbound_message: inbound, draft_response: 'Adam is on site now.', drafter: 'house_voice', status: 'shadow', facts_block: 'CUSTOMER: active', intent: 'general',
-      intended_actions: JSON.stringify({ verify: { converged: true } }), created_at: at(0), ...over,
-    });
-    const go = async (generate, ...argv) => {
+    const phone = testPhone();
+    const email = 'testa.exam@example.com';
+    let customer;
+    const inbound = async (seconds, body, draft = {}) => {
+      const [row] = await trx('sms_log').insert({ customer_id: customer.id, direction: 'inbound', from_phone: phone, to_phone: '+19415550000', message_body: body, status: 'received', metadata: JSON.stringify({ media: [] }), created_at: new Date(at(0).getTime() + seconds * 1000) }).returning('*');
+      await trx('message_drafts').insert({
+        sms_log_id: row.id, customer_id: customer.id, inbound_message: body, draft_response: 'The old reply.', drafter: 'house_voice', status: 'shadow', facts_block: 'CUSTOMER: active\nACCOUNT FLAGS:\n- none',
+        intent: 'general', intended_actions: JSON.stringify({ verify: { converged: true } }), created_at: new Date(row.created_at.getTime() + 20000), ...draft,
+      });
+      return row;
+    };
+    // Stands in for sms-quotes-emails-facts.js: it lists what the tables it is given hold.
+    const quotes = {
+      loadQuotesAndEmails: async ({ customer: { id }, db }) => ({
+        quotes: (await db('estimates').where({ customer_id: id })).map((q) => q.notes),
+        emails: (await db('emails').where({ customer_id: id })).map((m) => m.subject),
+        sent: (await db('email_messages').where({ recipient_id: id })).map((m) => `${m.subject_snapshot} ${m.status} ${m.opened_at ? 'opened' : 'unopened'}`),
+      }),
+      quotesEmailsSection: (found) => `SEEN ${JSON.stringify(found)}\n`,
+    };
+    const go = async (...argv) => {
       const lines = [];
-      await retest.run({ dbi: trx, argv: [`--until=${NOW.toISOString()}`, ...argv], generate, log: (line) => lines.push(JSON.parse(line.slice('RETEST '.length))) });
-      return lines;
+      const generate = jest.fn(async () => ({ parsed: { reply: 'The new reply.' }, passes: 1, converged: true }));
+      await retest.run({ dbi: trx, argv: [`--until=${NOW.toISOString()}`, ...argv], generate, personCheck: async () => 'no', quotes, log: (line) => lines.push(JSON.parse(line.slice('RETEST '.length))) });
+      return { lines, generate };
     };
     beforeEach(async () => {
-      await draft('Do you treat palms?');
-      await draft('Thanks!');
-      await draft('TEXT');
-      await draft('My dog is sick');
-      await draft('Not checked', { intended_actions: JSON.stringify({ verify: { converged: false } }) });
-      await draft('Too old', { created_at: new Date('2030-01-01T12:00:00Z') });
+      process.env.GATE_SMS_REAL_ANSWERS = 'true';
+      [customer] = await trx('customers').insert({ first_name: 'Testa', last_name: 'Exam', phone, email }).returning('*');
+      await trx('llm_model_prices').del();
+      const { ROUTES, TEXT_POLICIES: p } = MODELS;
+      const models = [ROUTES.smsDraftDefault, ROUTES.smsDraftSaveSale, ...[p.smsVerifier, p.reviewPraiseClassifier, p.highStakes, p.fastStructured].flatMap((policy) => [policy.primary, policy.fallback])].map((route) => route.model);
+      for (const model of new Set(models)) {
+        await trx('llm_model_prices').insert({ model_key: normalizeModelId(model), provider: MODELS.MODEL_CATALOG[model].provider, source: 'test', source_model_id: model, input_per_mtok: 3, output_per_mtok: 15, fetched_at: NOW });
+      }
     });
+    afterEach(() => { delete process.env.GATE_SMS_REAL_ANSWERS; });
 
-    test('counts only the texts that would be drafted, and calls no model without --run', async () => {
-      const generate = jest.fn();
-      expect(await go(generate)).toEqual([{ skipped: 2, left_by_word_list: 1, to_draft: 1, not_taken: 0 }]);
+    test('a dry run counts one line per turn and calls nothing', async () => {
+      await inbound(0, 'My kitchen');
+      const last = await inbound(40, 'has ants, what do I do?');
+      await trx('message_drafts').insert({ sms_log_id: last.id, customer_id: customer.id, inbound_message: 'again', draft_response: 'x', drafter: 'house_voice', status: 'shadow', facts_block: 'CUSTOMER: later', created_at: at(3) });
+      await inbound(900, 'Too late', { facts_block: '' });
+      await inbound(-40 * 86400, 'Too old');
+      const { lines, generate } = await go();
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toMatchObject({ texts: 1, to_draft: 1, left_out: { joined_to_a_later_text: 1 } });
       expect(generate).not.toHaveBeenCalled();
     });
 
-    test('drafts a Yes that answers our own question, and masks an invoice number and a link', async () => {
-      await draft('Yes', { draft_response: 'Invoice WPC-2026-0001 is open: portal.wavespestcontrol.com/l/AbCdEfGhJk', facts_block: 'CUSTOMER: active\nRECENT SMS THREAD:\n[WAVES] Does Tuesday at 9 work?\n[CUSTOMER] Yes', created_at: new Date(at(0).getTime() + 1000) });
-      const lines = await go(jest.fn(async () => ({ parsed: { reply: 'See you Tuesday.' }, passes: 1, converged: true })), '--run');
-      expect(lines[0]).toMatchObject({ skipped: 2, to_draft: 2 });
-      expect(lines.find((line) => line.text === 'Yes')).toMatchObject({ old: 'Invoice [code] is open: [link]', reply: 'See you Tuesday.' });
-    });
-
-    test('writes the reply again from the facts of that day, beside the old one', async () => {
-      const generate = jest.fn(async () => ({ parsed: { reply: '', missing_info: 'palm service' }, passes: 1, converged: true }));
-      const lines = await go(generate, '--run');
-      expect(generate).toHaveBeenCalledTimes(1);
-      expect(generate).toHaveBeenCalledWith(expect.objectContaining({ inboundMessage: 'Do you treat palms?', factsBlock: 'CUSTOMER: active' }));
-      expect(lines[1]).toMatchObject({ text: 'Do you treat palms?', old: 'Adam is on site now.', result: 'left to a person', missing: 'palm service' });
+    test('quotes and emails are read as they stood when the text arrived', async () => {
+      await inbound(0, 'Did you send my quote?');
+      const quote = (notes, fields) => trx('estimates').insert({ customer_id: customer.id, token: randomUUID(), status: 'draft', notes, created_at: at(-60), updated_at: at(-50), ...fields });
+      await quote('as it was');
+      await quote('made later', { created_at: at(5), updated_at: at(5) });
+      await quote('sent later', { status: 'sent', sent_at: at(9) });
+      await quote('edited later', { updated_at: at(9) });
+      const mail = (subject, when) => trx('emails').insert({ gmail_id: randomUUID(), gmail_thread_id: randomUUID(), customer_id: customer.id, from_address: email, subject, received_at: when, label_ids: '[]' });
+      await mail('earlier mail', at(-30));
+      await mail('later mail', at(30));
+      const system = (subject, fields) => trx('email_messages').insert({ template_key: 'test', recipient_type: 'customer', recipient_id: customer.id, recipient_email_snapshot: email, subject_snapshot: subject, ...fields });
+      await system('opened later', { status: 'opened', created_at: at(-30), sent_at: at(-30), opened_at: at(30) });
+      await system('went out later', { status: 'sent', created_at: at(-30), sent_at: at(30) });
+      const { lines, generate } = await go('--execute');
+      const { factsBlock } = generate.mock.calls[0][0];
+      expect(JSON.parse(factsBlock.match(/^SEEN (.*)$/m)[1])).toEqual({ quotes: ['as it was'], emails: ['earlier mail'], sent: ['opened later sent unopened'] });
+      expect(lines[1]).toMatchObject({ kind: 'price', before: { reply: 'The old reply.' }, after: { result: 'reply', reply: 'The new reply.' } });
+      expect(lines[1].flags).toContain('quote_left_out');
     });
   });
 

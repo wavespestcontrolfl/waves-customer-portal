@@ -3,6 +3,8 @@
 // the yearly-limit read judges the same rate; the gate off leaves the whole payload byte-identical. Real handler and plan engine;
 // synthetic fixtures.
 jest.mock('../models/db', () => jest.fn());
+// The May Tetrino line left the live recipe (owner 2027-01-01); its code is still tested here.
+jest.mock('../config/lawn-protocol-v13.json', () => require('./helpers/lawn-v13-with-tetrino'));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: jest.fn(), requireAdmin: jest.fn(), requireTechOrAdmin: jest.fn(),
 }));

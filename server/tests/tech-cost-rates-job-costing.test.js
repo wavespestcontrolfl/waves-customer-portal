@@ -97,6 +97,8 @@ function fakeDb({
       },
       whereNot: () => chain,
       whereNotNull: () => chain,
+      whereRaw: () => chain,
+      orderByRaw: () => chain,
       whereBetween: () => chain,
       // The pay rate step read (payroll-rate-steps.js): no table here, so select() answers no steps.
       whereIn: () => chain,
@@ -121,7 +123,7 @@ function fakeDb({
         if (table === 'scheduled_services') return Promise.resolve(svc);
         if (table === 'service_records') return Promise.resolve(record);
         if (table === 'company_financials') return Promise.resolve(FIN);
-        if (table === 'job_costs') return Promise.resolve(null);
+        if (table === 'job_costs as jc') return Promise.resolve(null);
         if (stores[table]) {
           if (table === 'visit_gps_legs') writes.legQueries += 1;
           const rows = stores[table].filter((r) => predicates.every((p) => p(r)));

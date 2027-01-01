@@ -199,6 +199,8 @@ async function assertOriginalPhotoStillOwned(req, trx, photoRow) {
   return true;
 }
 
+const ASSESS_UPLOADS_AT_ONCE = 3;
+
 async function uploadAssessPhotoToS3({ photoData, assessmentId, customerId, index, mimeType, ext }) {
   if (!PhotoService || !config.s3?.bucket) return { s3Key: null, photoBuffer: null };
   try {
@@ -1122,6 +1124,11 @@ router.post('/assess', async (req, res, next) => {
     // quality only breaks ties inside a tier. Off: the rank is 0 for every
     // photo, so quality alone decides, exactly as before.
     let bestHeroRank = 0;
+    const typeOf = (photo) => photo.mimeType || 'image/jpeg';
+    // The files go to storage together, a few at a time; the rows below are still written one by one, in order.
+    const stored = await withConcurrency(photos, ASSESS_UPLOADS_AT_ONCE, (photo, index) => uploadAssessPhotoToS3({
+      photoData: photo.data, assessmentId: assessment.id, customerId, index, mimeType: typeOf(photo), ext: typeOf(photo).split('/')[1] || 'jpg',
+    }));
 
     for (let i = 0; i < photos.length; i++) {
       const photo = photos[i];
@@ -1130,8 +1137,7 @@ router.post('/assess', async (req, res, next) => {
       // would attach photo[2]'s AI scores to photo[1]'s row.
       const result = resultByPhotoIndex[i] || null;
       const qualityCheck = qualityResults[i] || { passed: true, issues: [] };
-      const mimeType = photo.mimeType || 'image/jpeg';
-      const ext = mimeType.split('/')[1] || 'jpg';
+      const mimeType = typeOf(photo);
 
       // Compute quality score for "best photo" selection
       // Higher turf density + color health + lower weed coverage = better representative photo
@@ -1147,14 +1153,7 @@ router.post('/assess', async (req, res, next) => {
         );
       }
 
-      const { s3Key, photoBuffer } = await uploadAssessPhotoToS3({
-        photoData: photo.data,
-        assessmentId: assessment.id,
-        customerId,
-        index: i,
-        mimeType,
-        ext,
-      });
+      const { s3Key, photoBuffer } = stored[i];
 
       const captureExif = photoLightMatch.sanitizeCaptureExif(photo.captureExif);
       const takenAt = photoLightMatch.resolveTakenAt(captureExif, new Date());

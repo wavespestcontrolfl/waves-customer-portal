@@ -45,7 +45,8 @@ describe('the seed rules', () => {
   // Every double-quoted passage in a source names text that is in the card or catalog row it cites.
   // Tetrino's rule quotes a card line that went when the rule did (20261230070000).
   // The card line the two Certainty rules quote now says when it goes in (owner 2027-01-01, 20270101082000 for the rule's words).
-  const REMOVED = ['Apply Tetrino alone. Do not mix it with any other product.', 'Approved weed mix. In February and June to September, spray Celsius alone: no Certainty.', 'Both go in the Celsius weed mix.'];
+  // Topchoice left the card, its rule stays for the product (owner 2027-01-01).
+  const REMOVED = ['Spread Topchoice as its own pass. Never blend it with another product.', 'Apply Tetrino alone. Do not mix it with any other product.', 'Approved weed mix. In February and June to September, spray Celsius alone: no Certainty.', 'Both go in the Celsius weed mix.'];
   test.each(migration._SEED.filter(({ reason }) => !REMOVED.includes(reason)).map((rule) => [rule.reason, rule]))('%s: quotes text that exists in its source', (_reason, rule) => {
     const quotes = [...rule.source.matchAll(/"([^"]+)"/g)].map((m) => m[1]);
     expect(quotes.length).toBeGreaterThan(0);

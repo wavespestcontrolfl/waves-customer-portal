@@ -136,7 +136,7 @@ async function lockJobs(trx, { customerId, days, routes, ids, moving }) {
   }
 }
 
-async function moveInOneTransaction({ req, id, stamp, date, plans, reason, byCustomer, onceLocked }) {
+async function moveInOneTransaction({ req, id, stamp, date, plans, reason, byCustomer, onceLocked, overlaps }) {
   const [{ job: first }] = plans;
   const days = [...new Set([dateOnlyString(first.scheduled_date), date])].sort();
   const ids = plans.map(({ job }) => job.id);
@@ -148,7 +148,7 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason, byCus
     const results = [];
     // Linked jobs never clash with each other: two may share an hour.
     for (const { job, window, options } of plans) {
-      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, byCustomer ? 'customer_self_serve' : 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx }));
+      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, byCustomer ? 'customer_self_serve' : 'admin', { ...options, ...overlaps[job.id], excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx }));
     }
     return results;
   });
@@ -240,24 +240,25 @@ async function planTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
 
 /**
  * POST /admin/dispatch/:serviceId/move-together. Throws (code jobs_changed, no_fit or the move's own) with nothing moved.
+ * `overlaps`: a card's { [jobId]: { expectConflictSnapshot } }, so a visit booked there since refuses the move.
  */
-async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, reasonCode, technicianId, body }) {
+async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, reasonCode, technicianId, body, overlaps = {} }) {
   if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw changed();
   const notify = notifyCustomer !== false;
   if (await doneBefore(req, id, stamp, { newDate, newWindow, technicianId })) {
     return { ids: [], warnings: [], ...(notify ? { notificationSent: false, notificationError: 'These jobs had already moved. Check that the customer was texted.' } : {}) };
   }
   const plans = await planTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, technicianId, body });
-  return carryOut({ req, id, stamp, plans, newDate, notify, reason: reasonCode || 'admin' });
+  return carryOut({ req, id, stamp, plans, newDate, notify, reason: reasonCode || 'admin', overlaps });
 }
 
 // The move itself, for staff and for the customer's own (`byCustomer`, linked-visits-customer.js). `plans`: [{ job, window, options, plan, techId }].
 // `onceLocked(trx, jobs)`: the caller's own last check, before anything is written.
-async function carryOut({ req, id, stamp, plans, newDate, notify, reason, byCustomer = false, onceLocked }) {
+async function carryOut({ req, id, stamp, plans, newDate, notify, reason, byCustomer = false, onceLocked, overlaps = {} }) {
   const ids = plans.map(({ job }) => job.id);
   // Addresses are looked up here, never while the days are locked.
   if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, ids);
-  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason, byCustomer, onceLocked }));
+  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason, byCustomer, onceLocked, overlaps }));
   // Saved by now: nothing below may answer that the jobs did not move.
   const { current, left } = await followThrough(req, id, plans, results, { newDate, notify, byCustomer });
   const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate, byCustomer)) || { sent: false, error: 'The text could not be sent.' });
@@ -280,4 +281,4 @@ async function planMoveAfterEdit(req, id, move) {
   };
 }
 
-module.exports = { MOVED_TEXT, clock, minutes, linkedRows, movableJobs, landingsFor, carryOut, stampOf, moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };
+module.exports = { MOVED_TEXT, clock, minutes, linkedRows, movableJobs, landingsFor, carryOut, stampOf, moveOffer, planTogether, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };

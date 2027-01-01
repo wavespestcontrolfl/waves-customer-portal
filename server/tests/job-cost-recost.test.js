@@ -8,7 +8,7 @@ jest.mock('../config/feature-gates', () => ({
   techOpenTimeLive: jest.fn(),
   techCostRatesLive: jest.fn(),
 }));
-jest.mock('../services/job-costing', () => ({ calculateJobCost: jest.fn(), resolveServiceRecord: jest.fn() }));
+jest.mock('../services/job-costing', () => ({ BILL_FIRST_FROM: '2027-01-01', calculateJobCost: jest.fn(), resolveServiceRecord: jest.fn() }));
 jest.mock('../services/tech-cost-rates', () => ({
   loadVisitRates: jest.fn(),
   dateString: (v) => (typeof v === 'string' ? v.slice(0, 10) : null),

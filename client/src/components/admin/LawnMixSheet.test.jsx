@@ -48,6 +48,25 @@ describe("the lawn mix sheet", () => {
     expect(screen.queryByRole("heading", { name: "Only if you see it" })).toBeNull();
   });
 
+  it("gives a product for two pests each pest's own rate, and no slider where grubs have only one", () => {
+    const steps = [{ label: "Low", ratePer1000: 0.2203 }, { label: "High", ratePer1000: 0.2938 }];
+    show([{ ...ARENA, lawnDose: dose({ sqft: null, waterGal: null, reason: "Chinch bugs or grubs, used first", rate: { ratePer1000: 0.2203, unit: "oz", galPer1000: 4 }, rateSteps: steps, grubRatePer1000: 0.2938 }) }]);
+    const under = (problem) => { const summary = screen.getByText(problem).closest("summary"); fireEvent.click(summary); return within(summary.closest("details")); };
+    const [chinch, grubs] = [under("Chinch bugs"), under("Grubs")];
+    expect(amountBeside(chinch, "Arena")).toHaveTextContent("Add 6.2 g");
+    expect(chinch.getByRole("slider")).toBeInTheDocument();
+    expect(amountBeside(grubs, "Arena")).toHaveTextContent("Add 8.3 g");
+    expect(grubs.queryByRole("slider")).toBeNull();
+  });
+
+  it("lists fire ant mounds by the ounces of a mound in a month its line names crickets first", () => {
+    show([{ ...ARENA, name: "Crosscheck", lawnDose: dose({ sqft: null, waterGal: null, reason: "Small mole crickets on the tunnel areas", conditions: ["Late in the day", "Fire ant mounds only, never the whole lawn"], rate: { ratePer1000: 0.5, unit: "fl oz", galPer1000: 2 }, flOzPerMound: 1 }) }]);
+    const mounds = within(screen.getByText("Fire ant mounds").closest("details"));
+    expect(mounds.getByText("1 fl oz on each mound")).toBeInTheDocument();
+    expect(mounds.queryByText("Late in the day")).toBeNull();
+    expect(amountBeside(within(screen.getByText("Mole crickets").closest("details")), "Crosscheck")).toHaveTextContent("Add 1 fl oz");
+  });
+
   it("splits a lawn past one tank into equal fills, never the whole amount in one", () => {
     show([{ ...MICROS, planned: { amount: 600, unit: "fl oz" }, lawnDose: dose({ sqft: 100000, waterGal: 200 }) }]);
     expect(screen.getByText("Fill 100 gal, 2 times. Same amounts each time.")).toBeInTheDocument();

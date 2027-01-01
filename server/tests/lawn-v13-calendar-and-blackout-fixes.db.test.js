@@ -1,5 +1,7 @@
 // Lawn protocol v13 calendar & blackout fixes (migration 20261208120000, owner 2026-12-07) through
 // real PostgreSQL (cloned schema) and buildPlanForService. Synthetic data only. Skips without DATABASE_URL.
+// The May Tetrino line left the live recipe (owner 2027-01-01); its code is still tested here.
+jest.mock('../config/lawn-protocol-v13.json', () => require('./helpers/lawn-v13-with-tetrino'));
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const { buildPlanForService } = require('../services/waveguard-plan-engine');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');

@@ -27,10 +27,10 @@
  *   - a visit that moved after a voicemail (visitsMovedAfter, owner 2026-12-27 "en route should
  *     clear voicemail alerts too"): the voicemail's customer, by customer id and never by phone,
  *     had En route pressed, or was arrived at or completed, after the call's start on the same Eastern day.
- *   - a visit done after a text-note bell (text_note_checked class, customer items): the
+ *   - a visit done after a morning visit text (morning-ops-reply-audit.js): the
  *     customer's own visit (by customer id, never by phone) with completed_at after the bell,
  *     in a status that ran, on ANY Eastern day (visitsCompletedAfterBell, which shares the
- *     predicate above; read-only, called by the relevance loader for that class only).
+ *     predicate above; read-only).
  *   - a staff action after a text (sms items only): a visit
  *     a person booked in the admin, or a payment a person recorded, for the text's customer
  *     (by customer id, never by phone) within 24 hours after the text
@@ -376,7 +376,7 @@ async function completedVisitRows(conn, withCustomer) {
     .select('ss.customer_id', 'ss.completed_at');
 }
 
-// A visit done after a bell (the text_note_checked class): the customer's own visit (by customer
+// A visit done after a bell or a text (morning-ops-reply-audit.js): the customer's own visit (by customer
 // id only) that completed after the bell, in a status that ran, on ANY Eastern day (no same-day
 // rule: the text note is about the property, and the next visit may be days away). The same
 // statuses as visitsMovedAfter, read-only. Items are { id, customerId, bellAt }; answers
@@ -469,8 +469,12 @@ async function staffActionsAfterTexts(conn, smsIdents) {
   const payments = await staffActionDef.paymentFilter(conn('invoices as inv')
     .whereIn('inv.customer_id', customerIds).where('inv.payment_recorded_at', '>', from).where('inv.payment_recorded_at', '<=', to))
     .select('inv.customer_id', 'inv.payment_recorded_at as at');
+  const moves = await staffActionDef.moveFilter(conn('reschedule_log as rl')
+    .whereIn('rl.customer_id', customerIds).where('rl.created_at', '>', from).where('rl.created_at', '<=', to))
+    .select('rl.customer_id', 'rl.created_at as at');
   const rows = [
     ...visits.map((r) => ({ ...r, kind: staffActionDef.KIND_VISIT })),
+    ...moves.map((r) => ({ ...r, kind: staffActionDef.KIND_MOVE })),
     ...payments.map((r) => ({ ...r, kind: staffActionDef.KIND_PAYMENT })),
   ];
   for (const ident of withCustomer) {

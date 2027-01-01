@@ -311,6 +311,16 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect((await call(lawn, request)).status).toBe(409);
   });
 
+  test('the same request again, when the office has put the other job on hold since', async () => {
+    process.env.GATE_VISIT_HOLD = 'true';
+    try {
+      const request = pick('13:00', { linked_choice: 'both', linked_stamp: (await call(lawn)).body.linkedJobs.stamp });
+      expect((await call(lawn, request)).status).toBe(200);
+      await trx('scheduled_services').where({ id: pest.id }).update({ held_at: new Date() });
+      expect((await call(lawn, request)).status).toBe(409);
+    } finally { delete process.env.GATE_VISIT_HOLD; }
+  });
+
   test("a move the customer's own limits refuse keeps that answer", async () => {
     const internals = require('../routes/reschedule-public')._internals;
     const limit = jest.spyOn(internals, 'assertMoveLimitAllows').mockRejectedValue(Object.assign(new Error('Text or call us.'), { statusCode: 409, code: 'MOVE_LIMIT' }));
@@ -361,7 +371,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
   });
 
   // A reschedule link never expires: a tenant who left may still hold it.
-  test.each([['no key', () => ''], ["another visit's key", () => keyOf(pest)], ["another day's key", () => keyOf(lawn, next)]])('a link with %s names no other job, moves its own one and cannot move both', async (_name, key) => {
+  test.each([['no key', () => ''], ["another visit's key", () => keyOf(pest)], ["another day's key", () => keyOf(lawn, next)], ['a garbled key', () => encodeURIComponent('é'.repeat(40))]])('a link with %s names no other job, moves its own one and cannot move both', async (_name, key) => {
     const { stamp } = (await call(lawn)).body.linkedJobs;
     expect((await call(lawn, undefined, key())).body).not.toHaveProperty('linkedJobs');
     const refused = await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }), key());
@@ -600,7 +610,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     const callerAnswers = () => { ctx.callerTurns += 1; };
 
     test('names both jobs and asks; an answer the caller never gave moves nothing', async () => {
-      expect(await say('both')).toMatch(/Nothing has moved yet.*Lawn Care \(arrival 9:00.*\) and Pest Control \(arrival 10:00.*ask the caller whether to move both or only the Lawn Care/);
+      expect(await say('both')).toMatch(/Nothing has moved yet.*: Lawn Care and Pest Control\. .*ask the caller whether to move both or only the Lawn Care/);
       expect(await say('both')).toMatch(/Nothing has moved yet/);
       expect(await places()).toEqual(STAYED);
       expect(ctx.markRescheduled).not.toHaveBeenCalled();
@@ -618,7 +628,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     test('"one" moves the one and says the other stayed', async () => {
       await say();
       callerAnswers();
-      expect(await say('one')).toMatch(/^Visit rescheduled to .*Pest Control \(arrival 10:00.*did not move\.$/);
+      expect(await say('one')).toMatch(/^Visit rescheduled to .*Also tell the caller: Pest Control on .*did not move\.$/);
       expect(await places()).toEqual([MOVED[0], STAYED[1]]);
       expect(mockTexts).toHaveLength(0);
     });
@@ -646,6 +656,13 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       expect(ctx.markRescheduled).not.toHaveBeenCalled();
     });
 
+    test('an answer about one time does not move them to another', async () => {
+      await say();
+      callerAnswers();
+      expect(await say('both', { resolveSlotRef: () => ({ date: next, startMinutes: 15 * 60, duration: 60 }) })).toMatch(/Nothing has moved yet/);
+      expect(await places()).toEqual(STAYED);
+    });
+
     test('after a time that did not fit, another time waits for the caller to speak again', async () => {
       await neighbor('15:00');
       await say();
@@ -667,7 +684,10 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       callerAnswers();
       await trx('scheduled_services').where({ id: pest.id }).update(change);
       expect(await say('both')).toMatch(/^Nothing has moved\..*ask whether to move only the Lawn Care/);
+      // Nobody has answered that yet.
+      expect(await say('one')).toMatch(/^Nothing has moved\./);
       expect((await places())[0]).toBe(STAYED[0]);
+      callerAnswers();
       expect(await say('one')).toMatch(/^Visit rescheduled to/);
       expect((await places())[0]).toBe(MOVED[0]);
     });
@@ -676,7 +696,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       await say();
       callerAnswers();
       await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '11:00', window_end: '12:00' });
-      expect(await say('both')).toMatch(/Nothing has moved yet.*Pest Control \(arrival 11:00/);
+      expect(await say('both')).toMatch(/Nothing has moved yet.*Pest Control/);
       expect((await places())[0]).toBe(STAYED[0]);
     });
 
@@ -689,6 +709,8 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       await say();
       callerAnswers();
       expect(await say('both', { sandbox: true })).toMatch(/Nothing written on sandbox/);
+      await say();
+      callerAnswers();
       expect(await say('both', { callSid: 'CA-none' })).toMatch(/without a live call record/);
       expect(await places()).toEqual(STAYED);
       expect(mockTexts).toHaveLength(0);

@@ -5,6 +5,7 @@ import { formatFlOzRange } from "./mix-amount";
 // services/lawn-dose-plan.js). Rounded down, so the rounding never goes over the plan.
 
 const FL_OZ_PER_GAL = 128;
+const MOUNDS = "Fire ant mounds";
 const isFlOz = (unit) => /^fl[\s_]*oz$/i.test(unit || "");
 // A dry product is weighed in grams however much of it there is (owner 2026-12-26: "very confusing if you use ounces and grams").
 const G_PER_OZ = 28.3495;
@@ -57,6 +58,19 @@ export function spotMixes(products) {
   return products.filter((product) => leadOf(product) === product).map((lead) => products.filter((product) => leadOf(product) === lead).sort((a, b) => (b === lead) - (a === lead)));
 }
 
+/** The product at what one pest takes, where that is not its card's rate: grubs (Arena) and fire ant mounds (Crosscheck). Else as it is. */
+export function atPestDose(product, problem) {
+  const { grubRatePer1000, flOzPerMound, rate, conditions = [] } = product.lawnDose;
+  const own = (change) => ({ ...product, ownDose: true, lawnDose: { ...product.lawnDose, rateSteps: null, ...change } });
+  if (problem === "Grubs" && grubRatePer1000) return own({ rate: { ...rate, ratePer1000: grubRatePer1000 } });
+  if (problem !== MOUNDS || !flOzPerMound) return product;
+  const from = conditions.findIndex((text) => /^fire ant mounds/i.test(text));
+  return own({ reason: `${MOUNDS} only`, conditions: conditions.slice(Math.max(0, from)), rate: { text: `${flOzPerMound} fl oz on each mound` } });
+}
+
+/** The spot products for a fire ant mound the month's line names after another pest: that pest's entry does not say it. */
+export const moundMixes = (mixes) => mixes.flat().filter((product) => product.lawnDose.flOzPerMound && !problemsOf(product).includes(MOUNDS)).map((product) => [atPestDose(product, MOUNDS)]);
+
 // The same facts for Waves AI, which answers from the open card.
 export function lawnDoseForAsk({ lawnDose: dose, planned, yearUse }) {
   if (!dose) return {};
@@ -66,6 +80,8 @@ export function lawnDoseForAsk({ lawnDose: dose, planned, yearUse }) {
     lawn_sqft: planned ? dose.sqft : undefined,
     water_gal: planned ? dose.waterGal : undefined,
     spot_rate: planned ? undefined : [1, 4].map((gallons) => spotText(dose, gallons)).filter((text, i, all) => all.indexOf(text) === i),
+    grub_spot_rate: dose.grubRatePer1000 ? spotText({ ...dose, rate: { ...dose.rate, ratePer1000: dose.grubRatePer1000 } }, 4) : undefined,
+    fire_ant_mound: dose.flOzPerMound ? `${dose.flOzPerMound} fl oz on each mound` : undefined,
     spot_coverage: planned ? undefined : coversText(dose, 1),
     must_be_true_first: dose.required,
     notes: [...(dose.conditions || []), ...dose.notes],

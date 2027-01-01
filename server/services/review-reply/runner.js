@@ -1848,10 +1848,13 @@ function agentDraftSavedFields(text) {
  */
 async function notifyReviewEditedAfterPost(existing, { location_id, star_rating, cause = 'edit', conn = db } = {}) {
   const locName = locationName(location_id);
+  const row = await conn('google_reviews').where({ id: existing.id }).first('reviewer_name').catch(() => null);
+  const { fitAction } = require('../admin-alert-names');
+  const title = `Content — ${fitAction('Content', row?.reviewer_name || 'a review', [(who) => `check our reply to ${who}`])}`;
   const what = cause === 'attribution'
-    ? `${star_rating}★ review on ${locName} was re-attributed to a different customer after our automatic reply posted — the reply used the previous customer's facts; check whether it still fits (edit or retract).`
-    : `${star_rating}★ review on ${locName} was edited by the reviewer after our automatic reply posted — check whether the reply still fits (edit or retract).`;
-  const send = () => NotificationService.notifyAdmin('review', cause === 'attribution' ? 'Review re-attributed after auto-reply' : 'Review edited after auto-reply', what, {
+    ? `Our posted reply used another customer's facts. The ${star_rating}★ review on ${locName} was re-attributed to a different customer after the reply went out. Edit or retract the reply if it no longer fits.`
+    : `They edited their ${star_rating}★ review after our reply posted. It is on ${locName}. Edit or retract the reply if it no longer fits.`;
+  const send = () => NotificationService.notifyAdmin('review', title, what, {
     link: `/admin/reviews?responded=all&review=${encodeURIComponent(existing.id)}`,
     bell: true,
     dedupeKey: `review-auto-reply:${existing.id}:review_edited_after_post`,

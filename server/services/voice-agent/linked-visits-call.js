@@ -4,9 +4,9 @@
  * The phone agent and a visit that is one visit with other jobs that day (owner 2026-12-30: name both and ask "Both" or "Only this
  * one". "Never assume."). GATE_LINKED_VISITS_TOGETHER. The rules and the move are the reschedule page's (linked-visits-customer.js).
  *
- * The tool asks first, always: an answer counts only when the caller has spoken since the jobs were named, and only for that same
- * list. The caller is the verified account holder, so jobs whose texts go to other people are named too, and those people get
- * their own text.
+ * The tool asks first, always: an answer counts once, when the caller has spoken since the question, and only for that same list and
+ * new time. Until something moves only the jobs' names are said: a customer may have been told the day alone. The caller is the
+ * verified account holder, so jobs whose texts go to other people are named too, and those people get their own text.
  */
 const { linkedVisitsTogetherLive } = require('../../config/feature-gates');
 const { dateOnlyString } = require('../../utils/date-only');
@@ -16,21 +16,38 @@ const arrival = (start) => {
   return formatSmsTimeRange(arrivalWindowRange(start));
 };
 const named = (jobs) => jobs.map((job) => `${job.service} (arrival ${arrival(job.start)})`).join(' and ');
+const services = (jobs) => jobs.map((job) => job.service).join(' and ');
 const countWord = (jobs) => (jobs.length > 2 ? `all ${jobs.length}` : 'both');
 
-// What was asked on this call: visit id -> { stamp, turn }, `turn` counting what the caller has said.
+// What was asked on this call: visit id -> { stamp, turn, at }, `turn` counting what the caller has said and `at` the new time it was
+// asked about (null: any, the caller is picking another).
 const askedOn = (ctx) => { ctx.linkedAsks = ctx.linkedAsks || new Map(); return ctx.linkedAsks; };
 
-function ask(svc, offer, ctx) {
+function ask(svc, offer, ctx, at) {
   const earlier = askedOn(ctx).get(svc.id);
   // Asked already in this turn: the caller has not spoken since.
-  if (earlier?.stamp !== offer.stamp) askedOn(ctx).set(svc.id, { stamp: offer.stamp, turn: ctx.callerTurns });
-  return `Nothing has moved yet. On ${dateOnlyString(svc.scheduled_date)} this visit goes with another job: ${named(offer.jobs)}. Name every job and ask the caller whether to move ${countWord(offer.jobs)} or only the ${svc.service_type}. Do not choose for them. Then call reschedule_visit again with the same slot_ref and visit_ref, and linked "both" or "one".`;
+  if (earlier?.stamp !== offer.stamp || earlier.at !== at) askedOn(ctx).set(svc.id, { stamp: offer.stamp, turn: ctx.callerTurns, at });
+  return `Nothing has moved yet. On ${dateOnlyString(svc.scheduled_date)} this visit goes with another job: ${services(offer.jobs)}. Name every job and ask the caller whether to move ${countWord(offer.jobs)} or only the ${svc.service_type}. Do not choose for them. Then call reschedule_visit again with the same slot_ref and visit_ref, and linked "both" or "one".`;
 }
 
-function answered(svc, offer, args, ctx) {
+// The caller's answer, used up by reading it.
+function answered(svc, offer, args, ctx, at) {
   const asked = askedOn(ctx).get(svc.id);
-  return asked?.stamp === offer.stamp && asked.turn !== ctx.callerTurns && ['both', 'one'].includes(args.linked) ? args.linked : null;
+  if (asked?.stamp !== offer.stamp || asked.turn === ctx.callerTurns || ![null, at].includes(asked.at) || !['both', 'one'].includes(args.linked)) return null;
+  askedOn(ctx).delete(svc.id);
+  return args.linked;
+}
+
+// The caller was asked about more than one job, and now they cannot move together: the one moves only on a new answer.
+function askAlone(svc, args, ctx) {
+  const asked = askedOn(ctx).get(svc.id);
+  if (!asked && args.linked !== 'both') return null;
+  if (asked?.stamp === null && asked.turn !== ctx.callerTurns && args.linked === 'one') {
+    askedOn(ctx).delete(svc.id);
+    return null;
+  }
+  if (asked?.stamp !== null) askedOn(ctx).set(svc.id, { stamp: null, turn: ctx.callerTurns, at: null });
+  return `Nothing has moved. The other job can no longer move with the ${svc.service_type}. Tell the caller, and ask whether to move only the ${svc.service_type}. If yes, call reschedule_visit again with linked "one"; otherwise offer log_callback.`;
 }
 
 async function moveAll({ svc, offer, date, start, ctx }) {
@@ -46,7 +63,7 @@ async function moveAll({ svc, offer, date, start, ctx }) {
     return `Visits rescheduled to ${date}: ${named(done.jobs)}. Tell the caller each arrival window clearly.${done.texted ? ' A text with the new time was sent.' : ''}`;
   } catch (err) {
     // That answer is used up: another time needs the caller to speak again.
-    askedOn(ctx).set(svc.id, { stamp: offer.stamp, turn: ctx.callerTurns });
+    askedOn(ctx).set(svc.id, { stamp: offer.stamp, turn: ctx.callerTurns, at: null });
     if (err.code === 'LINKED_NO_FIT') return `That time does not fit ${countWord(offer.jobs)} jobs, so nothing moved. Tell the caller, then offer another time from find_slots, or ask if only the ${svc.service_type} should move.`;
     if (err.code !== 'SCOPE_CHANGED') throw err;
     askedOn(ctx).delete(svc.id);
@@ -61,13 +78,14 @@ async function moveAll({ svc, offer, date, start, ctx }) {
 async function moveWithLinked({ svc, args, date, start, ctx, isLive, moveOne }) {
   const { VERIFIED_CALLER, customerOffer } = require('../linked-visits-customer');
   const offer = linkedVisitsTogetherLive() ? await customerOffer(svc, VERIFIED_CALLER) : null;
-  // "Both" never becomes one: the other job changed since the caller was asked.
-  if (args.linked === 'both' && !offer?.together) return `Nothing has moved. The other job can no longer move with the ${svc.service_type}. Tell the caller, and ask whether to move only the ${svc.service_type}. If yes, call reschedule_visit again with linked "one"; otherwise offer log_callback.`;
+  const alone = offer?.together ? null : askAlone(svc, args, ctx);
+  if (alone) return alone;
   if (!offer) return moveOne('');
-  const stays = ` Also tell the caller: ${named(offer.jobs.filter((job) => !job.opened))} on ${dateOnlyString(svc.scheduled_date)} did not move.`;
+  const stays = ` Also tell the caller: ${services(offer.jobs.filter((job) => !job.opened))} on ${dateOnlyString(svc.scheduled_date)} did not move.`;
   if (!offer.together) return moveOne(`${stays} To move that too, offer log_callback or transfer_to_office.`);
-  const answer = answered(svc, offer, args, ctx);
-  if (!answer) return ask(svc, offer, ctx);
+  const at = `${date} ${start}`;
+  const answer = answered(svc, offer, args, ctx, at);
+  if (!answer) return ask(svc, offer, ctx, at);
   if (answer === 'one') return moveOne(stays);
   if (ctx.sandbox === true) {
     ctx.markRescheduled?.(svc.id, { confirmed: true, sandbox: true });

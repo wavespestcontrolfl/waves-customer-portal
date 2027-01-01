@@ -306,6 +306,9 @@ function unbilledCompletionAlertDue({
 }
 
 async function raiseUnbilledCompletionAlert(svc) {
+  const { UNBILLED_VISIT_PREFIX, billedReason } = require('./unbilled-visit-bell');
+  // A failed read still rings: the same check closes the bell later (attention-bells.js).
+  if (await billedReason(db, svc.id).catch(() => null)) return { id: null, suppressed: true };
   const { raiseAdminAlert } = require('./admin-alert-compose');
   const names = require('./admin-alert-names');
   const { truncateAtWord } = require('./ops-digest');
@@ -314,7 +317,7 @@ async function raiseUnbilledCompletionAlert(svc) {
   const day = dateStr ? names.shortDateET(new Date(`${dateStr}T12:00:00Z`)) : '';
   const service = svc.service_type || 'Visit';
   const priceWords = svc.estimated_price == null || svc.estimated_price === '' ? 'no price on file' : `price on file ${money(svc.estimated_price)}`;
-  const dedupeKey = `unbilled-completion:${svc.id}`;
+  const dedupeKey = `${UNBILLED_VISIT_PREFIX}${svc.id}`;
   return raiseAdminAlert('billing', {
     area: 'Billing',
     action: names.fitAction('Billing', name, day
