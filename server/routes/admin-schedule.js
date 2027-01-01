@@ -186,7 +186,7 @@ const {
   buildOnSiteLifecycleUpdates,
   buildCompletionLifecycleUpdates,
 } = require('../utils/service-duration-capture');
-const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
+const { resolveCompletionProfileForScheduledService, completionProfileReader } = require('../services/service-completion-profiles');
 const { resolveSeriesChildIdentity } = require('../services/service-catalog-names');
 const { detectServiceLine } = require('../services/service-report/service-line-configs');
 const { validateTreeShrubReviewForReport } = require('../services/tree-shrub-assessment');
@@ -1859,12 +1859,18 @@ async function recordOfficeMoveIntent(conn, ids, body) {
 // per fact for the whole payload (time-promise.loadOfficeToldFields), never per row.
 // A technician's feed is the field view and gets only `told`, and only with GATE_BOOKING_ROUTE_OFFERS on (a stop
 // may then start later than the hour its customer was told). Never throws: a failed read leaves the payload as is.
-async function attachOfficeToldFields(req, rows) {
+// `reading`: the same read, started earlier. It is the longest chain of lookups in a day, so the day feed starts it first.
+const officeToldFieldsWanted = (req) => !isTechnicianRequest(req) || require('../services/scheduling/booking-route-offers').bookingRouteOffersOn();
+function readOfficeToldFields(req, rows) {
+  const reading = rows.length && officeToldFieldsWanted(req) ? require('../services/time-promise').loadOfficeToldFields(db, rows) : Promise.resolve(new Map());
+  reading.catch(() => {}); // attachOfficeToldFields reports it
+  return reading;
+}
+async function attachOfficeToldFields(req, rows, reading = null) {
   try {
-    if (!Array.isArray(rows) || !rows.length) return;
+    if (!Array.isArray(rows) || !rows.length || !officeToldFieldsWanted(req)) return;
     const technician = isTechnicianRequest(req);
-    if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
-    const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
+    const fields = await (reading || readOfficeToldFields(req, rows));
     const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
     for (const row of rows) {
       const found = fields.get(row.id) || {};
@@ -1899,10 +1905,12 @@ async function orderFeedStops(rows, lists, rawRows) {
   for (const row of rows) delete row.linkedVisit; // only for the order: it can name another technician's job
 }
 
-async function attachScheduleFeedExtras(req, rows) {
-  await attachOfficeToldFields(req, rows);
-  await attachPrepaidYearEnds(rows);
-  await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
+async function attachScheduleFeedExtras(req, rows, toldReading = null) {
+  await Promise.all([
+    attachOfficeToldFields(req, rows, toldReading),
+    attachPrepaidYearEnds(rows),
+    require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req),
+  ]);
 }
 
 // GATE_DAY_ONLY_PROMISE part E: { office } for ONE visit (the same fields attachOfficeToldFields stamps on a feed row), or {} for a
@@ -6411,21 +6419,20 @@ async function loadProjectCompletionContextByServiceId(services) {
   // Every tech completes Tree & Shrub on the Fast Complete sheet (owner
   // 2026-10-01, no per-tech flag); constant true for pre-deploy client tabs.
   const treeShrubFastCompleteEnabled = true;
-  const linkedProjectsByServiceId = await loadLinkedProjectsByServiceId(rows.map((s) => s.id));
-  const linkedProjectLookupFailed = linkedProjectsByServiceId === null;
-  const addOnVisits = await areaAddOnVisitIdsForFeed(rows);
-  // GATE_REPORT_AFTER_PAY: the visits a payment holds open for the report (invoice-issued-closeout.js reportAfterPayHeldVisitIds;
-  // empty with the gate off). A failed lookup shows no badge.
-  const heldForReport = await require('../services/invoice-issued-closeout').reportAfterPayHeldVisitIds(db, rows.map((s) => s.id))
-    .catch((e) => {
+  const [linkedProjectsByServiceId, addOnVisits, heldForReport, activeStagedHolds, onsiteTreatTodayOffers, profileResults] = await Promise.all([
+    loadLinkedProjectsByServiceId(rows.map((s) => s.id)),
+    areaAddOnVisitIdsForFeed(rows),
+    // GATE_REPORT_AFTER_PAY: the visits a payment holds open for the report (invoice-issued-closeout.js reportAfterPayHeldVisitIds;
+    // empty with the gate off). A failed lookup shows no badge.
+    require('../services/invoice-issued-closeout').reportAfterPayHeldVisitIds(db, rows.map((s) => s.id)).catch((e) => {
       logger.warn(`[schedule] report-after-pay hold lookup failed: ${e.message}`);
       return new Set();
-    });
-  const [activeStagedHolds, onsiteTreatTodayOffers] = await Promise.all([
+    }),
     require('../services/staged-service-completion').loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id)).catch(() => new Map()),
     require('../services/onsite-assessment-treat-today').loadOnsiteTreatTodayOffersForSchedule(db, rows).catch(() => new Map()),
+    completionProfileReader(rows, (service) => resolveCompletionProfileForScheduledService(service)).then((readProfile) => resolveCompletionProfilesBatched(rows, readProfile, logger, db)),
   ]);
-  const profileResults = await resolveCompletionProfilesBatched(rows, (service) => resolveCompletionProfileForScheduledService(service), logger, db);
+  const linkedProjectLookupFailed = linkedProjectsByServiceId === null;
   const entries = rows.map((service, idx) => {
     const { completionProfile, completionProfileLookupFailed } = profileResults[idx];
     const entry = {
@@ -7450,6 +7457,31 @@ async function loadBatchCheckoutInvoices(serviceIds) {
   }
   return map;
 }
+// Requested-date rain chance (office point) + per-zone chances for the
+// zones actually on this day's board. Office and every zone resolve in
+// ONE parallel bounded wave — total added wait is capped by the bounded
+// helper's deadline regardless of zone count, and any NWS failure or
+// deadline leaves rainChance null / zoneRain values null (Codex
+// 2026-07-20: decorative weather must never hold the payload).
+// The per-zone HOURLY outlook rides the same wave and stamps each row's
+// rainAtStop (chance at its window-start hour in its zone) for the day
+// list card — bounded the same way, null when the forecast is late.
+// So does the weather bar: temp, wind and chance for the hour now at the
+// office point (owner 2026-10-30: NWS in place of Open-Meteo, which now
+// answers only when NWS fails); `{}` when the forecast is late. Never throws.
+async function readDayWeather(date, zones, rainOutlookPromise) {
+  const chanceOn = (outlook) => (Number.isFinite(outlook?.[date]?.rainChance) ? outlook[date].rainChance : null);
+  try {
+    const { zoneHourlyOutlooks, weatherNow } = require('../services/scheduling/stop-rain');
+    const [outlook, perZone, hourlyByZone, weather] = await Promise.all([
+      rainOutlookPromise,
+      Promise.all(zones.map(async (z) => [z, chanceOn(await getDailyRainOutlookBounded(ZONE_COORDS[z].lat, ZONE_COORDS[z].lng).catch(() => null))])),
+      zoneHourlyOutlooks(zones, ZONE_COORDS).catch(() => ({})),
+      weatherNow(OFFICE_LAT, OFFICE_LNG).catch(() => ({})),
+    ]);
+    return { rainChance: chanceOn(outlook), zoneRain: perZone.length ? Object.fromEntries(perZone) : undefined, weather, hourlyByZone };
+  } catch { return { rainChance: null, zoneRain: undefined, weather: {}, hourlyByZone: {} }; } // rain outlook is optional
+}
 
 router.get('/', async (req, res, next) => {
   try {
@@ -7532,12 +7564,38 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const [addonsByServiceId, lawnNameOf] = [await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id)), await oneTimeLawnNamer(services)];
-    const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
-    // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
+    // From the raw rows: the feed's own rows carry only the display zone.
+    const forecastZoneById = new Map(services.map((s) => [s.id, stopForecastZone(s)]));
+    const weatherReading = readDayWeather(date, [...new Set(forecastZoneById.values())].filter((z) => ZONE_COORDS[z]), rainOutlookPromise);
+    // None of these reads needs another's answer, so they are made together: one after another they were most of the wait.
+    const toldReading = readOfficeToldFields(req, services);
+    const [
+      addonsByServiceId, lawnNameOf, projectCompletionContextByServiceId,
+      // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
+      { neighborhoodGateByVisit, gateWaypointByVisit, gateGuidanceByVisit, gateActionVisits },
+      deferredPrepayCustomerIds, gpsOnSite, activeHomesByCustomer,
+    ] = await Promise.all([
+      loadAddonsByServiceId(services.map((s) => s.id)), oneTimeLawnNamer(services), loadProjectCompletionContextByServiceId(services),
+      require('../services/community-gates').loadDayGateContext(db, services, logger),
+      // GATE_PAF_PREPAY: which customers have a deferred annual prepay at all
+      // (one query), so the billing card checks only their unstamped visits.
+      require('../services/annual-prepay-renewals').deferredPrepayHoldCustomerIds(db, services.map((s) => s.customer_id)).catch(() => null),
+      // Truck-GPS time on site for the completed visits (one query); the visit card marks its source.
+      loadGpsOnSiteMinutes(db, services.filter((s) => s.status === 'completed').map((s) => s.id)),
+      // For technicians, raw property access codes and away-mode dates follow
+      // access-code-capture.js#listForVisit: only active (non-completed/terminal)
+      // visits in [yesterday..tomorrow] ET at the matching home receive them.
+      loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id)),
+      require('../services/email-bounce-notice').markBouncedEmails(services),
+      require('../services/property-sizing-sync').attachPropertySizing(db, services),
+    ]);
+    // After the reads above, not with them: one opened day must not hold every database connection (20).
+    const dayNow = new Date();
     const {
-      neighborhoodGateByVisit, gateWaypointByVisit, gateGuidanceByVisit, gateActionVisits,
-    } = await require('../services/community-gates').loadDayGateContext(db, services, logger);
+      lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
+      prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
+      monthlyDuesBatchPromise, dayPreferencesPromise,
+    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date, withCodeSources: isTechnicianRequest(req) });
 
     // Trace-eligibility flag for the tech portal's per-row "🛰️ Zone"
     // button (GATE_TRACE_ELIGIBILITY, dark): resolved from the catalog key
@@ -7658,28 +7716,8 @@ router.get('/', async (req, res, next) => {
     }
 
     // Enrich with property prefs and last service
-    // GATE_PAF_PREPAY: which customers have a deferred annual prepay at all
-    // (one query), so the billing card checks only their unstamped visits.
-    let deferredPrepayCustomerIds = null;
-    try {
-      deferredPrepayCustomerIds = await require('../services/annual-prepay-renewals')
-        .deferredPrepayHoldCustomerIds(db, services.map((s) => s.customer_id));
-    } catch { deferredPrepayCustomerIds = null; }
-    // Truck-GPS time on site for the completed visits (one query); the visit card marks its source.
-    const gpsOnSite = await loadGpsOnSiteMinutes(db, services.filter((s) => s.status === 'completed').map((s) => s.id));
-    // For technicians, raw property access codes and away-mode dates follow
-    // access-code-capture.js#listForVisit: only active (non-completed/terminal)
-    // visits in [yesterday..tomorrow] ET at the matching home receive them.
-    const activeHomesByCustomer = await loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id));
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
     const techRecheckCandidates = [];
-    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
-    const dayNow = new Date();
-    const {
-      lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
-      prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
-      monthlyDuesBatchPromise, dayPreferencesPromise,
-    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date, withCodeSources: isTechnicianRequest(req) });
 
     const enriched = await Promise.all(services.map(async (s) => {
       // A failed read fails the whole list on purpose: without the stored codes, the notes below could show them.
@@ -8084,20 +8122,6 @@ router.get('/', async (req, res, next) => {
     }));
     require('../services/visit-groups').visitSummariesForRows(enriched);
     require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services, allowPrimaryIds: techPrimaryAllowedIds });
-    const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
-    const closeouts = visitIds.length
-      ? await db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')
-      : [];
-    const closeoutByVisit = new Map(closeouts.map((packet) => [packet.visit_id, { id: packet.id, status: packet.status }]));
-    const closeoutVisits = visitIds.length
-      ? await db('service_visits').whereIn('id', visitIds).where('behavior_version', '>=', 2).select('id')
-      : [];
-    const closeoutVisitIds = new Set(closeoutVisits.map((visit) => visit.id));
-    const legacyCloseoutEnabled = isEnabled('visitCloseout') && Boolean(process.env.DATA_HYGIENE_VAULT_KEY);
-    for (const service of enriched) {
-      service.visitCloseoutPacket = closeoutByVisit.get(service.visitId) || null;
-      service.visitCloseoutEnabled = Boolean(service.visitCloseoutPacket) || closeoutVisitIds.has(service.visitId) || legacyCloseoutEnabled;
-    }
 
     // Group by technician
     const byTech = {};
@@ -8121,18 +8145,35 @@ router.get('/', async (req, res, next) => {
     // order badge can break a window-start tie by drive-time proximity to
     // the previous stop, instead of booking order. Nothing is written to the DB: `enriched` (and every response field built
     // from it) keeps its DB-query order; only `displayOrder` is added. Linked jobs are read first: they sit together.
-    await orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services));
-
     // Pre-fetch reminder/block/start-point inputs BEFORE the final auth recheck
     // (all awaits stay before applyTechScheduleFeedRecheck; drive legs and
     // planned arrivals are then computed synchronously AFTER recheck pruning so
     // removed visits can never leak customer names into reminder drive labels).
     const legsToday = date === etDateString();
-    const departureMin = await require('../services/scheduling/departure-time').dayDepartureMinutes(db).catch(() => 8 * 60);
     const scheduleFeedReminders = require('../services/scheduling/schedule-feed-reminders');
-    const reminderFeedInputs = await scheduleFeedReminders.loadScheduleDayReminderInputs({
-      conn: db, date, req, byTech, legsToday, loadTechStartPoints,
-    });
+    const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
+    const ofVisits = (read) => (visitIds.length ? read : []);
+    const [departureMin, reminderFeedInputs, roster, absent, closeouts, closeoutVisits] = await Promise.all([
+      require('../services/scheduling/departure-time').dayDepartureMinutes(db).catch(() => 8 * 60),
+      scheduleFeedReminders.loadScheduleDayReminderInputs({ conn: db, date, req, byTech, legsToday, loadTechStartPoints }),
+      // Assignment picker roster: assignable staff only (technician-eligibility.js).
+      applyAssignable(db('technicians')).select('technicians.id', 'technicians.name').orderBy('technicians.name'),
+      // Marked out for this date (GATE_TECH_OUT_REDISTRIBUTE): the day list
+      // shows no open hours for them, since assertAssignableTechnician would
+      // refuse the booking. An unreadable absence table hides nothing.
+      absentTechDays(db, { dateFrom: date, dateTo: date }).catch(() => new Set()),
+      ofVisits(db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')),
+      ofVisits(db('service_visits').whereIn('id', visitIds).where('behavior_version', '>=', 2).select('id')),
+      orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services)),
+      attachScheduleFeedExtras(req, enriched, toldReading),
+    ]);
+    const closeoutByVisit = new Map(closeouts.map((packet) => [packet.visit_id, { id: packet.id, status: packet.status }]));
+    const closeoutVisitIds = new Set(closeoutVisits.map((visit) => visit.id));
+    const legacyCloseoutEnabled = isEnabled('visitCloseout') && Boolean(process.env.DATA_HYGIENE_VAULT_KEY);
+    for (const service of enriched) {
+      service.visitCloseoutPacket = closeoutByVisit.get(service.visitId) || null;
+      service.visitCloseoutEnabled = Boolean(service.visitCloseoutPacket) || closeoutVisitIds.has(service.visitId) || legacyCloseoutEnabled;
+    }
 
     // Calculate tech summaries
     Object.values(byTech).forEach(tech => {
@@ -8150,68 +8191,28 @@ router.get('/', async (req, res, next) => {
       tech.loadList = Object.keys(materials);
     });
 
-    // Assignment picker roster: assignable staff only (technician-eligibility.js).
-    const roster = await applyAssignable(db('technicians')).select('technicians.id', 'technicians.name').orderBy('technicians.name');
-    // Marked out for this date (GATE_TECH_OUT_REDISTRIBUTE): the day list
-    // shows no open hours for them, since assertAssignableTechnician would
-    // refuse the booking. An unreadable absence table hides nothing.
-    const absent = await absentTechDays(db, { dateFrom: date, dateTo: date }).catch(() => new Set());
     // A technician sees only itself: who else is out today is the office's view.
     const technicians = roster
       .filter((t) => !isTechnicianRequest(req) || t.id === req.technicianId)
       .map((t) => ({ ...t, outToday: absent.has(`${t.id}:${date}`) }));
 
-    // Requested-date rain chance (office point) + per-zone chances for the
-    // zones actually on this day's board. Office and every zone resolve in
-    // ONE parallel bounded wave — total added wait is capped by the bounded
-    // helper's deadline regardless of zone count, and any NWS failure or
-    // deadline leaves rainChance null / zoneRain values null (Codex
-    // 2026-07-20: decorative weather must never hold the payload).
-    // The per-zone HOURLY outlook rides the same wave and stamps each row's
-    // rainAtStop (chance at its window-start hour in its zone) for the day
-    // list card — bounded the same way, null when the forecast is late.
-    // So does the weather bar: temp, wind and chance for the hour now at the
-    // office point (owner 2026-10-30: NWS in place of Open-Meteo, which now
-    // answers only when NWS fails); `{}` when the forecast is late.
-    let rainChance = null;
-    let zoneRain;
-    let weather = {};
-    const { attachStopRain, zoneHourlyOutlooks, weatherNow } = require('../services/scheduling/stop-rain');
-    attachStopRain(enriched, date, {});
-    try {
-      // From the raw rows: `enriched` carries only the display zone.
-      const forecastZoneById = new Map(services.map((s) => [s.id, stopForecastZone(s)]));
-      const forecastZoneOf = (stop) => forecastZoneById.get(stop.id) || null;
-      const zonesPresent = [...new Set(enriched.map(forecastZoneOf))].filter((z) => ZONE_COORDS[z]);
-      const [outlook, perZone, hourlyByZone, officeWeather] = await Promise.all([
-        rainOutlookPromise,
-        Promise.all(zonesPresent.map(async (z) => {
-          const zoneOutlook = await getDailyRainOutlookBounded(ZONE_COORDS[z].lat, ZONE_COORDS[z].lng).catch(() => null);
-          const chance = zoneOutlook?.[date]?.rainChance;
-          return [z, Number.isFinite(chance) ? chance : null];
-        })),
-        zoneHourlyOutlooks(zonesPresent, ZONE_COORDS).catch(() => ({})),
-        weatherNow(OFFICE_LAT, OFFICE_LNG).catch(() => ({})),
-      ]);
-      weather = officeWeather;
-      const officeChance = outlook?.[date]?.rainChance;
-      rainChance = Number.isFinite(officeChance) ? officeChance : null;
-      if (perZone.length > 0) zoneRain = Object.fromEntries(perZone);
-      attachStopRain(enriched, date, hourlyByZone, forecastZoneOf);
-    } catch { /* rain outlook is optional */ }
-
-    await attachScheduleFeedExtras(req, enriched);
+    const { attachStopRain } = require('../services/scheduling/stop-rain');
+    const { rainChance, zoneRain, weather, hourlyByZone } = await weatherReading;
+    attachStopRain(enriched, date, hourlyByZone, (stop) => forecastZoneById.get(stop.id) || null);
     sanitizeTechScheduleRows(req, enriched);
     // Final authorization + access-code recheck runs AFTER all enrichment,
     // closeout, roster, weather, and office-told awaits so reassigned visits
     // are removed and completed/changed stops never serialize raw credentials.
-    await applyTechScheduleFeedRecheck(db, req, techRecheckCandidates, { enriched, byTech, unassigned, date });
+    const [unfinishedPriorVisits] = await Promise.all([
+      loadUnfinishedPriorVisits(req, date).catch(() => []),
+      applyTechScheduleFeedRecheck(db, req, techRecheckCandidates, { enriched, byTech, unassigned, date }),
+    ]);
     const { calendarReminders, scheduleBlocks, dayDriveMinutes } = scheduleFeedReminders.applyScheduleDayReminders({
       inputs: reminderFeedInputs, byTech, legsToday, departureMin, homeFromMap,
     });
 
     res.json({
-      date, services: enriched, unfinishedPriorVisits: await loadUnfinishedPriorVisits(req, date).catch(() => []),
+      date, services: enriched, unfinishedPriorVisits,
       visitCloseout: legacyCloseoutEnabled,
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
