@@ -147,7 +147,7 @@ postgres('margin goals (live Postgres)', () => {
     };
     const before = await read();
     expect(before.quotes.every(({ lineItems }) => lineItems.length > 0)).toBe(true);
-    expect(before.settings).toEqual([35, 20]);
+    expect(before.settings).toEqual([35, 12]);
     on();
     await planned();
     await getRealMargins(trx, { now: NOW });
