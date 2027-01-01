@@ -776,6 +776,8 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
 
     const Anthropic = require('@anthropic-ai/sdk');
     const client = new Anthropic({ apiKey: process.env.ANTHROPIC_API_KEY });
+    // Only in this lane, where a person reads the reply before it goes out.
+    context.quotesAndEmails = await require('./sms-quotes-emails-facts').loadQuotesAndEmails({ customer, phone: inboundPhone, db });
 
     const { parsed, passes, converged, model, promptVersion, openTimesSnapshot, paymentStatusSnapshot, labelFactsSnapshot, factsGeneratedAt, factsBlock, reserviceBooked, zelleInvoiceId } = await drafter.generateGroundedDraft({
       laneId: 'estimate_followup', // the drafter's own lanes are the live SMS ones
