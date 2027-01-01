@@ -6,9 +6,9 @@
  * when a different Mercury user approves it in the Mercury app) and read: requests, one account's transactions,
  * one recipient's name, the account balance.
  *
- * What it can never do: Mercury's direct send (POST /account/{id}/transactions) pays without approval. That call
- * does not exist here, and the one request gate below refuses any POST except request-send-money. A request is
- * never sent twice by this file: callers decide, and payroll-mercury.js never re-POSTs on its own.
+ * Direct send (POST /account/{id}/transactions) pays without approval. It exists only on createSendClient, with its own
+ * key (MERCURY_SEND_TOKEN), for the automatic paychecks (payroll-auto-pay.js, GATE_PAYROLL_AUTO_PAY). createClient's door
+ * refuses any POST except request-send-money. Nothing is ever sent twice by this file: callers decide, and none re-POSTs.
  *
  * Secrets: the token, the account id and every response body stay inside this file. Errors carry a kind, an HTTP
  * status and at most a short error code, never a body, a header or a URL with ids. Recipient and account reads
@@ -16,8 +16,12 @@
  *
  * Env (no defaults that can send): MERCURY_API_TOKEN (a custom token: read scopes plus "Send Money with Approval"),
  * MERCURY_ACCOUNT_ID (the account money leaves), MERCURY_API_BASE (default https://api.mercury.com/api/v1;
- * the sandbox is https://api-sandbox.mercury.com/api/v1). Read at call time.
+ * the sandbox is https://api-sandbox.mercury.com/api/v1), MERCURY_SEND_TOKEN (direct send only: needs Send Money and
+ * an IP allow-list at Mercury). Read at call time.
  */
+const crypto = require('crypto');
+const { dateOnlyString } = require('../utils/date-only');
+
 const DEFAULT_BASE = 'https://api.mercury.com/api/v1';
 const REQUEST_TIMEOUT_MS = 15000;
 const PAGE_LIMIT = 1000;
@@ -39,6 +43,7 @@ class MercuryError extends Error {
 const SAFE_CODE = /^[A-Za-z0-9_.-]{1,40}$/;
 const CENTS = (dollars) => Math.round(Number(dollars) * 100);
 const SEND_PATH = /^\/account\/[^/]+\/request-send-money$/;
+const DIRECT_PATH = /^\/account\/[^/]+\/transactions$/;
 
 function readConfig(env = process.env) {
   const token = String(env.MERCURY_API_TOKEN || '').trim();
@@ -86,30 +91,69 @@ async function exchange(fetchImpl, url, options, timeoutMs) {
   }
 }
 
-function createClient({ fetchImpl = globalThis.fetch, env = process.env, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
-  const config = readConfig(env);
-
-  // The one door to the network. GET anywhere; POST only to request-send-money.
-  async function send(method, path, { query = null, body = null } = {}) {
+// The one door to the network for a key: GET anywhere, POST only to the one path the client was made for.
+function doorFor(config, postPath, { fetchImpl, timeoutMs }) {
+  return async function send(method, path, { query = {}, body = null } = {}) {
     if (!config) throw new MercuryError('not_configured');
-    if (method !== 'GET' && !(method === 'POST' && SEND_PATH.test(path))) {
+    if (method !== 'GET' && !(method === 'POST' && postPath.test(path))) {
       throw new MercuryError('rejected', { code: 'method_not_allowed' });
     }
     const url = new URL(`${config.base}${path}`);
-    for (const [key, value] of Object.entries(query || {})) if (value != null) url.searchParams.set(key, String(value));
-    const { status, parsed } = await exchange(fetchImpl, url.toString(), {
-      method,
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        Accept: 'application/json',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    }, timeoutMs);
+    for (const [key, value] of Object.entries(query)) if (value != null) url.searchParams.set(key, String(value));
+    const headers = { Authorization: `Bearer ${config.token}`, Accept: 'application/json' };
+    const options = body
+      ? { method, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { method, headers };
+    const { status, parsed } = await exchange(fetchImpl, url.toString(), options, timeoutMs);
     if (status < 200 || status >= 300) throw errorFor(status, parsed);
     if (parsed === null || typeof parsed !== 'object') throw new MercuryError('unknown', { status });
     return parsed;
-  }
+  };
+}
+
+// The available balance only.
+async function readBalance(send, config) {
+  if (!config) throw new MercuryError('not_configured');
+  const answer = await send('GET', `/account/${encodeURIComponent(config.accountId)}`);
+  const cents = CENTS(answer.availableBalance);
+  if (!Number.isFinite(cents)) throw new MercuryError('unknown', { status: 200 });
+  return { availableCents: cents };
+}
+
+/**
+ * The direct-send client: the send key, one POST path, and a balance read that proves the key still works. A 409 (Mercury
+ * already knows this key) and any answer that does not name this exact payment are `unknown`, never a refusal: the money
+ * may be out, and the poller looks for it.
+ */
+function createSendClient({ fetchImpl = globalThis.fetch, env = process.env, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  const config = readConfig({ ...env, MERCURY_API_TOKEN: env.MERCURY_SEND_TOKEN });
+  const send = doorFor(config, DIRECT_PATH, { fetchImpl, timeoutMs });
+  return {
+    configured: Boolean(config),
+    accountId: config ? config.accountId : null,
+    getBalance: () => readBalance(send, config),
+    async sendPayment({ recipientId, amountCents, idempotencyKey, note, externalMemo }) {
+      if (!config) throw new MercuryError('not_configured');
+      let answer;
+      try {
+        answer = await send('POST', `/account/${encodeURIComponent(config.accountId)}/transactions`, {
+          body: {
+            recipientId, amount: Number((amountCents / 100).toFixed(2)), paymentMethod: 'ach', idempotencyKey, note, externalMemo,
+          },
+        });
+      } catch (err) {
+        throw err.status === 409 ? new MercuryError('unknown', { status: 409 }) : err;
+      }
+      if (!answer.id || Math.abs(CENTS(answer.amount)) !== amountCents) throw new MercuryError('unknown', { status: 200 });
+      // The day Mercury expects it to arrive (estimatedDeliveryDate, on every transaction), as YYYY-MM-DD.
+      return { transactionId: String(answer.id), arrivesOn: dateOnlyString(answer.estimatedDeliveryDate) || '' };
+    },
+  };
+}
+
+function createClient({ fetchImpl = globalThis.fetch, env = process.env, timeoutMs = REQUEST_TIMEOUT_MS } = {}) {
+  const config = readConfig(env);
+  const send = doorFor(config, SEND_PATH, { fetchImpl, timeoutMs });
 
   const requestOf = (r) => ({
     requestId: String(r.requestId || ''),
@@ -210,15 +254,22 @@ function createClient({ fetchImpl = globalThis.fetch, env = process.env, timeout
       return { name: typeof answer.name === 'string' ? answer.name : '', status: String(answer.status || '') };
     },
 
-    // The available balance only.
-    async getBalance() {
-      if (!config) throw new MercuryError('not_configured');
-      const answer = await send('GET', `/account/${encodeURIComponent(config.accountId)}`);
-      const cents = CENTS(answer.availableBalance);
-      if (!Number.isFinite(cents)) throw new MercuryError('unknown', { status: 200 });
-      return { availableCents: cents };
+    // A salted one-way hash of who and where this recipient is paid. `stored` (an earlier answer) lends its salt, so the
+    // two compare. The numbers never leave this function. A recipient with no readable bank details is an error.
+    async recipientFingerprint(recipientId, stored = null) {
+      const answer = await send('GET', `/recipient/${encodeURIComponent(recipientId)}`);
+      const bank = answer.electronicRoutingInfo || {};
+      if (!bank.accountNumber || !bank.routingNumber) throw new MercuryError('unknown', { status: 200, code: 'no_bank_details' });
+      const salt = stored ? stored.split(':')[0] : crypto.randomBytes(16).toString('hex');
+      const text = JSON.stringify([recipientId, answer.name, bank.accountNumber, bank.routingNumber, bank.electronicAccountType || null].map(String));
+      return {
+        name: String(answer.name || ''), status: String(answer.status || ''),
+        fingerprint: `${salt}:${crypto.scryptSync(text, salt, 32).toString('hex')}`,
+      };
     },
+
+    getBalance: () => readBalance(send, config),
   };
 }
 
-module.exports = { createClient, readConfig, MercuryError, DEFAULT_BASE };
+module.exports = { createClient, createSendClient, readConfig, MercuryError, DEFAULT_BASE };

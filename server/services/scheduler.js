@@ -1274,6 +1274,25 @@ async function runThreeMinuteRescueTick() {
   }
 }
 
+async function runPayrollMercuryTick() {
+  const gates = require('../config/feature-gates');
+  if (!(typeof gates.payrollLive === 'function' && gates.payrollLive())) return;
+  if (!(typeof gates.payrollMercuryStatusLive === 'function' && gates.payrollMercuryStatusLive())) return;
+  try {
+    await runExclusive('payroll-mercury-poll', () => require('./payroll-mercury-poller').pollPayments());
+  } catch (err) {
+    logger.error(`[payroll-mercury-poller] tick failed: ${err.message}`);
+  }
+  // Automatic paychecks (owner 2027-01-01; GATE_PAYROLL_AUTO_PAY, off by default), after the poll so each pass sees
+  // what Mercury already answered. 8 AM ET from the notice day to pay day; any other time it reads nothing.
+  if (gates.payrollAutoPayMode() === 'off') return;
+  try {
+    await runExclusive('payroll-auto-pay', () => require('./payroll-auto-pay').runTick());
+  } catch (err) {
+    logger.error(`[payroll-auto-pay] tick failed: ${err.message}`);
+  }
+}
+
 async function runDaytimeHourlyAlertsTick() {
   try {
     await runExclusive('report-only-payment-alert', async () => {
@@ -1285,6 +1304,10 @@ async function runDaytimeHourlyAlertsTick() {
     logger.error(`[report-only-payment-alert] tick failed: ${err.message}`);
   }
   const gates = require('../config/feature-gates');
+  // The second check on automatic paychecks: a job of its own, so a stuck pay job cannot silence it.
+  if (gates.payrollAutoPayMode() !== 'off') {
+    try { await runExclusive('payroll-auto-pay-watchdog', () => require('./payroll-auto-pay').runWatchdog()); } catch (err) { logger.error(`[payroll-auto-pay] watchdog failed: ${err.message}`); }
+  }
   if (gates.techRewardsScoreboardLive()) {
     try { await runExclusive('scoreboard-v3-weekly-recap', () => require('./tech-scoreboard-v3-notifications').dispatchWeeklyRecapsIfDue()); } catch (err) { logger.error(`[scoreboard-v3-push] weekly recap failed: ${err.message}`); }
   }
@@ -1723,16 +1746,8 @@ function initScheduledJobs() {
   // it moves each open payroll payment on from Mercury's answers and rings the payroll bells; it never makes or
   // repeats a payment request. Gates (GATE_PAYROLL and GATE_PAYROLL_MERCURY_STATUS) read per tick, so a flip
   // needs no restart; off = no Mercury call at all. Sends nothing to a customer or staff member.
-  cron.schedule('11,26,41,56 * * * *', async () => {
-    const gates = require('../config/feature-gates');
-    if (!(typeof gates.payrollLive === 'function' && gates.payrollLive())) return;
-    if (!(typeof gates.payrollMercuryStatusLive === 'function' && gates.payrollMercuryStatusLive())) return;
-    try {
-      await runExclusive('payroll-mercury-poll', () => require('./payroll-mercury-poller').pollPayments());
-    } catch (err) {
-      logger.error(`[payroll-mercury-poller] tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Then the automatic paychecks (GATE_PAYROLL_AUTO_PAY): see runPayrollMercuryTick.
+  cron.schedule('11,26,41,56 * * * *', runPayrollMercuryTick, { timezone: 'America/New_York' });
 
   // DAILY 12:07 AM ET — due pay rate steps (owner 2026-11-05: $23.00, then $25 in the first full pay week after day 90; every
   // step whose Monday has come, not only today's; no gate), then the draft of last week's pay run (GATE_PAYROLL). No message to anyone.
@@ -2404,7 +2419,8 @@ function initScheduledJobs() {
       if (result.failures > 0) throw new Error(`restaurant prospect sync: ${result.failures} failure(s)`);
     }).catch((err) => logger.error(`Restaurant prospect sync failed: ${err.message}`));
   };
-  cron.schedule('36 10 * * 1', () => runRestaurantProspectSyncTick(), { timezone: 'America/New_York' });
+  // The same Monday run reads the associations (HOAs, condos, community districts; owner 2027-01-01): association-job.js.
+  cron.schedule('36 10 * * 1', () => Promise.all([runRestaurantProspectSyncTick(), require('./prospects/association-job').run()]), { timezone: 'America/New_York' });
   // The files hold one fiscal year and start over on July 1 (no CSV of the year before), so the last week of June
   // runs daily: at most the last day of June goes unread. A Monday in that week runs once (one lease).
   cron.schedule('36 10 24-30 6 *', () => runRestaurantProspectSyncTick(), { timezone: 'America/New_York' });
@@ -11136,6 +11152,8 @@ function runDuplicatesEmailTick() {
 function initBankingSync() {
   // Also ungated by GATE_CRON_JOBS: the one-time call move test has its own gate and does nothing without it.
   require('./call-move-replay').startCallMoveReplay();
+  // The first associations list, or one a missed Monday owes (live portal only).
+  void require('./prospects/association-job').catchUp();
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');

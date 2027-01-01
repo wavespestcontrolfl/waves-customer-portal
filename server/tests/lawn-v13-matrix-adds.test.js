@@ -4,7 +4,7 @@ const v13 = require('../config/lawn-protocol-v13.json');
 const engine = require('../services/waveguard-plan-engine');
 const staged = require('../models/migrations/20261005120000_lawn_protocol_v13_staged');
 const october = require('../models/migrations/20261007120500_lawn_v13_october_dimension');
-// The October bag since owner ruling 2026-11-21 ("stonewall"): LESCO Stonewall 0.37% 18-0-10. The 9x April bag stays the Dimension granular.
+// The October bag since owner ruling 2026-11-21 ("stonewall"): LESCO Stonewall 0.37% 18-0-10. The 9x April bag is the same bag since 2027-01-01.
 const octoberStonewall = require('../models/migrations/20261122120000_lawn_v13_october_stonewall');
 const december = require('../models/migrations/20261008130000_lawn_v13_december_potash');
 const matrix = require('../models/migrations/20261007180000_lawn_v13_matrix_adds');
@@ -198,14 +198,14 @@ describe('6. July (the 12-visit potassium step is in lawn-v13-july-potassium.tes
   });
 
   test('one tool per visit: spreader visits carry granulars, hose visits carry liquids', () => {
-    const SPREADER_PRODUCTS = new Set([N.F24, matrix.SOP, octoberStonewall.NEW_NAME, require('../models/migrations/20261022195000_lawn_v13_april_polymer_n_v3').NEW_NAME]);
+    const SPREADER_PRODUCTS = new Set([require('../models/migrations/20270101080000_lawn_v13_cheaper_spring_products').NEW_FEED, matrix.SOP, octoberStonewall.NEW_NAME, require('../models/migrations/20261022195000_lawn_v13_april_polymer_n_v3').NEW_NAME]);
     const HOSE_PRODUCTS = new Set([N.NT, N.DIM]);
     for (const [month, mode] of [[1, 'hose'], [2, 'spreader'], [3, 'hose'], [4, 'spreader'], [5, 'spreader'], [6, 'hose'], [7, 'spreader'], [8, 'hose'], [9, 'hose'], [10, 'spreader'], [11, 'hose'], [12, 'hose']]) {
       const tools = lines(visitFor(month).primary).filter((l) => l.includes(' \u2014 ')).map(nameOf);
       for (const tool of tools) expect({ month, tool, ok: (mode === 'spreader' ? SPREADER_PRODUCTS : HOSE_PRODUCTS).has(tool) }).toEqual({ month, tool, ok: true });
     }
     // The 9x April bag stays a spreader product too.
-    expect(lines(visitFor(4).cadenceVariants['9'].primary).map(nameOf)).toEqual(['LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer']);
+    expect(lines(visitFor(4).cadenceVariants['9'].primary).map(nameOf)).toEqual([octoberStonewall.NEW_NAME]);
   });
 });
 
@@ -460,7 +460,7 @@ describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 f
   const note = v13.st_augustine.notes.find((n) => n.startsWith('Season 2027'));
 
   test('the Season 2027 note keeps October Stonewall 0.37% 18-0-10 and zero-N Nov/Dec micronutrients', () => {
-    expect(note).toMatch(/^Season 2027 \(visits from 2027-10-01\): October stays LESCO Stonewall 0\.37% 18-0-10 at 4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.65 lb prodiamine per acre\); on new sod holding pre-emergent, swap to LESCO 24-0-11 with PolyPlus OPTI at 2\.5 lb per 1,000 sq ft \(0\.60 lb N\); November and December stay zero-nitrogen micronutrient hose visits\.$/);
+    expect(note).toMatch(/^Season 2027 \(visits from 2027-10-01\): October stays LESCO Stonewall 0\.37% 18-0-10 at 4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.65 lb prodiamine per acre\); on new sod holding pre-emergent, swap to LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb\. Bag at 2\.5 lb per 1,000 sq ft \(0\.60 lb N\); November and December stay zero-nitrogen micronutrient hose visits\.$/);
   });
 
   test('the active visits: Jan Nutra-TECH (no Stonewall 4FL), Oct Stonewall 0.37% 18-0-10, Nov & Dec zero-N Nutra-TECH', () => {
@@ -477,16 +477,18 @@ describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 f
     expect(annual).toBeLessThan(4);
   });
 
-  test('each pre-emergent runs once per year (2 total Group 3 passes) well under 1.5 lb ai/acre/yr', () => {
-    // Dithiopyr: March 2EW (12x) or April 18-0-10 (9x) = 1 pass/yr
+  test('the two Group 3 passes of a year stay under 1.5 lb ai/acre/yr: dithiopyr then prodiamine (12x), prodiamine twice (9x)', () => {
+    // Dithiopyr: March 2EW (12x) = 1 pass/yr
     const dithiopyr12x = 0.5 * (2 / 128) * 43.56;
     expect(dithiopyr12x).toBeCloseTo(0.34, 2);
     expect(dithiopyr12x).toBeLessThan(1.5);
-    // Prodiamine: October Stonewall 0.37% 18-0-10 at 4.04 lb/1k = 0.65 lb ai/acre (sole prodiamine pass)
+    // Prodiamine: October Stonewall 0.37% 18-0-10 at 4.04 lb/1k = 0.65 lb ai/acre; the 9x plan spreads it in round 2 too (owner 2027-01-01)
     const bag = 4.04 * 0.0037 * 43.56;
     expect(Math.round(bag * 100) / 100).toBe(0.65);
     expect(bag).toBeLessThan(1.5);
     expect(Math.round((4.04 / octoberStonewall.CAP_VALUE) * 1000) / 10).toBe(43.4);
+    expect(2 * bag).toBeLessThan(1.5);
+    expect(3 * 4.04).toBeGreaterThan(octoberStonewall.CAP_VALUE);
     expect(4.04).toBeLessThan(octoberStonewall.CATALOG_ROW.max_label_rate_per_1000);
   });
 });

@@ -15,7 +15,12 @@ const CATEGORY = 'payroll';
 const KEY_PREFIX = 'payroll-pay:';
 // Two key bells: a refused READ (closed by the next good read) and a refused SEND request (a read proves nothing about
 // the Send Money with Approval permission, so it closes only when a request is accepted).
-const KEY_KEYS = { read: 'payroll-mercury-key', send: 'payroll-mercury-key-send' };
+const KEY_KEYS = { read: 'payroll-mercury-key', send: 'payroll-mercury-key-send', direct: 'payroll-mercury-key-direct' };
+const KEY_WHYS = {
+  read: 'Mercury refused our key, so it was deleted or lowered to read-only; a second person must make a new one.',
+  send: 'Mercury refused a payment request, so our key lost its send permission; a second person must make a new one.',
+  direct: 'Mercury refused the key that sends pay, so automatic pay cannot go out until there is a new one.',
+};
 const LINK = '/admin/timetracking?tab=payroll';
 
 const money = (cents) => `$${(Number(cents) / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
@@ -40,6 +45,11 @@ const EVENTS = {
   returned: {
     action: [(n) => `get ${n}'s returned pay paid again`, (n) => `redo ${n}'s pay`],
     why: (p) => `The ${money(p.amountCents)} bank transfer came back; wages and taxes stay as filed.`,
+    doneWhen: 'payment_settled',
+  },
+  late: {
+    action: [(n) => `tell ${n} their pay will be late`, (n) => `check ${n}'s late pay`],
+    why: (p) => `Mercury expects the ${money(p.amountCents)} payment to arrive after pay day.`,
     doneWhen: 'payment_settled',
   },
   unknown: {
@@ -120,9 +130,7 @@ async function raiseKeyAlert({ kind = 'read', raise = require('./admin-alert-com
     const result = await raise(CATEGORY, {
       area: 'Billing',
       action: 'make a new Mercury key',
-      why: kind === 'send'
-        ? 'Mercury refused a payment request, so our key lost its send permission; a second person must make a new one.'
-        : 'Mercury refused our key, so it was deleted or lowered to read-only; a second person must make a new one.',
+      why: KEY_WHYS[kind],
       severity: 'needs-you',
       link: LINK,
       subject: { type: 'check', id: KEY_KEYS[kind] },
@@ -153,7 +161,7 @@ async function closeBells({ paymentId = null, key = null, resolution, conn = db,
 }
 
 const closePaymentBells = (paymentId, resolution, opts = {}) => closeBells({ paymentId, resolution, ...opts });
-const closeKeyBell = ({ kind = 'read', ...opts } = {}) => closeBells({ key: KEY_KEYS[kind], resolution: kind === 'send' ? 'Mercury accepted a payment request again' : 'Mercury accepted the key again', ...opts });
+const closeKeyBell = ({ kind = 'read', ...opts } = {}) => closeBells({ key: KEY_KEYS[kind], resolution: kind === 'read' ? 'Mercury accepted the key again' : 'Mercury accepted a payment request again', ...opts });
 
 module.exports = {
   CATEGORY, LINK, EVENTS, specFor, raisePaymentAlert, raiseKeyAlert, closePaymentBells, closeKeyBell,

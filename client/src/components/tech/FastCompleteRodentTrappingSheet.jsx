@@ -2,7 +2,7 @@
 //
 // Fast Complete for RODENT TRAPPING visits (owner 2026-12-23), laid out like the
 // termite forms it shares its sheet with (FastCompleteTermiteParts.jsx): a note, the
-// photos, how the visit ended and the trap map. A visit booked with sealing or cleanup
+// photos and the trap map. A visit booked with sealing or cleanup
 // is not one of these: it records that work on its own fields.
 //
 // The visit stays a TYPED rodent_trapping completion through the full
@@ -17,9 +17,7 @@ import {
   RODENT_TRAPPING_TYPE, countText, countsAsked, countsWithMap, readTrappingNote, trapEntries, trapVisitFor, trappingFindings, trapsUsedLabel,
   trapsUsedOf, trapsUsedText,
 } from '../../lib/rodent-trapping-short-form';
-import { TRAPPING_OUTCOME_CHOICES } from '../../lib/visit-outcome-choice';
 import useTrapMap from '../../hooks/useTrapMap';
-import { VisitOutcomeChoice } from './FastCompleteStationInspection';
 import TrapMapCard, { TrapCaptureCard, offersCapture } from './FastCompleteTrapMap';
 import useVisitCapture from '../../hooks/useVisitCapture';
 import { TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
@@ -31,7 +29,7 @@ const PHOTO_SLOTS = [
   { key: 'trapping_signs', label: 'Signs or way in', caption: 'Droppings, gnawing or a gap', photoType: 'progress', reportCaption: 'What we found' },
 ];
 const SIGNS_SLOT = [PHOTO_SLOTS[1]];
-const NO_ANSWERS = { outcome: 'completed', counts: {} };
+const NO_ANSWERS = { counts: {} };
 const trappingContext = (data) => ({ trapsOut: data?.trapsOut === true });
 
 // The first answer Complete still waits for, or ''.
@@ -51,7 +49,7 @@ function missingAnswer({ visit, counts, traps, savesMap }) {
 function reminderFor({ visit, counts, heard, traps }) {
   return [
     heard.refused && `The report can’t say “${heard.refused}”, so that line is left off. Reword it if the customer should see it.`,
-    visit === 'check' && !traps.inspectionOnly && !counts.checked && 'No trap count yet. Add how many you checked.',
+    visit === 'check' && !counts.checked && 'No trap count yet. Add how many you checked.',
   ].find(Boolean);
 }
 
@@ -64,9 +62,9 @@ function TrappingForm(props) {
   const state = useTermiteForm({ service, initial: NO_ANSWERS, readNote: readTrappingNote });
   const slotRef = useRef(() => false);
   const { form, setField, heard } = state;
-  const traps = useTrapMap({ serviceId: service?.id, request, visitOutcome: form.outcome });
+  const traps = useTrapMap({ serviceId: service?.id, request });
   const trapsUsed = trapsUsedOf(form.counts.used);
-  const visit = trapVisitFor({ serviceKey: ctx.visit?.serviceKey, priorTraps: traps.priorTraps, trapsOut: ctx.trapsOut, inspectionOnly: traps.inspectionOnly, trapsUsed });
+  const visit = trapVisitFor({ serviceKey: ctx.visit?.serviceKey, priorTraps: traps.priorTraps, trapsOut: ctx.trapsOut, trapsUsed });
   const counts = countsWithMap(form.counts, visit, traps);
   const entries = trapEntries(visit, traps);
   const usedLabel = trapsUsedLabel(visit, traps);
@@ -96,7 +94,6 @@ function TrappingForm(props) {
   return (
     <TermiteVisitForm
       {...props}
-      visitOutcome={form.outcome}
       placeholder="What did you find?"
       slots={savesMap ? SIGNS_SLOT : PHOTO_SLOTS}
       slotRef={slotRef}
@@ -108,7 +105,6 @@ function TrappingForm(props) {
       record={record}
       summary="Rodent trapping"
     >
-      <VisitOutcomeChoice service={service} choices={TRAPPING_OUTCOME_CHOICES} value={form.outcome} onChange={(value) => setField('outcome', value)} locked={locked} />
       <Card capture={capture} traps={traps} marking={visit === 'check'} locked={locked}>
         <TrapCounts items={countsAsked(visit, traps)} counts={form.counts} locked={locked} onChange={(key, value) => setCount(key, countText(value))} />
         {usedLabel && <TrapsUsed label={usedLabel} text={form.counts.used || ''} locked={locked} onChange={(value) => setCount('used', trapsUsedText(value))} />}

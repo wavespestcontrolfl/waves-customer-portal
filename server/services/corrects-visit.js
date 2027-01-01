@@ -23,16 +23,16 @@ const CHANGED = 'This visit changed. Check it and try again.';
 const refuse = (status, code, message) => Object.assign(new Error(message), { status, code, isOperational: true });
 
 /**
- * The visits `visitId` may put right, newest first: { id, date, service, technician, fits, inWindow }. The visit it is linked
+ * The visits each of `visitIds` may put right, newest first: { id, date, service, technician, fits, inWindow }. The visit it is linked
  * to is always listed while its link counts, even once the re-service has moved more than LOOKBACK_DAYS past it (inWindow
  * false) or is another service or day (fits false), so the office can always see and change it. A finished re-service is read
  * as the score reads it: the day and service of its newest completed, performed record. An old record with no visit fits too
  * (id null): it cannot be linked or picked, but it means another visit is not the only one.
  */
-async function candidatesFor(conn, visitId) {
+async function candidatesOf(conn, visitIds) {
   const callback = { customer: 'cv.customer_id', visit: 'cv.id', home: 'cb.home', link: 'cv.corrects_visit_id', day: 'cb.day', recordedAt: 'cb.recorded_at' };
   const { rows } = await conn.raw(`
-    SELECT src.scheduled_service_id AS id, to_char(src.service_date, 'YYYY-MM-DD') AS date, src.service_type AS service, t.name AS technician,
+    SELECT cv.id AS callback_id, cv.corrects_visit_set_by AS set_by, src.scheduled_service_id AS id, to_char(src.service_date, 'YYYY-MM-DD') AS date, src.service_type AS service, t.name AS technician,
            COALESCE(own.service_type, cv.service_type) AS callback_service, COALESCE(src.scheduled_service_id = cv.corrects_visit_id, false) AS linked,
            (${SOURCE_OF_SQL('src', callback)}) AS earlier, src.service_date >= cb.day - CAST(? AS integer) AS in_window
       FROM scheduled_services cv
@@ -44,11 +44,27 @@ async function candidatesFor(conn, visitId) {
         ON (${LINKED_SQL('src', callback)})
         OR (src.service_date >= cb.day - CAST(? AS integer) AND ${SOURCE_OF_SQL('src', callback)})
       LEFT JOIN technicians t ON t.id = src.technician_id
-     WHERE cv.id = ?
-     ORDER BY src.service_date DESC, src.created_at DESC`, [LOOKBACK_DAYS, LOOKBACK_DAYS, visitId]);
+     WHERE cv.id = ANY(?::uuid[])
+     ORDER BY src.service_date DESC, src.created_at DESC`, [LOOKBACK_DAYS, LOOKBACK_DAYS, visitIds]);
   return rows.map((row) => ({ ...row, fits: row.earlier && creditCategory(row.service) === creditCategory(row.callback_service) }))
-    .filter((row) => row.fits || row.linked)
-    .map(({ id, date, service, technician, fits, in_window: inWindow }) => ({ id, date, service, technician, fits, inWindow }));
+    .filter((row) => row.fits || row.linked);
+}
+
+const candidatesFor = async (conn, visitId) => (await candidatesOf(conn, [visitId]))
+  .map(({ id, date, service, technician, fits, in_window: inWindow }) => ({ id, date, service, technician, fits, inWindow }));
+
+/**
+ * The visit each finished re-service put right, as the score reads it (callback-credit.js): the one it is linked to, else the
+ * newest that fits. None when the office said it was none of them, or nothing fits. `counts` leaves out a service that cannot
+ * be a cause. Returns a Map: re-service id -> { id, service }.
+ */
+async function causesOf(conn, visitIds, counts) {
+  const causes = new Map();
+  const found = visitIds.length ? (await candidatesOf(conn, visitIds)).filter((row) => row.set_by !== 'cleared' && counts(row.service)) : [];
+  for (const row of [...found.filter(({ linked }) => linked), ...found]) {
+    if (!causes.has(row.callback_id)) causes.set(row.callback_id, { id: row.id, service: row.service });
+  }
+  return causes;
 }
 
 /** The one visit that fits, or null when several or none do, or when it is an old record with no visit. */
@@ -144,4 +160,4 @@ async function setLink(visitId, { pick, stamp }, conn = db) {
   return readBox(visitId, conn);
 }
 
-module.exports = { linkIfReservice, syncReserviceLinks, onlyCandidate, dropLinksAcrossCustomers, readBox, setLink };
+module.exports = { linkIfReservice, syncReserviceLinks, onlyCandidate, causesOf, dropLinksAcrossCustomers, readBox, setLink };

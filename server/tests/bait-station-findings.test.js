@@ -32,8 +32,9 @@ describe('bait station schemas', () => {
   });
 
   test('required cores stay small (60-second completion budget)', () => {
-    expect(REQUIRED_FINDINGS_FIELDS.termite_bait_station).toEqual(['stations_checked', 'termite_activity', 'bait_consumption']);
-    expect(REQUIRED_FINDINGS_FIELDS.rodent_bait_station).toEqual(['stations_checked', 'bait_consumption']);
+    expect(REQUIRED_FINDINGS_FIELDS.termite_bait_station).toEqual(['stations_checked', 'termite_activity']);
+    // How much bait was eaten is never asked (owner 2027-01-01).
+    expect(REQUIRED_FINDINGS_FIELDS.rodent_bait_station).toEqual(['stations_checked']);
   });
 
   // Owner ruling 2026-09-27: the "Next steps" chip picker/requirement was
@@ -238,7 +239,7 @@ describe('validation', () => {
       enforceRequired: true,
     });
     expect(result.ok).toBe(false);
-    expect(result.missing).toEqual(expect.arrayContaining(['stations_checked', 'bait_consumption']));
+    expect(result.missing).toEqual(['stations_checked']);
   });
 
   test('off-list chips and bogus counts rejected', () => {

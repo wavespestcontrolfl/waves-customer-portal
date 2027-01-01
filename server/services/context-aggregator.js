@@ -1444,8 +1444,8 @@ class ContextAggregator {
   // open promises the visit loops list) drops rows created after it, so a draft written minutes after
   // a customer's text cannot see the reply staff sent in between. Unset = today's reads, unchanged.
   // Booking, invoice and visit state still reads as of now; that state has no history to rewind to.
-  // `includeRouteStatus` (texting AI gap 4): TODAY's pre-en-route stop count sentence (loadRouteStatusFacts). Only the shadow drafter
-  // opts in, with the real-answers gate on; every other caller pays no read and gets no key.
+  // `includeRouteStatus` (texting AI gap 4): TODAY's pre-en-route stop count sentence (loadRouteStatusFacts). Only a draft of a customer's
+  // text opts in (sms-shadow-drafter.js draftContextOptions), with the real-answers gate on; every other caller pays no read and gets no key.
   async getContextForCustomer(customer, { includeLiveEta = false, includeVisitLoops = false, includeSmsStaffFacts, includeRouteStatus, smsPrepGuideFamily, asOf = null, focusServiceRecordId } = {}) {
     const asOfDate = asOf instanceof Date && !Number.isNaN(asOf.getTime()) ? asOf : null;
     const cappedAt = (qb) => (asOfDate ? qb.where('created_at', '<=', asOfDate) : qb);

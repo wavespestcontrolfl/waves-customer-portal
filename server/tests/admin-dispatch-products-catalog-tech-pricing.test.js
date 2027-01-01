@@ -140,3 +140,16 @@ test.each(['technician', 'admin'])('a granule carries its spreader dial for the 
   catalogRows = [catalogRow];
   expect(products.map((product) => product.dial_rates.map(({ dial }) => dial))).toEqual([[], ['11', '14']]);
 });
+
+test.each(['technician', 'admin'])('a form asks for the fields it reads, and the %s gets no price or label text', async (role) => {
+  expect((await request('/dispatch/products/catalog?fields=form', role)).status).toBe(200);
+  const asked = lastCatalogSelect.flat();
+  expect(asked).toEqual(expect.arrayContaining(['id', 'name', 'use_site_rates', 'target_pests', 'service_lines', 'inventory_on_hand', 'low_stock_threshold']));
+  expect(asked.filter((column) => column === '*' || /price|vendor|cost|label_(url|source)|_text$|summary/.test(column))).toEqual([]);
+  expect(lastCatalogWhere).toEqual({ active: true, tech_selectable: true });
+});
+
+test('without that, the whole row is read as before', async () => {
+  await request('/dispatch/products/catalog', 'admin');
+  expect(lastCatalogSelect.flat()).toEqual(['*']);
+});

@@ -13,6 +13,8 @@ const { savedNewServicesV1ReplayOverrides } = require('../services/estimate-new-
 const { CLIENT_IDENTITY_FIELDS, sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
 const { AREA_ADDONS, GLOBAL } = require('../services/pricing-engine/constants');
 const { estimatorNewServicesV1Live } = require('../config/feature-gates');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 describe('Estimator New Services V1 (GATE_ESTIMATOR_NEW_SERVICES_V1)', () => {
   const prevGate = process.env.GATE_ESTIMATOR_NEW_SERVICES_V1;

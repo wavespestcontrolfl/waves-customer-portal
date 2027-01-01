@@ -35,7 +35,7 @@ function CostLine({ name, from, yours, buyer, strong }) {
   );
 }
 
-function Costs({ service: { yours, buyer, products, other, onJobMinutes, trips, trackedTrips } }) {
+function Costs({ service: { yours, buyer, products, other, fees, feesUnknown, visits, onJobMinutes, trips, trackedTrips } }) {
   const show = (basis, part) => basis && (basis[part] == null ? "No time" : money(basis[part]));
   const both = (part) => ({ yours: show(yours, part), buyer: show(buyer, part) });
   return (
@@ -45,6 +45,7 @@ function Costs({ service: { yours, buyer, products, other, onJobMinutes, trips, 
       <CostLine name="Van" from="Van cost card" yours={yours && money(yours.van)} buyer="In labor" />
       <CostLine name="Products" from="Amounts logged" yours={money(products)} buyer={money(products)} />
       {other !== 0 && <CostLine name="Other" from="Bills tied to the visit" yours={money(other)} buyer={money(other)} />}
+      {Boolean(fees || feesUnknown) && <CostLine name="Payment fees" from={feesUnknown ? `Not known on ${feesUnknown} of ${plural(visits, "visit")}` : "After card surcharges"} yours={money(fees)} buyer={money(fees)} />}
       <CostLine name="Kept" strong {...both("kept")} />
       <CostLine name="Kept an hour" {...both("keptPerHour")} />
     </div>
@@ -66,7 +67,7 @@ function Basis({ service: { visits, noProducts, noTime, yours, buyer } }) {
   );
 }
 
-/** What the 10-minute drive would cost for these visits, beside what they did, at the buyer's rate. */
+/** What the planned drive would cost for these visits, beside what they did, at the buyer's rate. */
 function BesidePlan({ service: { trips, plan, buyer }, driveMinutes }) {
   if (!trips) return null;
   return (

@@ -21,6 +21,8 @@ const copy = require('../services/estimate-one-time-copy');
 const slotAvailability = require('../services/estimate-slot-availability');
 const { catalogLinkForProfile } = require('../services/slot-reservation')._internals;
 const migration = require('../models/migrations/20261008200000_area_addon_catalog_rows');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const ADDON_KEYS = Object.keys(AREA_ADDONS.items);
 const PROFILE = { homeSqFt: 2000, lotSqFt: 7500 };
