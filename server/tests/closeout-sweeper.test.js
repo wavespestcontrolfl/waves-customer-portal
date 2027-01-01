@@ -283,12 +283,12 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
     expect(mockRaiseAdminAlert).not.toHaveBeenCalled();
   });
 
-  test('queries 7-day lookback for stuck on_site stops while keeping confirmed scoped to today so prior bells do not auto-close while past on_site stops remain open', async () => {
-    const fridayOnSiteRow = {
-      id: 'v-fri-onsite',
-      customer_id: 'cust-fri-1',
+  test('reads only the open stops of today: one from an earlier day has its own overdue-visit alert', async () => {
+    const onSiteRow = {
+      id: 'v-onsite',
+      customer_id: 'cust-1',
       technician_id: 'tech-1',
-      scheduled_date: '2026-12-18',
+      scheduled_date: '2026-12-19',
       window_start: '11:00:00',
       window_end: '13:00:00',
       status: 'on_site',
@@ -316,7 +316,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
           select: jest.fn(async () => {
             if (t.startsWith('scheduled_services')) {
               ssQueryIndex += 1;
-              return ssQueryIndex === 1 ? [fridayOnSiteRow] : [];
+              return ssQueryIndex === 1 ? [onSiteRow] : [];
             }
             return [];
           }),
@@ -328,10 +328,7 @@ describe('closeout-sweeper (6 PM ET internal sweeper, $0, zero customer comms)',
 
     const res = await runCloseoutSweep({ now: new Date('2026-12-19T23:05:00Z'), conn });
     expect(res).toMatchObject({ skipped: false, stuckCount: 1, unbilledCount: 0, alerted: true });
-    expect(stuckWhereRawCalls[0]).toEqual([
-      "(ss.scheduled_date::text = ? OR (ss.status = 'on_site' AND ss.scheduled_date::text >= ? AND ss.scheduled_date::text <= ?))",
-      ['2026-12-19', '2026-12-12', '2026-12-19'],
-    ]);
+    expect(stuckWhereRawCalls[0]).toEqual(['ss.scheduled_date::text = ?', ['2026-12-19']]);
     expect(mockNotifyDoneColumns).not.toHaveBeenCalled();
   });
 

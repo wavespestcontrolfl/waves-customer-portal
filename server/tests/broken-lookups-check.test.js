@@ -62,3 +62,28 @@ test('one that fails twice goes to Claude by name only: an error or a throw coun
   expect(digest).toMatchObject({ key: OPS_KEY, dedupeKey: OPS_KEY, refreshOnDedupe: true, fallOff: true, count: 2, itemKeys: result.broken, subject: 'FIX: 2 look-ups broken' });
   expect(JSON.stringify([digest, saved])).not.toMatch(/Pat Sample|555-0100/);
 });
+
+describe('a look-up whose key the 7 AM check already reported', () => {
+  const withRefused = (...platforms) => db.mockImplementation((table) => (table === 'token_credentials'
+    ? { where: () => ({ select: async () => platforms.map((platform) => ({ platform })) }) }
+    : { insert: (row) => { saved.push(JSON.parse(row.value)); return { onConflict: () => ({ merge: async () => {} }) }; } }));
+  const ask = async (name) => !['get_mercury_account', 'query_leads'].includes(name);
+
+  test('is left out of the alert and kept for the morning email', async () => {
+    withRefused('mercury');
+    await runBrokenLookupsCheck({ ask, wait });
+    expect(saved[0].broken.sort()).toEqual(['get_mercury_account', 'query_leads']);
+    expect(deliverOpsDigest.mock.calls[0][0].itemKeys).toEqual(['query_leads']);
+  });
+  test('alone, it raises no alert and closes the old one', async () => {
+    withRefused('mercury');
+    await runBrokenLookupsCheck({ ask: async (name) => name !== 'get_mercury_account', wait });
+    expect(deliverOpsDigest).not.toHaveBeenCalled();
+    expect(retireIfClean).toHaveBeenCalledWith(OPS_KEY);
+  });
+  test('with a working key, it is reported', async () => {
+    withRefused('stripe');
+    await runBrokenLookupsCheck({ ask: async (name) => name !== 'get_mercury_account', wait });
+    expect(deliverOpsDigest.mock.calls[0][0].itemKeys).toEqual(['get_mercury_account']);
+  });
+});
