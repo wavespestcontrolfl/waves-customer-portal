@@ -338,7 +338,7 @@ export default function ScheduleCustomerSidebar({
               </>
             )}
             {canCancelAppointment && canRescheduleAppointment && typeof onReschedule === 'function' && (
-              <Button density="comfortable" onClick={() => onReschedule(service)}>Reschedule appointment</Button>
+              <Button density="comfortable" onClick={() => onReschedule(service)}>Reschedule</Button>
             )}
             {canCancelAppointment && [officeActions, canCancel].includes(true) && (
               <Button density="comfortable" variant="ghost" onClick={() => setShowCancelModal(true)}>Cancel appointment</Button>
@@ -452,7 +452,7 @@ export default function ScheduleCustomerSidebar({
             )}
           </Section><LateProducts service={service} place="panel" />
 
-          <Section title="Client notes">
+          <Section title="Notes">
             <ScheduleAppointmentNoteField
               value={note}
               service={service}
@@ -493,26 +493,26 @@ export default function ScheduleCustomerSidebar({
             </Section>
           )}
 
-          <Section title="Appointments history">
-            {appointmentHistory.length === 0 ? (
-              <div className="text-14 text-ink-secondary">No appointments found</div>
-            ) : appointmentHistory.map((item) => (
-              <div key={item.id} className="py-3 border-b border-hairline border-zinc-100 last:border-b-0">
-                <div className="flex items-start justify-between gap-3">
-                  <div className="min-w-0">
-                    <div className="text-14 font-medium text-zinc-900">
-                      {fmtApptDate(item.scheduled_date, item.window_start)}
+          {appointmentHistory.length > 0 && (
+            <Section title="History">
+              {appointmentHistory.map((item) => (
+                <div key={item.id} className="py-3 border-b border-hairline border-zinc-100 last:border-b-0">
+                  <div className="flex items-start justify-between gap-3">
+                    <div className="min-w-0">
+                      <div className="text-14 font-medium text-zinc-900">
+                        {fmtApptDate(item.scheduled_date, item.window_start)}
+                      </div>
+                      <div className="text-14 text-ink-secondary mt-1 truncate">{item.service_type || 'Service'}</div>
+                      {item.tech_name && <div className="text-14 text-ink-tertiary mt-1">Staff: {item.tech_name}</div>}
                     </div>
-                    <div className="text-14 text-ink-secondary mt-1 truncate">{item.service_type || 'Service'}</div>
-                    {item.tech_name && <div className="text-14 text-ink-tertiary mt-1">Staff: {item.tech_name}</div>}
+                    <span className="text-14 text-ink-tertiary">
+                      {item.isCurrent ? 'Current' : item.status || ''}
+                    </span>
                   </div>
-                  <span className="text-14 text-ink-tertiary">
-                    {item.isCurrent ? 'Current' : item.status || ''}
-                  </span>
                 </div>
-              </div>
-            ))}
-          </Section>
+              ))}
+            </Section>
+          )}
         </div>
       </aside>
 
