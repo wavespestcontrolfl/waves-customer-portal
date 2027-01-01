@@ -13,7 +13,7 @@ const logger = require('./logger');
 const { linkedJobsOneInvoiceLive, linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString, sameDayWindowElapsed } = require('../utils/datetime-et');
-const { MAX_DRIVEWAY_WINDOW_GAP_MIN, parseWindowMinutes: minutes } = require('./same-driveway-siblings');
+const { parseWindowMinutes: minutes } = require('./same-driveway-siblings');
 const { OPEN, UNDER_WAY } = require('./linked-visits-cancel');
 const { visitsOf, visitWith } = require('./linked-visit');
 
@@ -121,14 +121,19 @@ async function otherPlans(conn, here, jobs, lock) {
   });
 }
 
-// Where the other plan's visit starts: right after this one, or after the customer's other jobs there, else right before it. Null when
-// that is no hour staff may book, or too far from this one to be one visit.
-function besideStart(open, here, length) {
-  const day = open.filter((row) => row.day === here.day).map((row) => [minutes(row.window_start), minutes(row.window_end)]);
-  const own = minutes(here.window_start);
+// Where the other plan's visit `job` starts: right after this one, or after the customer's other jobs there, else right before it. Null
+// when that is no hour staff may book, or when it would not be one visit with this one there (linked-visit.js). Every job the customer
+// has that day takes its time, an unlinked or finished one too.
+async function besideStart(conn, open, here, job) {
+  const { RETAINED_HISTORY_STATUSES } = require('./visit-context/statuses');
+  const taken = conn('scheduled_services').where({ customer_id: here.customer_id, scheduled_date: here.day }).whereNotNull('window_start').whereNotNull('window_end')
+    .whereNotIn('status', RETAINED_HISTORY_STATUSES);
+  const day = (await require('./visit-hold').excludeHeld(taken).select('window_start', 'window_end')).map((row) => [minutes(row.window_start), minutes(row.window_end)]);
+  const [own, length] = [minutes(here.window_start), minutes(job.window_end) - minutes(job.window_start)];
+  const there = open.filter((row) => row.day === here.day);
+  const joins = (start) => visitWith({ visits: visitsOf([...there, { ...job, scheduled_date: here.day, window_start: clock(start), route_order: null }], new Set()) }, here.id)?.has(String(job.id));
   const starts = [...day.map(([, end]) => end).filter((end) => end > own).sort((a, b) => a - b), own - length];
-  return starts.find((start) => Math.abs(start - own) <= MAX_DRIVEWAY_WINDOW_GAP_MIN && bookable(here.day, start, start + length)
-    && day.every(([from, to]) => to <= start || from >= start + length)) ?? null;
+  return starts.find((start) => bookable(here.day, start, start + length) && day.every(([from, to]) => to <= start || from >= start + length) && joins(start)) ?? null;
 }
 
 // The ones of `jobs` linked with another open job on their own day: bringing one here would split that visit.
@@ -150,13 +155,15 @@ async function leftBehind(conn, id, { lock = false } = {}) {
   if (!here?.property_id || !here.technician_id) return [];
   const away = open.filter((row) => row.day !== here.day && same(row.property_id, here.property_id) && same(row.technician_id, here.technician_id));
   const plans = await otherPlans(conn, here, away, lock);
-  const landings = away.map((job) => {
-    const length = minutes(job.window_end) - minutes(job.window_start);
+  const landings = [];
+  for (const job of away) {
     // Each may have left the other at some time: the last time counts.
     const [split] = [splitOf(open, job, here), splitOf(open, here, job)].filter(Boolean).sort((a, b) => b.at - a.at);
-    const start = split ? minutes(here.window_start) + split.hours[job.id] - split.hours[here.id] : plans.includes(job) ? besideStart(open, here, length) : null;
-    return { job, start, end: start + length };
-  }).filter(({ start, end }) => start !== null && bookable(here.day, start, end));
+    const beside = !split && plans.includes(job) ? await besideStart(conn, open, here, job) : null;
+    const start = split ? minutes(here.window_start) + split.hours[job.id] - split.hours[here.id] : beside;
+    const end = start + minutes(job.window_end) - minutes(job.window_start);
+    if (start !== null && bookable(here.day, start, end)) landings.push({ job, start, end });
+  }
   const linked = await linkedWhereTheyAre(conn, here.customer_id, landings.map(({ job }) => job));
   const found = [];
   for (const { job, start, end } of landings.filter((one) => !linked.has(one.job))) {

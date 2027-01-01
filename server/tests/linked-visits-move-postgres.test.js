@@ -974,6 +974,18 @@ postgres('moving linked jobs together', () => {
         expect(await behind(lawn)).toEqual([expect.objectContaining({ id: pest.id, bring: expect.objectContaining({ start: '10:00' }) })]);
       });
 
+      test('never on top of a job of theirs that was unlinked', async () => {
+        const apart = await visit('Mosquito', '09:00', { technician_id: lawn.technician_id });
+        await trx('linked_day_choices').insert({ scheduled_service_id: apart.id, service_date: day, linked: false, unlinked: true, chosen_by: mockStaff.id });
+        expect(await behind(lawn)).toEqual([expect.objectContaining({ id: pest.id, bring: expect.objectContaining({ start: '10:00' }) })]);
+      });
+
+      test('only where it is one visit with this one: not three hours after the first job of that visit', async () => {
+        await update(lawn, { window_start: '10:00', window_end: '11:00' });
+        await visit('Mosquito', '08:00', { technician_id: lawn.technician_id });
+        expect(await behind(lawn)).toEqual([expect.objectContaining({ id: pest.id, bring: expect.objectContaining({ start: '09:00' }) })]);
+      });
+
       test('1 to 7 days either way, never 8', async () => {
         for (const [days, count] of [[1, 1], [7, 1], [8, undefined]]) {
           await update(pest, { scheduled_date: at(days) });
