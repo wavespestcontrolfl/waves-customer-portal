@@ -111,6 +111,28 @@ describeDb('fill-ups and their charges', () => {
     expect(found.fills[0]).toMatchObject({ gallons: 5, atLeast: true, status: 'unknown', charge: null });
   });
 
+  test('a charge still waiting for its fill keeps an earlier one from being certain', async () => {
+    await begin();
+    await fill('2031-07-08');
+    await trip('2031-07-09', 80); // the last reading: a charge of this day waits
+    await charge('2031-07-08', 40);
+    await charge('2031-07-09', 60);
+    const found = await read();
+    expect(found.fills[0]).toMatchObject({ status: 'unknown', charge: null });
+    expect(states(found)).toEqual({ 40: 'unknown', 60: 'waiting' });
+  });
+
+  test('a logged trip with no gauge reading makes the gallons of that day "at least", though the truck came back to the same place', async () => {
+    await begin();
+    await fill('2031-07-08');
+    await fill('2031-07-18');
+    await end();
+    await trx('mileage_log').insert({ vehicle_id: 'fx-fill-1', bouncie_trip_id: 'fx-fill-no-gauge', trip_date: '2031-07-08', distance_miles: 3 });
+    await charge('2031-07-09', 60);
+    await charge('2031-07-19', 60);
+    expect((await read()).fills.map(({ day, atLeast, place, pricePerGallon }) => [day, atLeast, place === null, pricePerGallon])).toEqual([['2031-07-18', false, false, 3.33], ['2031-07-08', true, true, null]]);
+  });
+
   test('the days asked for never change what is certain', async () => {
     await begin();
     const day = (n) => new Date(Date.UTC(2031, 6, n)).toISOString().slice(0, 10);
