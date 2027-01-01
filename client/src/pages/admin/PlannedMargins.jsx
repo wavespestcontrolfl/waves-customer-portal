@@ -8,7 +8,7 @@ import SmoothLine from "../../components/dashboard/SmoothLine";
 import { BesideProductPhoto, ProductPhotoById } from "../../components/ProductPhoto";
 import PricingRow from "../../components/admin/PricingRow";
 import { ENOUGH, longMonth } from "../../components/dashboard/slide-parts";
-import { money, monthProduct, plannedProduct, underPlan } from "./margin-heads";
+import { money, monthProduct, plannedProduct, plural, underPlan } from "./margin-heads";
 
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_64px] items-baseline gap-x-1 pl-4 pr-12"; // the arrow's room stays free, so figures line up
 const cents = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
@@ -34,6 +34,7 @@ function Costs({ should, made, trips }) {
   return (
     <div>
       <Line name={trips > 1 ? "Price a visit" : "Price"} {...both("price", cents)} />
+      <Count of={made} part="noGoal" what="without a lawn size or plan, not in Should" />
       <Count of={made} part="unbilled" what="visits billed $0" alert={!(trips > 1)} />
       <Line name="Time on site" {...both("minutes", minutes)} />
       <Count of={made} part="estimatedTime" what="estimated" alert={false} />
@@ -44,6 +45,9 @@ function Costs({ should, made, trips }) {
       <Line name="Products" {...both("products", cents)} />
       <Count of={made} part="noProducts" what="without products" />
       {real?.other > 0 && <Line name="Other bills" made={cents(real.other)} />}
+      {made?.returns > 0 && <Line name={plural(made.returns, "free return")} made={real && cents(real.returnsCost)} />}
+      {Boolean(real?.fees || real?.feesUnknown) && <Line name="Payment fees" made={cents(real.fees)} />}
+      {real && <Count of={real} part="feesUnknown" what="with a fee not known" alert={false} />}
       <Line name="Kept" strong {...both("kept", cents)} />
       {made && <Line name="Visits" made={made.visits.toLocaleString("en-US")} />}
     </div>
@@ -78,13 +82,13 @@ const Month = ({ month: { month, items, products, minutes: spent, marginPct }, t
   </div>
 );
 
-function Months({ months, target }) {
+function Months({ months, lawn, target }) {
   const low = months.reduce((least, month) => (month.marginPct < least.marginPct ? month : least));
   const text = ({ marginPct }) => `${Math.round(marginPct)}%`;
   const points = months.map((month) => ({ key: String(month.month), name: monthName(month.month), label: monthName(month.month).slice(0, 3), value: month.marginPct, text: text(month) }));
   return (
     <>
-      <Exhibit card={false} className="px-4 pt-3" headline={{ say: `${monthName(low.month)} should keep the least, ${text(low)}`, sub: "Planned margin by month" }}>
+      <Exhibit card={false} className="px-4 pt-3" headline={{ say: `${monthName(low.month)} should keep the least, ${text(low)}`, sub: `Planned margin by month, ${lawn.toLocaleString("en-US")} sq ft lawn` }}>
         <SmoothLine label="Planned margin by month" points={points} />
       </Exhibit>
       <div>{months.map((month) => <Month key={month.month} month={month} target={target} />)}</div>
@@ -97,7 +101,7 @@ function Made({ made, target }) {
   return <span className="text-14 font-normal text-ink-secondary">{made?.visits ? "Few visits" : "No visits"}</span>;
 }
 
-function Service({ service: { name, should, made, months, items, trips = 1 }, target }) {
+function Service({ service: { name, should, made, months, sampleLawn, items, trips = 1 }, target }) {
   const [open, setOpen] = useState(false);
   const figure = (
     <span className="grid shrink-0 grid-cols-[64px_64px] items-baseline gap-x-1 text-right text-16 font-semibold text-ink-primary">
@@ -108,7 +112,7 @@ function Service({ service: { name, should, made, months, items, trips = 1 }, ta
     <PricingRow name={name} facts={`${money(should.price * trips)}, ${minutes(should.minutes * trips)}`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
       <div className="space-y-3 pb-4">
         <Costs should={should} made={made} trips={trips} />
-        {months && <Months months={months} target={target} />}
+        {months && <Months months={months} lawn={sampleLawn} target={target} />}
         {items?.length > 0 && <div>{items.map((product) => <Product key={product.id} product={product} />)}</div>}
       </div>
     </PricingRow>
