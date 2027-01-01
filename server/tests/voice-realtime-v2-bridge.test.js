@@ -137,6 +137,26 @@ describe('realtime-v2-bridge & routing wiring', () => {
     expect(realtimeResponseCostUsd(null)).toBeNull();
   });
 
+  test('a question a tool left is out once the agent has spoken; words before that are not its answer', async () => {
+    const twilio = makeWs();
+    const oaiWs = makeWs();
+    const { db } = makeMockDb('+19415550101', []);
+    const b = new RealtimeV2Bridge(twilio, { callSid: 'CA-ok', mode: 'production', sessionKey: 'sk-1', sessionGeneration: 9 }, { db: () => db, openaiSocketFactory: () => oaiWs }).start();
+    twilio.emit('message', JSON.stringify({ event: 'start', start: { callSid: 'CA-ok', streamSid: 'ST-ok' } }));
+    await flushMicrotasks();
+    oaiWs.emit('open');
+    oaiWs.emit('message', JSON.stringify({ type: 'session.updated' }));
+    const asked = { stamp: 'list', turn: null, at: 'then' };
+    b.linkedAsks.set('visit', asked);
+    oaiWs.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_stopped' }));
+    expect(asked.turn).toBeNull();
+    oaiWs.emit('message', JSON.stringify({ type: 'response.output_audio_transcript.done', transcript: 'Both, or only the lawn care?' }));
+    oaiWs.emit('message', JSON.stringify({ type: 'input_audio_buffer.speech_stopped' }));
+    expect([asked.turn, b.callerTurns]).toEqual([1, 2]);
+    twilio.emit('message', JSON.stringify({ event: 'stop' }));
+    await flushMicrotasks();
+  });
+
   test('bridge enforces admission, playback-tracked truncate, token accounting, cancelled/malformed guards, NO auto-hangup on log_callback, and pre-close summary write', async () => {
     const twilioDenied = makeWs();
     mockAdmitReservation.mockResolvedValueOnce(false);

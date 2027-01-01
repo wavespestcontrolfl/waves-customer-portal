@@ -652,7 +652,8 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       };
     });
     const say = (linked, over = {}) => require('../services/voice-agent/realtime-v2-tools').executeRealtimeV2Tool('reschedule_visit', { slot_ref: 'S1', visit_ref: 'V1', ...(linked ? { linked } : {}) }, { ...ctx, ...over });
-    const callerAnswers = () => { ctx.callerTurns += 1; };
+    const agentAsks = () => require('../services/voice-agent/linked-visits-call').questionSaid(ctx.linkedAsks, ctx.callerTurns);
+    const callerAnswers = () => { agentAsks(); ctx.callerTurns += 1; };
 
     test('names both jobs and asks; an answer the caller never gave moves nothing', async () => {
       expect(await say('both')).toMatch(/Nothing has moved yet.*: Lawn Care and Pest Control\. .*ask the caller whether to move both or only the Lawn Care/);
@@ -788,9 +789,38 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       expect(await places()).toEqual([MOVED[0], STAYED[1]]);
     });
 
-    test('a job that cannot go along: the one moves, and the caller hears the other stayed', async () => {
+    test('words spoken before the question was said are no answer', async () => {
+      await say();
+      ctx.callerTurns += 1;
+      expect(await say('both')).toMatch(/Nothing has moved yet/);
+      expect(await places()).toEqual(STAYED);
+    });
+
+    test('one answer moves one visit: a question about another visit takes the place of the first', async () => {
+      const other = { resolveVisitRef: () => ({ id: pest.id }) };
+      await say();
+      await say(null, other);
+      callerAnswers();
+      expect(await say('one')).toMatch(/Nothing has moved yet/);
+      expect(await places()).toEqual(STAYED);
+    });
+
+    test('after a time that did not fit both, "only this one" is asked once', async () => {
+      await neighbor('15:00');
+      await say();
+      callerAnswers();
+      await say('both');
+      callerAnswers();
+      expect(await say('one')).toMatch(/^Visit rescheduled to .*Pest Control .*did not move\.$/);
+      expect(await places()).toEqual([MOVED[0], STAYED[1]]);
+    });
+
+    test('a job that cannot go along: the caller is asked first, then the one moves and the other stays', async () => {
       await trx('scheduled_services').where({ id: pest.id }).update({ window_end: null });
-      expect(await say()).toMatch(/^Visit rescheduled to .*Pest Control .*did not move\. To move that too, offer log_callback/);
+      expect(await say()).toMatch(/^Nothing has moved\. Pest Control cannot move with the Lawn Care\./);
+      expect((await places())[0]).toBe(STAYED[0]);
+      callerAnswers();
+      expect(await say('one')).toMatch(/^Visit rescheduled to .*Pest Control .*did not move\. To move that too, offer log_callback/);
     });
 
     test('switched off: one visit moves with no question', async () => {

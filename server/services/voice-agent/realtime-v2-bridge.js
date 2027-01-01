@@ -4,6 +4,7 @@ const { OPENAI_VOICE_REALTIME } = require('../../config/models');
 const { admitReservation, optimizeOutboundAudioFrame, PER_CALL_RESERVE_USD } = require('./live-bridge');
 const { auditRealtimeTranscript, buildRealtimeV2Instructions, defaultV2Greeting } = require('./realtime-v2-prompt');
 const { activeRealtimeV2Tools, executeRealtimeV2Tool, preloadCallerContext } = require('./realtime-v2-tools');
+const { questionSaid } = require('./linked-visits-call');
 
 const WS_OPEN = 1, MAX_CALL_MS = 480000, SILENCE_TIMEOUT_MS = 45000, STARTUP_DEADLINE_MS = 10000, DISCONNECT_FALLBACK_MS = 3000;
 const TRANSFER_DRAIN_MS = 1200, SUMMARY_WRITE_WAIT_MS = 2500, TOOL_CLOSE_WAIT_MS = 3000, CLOSE_WAIT_MS = 5000, PENDING_MARKS_MAX = 200;
@@ -287,7 +288,7 @@ class RealtimeV2Bridge {
         if (this.speechActive) { this.ignoreInterruptedAudio = true; this.adapter?.cancelResponse?.(); } else { this.ignoreInterruptedAudio = false; }
       },
       audio_delta: () => this.forwardModelAudio(ev.delta, ev.itemId, ev.contentIndex),
-      agent_transcript: () => { if (ev.text) { this.turnIndex += 1; this.spokenAgentTurns.push(ev.text); this.resetSilenceTimer(); } },
+      agent_transcript: () => { if (ev.text) { this.turnIndex += 1; this.spokenAgentTurns.push(ev.text); questionSaid(this.linkedAsks, this.callerTurns); this.resetSilenceTimer(); } },
       response_done: () => { void this.onResponseDone(ev.response); },
       provider_error: () => { if (ev.rawCode !== 'response_cancel_not_active') this.scheduleDisconnectFallback(ev.type); },
       transport_closed: () => this.scheduleDisconnectFallback(ev.type),
