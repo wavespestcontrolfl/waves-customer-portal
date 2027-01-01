@@ -698,7 +698,8 @@ describe('runRecurringSeriesMaintenance — ongoing auto-extend', () => {
     // recurring_dispatch_due_date, scheduled_date), not the raw date — a
     // "this visit only" exception row or a placed hand-off must not out-rank
     // its own cadence slot (ADMIN-BUG-R30).
-    expect(helperBody).toContain("COALESCE(date_exception_cadence_date, recurring_dispatch_due_date, scheduled_date)");
+    expect(helperBody).toContain(".orderBy(conn.raw(SERIES_POSITION_SQL), 'desc')");
+    expect(src).toContain("const SERIES_POSITION_SQL = 'COALESCE(date_exception_cadence_date, recurring_dispatch_due_date, scheduled_date)';");
     expect(helperBody).toContain(".where('is_recurring', true)");
     // 4th consumer: planUpdateDetailsRecurrenceDates (update-details' pre-trx
     // rung-1 date peek) anchors its extend plan on the same helper.
@@ -722,7 +723,9 @@ describe('runRecurringSeriesMaintenance — ongoing auto-extend', () => {
     // helper for the latest live visit BEFORE the pending ones it may replace
     // (its exceptIds argument), read-only: the estimate that decides whether
     // the first pending visit stays. The extension itself anchors as before.
-    expect((src.match(/await latestLiveSeriesVisit\(/g) || []).length).toBe(8);
+    expect((src.match(/await latestLiveSeriesVisit\(/g) || []).length).toBe(7);
+    // The lapse-alert display reads the same helper through freshPlanReads (its 8th consumer).
+    expect((src.match(/latestLive: \(parentId\) => latestLiveSeriesVisit\(/g) || []).length).toBe(1);
     // The occupied-dates preload is shared the same way — same 4th consumer.
     expect((src.match(/await loadActiveSeriesDates\(/g) || []).length).toBe(4);
   });
@@ -886,7 +889,8 @@ describe('recurring-alerts derived scan — exhausted ongoing plans (source guar
     // Open queue rows are read once and keyed by plan AND customer.
     expect(route).toContain(".map((row) => `${row.recurring_parent_id}:${row.customer_id}`)");
     expect(route).toContain('const hasOpenQueueRow = (plan) => openQueueKeys.has(`${plan.id}:${plan.customer_id}`);');
-    expect(route.match(/if \(hasOpenQueueRow\(plan\)\) continue;/g) || []).toHaveLength(2);
+    // Both derived lists (ending soon, run dry) leave out a plan that already has its queue row.
+    expect(route.match(/ && !hasOpenQueueRow\(p\)\)/g) || []).toHaveLength(2);
     expect(route).not.toContain("where({ recurring_parent_id: plan.id }).whereNull('resolved_at').first()");
     expect(route).not.toMatch(/openQueueKeys\.has\(`\$\{plan\.id\}`\)/);
   });
