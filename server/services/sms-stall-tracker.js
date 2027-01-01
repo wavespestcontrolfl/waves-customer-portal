@@ -17,6 +17,7 @@ const logger = require('./logger');
 const { followUpDueAt, loadSlaCalendar } = require('./followup-sla-watcher');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { phoneIdentityKey } = require('../utils/phone');
+const { lookupCustomerName, fitAction } = require('./admin-alert-names');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const {
   operatorReplySql,
@@ -156,11 +157,12 @@ async function notifyOverdueStallThreads({
   let alerted = 0;
   for (const item of overdue) {
     try {
+      const name = await lookupCustomerName(conn, item.customerId);
       await emit(
         'sms',
         {
           area: 'Comms',
-          action: 'Follow up on waiting text thread',
+          action: name ? fitAction('Comms', name, [(who) => `text ${who} back`]) : 'Follow up on waiting text thread',
           why: 'A staff check-in text has waited over thirty open minutes with no follow-up reply or call yet.',
           severity: 'needs-you',
           who: 'person',

@@ -2342,8 +2342,10 @@ async function recordInboundTextAlert({ customer, From, MessageSid, Body, mediaC
     const senderName = customer ? ([customer.first_name, customer.last_name].filter(Boolean).join(' ') || From) : From;
     const words = String(Body || '').slice(0, 120);
     const mediaText = mediaCount ? `\nMedia: ${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
+    const { nameOnFileForPhone, fitAction } = require('../services/admin-alert-names');
+    const onFile = (customer && senderName !== From) ? senderName : await nameOnFileForPhone(db, From).catch(() => null);
     await require('../services/owner-alerts').recordOwnerAlert('inbound-text', {
-      action: 'read a new text',
+      action: fitAction('Comms', onFile || `***${phoneDigits(From).slice(-4)}`, [(who) => `read a new text from ${who}`]),
       why: customer ? `${senderName} sent a text no thread bell covered.` : 'A number with no customer record texted Waves.',
       subject: customer?.id ? { type: 'customer', id: String(customer.id) } : { type: 'check', id: 'inbound-text' },
       text: `New SMS\nFrom: ${senderName}\n"${words}"${mediaText}`,

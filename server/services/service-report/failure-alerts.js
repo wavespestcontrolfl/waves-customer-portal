@@ -7,6 +7,7 @@
 // per record over a 24h window so a re-enqueue can't spam the bell.
 const db = require('../../models/db');
 const logger = require('../logger');
+const { dateOnlyString } = require('../../utils/date-only');
 const { triggerNotification } = require('../notification-triggers');
 
 const ALERT_WINDOW_HOURS = 24;
@@ -63,7 +64,7 @@ async function loadServiceContext(serviceRecordId, fallbackCustomerId, knex) {
       context.customerId = row.customer_id || context.customerId;
       const name = [row.first_name, row.last_name].filter(Boolean).join(' ').trim();
       context.customerName = name || null;
-      context.serviceLabel = [row.service_type, row.service_date].filter(Boolean).join(' · ') || null;
+      context.serviceLabel = [row.service_type, dateOnlyString(row.service_date)].filter(Boolean).join(' · ') || null;
     }
   } catch (err) {
     logger.warn(`[service-report-alerts] context load failed for ${serviceRecordId}: ${err.message}`);

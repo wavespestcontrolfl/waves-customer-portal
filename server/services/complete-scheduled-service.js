@@ -2855,6 +2855,18 @@ const closeoutLimitOpts = (svc, record) => ({
   closeout: { recordId: record.id, day: record.service_date || svc.scheduled_date }, // the day the ledger rows carry
 });
 
+// "Billing — bill Pat Example's first visit by hand". stale-rule-check.js groups these by title and reads "by hand".
+function billByHandTitle(svc, what) {
+  const { fullName, fitAction } = require('./admin-alert-names');
+  return `Billing — ${fitAction('Billing', fullName(svc) || 'a customer', [(who) => `bill ${who}'s ${what} by hand`, (who) => `bill ${who} by hand`])}`;
+}
+
+// "Pat Example: Armada 50 WDG was recorded without treated square feet." Left off when the sentence has no room for it.
+function withCustomerName(why, svc) {
+  const named = `${require('./admin-alert-names').fullName(svc)}: ${why}`;
+  return named.startsWith(':') || named.length > require('./admin-alert-compose').MAX_WHY_CHARS ? why : named;
+}
+
 async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
   const { raiseAdminAlert } = require('../services/admin-alert-compose');
   for (const finding of findings) {
@@ -2891,7 +2903,7 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
       const created = await raiseAdminAlert('service', {
         area: 'Schedule',
         action: words.action,
-        why: words.why,
+        why: withCustomerName(words.why, svc),
         severity: 'needs-you',
         who: 'person',
         link: `/admin/customers?customerId=${svc.customer_id}`,
@@ -12598,7 +12610,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           }
           const created = await require('../services/notification-service').notifyAdmin(
             'billing',
-            `Completed visit needs manual billing — prior invoice was ${terminalCompletionInvoice.status}`,
+            billByHandTitle(svc, 'visit'),
             alertBody,
             { link: `/admin/invoices?invoice=${terminalCompletionInvoice.id}`, bell: true, metadata: { scheduledServiceId: svc.id, serviceRecordId: record.id, terminalInvoiceId: terminalCompletionInvoice.id, ...terminalSetupFeeMeta, ...terminalChemMeta, ...(liveBesideNow ? { liveBesideInvoiceId: liveBesideNow.id } : {}), customerId: svc.customer_id, dedupeKey }, connection: trx },
           );
@@ -12944,7 +12956,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
           }
           const created = await require('../services/notification-service').notifyAdmin(
             'billing',
-            'Completed first visit needs manual billing — setup fee was never invoiced',
+            billByHandTitle(svc, 'first visit'),
             alertBody,
             { link: `/admin/customers?customerId=${svc.customer_id}`, bell: true, metadata: { area: 'Billing', severity: 'needs-you', who: 'person', ...(billBothPlain ? { buttons: require('../services/setup-fee-bill-button').billButtons({ applicationCents: expectedAppCentsThisVisit, feeCents: expectedSetupFeeCents, visit: svc }) } : {}), scheduledServiceId: svc.id, serviceRecordId: record.id, sourceEstimateId: unmintedSetupFeeObligation.estimateId, expectedSetupFeeCents, feeOnOpenInvoice: openFeeCoverage.feeOnOpenInvoice, openFeeCents: openFeeCoverage.openFeeCents, ...(unrecordedChemicalAddOnHold ? { chemicalHoldVisitIds: [String(svc.id)] } : {}), ...(expectedAppCentsThisVisit > 0 ? { expectedApplicationCentsByVisit: { [String(svc.id)]: expectedAppCentsThisVisit } } : {}), ...(liveOnVisit ? { liveBesideInvoiceId: liveOnVisit.id } : {}), customerId: svc.customer_id, dedupeKey }, connection: trx },
           );
