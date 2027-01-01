@@ -56,7 +56,7 @@ module.exports = makeAdapter({
   priceSelectors: ['[data-price-type="finalPrice"] .price', '[itemprop="price"]', '.price-wrapper .price', '.price'],
   availabilitySelector: '[itemprop="availability"], .stock.available, .stock.unavailable, .availability',
   magentoVariants: true, // size+price live in Magento jsonConfig, not JSON-LD/title
-  deliveredSelector: '.product-info-price .price',
+  deliveredSelectors: ['.product-info-price .price'],
   tidySnapshot: withShipping,
 });
 module.exports.withShipping = withShipping;
