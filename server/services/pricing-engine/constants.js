@@ -1118,7 +1118,7 @@ const MOSQUITO = {
   },
   // Reported cost only: the owner's standard figures for a visit (2026-12-25, "fix numbers, based on universal figures").
   // Minutes on site = fixed (first fill included) + field time for the sprayed area + refills of the 14 L mist blower, rounded
-  // up to the next 5. Scheduling keeps its own minutes. The vehicle dollars are on top of GLOBAL.LABOR_RATE on his word.
+  // up to the next 5. The drive is GLOBAL.REPORTING_DRIVE_MINUTES. Scheduling keeps its own minutes. The vehicle dollars are on top of GLOBAL.LABOR_RATE on his word.
   visitCost: {
     fixedMinutes: 10,
     fieldMinutes: 15,
@@ -1126,7 +1126,6 @@ const MOSQUITO = {
     refillMinutes: 5,
     tankGallons: 14 / 3.785411784,
     roundToMinutes: 5,
-    driveMinutes: 10,
     vehicle: 5,
     callbackReserve: 3,
   },

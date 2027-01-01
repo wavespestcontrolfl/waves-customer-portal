@@ -27,26 +27,26 @@ describe('mosquito', () => {
     }
   });
 
-  test('labor is the owner standard: minutes by lot size plus 10 of drive, at $35 an hour', () => {
+  test('labor is the owner standard: minutes by lot size plus 12 of drive, at $35 an hour', () => {
     // Past 18,488 sq ft the 11 visits at a gallon per 1,000 refill the tank; the first, at a gallon per 1,500, does not yet.
     const onSite = { 5000: 20, 8000: 25, 10000: 30, 15000: 40, 20000: (50 + 11 * 55) / 12, 43560: (100 + 11 * 105) / 12 };
     for (const [lot, minutes] of Object.entries(onSite)) {
       const { costs } = mosquito(Number(lot), 'monthly12');
-      expect(costs.laborPerVisit).toBeCloseTo(35 * (minutes + 10) / 60, 2);
+      expect(costs.laborPerVisit).toBeCloseTo(35 * (minutes + 12) / 60, 2);
       expect([costs.vehiclePerVisit, costs.callbackReservePerVisit]).toEqual([5, 3]);
     }
   });
 
   test('a refill of the 14 L tank adds five minutes, and only past a full tank', () => {
     // 18,400 sq ft is 3.68 gallons and 44.5 minutes; 18,600 is 3.72 gallons, 44.9 minutes and one refill on 11 of 12 visits.
-    const yearMinutes = (lot) => Math.round((mosquito(lot, 'monthly12').costs.laborPerVisit * 60 / 35 - 10) * 12 / 5) * 5;
+    const yearMinutes = (lot) => Math.round((mosquito(lot, 'monthly12').costs.laborPerVisit * 60 / 35 - 12) * 12 / 5) * 5;
     expect([yearMinutes(18400), yearMinutes(18600)]).toEqual([12 * 45, 45 + 11 * 50]);
   });
 
   test('the year adds up from the visit parts, and scheduling keeps its own minutes', () => {
     const line = mosquito(10000, 'monthly12');
-    expect(line.costs.annualCost).toBeCloseTo((1.07 + 35 * 40 / 60 + 5 + 3) * 12 + 51, 2);
-    expect(line.margin).toBe(0.484);
+    expect(line.costs.annualCost).toBeCloseTo((1.07 + 35 * 42 / 60 + 5 + 3) * 12 + 51, 2);
+    expect(line.margin).toBe(0.467);
     expect(line.estimatedOnSiteMinutes).toBe(30);
     expect(mosquito(43560, 'monthly12').estimatedOnSiteMinutes).not.toBe(100);
   });
@@ -73,12 +73,12 @@ describe('mosquito', () => {
   });
 
   test('a margin a few cents under the floor still gets the office note', () => {
-    productCosts.adjournOz = 69.18;
+    productCosts.adjournOz = 59.66;
     const line = generateEstimate({
       homeSqFt: 2000, lotSqFt: 10000, propertyType: 'single_family', services: { mosquito: { tier: 'monthly12' } },
     }).lineItems.find((item) => item.service === 'mosquito');
     expect(line.annual).toBe(828);
-    expect(line.costs.annualCost).toBeCloseTo(538.24, 2); // 34.995%; whole dollars read 35%
+    expect(line.costs.annualCost).toBeCloseTo(538.32, 2); // 34.99%; whole dollars read 35%
     expect(line.belowMarginFloor).toBe(true);
   });
 

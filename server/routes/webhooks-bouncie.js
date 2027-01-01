@@ -28,6 +28,7 @@ const gpsArrivalDetector = require('../services/gps-arrival-detector');
 const truckClockIn = require('../services/truck-clock-in');
 const truckLeftStop = require('../services/truck-left-stop');
 const checkEngineAlert = require('../services/check-engine-alert');
+const fuelReadings = require('../services/fuel-readings');
 const { pingTechLocation, readTechStatus } = require('../services/tech-status');
 const { FUTURE_TIMESTAMP_TOLERANCE_MS } = require('../services/customer-tracking-eta');
 const {
@@ -408,7 +409,10 @@ async function processTrackingEvent({ logId, eventType, payload, verified = fals
     const normalizedEventType = normalizeEventType(eventType);
     const imei = extractImei(payload);
     // Before the technician lookup: a vehicle nobody is assigned to can have its light on too. Never waited for.
-    if (verified) void checkEngineAlert.noteCheckEngineLight({ eventType: normalizedEventType, payload });
+    if (verified) {
+      void checkEngineAlert.noteCheckEngineLight({ eventType: normalizedEventType, payload });
+      void fuelReadings.noteFuelAtTripEnd({ eventType: normalizedEventType, payload });
+    }
     const tech = await resolveTechnician(imei);
     if (!tech) {
       logger.warn(`[webhooks-bouncie] unknown IMEI ${imei || '(missing)'} for event ${normalizedEventType}`);

@@ -4,7 +4,7 @@
  * A finished visit is real-margins.js's own figure on the buyer's basis. A visit still on the calendar is planned:
  *   billed     job costing's own revenue rule (deriveRevenueFromOwnSources): a prepaid visit's share, else its price, after discounts
  *   labor      the owner's standard minutes for the home, else the booked length, at the all-in labor rate
- *   drive      10 minutes, once for a customer's visits of one day
+ *   drive      the planned drive (planned-costs.js), once for a customer's visits of one day
  *   products   the lawn program's step or the stored list (planned-costs.js), else what that service's visits averaged over 12 months
  *   add-ons    each service booked inside the visit adds its own standard minutes and that average; a line that is only a bill adds none
  *
