@@ -4104,13 +4104,14 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     // — the durable idempotencyKey keeps retries single, and a cancel
     // landing in that window owns its own messaging. Fail closed: an
     // unreadable status suppresses the confirmation. Asked again at the provider handoff.
-    const planStillActive = () => db.transaction(async (trx) => {
+    const planStillActive = (sameAddress = async () => true) => db.transaction(async (trx) => {
       await heldForTech(req, trx, id); // A technician's: still their customer, and nobody else's bill.
-      await trx('invoices').where({ id }).forUpdate().first();
+      await trx('customers').where({ id: planCustomerId }).forUpdate().first('id');
+      assertInvoiceCollectible(await trx('invoices').where({ id }).forUpdate().first());
       const planNow = await trx('payment_plans')
         .where({ id: paymentPlan.id })
         .first('status');
-      return !!(planNow && planNow.status === 'active');
+      return !!(planNow && planNow.status === 'active') && sameAddress(trx);
     }).catch(() => false);
     const emailResult = await planStillActive()
       ? await PaymentLifecycleEmail.sendPaymentPlanConfirmed({

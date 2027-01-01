@@ -15,15 +15,14 @@ const OPEN_CARD = 'The customer has a card payment open on this invoice. Ask the
 const refused = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
 
 // The bill or a reminder already being sent asks for all of it, whatever is saved meanwhile.
-async function refuseWhileSending(trx, id) {
-  if ((await trx('invoices').where({ id }).first('status')).status === 'sending') throw refused('This invoice is being sent now. Try again in a few minutes.');
+async function refuseWhileSending(trx, { id, status }) {
+  if (status === 'sending') throw refused('This invoice is being sent now. Try again in a few minutes.');
   const reminder = await trx('invoice_followup_sequences').where({ invoice_id: id }).forUpdate().first('touch_claimed_at');
   if (reminder?.touch_claimed_at > new Date(Date.now() - TOUCH_CLAIM_TTL_MS)) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
 }
 
 // The box names whose invoice it showed and what was due: a bill merged to somebody else, or changed, is not the one they meant.
-async function refuseStale(trx, id, { customerId, due }) {
-  const invoice = await trx('invoices').where({ id }).first();
+function refuseStale(invoice, { customerId, due }) {
   if (customerId !== invoice.customer_id) throw refused('This invoice belongs to another customer now. Open it again.');
   if (Number(due) !== invoiceAmountDue(invoice)) throw refused('The amount due changed. Open the invoice again.');
 }
@@ -56,9 +55,9 @@ const techInvoiceAction = (name) => (req, res, next) => {
     const invoice = await trx('invoices').where({ id }).first('customer_id');
     if (!invoice) throw refused('This invoice is gone. Reload the page.');
     await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
-    await theirs(trx, id);
-    if (seen) await refuseStale(trx, id, { customerId: req.body.customerId, due: req.body[seen] });
-    await also?.(trx, id);
+    const locked = await theirs(trx, id);
+    if (seen) refuseStale(locked, { customerId: req.body.customerId, due: req.body[seen] });
+    await also?.(trx, locked);
   };
   // Once for what was saved: not for a repeat, and still when a step after the save failed.
   req.techDone = (saved) => {

@@ -139,11 +139,14 @@ const mayRecordPayment = async (req, _res, next) => {
 async function holdTheirs(trx, tech, invoiceId, act) {
   const held = await require('./invoice').lockInvoiceOwnershipRows(trx, invoiceId);
   // Moved to another customer or visit before its row was locked: what is held is no longer what says who pays it.
-  if (!await trx('invoices').where({ id: invoiceId, ...held }).forUpdate().first('id')) throw refused('This invoice changed. Open it again.');
+  const locked = await trx('invoices').where({ id: invoiceId, ...held }).forUpdate().first();
+  if (!locked) throw refused('This invoice changed. Open it again.');
   await proveOrRefuse(trx, tech, invoiceId, act);
+  return locked;
 }
 
-// For a writer with its own transaction: it runs this there, before it locks the invoice. Nothing for the office.
+// For a writer with its own transaction: it runs this there, before it locks the invoice, and gets the locked row. Nothing for
+// the office.
 function lockedInvoiceCheck(req, act) {
   const tech = billingTech(req);
   return tech ? (trx, invoiceId) => holdTheirs(trx, tech, invoiceId, act) : undefined;

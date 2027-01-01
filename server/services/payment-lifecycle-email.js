@@ -128,9 +128,9 @@ function paymentTenderSnapshot(payment = {}) {
   };
 }
 
-async function loadCustomer(customerId) {
+async function loadCustomer(customerId, database = db) {
   if (!customerId) return null;
-  return db('customers')
+  return database('customers')
     .where({ id: customerId })
     .select('id', 'first_name', 'last_name', 'company_name', 'email', 'phone')
     .first();
@@ -145,8 +145,8 @@ async function loadPaymentMethod(paymentMethodId, ownerCustomerId = null) {
     .first();
 }
 
-async function loadPrefs(customerId) {
-  return db('notification_prefs')
+async function loadPrefs(customerId, database = db) {
+  return database('notification_prefs')
     .where({ customer_id: customerId })
     .first()
     .catch((err) => {
@@ -231,12 +231,15 @@ function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOw
   };
 }
 
-// A payment plan's last look, after the provider's own preparation: the plan as its sender asks it, and still the address billing
-// goes to. Unreadable reads as no (fail closed).
+// A payment plan's last look, after the provider's own preparation: the plan as its sender asks it, and on the same locks still the
+// address billing goes to. Unreadable reads as no (fail closed).
 const planBoundaryCheck = (stillWanted, customerId, to) => async () => {
-  const [customer, prefs] = await Promise.all([loadCustomer(customerId), loadPrefs(customerId)]);
-  const sameAddress = customer && prefs !== PREFS_UNAVAILABLE && cleanEmail(billingRecipient(customer, prefs)?.email) === cleanEmail(to);
-  if (sameAddress && await stillWanted()) return { ok: true };
+  const sameAddress = async (trx) => {
+    await trx('notification_prefs').where({ customer_id: customerId }).forShare().first('customer_id');
+    const prefs = await loadPrefs(customerId, trx);
+    return prefs !== PREFS_UNAVAILABLE && cleanEmail(billingRecipient(await loadCustomer(customerId, trx), prefs)?.email) === cleanEmail(to);
+  };
+  if (await stillWanted(sameAddress)) return { ok: true };
   throw Object.assign(new Error('The plan or the billing address changed before the email left'), { providerBoundaryBlocked: true });
 };
 
