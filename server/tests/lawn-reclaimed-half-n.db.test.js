@@ -1,4 +1,4 @@
-// Reclaimed water half nitrogen (owner 2026-10-23) through the real plan engine and PostgreSQL (cloned schema): the v13 April 12x 24-0-11 bag is
+// Reclaimed water half nitrogen (owner 2026-10-23) through the real plan engine and PostgreSQL (cloned schema): the v13 April 12x 24-0-10 bag is
 // sized for half the nitrogen when the visit's property is marked reclaimed, and the one halved target reaches the plan item, the completion
 // defaults, the yearly-limit read and the note the technician sees; the October Stonewall 0.37% 18-0-10 bag (a pre-emergent plus fertilizer) keeps its rate,
 // and December Nutra-TECH carries 0 lb N. Synthetic data only. Skips without DATABASE_URL.
@@ -9,7 +9,7 @@ const { LAWN_V13_VERSION } = require('../services/lawn-program');
 const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
 jest.setTimeout(60000);
 const KEY = 'fixture_v13_lawn_reclaimed';
-const F24 = 'LESCO 24-0-11 with PolyPlus OPTI';
+const F24 = 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag';
 const DIMENSION = 'LESCO Stonewall 0.37% 18-0-10'; // October's bag since owner 2026-11-21 (its catalog name has no "Pre-Emergent Plus Fertilizer")
 const NUTRA = 'LESCO Nutra-TECH T&O Micronutrient Package';
 const GATES = ['GATE_LAWN_V13', 'GATE_LAWN_COMPLETION_DEFAULTS', 'GATE_LAWN_PROPERTY_HISTORY', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_TREATMENT_GUIDE',
@@ -43,7 +43,7 @@ describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
       await clone(table);
     }
     const [bag] = await knex('products_catalog').insert({
-      name: F24, category: 'fertilizer', product_type: 'fertilizer', default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_p: 0, analysis_k: 11,
+      name: F24, category: 'fertilizer', product_type: 'fertilizer', default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_p: 0, analysis_k: 10,
       label_verified_at: new Date(), inventory_on_hand: 1000, inventory_unit: 'lb', active: true,
     }).returning('*');
     const [dimension] = await knex('products_catalog').insert({
@@ -114,7 +114,7 @@ describeDb('reclaimed water half nitrogen through PostgreSQL', () => {
       expect(item.mix.ratePer1000).toBeCloseTo(1.5625, 4);
       expect(item.mix.amount).toBeCloseTo(15.625, 3);
       expect(item.gateNotes).toContainEqual({ key: 'reclaimedNitrogen', severity: 'note', text: HALF_NOTE });
-      expect(item.raw).toBe('LESCO 24-0-11 with PolyPlus OPTI — 1.6 lb per 1,000 sq ft (0.375 lb N), spreader, reclaimed water, half');
+      expect(item.raw).toBe('LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag — 1.6 lb per 1,000 sq ft (0.375 lb N), spreader, reclaimed water, half');
       const defaulted = bagOf(result.completionDefaults.items);
       expect(defaulted.mix.ratePer1000).toBeCloseTo(1.5625, 4);
       expect(defaulted.gateNotes).toContainEqual(expect.objectContaining({ key: 'reclaimedNitrogen', text: HALF_NOTE }));

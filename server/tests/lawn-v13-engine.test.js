@@ -183,7 +183,7 @@ describe('gate off is byte-identical for the readers', () => {
     withGate('true', () => {
       for (const grass of V13_GRASSES) {
         const got = engine.selectProtocolVisit({ track_key: grass }, new Date(Date.UTC(2026, 1, 15, 16)));
-        expect(got.visit.primary).toContain('LESCO 24-0-11 with PolyPlus OPTI');
+        expect(got.visit.primary).toContain('LESCO 24-0-10 75% PolyPlus OPTI45');
         expect(got.track.name).toContain('v13');
       }
       expect(withoutReclaimedWording({ zoysia: protocolReader.getProtocol({ service_type: 'lawn', lawn_track: 'zoysia' }).protocol }).zoysia).toEqual(withoutReclaimedWording({ zoysia: { ...v13.zoysia, visits: v13.zoysia.visits.map(({ addOns, swaps, ...visit }) => visit) } }).zoysia);
@@ -318,8 +318,8 @@ describe('mixed or unknown grass under GATE_LAWN_V13', () => {
 // ── Every line resolves to the intended catalog row ──────────────────────────
 // Blindside is added by migration 20261005140000 (the staged rows of 120000 have none).
 const BLINDSIDE = 'Blindside Herbicide';
-// The Dimension 0.21% 18-0-10 row: the 9x April step still names it (20261007120500 swapped it into October
-// for the staged Stonewall 15-0-15 line; 20261122120000 moved October on to Stonewall 0.37% 18-0-10).
+// The Dimension 0.21% 18-0-10 row: no month plans it now (20261122120000 moved October to Stonewall 0.37% 18-0-10, 20270101080000 the 9x April
+// step); it stays a catalog row.
 const DIMENSION_18 = octoberMigration.NEW_NAME;
 // October's whole-lawn bag since owner ruling 2026-11-21: the same 4.04 lb per 1,000 sq ft, prodiamine instead of dithiopyr.
 const STONEWALL_18 = stonewallMigration.NEW_NAME;
@@ -327,6 +327,8 @@ const matrixMigration = require('../models/migrations/20261007180000_lawn_v13_ma
 const granuleMigration = require('../models/migrations/20261009100000_lawn_v13_fire_ant_granule');
 // June and July mole cricket nymph spots: the Advion Insect Granule catalog row (20261023140000).
 const advionMigration = require('../models/migrations/20261023140000_lawn_v13_advion_insect_granule');
+// February's and April's feeding since owner 2027-01-01 (20270101080000), in place of the staged 24-0-11.
+const F24_10 = require('../models/migrations/20270101080000_lawn_v13_cheaper_spring_products').NEW_FEED;
 // December's whole-lawn bag is the LESCO 10-0-22 row (20261008130000 swaps it in for the staged 24-0-11 line).
 const F10_22 = decemberMigration.NEW_NAME;
 // April's 12x whole-lawn bag is the LESCO 44-0-0 polymer row (20261022195000 swaps it in for the staged 24-0-11 line).
@@ -334,7 +336,7 @@ const F44_0_0 = aprilPolymerMigration.NEW_NAME;
 // The house bifenthrin since owner ruling 2026-11-18 (migration 20261119010000 links the staged Talak rows to it); Talak stays a catalog row.
 const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
 const fungicidePestsMigration = require('../models/migrations/20261208130000_lawn_v13_fungicide_and_2026_pests');
-const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, DIMENSION_18, STONEWALL_18, F10_22, F44_0_0, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, HOUSE_BIFENTHRIN, fungicidePestsMigration.NAMES.SUPRADO];
+const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, DIMENSION_18, STONEWALL_18, F24_10, F10_22, F44_0_0, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, HOUSE_BIFENTHRIN, fungicidePestsMigration.NAMES.SUPRADO];
 const DECOYS = ['Dylox 420 SL T&O Insecticide', 'LESCO 24-2-11 with PolyPlus OPTI', 'Talstar P', 'Prodiamine 65 WDG', 'Acelepryn Xtra', 'Celsius WG Herbicide Pack', 'Velista Pro Kit', 'Three-Way Herbicide'];
 function buildCatalog(price) {
   // price(name) -> { cost_per_unit, needs_pricing }
@@ -522,9 +524,9 @@ describe('completion defaults with the v13 protocol resolved', () => {
   const julyPotassium = require('../models/migrations/20261230223000_lawn_v13_july_potassium');
   const WHOLE = {
     1: [migration.NAMES.NT],
-    2: [migration.NAMES.F24],
+    2: [F24_10],
     3: [migration.NAMES.DIM, migration.NAMES.NT],
-    4: [migration.NAMES.F24],
+    4: [F24_10],
     5: [F44_0_0],
     6: [migration.NAMES.NT],
     7: [julyPotassium.PRODUCT],
@@ -550,9 +552,10 @@ describe('completion defaults with the v13 protocol resolved', () => {
       `nov_v13_spreader_feeding|${migration.NAMES.F24}`,
       `dec_v13_spreader_feeding|${migration.NAMES.F24}`,
     ]);
+    const fed = (spec) => (spec[0] === migration.NAMES.F24 ? [F24_10, ...spec.slice(1)] : spec);
     const swapped = (spec) => (spec[0] === octoberMigration.OLD_NAME
       ? [STONEWALL_18, spec[1], spec[2], stonewallMigration.OCT_RATE, spec[4], spec[5], spec[6], { ...spec[7], ...stonewallMigration.NEW_GATES }]
-      : spec);
+      : fed(spec));
     const matrixName = (name) => (name === migration.NAMES.ART && windowKey === matrixMigration.WINDOWS.APR ? matrixMigration.HEAD : name);
     const staged = migration.PRODUCTS.filter(([key, s]) => key === windowKey && !RETIRED.has(`${key}|${s[0]}`)).map(([, s]) => swapped(s)).map((s) => ({
       productId: idOf(matrixName(s[0])), defaultInPlan: s[0] === migration.NAMES.TET ? false : s[6], gates: s[7], applicationMode: s[2], ratePer1000: s[3], rateUnit: s[4],
@@ -812,11 +815,10 @@ describe('the material-cost audit reads the gate-aware program', () => {
     expect(JSON.stringify(on)).not.toBe(JSON.stringify(off));
   });
 
-  test('the cadence report prices April by the plan: Dimension 18-0-10 at the 9x row, 24-0-11 at 12x and 6x (and May 44-0-0 polymer bridge on all)', () => {
-    const DIM = 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer';
+  test('the cadence report prices April by the plan: Stonewall 18-0-10 at the 9x row, 24-0-10 at 12x and 6x (and May 44-0-0 polymer bridge on all)', () => {
     const catalog = [
-      { id: 'f24', name: migration.NAMES.F24, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 11, cost_per_unit: 1, cost_unit: 'lb', needs_pricing: false },
-      { id: 'dim', name: DIM, aliases: [], default_rate_per_1000: 2.78, rate_unit: 'lb', analysis_n: 18, analysis_k: 10, cost_per_unit: 2, cost_unit: 'lb', needs_pricing: false },
+      { id: 'f24', name: F24_10, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 10, cost_per_unit: 1, cost_unit: 'lb', needs_pricing: false },
+      { id: 'stw18', name: STONEWALL_18, aliases: [], default_rate_per_1000: 4.04, rate_unit: 'lb', analysis_n: 18, analysis_k: 10, cost_per_unit: 2, cost_unit: 'lb', needs_pricing: false },
       { id: 'f44', name: F44_0_0, aliases: [], default_rate_per_1000: 2.27, rate_unit: 'lb', analysis_n: 44, analysis_p: 0, analysis_k: 0, needs_pricing: true },
     ];
     const lbRows = new Map([['f24', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }], ['dim', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }], ['f44', { ratePer1000: null, rateUnit: 'lb_n', gates: {} }]]);
@@ -824,13 +826,12 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const report = withGate('true', () => auditScript.buildCadenceReport(catalog, lawnProtocols(), v13Rows));
     const monthOf = (tier, m) => report.rows.find((r) => r.track === 'st_augustine' && r.tier === tier).visits.find((v) => v.month === m);
     const selected = (result) => result.items.filter((i) => i.selected && i.product).map((i) => i.product.name);
-    expect(selected(monthOf('enhanced', 'Apr'))).toEqual([DIM]);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.ratePer1000).toBeCloseTo(4.0556, 2);
-    expect(selected(monthOf('premium', 'Apr'))).toEqual([migration.NAMES.F24]);
-    expect(selected(monthOf('standard', 'Apr'))).toEqual([migration.NAMES.F24]);
-    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75 });
-    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === migration.NAMES.F24).mix.ratePer1000).toBeCloseTo(3.125, 3);
-    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === DIM).mix.targetNPer1000).toBe(0.73);
+    expect(selected(monthOf('enhanced', 'Apr'))).toEqual([STONEWALL_18]);
+    expect(monthOf('enhanced', 'Apr').items.find((i) => i.product?.name === STONEWALL_18).mix.ratePer1000).toBe(4.04);
+    expect(selected(monthOf('premium', 'Apr'))).toEqual([F24_10]);
+    expect(selected(monthOf('standard', 'Apr'))).toEqual([F24_10]);
+    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === F24_10).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 0.75 });
+    expect(monthOf('premium', 'Apr').items.find((i) => i.product?.name === F24_10).mix.ratePer1000).toBeCloseTo(3.125, 3);
     expect(selected(monthOf('premium', 'May'))).toEqual([F44_0_0]);
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix).toMatchObject({ rateSource: 'target_n_analysis', targetNPer1000: 1, materialCost: null });
     expect(monthOf('premium', 'May').items.find((i) => i.product?.name === F44_0_0).mix.ratePer1000).toBeCloseTo(2.2727, 3);
@@ -848,7 +849,7 @@ describe('the material-cost audit reads the gate-aware program', () => {
     const catalog = [
       { id: 'nt', name: N.NT, aliases: [], default_rate_per_1000: 12, rate_unit: 'fl oz', cost_per_unit: 1, needs_pricing: false },
       { id: 'stw', name: N.STW, aliases: [], default_rate_per_1000: null, rate_unit: null, cost_per_unit: 1, needs_pricing: false },
-      { id: 'f24', name: N.F24, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 11, cost_per_unit: 1, needs_pricing: false },
+      { id: 'f24', name: F24_10, aliases: [], default_rate_per_1000: 4.2, rate_unit: 'lb', analysis_n: 24, analysis_k: 10, cost_per_unit: 1, needs_pricing: false },
       { id: 'tet', name: N.TET, aliases: [], default_rate_per_1000: 0.367, rate_unit: 'fl oz', cost_per_unit: 1, needs_pricing: false },
     ];
     const options = { plan: 'Platinum', includePremiumOnly: true, isFirstYear: true, weedPressure: 'normal' };
@@ -866,10 +867,10 @@ describe('the material-cost audit reads the gate-aware program', () => {
 
     test('a fertilizer month derives from the visit nutrient target, not the 4.2 lb bag default', () => {
       const rows = rowsFor(2, { f24: { ratePer1000: null, rateUnit: 'lb_n', gates: {} } });
-      const mix = itemOf(analyze(2, rows), N.F24).mix;
+      const mix = itemOf(analyze(2, rows), F24_10).mix;
       expect(mix.rateSource).toBe('target_n_analysis');
       expect(mix.ratePer1000).toBeCloseTo(2.0833, 3);
-      expect(itemOf(analyze(2), N.F24).mix.ratePer1000).toBe(4.2);
+      expect(itemOf(analyze(2), F24_10).mix.ratePer1000).toBe(4.2);
     });
 
     test('the optional Tetrino line is not costed before a scouting decision selects it', () => {
@@ -895,7 +896,7 @@ describe('the material-cost audit reads the gate-aware program', () => {
 });
 
 describe('lb_n nutrition rows derive from the visit target (v13)', () => {
-  const f24 = { id: 'f24', name: migration.NAMES.F24, analysis_n: 24, analysis_k: 11, default_rate_per_1000: 4.2, rate_unit: 'lb' };
+  const f24 = { id: 'f24', name: F24_10, analysis_n: 24, analysis_k: 10, default_rate_per_1000: 4.2, rate_unit: 'lb' };
   const dim18 = { id: 'd18', name: DIMENSION_18, analysis_n: 18, analysis_k: 10, default_rate_per_1000: 2.78, rate_unit: 'lb' };
   const rowFor = (windowMonth, name) => {
     const [, windowKey] = migration.WINDOWS.find((w) => w[0] === windowMonth);
@@ -906,7 +907,7 @@ describe('lb_n nutrition rows derive from the visit target (v13)', () => {
     product, lawnSqft: 1000, areaFactor: 1, ...engine.parseVisitNutrientTargets(visitFor(month).notes), ...engine.v13RateOptions(row),
   });
 
-  test.each([[2, 2.0833], [4, 3.125]])('24-0-11 in month %i is %f lb per 1,000 sq ft', (month, lb) => {
+  test.each([[2, 2.0833], [4, 3.125]])('24-0-10 in month %i is %f lb per 1,000 sq ft', (month, lb) => {
     const result = amountFor(f24, month, rowFor(month, migration.NAMES.F24));
     expect(result).toMatchObject({ rateSource: 'target_n_analysis', rateUnit: 'lb' });
     expect(result.amount).toBeCloseTo(lb, 3);
