@@ -1091,10 +1091,9 @@
         "exclusive": true
       },
       {
-        "label": "Weeds already up cleared from the beds",
+        "label": "Weeds already up spot sprayed",
         "scope": "exterior",
-        "treatmentApplied": false,
-        "treatmentPerformed": true
+        "treatmentApplied": true
       },
       {
         "label": "Stray granules swept back into the beds",

@@ -227,6 +227,12 @@ describe('buildLawnFastContext: every read, made to throw', () => {
     expect(result.readFailures).toContain('turf_height_flag');
   });
 
+  test('the failed reads are named in their own order, whichever fails first', async () => {
+    buildPlanForService.mockImplementation(async () => { await new Promise((resolve) => { setTimeout(resolve, 20); }); throw readError(); });
+    const result = await ctx({ lawn_assessments: readError(), user_feature_flags: readError() });
+    expect(result.readFailures).toEqual(['assessment', 'planned_products', 'turf_height_flag']);
+  });
+
   test('visit group read fails: the request fails (no eligible verdict is invented)', async () => {
     await expect(ctx({ scheduled_services: visit({ visit_id: uuid(7) }), service_visits: readError() })).rejects.toThrow('connection lost');
   });

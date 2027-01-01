@@ -21,6 +21,8 @@ const { listCustomerPrepaidPlans } = require('../prepaid-series');
 const { collectStoredAccessCodes, redactFreeTextAccessCodes } = require('../technician-visit-scope');
 const { namedToTechnicians } = require('../tech-own-estimates');
 const { techHandlesBilling, techPaymentHistory } = require('../tech-billing');
+const { AUTO_CLEARABLE_REASON } = require('../billing-pause');
+const { etDateString } = require('../../utils/datetime-et');
 const { mapEstimateFor360, mapInvoiceFor360, mapBillingSummaryFor360, mapPrepaidPlanFor360 } = require('./serialize-customer-360');
 
 const INVOICE_FIELDS = ['id', 'invoice_number', 'status', 'created_at', 'due_date', 'subtotal', 'tax_amount', 'total',
@@ -50,6 +52,11 @@ function techInvoice(row) {
     ...pick(mapInvoiceFor360(row, invoiceAmountDue), INVOICE_FIELDS),
     line_items: [...lines, ...wholeInvoiceDiscount(row, lines)].map((line) => pick(line || {}, LINE_FIELDS)),
   };
+}
+// That billing is paused, since when and whether Auto Pay did it: for a technician who handles billing, who may clear that one.
+function billingPauseForTechnician(req, row) {
+  if (!techHandlesBilling(req) || !row.service_paused_at) return {};
+  return { servicePausedAt: row.service_paused_at, servicePausedOn: etDateString(new Date(row.service_paused_at)), servicePauseReason: row.service_pause_reason === AUTO_CLEARABLE_REASON ? AUTO_CLEARABLE_REASON : null };
 }
 const withoutCard = ({ card_brand: _brand, last_four: _digits, ...payment }) => payment;
 
@@ -119,4 +126,4 @@ const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.
 // No charge date: the stored one can outlive a change of billing day or type, or a month already paid.
 const autopayForTechnician = ({ state, paused_until: until }) => ({ state, paused_until: state === 'paused' ? until : null });
 
-module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician, routingOnly };
+module.exports = { billingPauseForTechnician, techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician, routingOnly };

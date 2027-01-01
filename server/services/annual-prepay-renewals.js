@@ -5405,6 +5405,21 @@ async function deferredPrepayHoldCustomerIds(conn, customerIds) {
   return new Set(rows.map((r) => String(r.customer_id)));
 }
 
+// For a list: the customers (of `customerIds`) with any prepay year at all, in one read. Every rule in
+// annualPrepayCoversVisit needs a year, a prepaid stamp or a held-year mark, so visitMayBePrepaid skips only visits it
+// would answer "no" for. A failed read throws; the caller then checks every visit.
+async function customersWithPrepayYear(customerIds, conn = db) {
+  const ids = [...new Set(customerIds.filter(Boolean).map(String))];
+  if (!ids.length) return new Set();
+  const rows = await conn('annual_prepay_terms').whereIn('customer_id', ids).distinct('customer_id');
+  return new Set(rows.map((r) => String(r.customer_id)));
+}
+
+// A held-year mark that was not read (undefined) is unknown, so that visit is checked.
+function visitMayBePrepaid(visit, customersWithYear) {
+  return !!visit.prepaid_method || visit.paf_held_term_id !== null || customersWithYear.has(String(visit.customer_id));
+}
+
 async function annualPrepayCoversVisit(scheduledService, conn = db, { throwOnError = false, skipDeferredHold = false } = {}) {
   if (!scheduledService) return false;
 
@@ -12338,6 +12353,8 @@ module.exports = {
   reverseWaveguardExtensionCredits,
   restoreWaveguardExtensionCredits,
   clearPrepaidStampsForTerm,
+  customersWithPrepayYear,
+  visitMayBePrepaid,
   annualPrepayCoversVisit,
   pafDeferredPrepayCoversVisit,
   pafDeferredHoldingTerm,

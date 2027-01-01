@@ -73,6 +73,7 @@ import AutoDispatchLockSwitch from './AutoDispatchLockSwitch';
 import { askedTimeCreateFields } from './dayOnlyPromise';
 import { openEstimateLinkNotice } from './openEstimateLink';
 import { useLinkedEstimate } from './useLinkedEstimate';
+import { useHomeMinutes } from './useHomeMinutes';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
 import { midSentence, requestReason } from '../../lib/requestReason';
 
@@ -710,9 +711,10 @@ export function canSubmitAppointments({
   bookingPropertyState,
   alreadySubmitting,
   addressAskPending = false,
+  homeMinutesPending = false,
   timeChosen = true,
 }) {
-  if (!timeChosen || alreadySubmitting || addressAskPending) return false;
+  if (!timeChosen || alreadySubmitting || addressAskPending || homeMinutesPending) return false;
   return !!selectedCustomer && services.length > 0 && bookingPropertyState !== 'loading';
 }
 
@@ -2124,12 +2126,19 @@ async function findServiceNamed(name, customerId) {
   return same.length === 1 ? serviceChoice(same[0]) : null;
 }
 
+// A service staff picked on the call card comes before a quote for something else.
+function quotesForService(quotes, service) {
+  if (!service?.picked) return quotes;
+  const key = (value) => String(value || '').trim().toLowerCase();
+  return quotes.filter((quote) => (quote.lines || []).some((line) => key(line.name) === key(service.name)));
+}
+
 // Book on a held call: adds the service named on the call. A quote's own services come first, so this
 // waits until the quotes and the address have settled. A person being added has no quotes. Runs once.
-function useServiceNamedOnCall(serviceName, {
+function useServiceNamedOnCall(service, {
   selectedCustomer, addingCustomer, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate, serviceCount, quoteApplied, addService,
 }) {
-  const pending = useRef(serviceName);
+  const pending = useRef(service?.name);
   const ready = selectedCustomer
     ? !scheduleEstimatesLoading && ['ready', 'hidden', 'error'].includes(bookingPropertyState) : addingCustomer;
   useEffect(() => {
@@ -2146,7 +2155,7 @@ function useServiceNamedOnCall(serviceName, {
   }, [ready, serviceCount, linkedEstimate, selectedCustomer?.id]);
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultAddress, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultAddress, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultService, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
@@ -2352,6 +2361,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimatesLoading, setScheduleEstimatesLoading] = useState(false);
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
   const [linkedEstimate, setLinkedEstimate] = useLinkedEstimate(setServices);
+  const homeMinutesPending = useHomeMinutes(services, setServices, selectedCustomer, selectedBookingProperty);
   const autoAppliedScheduleEstimateRef = useRef(null);
   const autoLinkedOpenQuoteRef = useRef(null);
 
@@ -2609,8 +2619,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   );
 
   // The customer's one open quote for the address being booked, once the address has settled.
+  const quotesForBooking = quotesForService(visibleScheduleEstimates, defaultService); // never another property's
   const openQuoteForAddress = () => openEstimateLinkNotice({
-    estimates: visibleScheduleEstimates, customerId: selectedCustomer?.id, bookingPropertyState, bookingProperties, selectedPropertyId,
+    estimates: quotesForBooking, customerId: selectedCustomer?.id, bookingPropertyState, bookingProperties, selectedPropertyId,
   });
 
   // Date/Time/Tech state — default to today + next clean hour in America/New_York (P2)
@@ -3097,11 +3108,9 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     setLinkedEstimate(estimate);
   };
   useEffect(() => {
-    const customerId = selectedCustomer?.id;
     const auto = pickAutoScheduleEstimate({
-      customerId,
-      // Property-filtered: a quote for another property must never auto-fill.
-      estimates: visibleScheduleEstimates,
+      customerId: selectedCustomer?.id,
+      estimates: quotesForBooking,
       // A form opened from a quote books that one.
       openQuoteId: defaultEstimateId ? null : openQuoteForAddress()?.estimateId,
       isLoading: scheduleEstimatesLoading,
@@ -3117,7 +3126,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // Deliberately keyed on the schedule-estimate pipeline state only.
   }, [visibleScheduleEstimates, bookingPropertyState, bookingProperties, scheduleEstimatesLoading, scheduleEstimateError, linkedEstimate, selectedCustomer?.id, services.length]);
 
-  useServiceNamedOnCall(defaultServiceName, {
+  useServiceNamedOnCall(defaultService, {
     selectedCustomer, addingCustomer: showQuickAdd, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate,
     serviceCount: services.length, quoteApplied: autoAppliedScheduleEstimateRef, addService: addServiceFromCatalog,
   });
@@ -4828,8 +4837,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     addressOnly: addressOnlyTimes,
     // Rank at the CHOSEN property, not the customer's primary.
     address: bestTimesTarget.address,
-    lat: bestTimesTarget.lat,
-    lng: bestTimesTarget.lng,
+    lat: bestTimesTarget.lat, lng: bestTimesTarget.lng,
     // Before a service is picked the search stands on a 30-minute visit
     // (owner 2026-10-24); the lines' own durations take over once added.
     durationMinutes: slotCheckDuration > 0 ? slotCheckDuration : PRE_SERVICE_SEARCH_MINUTES,
@@ -5442,7 +5450,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
 
   // Header, footer and second-program CTA share one synchronous lock. React
   // state alone can admit two taps before the first render marks us saving.
-  const bookingFields = { selectedCustomer, services, bookingPropertyState, addressAskPending, timeChosen };
+  const bookingFields = { selectedCustomer, services, bookingPropertyState, addressAskPending, homeMinutesPending, timeChosen };
   const handleSubmit = async (separateProgram) => {
     // Codex pre-push audit P1 (round 4): the disabled attribute on the
     // primary Save button is not the only path to this handler (the

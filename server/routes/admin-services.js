@@ -24,11 +24,15 @@
 const express = require('express');
 const router = express.Router();
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const db = require('../models/db');
 const serviceLibrary = require('../services/service-library');
+const { homeServiceMinutes } = require('../services/scheduling/home-minutes');
 const { closeoutRulesInForce, shouldInferRequirements } = require('../services/service-closeout-requirements');
 const trackTransitions = require('../services/track-transitions');
 const { sendCharts } = require('../services/chart-window');
 const { ipFromReq, uaFromReq } = require('../services/audit-log');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -84,6 +88,18 @@ router.get('/packages', async (req, res, next) => {
   try {
     const packages = await serviceLibrary.getPackages();
     res.json(packages);
+  } catch (err) { next(err); }
+});
+
+// GET /minutes?ids=&customerId=&propertyId= — how long each runs at that home, by id
+router.get('/minutes', async (req, res, next) => {
+  try {
+    const { customerId, propertyId } = req.query;
+    const ids = [...new Set(String(req.query.ids || '').split(','))];
+    if (ids.length > 50 || [...ids, customerId, propertyId].some((id) => id !== undefined && !UUID_RE.test(String(id)))) return res.status(400).json({ error: 'ids, customerId and propertyId must be valid UUIDs' });
+    const services = await db('services').whereIn('id', ids);
+    const minutes = await homeServiceMinutes(db, services, { customerId, propertyId });
+    res.json({ minutes: Object.fromEntries(services.map(({ id }, i) => [id, minutes[i]])) });
   } catch (err) { next(err); }
 });
 

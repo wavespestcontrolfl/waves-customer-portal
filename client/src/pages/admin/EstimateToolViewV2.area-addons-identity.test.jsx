@@ -15,7 +15,7 @@ vi.mock("../../components/admin/EstimateSendDialog", () => ({ useEstimateSend: (
 const ADDRESS = "500 Example Court, Venice, FL 34285";
 const OTHER_ADDRESS = "9 Sample Row, Parrish, FL 34219";
 const ITEMS = [
-  { key: "bed_pre_emergent", name: "Bed Pre-Emergent Weed Control", category: "lawn_care", areaLabel: "bed", tiers: [1000, 2000, 3500], limitText: "2 in 12 months", requiresGrassTrack: null },
+  { key: "bed_pre_emergent", name: "One-Time Bed Weed Control", category: "lawn_care", areaLabel: "bed", tiers: [1000, 2000, 3500], limitText: "2 in 12 months", requiresGrassTrack: null },
   { key: "web_sweep", name: "Web Sweep", category: "pest_control", areaLabel: null, tiers: null, limitText: null, requiresGrassTrack: null },
 ];
 const json = (body) => ({ ok: true, status: 200, json: async () => body, clone() { return this; }, text: async () => JSON.stringify(body) });
@@ -57,7 +57,7 @@ async function selectedState() {
   renderNew();
   await openGroup();
   await lookUp();
-  fireEvent.click(box("Bed Pre-Emergent Weed Control"));
+  fireEvent.click(box("One-Time Bed Weed Control"));
   fireEvent.click(box("Web Sweep"));
   fireEvent.change(screen.getByLabelText("Visit"), { target: { value: "sameTripAddOn" } });
   expect(screen.getByText("2 selected")).toBeInTheDocument();
@@ -65,7 +65,7 @@ async function selectedState() {
 }
 function expectCleared() {
   expect(screen.queryByText(/\d+ selected/)).not.toBeInTheDocument();
-  expect(box("Bed Pre-Emergent Weed Control")).not.toBeChecked();
+  expect(box("One-Time Bed Weed Control")).not.toBeChecked();
   expect(box("Web Sweep")).not.toBeChecked();
   // The visit choice went back to its default (it shows again once an add-on is picked).
   fireEvent.click(box("Web Sweep"));
@@ -118,7 +118,7 @@ describe("a lookup that reruns", () => {
     renderNew();
     await openGroup();
     await lookUp();
-    fireEvent.click(box("Bed Pre-Emergent Weed Control"));
+    fireEvent.click(box("One-Time Bed Weed Control"));
     expect(screen.getByLabelText("Bed area")).toHaveValue("2000");
     // The bed area the lookup knows changes (a refreshed lookup).
     lookupEnriched = { ...lookupEnriched, estimatedBedAreaSf: 3000 };

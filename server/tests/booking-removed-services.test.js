@@ -33,3 +33,10 @@ test('no times are offered for one without a quote', async () => {
   // It stopped at the quote: nothing about the calendar was read.
   expect(db.mock.calls.flat()).toEqual(['services', 'estimates']);
 });
+
+test('bed weeds, off sale while GATE_BED_WEEDS is off, books from the quote that carries it and no other way', async () => {
+  const beds = 'area_addon_bed_pre_emergent';
+  const quoted = { id: QUOTE, status: 'sent', estimate_data: { result: { oneTime: { items: [{ service: 'area_addon', addOnKey: 'bed_pre_emergent', price: 99 }] } } } };
+  await expect(commit(quoted, { serviceKey: beds, sourceEstimateId: QUOTE })).resolves.toEqual({});
+  await expect(commit(quoteWith('one_time_pest'), { serviceKey: beds, sourceEstimateId: QUOTE })).rejects.toMatchObject({ statusCode: 409, code: 'SERVICE_NOT_BOOKABLE' });
+});

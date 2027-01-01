@@ -43,12 +43,13 @@ const lawnValue = (rate) => {
   if (rate?.percent) return `${rate.percent}% of the spray`;
   return rate?.low ? range(rate.low, rate.high, rate.unit) : NO_RATE;
 };
-const spotRow = (see, use) => ({ name: use.product, note: see, value: lawnValue(use.rate), when: use.when, how: use.how, stop: use.stop, tell: use.tell });
+const spotRow = (see, use) => ({ name: use.product, note: see, value: use.mound ? `${use.mound.flOz} fl oz in ${use.mound.gal} gal` : lawnValue(use.rate), when: use.when, how: use.how, stop: use.stop, tell: use.tell });
 
 // One use on every grass, or the grasses it is for: the program is one for every lawn, and a few of its uses are not.
+// A mound has its own amount for each size.
 function spotRows(byGrass) {
   const uses = new Map();
-  const all = byGrass.flatMap(([grass, { spots }]) => spots.flatMap(({ see, uses: mine }) => mine.map((use) => ({ grass, see, use }))));
+  const all = byGrass.flatMap(([grass, { spots }]) => spots.flatMap(({ see, uses: mine }) => mine.map((use) => ({ grass, see: use.mound ? `${see}, ${use.when.toLowerCase()}` : see, use }))));
   for (const { grass, see, use } of all) {
     const key = `${see}|${use.product}`;
     if (!uses.has(key)) uses.set(key, { see, use, grasses: [] });

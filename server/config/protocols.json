@@ -5206,36 +5206,37 @@
       {
         "visit": 1,
         "month": "Any",
-        "visit_type": "Bed pre-emergent (one-time add-on)",
-        "main_goal": "One granular pre-emergent application to the landscape beds.",
+        "visit_type": "Bed weeds (one-time)",
+        "main_goal": "Spray the weeds that are up, then one round of granules that stop new ones.",
         "primary": "Granular pre-emergent on the beds, then water in.",
-        "secondary": "Pull or clear visible weeds from the beds before applying\nConfirm bed square footage and keep granules off turf and hardscape\nAdvise homeowner to water beds in per label after application",
+        "secondary": "Spot spray weeds already up first, and keep the spray off leaves, green bark and palm trunks. No pulling\nNot on new plants until the soil has settled\nPlan sold before 2027: skip its Snapshot on this visit, one barrier at a time\nConfirm bed square footage and keep granules off turf and hardscape\nAdvise homeowner to water beds in per label after application",
         "material_cost": "inventory",
         "labor_cost": "standard",
-        "notes": "Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.",
+        "notes": "Technician instruction: spot spray weeds already up before you apply, and pull none. Ranger Pro on most weeds, kept off leaves, green bark and palm stems. Sedgehammer or Empero on nutsedge. Stonewall does not kill weeds that are already up.",
         "lineMeta": {
           "Granular pre-emergent on the beds, then water in.": {
             "catalogProductHints": [
-              "Snapshot 2.5TG"
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
             ]
           }
         },
         "labelFacts": {
           "soldAreaNoun": "of bed",
-          "rate": "1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.",
-          "ratePer1000": 3.4,
+          "rate": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Granular; water in.",
+          "ratePer1000": 4,
           "rateUnit": "lb",
+          "spotSprayProducts": ["Ranger Pro Herbicide", "Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide", "Empero Herbicide"],
           "area": "Bed square feet treated.",
-          "limit": "Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.",
-          "safety": "Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up."
+          "limit": "Label limit 349 lb per acre (8.01 lb per 1,000 sq ft) a calendar year: 2 applications in 12 months. At least 112 days between applications.",
+          "safety": "Technician instruction: spot spray weeds already up before you apply, and pull none. Ranger Pro on most weeds, kept off leaves, green bark and palm stems. Sedgehammer or Empero on nutsedge. Stonewall does not kill weeds that are already up."
         },
         "mixRates": [
           {
-            "product": "Snapshot 2.5TG",
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
             "where": "Sold landscape bed square footage only",
-            "dose": "1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6 by target weed; 1 lb = 3 cups). Apply in two crossing passes, and water in 1/2 in within 24 hours.",
-            "limit": "Max 600 lb/acre (13.8 lb/1,000 sq ft) in 12 months; wait at least 60 days between applications.",
-            "epa": "62719-175"
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
           }
         ]
       },

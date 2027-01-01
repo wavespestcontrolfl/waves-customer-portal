@@ -1,7 +1,7 @@
 // A lawn visit's "only if you see it" products by the problem a technician sees, not by the program's own wording.
 const PROBLEMS = [
   ["Weed spots", /weed spots/i], ["Sedge and kyllinga", /kyllinga|sedge/i], ["Chinch bugs", /chinch/i], ["Caterpillars", /caterpillar/i],
-  ["Mole crickets", /mole cricket/i], ["Grubs", /grub/i], ["Dry spots", /dry spots/i], ["Fairy ring", /fairy ring/i],
+  ["Mole crickets", /mole cricket/i], ["Grubs", /grub/i], ["Fire ant mounds", /fire ant/i], ["Dry spots", /dry spots/i], ["Fairy ring", /fairy ring/i],
   ["Take-all", /take-all/i], ["Large patch", /large patch/i], ["Gray leaf spot", /gray leaf spot/i], ["Root rot", /root rot/i],
   ["Dollar spot", /dollar spot/i], ["Rust", /\brust\b/i], ["Leaf spot", /leaf spot/i],
 ];
