@@ -203,7 +203,7 @@ describeDb('trip link (PostgreSQL)', () => {
 
     const a = await legOf(f.ids.a);
     expect(a).toMatchObject({
-      status: 'matched', leg_group_key: a.leg_group_key, technician_id: f.tech, vehicle_imei: IMEI, shared_stop_count: 1, algorithm_version: 1,
+      status: 'matched', leg_group_key: a.leg_group_key, technician_id: f.tech, vehicle_imei: IMEI, shared_stop_count: 1, algorithm_version: 2,
       drive_from_kind: 'home', drive_trip_ids: ['trip-1'], match_distance_m: '0.0',
     });
     expect(a.service_date).toBeTruthy();
@@ -227,7 +227,7 @@ describeDb('trip link (PostgreSQL)', () => {
     expect(rows.map((r) => [r.bouncie_trip_id, r.ends_at_kind, r.suggested_purpose])).toEqual([
       ['trip-1', 'visit', 'business'], ['trip-2', 'supplier', 'business'], ['trip-3', 'visit', 'business'], ['trip-4', 'home', 'unclassified'],
     ]);
-    expect(rows[0]).toMatchObject({ mileage_log_id: f.logIds['trip-1'], technician_id: f.tech, vehicle_imei: IMEI, algorithm_version: 1 });
+    expect(rows[0]).toMatchObject({ mileage_log_id: f.logIds['trip-1'], technician_id: f.tech, vehicle_imei: IMEI, algorithm_version: 2 });
     expect(Number(rows[0].distance_miles)).toBe(5.2);
     expect(rows[0].ends_at_scheduled_service_id).toBe(f.ids.a); // the first member of the group: the earliest completed
     expect(rows[1].ends_at_scheduled_service_id).toBeNull();
@@ -358,6 +358,40 @@ describeDb('trip link (PostgreSQL)', () => {
     }
     // Every visit of the day has its row now, so the next night leaves that day alone.
     expect((await tripLink.runTripLinkNightly({ now: new Date('2026-10-13T05:40:00Z'), conn: mockPg })).relinked.map((r) => r.day)).toEqual(['2026-10-11']);
+  });
+
+  test('no arrival stamp and closed out two days later: linked on the visit day, to the stop there', async () => {
+    const f = await fixture();
+    await mockPg('scheduled_services').where({ id: f.ids.b }).update({ arrived_at: null, completed_at: new Date('2026-10-10T15:00:00Z') });
+    const night = await tripLink.runTripLinkNightly({ now: new Date('2026-10-12T05:40:00Z'), conn: mockPg });
+    expect(night.relinked.map((r) => r.day)).toEqual(['2026-10-10', DAY]);
+    expect(await legOf(f.ids.b)).toMatchObject({ status: 'matched', gps_arrived_at: new Date(iso('15:30')) });
+  });
+
+  test('a visit at the customer\'s second home is matched at that home', async () => {
+    const f = await fixture();
+    const owner = await customer(north(-9000));
+    const property = async (isPrimary, spot, street) => (await mockPg('customer_properties').insert({
+      customer_id: owner, is_primary: isPrimary, active: true, address_line1: street, city: 'Fixture City', state: 'FL', zip: '34201',
+      latitude: spot.lat, longitude: spot.lng,
+    }).returning('id'))[0].id;
+    await property(true, north(-9000), '100 Fixture Rd');
+    const second = await property(false, PIN, '200 Second Ave');
+    const id = await visit(owner, f.tech, '14:48', '14:22', undefined, { property_id: second });
+    await link();
+    expect(await legOf(id)).toMatchObject({ status: 'matched', gps_arrived_at: new Date(iso('14:20')) });
+  });
+
+  test('a visit an older version found no stop for is linked again, once; a matched one is left alone', async () => {
+    const f = await fixture();
+    await link();
+    await mockPg('visit_gps_legs').update({ algorithm_version: 1 });
+    const daysAt = async (time) => (await tripLink.runTripLinkNightly({ now: new Date(time), conn: mockPg })).relinked.map((r) => r.day);
+    expect(await daysAt('2026-10-20T05:40:00Z')).toEqual(['2026-10-18']);
+    await mockPg('visit_gps_legs').where({ scheduled_service_id: f.ids.b }).update({ status: 'no_stop' });
+    expect(await daysAt('2026-10-20T05:40:00Z')).toEqual(['2026-10-18', DAY]);
+    expect(await legOf(f.ids.b)).toMatchObject({ status: 'matched', algorithm_version: 2 });
+    expect(await daysAt('2026-10-21T05:40:00Z')).toEqual(['2026-10-19']);
   });
 
   test('a tracker cleared after a run: the re-run removes that day\'s trip links and the legs read no_vehicle', async () => {
