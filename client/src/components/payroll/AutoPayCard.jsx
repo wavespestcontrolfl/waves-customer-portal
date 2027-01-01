@@ -102,7 +102,7 @@ function PayeeDialog({ call, person, payee, onChanged, onClose }) {
   const ok = async () => { if (await change(`/auto-pay/payees/${person.technicianId}/ok`, 'POST', payee)) onClose(); };
   return <Dialog open onClose={onClose} size="sm">
     <DialogHeader onClose={onClose}><DialogTitle>Pay {person.name} here?</DialogTitle></DialogHeader>
-    <DialogBody className="grid gap-4">
+    <DialogBody className="grid grid-cols-[minmax(0,1fr)] gap-4 [overflow-wrap:anywhere]">
       <p className="m-0">Mercury sends this pay to <strong>{payee.mercuryName}</strong>. Check the bank account in Mercury first.</p>
       <ErrorLine>{error}</ErrorLine>
     </DialogBody>
@@ -120,7 +120,7 @@ function Checks({ checks }) {
   return <ul className="m-0 list-none p-0" aria-label="Last week's pay">
     {checks.map(check => <li key={check.technicianId} className="flex items-center justify-between gap-4 border-b border-hairline border-zinc-200 py-3 last:border-b-0">
       <span><strong className="font-medium">{check.name}</strong><span className="block text-ui-caption text-ink-secondary">{Number(check.hours)} hours{howPaid(check)}</span></span>
-      <span className="font-medium tabular-nums">{centsToDollars(check.netCents)}</span>
+      <span className="shrink-0 font-medium tabular-nums">{centsToDollars(check.netCents)}</span>
     </li>)}
   </ul>;
 }
@@ -140,7 +140,7 @@ export default function AutoPayCard({ call, autoPay, onChanged }) {
     const data = await change(`/auto-pay/payees/${person.technicianId}`, 'GET');
     if (data) setDialog({ person, payee: data.payee });
   }
-  return <Card className="grid gap-4 p-4" aria-label="Automatic pay">
+  return <Card className="grid grid-cols-[minmax(0,1fr)] gap-4 p-4 [overflow-wrap:anywhere]" aria-label="Automatic pay">
     <h2 className="m-0 text-ui-body font-medium">{headline(autoPay)}</h2>
     {problems.length > 0 && <ul className="m-0 grid list-none gap-2 p-0" aria-label="What stops this pay">
       {problems.map(({ key, name, why }) => <li key={key} className="text-alert-fg">{name ? <strong>{name}: </strong> : null}{why}</li>)}
@@ -148,7 +148,7 @@ export default function AutoPayCard({ call, autoPay, onChanged }) {
     {week && <Checks checks={week.checks} />}
     {payees.map(person => <div key={person.technicianId} className="flex items-center justify-between gap-4">
       <span>Where {person.name} is paid</span>
-      <Button disabled={busy} aria-label={`Check where ${person.name} is paid`} onClick={() => check(person)}>Check</Button>
+      <Button className="shrink-0" disabled={busy} aria-label={`Check where ${person.name} is paid`} onClick={() => check(person)}>Check</Button>
     </div>)}
     <ErrorLine>{error}</ErrorLine>
     <div className="flex gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
