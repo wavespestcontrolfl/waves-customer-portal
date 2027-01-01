@@ -473,6 +473,7 @@ async function registerSplitReminders(AppointmentReminders, { splitAppointments,
         { sendConfirmation: !!sib.confirmation, deferConfirmation: true, closeReminderWindows: !windowStart, fromCommittedRow: true },
       );
     } catch (e) { logger.error(`Split sibling reminder registration failed for ${sib.id}: ${e.message}`); }
+    await require('./call-booking-prep').sendCallBookingPrep({ scheduledServiceId: sib.id });
   }
 }
 

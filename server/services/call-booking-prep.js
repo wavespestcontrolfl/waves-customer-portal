@@ -1,7 +1,8 @@
 /**
- * The roach, flea or bed bug prep guide for a visit booked from a phone call (owner 2027-01-01).
- * The Schedule and quote routes run AppointmentTagger when they save a visit; the phone rails
- * never did, so those customers got no prep. Same guide, same once-only rules (appointment-tagger.js).
+ * The roach, flea or bed bug prep guide for a visit booked from a phone call, the Leads page or the
+ * portal assistant, or on a quote staff accepted (owner 2027-01-01). The Schedule and the customer's
+ * own accept run AppointmentTagger when they save a visit; these never did, so those customers got no
+ * prep. Same guide, same once-only rules (appointment-tagger.js).
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -61,4 +62,19 @@ async function sendPrepForOfficeConfirm(scheduledServiceId, { skipCardRequest, s
   await sendCallBookingPrep({ scheduledServiceId, textTo });
 }
 
-module.exports = { sendCallBookingPrep, sendPrepForCallPass, sendPrepForOfficeConfirm };
+// Staff accepted a quote for the customer: prep for the visits already booked on it. A visit a call
+// booked follows that call's own holds, and a slot still on hold is not a booking.
+async function sendPrepForStaffAccept({ estimate, alreadyAccepted }) {
+  if (alreadyAccepted) return;
+  try {
+    const visitIds = await db('scheduled_services')
+      .where({ source_estimate_id: estimate.id })
+      .whereNotNull('customer_id').whereNull('reservation_expires_at').whereNull('source_call_log_id')
+      .orderBy('scheduled_date').pluck('id');
+    for (const scheduledServiceId of visitIds) await sendCallBookingPrep({ scheduledServiceId });
+  } catch (err) {
+    logger.error(`[call-booking-prep] prep failed for accepted estimate ${estimate.id}: ${err.code || err.name || 'error'}`);
+  }
+}
+
+module.exports = { sendPrepForStaffAccept, sendCallBookingPrep, sendPrepForCallPass, sendPrepForOfficeConfirm };
