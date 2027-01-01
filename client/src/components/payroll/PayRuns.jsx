@@ -15,6 +15,7 @@ import { centsToDollars, dayLabel, defaultPayDate, lastFinishedWeekStart, weekLa
 import { addStaffCalendarDays } from '../../lib/staffTimeDate';
 import TimeOffPanel from './TimeOffPanel';
 import PayLinesPanel from './PayLinesPanel';
+import AutoPayCard from './AutoPayCard';
 import { SimpleStubRow } from './SimpleIra';
 import './pay-runs-print.css';
 import './payroll-records.css';
@@ -784,7 +785,8 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
     const last = lastFinishedWeekStart();
     return Array.from({ length: WEEK_CHOICES }, (_, n) => addStaffCalendarDays(last, -7 * n));
   }, []);
-  const [runs, setRuns] = useState(null);
+  // The list as the server sends it: { runs } and, with GATE_PAYROLL_AUTO_PAY on, { autoPay }.
+  const [list, setList] = useState({});
   const [run, setRun] = useState(null);
   const [week, setWeek] = useState(weeks[0]);
   const [payDate, setPayDate] = useState(defaultPayDate(weeks[0]));
@@ -807,8 +809,7 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
 
   const loadList = useCallback(async () => {
     try {
-      const data = await call('/runs');
-      setRuns(data.runs || []); setError('');
+      setList(await call('/runs')); setError('');
     } catch (failure) { setError(failure.message); }
     setListAnswered(true);
   }, [call]);
@@ -932,6 +933,8 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
 
+    <AutoPayCard call={call} autoPay={list.autoPay} onChanged={autoPay => setList(now => ({ ...now, autoPay }))} />
+
     <Card className="p-4">
       <form onSubmit={start} className="grid gap-3 sm:grid-cols-3 sm:items-end" aria-label="New pay run">
         <Field label="Week">
@@ -951,7 +954,7 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
       onChanged={changed} onMessage={setMessage} onRunsChanged={onRunsChanged}
     /></div>}
 
-    <RunsList runs={runs || []} onOpen={id => { setMessage(''); goToRun.current = true; open(id); }} />
+    <RunsList runs={list.runs || []} onOpen={id => { setMessage(''); goToRun.current = true; open(id); }} />
 
     {/* After the list, once it has answered, so it never moves down under a finger. */}
     {listAnswered && <PayLinesPanel
