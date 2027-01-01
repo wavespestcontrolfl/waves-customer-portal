@@ -107,12 +107,24 @@ const LEADING_BRANDS = ["LESCO", "Quali-Pro", "Atticus", "Arborjet", "Alligare",
 // "Atticus, LLC" and "LESCO / SiteOne" read as their first name.
 const maker = (text) => String(text || "").split(/,| \/| \(/)[0].trim();
 
+// The company number that starts an EPA number. A third part is the company selling it under its own name.
+const EPA_COMPANIES = {
+  100: "Syngenta", 228: "Nufarm", 499: "BASF", 1001: "Nufarm", 1021: "MGK", 2217: "PBI-Gordon", 2724: "Zoecon", 6218: "Summit", 7969: "BASF",
+  10163: "Gowan", 12455: "Bell", 53883: "Control Solutions", 59639: "Valent", 62719: "Corteva", 64405: "Nisus", 91234: "Atticus", 101563: "Envu",
+};
+const epaCompany = (number) => {
+  const [company, , seller] = String(number || "").split("-");
+  return EPA_COMPANIES[seller || company] || "";
+};
+
+const leadingBrand = (text) => LEADING_BRANDS.find((brand) => String(text || "").toLowerCase().startsWith(`${brand.toLowerCase()} `));
+
 /** { title, brand } for an Inventory row. A short name saved on the product wins over the list here. */
-export function inventoryRowName({ name, displayName, manufacturer }) {
+export function inventoryRowName({ name, displayName, manufacturer, epaRegNumber }) {
   const [listed, listedBrand] = (Object.hasOwn(ROW_NAMES, name) && ROW_NAMES[name]) || [];
   const title = displayName || listed || fieldName(name);
-  const leading = LEADING_BRANDS.find((brand) => title.toLowerCase().startsWith(`${brand.toLowerCase()} `));
+  const leading = leadingBrand(title);
   if (leading) return { title: title.slice(leading.length + 1), brand: leading };
-  const brand = listed ? listedBrand : maker(manufacturer);
+  const brand = listed ? listedBrand : leadingBrand(name) || maker(manufacturer) || epaCompany(epaRegNumber);
   return { title, brand: brand && !title.toLowerCase().includes(brand.toLowerCase()) ? brand : "" };
 }
