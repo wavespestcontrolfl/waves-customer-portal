@@ -64,21 +64,19 @@ const tilesSection = (key, title, body, tiles) => makeSection(key, title, body, 
 
 const STEP_LABELS = Object.freeze({
   inspection: 'Inspection',
-  barrier: 'Bed weed barrier',
   feeding: 'Fertilizer',
   insects: 'Insect and mite control',
   micros: 'Micronutrients',
   disease: 'Disease control',
 });
 const STEP_ORDER = Object.keys(STEP_LABELS);
-const MAIN_STEPS = new Set(['inspection', 'barrier', 'feeding']);
+const MAIN_STEPS = new Set(['inspection', 'feeding']);
 
 // Each month card line's step, first match wins; a line no step covers is left out (a note, a scout reminder, the
-// summer-limit line). Not program steps: root stimulants and the hedge growth regulator (quoted separately, decision
-// T3), injections (the Palm Injections add-on) and the year report (not promised, decision T5).
+// summer-limit line). Not program steps: the bed weed barrier (only plans sold before 2027 have it), root stimulants and
+// the hedge growth regulator (quoted separately, decision T3), injections (the Palm Injections add-on) and the year report (not promised, decision T5).
 const NOT_PROGRAM_LINE_RE = /nutriroot|cytogro|superthrive|shortstop|mn-jet|palm-jet|propizol|injection|annual health report/i;
 const STEP_PATTERNS = Object.freeze([
-  [/snapshot/i, 'barrier'],
   [/\b\d{1,2}-0-\d{1,2}\b/, 'feeding'],
   [/sequestar|manganese sulfate|acidifier/i, 'micros'],
   [/merit|zylam|tristar|tritek|conserve|floramite|mainspring|distance igr|acelepryn|dipel|4a\/neonic/i, 'insects'],
@@ -95,7 +93,7 @@ function lineStep(line, { primary }) {
   return STEP_PATTERNS.find(([pattern]) => pattern.test(line))?.[1] || null;
 }
 
-// A month's steps from its protocol card: the bed weed barrier, the feedings and a scouting visit are the card's main
+// A month's steps from its protocol card: the feedings and a scouting visit are the card's main
 // work (each "only when due"); every other step goes on only where needed, primary-line sprays included ("where the
 // target pest fits").
 function monthSteps(visit) {
@@ -122,21 +120,21 @@ const TS_COPY = Object.freeze({
     { icon: 'rotate', title: 'Resistance management', text: 'Products are rotated by chemical group and logged after every use.' },
   ].map((tile) => Object.freeze(tile))),
   yearTitle: 'Your Year At A Glance',
-  yearBody: 'Each visit does the work of the month it falls in. This month and the next two are open; tap any month to see what a visit then does and one thing to do at home. The bed weed barrier goes down only when due. Shrub feeding also needs a documented plant or site need; timing alone is not a reason to feed.',
+  yearBody: 'Each visit does the work of the month it falls in. This month and the next two are open; tap any month to see what a visit then does and one thing to do at home. Shrub feeding needs a documented plant or site need; timing alone is not a reason to feed.',
   limitLabel: 'Local summer limits on nitrogen and phosphorus',
   // The month's visit line and one thing to do at home: the protocol card's work in plain words, and an approved
   // report tip or a UF/IFAS fact word for word.
   months: Object.freeze({
-    1: { visit: 'Weed barrier and winter palm feeding when due; insect, oil and iron treatments only where needed.', atHome: 'After a cold snap, wait until spring growth starts before cutting back damaged branches.' },
+    1: { visit: 'Winter palm feeding when due; insect, oil and iron treatments only where needed.', atHome: 'After a cold snap, wait until spring growth starts before cutting back damaged branches.' },
     2: { visit: 'A spray visit for scale, mites and whitefly where found; spring shrub feeding only where a need is documented and history says it is due.', atHome: 'Leave yellowing lower palm fronds on; the palm pulls nutrients from them, and cutting them speeds the decline.' },
     3: { visit: 'A spray visit aimed at whitefly and scale before summer, where found.', atHome: 'Rinsing dusty shrubs with plain water during dry spells helps keep mites from building up.' },
     4: { visit: 'Palm feeding when due; shrub feeding only for a documented need. Scale crawlers and young whitefly are checked for.', atHome: 'Whitefly and scale live on the underside of leaves, so that’s the best place to look between visits.' },
     5: { visit: 'We check established shrubs for a documented need before their last spring feeding opportunity.', atHome: 'When fronds are trimmed, keep everything above the 9-to-3 o’clock line on the palm.' },
     6: { visit: 'We use a summer palm fertilizer with no nitrogen or phosphorus when a feeding is due. We hold sprays on heat-stressed plants.', atHome: 'Beds that stay soggy for days are where root rot starts; check for a stuck zone or a broken head.' },
-    7: { visit: 'A scouting visit: bed weeds, whitefly, scale crawlers, palm symptoms and heat stress; treatment only where found.', atHome: 'Fresh chewing on new growth is often caterpillars; a quick look at dusk can spot them.' },
+    7: { visit: 'A scouting visit: whitefly, scale crawlers, palm symptoms and heat stress; treatment only where found.', atHome: 'Fresh chewing on new growth is often caterpillars; a quick look at dusk can spot them.' },
     8: { visit: 'Lightest on products, heaviest on looking; whitefly treated by life stage where found.', atHome: 'New trees and shrubs need extra water at first. UF/IFAS says a small new tree needs daily water for its first 2 weeks, and full establishment takes 3 to 4 months per inch of trunk thickness. The watering rules allow new plants extra days for their first 60.' },
     9: { visit: 'Late-summer scale and whitefly treated where found.', atHome: 'After saltwater flooding, UF/IFAS says to flush the soil thoroughly with fresh water to move the salt down through it, and not to rush to prune or pull plants that look burned. Text us a photo.' },
-    10: { visit: 'The fall reset: weed barrier when due, feeding only where a documented need supports it, and a fall scale check.', atHome: 'When the sprinklers go back up after the rains, check that they reach the beds without hitting stems and trunks.' },
+    10: { visit: 'The fall reset: feeding only where a documented need supports it, and a fall scale check.', atHome: 'When the sprinklers go back up after the rains, check that they reach the beds without hitting stems and trunks.' },
     11: { visit: 'A cool-season cleanup, not a dormant spray: established shrubs with no documented need are inspected, not fed; micronutrients go only where needed.', atHome: 'UF/IFAS says 2 to 3 inches of mulch controls weeds without smothering the roots, and more than 3 inches can hurt the plants. Topping up the thin spots in the beds helps between visits.' },
     12: { visit: 'Palm feeding when due and shrub feeding only for a documented need; declining palms and stubborn yellowing get a closer look.', atHome: 'After a freeze, leave brown palm fronds on until the cold season ends; we check the spear leaf at the next visit.' },
   }),
@@ -155,7 +153,6 @@ const TS_COPY = Object.freeze({
   // Two cards share the fertilizer icon and two the insect icon: `key` is the icon, so the page keys a card by its label.
   treatments: Object.freeze([
     { key: 'inspection', label: 'Inspection', text: 'Every palm, bed and tree, each visit; some visits are inspection only.' },
-    { key: 'barrier', label: 'Bed weed barrier', text: 'A granular pre-emergent in beds, at least 60 days apart; it stops weed seeds, not weeds already up.' },
     { key: 'feeding', label: 'Palm fertilizer', text: 'Slow-release, spread under the whole canopy, about three months apart.' },
     { key: 'feeding', label: 'Shrub fertilizer', text: 'Slow-release and never routine: only for a documented plant or site need, up to twice a year in spring and late fall, below the bag’s amount to stay inside the county nitrogen limit.' },
     { key: 'micros', label: 'Micronutrients', text: 'Iron, manganese or soil acidifier, only where a shortage shows.' },
@@ -168,13 +165,13 @@ const TS_COPY = Object.freeze({
   visitSteps: Object.freeze([
     { icon: 'inspection', title: 'Check', text: 'Every palm, bed and tree: leaves, stems, trunks, soil moisture, mulch and sprinkler spray' },
     { icon: 'decide', title: 'Decide', text: 'Treat, fix the site, or watch, by pest, life stage, blooms, weather, label and local rules' },
-    { icon: 'treat', title: 'Treat', text: 'Bed barrier and palm granules when due; shrub feed only for a documented need; spot sprays only where needed' },
+    { icon: 'treat', title: 'Treat', text: 'Palm granules when due; shrub feed only for a documented need; spot sprays only where needed' },
     { icon: 'report', title: 'Report', text: 'Products with EPA numbers, findings, photos, and next steps for you' },
   ].map((step) => Object.freeze(step))),
   afterTreatmentTitle: 'After A Treatment',
   afterTreatmentBody: 'Your service report lists any instructions for that visit. These are the common ones.',
   afterTreatmentTiles: Object.freeze([
-    { icon: 'dry_spots', title: 'Water in, or keep leaves dry', text: 'Granules (the weed barrier and fertilizer) are watered in; some sprays need time on dry leaves. Your report says which. Run no extra irrigation unless it says to.' },
+    { icon: 'dry_spots', title: 'Water in, or keep leaves dry', text: 'Fertilizer granules are watered in; some sprays need time on dry leaves. Your report says which. Run no extra irrigation unless it says to.' },
     { icon: 'calendar', title: 'Hold the trimming', text: 'Tell us before hedge trimming; pruning right after a treatment removes treated leaves.' },
     { icon: 'label', title: 'Store products', text: 'Send us a photo of the label before you put any store product on covered plants. Many store “tree and shrub” drenches carry the same insecticide we use, and the label’s yearly limit covers the whole bed, whoever applies it.' },
   ].map((tile) => Object.freeze(tile))),
@@ -208,7 +205,7 @@ const TS_COPY = Object.freeze({
     { icon: 'insects', title: 'Bees and blooms', text: 'We time insect treatments around blooms to protect bees, so flowering shrubs may get a lighter touch that visit.' },
     { icon: 'area', title: 'Edible plants', text: 'The program covers ornamentals. Tell us about citrus, mango, avocado, herbs and vegetable beds before service; they are marked as no-treatment areas.' },
   ].map((tile) => Object.freeze(tile))),
-  notIncludedTags: Object.freeze(['Pruning and hedge trimming', 'Tree removal', 'Arborist tree-risk check', 'Irrigation repair', 'Weeds already growing in beds', 'Palm injections', 'Plant replacement', 'Edible plants', 'Root stimulants and hedge growth regulator', 'Repeat fungicide sprays']),
+  notIncludedTags: Object.freeze(['Pruning and hedge trimming', 'Tree removal', 'Arborist tree-risk check', 'Irrigation repair', 'Bed weed control', 'Palm injections', 'Plant replacement', 'Edible plants', 'Root stimulants and hedge growth regulator', 'Repeat fungicide sprays']),
   notIncludedNote: 'Pruning, removal, arborist checks and irrigation repair are other trades; we note the need and refer you. Some plant problems need a change at home instead, such as watering, drainage, mulch, or a plant suited to the spot.',
 });
 
@@ -216,7 +213,6 @@ const TS_COPY = Object.freeze({
 // deactivated products (e.g. retired Southern Ag Copper Fungicide) or raw rates/supplier codes. Display labels strip
 // internal container sizes, item codes, and unapproved words while gating inclusion strictly on active catalog status.
 const TS_PRODUCTS = Object.freeze([
-  { step: 'barrier', match: /Snapshot 2\.5TG/, names: ['Snapshot 2.5TG'], displayLabel: 'Snapshot 2.5TG' },
   { step: 'feeding', match: /LESCO 8-0-12/, names: ['LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer (#511542)'], displayLabel: 'LESCO 8-0-12 Palm & Tropical Ornamental Fertilizer', noIngredient: true },
   { step: 'feeding', match: /LESCO 0-0-16/, names: ['LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (#510513)'], displayLabel: 'LESCO 0-0-16 Palm & Tropical Ornamental Fertilizer (summer)', noIngredient: true },
   { step: 'feeding', match: /LESCO 13-0-13/, names: ['LESCO 13-0-13 60% PolyPlus Landscape'], displayLabel: 'LESCO 13-0-13 PolyPlus Landscape', noIngredient: true },
@@ -276,7 +272,7 @@ async function loadTreeShrubProductList(db) {
 }
 
 function productsSection(productList = []) {
-  const items = ['barrier', 'feeding', 'micros', 'insects', 'disease']
+  const items = ['feeding', 'micros', 'insects', 'disease']
     .map((step) => ({ key: step, label: STEP_LABELS[step], text: productList.filter((product) => product.step === step).map((product) => product.text).join('; ') }))
     .filter((item) => item.text);
   if (!items.length) return null;

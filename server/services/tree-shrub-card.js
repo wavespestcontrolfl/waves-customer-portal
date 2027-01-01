@@ -14,16 +14,18 @@ const reference = require('../config/tree-shrub-field-guide.json');
 const palmSizes = require('../../shared/palm-feed-sizes.json');
 const { genericFirst } = require('../../shared/generic-first.cjs');
 
+// TriStar alone is weak on mealybugs; with a surfactant it holds them (Surf-AC 910 label: 3 to 8 fl oz per 100 gal in insect sprays).
+const WITH_SURFACTANT = ['Add Surf-AC 910 last: ⅜ tsp in the B&G, 1½ tsp in the FlowZone', 'First time on a kind of plant: spray one small spot and check it next visit'];
 // What a technician sees, and what treats it: the first of the month's own products in this order. `row` picks the rate for that find.
 // `looks`: the Pest ID entries whose pictures show it. With none, its row has the product's picture.
 const FINDS = [
   { see: 'Whitefly', use: ['tristar', 'mainspring'], row: /whitefl/i, looks: ['ficus-whitefly', 'spiraling-whitefly'] },
-  { see: 'Mealybugs', use: ['tristar'], row: /mealybug/i, looks: ['mealybug', 'pink-hibiscus-mealybug'] },
+  { see: 'Mealybugs', use: ['tristar'], row: /mealybug/i, how: WITH_SURFACTANT, looks: ['mealybug', 'pink-hibiscus-mealybug'] },
   { see: 'Aphids', use: ['tristar', 'mainspring'], row: /aphid/i, looks: ['aphid', 'crapemyrtle-aphid'] },
   { see: 'Soft scale', use: ['tristar'], row: /soft scale/i, looks: ['florida-wax-scale'] },
   { see: 'Scale crawlers', use: ['tritek'], looks: ['tea-scale'] },
   { see: 'Mites', use: ['floramite', 'tritek'], looks: ['spider-mites'] },
-  { see: 'Caterpillars', use: ['acelepryn', 'conserve', 'dipel'], looks: ['oleander-caterpillar'] },
+  { see: 'Caterpillars', use: ['dipel', 'conserve', 'acelepryn'], looks: ['oleander-caterpillar'] },
   { see: 'Borers', use: ['merit'] },
   { see: 'Yellow new leaves, green veins', use: ['sequestar'], looks: ['micronutrient-chlorosis-shrubs'] },
   { see: 'New palm fronds small or frizzled', use: ['mnsulfate'], looks: ['manganese-deficiency-palm'] },
@@ -91,7 +93,7 @@ const photosOf = (looks) => looks.map(approvedStaffEntry).filter(Boolean).flatMa
 const pictureOf = (key) => productThumb(PHOTO_NAMES[key] || named(key).name);
 
 function findsOf(keys, labels) {
-  return FINDS.flatMap(({ see, use, row, looks = [] }) => {
+  return FINDS.flatMap(({ see, use, row, how = [], looks = [] }) => {
     const key = use.find((each) => keys.includes(each));
     if (!key) return [];
     const { name: brand, generic, mixRates } = named(key);
@@ -99,7 +101,7 @@ function findsOf(keys, labels) {
     const rates = row ? mixRates.filter(({ where }) => row.test(where)) : mixRates;
     const { epa } = mixRates[0];
     return [{ see, key, name: name + tag, picture: pictureOf(key), labelUrl: labels.get(epa) || null, labelName: swapped ? `${brand} label` : 'Label', // the link is the brand's
-       eyewear: EYEWEAR.has(key), photos: photosOf(looks), stop: STOP[key], most: MOST[key] || [], how: HOW[key] || [],
+       eyewear: EYEWEAR.has(key), photos: photosOf(looks), stop: STOP[key], most: MOST[key] || [], how: [...how, ...(HOW[key] || [])],
       rates: (rates.length ? rates : mixRates).map(({ where, dose, perGallon, smallSprayer }) => ({ where, dose, perGallon, smallSprayer })) }];
   });
 }
@@ -141,10 +143,10 @@ async function visitFacts(conn, visitId) {
 
 async function treeShrubCard(conn, step, visitId) {
   const catalog = await catalogRows(conn);
-  const spreadKeys = step.fieldGuide.routine.map(({ key }) => key).filter((key) => SPREAD[key]);
   const keys = [...step.fieldGuide.routine, ...step.fieldGuide.conditional].map(({ key }) => key);
   const rows = catalog.filter((row) => keys.includes(dueKeyFor(row)));
   const { treeShrubPlan: plan = null } = visitId ? await dosePlanForCard({ serviceId: visitId, serviceLine: 'tree_shrub' }, rows, conn) : {};
+  const spreadKeys = step.fieldGuide.routine.map(({ key }) => key).filter((key) => SPREAD[key] && !plan?.offPlan?.includes(key));
   const labels = new Map(catalog.filter((row) => row.epa_reg_number && row.label_url).map((row) => [row.epa_reg_number, documentLink(row.label_url)]));
   const doseOf = (key) => {
     const row = rows.find((each) => dueKeyFor(each) === key);

@@ -1,4 +1,4 @@
-const { etCalendarDayOf } = require('../utils/datetime-et');
+const { etCalendarDayOf, parseETDateTime } = require('../utils/datetime-et');
 const { inferTreeShrubOrdinanceZone, isSummerBlackoutForZone } = require('./tree-shrub-closeout');
 
 const PALM = /(?:8[-–]0[-–]12|8[-–]2[-–]12|palm.*fertili|fertili.*palm|\b510513\b)/i;
@@ -146,10 +146,22 @@ function hasUnidentifiedApplication(normalized, scheduled, visitDate = scheduled
     !(Number.isFinite(today) && Number.isFinite(dayNumber(row.application_date)) && today >= monthsAfter(row.application_date, 12)));
 }
 
-async function filterTreeShrubDefaults({ db, scheduled, entries, zone = inferTreeShrubOrdinanceZone(scheduled) }) {
+// New plans leave the bed weed barrier out: bed weeds are their own service (owner 2027-01-01). A customer whose shrub visits
+// were already on the schedule keeps it, at the same price.
+const BARRIER_PLANS_BEFORE = '2027-01-02T00:00';
+async function planHasBedBarrier(db, scheduled) {
+  const visit = await db('scheduled_services').where({ customer_id: scheduled.customer_id }).where('service_type', 'ilike', '%shrub%')
+    .where('created_at', '<', parseETDateTime(BARRIER_PLANS_BEFORE)).first('id');
+  return !!visit;
+}
+
+/** What is due today, what is held and why, and the keys that are not in this customer's plan at all. */
+async function filterTreeShrubDefaults({ db, scheduled, entries: listed, zone = inferTreeShrubOrdinanceZone(scheduled) }) {
+  const offPlan = await planHasBedBarrier(db, scheduled) ? [] : ['snapshot'];
+  const entries = listed.filter(entry => !offPlan.includes(entry.treeShrubKey));
   const normalized = await loadTreeShrubApplicationHistory({ db, scheduled });
   if (hasUnidentifiedApplication(normalized, scheduled)) {
-    return { entries: [], holds: entries.map(entry => ({ name: entry.name, reason: UNIDENTIFIED_PRODUCT_REASON })) };
+    return { entries: [], holds: entries.map(entry => ({ name: entry.name, reason: UNIDENTIFIED_PRODUCT_REASON })), offPlan };
   }
   const allowed = [], holds = [];
   for (const entry of entries) {
@@ -158,7 +170,7 @@ async function filterTreeShrubDefaults({ db, scheduled, entries, zone = inferTre
     if (reason) holds.push({ name: entry.name, reason });
     else allowed.push(entry);
   }
-  return { entries: allowed, holds };
+  return { entries: allowed, holds, offPlan };
 }
 
 module.exports = {

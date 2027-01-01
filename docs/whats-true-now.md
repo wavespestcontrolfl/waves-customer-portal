@@ -32,7 +32,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | --- | --- | --- |
 | The full list of services no longer sold is `REMOVED_SERVICES` and `RETIRED_SALE_SERVICE_KEYS`. Check there, not a doc. | 2026-12-28 | `server/services/pricing-engine/retired-sale-catalog.js` |
 | Lawn plans are sold at 9 or 12 visits a year. 4 and 6 are retired. | 2026-09-24 | `server/services/pricing-engine/constants.js` |
-| A quote shows every visit count we sell, with or without pest: lawn 9, 12; shrubs 4, 6; pest 4, 6, 12; mosquito 9, 12. The customer portal offers shrubs 4 and 6 too; the phone agent names both, no price. Shrub 9, 12 and Light are retired. | 2026-12-30 | `docs/design/decisions/2026-12-30-a-quote-shows-every-visit-count.md` |
+| A quote shows every visit count we sell, with or without pest: lawn 9, 12; shrubs 4, 6; pest 4, 6, 12; mosquito 9, 12. The customer portal offers shrubs 4 and 6 too; the phone agent names both, no price. Shrub 9, 12 and Light are retired. New shrub plans: no weed barrier. | 2026-12-30 | `docs/design/decisions/2026-12-30-a-quote-shows-every-visit-count.md` |
 | A home buys one Cockroach Treatment for any roach. German Roach Cleanout is not sold to homes. | 2026-12-27 | `docs/design/decisions/2026-12-27-one-cockroach-treatment.md` |
 | Termite Trenching is sold. It came off the list and went back on the same day. Termite Liquid Treatment stays off. | 2026-12-28 | `docs/design/decisions/2026-12-28-termite-trenching-back-on-sale.md` |
 | Termite stations are Trelona. HexPro is not a backup, whatever a 2026-12-28 page says. A quote that says Advance still gets Advance. | 2026-12-29 | `docs/design/decisions/2026-12-29-hexpro-is-not-a-backup.md` |
