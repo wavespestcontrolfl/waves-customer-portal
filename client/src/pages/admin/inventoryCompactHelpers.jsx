@@ -2,6 +2,8 @@
 import { blockText, blocksPerStockUnit, shownStock } from "../../lib/bait-blocks";
 import ProductPhoto from "../../components/ProductPhoto";
 import { stockInOunces } from "../../lib/dry-ounces";
+import { inventoryRowName } from "../../lib/inventory-row-names";
+import { bagCountText, itemCountText } from "../../lib/stock-count-text";
 import { useLayoutEffect, useRef, useState } from "react";
 import KeptRowsBase from "../../components/admin/KeptRows";
 import { ChevronRight, Package, Plus, X } from "lucide-react";
@@ -149,19 +151,23 @@ export const formatStockText = (p) => {
   const amount = p.inventoryOnHand ?? 0;
   const ounces = stockInOunces(p, amount);
   if (ounces != null) return `${ounces} oz`;
+  const items = itemCountText(p, amount);
+  if (items) return items;
   return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
 };
 
 export function ProductNameButton({ product, expanded, children }) {
-  const label = product.displayName || product.name;
+  const { title, brand } = inventoryRowName(product);
+  const label = brand ? `${title}, ${brand}` : title;
   return (
     <div className="flex items-center gap-[10px]">
       {/* The picture's space stays when there is none, so the names line up. */}
       <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} enlarge={label} /></span>
       <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
         <span className="inv-row-name">
-          {label}
+          {title}
           {product.active === false && !product.archivedAt && <span className="inv-row-inactive"> · Inactive</span>}
+          {brand && <span className="inv-row-brand">{brand}</span>}
           {product.missingDocuments?.length > 0 && <span className="block text-alert-fg">{product.missingDocuments.join(", ")}</span>}
           {children}
         </span>
@@ -171,10 +177,12 @@ export function ProductNameButton({ product, expanded, children }) {
 }
 
 export function ProductStock({ product }) {
+  const bags = bagCountText(product);
   return (
     <span className="inv-stock-cell-inner">
       <span className="inv-stock-values">
         <span className="inv-stock-qty">{formatStockText(product)}</span>
+        {bags && <span className="inv-stock-bags">{bags}</span>}
         {product.lowStock && <span className="inv-stock-low text-alert-fg">Low stock</span>}
       </span>
       <ChevronRight size={16} aria-hidden="true" className="inv-row-chevron" />

@@ -31,6 +31,12 @@ const VENDORS = [
 
 jest.mock('../services/price-scan/my-list', () => ({ mondayNote: jest.fn(async () => []) }));
 describe('toScanSpec', () => {
+  test('searches stores by the full name, never the short name on the Inventory list', () => {
+    const row = baselineRow({ name: 'Rhodes American steel wool, grade #2', display_name: 'Steel wool', manufacturer: 'Rhodes' });
+    const { product } = toScanSpec(row, VENDORS, null);
+    expect([product.name, product.productName, product.vendorProductName]).toEqual(Array(3).fill('Rhodes American steel wool, grade #2'));
+  });
+
   test('builds the scan product + EVERY competitor vendor, quantity prefers SiteOne pack', () => {
     const urls = new Map([['dmo', 'https://www.domyown.com/p-1817.html']]);
     const { product, vendors, spend } = toScanSpec(baselineRow(), VENDORS, urls, 120);
