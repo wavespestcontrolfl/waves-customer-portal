@@ -70,7 +70,7 @@ async function openCreateForm(extra = null) {
   fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
   // The notes field exists once the form renders; the discount catalog load
   // settles right after, which is the moment the form's baseline is taken.
-  const notes = await screen.findByLabelText("Notes (optional)");
+  const notes = await screen.findByLabelText("Notes");
   await vi.waitFor(() => expect(notes).not.toBeDisabled());
   await new Promise((resolve) => setTimeout(resolve, 20));
   return notes;
@@ -83,7 +83,7 @@ async function openEditForm() {
   if (row.getAttribute("aria-expanded") !== "true") fireEvent.click(row);
   fireEvent.click(await screen.findByRole("button", { name: "More actions" }));
   fireEvent.click(await screen.findByRole("button", { name: "Edit", exact: true }));
-  const notes = await screen.findByLabelText("Notes (optional)");
+  const notes = await screen.findByLabelText("Notes");
   await vi.waitFor(() => expect(notes).toHaveValue("Loaded notes"));
   await new Promise((resolve) => setTimeout(resolve, 20));
   return notes;
@@ -121,7 +121,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     fireEvent.change(notes, { target: { value: "Synthetic notes to keep" } });
     fireEvent.click(button("Invoice list"));
     await answer("Cancel");
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Synthetic notes to keep");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Synthetic notes to keep");
     expect(screen.queryByRole("button", { name: "Invoice", exact: true })).toBeNull();
   });
 
@@ -146,7 +146,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     leave();
     expect(confirm).toHaveBeenCalledWith("Discard your unsaved invoice changes?");
     expect(linkClicks).toHaveBeenCalledTimes(1);
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Synthetic notes to keep");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Synthetic notes to keep");
 
     confirm.mockReturnValue(true);
     leave();
@@ -169,14 +169,14 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
       </BrowserRouter>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
-    const notes = await screen.findByLabelText("Notes (optional)");
+    const notes = await screen.findByLabelText("Notes");
     fireEvent.change(notes, { target: { value: "Synthetic notes to keep" } });
 
     // jsdom dispatches 'popstate' after history.back() in a later task.
     act(() => { window.history.back(); });
     await waitFor(() => expect(confirm).toHaveBeenCalledTimes(1));
     await waitFor(() => expect(window.location.pathname).toBe("/admin/invoices"));
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Synthetic notes to keep");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Synthetic notes to keep");
     expect(screen.queryByText("Dashboard page")).toBeNull();
 
     confirm.mockReturnValue(true);
@@ -211,14 +211,14 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
       </MemoryRouter>,
     );
     fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
-    const notes = await screen.findByLabelText("Notes (optional)");
+    const notes = await screen.findByLabelText("Notes");
     fireEvent.change(notes, { target: { value: "Synthetic notes typed early" } });
     fireEvent.click(button("Invoice list"));
     await answer("Cancel");
     // The late catalog must not absorb the typed notes into a clean baseline.
     await act(async () => { releaseDiscounts(); });
     expect(fireBeforeUnload().defaultPrevented).toBe(true);
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Synthetic notes typed early");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Synthetic notes typed early");
   });
 
   it("shows the list when the operator accepts the discard prompt", async () => {
@@ -228,7 +228,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     fireEvent.click(button("Invoice list"));
     await answer("Discard");
     expect(await screen.findByRole("button", { name: "Invoice", exact: true })).toBeInTheDocument();
-    expect(screen.queryByLabelText("Notes (optional)")).toBeNull();
+    expect(screen.queryByLabelText("Notes")).toBeNull();
   });
 
   it("leaves a fresh empty create form without a prompt", async () => {
@@ -287,7 +287,7 @@ describe("AdminInvoicesPage unsaved invoice guard", () => {
     expect(fireBeforeUnload().defaultPrevented).toBe(true);
     fireEvent.click(button("Invoice list"));
     await answer("Cancel");
-    expect(screen.getByLabelText("Notes (optional)")).toHaveValue("Loaded notes, changed");
+    expect(screen.getByLabelText("Notes")).toHaveValue("Loaded notes, changed");
     expect(requests.every((r) => r.method === "GET")).toBe(true);
   });
 });
