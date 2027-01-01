@@ -206,6 +206,7 @@
   {"endpoint":"/admin/dispatch/:serviceId/complete-preview","blocked":["/admin/dispatch/jobs/:id","/admin/dispatch/techs/:id"],"query":["customerInteraction"]},
   {"endpoint":"/admin/dispatch/:serviceId/completion-profile","blocked":["/admin/dispatch/jobs/:id","/admin/dispatch/techs/:id"],"query":[]},
   {"endpoint":"/admin/dispatch/:serviceId/completion-status","blocked":["/admin/dispatch/jobs/:id","/admin/dispatch/techs/:id"],"query":["idempotencyKey"]},
+  {"endpoint":"/admin/dispatch/:serviceId/late-products","blocked":["/admin/dispatch/jobs/:id","/admin/dispatch/techs/:id"],"query":[]},
   {"endpoint":"/admin/dispatch/:serviceId/recap-media","blocked":["/admin/dispatch/jobs/:id","/admin/dispatch/techs/:id"],"query":[]},
   {"endpoint":"/admin/dispatch/:serviceId/recap-video","blocked":["/admin/dispatch/jobs/:id","/admin/dispatch/techs/:id"],"query":[]},
   {"endpoint":"/admin/dispatch/:serviceId/reentry","blocked":["/admin/dispatch/jobs/:id","/admin/dispatch/techs/:id"],"query":[]},
