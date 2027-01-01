@@ -268,8 +268,7 @@ async function sendLifecycleTemplate({
   expectedRecipientDigest = undefined,
   // An invoice whose live ownership is re-judged at the provider handoff: a Bill-To assigned through the customer default or the
   // scheduled service leaves invoices.payer_id null, so a payer-owned (or unverifiable) invoice sends nothing.
-  payerOwnershipInvoiceId,
-  stillWanted, // A payment plan's own last look, asked beside that one.
+  payerOwnershipInvoiceId, stillWanted, // the second: a payment plan's own last look
 }) {
   const customer = await loadCustomer(customerId);
   if (!customer) return { ok: false, skipped: true, reason: 'customer_not_found',
