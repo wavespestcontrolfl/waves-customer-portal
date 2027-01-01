@@ -153,7 +153,7 @@ const TS_COPY = Object.freeze({
   // Two cards share the fertilizer icon and two the insect icon: `key` is the icon, so the page keys a card by its label.
   treatments: Object.freeze([
     { key: 'inspection', label: 'Inspection', text: 'Every palm, bed and tree, each visit; some visits are inspection only.' },
-    { key: 'feeding', label: 'Palm fertilizer', text: 'Slow-release, spread under the whole canopy, 3 or 4 times a year depending on the plan.' },
+    { key: 'feeding', label: 'Palm fertilizer', text: 'Slow-release, spread under the whole canopy, 3 times a year.' },
     { key: 'feeding', label: 'Shrub fertilizer', text: 'Slow-release and never routine: only for a documented plant or site need, up to twice a year in spring and late fall, below the bag’s amount to stay inside the county nitrogen limit.' },
     { key: 'micros', label: 'Micronutrients', text: 'Iron, manganese or soil acidifier, only where a shortage shows.' },
     { key: 'insects', label: 'Insect and mite control', text: 'Sprays on live finds, matched to the life stage. Root-zone (neonicotinoid) treatments only where the same pest has come back, within a yearly limit.' },
