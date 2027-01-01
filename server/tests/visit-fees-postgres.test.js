@@ -254,6 +254,22 @@ postgres('the fee of a visit (live Postgres)', () => {
       expect(await read()).toEqual([40]);
     });
 
+    it.each(['refunded', 'disputed'])('keeps its fee when the payment is %s and the bill is a draft again', async (status) => {
+      const { on, payment } = await statement('card');
+      await on(await visit('2026-12-01', 50), 50);
+      await payment({ amount: 50, fee: 1.8 });
+      await trx('payments').update({ status });
+      await trx('payer_statements').update({ status: 'sent', paid_at: null });
+      await trx('invoices').update({ status: 'draft', paid_at: null });
+      expect(await read()).toEqual([180]);
+    });
+
+    it('has no fee while it waits on a statement nobody paid', async () => {
+      const { on } = await statement(null);
+      await on(await visit('2026-12-01', 50), 50, { status: 'draft' });
+      expect(await read()).toEqual([0]);
+    });
+
     it.each([
       ['not known while Stripe has not reported it', 'card', { amount: 50, fee: null }, 'not known'],
       ['not known with no charge on file', 'card', null, 'not known'],

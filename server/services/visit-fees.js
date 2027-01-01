@@ -121,7 +121,8 @@ async function feesByVisit(db, rows) {
   const loaded = await db('invoices').whereIn('customer_id', customerIds).orWhereIn('payer_statement_id', db('invoices').whereIn('customer_id', customerIds).whereNotNull('payer_statement_id').select('payer_statement_id')).orderBy('id')
     .select(...FIRST_APPLICATION_READS.invoice, 'invoice_number', 'payment_method', 'service_record_id', 'annual_prepay_term_id', 'stripe_payment_intent_id', 'payer_statement_id', 'total');
   const customers = new Set(customerIds);
-  const invoices = loaded.filter((invoice) => customers.has(invoice.customer_id) && !DEAD_BILL.includes(invoice.status));
+  // A bill on a statement waits as a draft, and is one again once the statement's payment is refunded or disputed: what Stripe kept of it stays a cost.
+  const invoices = loaded.filter(({ customer_id: customerId, status, payer_statement_id: onOne }) => customers.has(customerId) && (!DEAD_BILL.includes(status) || (status === 'draft' && onOne)));
   const statementIds = [...new Set(invoices.map((invoice) => invoice.payer_statement_id).filter(Boolean))];
   const methods = new Map((await db('payer_statements').whereIn('id', statementIds).select('id', 'payment_method')).map((row) => [row.id, row.payment_method]));
   for (const invoice of invoices) invoice.statement_method = methods.get(invoice.payer_statement_id);
