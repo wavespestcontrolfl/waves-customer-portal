@@ -148,6 +148,18 @@ postgres('the automatic pay screen', () => {
     await expect(screen.releaseWeek('2026-09-07', { token }, ADMIN, { now: WED })).rejects.toMatchObject({ status: 404 });
   });
 
+  it('someone Bank Import shows as already paid is out, so there is nothing to hold or release', async () => {
+    await ready();
+    await tick(TUE);
+    const { run_id: runId, token } = await week();
+    await require('../services/payroll-runs').finalizeRun(runId, { token }, null, trx);
+    const check = await trx('payroll_checks').where({ run_id: runId }).first('id');
+    await trx('bank_transactions').insert({
+      account_label: 'qa', account_type: 'bank', txn_date: '2026-09-22', description: 'QA transfer', amount: '1.00', direction: 'debit', row_hash: randomUUID(), matched_payroll_check_id: check.id,
+    });
+    expect((await look()).week).toMatchObject({ canHold: false, canRelease: false, checks: [{ out: true }] });
+  });
+
   it('asks for a new OK when the bank details or the recipient change, and the OK is of what Mercury shows now', async () => {
     await ready();
     await tick(TUE);

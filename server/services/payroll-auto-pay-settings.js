@@ -10,7 +10,7 @@ const { PayrollError } = require('./payroll-w4');
 const { recordAuditEvent } = require('./audit-log');
 const { lockPayrollMutations } = require('./payroll-lock');
 const { createClient } = require('./mercury-client');
-const { ENV_CEILINGS, autoPayMode, limitsOf } = require('./payroll-direct-pay');
+const { ENV_CEILINGS, autoPayMode, bankPaid, limitsOf } = require('./payroll-direct-pay');
 const { calendarFor, holdWeek, lastWeek, snapshot } = require('./payroll-auto-pay');
 const { money } = require('./payroll-auto-pay-alerts');
 const { dateOnlyString } = require('../utils/date-only');
@@ -52,7 +52,8 @@ async function weekView(conn, week, now) {
   const open = await openRunOf(conn, weekStart);
   const run = open && await payrollRuns.getRun(open.id, conn);
   const out = new Set((await conn('payroll_payments').where({ week_start: weekStart }).whereRaw("(path <> 'direct' OR claimed_at IS NOT NULL)").select('technician_id')).map((row) => row.technician_id));
-  const checks = run ? snapshot(run).map((check) => ({ ...check, out: out.has(check.technicianId) })) : [];
+  const inBank = new Set((await bankPaid(conn, run ? run.checks.map((check) => check.id) : [])).map((row) => row.id));
+  const checks = run ? snapshot(run).map((check, i) => ({ ...check, out: out.has(check.technicianId) || inBank.has(run.checks[i].id) })) : [];
   const left = checks.some((check) => check.sends && !check.out);
   // Release is offered only when it is all that is missing: any other problem would still stop the pay.
   const waits = (week.held_at || week.problems.length) && week.problems.every(({ key }) => RELEASES.test(key));

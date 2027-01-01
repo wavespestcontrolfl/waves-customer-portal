@@ -21,7 +21,7 @@ const { lockPayrollMutations } = require('./payroll-lock');
 const { approveBy, dayLabel, insertQueued } = require('./payroll-mercury');
 const { raiseKeyAlert } = require('./payroll-mercury-alerts');
 const { createClient, createSendClient } = require('./mercury-client');
-const { autoPayMode, limitsOf, recipientProblem, sendDirectPayment } = require('./payroll-direct-pay');
+const { autoPayMode, bankPaid, limitsOf, recipientProblem, sendDirectPayment } = require('./payroll-direct-pay');
 const { previousBusinessDayIrs, rollIrs } = require('./payroll-tax-calendar');
 const { openAdminAlertMetadata } = require('./admin-alert-episodes');
 const { AUTO_NOTE } = require('./timesheet-auto-approve');
@@ -198,7 +198,9 @@ async function balanceProblems({ sendClient, payDay }, cents) {
 // What already happened with each paycheck of the run, and what is left to send.
 async function progressOf({ conn, weekStart }, view) {
   const rows = await conn('payroll_payments').where({ week_start: weekStart }).select('technician_id', 'path', 'state', 'claimed_at');
-  const checks = snapshot(view).filter((check) => check.sends);
+  const inBank = new Set((await bankPaid(conn, view.checks.map((check) => check.id))).map((row) => row.id));
+  const paid = new Set(view.checks.filter((check) => inBank.has(check.id)).map((check) => check.technicianId));
+  const checks = snapshot(view).filter((check) => check.sends && !paid.has(check.technicianId));
   const of = (check, test) => rows.some((row) => row.technician_id === check.technicianId && test(row));
   const left = checks.filter((check) => !of(check, (row) => row.claimed_at));
   // Taken, and not known to be out: failed, came back, or no answer yet. A paper check settles it.
@@ -275,7 +277,7 @@ async function sendWeek(ctx, view, left) {
   }
   for (const id of await queueRows(ctx, final, left)) {
     const result = await sendDirectPayment(id, ctx);
-    if (result.state === 'approved' || result.reason === 'already_taken') continue;
+    if (result.state === 'approved' || ['already_taken', 'already_paid'].includes(result.reason)) continue;
     // Refused before it was sent, or sent with no clear yes: the rest waits. Why is asked again from the saved rows.
     logger.warn(`[payroll-auto-pay] stopped at a payment: ${result.reason || result.state}`);
     const now = await sendProblems({ ...ctx, week: await ctx.conn('payroll_auto_pay_weeks').where({ week_start: ctx.weekStart }).first() }, final);
@@ -311,13 +313,15 @@ async function passWeek(ctx) {
   return [];
 }
 
-// Employees with hours or a paycheck for the week, and no payment on its way or made. A paper check counts once its number is in.
+// Employees with hours or a paycheck for the week, and no payment on its way or made. A paper check counts once its number
+// is in, and a payment made outside the portal once Bank Import has linked it.
 async function unpaidNames(conn, weekStart) {
   const rows = await conn('technicians as t').where('t.employment_type', 'w2').whereRaw(`(EXISTS (SELECT 1 FROM time_entries e
       WHERE e.technician_id = t.id AND e.entry_type = 'shift' AND e.status <> 'voided' AND ${STAFF_WORK_DATE_SQL} BETWEEN ?::date AND ?::date)
     OR EXISTS (SELECT 1 FROM payroll_checks c WHERE c.technician_id = t.id AND c.week_start = ? AND c.status <> 'voided' AND c.net_cents > 0))
     AND NOT EXISTS (SELECT 1 FROM payroll_payments p WHERE p.technician_id = t.id AND p.week_start = ? AND p.state IN ('requested', 'approved', 'sent', 'paper'))
-    AND NOT EXISTS (SELECT 1 FROM payroll_checks c WHERE c.technician_id = t.id AND c.week_start = ? AND c.status = 'finalized' AND (c.check_number IS NOT NULL OR c.net_cents = 0))`,
+    AND NOT EXISTS (SELECT 1 FROM payroll_checks c LEFT JOIN bank_transactions b ON b.matched_payroll_check_id = c.id
+      WHERE c.technician_id = t.id AND c.week_start = ? AND c.status = 'finalized' AND (c.check_number IS NOT NULL OR c.net_cents = 0 OR b.id IS NOT NULL))`,
   [weekStart, addStaffWorkDays(weekStart, 6), weekStart, weekStart, weekStart]).orderBy('t.name').select('t.name');
   return rows.map((row) => row.name);
 }
@@ -352,7 +356,7 @@ async function runTick({ now = new Date(), conn = db, ...clients } = {}) {
     problems = [problem('error', 'tell Claude automatic pay failed', 'The pay job hit an error, so check that last week is paid.')];
   }
   await conn('payroll_auto_pay_weeks').where({ week_start: weekStart }).update({ problems: JSON.stringify(problems.map(({ key, name, why }) => ({ key, name, why }))), updated_at: now });
-  await bells.syncProblems({ weekStart, today, problems, conn });
+  await bells.syncProblems({ weekStart, today, problems, before: ctx.week.problems, conn });
   return problems;
 }
 

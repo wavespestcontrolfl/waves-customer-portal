@@ -20,6 +20,7 @@ const { sendDirectPayment } = require('../services/payroll-direct-pay');
 const poller = require('../services/payroll-mercury-poller');
 const payrollRuns = require('../services/payroll-runs');
 const mercury = require('../services/payroll-mercury');
+const approval = require('../services/timesheet-approval');
 const { parseETDateTime } = require('../utils/datetime-et');
 
 jest.setTimeout(60000);
@@ -173,6 +174,21 @@ postgres('automatic paychecks', () => {
       expect(bells[0].detail).toMatch(/35\.00 hours/);
       expect(await tick(WED)).toEqual([]);
       expect(send.sendPayment).toHaveBeenCalledTimes(1);
+    });
+
+    it('numbers that change and change back ring again, so an open notice with Hold stands before pay leaves', async () => {
+      const [id] = await staff();
+      const change = async (minutes, now) => {
+        await trx('time_weekly_summary').where({ technician_id: id }).update({ regular_minutes: minutes });
+        expect(await tick(at(now))).toEqual([]);
+        const bells = await openBells();
+        expect(bells.map((bell) => bell.detail)).toEqual([expect.stringMatching(new RegExp(`${(minutes / 60).toFixed(2)} hours`))]);
+      };
+      await tick(TUE);
+      await change('2100.00', '2026-09-22T10:11');
+      await change('2400.00', '2026-09-22T11:11');
+      await tick(at('2026-09-22T11:26'));
+      expect(await openBells()).toHaveLength(1);
     });
 
     it('a notice first given on the send day waits for the next day', async () => {
@@ -420,6 +436,21 @@ postgres('automatic paychecks', () => {
       expect(send.sendPayment).toHaveBeenCalledTimes(1);
     });
 
+    it('a problem that comes back the same day rings again; one that stays rings once, also after Done', async () => {
+      await staff();
+      send.getBalance.mockResolvedValue({ availableCents: 1 });
+      await tick(TUE);
+      await trx('notifications').where({ category: 'payroll' }).update({ done_at: trx.fn.now() });
+      await tick(at('2026-09-22T08:26'));
+      const low = async () => (await openBells()).filter((bell) => bell.metadata.dedupeKey.includes(':balance:')).length;
+      expect(await low()).toBe(0);
+      send.getBalance.mockResolvedValue({ availableCents: 1000000 });
+      await tick(at('2026-09-22T08:41'));
+      send.getBalance.mockResolvedValue({ availableCents: 1 });
+      await tick(at('2026-09-22T08:56'));
+      expect(await low()).toBe(1);
+    });
+
     it('a paycheck above 1.5 times the median of the last four, once there are four', async () => {
       const [id] = await staff();
       const past = async (weekStart, minutes) => {
@@ -467,6 +498,41 @@ postgres('automatic paychecks', () => {
       expect(await refused(() => insert('direct'))).toMatchObject({ status: 409 });
       await trx('payroll_payments').where({ id: row.id }).update({ state: 'sent' });
       expect(await refused(() => insert('approval'))).toMatchObject({ status: 409 });
+    });
+
+    describe('a paycheck Bank Import linked to a payment made outside the portal', () => {
+      const link = (checkId) => trx('bank_transactions').insert({
+        account_label: 'qa', account_type: 'bank', txn_date: '2026-09-22', description: 'QA transfer', amount: '1.00', direction: 'debit', row_hash: randomUUID(), matched_payroll_check_id: checkId,
+      });
+      const finalRun = async () => {
+        await staff('Sample Alpha', 'Sample Beta');
+        await tick(TUE);
+        const run = await trx('payroll_runs').where({ week_start: WEEK }).first('id');
+        await payrollRuns.finalizeRun(run.id, { token: (await week()).token }, null, trx);
+        return trx('payroll_checks').where({ run_id: run.id }).orderBy('employee_name');
+      };
+
+      it('is not sent, and the other one is', async () => {
+        const [paid, other] = await finalRun();
+        await link(paid.id);
+        expect(await tick(WED)).toEqual([]);
+        expect(send.sendPayment).toHaveBeenCalledTimes(1);
+        expect((await payments()).map((row) => row.check_id)).toEqual([other.id]);
+        expect(await tick(at('2026-09-24T16:11'))).toEqual([]);
+      });
+
+      it('linked while the pass runs: the claim sees it, and the rest still goes', async () => {
+        const [first, second] = await finalRun();
+        let linked;
+        read.recipientFingerprint.mockImplementation(async () => {
+          if (!linked && (await payments()).length) linked = (await link(first.id)) && first.id;
+          return { name: 'Sample', status: 'active', fingerprint: 'salt:same' };
+        });
+        expect(await tick(WED)).toEqual([]);
+        expect(linked).toBe(first.id);
+        expect((await payments()).filter((row) => row.claimed_at).map((row) => row.check_id)).toEqual([second.id]);
+        expect(send.sendPayment).toHaveBeenCalledTimes(1);
+      });
     });
 
     it('a payment the owner started by hand keeps the job from sending', async () => {
@@ -541,6 +607,18 @@ postgres('automatic paychecks', () => {
       expect(problems[0].why).toBe(`Wed, Sep 16 has ${what}, so no pay goes out until the week is approved.`);
       expect((await week()).noticed_at).toBeNull();
       expect((await trx('time_weekly_summary').where({ technician_id: id }).first())?.status).not.toBe('approved');
+    });
+
+    it.each([undefined, 'look again'])('a week the office opened again is theirs to approve (reason: %s)', async (reason) => {
+      const id = await tech('Sample Alpha');
+      await shift(id, MON);
+      await tick(TUE);
+      const { reviewToken } = await approval.getWeekDetail(id, WEEK);
+      await approval.unlockWeek({ technicianId: id, weekStart: WEEK, adminId: ADMIN, reason, reviewToken });
+      const problems = await tick(WED);
+      expect(keys(problems)).toContain('hours');
+      expect(problems[0].why).toMatch(/hours the office opened again/);
+      expect(send.sendPayment).not.toHaveBeenCalled();
     });
 
     it.each(['missed-time', 'truck-start'])('an open %s alert holds the week', async (kind) => {
