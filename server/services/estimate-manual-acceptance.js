@@ -1224,10 +1224,13 @@ async function winCommercialProposal(trx, updatedEstimate) {
 
 // What the bar card's pins ask of the conversion itself. With "no linked
 // visit" pinned, the converter's own reservation read refuses a row linked
-// since (booking.js links outside this accept's locks). A carded accept (the
+// since (booking.js links outside this accept's locks). A pinned accept (the
 // dry run or an `expected`) also fails closed when the add-on classifier
-// cannot read its evidence, hands the converter the effect log to fill, and
-// runs it through the side-effect gate (estimate-accept-effects.js).
+// cannot read its evidence. Only the bar's own card (its dry run, or an
+// `expected` with an effectsKey) hands the converter the effect log and runs
+// it through the side-effect gate (estimate-accept-effects.js), which refuses
+// an accept that makes an invoice. A call card pins rows but not effects, and
+// its annual prepay accept has to make the draft invoice.
 function cardConvertOptions(ctx) {
   const { expected, dryRun } = ctx;
   if (!dryRun && !expected) return {};
@@ -1235,8 +1238,8 @@ function cardConvertOptions(ctx) {
     strictAddOnClassification: true,
     // ONE context for everything the conversion does outside the transaction:
     // a dry run records it and does none of it; the carded real run records
-    // the same list and does it. Absent on the page button.
-    sideEffects: AcceptEffects.createSideEffectGate({ dryRun: dryRun === true, log: ctx.effects }),
+    // the same list and does it. Absent on the page button and the call cards.
+    ...(dryRun || 'effectsKey' in expected ? { sideEffects: AcceptEffects.createSideEffectGate({ dryRun: dryRun === true, log: ctx.effects }) } : {}),
     ...(dryRun || expected.noLinkedVisits === true ? { refuseLinkedVisits: true } : {}),
     ...(ctx.effects.enabled ? { effectLog: ctx.convertLog } : {}),
   };
