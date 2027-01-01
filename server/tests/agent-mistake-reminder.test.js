@@ -1,5 +1,6 @@
 const { spawnSync } = require('child_process');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
@@ -24,7 +25,14 @@ test.each([
   ['a message from another chat', '<cross-session-message from-session="x">You are wrong'],
   ['a command', '/clear'],
   ['nothing', '  '],
-])('%s gets no reminder', (_, prompt) => expect(reminderFor(prompt)).toBe(''));
+])('%s gets no reminder', (_, prompt) => expect(reminderFor({ prompt })).toBe(''));
+
+test('the line says how full the chat is, as a percentage only', () => {
+  const transcript = path.join(fs.mkdtempSync(path.join(os.tmpdir(), 'reminder-')), 'chat.jsonl');
+  fs.writeFileSync(transcript, JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 252000 } } }));
+  expect(reminderFor({ prompt: 'No, that is wrong.', transcript_path: transcript })).toContain('`Mistake: <kind> (chat 63% full)`');
+  expect(reminderFor({ prompt: 'No, that is wrong.', transcript_path: '/no/such/file' })).toContain('`Mistake: <kind>`');
+});
 
 test('input it cannot read never holds up a message', () => {
   expect(run('not json')).toMatchObject({ status: 0, stdout: '' });

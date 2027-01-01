@@ -114,6 +114,11 @@
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-proof-check.js\"",
             "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-room-check.js\"",
+            "timeout": 10
           }
         ]
       }
