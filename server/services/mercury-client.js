@@ -92,22 +92,18 @@ async function exchange(fetchImpl, url, options, timeoutMs) {
 
 // The one door to the network for a key: GET anywhere, POST only to the one path the client was made for.
 function doorFor(config, postPath, { fetchImpl, timeoutMs }) {
-  return async function send(method, path, { query = null, body = null } = {}) {
+  return async function send(method, path, { query = {}, body = null } = {}) {
     if (!config) throw new MercuryError('not_configured');
     if (method !== 'GET' && !(method === 'POST' && postPath.test(path))) {
       throw new MercuryError('rejected', { code: 'method_not_allowed' });
     }
     const url = new URL(`${config.base}${path}`);
-    for (const [key, value] of Object.entries(query || {})) if (value != null) url.searchParams.set(key, String(value));
-    const { status, parsed } = await exchange(fetchImpl, url.toString(), {
-      method,
-      headers: {
-        Authorization: `Bearer ${config.token}`,
-        Accept: 'application/json',
-        ...(body ? { 'Content-Type': 'application/json' } : {}),
-      },
-      ...(body ? { body: JSON.stringify(body) } : {}),
-    }, timeoutMs);
+    for (const [key, value] of Object.entries(query)) if (value != null) url.searchParams.set(key, String(value));
+    const headers = { Authorization: `Bearer ${config.token}`, Accept: 'application/json' };
+    const options = body
+      ? { method, headers: { ...headers, 'Content-Type': 'application/json' }, body: JSON.stringify(body) }
+      : { method, headers };
+    const { status, parsed } = await exchange(fetchImpl, url.toString(), options, timeoutMs);
     if (status < 200 || status >= 300) throw errorFor(status, parsed);
     if (parsed === null || typeof parsed !== 'object') throw new MercuryError('unknown', { status });
     return parsed;

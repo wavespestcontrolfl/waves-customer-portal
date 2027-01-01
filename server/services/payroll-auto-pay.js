@@ -34,9 +34,12 @@ const CUTOFF = '15:00';
 const LONG_SHIFT_MINUTES = 12 * 60;
 const ODD_TIMES = 1.5;
 const ODD_NEEDS = 4;
+const WATCH_HOURS = { 3: 12, 4: 9 }; // Wednesday noon, Thursday 9 AM
 const { money } = bells;
 const lastWeek = (today) => addStaffWorkDays(staffWeekStartForWorkDate(today), -7);
 const earlier = (a, b) => (a < b ? a : b);
+// One thing that stops pay: its bell's words, and a key that names it.
+const problem = (key, action, why, extra = {}) => ({ key, action, why, ...extra });
 
 // ---- Days
 
@@ -117,19 +120,19 @@ const snapshot = (view) => view.checks.map((check) => ({
   hours: (Number(check.regularHours) + Number(check.overtimeHours) + Number(check.ptoHours || 0) + Number(check.holidayHours || 0)).toFixed(2),
 }));
 
-// Last week's run, drafted or brought up to date: { view } (null when nobody has pay) or { problem }.
+// Last week's run, drafted or brought up to date: { view, problems }. No view: nobody has pay, or the week is not ours.
 async function readyRun({ conn, weekStart }) {
   const runs = await conn('payroll_runs').where({ week_start: weekStart }).select('id', 'status', 'finalized_at');
   const open = runs.find((run) => run.status !== 'voided');
   if (runs.some((run) => run.status === 'voided' && (run.finalized_at || !open))) {
-    return { problem: { key: 'voided', action: 'pay a voided pay run by hand', why: 'A pay run for last week was voided, so the portal does not pay that week by itself.' } };
+    return { problems: [problem('voided', 'pay a voided pay run by hand', 'A pay run for last week was voided, so the portal does not pay that week by itself.')] };
   }
   try {
     let view = open ? await payrollRuns.getRun(open.id, conn) : await payrollRuns.draftRun({ weekStart }, null, conn);
     if (view.stale) view = await payrollRuns.recomputeRun(view.id, null, conn);
-    return { view };
+    return { view, problems: [] };
   } catch (err) {
-    if (err instanceof PayrollError && err.status === 409 && !open) return { view: null };
+    if (err instanceof PayrollError && err.status === 409 && !open) return { problems: [] };
     throw err;
   }
 }
@@ -143,8 +146,6 @@ function runProblems(view, { calendar, hoursWaiting }) {
 }
 
 // ---- What stops a send
-
-const problem = (key, action, why, extra = {}) => ({ key, action, why, ...extra });
 
 function settingProblems({ settings, week, limits, checks }) {
   const total = checks.reduce((sum, check) => sum + check.netCents, 0);
@@ -279,20 +280,27 @@ async function sendWeek(ctx, view, left) {
   return [];
 }
 
+// A notice is due when none was given, or when the numbers moved while there is still a day before the send. Pure.
+const noticeDue = ({ week, today, calendar }, view) => !week.noticed_at
+  || (today < calendar.sendOn && view.status === 'draft' && view.token !== week.token);
+
+// Pay may leave on the send day once the notice is a day old, or the owner released these numbers. Pure.
+const mayGo = ({ week, today, calendar, released }) => Boolean(week.noticed_at) && today >= calendar.sendOn
+  && (released || etDateString(new Date(week.noticed_at)) < today);
+
 async function passWeek(ctx) {
-  const { conn, weekStart, calendar, today, now } = ctx;
+  const { conn, weekStart, calendar, now } = ctx;
   const hours = await settleHours(ctx);
-  const { view, problem: runProblem } = await readyRun(ctx);
-  if (!view) return [...hours, ...(runProblem ? [runProblem] : [])];
+  const run = await readyRun(ctx);
+  const { view } = run;
+  if (!view) return [...hours, ...run.problems];
   const unready = [...hours, ...runProblems(view, { calendar, hoursWaiting: new Set(hours.map((one) => one.key)) })];
-  const numbersMoved = view.status === 'draft' && view.token !== ctx.week.token;
-  if (!unready.length && view.checks.length && (!ctx.week.noticed_at || (numbersMoved && today < calendar.sendOn))) {
-    ctx.week = { ...ctx.week, ...await giveNotice(ctx, view) };
-  }
-  ctx.released = Boolean(ctx.week.released_at && ctx.week.noticed_at);
-  const { left, problems } = await sendProblems(ctx, view);
-  const mayGo = today >= calendar.sendOn && ctx.week.noticed_at && (ctx.released || etDateString(new Date(ctx.week.noticed_at)) < today);
-  if (unready.length || problems.length || !left.length || !mayGo) return [...unready, ...problems];
+  if (!unready.length && view.checks.length && noticeDue(ctx, view)) ctx.week = { ...ctx.week, ...await giveNotice(ctx, view) };
+  ctx.released = Boolean(ctx.week.released_at);
+  const sending = await sendProblems(ctx, view);
+  const { left } = sending;
+  const problems = [...unready, ...sending.problems];
+  if (problems.length || !left.length || !mayGo(ctx)) return problems;
   if (ctx.mode === 'live') return sendWeek(ctx, view, left);
   await conn('payroll_auto_pay_weeks').where({ week_start: weekStart }).whereNull('shadow_result').update({ shadow_result: JSON.stringify({ at: now, checks: left }) });
   return [];
@@ -348,14 +356,13 @@ async function runTick({ now = new Date(), conn = db, ...clients } = {}) {
 async function runWatchdog({ now = new Date(), conn = db, ...clients } = {}) {
   const { mode, sendClient, today, weekStart, calendar, payDay } = contextAt(now, conn, clients);
   const { hour } = etParts(now);
-  const weekday = new Date(`${today}T12:00:00Z`).getUTCDay();
   if (mode === 'off') return null;
-  if (hour === 9 && sendClient.configured) await sendClient.getBalance().catch((err) => (err.kind === 'auth' ? raiseKeyAlert({ kind: 'direct' }) : null));
-  if (!((weekday === 3 && hour === 12) || (weekday === 4 && hour === 9)) || today < calendar.noticeOn) return null;
+  if (hour === 9) await sendClient.getBalance().catch((err) => (err.kind === 'auth' ? raiseKeyAlert({ kind: 'direct' }) : null));
+  if (WATCH_HOURS[new Date(`${today}T12:00:00Z`).getUTCDay()] !== hour) return null;
   const names = await unpaidNames(conn, weekStart);
-  const week = await conn('payroll_auto_pay_weeks').where({ week_start: weekStart }).first('noticed_at');
-  if (!names.length || (week?.noticed_at && today < calendar.sendOn)) return [];
-  const why = week?.noticed_at ? `Nothing has gone out yet for pay day ${payDay}.` : `The notice for pay day ${payDay} never came, so nothing has gone out.`;
+  const noticed = Boolean(await conn('payroll_auto_pay_weeks').where({ week_start: weekStart }).whereNotNull('noticed_at').first('week_start'));
+  if (!names.length || (noticed && today < calendar.sendOn)) return [];
+  const why = noticed ? `Nothing has gone out yet for pay day ${payDay}.` : `The notice for pay day ${payDay} never came, so nothing has gone out.`;
   await bells.raiseWatchdog({ weekStart, today, names, why });
   return names;
 }

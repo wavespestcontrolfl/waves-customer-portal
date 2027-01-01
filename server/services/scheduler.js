@@ -1274,6 +1274,25 @@ async function runThreeMinuteRescueTick() {
   }
 }
 
+async function runPayrollMercuryTick() {
+  const gates = require('../config/feature-gates');
+  if (!(typeof gates.payrollLive === 'function' && gates.payrollLive())) return;
+  if (!(typeof gates.payrollMercuryStatusLive === 'function' && gates.payrollMercuryStatusLive())) return;
+  try {
+    await runExclusive('payroll-mercury-poll', () => require('./payroll-mercury-poller').pollPayments());
+  } catch (err) {
+    logger.error(`[payroll-mercury-poller] tick failed: ${err.message}`);
+  }
+  // Automatic paychecks (owner 2027-01-01; GATE_PAYROLL_AUTO_PAY, off by default), after the poll so each pass sees
+  // what Mercury already answered. 8 AM ET from the notice day to pay day; any other time it reads nothing.
+  if (!(typeof gates.payrollAutoPayMode === 'function' && gates.payrollAutoPayMode() !== 'off')) return;
+  try {
+    await runExclusive('payroll-auto-pay', () => require('./payroll-auto-pay').runTick());
+  } catch (err) {
+    logger.error(`[payroll-auto-pay] tick failed: ${err.message}`);
+  }
+}
+
 async function runDaytimeHourlyAlertsTick() {
   try {
     await runExclusive('report-only-payment-alert', async () => {
@@ -1727,24 +1746,8 @@ function initScheduledJobs() {
   // it moves each open payroll payment on from Mercury's answers and rings the payroll bells; it never makes or
   // repeats a payment request. Gates (GATE_PAYROLL and GATE_PAYROLL_MERCURY_STATUS) read per tick, so a flip
   // needs no restart; off = no Mercury call at all. Sends nothing to a customer or staff member.
-  cron.schedule('11,26,41,56 * * * *', async () => {
-    const gates = require('../config/feature-gates');
-    if (!(typeof gates.payrollLive === 'function' && gates.payrollLive())) return;
-    if (!(typeof gates.payrollMercuryStatusLive === 'function' && gates.payrollMercuryStatusLive())) return;
-    try {
-      await runExclusive('payroll-mercury-poll', () => require('./payroll-mercury-poller').pollPayments());
-    } catch (err) {
-      logger.error(`[payroll-mercury-poller] tick failed: ${err.message}`);
-    }
-    // Automatic paychecks (owner 2027-01-01; GATE_PAYROLL_AUTO_PAY, off by default), after the poll so each pass sees
-    // what Mercury already answered. 8 AM ET from the notice day to pay day; any other time it reads nothing.
-    if (!(typeof gates.payrollAutoPayMode === 'function' && gates.payrollAutoPayMode() !== 'off')) return;
-    try {
-      await runExclusive('payroll-auto-pay', () => require('./payroll-auto-pay').runTick());
-    } catch (err) {
-      logger.error(`[payroll-auto-pay] tick failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
+  // Then the automatic paychecks (GATE_PAYROLL_AUTO_PAY): see runPayrollMercuryTick.
+  cron.schedule('11,26,41,56 * * * *', runPayrollMercuryTick, { timezone: 'America/New_York' });
 
   // DAILY 12:07 AM ET — due pay rate steps (owner 2026-11-05: $23.00, then $25 in the first full pay week after day 90; every
   // step whose Monday has come, not only today's; no gate), then the draft of last week's pay run (GATE_PAYROLL). No message to anyone.
