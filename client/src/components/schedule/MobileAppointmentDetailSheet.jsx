@@ -4,8 +4,7 @@
 //   X · Edit header · Review & checkout CTA · Customer (chevron to Customer 360)
 //   · Services and items · Date and time · Location (map deep-link) ·
 //   Appointment note (editable) · Booked on <date> footer ·
-//   Cancel appointment / No treatment needed / Quick Move Appointment /
-//   Book next appointment.
+//   Cancel appointment / No treatment needed / Move / Book next.
 //
 // Review & checkout  → opens MobileCheckoutSheet (pricing review
 //                      → MobilePaymentSheet → Tap to Pay / Cash / etc.).
@@ -966,9 +965,6 @@ export default function MobileAppointmentDetailSheet({
                 <div className="text-zinc-900" style={{ fontSize: 16 }}>
                   {addon.serviceName || 'Service add-on'}
                 </div>
-                <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 2 }}>
-                  Add-on service
-                </div>
               </div>
               <div className="u-nums text-zinc-900 font-bold" style={{ fontSize: 16 }}>
                 ${(prepaidCovered ? 0 : Number(addon.estimatedPrice || 0)).toFixed(2)}
@@ -1199,7 +1195,7 @@ export default function MobileAppointmentDetailSheet({
               className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
               style={{ padding: '14px 12px', fontSize: 15 }}
             >
-              Quick Move Appointment
+              Move
             </button>
           )}
           {adminActions && (
@@ -1210,7 +1206,7 @@ export default function MobileAppointmentDetailSheet({
               className={buttonStyles({ density: 'comfortable', className: 'w-full' })}
               style={{ padding: '14px 12px', fontSize: 15 }}
             >
-              Book next appointment
+              Book next
             </button>
           )}
         </section>
@@ -1272,9 +1268,6 @@ function NewCallerLinkPanel({ serviceId, onLinked }) {
     <section className="mt-4 rounded-[14px] border border-[var(--border-default,#d7e4ef)] bg-[var(--surface-primary,white)] p-4" aria-label="Link customer">
       <div className="text-zinc-900 font-medium" style={{ fontSize: 20, marginBottom: 10 }}>
         Customer
-      </div>
-      <div className="text-ink-secondary" style={{ fontSize: 14 }}>
-        New caller: no customer is linked yet. The call-recording agent links one after the call, or you can link it here.
       </div>
       {!open ? (
         <button
