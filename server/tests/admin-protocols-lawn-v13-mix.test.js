@@ -3,6 +3,8 @@
 // default, and derives a lb_n row from the visit's N target. Real handler and
 // plan engine; stored protocol context, catalog and calibration are fixtures.
 jest.mock('../models/db', () => jest.fn());
+// The May Tetrino line left the live recipe (owner 2027-01-01); its code is still tested here.
+jest.mock('../config/lawn-protocol-v13.json', () => require('./helpers/lawn-v13-with-tetrino'));
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: jest.fn(), requireAdmin: jest.fn(), requireTechOrAdmin: jest.fn(),
 }));

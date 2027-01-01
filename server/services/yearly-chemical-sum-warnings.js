@@ -8,7 +8,8 @@
  * shared active-ingredient rows in product_limits:
  *   1. Turf bifenthrin 7.9% (LESCO Crosscheck Plus EPA 10404-120 + Atticus
  *      Talak 7.9 F EPA 91234-145): 0.23 lb ai/acre/yr = 1.0 fl oz / 1,000 sq ft
- *      per calendar year, excluding structural pest / mosquito / non-turf sprays.
+ *      per calendar year, excluding structural pest / mosquito / non-turf sprays. A lawn spot or fire ant mound recorded in ounces
+ *      with no area counts over the whole lawn.
  *   2. Combined sulfentrazone (Blindside 101563-327 / 279-3411 at 0.23 oz/1,000,
  *      Dismiss 101563-284 / 279-3295 at 0.2755 fl oz/1,000, Dismiss NXT
  *      101563-315 / 279-3459 at 0.35 fl oz/1,000): 0.375 lb ai/acre/yr shared
@@ -52,6 +53,8 @@ const TURF_BIFENTHRIN_FAMILY = {
   capSummary: '1.0 fl oz/1,000 sq ft (0.23 lb ai/A/yr)',
   window: 'calendar',
   turfOnly: true,
+  // A lawn spot or a fire ant mound is recorded in ounces, with no area: those ounces count over the whole lawn (owner 2027-01-01).
+  spreadOverLawn: true,
   readsServiceProducts: true,
   members: [
     {
@@ -225,7 +228,7 @@ const BAND_AMOUNT_FAMILIES = [
 
 const FAMILIES = [TURF_BIFENTHRIN_FAMILY, SULFENTRAZONE_FAMILY, SNAPSHOT_ROLLING_FAMILY, ...GENERIC_PAIR_FAMILIES, CELSIUS_AMOUNT_FAMILY, SULFOSULFURON_AMOUNT_FAMILY, ...BAND_AMOUNT_FAMILIES];
 
-const NON_TURF_METHOD_RE = /\b(?:perimeter|crack|crevice|interior|dust|bait|mist|fog|trench|sub[- ]?slab|pre[- ]?slab|inject|injection|void|mound)\b/i;
+const NON_TURF_METHOD_RE = /\b(?:perimeter|crack|crevice|interior|dust|bait|mist|fog|trench|sub[- ]?slab|pre[- ]?slab|inject|injection|void)\b/i;
 const TURF_CONTEXT_RE = /\b(?:lawn|turf|grass|sod|chinch|armyworm|army\s+worm|lawn\s+insect|fire\s+ant\s+yard)\b/i;
 const NON_TURF_CONTEXT_RE = /\b(?:pest\s+control|pest|mosquito|termite|termiticide|wdo|rodent|wildlife|bee|wasp|flea|tick|bed\s*bug|cockroach|roach|tree\s*(?:&|\s)\s*shrub|palm|general\s+pest|quarterly|bi-?monthly|monthly)\b/i;
 const PER_GALLON_UNIT_RE = /\/\s*(?:100\s*)?gal(?:lon)?s?$/i;
@@ -256,10 +259,11 @@ function matchChemicalSumFamily(product) {
 function isNonTurfCheckContext(opts = {}) {
   if (!opts) return false;
   if (opts.nonTurf === true) return true;
-  if (opts.proposed && PER_GALLON_UNIT_RE.test(String(opts.proposed.unit ?? opts.proposed.rateUnit ?? '').trim())) return true;
   const combined = normalizeWords([opts.serviceLine, opts.serviceCategory, opts.serviceKey, opts.serviceType]);
-  if (!combined) return false;
+  // A lawn spot is entered by the gallon too.
   if (TURF_CONTEXT_RE.test(combined)) return false;
+  if (opts.proposed && PER_GALLON_UNIT_RE.test(String(opts.proposed.unit ?? opts.proposed.rateUnit ?? '').trim())) return true;
+  if (!combined) return false;
   return NON_TURF_CONTEXT_RE.test(combined);
 }
 
@@ -410,7 +414,13 @@ async function loadFamilyHistory({ family, customerId, startDay, endDay, databas
   return query;
 }
 
-function tallyShares(rows, family, propertyId) {
+// An amount with no rate and no area, over the lawn's own size.
+function overLawn(row, member, lawnSqft) {
+  const flOz = lawnSqft > 0 ? recordedFlOz(row) : null;
+  return flOz > 0 ? { share: flOz / (lawnSqft / 1000) / member.cap, estimated: false } : null;
+}
+
+function tallyShares(rows, family, propertyId, lawnSqft = null) {
   const entries = [];
   let unsized = 0;
   let estimated = 0;
@@ -418,7 +428,7 @@ function tallyShares(rows, family, propertyId) {
     if (family.turfOnly && isNonTurfApplicationRow(row)) continue;
     const member = matchMember(family, row);
     if (!member) continue;
-    const sized = sizeRowForMember(row, member);
+    const sized = sizeRowForMember(row, member) || overLawn(row, member, lawnSqft);
     if (!sized) {
       unsized += 1;
       continue;
@@ -646,7 +656,7 @@ async function yearlyChemicalSumWarnings({
   }
   const { used, unsized, estimated } = family.closeoutOnly
     ? tallyForRecord(rows, family, opts.propertyId, { recordId: opts.closeout.recordId, day: endDay }, shiftDay)
-    : tallyShares(rows, family, opts.propertyId);
+    : tallyShares(rows, family, opts.propertyId, family.spreadOverLawn ? (await lawnOf(database, customerId, opts.propertyId))?.sqft : null);
   const adds = proposedShareFor(member, opts);
   return [buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote })].filter(Boolean);
 }

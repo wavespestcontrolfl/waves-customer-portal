@@ -8,7 +8,7 @@
  *
  * ONE source for "what was this spot for": the trouble-area type (lawn-trouble-areas.js troubleTypeFor, confirmed by the server's
  * staged sets) decides, and the target follows it. A target is stored only when it agrees with that type:
- *   chinch      the row is a chinch rung the server confirms (Arena always, a shared rung such as Tetrino when the chinch entry
+ *   chinch      the row is a chinch rung the server confirms (Arena or Dylox 420 SL, which are for grubs too, when the chinch entry
  *               opened it): the target is "Southern chinch bugs" with no tap.
  *   take_all    the month's take-all fungicide: only the optional "Take-all root rot" (the program treats mapped take-all
  *               areas preventively, so this module never sets it on its own).

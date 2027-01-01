@@ -450,7 +450,7 @@ function roundMainSteps(round, trackKey, kit) {
 }
 
 // The as-needed steps: the spot rows (secondary lines) of every real month the window covers, read through roundSpotMonth (the
-// St. Augustine green-up exception). The optional fire ant add-on line and the weed mix surfactant are not program steps.
+// St. Augustine green-up exception). The fire ant mounds line and the weed mix surfactant are not program steps.
 function roundAsNeededSteps(round, months, trackKey, kit) {
   const steps = [];
   for (const realMonth of months) {

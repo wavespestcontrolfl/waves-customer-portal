@@ -740,7 +740,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
   const P_ACE = uuid(44);
   const P_DISP = uuid(45);
   const P_ARENA = uuid(46);
-  const P_TETRINO = uuid(47);
+  const P_DYLOX = uuid(47);
   const CONFIRMED = uuid(48);
   const GATES = ['GATE_LAWN_COMPLETION_DEFAULTS', 'GATE_LAWN_PROPERTY_HISTORY', 'GATE_LAWN_SPOT_RULES', 'GATE_LAWN_V13', 'GATE_LAWN_TREATMENT_GUIDE'];
   const row = (id, name, gates, extra = {}) => ({ product: { id, name }, applicationMethod: 'spot_treatment', mix: {}, gates, ...extra });
@@ -762,7 +762,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
     product_id: productId, product_name: name, gates: { trigger }, rate_per_1000: null, rate_unit: 'label_rate', sort_order: 4, month,
     catalog_id: productId, catalog_name: name, catalog_active: true,
   });
-  const STAGED = () => [staged(P_ARENA, 'Test Arena', 'chinch_20_to_25_per_sqft', 4), staged(P_TETRINO, 'Test Tetrino', 'chinch_second_product', 7)];
+  const STAGED = () => [staged(P_ARENA, 'Test Arena', 'chinch_first_product_or_grubs', 4), staged(P_DYLOX, 'Test Dylox', 'chinch_second_product_or_large_grubs', 7)];
   const assessmentRow = (extra = {}) => ({
     id: CONFIRMED, service_id: VISIT, customer_id: 'cust-1', confirmed_by_tech: true, weed_suppression: 100, composite_scores: { drought_stress: 'none' }, ...extra,
   });
@@ -844,7 +844,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
         }),
         note: null,
         // Both rungs are governed by the guide, offered or not.
-        rungIds: [P_ARENA, P_TETRINO],
+        rungIds: [P_ARENA, P_DYLOX],
         blockedIds: [],
         unreadableIds: [],
         // No rung's own limit forbids it: the sheet's search lists both.
@@ -952,20 +952,20 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       v13GateNotes.mockReturnValue([{ key: 'delayWateringHours', severity: 'note', text: 'Delay watering for 24 hours.' }]);
       const ctx = await context(tablesFor());
       expect(ctx.plannedProducts.chinch.item.gateNotes).toEqual(['Delay watering for 24 hours.']);
-      expect(v13GateNotes).toHaveBeenCalledWith({ trigger: 'chinch_20_to_25_per_sqft' }, { monthNumber: 7 });
+      expect(v13GateNotes).toHaveBeenCalledWith({ trigger: 'chinch_first_product_or_grubs' }, { monthNumber: 7 });
     });
 
-    test('Arena at its yearly cap: Tetrino, and the note says so', async () => {
+    test('Arena at its yearly cap: Dylox, and the note says so', async () => {
       live();
       capsFor({ [P_ARENA]: YEARLY });
       const ctx = await context(tablesFor());
-      expect(ctx.plannedProducts.chinch).toMatchObject({ item: { productId: P_TETRINO, name: 'Test Tetrino' }, note: 'Test yearly limit reached; Test is used in its place.' });
+      expect(ctx.plannedProducts.chinch).toMatchObject({ item: { productId: P_DYLOX, name: 'Test Dylox' }, note: 'Test yearly limit reached; Test is used in its place.' });
     });
 
     test('both at their cap: a line and no product', async () => {
       live();
-      capsFor({ [P_ARENA]: YEARLY, [P_TETRINO]: YEARLY });
-      expect((await context(tablesFor())).plannedProducts.chinch).toEqual({ item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_TETRINO], blockedIds: [P_ARENA, P_TETRINO], unreadableIds: [], limitedIds: [P_ARENA, P_TETRINO], limitMessages: { [P_ARENA]: 'limit', [P_TETRINO]: 'limit' } });
+      capsFor({ [P_ARENA]: YEARLY, [P_DYLOX]: YEARLY });
+      expect((await context(tablesFor())).plannedProducts.chinch).toEqual({ item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_DYLOX], blockedIds: [P_ARENA, P_DYLOX], unreadableIds: [], limitedIds: [P_ARENA, P_DYLOX], limitMessages: { [P_ARENA]: 'limit', [P_DYLOX]: 'limit' } });
     });
 
     test('a product the month\'s plan holds is the plan\'s own add-on', async () => {
@@ -1018,7 +1018,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       v13VisitLimits.mockRejectedValue(new Error('limits down'));
       const ctx = await context(tablesFor());
       expect(ctx.treatmentGuide).toBe(true);
-      expect(ctx.plannedProducts.chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TETRINO], unreadableIds: [P_ARENA, P_TETRINO], blockedIds: [] });
+      expect(ctx.plannedProducts.chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_DYLOX], unreadableIds: [P_ARENA, P_DYLOX], blockedIds: [] });
     });
 
     test('a visit with no plan has no guide', async () => {
@@ -1138,13 +1138,13 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       const tables = tablesFor();
       expect((await guide(tables)).chinch).toMatchObject({ item: { productId: P_ARENA }, note: null });
       capsFor({ [P_ARENA]: YEARLY });
-      expect((await guide(tables)).chinch).toMatchObject({ item: { productId: P_TETRINO }, note: expect.stringMatching(/yearly limit reached/) });
-      capsFor({ [P_ARENA]: YEARLY, [P_TETRINO]: YEARLY });
+      expect((await guide(tables)).chinch).toMatchObject({ item: { productId: P_DYLOX }, note: expect.stringMatching(/yearly limit reached/) });
+      capsFor({ [P_ARENA]: YEARLY, [P_DYLOX]: YEARLY });
       const both = await guide(tables);
-      expect(both.chinch).toMatchObject({ item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_TETRINO], blockedIds: [P_ARENA, P_TETRINO] });
+      expect(both.chinch).toMatchObject({ item: null, note: 'The yearly limit is reached for the chinch bug products on this lawn.', rungIds: [P_ARENA, P_DYLOX], blockedIds: [P_ARENA, P_DYLOX] });
       // Both rungs are at a limit that was read: warnings, not blocks, and the search keeps them.
       expect(both.blockedProductIds).toEqual([]);
-      expect(both.limitWarned).toEqual({ [P_ARENA]: 'limit', [P_TETRINO]: 'limit' });
+      expect(both.limitWarned).toEqual({ [P_ARENA]: 'limit', [P_DYLOX]: 'limit' });
       // A fresh limit read that fails offers nothing, never Arena.
       v13VisitLimits.mockRejectedValue(new Error('db down'));
       expect((await guide(tables)).chinch).toMatchObject({ item: null, note: expect.stringMatching(/could not be checked/) });
@@ -1199,13 +1199,13 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       // The whole read fails: every pick, every rung and the weed group are unreadable; none is blocked.
       v13VisitLimits.mockRejectedValue(new Error('db down'));
       const failed = await guide(tables);
-      expect(failed.unreadableProductIds).toEqual(expect.arrayContaining([P_ART, P_ACE, P_DISP, P_ARENA, P_TETRINO, P_LEAD, P_CERT]));
+      expect(failed.unreadableProductIds).toEqual(expect.arrayContaining([P_ART, P_ACE, P_DISP, P_ARENA, P_DYLOX, P_LEAD, P_CERT]));
       expect(failed.blockedProductIds).toEqual([]);
       // Nothing is offered for them: no card, and the weed and chinch lines carry the one wording.
       expect(failed.cards).toEqual([]);
       const note = 'The limits could not be checked. Use Search products for what you applied; the office will review it.';
       expect(failed.weedMix).toMatchObject({ mode: 'unavailable', note });
-      expect(failed.chinch).toMatchObject({ item: null, note, unreadableIds: [P_ARENA, P_TETRINO], blockedIds: [] });
+      expect(failed.chinch).toMatchObject({ item: null, note, unreadableIds: [P_ARENA, P_DYLOX], blockedIds: [] });
       expect(failed.unreadableNote).toBe(note);
       // One product's own read fails (a block with no type): only it is unreadable.
       v13VisitLimits.mockImplementation(async (_k, _s, items) => ({
@@ -1217,15 +1217,15 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       expect(one.cards.find((c) => c.kind === 'fungus')).toBeUndefined();
     });
 
-    test('per product: one chinch rung at a limit, the other unreadable (Arena is warned, never blocked; only Tetrino is released)', async () => {
+    test('per product: one chinch rung at a limit, the other unreadable (Arena is warned, never blocked; only Dylox is released)', async () => {
       live();
-      capsFor({ [P_ARENA]: YEARLY, [P_TETRINO]: [{ message: 'read failed' }] });
+      capsFor({ [P_ARENA]: YEARLY, [P_DYLOX]: [{ message: 'read failed' }] });
       const result = await guide(tablesFor());
-      expect(result.chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TETRINO], blockedIds: [P_ARENA], unreadableIds: [P_TETRINO] });
+      expect(result.chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_DYLOX], blockedIds: [P_ARENA], unreadableIds: [P_DYLOX] });
       expect(result.blockedProductIds).not.toContain(P_ARENA);
       expect(result.limitWarned).toEqual({ [P_ARENA]: 'limit' });
-      expect(result.blockedProductIds).not.toContain(P_TETRINO);
-      expect(result.unreadableProductIds).toContain(P_TETRINO);
+      expect(result.blockedProductIds).not.toContain(P_DYLOX);
+      expect(result.unreadableProductIds).toContain(P_DYLOX);
       expect(result.unreadableProductIds).not.toContain(P_ARENA);
     });
 
@@ -1433,12 +1433,12 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       expect(kinds(result)).toEqual(['fungus']);
     });
 
-    test('Arena at its cap hands the chinch card to Tetrino; both capped: no chinch card', async () => {
+    test('Arena at its cap hands the chinch card to Dylox; both capped: no chinch card', async () => {
       live();
       const tables = tablesFor({ lawn_assessment_runs: run({ insect_damage: { level: 'moderate' } }) });
       capsFor({ [P_ARENA]: YEARLY });
-      expect((await guide(tables)).cards.find((c) => c.kind === 'chinch')).toMatchObject({ productIds: [P_TETRINO], note: expect.stringMatching(/yearly limit reached/) });
-      capsFor({ [P_ARENA]: YEARLY, [P_TETRINO]: YEARLY });
+      expect((await guide(tables)).cards.find((c) => c.kind === 'chinch')).toMatchObject({ productIds: [P_DYLOX], note: expect.stringMatching(/yearly limit reached/) });
+      capsFor({ [P_ARENA]: YEARLY, [P_DYLOX]: YEARLY });
       expect(kinds(await guide(tables))).not.toContain('chinch');
     });
 
@@ -1495,7 +1495,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       expect((await guide(tablesFor({ 'lawn_protocol_products as lpp': [] }))).chinch).toBeNull();
       await expect(guide(tablesFor({ 'lawn_protocol_products as lpp': new Error('rows down') }))).rejects.toThrow('rows down');
       v13VisitLimits.mockRejectedValue(new Error('limits down'));
-      expect((await guide(tablesFor())).chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_TETRINO], unreadableIds: [P_ARENA, P_TETRINO], blockedIds: [] });
+      expect((await guide(tablesFor())).chinch).toMatchObject({ item: null, rungIds: [P_ARENA, P_DYLOX], unreadableIds: [P_ARENA, P_DYLOX], blockedIds: [] });
     });
   });
 });

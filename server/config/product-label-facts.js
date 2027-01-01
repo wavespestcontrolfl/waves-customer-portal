@@ -68,6 +68,7 @@ const FACTS = {
   '100-1680': { name: 'Acelepryn Xtra', sites: TURF, mixes: ANY },
   '2217-937': { name: 'Zylam', sites: LAWN_AND_PLANTS, mixes: ANY, surfactant: 'ok', worksOn: ['Mealybugs', 'Whiteflies', 'Aphids', 'Soft scales', 'Chinch bugs', 'White grubs'] },
   '100-1483': { name: 'Advion Insect Granule', worksOn: ['Mole crickets', 'Fire ants', 'Cockroaches', 'Crickets'] },
+  '5481-643': { name: 'Dylox 420 SL', sites: TURF, worksOn: ['Chinch bugs', 'White grubs', 'Mole crickets', 'Sod webworms', 'Armyworms', 'Cutworms'] },
   '432-1308': { name: 'Dylox 6.2 G', worksOn: ['White grubs', 'Mole crickets', 'Sod webworms', 'Armyworms', 'Cutworms'] },
 
   // Lawn: weeds.

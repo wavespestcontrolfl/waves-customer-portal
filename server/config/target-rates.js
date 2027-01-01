@@ -38,7 +38,7 @@ const BIFENTHRIN_HOME = [
   ...each(outside(['Ants and carpenter ants']), [0.5, 0.75, 1], { ...TALSTAR_HOME, note: 'Use the label\'s water for the surface.' }),
 ];
 // Bifen I/T and Crosscheck on the lawn: Talstar P's rates, with their own for fire ants. Crosscheck is not for chinch bugs: Arena, then
-// Tetrino (owner 2026-12-29).
+// Dylox 420 SL (owner 2027-01-01).
 const bifenthrinLawn = (fireAnts, shape, highest = ['Chinch bugs', 'Mole crickets', 'Ants', 'Ticks']) => [
   ...inFlowZone(lawnOf(['Armyworms', 'Sod webworms', 'Cutworms']), [0.36, 0.44, 0.5], shape),
   ...inFlowZone(lawnOf(['Adult fleas', 'Crickets', 'Mites']), [0.5, 0.75, 1], shape),
@@ -46,7 +46,13 @@ const bifenthrinLawn = (fireAnts, shape, highest = ['Chinch bugs', 'Mole cricket
   ...inFlowZone(lawnOf(['Fire ants']), fireAnts, shape),
 ];
 // EPA 10404-120, 2025-09-15: 1 fl oz per 1,000 sq ft (44 fl oz an acre) is a year's, all bifenthrin together.
-const CROSSCHECK = bifenthrinLawn([1.2, 1.6, 2], { ...TALSTAR_LAWN, note: 'At most 1 fl oz per 1,000 sq ft a year, all bifenthrin together.' }, ['Mole crickets', 'Ants', 'Ticks']);
+const ALL_BIFENTHRIN = 'At most 1 fl oz per 1,000 sq ft a year, all bifenthrin together.';
+// Fire ants on the lawn are mounds only, never the whole lawn: 1 fl oz a mound, in 1 gal up to 12 in across and in 2 gal above (owner 2027-01-01).
+const mound = (size, perGallon, water) => each([`Fire ant mounds, ${size}`], [null, null, perGallon], { serviceLines: ['lawn'], basis: 'per_gallon', unit: 'fl oz', way: 'spots', rateText: `1 fl oz in ${water} on each mound`, note: ALL_BIFENTHRIN });
+const CROSSCHECK = [
+  ...bifenthrinLawn([1.2, 1.6, 2], { ...TALSTAR_LAWN, note: ALL_BIFENTHRIN }, ['Mole crickets', 'Ants', 'Ticks']).filter(({ site }) => site !== 'fire_ants_lawn'),
+  ...mound('up to 12 in', 1, '1 gal'), ...mound('over 12 in', 0.5, '2 gal'),
+];
 const CYZMIC = { ...DEMAND, note: 'Around the home, never on the lawn.' };
 const SCION = { ...CYZMIC };
 

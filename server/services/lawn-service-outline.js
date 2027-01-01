@@ -347,9 +347,13 @@ const V13_STEP_LABELS = Object.freeze({
   dry_spots: 'Wetting agent',
 });
 
+// Fire ant mounds are treated in any month (owner 2027-01-01). Such a line is not a step: it would put insect control in every month.
+const NOT_PROGRAM_LINE_RE = / — fire ant mounds only/i;
+
 function v13StepLines(visit) {
   const steps = [visit, ...Object.values(visit.cadenceVariants || {})];
-  return steps.flatMap((step) => [...protocolLines(step?.primary), ...protocolLines(step?.secondary)]);
+  return steps.flatMap((step) => [...protocolLines(step?.primary), ...protocolLines(step?.secondary)])
+    .filter((line) => !NOT_PROGRAM_LINE_RE.test(line));
 }
 
 function v13OutlineCategory(line) {
@@ -1033,9 +1037,8 @@ function v13MonthLines(visual) {
 
 // Decision D1-B: the products the outline's v13 track names (each recipe line names its catalog product before " — ";
 // every month and plan size), under the step each serves, with the catalog's active ingredient, never a rate. A
-// product that is also a fertilizer sits under its weed-barrier step. The optional add-on (its line says so) and the
-// weed-mix surfactant are not program products.
-const NOT_PROGRAM_LINE_RE = /optional add-on/i;
+// product that is also a fertilizer sits under its weed-barrier step. The weed-mix surfactant is not a program
+// product.
 const NOT_PROGRAM_NAME_RE = /nonionic surfactant/i;
 
 // A Bahia lawn runs the shared program, less the products its label keeps off Bahia: its outline never lists one as used there.
@@ -1047,7 +1050,7 @@ function v13TrackProducts(trackKey, rule) {
     for (const line of v13StepLines(monthlyOutlineVisit(visit, rule))) {
       const cut = line.indexOf(' — ');
       const steps = v13OutlineCategory(line)?.[2] || [];
-      if (cut <= 0 || !steps.length || NOT_PROGRAM_LINE_RE.test(line)) continue;
+      if (cut <= 0 || !steps.length) continue;
       const name = line.slice(0, cut).trim();
       if (!NOT_PROGRAM_NAME_RE.test(name) && !byName.has(name)) byName.set(name, steps.includes('barrier') ? 'barrier' : steps[0]);
     }
