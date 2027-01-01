@@ -47,10 +47,10 @@ const restoredBlogStub = (draft) => {
   return id ? { id, title: 'Saved blog post', url: '' } : null;
 };
 
-export function initialReportFormFromUndo(service, defaultCustomerHome) {
+export function initialReportFormFromUndo(service) {
   const base = {
     note: '',
-    customerHome: service?.initialCustomerHome || defaultCustomerHome,
+    customerHome: service?.initialCustomerHome || '',
     tipId: '',
     customTip: '',
     blogPost: null,

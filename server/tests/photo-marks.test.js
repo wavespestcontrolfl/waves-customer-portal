@@ -469,6 +469,8 @@ describe('traceFeedFields — the schedule/dispatch tracer affordance', () => {
       else process.env.GATE_TRACE_ELIGIBILITY = prev;
     }
   };
+  beforeAll(() => { process.env.GATE_TREATMENT_ZONE_TRACING = 'true'; });
+  afterAll(() => { delete process.env.GATE_TREATMENT_ZONE_TRACING; });
   const photo = { eligible: true, variant: 'photo', captionKey: 'foamPoints' };
   const spray = { eligible: true, variant: 'spray', captionKey: 'sprayPerimeter' };
   const ineligible = { eligible: false, reason: 'trap_lane' };
@@ -478,6 +480,17 @@ describe('traceFeedFields — the schedule/dispatch tracer affordance', () => {
       withEligibilityGate(gate, () => {
         expect(traceFeedFields(photo)).toEqual({ traceEligible: false, traceVariant: 'photo', traceCaptionKey: null });
       });
+    }
+  });
+
+  test('no visit is offered the map while it is hidden (owner 2027-01-01)', () => {
+    delete process.env.GATE_TREATMENT_ZONE_TRACING;
+    try {
+      for (const gate of [undefined, 'true']) {
+        withEligibilityGate(gate, () => expect(traceFeedFields(spray, [spray])).toEqual({ traceEligible: false, traceVariant: null, traceCaptionKey: null }));
+      }
+    } finally {
+      process.env.GATE_TREATMENT_ZONE_TRACING = 'true';
     }
   });
 
