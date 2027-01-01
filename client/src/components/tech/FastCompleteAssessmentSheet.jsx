@@ -415,13 +415,14 @@ function SheetBody({ service, request, submission, locked, photos, dictationPend
   );
 }
 
-// What was done on a stop's page for this visit. Photos count once one was added or taken off after Add a photo was tapped.
-function useTouched(count) {
+// What was done on a stop's page for this visit, kept with its draft. Photos count once one was added or taken off after Add a photo
+// was tapped: the ones already on the visit are known only once a read of them lands.
+function useTouched({ photos: { length: count }, read, failed }) {
   const sheetEdited = useContext(SheetEditedContext);
-  const [worked, setWorked] = useState(false);
-  const [before, setBefore] = useState(null);
-  const touch = useCallback(() => { sheetEdited(); setWorked(true); }, [sheetEdited]);
-  return { touched: worked || (before !== null && count !== before), touch, adding: () => setBefore((prev) => prev ?? count) };
+  const [worked, setWorked] = useDraftState('worked', false);
+  const [before, setBefore] = useDraftState('photosBefore', null);
+  const touch = useCallback(() => { sheetEdited(); setWorked(true); }, [sheetEdited, setWorked]);
+  return { touched: worked || (read && before !== null && count !== before), touch, ready: read || failed, adding: () => { if (read) setBefore((prev) => prev ?? count); } };
 }
 
 /** `stop`: this visit is one page of a stop's sheet (FastCompleteAssessmentStopPage.jsx), which has the note, the closeout and the button. */
@@ -437,13 +438,11 @@ export function AssessmentForm({ stop, service, request, submission, locked, pho
   const [photoReloads, setPhotoReloads] = useState(0);
   const [photoHold, setPhotoHold] = useState('');
   const version = photos.version + photoReloads;
-  const visitPhotos = useVisitPhotos({ serviceId: serviceId, request, version, keepOnFailure: true });
+  const visitPhotos = useVisitPhotos({ serviceId, request, version, keepOnFailure: true });
   const reloadPhotos = useCallback(() => setPhotoReloads((count) => count + 1), []);
-  const ownNote = useCallback((text) => {
-    setNote((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text));
-  }, []);
+  const ownNote = useCallback((text) => setNote((prev) => (prev.trim() ? `${prev.trimEnd()} ${text}` : text)), []);
   const appendNote = stop?.onNote || ownNote;
-  const { touched, touch, adding } = useTouched(visitPhotos.photos.length);
+  const { touched, touch, ready, adding } = useTouched(visitPhotos);
 
   const missingReason = [
     dictationPending && 'Finish dictating before you complete.',
@@ -452,10 +451,7 @@ export function AssessmentForm({ stop, service, request, submission, locked, pho
   ].find(Boolean) || '';
 
   const buildBody = () => assessmentCompletionBody({
-    note,
-    backdated: backdate.on,
-    offerCredit: creditShown ? offerCredit : null,
-    expectedVisit: assessmentVisitIdentity(service),
+    note, backdated: backdate.on, offerCredit: creditShown ? offerCredit : null, expectedVisit: assessmentVisitIdentity(service),
   });
   const submit = () => {
     // A held completion (a retry) resends as it is.
@@ -479,12 +475,12 @@ export function AssessmentForm({ stop, service, request, submission, locked, pho
     </>
   );
   const setForm = useCallback((update) => setNote((prev) => update({ note: prev }).note), []);
-  useStopPart(stop, { missing: missingReason, touched: touched || (creditShown && !offerCredit), barAction: null, buildBody, setForm });
+  useStopPart(stop, { missing: missingReason, touched: touched || !offerCredit, barAction: null, buildBody, setForm });
   if (stop) {
     return (
       <fieldset className="tech-visit-form" disabled={locked}>
         <section className="tech-visit-choice-section" aria-label="Photos">
-          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={formLocked} onClick={() => { adding(); photos.open(); }}>Add a photo</Button>
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" disabled={[formLocked, !ready].some(Boolean)} onClick={() => { adding(); photos.open(); }}>Add a photo</Button>
           {notePhotos}
         </section>
         <SheetEditedContext.Provider value={touch}>

@@ -51,7 +51,11 @@ function makeRequest({ photos = [[]], offer = {}, pestComplete = async () => ({ 
     ['/consultations/svc-a/estimate', () => ({ estimate: { state: 'none' } })],
     ['/photo-assessments/visit/svc-a/photos', () => offer],
     ['/photo-assessments/lawn', () => ({ success: true, id: 'assess-1', type: 'lawn' })],
-    ['/services/svc-a/photos', () => ({ photos: photos.length > 1 ? photos.shift() : photos[0] })],
+    ['/services/svc-a/photos', () => {
+      const next = photos.length > 1 ? photos.shift() : photos[0];
+      if (next === 'down') throw new Error('offline');
+      return next === 'slow' ? new Promise(() => {}) : { photos: next };
+    }],
     ['/photos', () => ({ photos: [] })],
     ['/treatment-zone', () => ({ enabled: true, treatmentZone: null })],
     ['/admin/schedule/generate-report', () => ({ report: 'WHAT WE FOUND\nGhost ants.\n\nWHAT WE DID AND WHY\nWe treated around the outside.' })],
@@ -79,7 +83,7 @@ async function open(request, note = NOTE) {
   sprayBothTanks();
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: note } });
   fireEvent.click(screen.getByRole('tab', { name: 'Assessment' }));
-  await screen.findByRole('button', { name: 'Add a photo', hidden: false }, { timeout: 5000 });
+  await waitFor(() => expect(page().getAllByRole('button', { name: 'Add a photo' })[0].disabled).toBe(false), { timeout: 5000 });
 }
 const page = () => within(screen.getByRole('group', { name: 'Assessment' }));
 const addPhoto = () => fireEvent.click(page().getAllByRole('button', { name: 'Add a photo' })[0]);
@@ -119,6 +123,33 @@ describe('beside a pest visit', () => {
     expect(screen.getByText('Waves Assessment stays open')).toBeTruthy();
     await press('Send and finish');
     await sent(request, ['svc-pest']);
+  });
+
+  test('photos already on the visit, read only after Add a photo was tapped, are not work', async () => {
+    const request = makeRequest({ photos: ['down', [PHOTO]] });
+    await open(request);
+    addPhoto();
+    fireEvent.click(button('Close photos'));
+    await waitFor(() => expect(request.mock.calls.filter(([path]) => path.endsWith('/services/svc-a/photos')).length).toBeGreaterThan(1));
+    await toReport();
+    expect(screen.getByText('Waves Assessment stays open')).toBeTruthy();
+  });
+
+  test('Add a photo waits for the first read of the photos', async () => {
+    render(<MemoryRouter><FastCompleteSheet service={SERVICE} request={makeRequest({ photos: ['slow'] })} operatorId="tech-a" onClose={() => {}} onCompleted={() => {}} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Assessment' }, { timeout: 5000 }));
+    await waitFor(() => expect(page().getAllByRole('button', { name: 'Add a photo' })[0].disabled).toBe(true), { timeout: 5000 });
+  });
+
+  test('a photo added before the sheet was closed still counts when it is opened again', async () => {
+    await open(makeRequest({ photos: [[], [PHOTO]] }));
+    addPhoto();
+    fireEvent.click(button('Close photos'));
+    await screen.findByRole('button', { name: 'Leave open: Waves Assessment' }, { timeout: 5000 });
+    cleanup();
+    render(<MemoryRouter><FastCompleteSheet service={SERVICE} request={makeRequest({ photos: [[PHOTO]] })} operatorId="tech-a" onClose={() => {}} onCompleted={() => {}} /></MemoryRouter>);
+    fireEvent.click(await screen.findByRole('tab', { name: 'Assessment' }, { timeout: 5000 }));
+    await screen.findByRole('button', { name: 'Leave open: Waves Assessment' }, { timeout: 5000 });
   });
 
   test('the credit turned off is work, and goes on its record', async () => {
