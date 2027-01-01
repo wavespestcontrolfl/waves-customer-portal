@@ -65,7 +65,7 @@ async function sendPrepForOfficeConfirm(scheduledServiceId, { skipCardRequest, s
 // Staff accepted a quote for the customer: prep for the visits already booked on it. A visit a call
 // booked follows that call's own holds, and a slot still on hold is not a booking.
 async function sendPrepForStaffAccept({ estimate, alreadyAccepted }) {
-  if (alreadyAccepted) return;
+  if (alreadyAccepted || !estimate?.id) return;
   try {
     const visitIds = await db('scheduled_services')
       .where({ source_estimate_id: estimate.id })
