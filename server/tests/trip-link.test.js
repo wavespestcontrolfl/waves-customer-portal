@@ -228,6 +228,54 @@ describe('a day of stops', () => {
   });
 });
 
+describe('a visit whose window holds no long stop', () => {
+  const day = { startMs: min(-600), endMs: min(840) };
+  const run = (groups, stops) => computeDay({ groups, trips: [], stops, radius: RADIUS, day });
+  const only = (result) => result.legs[0];
+
+  test('closed out hours later with no arrival stamp: the stop at the home earlier that day', () => {
+    const result = run([group('a', [member('a', 400)])], [stop(0, 30), stop(60, 90, at(5000))]);
+    expect(only(result)).toMatchObject({ status: 'matched', gps_arrived_at: new Date(min(0)), gps_on_site_minutes: 30 });
+  });
+
+  test('the longest stop of the day at the home wins; a stop inside the window wins over it', () => {
+    const late = [group('a', [member('a', 700)])];
+    expect(only(run(late, [stop(0, 10), stop(100, 150)]))).toMatchObject({ gps_arrived_at: new Date(min(100)) });
+    expect(only(run(late, [stop(0, 200), stop(680, 690)]))).toMatchObject({ gps_arrived_at: new Date(min(680)) });
+  });
+
+  test('a stop under 5 minutes in the window gives the drive, and no time on site', () => {
+    const result = run([group('a', [member('a', 40, 1)])], [stop(-60, -20, at(5000)), stop(0, 3)]);
+    expect(only(result)).toMatchObject({ status: 'matched', drive_minutes: 20, gps_on_site_minutes: null });
+  });
+
+  test('a long stop wins over a short one, and a short stop outside the window is no visit', () => {
+    expect(only(run([group('a', [member('a', 40, 1)])], [stop(0, 3), stop(5, 35)]))).toMatchObject({ gps_arrived_at: new Date(min(5)) });
+    expect(only(run([group('a', [member('a', 700)])], [stop(0, 3)]))).toMatchObject({ status: 'no_stop' });
+  });
+
+  test('a short stop nobody was visited at does not cut a drive in two', () => {
+    const result = run([group('a', [member('a', 60, 30)])], [stop(-20, 0, at(9000)), stop(10, 13, at(5000)), stop(30, 60)]);
+    expect(only(result)).toMatchObject({ drive_minutes: 30 });
+  });
+});
+
+describe('where the truck went for a visit', () => {
+  const main = { customer_latitude: 27.49, customer_longitude: -82.57, primary_property_id: 'p1', customer_address_line1: '1 Main St' };
+  const second = { property_id: 'p2', service_address_line1: '9 Second Ave' };
+
+  test('a visit at another home of the customer: that home, else its own pin, never a copy of the main pin', () => {
+    expect(tripLink.servedPin({ ...main, ...second, visit_property_latitude: 27.4, visit_property_longitude: -82.4 })).toEqual({ lat: 27.4, lng: -82.4 });
+    expect(tripLink.servedPin({ ...main, ...second, service_lat: 27.41, service_lng: -82.41 })).toEqual({ lat: 27.41, lng: -82.41 });
+    expect(tripLink.servedPin({ ...main, ...second, service_lat: 27.49, service_lng: -82.57 })).toBeNull();
+    expect(tripLink.servedPin({ ...main, ...second })).toBeNull();
+  });
+
+  test('a visit at the main home keeps the main pin', () => {
+    expect(tripLink.servedPin({ ...main, property_id: 'p1' })).toEqual({ lat: 27.49, lng: -82.57 });
+  });
+});
+
 describe('the trips read agrees with the stops read', () => {
   const GAP = 175;
   const iso = (n) => new Date(min(n)).toISOString();
@@ -340,9 +388,17 @@ describe('the nightly days', () => {
   });
 
   test('plus the worked day of a visit closed yesterday, up to LATE_CLOSE_DAYS back, each day once', () => {
-    const arrivals = ['2026-10-08T15:32:00Z', '2026-10-08T18:00:00Z', '2026-10-10T14:00:00Z', '2026-10-05T14:00:00Z', '2026-10-04T14:00:00Z'];
-    expect(tripLink.LATE_CLOSE_DAYS).toBe(7);
-    expect(tripLink.nightlyDays(now, arrivals)).toEqual(['2026-10-11', '2026-10-10', '2026-10-08', '2026-10-05']);
+    const arrivals = ['2026-10-08T15:32:00Z', '2026-10-08T18:00:00Z', '2026-10-10T14:00:00Z', '2026-06-14T14:00:00Z', '2026-06-13T14:00:00Z'];
+    expect(tripLink.LATE_CLOSE_DAYS).toBe(120);
+    expect(tripLink.nightlyDays(now, arrivals)).toEqual(['2026-10-11', '2026-10-10', '2026-10-08', '2026-06-14']);
+  });
+
+  test('a backlog is linked newest first, a month of days a night', () => {
+    const backlog = Array.from({ length: 60 }, (_, i) => new Date(Date.parse('2026-08-05T16:00:00Z') + i * 86400000));
+    const days = tripLink.nightlyDays(now, backlog);
+    expect(days).toHaveLength(2 + tripLink.LATE_DAYS_PER_NIGHT);
+    expect(days[2]).toBe('2026-10-03');
+    expect(days.at(-1)).toBe('2026-09-03');
   });
 
   test('an arrival late in the ET evening counts on its ET day', () => {

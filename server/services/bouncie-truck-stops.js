@@ -149,13 +149,13 @@ async function loadTruckTrips(conn, imei, { fromMs, toMs, now = Date.now() }) {
  * read. The stops are derived over every trip the read saw, as loadTruckStops does, so a stop at the end of the
  * window's last trip (its next trip begins after toMs) is kept.
  */
-async function loadTruckDay(conn, imei, { fromMs, toMs, maxGapMeters, now = Date.now() }) {
+async function loadTruckDay(conn, imei, { fromMs, toMs, maxGapMeters, now = Date.now(), minMinutes = MIN_STOP_MINUTES }) {
   if (!imei) return { trips: [], stops: [] };
   const trips = await readTripMap(conn, imei, { fromMs, toMs, now, readFromMs: fromMs - EARLY_READ_MS });
   const inWindow = (ms) => ms >= fromMs && ms < toMs;
   return {
     trips: tripList(trips).filter((trip) => inWindow(trip.endMs)),
-    stops: stopsFromTrips(trips, { maxGapMeters }).filter((stop) => inWindow(stop.startMs)),
+    stops: stopsFromTrips(trips, { maxGapMeters, minMinutes }).filter((stop) => inWindow(stop.startMs)),
   };
 }
 
