@@ -8172,7 +8172,6 @@ function EstimateToolViewV2({
                           <InputV2
                             k="termiteFootprintSqFt"
                             type="number"
-                           
                           />
                         </Field>
                         <TermitePerimeterField form={form} profile={enrichedProfile} estimate={estimate} revising={!!editMode} />
@@ -8260,7 +8259,6 @@ function EstimateToolViewV2({
                           <InputV2
                             k="trenchingConcreteLF"
                             type="number"
-                           
                           />
                         </Field>
                       </div>
@@ -8269,7 +8267,6 @@ function EstimateToolViewV2({
                           <InputV2
                             k="trenchingDirtLF"
                             type="number"
-                           
                           />
                         </Field>
                         <Field label="Concrete %" id="estimate-trenchingConcretePct" className="mb-4">
@@ -9046,6 +9043,7 @@ function EstimateToolViewV2({
                   {estimate?.offerTiersAvailable === true && (
                     <SwitchRow
                         label="Offer Good / Better / Best"
+                        detail="If the customer picks the pest plan or the one-time visit, lawn care comes off the estimate. They can add it back."
                         checked={form.offerTiers}
                         onChange={setOfferTiersOption}
                       />
@@ -9153,6 +9151,9 @@ function EstimateToolViewV2({
                     />
                   </Field>{" "}
                 </div>{" "}
+              </div>{" "}
+              <div className="text-14 text-ink-tertiary mt-2">
+                Comes off recurring and one-time services, after any bundle discount.
               </div>{" "}
             </div></OfficeOnly>
             {canWaive
