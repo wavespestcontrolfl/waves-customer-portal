@@ -273,6 +273,27 @@ async function arrivalTargetServicesForCapabilityCheck(baseServices, opts, targe
   return services;
 }
 
+// One route read per technician and day, a few at a time, each filed under
+// `routeKey`. The first is read alone: it may geocode the visit's address,
+// which the rest then take from the cache.
+const ROUTE_READS_AT_ONCE = 4;
+const routeKey = (date, tech) => `${tech.id}:${date}`;
+async function loadRouteContexts(days, load) {
+  const found = new Map();
+  const queue = [...days];
+  const readOne = async () => {
+    const { date, tech } = queue.shift();
+    found.set(routeKey(date, tech), await load(date, tech));
+  };
+  const drain = async () => { while (queue.length) await readOne(); };
+  if (queue.length) await readOne();
+  await Promise.all(Array.from({ length: ROUTE_READS_AT_ONCE }, () => drain().catch((err) => {
+    queue.length = 0;
+    throw err;
+  })));
+  return found;
+}
+
 async function findArrivalWindowSlots(opts) {
   const { dateFrom, dateTo, durationMinutes = 60, technicianId, topN = 10 } = opts;
   let query = applyAssignable(db('technicians'));
@@ -304,36 +325,40 @@ async function findArrivalWindowSlots(opts) {
   const rejectionsByDate = {};
   let evaluated = 0;
   const routes = [];
-  for (const date of enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends })) {
-    if (date < today) continue;
+  const dates = enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends }).filter((date) => date >= today);
+  const contexts = await loadRouteContexts(
+    dates.flatMap((date) => techs.filter((tech) => !absentDays.has(routeKey(date, tech))).map((tech) => ({ date, tech }))),
+    // `changes` is the caller's pending edit (duration, a re-picked
+    // service address) — the same shape the save probe hands the
+    // checker, so the ranking simulates the visit being saved, not the
+    // one stored.
+    (date, tech) => loadArrivalRouteContext({
+      // A new visit (New Appointment) is a new
+      // stop at the searched address; an existing one loads its saved row.
+      ...(opts.arrivalWindow.prospective ? { prospective: opts.arrivalWindow.prospective } : {
+        serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
+        // The staff availability box asks for the whole stop, or for this
+        // service alone when the operator chose to separate it (ignored
+        // when the visit is alone).
+        unit: opts.arrivalWindow.unit === true, alone: opts.arrivalWindow.alone === true,
+      }),
+      date, technicianId: tech.id, excludeServiceIds: opts.excludeServiceIds, now,
+      // Staff callers only (GATE_TECH_START_POINTS; tech-start-point.js).
+      startPoints: opts.techStartPoints === true,
+      // The route check: today's route under way continues from
+      // the tech's current stop. `fromActiveStop` asks for that alone, on
+      // the model (the tech Quick Move).
+      fromActiveStop: roadCheck || opts.fromActiveStop === true,
+      rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
+    }),
+  );
+  for (const date of dates) {
     for (const tech of techs) {
       if (absentDays.has(`${tech.id}:${date}`)) {
         recordDateRejection(rejectionsByDate, date, 'tech_absent');
         continue;
       }
-      // `changes` is the caller's pending edit (duration, a re-picked
-      // service address) — the same shape the save probe hands the
-      // checker, so the ranking simulates the visit being saved, not the
-      // one stored.
-      const context = await loadArrivalRouteContext({
-        // A new visit (New Appointment) is a new
-        // stop at the searched address; an existing one loads its saved row.
-        ...(opts.arrivalWindow.prospective ? { prospective: opts.arrivalWindow.prospective } : {
-          serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
-          // The staff availability box asks for the whole stop, or for this
-          // service alone when the operator chose to separate it (ignored
-          // when the visit is alone).
-          unit: opts.arrivalWindow.unit === true, alone: opts.arrivalWindow.alone === true,
-        }),
-        date, technicianId: tech.id, excludeServiceIds: opts.excludeServiceIds, now,
-        // Staff callers only (GATE_TECH_START_POINTS; tech-start-point.js).
-        startPoints: opts.techStartPoints === true,
-        // The route check: today's route under way continues from
-        // the tech's current stop. `fromActiveStop` asks for that alone, on
-        // the model (the tech Quick Move).
-        fromActiveStop: roadCheck || opts.fromActiveStop === true,
-        rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
-      });
+      const context = contexts.get(routeKey(date, tech));
       if (!context) continue;
       // A whole visit: the technician must be able to do every service on it
       // (the capacity path below applies the same filter).
@@ -515,55 +540,61 @@ async function findCapacitySlots(opts) {
     rejectionsByDate[date][reason] = (rejectionsByDate[date][reason] || 0) + 1;
   };
   const candidates = [];
-  for (const date of enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends })) {
-    if (date < today || blackout.has(date)) continue;
+  const dates = enumerateDates(dateFrom, dateTo, { includeWeekends: opts.includeWeekends })
+    .filter((date) => date >= today && !blackout.has(date));
+  const contexts = await loadRouteContexts(
+    dates.flatMap((date) => techs.filter((tech) => !inactiveTechs.has(tech.id) && !absentDays.has(routeKey(date, tech)))
+      .map((tech) => ({ date, tech }))),
+    (date, tech) => loadArrivalRouteContext({ date, technicianId: tech.id, now, travel,
+      excludeServiceIds: opts.excludeServiceIds,
+      // The requesting estimate's OWN uncommitted hold must not occupy the
+      // route it is asking about (codex r16 P1) — the legacy/SSR page no
+      // longer adopts that hold, so a tight route could otherwise omit the
+      // customer's still-valid held window and leave nothing confirmable.
+      // loadArrivalRouteContext has always taken this option; capacity
+      // generation simply never passed it.
+      excludeEstimateId: opts.excludeEstimateId,
+      // The night tool's arrival search (findAvailableSlots below): the
+      // arrival rules for this call alone (preserveCapacity, the per-call
+      // switch older booking holds already use), today's job lengths for
+      // the stops on the route (planningMinutes off: the 04:20 route pass
+      // and the schedule screen plan the same day the same way), and the
+      // day starting at the tech's start point like the shared model it
+      // is scored on (GATE_TECH_START_POINTS; off = the office). Every
+      // other caller keeps the defaults. Plan-only mode
+      // (GATE_SCHEDULING_CAPACITY=plan) plans the 04:20 pass and the
+      // schedule screen from the planning table, so the night search
+      // plans the stops on the route from it too, for the same reason.
+      preserveCapacity: opts.arrivalSearch === true,
+      planningMinutes: opts.arrivalSearch !== true || schedulingPlanMinutesOnly(),
+      startPoints: opts.arrivalSearch === true,
+      // The van's departure (GATE_AUTO_DISPATCH_DAY_RULES): the night tool
+      // passes the Settings time; every other caller keeps 08:00.
+      vanDepartureMin: opts.arrivalSearch === true ? opts.departureMinutes : undefined,
+      // The tech Quick Move: today's route
+      // continues from the current stop, as on the non-capacity path above.
+      fromActiveStop: opts.fromActiveStop === true,
+      rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
+      ...(opts.arrivalWindow?.serviceId ? {
+        serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
+        // Same as the non-capacity path above.
+        unit: opts.arrivalWindow.unit === true, alone: opts.arrivalWindow.alone === true,
+      } : { prospective: { lat: opts.lat, lng: opts.lng, estimated_duration_minutes: durationMinutes,
+        service_type: opts.serviceType || opts.serviceKey || requestedServices.map(row => row.service_type).join(' '),
+        ...(opts.isRecurring === true ? { is_recurring: true } : {}),
+        ...(opts.isCallback === true ? { is_callback: true } : {}),
+        ...prospectiveFollowUpFields(opts),
+        ...(opts.isNewVisit === true ? { is_new_visit: true } : {}),
+        ...(opts.propertySizing ? { property_sizing: opts.propertySizing } : {}),
+        // Several services under one joined label name no single planning-minutes row (placedVisitMinutes).
+        ...(requestedServices.length > 1 ? { combined_services: true } : {}) } }),
+    }),
+  );
+  for (const date of dates) {
     for (const tech of techs) {
       if (inactiveTechs.has(tech.id)) { reject('tech_capability', date); continue; }
       if (absentDays.has(`${tech.id}:${date}`)) { reject('tech_absent', date); continue; }
-      const context = await loadArrivalRouteContext({ date, technicianId: tech.id, now, travel,
-        excludeServiceIds: opts.excludeServiceIds,
-        // The requesting estimate's OWN uncommitted hold must not occupy the
-        // route it is asking about (codex r16 P1) — the legacy/SSR page no
-        // longer adopts that hold, so a tight route could otherwise omit the
-        // customer's still-valid held window and leave nothing confirmable.
-        // loadArrivalRouteContext has always taken this option; capacity
-        // generation simply never passed it.
-        excludeEstimateId: opts.excludeEstimateId,
-        // The night tool's arrival search (findAvailableSlots below): the
-        // arrival rules for this call alone (preserveCapacity, the per-call
-        // switch older booking holds already use), today's job lengths for
-        // the stops on the route (planningMinutes off: the 04:20 route pass
-        // and the schedule screen plan the same day the same way), and the
-        // day starting at the tech's start point like the shared model it
-        // is scored on (GATE_TECH_START_POINTS; off = the office). Every
-        // other caller keeps the defaults. Plan-only mode
-        // (GATE_SCHEDULING_CAPACITY=plan) plans the 04:20 pass and the
-        // schedule screen from the planning table, so the night search
-        // plans the stops on the route from it too, for the same reason.
-        preserveCapacity: opts.arrivalSearch === true,
-        planningMinutes: opts.arrivalSearch !== true || schedulingPlanMinutesOnly(),
-        startPoints: opts.arrivalSearch === true,
-        // The van's departure (GATE_AUTO_DISPATCH_DAY_RULES): the night tool
-        // passes the Settings time; every other caller keeps 08:00.
-        vanDepartureMin: opts.arrivalSearch === true ? opts.departureMinutes : undefined,
-        // The tech Quick Move: today's route
-        // continues from the current stop, as on the non-capacity path above.
-        fromActiveStop: opts.fromActiveStop === true,
-        rampExtraMinutes: normalizeRampMinutes(tech.ramp_extra_minutes),
-        ...(opts.arrivalWindow?.serviceId ? {
-          serviceId: opts.arrivalWindow.serviceId, changes: opts.arrivalWindow.changes,
-          // Same as the non-capacity path above.
-          unit: opts.arrivalWindow.unit === true, alone: opts.arrivalWindow.alone === true,
-        } : { prospective: { lat: opts.lat, lng: opts.lng, estimated_duration_minutes: durationMinutes,
-          service_type: opts.serviceType || opts.serviceKey || requestedServices.map(row => row.service_type).join(' '),
-          ...(opts.isRecurring === true ? { is_recurring: true } : {}),
-          ...(opts.isCallback === true ? { is_callback: true } : {}),
-          ...prospectiveFollowUpFields(opts),
-          ...(opts.isNewVisit === true ? { is_new_visit: true } : {}),
-          ...(opts.propertySizing ? { property_sizing: opts.propertySizing } : {}),
-          // Several services under one joined label name no single planning-minutes row (placedVisitMinutes).
-          ...(requestedServices.length > 1 ? { combined_services: true } : {}) } }),
-      });
+      const context = contexts.get(routeKey(date, tech));
       if (!context) continue;
       if (opts.arrivalWindow?.serviceId && (await require('../technician-capabilities')
         // A whole visit carries every member's service plus add-ons: the technician
