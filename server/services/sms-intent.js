@@ -524,7 +524,6 @@ function escapeRe(s) {
 }
 
 module.exports = {
-  ACK_EMOJI_RE,
   hasSchedulingIntent,
   isSmsReaction,
   customerLikeReaction,

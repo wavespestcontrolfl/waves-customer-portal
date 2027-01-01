@@ -428,21 +428,8 @@ const heldByEarlier = (rows) => rows.some((row) => row.person_check === 'yes' ||
   || (row.person_check !== 'no' && handOffWords(row.message_body)));
 
 // "Thanks" needs no reply. "Yes" does when it answers something we asked. The daily limit is for real questions, so a closer never
-// reaches the paid draft: the shared closer rules, or a text made only of closing words (owner 2027-01-01). One other word ("Ok. Roaches
-// in the garage too", "ok book it") and it is drafted like any other text.
-const CLOSER_WORD_RE = /\b(?:thanks?|thx|ok(?:ay)?|good|great|perfect|worries|christmas|year|see you)\b/i;
-const SEE_YOU_RE = /\bsee (?:you|ya|y'?all|u)\b(?: (?:then|there|soon|later|tomorrow|today|(?:mon|tues|wednes|thurs|fri|satur|sun)day))*/gi;
-const CLOSING_WORDS = new Set(("thanks thank thx you u so soo sooo much very ok okay sounds sound good great perfect awesome wonderful nice cool interesting no a problem worries "
-  + "yes yep sir maam mam adam virginia guys all yall team have has merry christmas happy new year holidays holiday sunday weekend day one evening night to your yours family too as well hope and the again will do we'll i'll "
-  + "talk soon next appreciate appreciated it for notification update got take care bless god like plan").split(' '));
-function readsAsCloser(body) {
-  const { ACK_EMOJI_RE, isCourtesyOnly, isQuietSmsReaction } = require('./sms-intent');
-  if (isCourtesyOnly(body, { awaitingAnswer: false }) || isQuietSmsReaction(body)) return true;
-  const text = String(body || '').replace(ACK_EMOJI_RE, ' ').replace(/[\u2018\u2019]/g, "'").replace(/[\u2026\ufe0f\u200d\u2600\u{1F384}]/gu, ' ');
-  // another language, a digit, a question mark or any other symbol ("Ok. 请改到周五", "Ok ❓") is more than closing words
-  if (!CLOSER_WORD_RE.test(text) || /[^a-z\s'".,!:;()-]/i.test(text)) return false;
-  return (text.replace(SEE_YOU_RE, ' ').toLowerCase().match(/[a-z']+/g) || []).every((word) => CLOSING_WORDS.has(word));
-}
+// reaches the paid draft (owner 2027-01-01). What counts as one is the office's own rule, sms-closed-thread.js.
+const readsAsCloser = (body) => require('./sms-closed-thread').closesThread(body, { awaitingAnswer: false }) || require('./sms-intent').isQuietSmsReaction(body);
 function noReplyNeeded(decision, recentSmsThread = [], body = '') {
   // a bare TEXT or CALL answers our own lead text, and lead-call-text-followup.js replies to it
   if (require('./sms-service-intent').parseCallTextReply(body)) return true;
