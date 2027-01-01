@@ -57,7 +57,7 @@ async function lookupsOf(addresses, baseUrl, token) {
   const waiting = [...addresses];
   await Promise.all(Array.from({ length: AT_ONCE }, async () => {
     for (let address = waiting.shift(); address; address = waiting.shift()) {
-      const response = await fetch(baseUrl + address, { headers: { Authorization: `Bearer ${token}` } });
+      const response = await fetch(baseUrl + address, { headers: { Authorization: `Bearer ${token}`, 'Cache-Control': 'no-cache' } }); // server/utils/route-cache.js
       await response.arrayBuffer();
       const lookups = lookupsIn(response.headers.get('server-timing'));
       if (response.ok && Number.isFinite(lookups)) found[address] = lookups;
@@ -79,8 +79,10 @@ function grewWithRows(before, after) {
   return grew;
 }
 
-function problemsOf(grew) {
-  return Object.entries(grew).map(([route, { before, after }]) => `${route}: ${before} lookups, ${after} with ${MORE_ROWS} more rows of each kind. Read the rows together.`);
+// A read that failed once the rows were there was not measured, so it cannot pass.
+function problemsOf(before, after) {
+  const lost = Object.keys(before).filter((address) => !(address in after)).map((address) => `${address}: no answer to measure with ${MORE_ROWS} more rows of each kind.`);
+  return [...lost, ...Object.entries(grewWithRows(before, after)).map(([route, { before, after }]) => `${route}: ${before} lookups, ${after} with ${MORE_ROWS} more rows of each kind. Read the rows together.`)];
 }
 
 module.exports = {
@@ -100,7 +102,7 @@ module.exports = {
     }
     const read = Object.keys(before).length;
     assert.ok(read >= 60, `only ${read} reads were measured`);
-    const problems = problemsOf(grewWithRows(before, after));
+    const problems = problemsOf(before, after);
     assert.equal(problems.length, 0, `Speed rule 3 (docs/speed-rules.md):\n${problems.join('\n')}`);
     return { readsMeasured: read };
   },
