@@ -930,12 +930,15 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await call('POST', `/invoices/${mine.id}/payment-plan`, plan({ customerId: mine.customer_id }))).body).toMatchObject({ ok: true, email: { ok: false, skipped: true, error: expect.stringMatching(/could not be checked again/) } });
     spy.mockRestore();
     expect(await plansOf(mine)).toHaveLength(1);
-    // Moved while the email was being made.
-    const later = await bill(me.id);
-    let dispatched = false;
-    mockEmail.mockImplementationOnce(async (input) => { await giveAway(later); return { sent: (await input.withProviderHandoff(async () => { dispatched = true; })).ok }; });
-    expect((await call('POST', `/invoices/${later.id}/payment-plan`, plan({ customerId: later.customer_id }))).body).toMatchObject({ ok: true, email: { ok: false } });
-    expect([dispatched, (await plansOf(later)).length]).toEqual([false, 1]);
+    // The customer moved, or their billing address changed, while the email was being made.
+    for (const change of [giveAway, (later) => db('customers').where({ id: later.customer_id }).update({ email: 'other@example.invalid' })]) {
+      const later = await bill(me.id);
+      let left = false;
+      mockEmail.mockImplementationOnce((input) => input.withProviderHandoff(async (_dispatch, lastCheck) => { await change(later); await lastCheck(); left = true; })
+        .then(() => ({ sent: true }), (err) => ({ sent: false, blocked: err.providerBoundaryBlocked })));
+      expect((await call('POST', `/invoices/${later.id}/payment-plan`, plan({ customerId: later.customer_id }))).body).toMatchObject({ ok: true, email: { ok: false } });
+      expect([left, (await plansOf(later)).length]).toEqual([false, 1]);
+    }
     expect(sent).toEqual([]);
   });
 

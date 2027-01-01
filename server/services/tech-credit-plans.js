@@ -53,7 +53,9 @@ const techInvoiceAction = (name) => (req, res, next) => {
   const theirs = lockedInvoiceCheck(req, act);
   req.techHold = async (trx, id) => {
     // All of it at once: the save changes the customer too, and two taps that each shared the row would wait for one another.
-    await trx('customers').where({ id: (await trx('invoices').where({ id }).first('customer_id')).customer_id }).forUpdate().first('id');
+    const invoice = await trx('invoices').where({ id }).first('customer_id');
+    if (!invoice) throw refused('This invoice is gone. Reload the page.');
+    await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
     await theirs(trx, id);
     if (seen) await refuseStale(trx, id, { customerId: req.body.customerId, due: req.body[seen] });
     await also?.(trx, id);

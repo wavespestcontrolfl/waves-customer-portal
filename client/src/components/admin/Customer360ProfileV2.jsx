@@ -8574,7 +8574,7 @@ function useCustomerProfileRecord({ customerId, customerIdRef, isAdmin, lastMuta
 // nothing in the product could clear it before this, so the only remedy
 // was editing the row by hand.
 function useCustomerBillingPause({
-  servicePausedAt,
+  data,
   customerId,
   customerIdRef,
   reloadCustomer,
@@ -8617,7 +8617,7 @@ function useCustomerBillingPause({
     try {
       const result = await adminFetch(
         `/admin/customers/${forCustomerId}/resume-service`,
-        { method: "POST", body: JSON.stringify({ servicePausedAt }) }, // a technician's clears only the pause shown
+        { method: "POST", body: JSON.stringify({ servicePausedAt: data.customer.servicePausedAt }) }, // a technician's clears only the pause shown
       );
       if (!stillViewing()) return;
       // The server deliberately refuses when the pause moved between its read
@@ -9575,7 +9575,7 @@ export default function Customer360ProfileV2({
     resumingBilling,
     resumeBillingErr,
     resumeBillingNote,
-  } = useCustomerBillingPause({ servicePausedAt: data?.customer?.servicePausedAt, customerId, customerIdRef, reloadCustomer });
+  } = useCustomerBillingPause({ data, customerId, customerIdRef, reloadCustomer });
   const payer = useCustomerPayer({
     setProfileActionErr,
     customerId,

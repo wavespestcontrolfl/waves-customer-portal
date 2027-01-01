@@ -54,10 +54,8 @@ function techInvoice(row) {
   };
 }
 // That billing is paused, since when and whether Auto Pay did it: for a technician who handles billing, who may clear that one.
-async function billingPause(req, customerId) {
-  if (!techHandlesBilling(req)) return {};
-  const row = await db('customers').where({ id: customerId }).first('service_paused_at', 'service_pause_reason');
-  if (!row?.service_paused_at) return {};
+function billingPauseForTechnician(req, row) {
+  if (!techHandlesBilling(req) || !row.service_paused_at) return {};
   return { servicePausedAt: row.service_paused_at, servicePausedOn: etDateString(new Date(row.service_paused_at)), servicePauseReason: row.service_pause_reason === AUTO_CLEARABLE_REASON ? AUTO_CLEARABLE_REASON : null };
 }
 const withoutCard = ({ card_brand: _brand, last_four: _digits, ...payment }) => payment;
@@ -74,7 +72,6 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
     listCustomerPrepaidPlans(db, customerId),
   ]);
   return {
-    billingPause: await billingPause(req, customerId),
     invoices: invoices.map(techInvoice),
     payments: techHandlesBilling(req) ? payments : payments.map(withoutCard),
     billingSummary: mapBillingSummaryFor360(balance),
@@ -129,4 +126,4 @@ const creditForTechnician = ({ balance, ledger }) => ({ balance, ledger: ledger.
 // No charge date: the stored one can outlive a change of billing day or type, or a month already paid.
 const autopayForTechnician = ({ state, paused_until: until }) => ({ state, paused_until: state === 'paused' ? until : null });
 
-module.exports = { techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician, routingOnly };
+module.exports = { billingPauseForTechnician, techCustomerBilling, techCustomerAccount, creditForTechnician, autopayForTechnician, routingForTechnician, routingOnly };
