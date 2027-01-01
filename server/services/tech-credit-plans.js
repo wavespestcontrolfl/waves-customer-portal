@@ -1,0 +1,106 @@
+/**
+ * Account credit, payment plans and a billing pause for a technician who handles billing (owner 2026-12-30: "Yes, they can."),
+ * for a customer on their own route. The office's handlers do the work: in front of them, only the form's own fields are kept, and
+ * `req.techHold` is what each handler asks first inside its own transaction, on locks it keeps, so a customer, a payer or a hold
+ * that changed meanwhile refuses the whole change.
+ */
+const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech-billing');
+const { lockedInvoiceCheck, ring } = require('./tech-invoices');
+const { TOUCH_CLAIM_TTL_MS } = require('./invoice-followups');
+const { invoiceAmountDue } = require('./invoice-helpers');
+const { AUTO_CLEARABLE_REASON } = require('./billing-pause');
+
+const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
+const OPEN_CARD = 'The customer has a card payment open on this invoice. Ask the office.';
+const refused = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
+
+// The bill or a reminder already being sent asks for all of it, whatever is saved meanwhile.
+async function refuseWhileSending(trx, { id, status }) {
+  if (status === 'sending') throw refused('This invoice is being sent now. Try again in a few minutes.');
+  const reminder = await trx('invoice_followup_sequences').where({ invoice_id: id }).forUpdate().first('touch_claimed_at');
+  if (reminder?.touch_claimed_at > new Date(Date.now() - TOUCH_CLAIM_TTL_MS)) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
+}
+
+// The box names whose invoice it showed and what was due: a bill merged to somebody else, or changed, is not the one they meant.
+function refuseStale(invoice, { customerId, due }) {
+  if (customerId !== invoice.customer_id) throw refused('This invoice belongs to another customer now. Open it again.');
+  if (Number(due) !== invoiceAmountDue(invoice)) throw refused('The amount due changed. Open the invoice again.');
+}
+
+// act: what a refusal says they cannot do. body: the form's fields. seen: the one holding the amount due it showed. answer: what
+// they are told of the result. also: what else the locked invoice is asked. bell: what the admins are told of what was saved, or
+// nothing.
+const ACTIONS = {
+  credit: {
+    act: 'apply credit to', body: ['customerId', 'note', 'amountDue'], seen: 'amountDue', answer: ['ok', 'applied', 'fully_covered', 'balance'], also: refuseWhileSending,
+    bell: ({ cover }) => (cover ? { what: `${money(cover)} account credit`, did: 'paid with the customer\'s credit' } : null),
+  },
+  plan: {
+    act: 'set up a payment plan for', body: ['customerId', 'totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'], also: refuseWhileSending,
+    bell: () => ({ what: 'payment plan', did: 'set up a payment plan' }),
+  },
+  cancelPlan: {
+    act: 'cancel the payment plan of', body: ['paymentPlanId'], answer: ['ok', 'alreadyCancelled', 'completedInsteadOfCancelled', 'message'],
+    bell: ({ completedInsteadOfCancelled, alreadyCancelled }) => (completedInsteadOfCancelled || alreadyCancelled ? null : { what: 'payment plan', did: 'cancelled the payment plan' }),
+  },
+};
+
+const techInvoiceAction = (name) => (req, res, next) => {
+  if (!billingTech(req)) return next();
+  const { act, body, seen, answer, also, bell } = ACTIONS[name];
+  req.body = pick(req.body, body);
+  const theirs = lockedInvoiceCheck(req, act);
+  req.techHold = async (trx, id) => {
+    // All of it at once: the save changes the customer too, and two taps that each shared the row would wait for one another.
+    const invoice = await trx('invoices').where({ id }).first('customer_id');
+    if (!invoice) throw refused('This invoice is gone. Reload the page.');
+    await trx('customers').where({ id: invoice.customer_id }).forUpdate().first('id');
+    const locked = await theirs(trx, id);
+    if (seen) refuseStale(locked, { customerId: req.body.customerId, due: req.body[seen] });
+    await also?.(trx, locked);
+  };
+  // Once for what was saved: not for a repeat, and still when a step after the save failed.
+  req.techDone = (saved) => {
+    const done = bell(saved);
+    if (done) void ring(req, { invoiceId: req.params.id, ...done });
+  };
+  const send = res.json.bind(res);
+  res.json = (result) => {
+    if (/\bpi_/.test(result.error)) result.error = OPEN_CARD;
+    return send({ ...pick(result, [...answer, 'error', 'code']), ...(result.email ? { email: pick(result.email, ['ok', 'skipped', 'error']) } : {}) });
+  };
+  return next();
+};
+
+// What the handler saved, past its transaction.
+function saved(req, outcome) {
+  req.techDone?.(outcome);
+  return outcome;
+}
+
+// A settlement first ends the customer's open card payment. A technician's never does: it could still be refused afterwards.
+const retireForCaller = (req, invoice, options) => (req.techHold && invoice.stripe_payment_intent_id
+  ? { status: 409, error: OPEN_CARD }
+  : require('./invoice-manual-payment').retireOpenPaymentIntentBeforeSettlement(invoice, options));
+
+// Only the pause Auto Pay put on by itself. One a person set is the office's to lift.
+function techPauseClear(req, res, next) {
+  const tech = billingTech(req);
+  if (!tech) return next();
+  const { id } = req.params;
+  const shown = new Date(req.body?.servicePausedAt).getTime();
+  req.techHold = async (trx) => {
+    const customer = await trx('customers').where({ id }).forUpdate().first('service_paused_at', 'service_pause_reason');
+    if (customer?.service_paused_at && customer.service_pause_reason !== AUTO_CLEARABLE_REASON) throw refused('The office paused this billing. Ask them to clear it.');
+    if (customer?.service_paused_at && customer.service_paused_at.getTime() !== shown) throw refused('Billing was paused again since this page opened. Open the customer again.');
+    await fenceTechRoute(trx, tech, id);
+  };
+  const send = res.json.bind(res);
+  res.json = (result) => {
+    if (result.resumed) void alertTechBilling(req, { customerId: id, what: 'billing pause', did: 'cleared the billing pause', eventId: require('node:crypto').randomUUID() });
+    return send(pick(result, ['success', 'resumed', 'reason', 'error']));
+  };
+  return next();
+}
+
+module.exports = { techInvoiceAction, techPauseClear, saved, retireForCaller };

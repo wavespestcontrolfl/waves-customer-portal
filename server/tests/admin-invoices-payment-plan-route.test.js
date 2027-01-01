@@ -107,6 +107,7 @@ describe('POST /:id/payment-plan stops dunning inside the plan transaction', () 
       if (table === 'invoices') return trxInvoices;
       if (table === 'payment_plans') return trxPlans;
       if (table === 'invoice_followup_sequences') return trxFollowups;
+      if (table === 'customers') return makeRecorder(); // locked before the email's last look
       throw new Error(`unexpected trx table ${table}`);
     });
     trx.isTransaction = true; // real knex trx flag — completeActivePlansForInvoice reuses a caller trx as-is
