@@ -165,8 +165,10 @@ describe('FastCompleteSheet products bar', () => {
     await openSheet();
     expect(optionNames(searchProducts('IMIDA'))).toEqual(['Imidacloprid 2F', 'Quali-Pro Imidacloprid 2F', 'Bifen XTS', 'Temprid FX']);
     expect(optionNames(searchProducts('igr'))).toEqual(['Gentrol IGR', 'Tekko Pro']);
-    // Not a pest product, still found by name.
-    expect(optionNames(searchProducts('celsius'))).toEqual(['Celsius WG']);
+    // Not a pest product: behind More, still found by name.
+    expect(searchProducts('celsius')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'More products' }));
+    expect(optionNames(screen.getByRole('group', { name: 'Matching products' }))).toEqual(['Celsius WG']);
   });
 
   test('a product already on the sheet cannot be added twice', async () => {

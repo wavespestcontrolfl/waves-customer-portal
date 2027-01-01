@@ -356,12 +356,12 @@ function lookupCoalesceKey(address, options) {
   }
 }
 
-// County wall lengths are added per caller, after the shared (coalesced) lookup.
+// County wall lengths and the first floor's size are added per caller, after the shared (coalesced) lookup.
 async function performPropertyLookup(address, options = {}) {
   const { totalBudgetMs, responseMarginMs } = getLookupTimingConfig();
   const deadline = options.prioritizeAccuracy ? null : Date.now() + totalBudgetMs - responseMarginMs;
   const result = resultWithChosenHomeSize(await performSharedPropertyLookup(address, options));
-  return require('../services/property-lookup/termite-bait-walls').withTermiteBaitWalls(address, result, options, deadline);
+  return require('../services/property-lookup/termite-bait-walls').withCountyDrawing(address, result, options, deadline);
 }
 
 // Thin wrapper: an uncaught throw anywhere after the 'pending' attempt
@@ -6326,7 +6326,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     unitScoped: p.residentialUnitLookup && (v1PropertyType === 'condo_ground' || v1PropertyType === 'condo_upper')
       ? true : undefined,
     perimeterLF: perimeterLF ?? perimeter,
-    perimeterSource: p.perimeterSource || null, termiteBaitWalls: p.termiteBaitWalls,
+    perimeterSource: p.perimeterSource || null, termiteBaitWalls: p.termiteBaitWalls, firstFloor: p.firstFloor,
     propertyType: commercialProfile ? 'commercial' : v1PropertyType,
     category: p.category || o.category || null,
     grassType: track,

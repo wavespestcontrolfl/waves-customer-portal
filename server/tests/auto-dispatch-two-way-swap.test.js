@@ -13,7 +13,6 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const db = require('../models/db');
 const twoWaySwap = require('../services/auto-dispatch/two-way-swap');
 const candidateSlots = require('../services/auto-dispatch/candidate-slots');
-const southDayKept = require('../services/auto-dispatch/south-day-kept');
 const arrivalRoute = require('../services/scheduling/arrival-route');
 const techEligibility = require('../services/technician-eligibility');
 const SmartRebooker = require('../services/rebooker');
@@ -155,7 +154,6 @@ function makeRun(entries, overrides = {}) {
     swapEligible,
     claimedPairIds: new Set(),
     quarantinedIds: new Set(),
-    southDays: new southDayKept.SouthDays(),
     sundays: { holds: () => false, note: jest.fn() },
     roadTravel: rest.roadTravel || null,
     guardReadDegraded: false,
@@ -305,7 +303,6 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
   let loadDayStopRowsSpy;
   let loadStartPointsSpy;
   let homeForSpy;
-  let ruleForSpy;
   let loadArrivalCtxSpy;
   let evalArrivalSpy;
   let incompatSpy;
@@ -318,7 +315,6 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
     loadDayStopRowsSpy = jest.spyOn(candidateSlots._internals, 'loadDayStopRows');
     loadStartPointsSpy = jest.spyOn(candidateSlots._internals, 'loadStartPoints').mockResolvedValue(undefined);
     homeForSpy = jest.spyOn(candidateSlots._internals, 'homeFor').mockReturnValue(HQ);
-    ruleForSpy = jest.spyOn(southDayKept, 'ruleFor').mockResolvedValue(null);
     loadShiftsSpy = jest.spyOn(techEligibility, 'loadTechShifts').mockResolvedValue(() => null);
     absentDaysSpy = jest.spyOn(techEligibility, 'absentTechDays').mockResolvedValue(new Set());
     incompatSpy = jest.spyOn(arrivalRoute, 'hasInsertionIncompatibleRow').mockReturnValue(false);
@@ -340,7 +336,6 @@ describe('two-way cross-day swaps — orchestrator pass, spend guard, proofreade
     loadDayStopRowsSpy.mockRestore();
     loadStartPointsSpy.mockRestore();
     homeForSpy.mockRestore();
-    ruleForSpy.mockRestore();
     loadShiftsSpy.mockRestore();
     absentDaysSpy.mockRestore();
     incompatSpy.mockRestore();

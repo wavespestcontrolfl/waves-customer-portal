@@ -413,7 +413,7 @@ async function resolveSharedArrivalRebookerClash(opts) {
   const deferWholeDay = canDeferWholeDaySharedCheck(opts);
   if (!hasClash) return resolveNonOverlappingReturnClash(opts, parseHHMM(occupancyGateEnd), deferWholeDay);
   const {
-    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, allSameCustomer, canShareHour, verifyTechDaySharedHours,
+    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, canShareHour, verifyTechDaySharedHours,
   } = require('./scheduling/shared-arrival-windows');
   if (occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return NOOP;
   const { coords, candidateStop } = await loadSharedCandidateStop(trx, {
@@ -426,8 +426,7 @@ async function resolveSharedArrivalRebookerClash(opts) {
     });
     if (clearedCoVisit) return clearedCoVisit;
   }
-  // One customer per hour (owner 2026-12-24): another customer's stop in the hour is a taken slot.
-  if (!sharedHourAllowed || !allSameCustomer(occupancyClash, service.customer_id) || !canShareHour(candidateStop)) return NOOP;
+  if (!sharedHourAllowed || !canShareHour(candidateStop)) return NOOP;
   // Atomic full-day repack shifts neighbors before calling reschedule() inside one trx
   // and immediately enforces assertNoClash() under the new planned route_order. Deferring
   // the redundant whole-day simulation avoids reading stale pre-repack route_order values.
@@ -3337,7 +3336,6 @@ class SmartRebooker {
         suppressTechNotice: options.suppressTechNotice === true,
         report: followUpReport,
         shiftLive: automaticShiftLive(initiatedBy),
-        holdOfficeHour: isNightWriter(initiatedBy),
       });
       if (shifted > 0) {
         logger.info(`[rebooker] shifted ${shifted} call-created follow-up visit(s) with parent ${serviceId} (-> ${newDateStr})`);

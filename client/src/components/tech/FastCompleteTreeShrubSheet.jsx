@@ -696,7 +696,7 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const tipAndPost = useTipAndPost({ service, request, form, setForm });
   const photos = usePhotoSlots({ base, request });
   const picker = useProductPicker({
-    products: ctx.products,
+    products: ctx.products, line: 'tree_shrub',
     commonProducts: [],
     rows,
     locked: locked || dictationPending,

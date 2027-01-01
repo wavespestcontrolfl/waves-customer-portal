@@ -2206,7 +2206,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "ThJFKbGwyrtky7SulmIEZ9Wb0PEcY76JCmI3luc41NE",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "1ek0o82uxy8H0U2pDf1GtbrbI4lVYnjFmld3BrlUa2I",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing creates and edits invoices",
+        "reason": "The page reads the one invoice back. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "0c4451f81c767a401b568a4e",
@@ -28574,7 +28579,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "19MVSIDwgJAxZJHv8Mcx_XqxJfH-thhXec1fkfo9qWs",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "32hm69YBhukfd770dZHG_IRgkqk5jT2mX4i61Y_ISK8",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing creates and edits invoices",
+        "reason": "The page reads the one invoice back. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "acb608ce6965142d917993a2",
@@ -34372,7 +34382,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "ThJFKbGwyrtky7SulmIEZ9Wb0PEcY76JCmI3luc41NE",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "1ek0o82uxy8H0U2pDf1GtbrbI4lVYnjFmld3BrlUa2I",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing creates and edits invoices",
+        "reason": "The page reads the one invoice back. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "ceef8d12f4afa0b1c316fa73",
@@ -37370,7 +37385,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "19MVSIDwgJAxZJHv8Mcx_XqxJfH-thhXec1fkfo9qWs",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "32hm69YBhukfd770dZHG_IRgkqk5jT2mX4i61Y_ISK8",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing creates and edits invoices",
+        "reason": "The page reads the one invoice back. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "e0e72e1d486f49b818704079",

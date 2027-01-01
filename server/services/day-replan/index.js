@@ -302,18 +302,16 @@ async function loadSetTime(conn, rows, now) {
  * Ids of stops the customer holds on their current date or time, or staff locked, by the auto-dispatch rule
  * (eligibility.isPersonPlacedVisit: the customer asked for the time, or a Waves Assessment; a staff placement no longer
  * counts, owner 2026-11-22, nor the customer's own move, owner 2026-11-26). A day holds a handful of rows, so one
- * bounded read per row. `officeHour`: a visit in an hour the office gave two customers (owner 2026-12-24); it stays put
- * whatever else is true of it, a day-only notice included. isPersonPlacedVisit fails CLOSED: a read failure counts as placed, so the stop stays fixed.
+ * bounded read per row. isPersonPlacedVisit fails CLOSED: a read failure counts as placed, so the stop stays fixed.
  */
 async function loadPersonPlaced(conn, rows) {
   const { isPersonPlacedVisit } = require('../auto-dispatch/eligibility');
-  const [personPlaced, officeHour] = [new Set(), new Set()];
+  const personPlaced = new Set();
   for (const row of rows) {
     const verdict = await isPersonPlacedVisit(row, conn);
-    if (verdict && verdict.reason_code === 'OFFICE_SHARED_HOUR') officeHour.add(row.id);
-    else if (!verdict || verdict.placed !== false) personPlaced.add(row.id);
+    if (!verdict || verdict.placed !== false) personPlaced.add(row.id);
   }
-  return { personPlaced, officeHour };
+  return { personPlaced };
 }
 
 /** The date's live rows and the facts every tech-day plan of that date reads. Null when the date has no rows. Throws on a failed read. */
@@ -473,7 +471,6 @@ function reminderOrPromiseLockReason(row, ctx) {
   if (ctx.manualSmsLocked?.has(row.id)) return 'manual_sms_time_promise';
   if (hasVisitId(ctx.proofreaderHeld, row.id)) return 'proofreader_hold';
   if (hasVisitId(ctx.movedByAutoDispatchToday, row.id)) return 'moved_by_auto_dispatch_today';
-  if (hasVisitId(ctx.officeHour, row.id)) return 'office_shared_hour';
   return ctx.toldLock === true ? toldLockReason(row, ctx) : null;
 }
 

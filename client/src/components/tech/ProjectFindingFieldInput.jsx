@@ -4,6 +4,7 @@ import MoreMatches from '../admin/MoreMatches';
 import { useMemo, useState } from 'react';
 import AddressAutocomplete from '../AddressAutocomplete';
 import useCustomerSuggestions from '../../hooks/useCustomerSuggestions';
+import { inProductLane } from '../../lib/fast-complete-products';
 import { computePretreatChemistry } from '../../lib/termitePretreatRates';
 import { Button, Input, Select, Textarea, cn } from '../ui';
 import { inputStyles } from '../ui/Input';
@@ -117,6 +118,7 @@ function SearchableProductInput({
   placeholder,
   products,
   fallbackOptions,
+  lane,
   onProductSelect,
 }) {
   const [focused, setFocused] = useState(false);
@@ -125,9 +127,10 @@ function SearchableProductInput({
     [products, fallbackOptions],
   );
   const query = String(value || '').trim().toLowerCase();
-  const filtered = options
-    .filter((option) => !query || option.label.toLowerCase().includes(query) || option.meta.toLowerCase().includes(query))
-    .slice(0, 8);
+  const matching = options.filter((option) => !query || option.label.toLowerCase().includes(query) || option.meta.toLowerCase().includes(query));
+  // This service's own products (`lane`); any other only when what is typed matches none of them.
+  const own = lane ? matching.filter(({ product }) => !product || inProductLane(lane, product)) : matching;
+  const filtered = (own.length ? own : matching).slice(0, 8);
   const showOptions = focused && filtered.length > 0;
   const handleValueChange = (nextValue) => {
     const picked = optionNamed(options, nextValue);
@@ -629,7 +632,7 @@ export default function ProjectFindingFieldInput({
         value={value || ''}
         onChange={onChange}
         placeholder={field.placeholder}
-        products={products}
+        products={products} lane={field.lane}
         fallbackOptions={field.options || []}
         onProductSelect={onProductSelect}
       />

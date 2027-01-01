@@ -22,7 +22,6 @@ const flexTier = require('./flex-tier');
 const moveLimit = require('./move-limit');
 const bounceGuard = require('./bounce-guard');
 const preferences = require('./preferences');
-const southDayKept = require('./south-day-kept');
 const { classifyServiceCategory } = require('./service-category');
 const { assertCapabilitiesActive } = require('../technician-capabilities');
 const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
@@ -358,7 +357,7 @@ async function assertSourceConflictHolds(trx, service, sourceConflict, refuse, c
   for (let round = 0; round < 2; round += 1) {
     await fenceSourceConflict(trx, fenced, service);
     const still = await readCurrentConflict(service, { db: trx, conflictMoves: true });
-    if (!still || still.alertOnly === true) break;
+    if (!still) break;
     if (coveredBy(still, fenced)) { check.heldBy = trx; return; }
     fenced = still;
   }
@@ -748,13 +747,6 @@ function makeMoveGuard({ service, best, config = {} }) {
     await assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving, refuse, config);
     const destVerified = await assertAnyDestinationPartnerActive(trx, row, best, receiving, refuse);
     await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination, destVerified);
-    // GATE_SOUTH_ZONE_DAY_FUNNEL: a visit outside the far-south zones never lands on a date holding a far-south stop.
-    // With GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of each technician it can sit with that day, or an
-    // unassigned one. That is the receiving technician and the one this transaction writes (`technicianId`, the
-    // rebooker's kept technician; null = unassigned), which differ only when the visit was reassigned after the run
-    // ranked it. A grouped visit keeps the fleet's view (south-day-kept.js).
-    const southTechs = technicianId === undefined ? [receiving] : [receiving, technicianId || null];
-    await southDayKept.assertDestinationClear(trx, row, service, best.date, refuse, southTechs);
     await assertCapabilitiesActive(trx, receiving, [row], refuse);
     // GATE_TERRITORY_NIGHT_RUN: the moving visit lands only in its own territory, read at apply (a ZIP can
     // change hands, or the visit's address change, after the run scored the move).
@@ -767,7 +759,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     // cannot see). The row handed in is the pre-transaction snapshot, so the
     // check re-reads the row's own lock and intent columns and its history on
     // the move transaction (Codex #6055 r5, r7).
-    const placed = await isPersonPlacedVisit(row, trx, { refresh: true, excludeIds: config.swapPartnerIds || [] });
+    const placed = await isPersonPlacedVisit(row, trx, { refresh: true });
     if (placed.degraded) throw new Error(`service ${row.id}: ${placed.reason_description}`);
     if (placed.placed) throw refuse(row.id, `is held (${placed.reason_description})`);
     // Night told-lock (owner 2026-11-05, "D1 a"): a promise delivered after the pass-1 re-check (scoring can take minutes) still stops the
@@ -1520,9 +1512,7 @@ async function applyAutoDispatchPairMove(pairA, pairB, runId, { sourceTechId, so
   if (!liveA.ok) throw Object.assign(new Error(liveA.reason), { code: liveA.code, failedServiceId: String(pairA.service.id) });
   if (!liveB.ok) throw Object.assign(new Error(liveB.reason), { code: liveB.code, failedServiceId: String(pairB.service.id) });
   const specA = buildSingleMoveSpec(pairA.service, pairA.best, liveA.fresh, pairA.config);
-  // In a swap A already sits in B's hour when B's guard reads who shares it.
-  const configB = excludePartnerIds ? { ...pairB.config, swapPartnerIds: [String(pairA.service.id)] } : pairB.config;
-  const specB = buildSingleMoveSpec(pairB.service, pairB.best, liveB.fresh, configB);
+  const specB = buildSingleMoveSpec(pairB.service, pairB.best, liveB.fresh, pairB.config);
   if (pairA.service.customer_id != null) specA.options.expect.customer_id = pairA.service.customer_id;
   if (pairB.service.customer_id != null) specB.options.expect.customer_id = pairB.service.customer_id;
   specA.options.expect.estimated_duration_minutes = pairA.service.estimated_duration_minutes ?? null;
@@ -1629,7 +1619,7 @@ async function attemptsAfterSlotTaken(config, attempts, triedCount, serviceId, a
 function attemptConfig(config, evaluation) {
   if (!evaluation) return config;
   const current = evaluation.current || {};
-  const activeConflict = current.conflict && current.conflict.alertOnly !== true ? current.conflict : null;
+  const activeConflict = current.conflict || null;
   return { ...config, sourceConflict: activeConflict, sourceDayTechnicianId: current.day_technician_id || null };
 }
 

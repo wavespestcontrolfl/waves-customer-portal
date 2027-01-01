@@ -1,16 +1,16 @@
 /**
- * One customer per hour (owner 2026-12-24, "ok do it"): the night scheduler never puts two customers in one hour, and
- * leaves alone an hour the office gave two. Synthetic customers, ids and places.
+ * Two nearby customers in one hour (owner 2026-12-31, "I'm going to remove the all restrictions"): the night scheduler
+ * may make such a pair, and may move one the office made. It replaced "one customer per hour" (owner 2026-12-24).
+ * Synthetic customers, ids and places.
  */
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const RouteOptimizer = require('../services/route-optimizer');
 const { isPersonPlacedVisit } = require('../services/auto-dispatch/eligibility');
-const { currentConflict, farPairVerdict } = require('../services/auto-dispatch/current-conflict');
+const { currentConflict, farPairFits } = require('../services/auto-dispatch/current-conflict');
 const { _internals: slots } = require('../services/auto-dispatch/candidate-slots');
 const { planDay } = require('../services/day-replan/planner');
-const { _internals: replan } = require('../services/day-replan');
 const { _internals: replanApply } = require('../services/day-replan/apply');
 const shared = require('../services/scheduling/shared-arrival-windows');
 
@@ -72,96 +72,27 @@ function fakeDb({ visits, log = [], assigned = [], fail = null }) {
   return conn;
 }
 
-describe('an hour the office gave two customers is left alone', () => {
-  const HELD = { placed: true, reason_code: 'OFFICE_SHARED_HOUR' };
-  const nightPair = [move('a', 9, 'auto_dispatch'), move('b', 9, 'day_replan')];
+describe('an hour the office gave two customers holds nobody', () => {
+  const office = [move('a', 9, 'admin'), move('b', 9, 'auto_dispatch')];
 
-  test('neither visit moves when the office moved one of them there, wherever the other came from', async () => {
-    const visits = [visit('a', 9), visit('b', 9)];
-    const db = fakeDb({ visits, log: [move('a', 9, 'admin'), move('b', 9, 'auto_dispatch')] });
-    for (const v of visits) expect(await isPersonPlacedVisit(v, db)).toMatchObject(HELD);
-  });
-
-  test('a visit with no history was booked there by a person', async () => {
-    const visits = [visit('a', 9), visit('b', 9)];
-    const db = fakeDb({ visits, log: [move('a', 9, 'auto_dispatch')] });
-    for (const v of visits) expect(await isPersonPlacedVisit(v, db)).toMatchObject(HELD);
-  });
-
-  test('far apart, with a third stop in the hour, and with the sharing gate off, it still stays', async () => {
-    const visits = [visit('a', 9), visit('b', 9, FAR), visit('c', 9)];
-    const db = fakeDb({ visits, log: [...nightPair, move('c', 9, 'admin')] });
-    process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'false';
-    for (const v of visits) expect(await isPersonPlacedVisit(v, db)).toMatchObject(HELD);
-  });
-
-  test('it is seen inside the move transaction, when the office made the pair after the plan', async () => {
-    const db = fakeDb({ visits: [visit('a', 9), visit('b', 9)], log: [move('a', 9, 'auto_dispatch'), move('b', 9, 'admin')] });
-    expect(await isPersonPlacedVisit(visit('a', 9), db, { refresh: true })).toMatchObject(HELD);
-  });
-
-  test('a history that cannot be read counts as the office\'s, and marks the run degraded', async () => {
-    for (const fail of ['reschedule_log', 'audit_log', 'scheduled_services']) {
-      const db = fakeDb({ visits: [visit('a', 9), visit('b', 9)], log: nightPair, fail });
-      expect(await isPersonPlacedVisit(visit('a', 9), db)).toMatchObject({ placed: true, degraded: true });
+  test('neither visit is held, near or far apart', async () => {
+    for (const place of [NEAR, FAR]) {
+      const visits = [visit('a', 9), visit('b', 9, place)];
+      for (const v of visits) expect(await isPersonPlacedVisit(v, fakeDb({ visits, log: office }))).toEqual({ placed: false });
     }
   });
 
-  test('a pair the night tools made may be separated', async () => {
-    const visits = [visit('a', 9), visit('b', 9)];
-    for (const v of visits) expect(await isPersonPlacedVisit(v, fakeDb({ visits, log: nightPair }))).toEqual({ placed: false });
-  });
-
-  test('a visit staff locked, or whose customer asked for the time, stays in a night-made pair', async () => {
+  test('a visit staff locked, or whose customer asked for the time, still stays', async () => {
     const visits = [visit('a', 9, { auto_dispatch_locked: true }), visit('b', 9, { customer_asked_time: true, customer_asked_time_at: '2027-01-03T00:00:00Z' })];
-    const log = nightPair.map((r) => ({ ...r, after_intent: false }));
+    const log = office.map((r) => ({ ...r, after_intent: false }));
     expect(await isPersonPlacedVisit(visits[0], fakeDb({ visits, log }))).toMatchObject({ reason_code: 'MANUALLY_LOCKED' });
     expect(await isPersonPlacedVisit(visits[1], fakeDb({ visits, log }))).toMatchObject({ reason_code: 'CUSTOMER_ASKED_TIME' });
   });
 
-  test('the office owns the slot again after it changed the hour by hand or gave the visit to another technician', async () => {
-    const edited = [move('a', 11, 'auto_dispatch'), move('b', 9, 'auto_dispatch')];
-    const visits = [visit('a', 9), visit('b', 9)];
-    expect(await isPersonPlacedVisit(visits[1], fakeDb({ visits, log: edited }))).toMatchObject(HELD);
-    const assigned = [{ id: 'x', resource_type: 'scheduled_service', resource_id: 'a', action: 'dispatch.technician_assigned', created_at: '2027-01-03T12:00:00Z' }];
-    expect(await isPersonPlacedVisit(visits[1], fakeDb({ visits, log: nightPair, assigned }))).toMatchObject(HELD);
-    // A staff save that kept the date and the start (a technician-only move) writes no placement, but it is theirs.
-    const kept = move('a', 9, 'admin', { original_date: DAY, original_window: '09:00-10:00', created_at: '2027-01-03T12:00:00Z' });
-    expect(await isPersonPlacedVisit(visits[1], fakeDb({ visits, log: [...nightPair, kept] }))).toMatchObject(HELD);
-  });
-
-  test('alone in its hour, beside the same customer, a cancelled visit or a visit on hold, a staff placement holds nothing', async () => {
-    const own = visit('a', 9);
-    const log = [move('a', 9, 'admin')];
-    process.env.GATE_VISIT_HOLD = 'true';
-    for (const other of [visit('b', 10), visit('b', 9, { customer_id: 'cust-a' }), visit('b', 9, { status: 'cancelled' }), visit('b', 9, { held_at: '2027-01-01' })]) {
-      expect(await isPersonPlacedVisit(own, fakeDb({ visits: [own, other], log }))).toEqual({ placed: false });
-    }
-    delete process.env.GATE_VISIT_HOLD;
-  });
-
-  test('a customer\'s two visits beside another customer are held together, whichever of them the office placed', async () => {
-    const visits = [visit('a1', 9, { customer_id: 'cust-a' }), visit('a2', 9, { customer_id: 'cust-a' }), visit('b', 9)];
-    const db = fakeDb({ visits, log: [move('a1', 9, 'auto_dispatch'), move('a2', 9, 'admin'), move('b', 9, 'auto_dispatch')] });
-    for (const v of visits) expect(await isPersonPlacedVisit(v, db)).toMatchObject(HELD);
-  });
-
-  test('in a two-way swap the partner that just took the hour is not a pair', async () => {
-    const visits = [visit('a', 9), visit('b', 9)];
-    const db = fakeDb({ visits, log: [move('a', 9, 'auto_dispatch')] });
-    expect(await isPersonPlacedVisit(visits[1], db, { excludeIds: ['a'] })).toEqual({ placed: false });
-  });
-
-  test('the 4:40 re-plan and the booking make-room keep it, a day-only notice included', () => {
-    const { fixedReason } = replan;
-    const ctx = {
-      dateStr: DAY, now: new Date('2027-01-05T12:00:00Z'), visitCounts: new Map(), customerCounts: new Map(), sent24: new Set(), toldLock: true,
-      told: new Set(), personPlaced: new Set(), officeHour: new Set(['a']), dayTold: new Set(['a']), askRecorded: true, setTime: new Map([['a', null]]),
-    };
-    const row = visit('a', 9, { recurring_parent_id: 'p' });
-    expect(fixedReason(row, ctx)).toBe('office_shared_hour');
-    expect(fixedReason(row, { ...ctx, unifiedNightLocks: true })).toBe('office_shared_hour');
-    expect(fixedReason(row, { ...ctx, officeHour: new Set() })).toBeNull();
+  test('a history that cannot be read still holds the visit, and marks the run degraded', async () => {
+    const visits = [visit('a', 9, { customer_asked_time: false }), visit('b', 9)];
+    const db = fakeDb({ visits, log: office, fail: 'reschedule_log' });
+    expect(await isPersonPlacedVisit(visits[0], db)).toMatchObject({ placed: true, degraded: true });
   });
 });
 
@@ -178,18 +109,18 @@ describe('a far pair in one hour', () => {
     return currentConflict(visits[0], { db: conn, conflictMoves: true }, new Set(['a']));
   }
 
-  test('the office made is no conflict while the day fits, and is reported but never forced when it does not', async () => {
+  test('the office made is no conflict while the day fits, and must move when it does not', async () => {
     const log = [move('a', 9, 'admin'), move('b', 9, 'auto_dispatch')];
     expect(await conflictOf({ log, fits: true })).toBeNull();
-    expect(await conflictOf({ log, fits: false })).toMatchObject({ kind: 'overlap', with: ['b'], alertOnly: true });
+    expect(await conflictOf({ log, fits: false })).toEqual({ kind: 'overlap', date: DAY, with: ['b'] });
   });
 
-  test('of one customer\'s two homes, put there by the office, only alerts; the night tools may clear their own', async () => {
+  test('of one customer\'s two homes is a fault only when the day does not fit, and always when the night tools made it', async () => {
     const homes = [visit('a', 9, { customer_id: 'one' }), visit('b', 9, { customer_id: 'one', ...FAR })];
     jest.spyOn(shared, 'verifyTechDaySharedHours').mockResolvedValue({ fits: false });
-    expect(await farPairVerdict(fakeDb({ visits: homes, log: [move('a', 9, 'admin')] }), homes[0], DAY)).toEqual({ office: true, fits: false });
+    expect(await farPairFits(fakeDb({ visits: homes, log: [move('a', 9, 'admin')] }), homes[0], DAY)).toBe(false);
     const night = [move('a', 9, 'auto_dispatch'), move('b', 9, 'day_replan')];
-    expect(await farPairVerdict(fakeDb({ visits: homes, log: night }), homes[0], DAY)).toEqual({ office: false, fits: false });
+    expect(await farPairFits(fakeDb({ visits: homes, log: night }), homes[0], DAY)).toBe(false);
   });
 
   test('the nightly email drops an office pair for its distance only, never an hour that holds a third property', async () => {
@@ -207,13 +138,13 @@ describe('a far pair in one hour', () => {
     // One customer's two properties with one fallback address are two stops, so the hour holds three.
     const homes = ['p1', 'p2'].map((property_id, i) => visit(i ? 'a2' : 'a', 9, { customer_id: 'one', property_id, ...place('1 Test Ln') }));
     expect(await faults([...homes, pair[1]])).toBeGreaterThan(0);
-    expect(await farPairVerdict(fakeDb({ visits: homes, log: [move('a', 9, 'admin')] }), homes[0], DAY)).toEqual({ office: true, fits: false });
+    expect(await farPairFits(fakeDb({ visits: homes, log: [move('a', 9, 'admin')] }), homes[0], DAY)).toBe(false);
     // An unassigned visit in the hour, or a long job running into it, is still a fault, and so is the pair.
     expect(await faults([...pair, visit('u', 9, { technician_id: null, ...place('3 Test Ln') })])).toBeGreaterThan(2);
     expect(await faults([...pair, visit('long', 8, { window_end: '10:00:00', estimated_duration_minutes: 120, ...place('3 Test Ln') })])).toBeGreaterThan(2);
   });
 
-  test('the office made still alerts when the technician would be back after the day\'s end', async () => {
+  test('the office made is a fault when the technician would be back after his set hours', async () => {
     const day = (h) => [visit('a', h), visit('b', h, FAR)];
     const fits = async (h) => {
       const stops = day(h);
@@ -221,31 +152,33 @@ describe('a far pair in one hour', () => {
         stops, maxPairMiles: cfg.maxPairMiles, allowEqualHourPermutations: true, returnByMin: cfg.enforceShiftReturn ? H(18) : null,
       }));
       jest.spyOn(shared, 'loadTechDayForSharedCheck').mockResolvedValue({ stops, blockedIntervals: [] });
-      const out = await farPairVerdict(fakeDb({ visits: stops, log: [move('a', h, 'admin')] }), stops[0], DAY);
+      const out = await farPairFits(fakeDb({ visits: stops, log: [move('a', h, 'admin')] }), stops[0], DAY);
       verify.mockRestore();
       return out;
     };
-    expect(await fits(9)).toEqual({ office: true, fits: true });
-    expect(await fits(17)).toEqual({ office: true, fits: false });
+    expect(await fits(9)).toBe(true);
+    expect(await fits(17)).toBe(false);
   });
 
   test('the night tools made is a conflict they may clear', async () => {
     const conflict = await conflictOf({ log: [move('a', 9, 'auto_dispatch'), move('b', 9, 'day_replan')], fits: true });
     expect(conflict).toMatchObject({ kind: 'overlap', with: ['b'] });
-    expect(conflict.alertOnly).toBeUndefined();
   });
 });
 
-describe('the night tools never put two customers in one hour', () => {
+describe('the night tools may put two nearby customers in one hour', () => {
   const stop = (id, h, over = {}) => ({
     id, ...NEAR, slotStartMin: H(h), slotWidthMin: 60, workMin: 30, storedMin: 30, movable: true, shareable: true, pref: null, customerId: `cust-${id}`, ...over,
   });
   const plan = (stops) => planDay({ stops, origin: HQ, departureMin: H(8), legMin, options: { maxPerHour: 2, closeMin: H(18), minSavingMin: 0 } });
   const hoursOf = (best) => Object.fromEntries(Object.entries(best.slots).map(([id, min]) => [id, min / 60]));
 
-  test('the re-plan keeps stops of different customers in different hours', () => {
+  test('the re-plan pairs nearby customers, at most two an hour, and never two far apart', () => {
     const { best } = plan([stop('a', 8), stop('b', 11), stop('c', 14), stop('d', 16)]);
-    expect(new Set(Object.values(best.slots)).size).toBe(4);
+    const perHour = Object.values(best.slots).reduce((m, h) => ({ ...m, [h]: (m[h] || 0) + 1 }), {});
+    expect(Math.max(...Object.values(perHour))).toBe(2);
+    const far = plan([stop('a', 8), stop('b', 11, FAR)]);
+    expect(new Set(Object.values((far.best || far.current).slots)).size).toBe(2);
   });
 
   test('the re-plan leaves a day that already holds a pair plannable, and adds nobody to the hour', () => {
@@ -266,23 +199,23 @@ describe('the night tools never put two customers in one hour', () => {
   });
   const at9 = { windows: [{ start: '09:00', end: '10:00' }] };
 
-  test('the 4:10 run reads an hour another customer holds as taken, the same customer\'s other home as free', () => {
+  test('the 4:10 run reads an hour a nearby customer holds as free, and one a far customer holds as taken', () => {
     const moving = visit('b', 11, { service_address_line1: '20 Sample Way' });
-    expect(slots.slotTaken(at9, occupied('cust-a'), ctxFor(moving, [visit('a', 9)]))).toBe(true);
-    const sibling = visit('a', 9, { customer_id: 'cust-b', service_address_line1: '10 Sample Way' });
-    expect(slots.slotTaken(at9, occupied('cust-b'), ctxFor(moving, [sibling]))).toBe(false);
+    const holder = (place) => visit('a', 9, { service_address_line1: '10 Sample Way', ...place });
+    expect(slots.slotTaken(at9, occupied('cust-a'), ctxFor(moving, [holder(NEAR)]))).toBe(false);
+    expect(slots.slotTaken(at9, occupied('cust-a'), ctxFor(moving, [holder(FAR)]))).toBe(true);
   });
 
-  test('a re-plan or repack write is refused when it lands on another customer\'s hour', async () => {
-    const day = [visit('a', 9, { route_order: 1 }), visit('b', 9, { route_order: 2 })];
-    const findConflicts = jest.fn(async () => [day[0]]);
-    const deps = { findConflicts, occupancyExcludeStatuses: [], loadDayRows: async () => day, now: () => new Date('2027-01-05T12:00:00Z') };
+  test('a re-plan or repack write onto another customer\'s hour is kept only when they are near', async () => {
+    const dayWith = (place) => [visit('a', 9, { route_order: 1, ...place }), visit('b', 9, { route_order: 2 })];
+    let day = dayWith(NEAR);
+    const deps = { findConflicts: async () => [day[0]], occupancyExcludeStatuses: [], loadDayRows: async () => day, now: () => new Date('2027-01-05T12:00:00Z') };
     const opts = {
       dateStr: DAY, techId: 'tech-1', written: [{ id: 'b', customer_id: 'cust-b', visit_id: null, start: '09:00', end: '10:00' }],
       route: { order: ['a', 'b'] }, fresh: { origin: HQ }, env: { departureMin: H(8) },
     };
-    await expect(replanApply.assertNoClash({}, deps, opts)).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
-    findConflicts.mockResolvedValue([{ ...day[0], customer_id: 'cust-b' }]);
     await expect(replanApply.assertNoClash({}, deps, opts)).resolves.toBeUndefined();
+    day = dayWith(FAR);
+    await expect(replanApply.assertNoClash({}, deps, opts)).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
   });
 });

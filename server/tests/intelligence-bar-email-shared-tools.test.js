@@ -175,4 +175,16 @@ describe('classifyEmailDeliveryStatus & draft labeling', () => {
     const many = await readThread(Array.from({ length: 50 }, (_, n) => long(`m${n}`)));
     expect(many[0].body_text).toHaveLength(2000);
   });
+
+  test('get_email_thread drops long links before it cuts any words', async () => {
+    const link = `https://click.example.com/?qs=${'a1'.repeat(215)}`;
+    const items = Array.from({ length: 40 }, (_, n) => `<p><a href="${link}">Product ${n + 1}</a> $10.00</p>`).join('');
+    const [order] = await readThread([{ id: 'o1', body_text: null, body_html: `${items}<p>Order total $400.00</p>` }]);
+    expect(order.body_text).toContain('Product 40 ([long link removed]');
+    expect(order.body_text).toContain('Order total $400.00');
+    expect(order.body_text).not.toContain('a1a1');
+    expect(order.body_cut).toBe(false);
+    const [short] = await readThread([{ id: 'o2', body_text: `See ${link}` }]);
+    expect(short.body_text).toBe(`See ${link}`);
+  });
 });

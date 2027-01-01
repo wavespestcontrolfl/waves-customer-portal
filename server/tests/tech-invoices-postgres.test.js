@@ -53,7 +53,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('scheduled_services').insert({ customer_id: customerId, technician_id: technicianId, scheduled_date: etDateString(), service_type: 'Quarterly Pest Control', status: 'confirmed' });
     const [made] = await db('invoices').insert({
       customer_id: customerId, token: randomUUID().replace(/-/g, '').slice(0, 24), invoice_number: `TI-${randomUUID().slice(0, 8)}`, status: 'sent', sent_at: new Date(), subtotal: 120, total: 120,
-      notes: 'Office only: slow payer', line_items: JSON.stringify([{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 120, amount: 120, cost: 31 }]), ...fields,
+      notes: `Auto-generated from accepted estimate #x. Customer selected: slow payer`, line_items: JSON.stringify([{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 120, amount: 120, cost: 31 }]), ...fields,
     }).returning('*');
     return made;
   }
@@ -89,15 +89,24 @@ postgres('the Invoices page of a technician who handles billing', () => {
     }
     return titles;
   };
+  const told = async (words) => (await db('notifications').whereRaw("metadata->>'technicianId' = ?", [me.id])).some((bell) => words.test(JSON.stringify(bell)));
+  // An edit as the form sends it: with what it was opened on.
+  const change = async (invoice, body) => call('PUT', `/invoices/${invoice.id}`, { edit_version: (await call('GET', `/invoices/${invoice.id}?full=1`)).body.updated_at, ...body });
   const upload = () => { const form = new FormData(); form.append('attachments', new Blob(['%PDF-1.4 x']), 'note.pdf'); return form; };
 
   // Every route this opens, by what it is asked for.
+  const LINE = { client_id: 'li_1', _kind: 'service', description: 'Mosquito treatment', quantity: 2, unit_price: 45, amount: 90 };
+  const newBill = (customerId, fields = {}) => ({ customerId, serviceDate: etDateString(), lineItems: [LINE], notes: 'Treated the yard', dueDate: etDateString(), ...fields });
+  const tomorrow = () => `${etDateString(new Date(Date.now() + 86400000))}T09:00`;
+  const billsOf = (customerId) => db('invoices').where({ customer_id: customerId }).orderBy('created_at');
+  const draft = (fields = {}, customer = {}) => bill(me.id, { status: 'draft', sent_at: null, notes: null, line_items: JSON.stringify([LINE]), subtotal: 90, total: 90, ...fields }, customer);
   const READS = [
     (i) => ['GET', `/invoices?customerId=${i.customer_id}`],
     (i) => ['GET', `/invoices/${i.id}?full=1`],
     (i) => ['GET', `/invoices/${i.id}/attachments`],
     (i, f) => ['GET', `/invoices/${i.id}/attachments/${f.id}/url`],
     (i) => ['GET', `/invoices/${i.id}/followup`],
+    (i) => ['GET', `/invoices/service-records/${i.customer_id}`],
   ];
   const WRITES = [
     (i) => ['GET', `/invoices/${i.id}/recipients`],
@@ -106,7 +115,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
     (i) => ['POST', `/invoices/${i.id}/attachments`, upload()],
     (i, f) => ['DELETE', `/invoices/${i.id}/attachments/${f.id}`],
     (i) => ['POST', `/invoices/${i.id}/followup/pause`, {}],
+    (i) => ['PUT', `/invoices/${i.id}`, { notes: 'Changed' }],
+    (i) => ['POST', `/invoices/${i.id}/schedule-send`, { scheduledFor: tomorrow() }],
   ];
+  const CREATE = (i) => ['POST', '/invoices', newBill(i.customer_id)];
   const MONEY = [(i) => ['POST', `/invoices/${i.id}/void`, {}], (i) => ['POST', `/invoices/${i.id}/record-payment`, { method: 'cash', totalSeen: 120 }]];
   const COMBINED = [(i) => ['POST', `/customers/${i.customer_id}/dunning-schedule/pause`, {}], (i) => ['POST', `/customers/${i.customer_id}/dunning-schedule/resume`, {}]];
   const statuses = async (routes, invoice, attachment) => {
@@ -153,7 +165,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
   afterEach(() => { delete process.env.GATE_TECH_BILLING; });
   afterAll(async () => {
     await new Promise((resolve) => { server.close(resolve); });
-    for (const table of ['payments', 'payment_plans', 'activity_log', 'sms_log', 'collections_flags', 'invoice_followup_sequences', 'invoice_attachments', 'invoices', 'service_records', 'service_visits', 'scheduled_services', 'notification_prefs']) {
+    for (const table of ['payments', 'payment_plans', 'activity_log', 'sms_log', 'collections_flags', 'invoice_followup_sequences', 'invoice_attachments', 'invoices', 'service_records', 'service_visits', 'scheduled_services', 'notification_prefs', 'customer_properties']) {
       await db(table).whereIn('customer_id', customers).del().catch(() => {});
     }
     await db('customers').whereIn('id', customers).del().catch(() => {});
@@ -166,7 +178,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const theirs = await bill((await person('technician')).id);
     await reminders(theirs);
     const attachment = await file(theirs);
-    const all = [...READS, ...WRITES, ...MONEY, ...COMBINED];
+    const all = [...READS, ...WRITES, ...MONEY, ...COMBINED, CREATE];
     expect(await statuses(all, theirs, attachment)).toEqual(all.map(() => 404));
     await untouched(theirs, attachment);
 
@@ -288,7 +300,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     for (const copy of [list.invoices[0], one]) {
       expect(copy).toMatchObject({ id: mine.id, invoice_number: mine.invoice_number, first_name: 'Synthetic', line_items: [{ description: 'Quarterly Pest Control', quantity: 1, unit_price: 120, amount: 120 }] });
       expect(Number(copy.total)).toBe(120);
-      expect(JSON.stringify(copy)).not.toMatch(new RegExp(`${mine.token}|slow payer|cost|notes|stripe`));
+      expect(JSON.stringify(copy)).not.toMatch(new RegExp(`${mine.token}|slow payer|cost|stripe`));
     }
     expect(one.read_only).toBe(false);
     // A customer they only added: seen, with nothing to act on until there is a visit.
@@ -590,6 +602,194 @@ postgres('the Invoices page of a technician who handles billing', () => {
       for (const table of ['customers', 'scheduled_services']) await db(table).where({ payer_id: payer.id }).update({ payer_id: null });
       await db('payers').where({ id: payer.id }).del();
     }
+  });
+
+  test('a new invoice: one customer on their route, the form\'s own fields, and nothing is kept of one that is refused', async () => {
+    const { customer_id: customerId } = await bill(me.id);
+    const made = await call('POST', '/invoices', newBill(customerId, { taxRate: 0.5, title: 'Mine now', lineItems: [{ ...LINE, cost: 3 }] }));
+    expect(made).toEqual({ status: 201, body: { id: expect.any(String), customer_id: customerId, invoice_number: expect.any(String), status: 'draft', total: expect.anything(), due_date: expect.any(String), scheduled_send_at: null } });
+    const saved = await row('invoices', made.body.id);
+    expect(saved).toMatchObject({ total: '90.00', tax_amount: '0.00', notes: 'Treated the yard' });
+    expect(saved.title).not.toBe('Mine now');
+    expect(saved.line_items[0]).not.toHaveProperty('cost');
+    expect(await bells(1)).toEqual([expect.stringMatching(/created invoice/)]);
+    expect(await told(/billed \$90\.00 on invoice/)).toBe(true);
+    expect(sent).toEqual([]);
+
+    const theirs = await bill((await person('technician')).id);
+    const elsewhere = (await db('service_records').insert({ customer_id: theirs.customer_id, service_date: etDateString(), service_type: 'Synthetic service' }).returning('id'))[0].id;
+    expect((await call('POST', '/invoices', newBill(customerId, { serviceRecordId: elsewhere }))).status).toBe(404);
+    for (const customerIds of [theirs.customer_id, [customerId], undefined]) expect((await call('POST', '/invoices', newBill(customerIds))).status).toBe(404);
+    expect((await call('POST', '/invoices', newBill(customerId, { notes: `accepted estimate #${randomUUID()}` }))).status).toBe(409);
+    expect((await call('POST', '/invoices', newBill(customerId, { notes: 'x Auto-generated from accepted estimate #x' }))).status).toBe(409);
+    for (const lineItems of [[{ ...LINE, unit_price: 0.001, amount: 0 }], [LINE, { ...LINE, client_id: 'li_3', unit_price: -45, amount: -90 }]]) expect((await call('POST', '/invoices', newBill(customerId, { lineItems }))).status).toBe(409);
+    const homes = await db('customer_properties').insert([
+      { customer_id: customerId, label: 'Main', is_primary: true, active: true, address_line1: '1 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
+      { customer_id: customerId, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
+    ]).returning(['id', 'label']);
+    expect((await call('GET', `/customers/${customerId}/properties`)).body.properties.map(({ label }) => label)).toEqual(['Main']);
+    expect((await call('POST', '/invoices', newBill(customerId, { lineItems: [{ ...LINE, property_id: homes[1].id }] }))).status).toBe(409);
+    expect(await billsOf(customerId)).toHaveLength(2);
+
+    // A payer named, or the customer given away, while it is being saved.
+    const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
+    const invoices = require('../services/invoice');
+    const create = invoices.create;
+    try {
+      for (const [change, status] of [[() => db('customers').where({ id: customerId }).update({ payer_id: payer.id }), 409], [() => giveAway({ customer_id: customerId }), 409]]) {
+        const spy = jest.spyOn(invoices, 'create').mockImplementationOnce(async (args) => { await change(); return create.call(invoices, args); });
+        expect((await call('POST', '/invoices', newBill(customerId))).status).toBe(status);
+        spy.mockRestore();
+        await db('customers').where({ id: customerId }).update({ payer_id: null });
+      }
+    } finally {
+      await db('customers').where({ id: customerId }).update({ payer_id: null });
+      await db('payers').where({ id: payer.id }).del();
+    }
+    expect(await billsOf(customerId)).toHaveLength(2);
+    expect(await bells(2)).toHaveLength(1);
+  });
+
+  test('a change: only the form\'s fields, and not a bill that holds more than the form shows', async () => {
+    const mine = await draft();
+    const answer = await change(mine, { notes: 'Gate was open', due_date: '2030-01-05', line_items: [{ ...LINE, quantity: 1, amount: 45 }], tax_rate: 0.5, title: 'Mine now', releaseChemicalReviewHold: true });
+    expect(answer.status).toBe(200);
+    expect(Object.keys(answer.body).sort()).toEqual(['customer_id', 'due_date', 'id', 'invoice_number', 'scheduled_send_at', 'status', 'total']);
+    expect(await row('invoices', mine.id)).toMatchObject({ total: '45.00', notes: 'Gate was open', title: null, tax_amount: '0.00' });
+    expect(await bells(1)).toEqual([expect.stringMatching(/changed invoice/)]);
+    expect(await told(/made changes \(\$45\.00\) on invoice/)).toBe(true);
+
+    // The note that ties a bill to its estimate is not shown, so saving the form does not wipe it.
+    const minted = await draft({ notes: 'Auto-generated from accepted estimate #x' });
+    expect((await call('GET', `/invoices/${minted.id}?full=1`)).body).toMatchObject({ notes: null, notes_locked: true, can_edit: true });
+    expect((await change(minted, { notes: null, due_date: '2030-01-05' })).status).toBe(200);
+    expect((await change(minted, { notes: 'Typed' })).status).toBe(409);
+    expect((await row('invoices', minted.id)).notes).toBe('Auto-generated from accepted estimate #x');
+    expect(await bells(2)).toHaveLength(2);
+
+    const refused = [
+      await draft({ line_items: JSON.stringify([{ ...LINE, cost: 31 }]) }), await draft({ stripe_payment_intent_id: 'pi_synthetic' }),
+      await draft({ status: 'paid', paid_at: new Date() }), await draft({ scheduled_send_error: 'chemical_addon_review: price' }),
+    ];
+    for (const invoice of refused) {
+      expect((await change(invoice, { notes: 'Changed' })).status).toBe(409);
+      expect((await row('invoices', invoice.id)).notes).toBeNull();
+    }
+    for (const invoice of refused.slice(0, 3)) expect((await call('GET', `/invoices/${invoice.id}?full=1`)).body.can_edit).toBe(false);
+    // Given away as it is saved.
+    const late = await draft();
+    const invoices = require('../services/invoice');
+    const update = invoices.update;
+    const spy = jest.spyOn(invoices, 'update').mockImplementationOnce(async (...args) => { await giveAway(late); return update.apply(invoices, args); });
+    expect((await change(late, { notes: 'Changed' })).status).toBe(409);
+    spy.mockRestore();
+    expect((await row('invoices', late.id)).notes).toBeNull();
+    expect(await bells(3)).toHaveLength(2);
+  });
+
+  test('a change cannot empty a bill, touch its tie to an estimate, or charge a home off the route', async () => {
+    const kept = async (invoice) => { const { total, notes, line_items: lines } = await row('invoices', invoice.id); return { total, notes, lines }; };
+    const mine = await draft();
+    const tied = await draft({ notes: `Setup fee from accepted estimate #${randomUUID()}` });
+    const before = [await kept(mine), await kept(tied)];
+    for (const lines of [null, [], '[]', {}, [{}], [null], [{ ...LINE, unit_price: 0, amount: 0 }], [{ ...LINE, _kind: 'discount' }], [{ ...LINE, quantity: 0 }], [LINE, { ...LINE, client_id: 'li_3', quantity: -1, amount: -45 }], [{ ...LINE, unit_price: 0.001, amount: 0 }], [LINE, { ...LINE, client_id: 'li_3', unit_price: -45, amount: -90 }], [{ ...LINE, client_id: `scheduled_${randomUUID()}_primary` }]]) expect((await change(mine, { line_items: lines })).status).toBe(409);
+    expect((await change(mine, { notes: `accepted estimate #${randomUUID()}` })).status).toBe(409);
+    for (const notes of ['Changed', null]) expect((await change(tied, { notes })).status).toBe(409);
+    expect([await kept(mine), await kept(tied)]).toEqual(before);
+    expect((await change(mine, { notes: 'x Auto-generated from accepted estimate #x' })).status).toBe(409);
+    expect((await change(tied, { notes: tied.notes, due_date: '2030-01-05' })).status).toBe(200);
+
+    // A bill that charges for a home they do not visit is the office's, and no line can be put on that home.
+    const [, other] = await db('customer_properties').insert([
+      { customer_id: mine.customer_id, label: 'Main', is_primary: true, active: true, address_line1: '1 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
+      { customer_id: mine.customer_id, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
+    ]).returning('id');
+    const away = { ...LINE, property_id: other.id };
+    expect((await change(mine, { line_items: [LINE, away] })).status).toBe(409);
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([LINE, away]) });
+    for (const body of [{ line_items: [LINE] }, { notes: 'Changed' }]) expect((await change(mine, body)).body.error).toMatch(/charges for a home off your route/);
+    // Nor an annual prepay that does not say so itself.
+    const prepay = await draft();
+    await db('annual_prepay_terms').insert({ customer_id: prepay.customer_id, prepay_invoice_id: prepay.id, plan_label: 'Synthetic', term_start: etDateString(), term_end: '2099-01-01', prepay_amount: 90, status: 'payment_pending' });
+    expect((await call('GET', `/invoices/${prepay.id}?full=1`)).body.can_edit).toBe(false);
+    expect((await change(prepay, { notes: 'Changed' })).status).toBe(409);
+    // A form left open while the office changed the bill, and one that does not say what it was opened on.
+    const open = await draft();
+    const { updated_at: opened } = (await call('GET', `/invoices/${open.id}?full=1`)).body;
+    expect((await call('GET', `/invoices?customerId=${open.customer_id}`)).body.invoices[0].updated_at).toBe(opened);
+    await db('invoices').where({ id: open.id }).update({ line_items: JSON.stringify([LINE, { ...LINE, client_id: 'li_2', description: 'Ant treatment' }]), total: 180, updated_at: new Date() });
+    for (const version of [opened, undefined]) expect((await change(open, { line_items: [LINE], edit_version: version })).status).toBe(409);
+    expect((await row('invoices', open.id)).total).toBe('180.00');
+    // Changed by the office as it is saved.
+    const late = await draft();
+    const invoices = require('../services/invoice');
+    const update = invoices.update;
+    const spy = jest.spyOn(invoices, 'update').mockImplementationOnce(async (...args) => { await db('invoices').where({ id: late.id }).update({ notes: 'From the office', updated_at: new Date() }); return update.apply(invoices, args); });
+    expect((await change(late, { notes: 'Changed' })).status).toBe(409);
+    spy.mockRestore();
+    expect((await row('invoices', late.id)).notes).toBe('From the office');
+  });
+
+  test('a visit\'s own line keeps its id, and its card on file is no longer theirs to charge once they change the bill', async () => {
+    const { invoiceChargesBookedVisitOnly: bookedOnly } = require('../services/technician-visit-scope');
+    const visit = { id: randomUUID() };
+    const booked = { ...LINE, client_id: `scheduled_${visit.id}_primary` };
+    const invoice = await draft({ line_items: JSON.stringify([booked]) });
+    const charges = async () => bookedOnly({ ...await row('invoices', invoice.id), scheduled_service_id: visit.id });
+    expect(await charges()).toBe(true);
+    expect((await change(invoice, { notes: 'Treated the yard' })).status).toBe(200);
+    expect(await charges()).toBe(true);
+    for (const price of [500, 45]) {
+      expect((await change(invoice, { line_items: [{ ...booked, unit_price: price, amount: price * 2, off_booking: false }] })).status).toBe(200);
+      expect((await row('invoices', invoice.id)).line_items[0].client_id).toBe(booked.client_id);
+      expect(await charges()).toBe(false);
+    }
+    expect((await call('GET', `/invoices/${invoice.id}?full=1`)).body).toMatchObject({ can_edit: true, line_items: [expect.not.objectContaining({ off_booking: true })] });
+  });
+
+  test('a discount typed by hand is saved as the form showed it', async () => {
+    const [kind] = await db('discounts').insert({ discount_key: `synthetic_${randomUUID().slice(0, 8)}`, name: 'Synthetic custom', discount_type: 'variable_amount', amount: 0, is_active: true }).returning('*');
+    try {
+      const { customer_id: customerId } = await bill(me.id);
+      const off = { client_id: 'li_9', _kind: 'discount', discount_id: kind.id, discount_key: kind.discount_key, discount_for: LINE.client_id, description: 'Synthetic custom', quantity: 1, unit_price: -20, amount: -20, is_waveguard_tier_discount: false, custom_discount_amount: 20 };
+      const made = await call('POST', '/invoices', newBill(customerId, { lineItems: [LINE, off] }));
+      expect(made).toMatchObject({ status: 201 });
+      expect(Number(made.body.total)).toBe(70);
+      const saved = await row('invoices', made.body.id);
+      expect((await call('GET', `/invoices/${saved.id}?full=1`)).body.can_edit).toBe(true);
+      const edited = await change(saved, { line_items: [{ ...LINE, quantity: 3, amount: 135 }, ...saved.line_items.slice(1)] });
+      expect([edited.status, Number(edited.body.total)]).toEqual([200, 115]);
+    } finally { await db('discounts').where({ id: kind.id }).del().catch(() => {}); }
+  });
+
+  test('a business\'s bill carries its tax to the form, and one on a payment plan is not offered for editing', async () => {
+    const mine = await draft({ tax_rate: 0.07, tax_amount: 6.3, total: 96.3 }, { property_type: 'commercial' });
+    const copies = async () => [(await call('GET', `/invoices/${mine.id}?full=1`)).body, (await call('GET', `/invoices?customerId=${mine.customer_id}`)).body.invoices[0]];
+    for (const copy of await copies()) expect(copy).toMatchObject({ property_type: 'commercial', tax_rate: '0.0700', can_edit: true });
+    await db('payment_plans').insert({ customer_id: mine.customer_id, invoice_id: mine.id, total_balance: 96.3, payment_amount: 30, payment_frequency: 'monthly', plan_start_date: etDateString(), next_payment_date: etDateString(), status: 'active' });
+    for (const copy of await copies()) expect(copy.can_edit).toBe(false);
+  });
+
+  test('a send set for later: their invoice, with something left to pay, and no review request', async () => {
+    const mine = await draft();
+    const schedule = (invoice, body = {}) => call('POST', `/invoices/${invoice.id}/schedule-send`, { scheduledFor: tomorrow(), ...body });
+    const answer = await schedule(mine, { requestReview: true, reviewDelayMinutes: 5 });
+    expect(answer).toMatchObject({ status: 200, body: { ok: true, invoice: { id: mine.id, status: 'scheduled' } } });
+    expect(JSON.stringify(answer.body)).not.toMatch(new RegExp(mine.token));
+    expect(await row('invoices', mine.id)).toMatchObject({ status: 'scheduled', scheduled_request_review: false });
+    expect(await bells(1)).toEqual([expect.stringMatching(/scheduled invoice/)]);
+    expect(await told(/set \$\d+\.00 to send/)).toBe(true);
+    const late = await draft();
+    const lock = require('../services/invoice').lockInvoiceOwnershipRows;
+    const spy = jest.spyOn(require('../services/invoice'), 'lockInvoiceOwnershipRows').mockImplementationOnce(async (...args) => { await giveAway(late); return lock(...args); });
+    expect((await schedule(late)).status).toBe(409);
+    spy.mockRestore();
+    for (const invoice of [late, await draft({ credit_applied: 90 }), await draft({ status: 'scheduled', scheduled_send_error: STALE_SEND_PARK_ERROR }), await draft({ scheduled_send_error: 'payer_billed:x' })]) {
+      if (invoice !== late) expect((await schedule(invoice)).status).toBe(409);
+      expect(await row('invoices', invoice.id)).toMatchObject({ status: invoice.status, scheduled_send_at: null });
+    }
+    expect(await bells(2)).toHaveLength(1);
+    expect(sent).toEqual([]);
   });
 
   test('a file is added and removed, only on its own invoice', async () => {

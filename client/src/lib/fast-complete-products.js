@@ -45,15 +45,53 @@ function categoryKey(product) {
     .replace(/_/g, " ").replace(/\s*\/\s*/g, " / ").replace(/\s+/g, " ");
 }
 
-/** 'pest' | 'other' | 'hidden' — where the picker lists a catalog product. */
+const PLANT_LINES = ["lawn", "tree_shrub", "palm"];
+const isPlantOnly = (product) => {
+  const lines = productServiceLines(product) || [];
+  return lines.length > 0 && lines.every((line) => PLANT_LINES.includes(line));
+};
+
+/** 'pest' | 'other' | 'hidden' — where the picker lists a catalog product. One tagged for plants only is not a pest product. */
 export function productGroup(product) {
   const key = categoryKey(product);
   if (HIDDEN_CATEGORIES.has(key) || isNotForHomes(product)) return "hidden";
-  return PEST_CATEGORIES.has(key) ? "pest" : "other";
+  return PEST_CATEGORIES.has(key) && !isPlantOnly(product) ? "pest" : "other";
 }
 
-/** On a termite station visit the stations and monitors are listed too: an install can put a HexPro in the ground. */
-export const stationProductGroup = (product) => (categoryKey(product) === "termite monitoring" ? "pest" : productGroup(product));
+const isBaitStation = (product) => /\b(trelona|station|cartridges?|baiting)\b/i.test(product.name);
+// The products each service offers first (owner 2026-12-31, product by product): its Inventory line, and what that line alone cannot tell.
+const LANES = {
+  mosquito: { line: "mosquito" },
+  rodent: { line: "rodent" },
+  tree_shrub: { line: "tree_shrub" },
+  // The trunk injections, all Arborjet's. Safari and the other palm sprays go down on a tree and shrub visit.
+  palm: { line: "palm", only: (product) => /\barborjet\b/i.test(product.name) },
+  stations: { line: "termite", only: isBaitStation },
+  termite: { line: "termite", only: (product) => !isBaitStation(product) },
+  // Before the pour: the soil liquids and the wood treatment, never Crosscheck Plus.
+  slab: { line: "termite", only: (product) => /^(?:(?:taurus|navigator|termidor) sc|bora-?care)\b/i.test(product.name) },
+};
+
+/** Whether a product is one of the lane's own. */
+export function inProductLane(lane, product) {
+  const { line, only } = LANES[lane];
+  return (productServiceLines(product) || []).includes(line) && (!only || only(product));
+}
+
+const laneProductGroup = (lane) => (product) => {
+  // An install can put a HexPro in the ground: a monitor is listed on a station visit only.
+  const monitorHere = lane === "stations" && categoryKey(product) === "termite monitoring";
+  if (productGroup(product) === "hidden" && !monitorHere) return "hidden";
+  return inProductLane(lane, product) ? "pest" : "other";
+};
+const everyProductGroup = (product) => (productGroup(product) === "hidden" ? "hidden" : "pest");
+
+/** How a picker on this line groups the catalog; a pest visit's own grouping when the line is not named. */
+export function productGroupFor(line) {
+  if (line === "lawn") return lawnProductGroup;
+  if (line === "every") return everyProductGroup;
+  return LANES[line] ? laneProductGroup(line) : productGroup;
+}
 
 // The categories a lawn visit applies, listed first in the lawn-aware picker.
 // Everything else (pest baits, termiticides, ...) waits behind "Show other
