@@ -369,7 +369,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect(await places()).toEqual(MOVED);
   });
 
-  test.each([{ date: 'soon' }, { start_time: '1 PM' }, { start_time: null }])("a malformed 'both' is refused, never a single move: %j", async (over) => {
+  test.each([{ date: 'soon' }, { date: '2027-02-30' }, { start_time: '25:00' }, { start_time: '1 PM' }, { start_time: null }])("a malformed 'both' is refused, never a single move: %j", async (over) => {
     expect((await both(lawn, '13:00', over)).status).toBe(400);
     const next = jest.fn();
     const res = { status: jest.fn().mockReturnThis(), json: jest.fn() };

@@ -422,7 +422,7 @@ function MoveNote({ visits }) {
   const name = [own.service, own.address].filter(Boolean).join(' at ');
   return (
     <div style={{ fontSize: 16, color: S.body, lineHeight: 1.55 }}>
-      This moves your {name}. If another job goes with it, we&apos;ll ask about that one too. For any other visit that day, text or call us.
+      This moves your {name}. If another job can move with it, the next page asks. For any other visit that day, text or call us.
     </div>
   );
 }

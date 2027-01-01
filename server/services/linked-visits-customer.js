@@ -88,7 +88,7 @@ async function pageOffer(svc, key) {
 
 // The road between two of these jobs: none at one home, and the usual buffer when a home is not on the map.
 function driveBetween(a, b) {
-  if (!a || same(a.job.property_id, b.job.property_id)) return 0;
+  if (!a || (a.job.property_id && same(a.job.property_id, b.job.property_id))) return 0;
   return Math.ceil(require('./auto-dispatch/geo').driveMin(a.at, b.at)) || require('./scheduling/travel-gap').travelBufferMinutes();
 }
 
@@ -288,6 +288,10 @@ async function moveFromPage(svc, { date, start, stamp, key }) {
   };
 }
 
+// A day on the calendar and an hour on the clock.
+const realTime = (date, start) => /^\d{4}-\d{2}-\d{2}$/.test(date) && /^([01]\d|2[0-3]):[0-5]\d$/.test(start)
+  && new Date(`${date}T12:00:00Z`).getTime() > 0 && new Date(`${date}T12:00:00Z`).toISOString().startsWith(date);
+
 // What the page answered, trimmed as the single move trims it, so both read one request the same way. Anything but text is malformed.
 function answerOf(req) {
   const said = (name) => (typeof req.body?.[name] === 'string' ? req.body[name].trim() : '');
@@ -296,7 +300,7 @@ function answerOf(req) {
   return {
     ...answer,
     both: answer.choice === 'both' || notText,
-    wellFormed: !notText && /^\d{4}-\d{2}-\d{2}$/.test(answer.date) && /^\d{2}:\d{2}$/.test(answer.start),
+    wellFormed: !notText && realTime(answer.date, answer.start),
   };
 }
 
