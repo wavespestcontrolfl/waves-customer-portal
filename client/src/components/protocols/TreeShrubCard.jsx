@@ -41,7 +41,6 @@ function Bring({ card, layer }) {
       {spread.map((product) => <Item key={product.key} url={product.picture} name={product.name} value={pounds(product)} />)}
       {spread.some(({ kind }) => kind === "beds") && <Item url={pictures.handSpreader} name="Hand spreader" onOpen={opens("handSpreader", "Hand spreader")} />}
       <Item name="1 lb scoop" />
-      <Item url={pictures.blower} name="Leaf blower" />
     </RowCard>}
     <RowCard title="Spray">
       <Item url={pictures.bg} name="B&G" onOpen={opens("bg", "B&G")} />
@@ -68,7 +67,7 @@ function homeRows({ beds, palms, palmsOnFile }, sizes) {
 
 const Check = ({ card }) => <>
   {card.home && <RowCard title="This home">{homeRows(card.home, card.palmSizes).map(([name, value]) => <OpenRow key={name} name={name} value={value} />)}</RowCard>}
-  <SheetRows title="Beds" lines={["Weeds already up: pull them", "Turn over leaves, look for bugs", "Blooming, or bees on it: no insect spray there"]} />
+  <SheetRows title="Beds" lines={["Turn over leaves, look for bugs", "Blooming, or bees on it: no insect spray there"]} />
   <SheetRows title="Palms" lines={["New fronds: small or frizzled", "Center spear: tug it, it should hold", "Trunk: look for a hard shelf on the lower 5 ft"]} />
   <RowCard title="Photo and call the office">
     <OpenRow name="Spear pulls out" />
@@ -104,7 +103,7 @@ function Spread({ card }) {
     {skipped.length > 0 && <RowCard title="Skip today">
       {skipped.map((product) => <Item key={product.key} url={product.picture} name={product.name} note={<ProductWarning of={product.skip}>{product.skip}</ProductWarning>} />)}
     </RowCard>}
-    {spread.length > 0 && <SheetRows title="After" lines={["Blow granules off pavement, back into the beds", "Do not breathe the dust, and wash up after"]} />}
+    {spread.length > 0 && <SheetRows title="After" lines={["Any on pavement: sweep it back into the bed", "Do not breathe the dust, and wash up after"]} />}
     {spread.length > 0 && <RowCard title="Keep off">
       <OpenRow name="Ponds, canals and drains" value="10 ft" />
       {spread.some(({ kind }) => kind === "palms") && <OpenRow name="North Port wetlands" note="No fertilizer in swales" value="25 ft" />}
