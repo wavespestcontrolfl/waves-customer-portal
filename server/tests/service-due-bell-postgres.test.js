@@ -5,6 +5,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const { randomUUID } = require('node:crypto');
 
+const TUESDAY = new Date('2027-01-05T08:00:00Z'); // no weekly repeat on this day
+
 postgres('service due bell on PostgreSQL', () => {
   const tag = randomUUID().slice(0, 8);
   let db;
@@ -46,36 +48,36 @@ postgres('service due bell on PostgreSQL', () => {
     await due('Air Filter', 30000);
     await due('Fuel Filter', 30400);
     await due('Coolant Flush', 200000);
-    await maintenance.checkMaintenanceDue();
+    await maintenance.checkMaintenanceDue(TUESDAY);
     const [bell, ...more] = await bells();
     expect(more).toHaveLength(0);
     expect(bell).toMatchObject({ title: 'Inventory — 3 equipment services are due', link: '/admin/equipment?tab=maintenance', read_at: null, done_at: null });
     for (const line of ['Overdue: Oil Change', 'Overdue: Air Filter', 'Due soon: Fuel Filter']) expect(bell.detail).toContain(line);
     expect(bell.detail).not.toContain('Coolant');
-    await maintenance.checkMaintenanceDue();
+    await maintenance.checkMaintenanceDue(TUESDAY);
     expect(await bells()).toHaveLength(1);
   });
 
   test('nothing due rings nothing', async () => {
     await due('Coolant Flush', 200000);
-    await maintenance.checkMaintenanceDue();
+    await maintenance.checkMaintenanceDue(TUESDAY);
     expect(await bells()).toHaveLength(0);
   });
 
   test('one more service names itself; the bell closes only once everything it names is resolved', async () => {
     await due('Oil Change', 27500);
     await due('Air Filter', 30000);
-    await maintenance.checkMaintenanceDue();
+    await maintenance.checkMaintenanceDue(TUESDAY);
     await db('maintenance_schedules').where({ equipment_id: truckId, task_name: 'Oil Change' }).update({ next_due_miles: 90000 });
     await alerts().where('title', 'like', '%Oil Change%').update({ status: 'resolved' });
     await due('Brake Fluid', 29000);
-    await maintenance.checkMaintenanceDue();
+    await maintenance.checkMaintenanceDue(TUESDAY);
     let all = await bells();
     expect(all.map((row) => row.title)).toEqual(['Inventory — 2 equipment services are due', 'Inventory — service due: Brake Fluid']);
     expect(all.map((row) => row.done_at)).toEqual([null, null]);
     await db('maintenance_schedules').where({ equipment_id: truckId, task_name: 'Air Filter' }).update({ next_due_miles: 90000 });
     await alerts().where('title', 'like', '%Air Filter%').update({ status: 'resolved' });
-    await maintenance.checkMaintenanceDue();
+    await maintenance.checkMaintenanceDue(TUESDAY);
     all = await bells();
     expect(all).toHaveLength(2);
     expect(all.map((row) => Boolean(row.done_at))).toEqual([true, false]);
@@ -116,6 +118,22 @@ postgres('service due bell on PostgreSQL', () => {
       expect((await weekly())[0].done_at).toBeTruthy();
     });
 
+    test('logging one service on a Monday does not bring back a row marked Done that day', async () => {
+      await due('Engine Oil Change', 27500);
+      await due('Pump Oil Change', 27500);
+      await maintenance.checkMaintenanceDue(SUNDAY);
+      await maintenance.checkMaintenanceDue(MONDAY);
+      await db('notifications').where({ id: (await weekly())[0].id }).update({ read_at: new Date(), done_at: new Date() });
+      await db('maintenance_schedules').where({ equipment_id: truckId, task_name: 'Pump Oil Change' }).update({ next_due_miles: 90000 });
+      await alerts().where('title', 'like', '%Pump Oil Change%').update({ status: 'resolved' });
+      await maintenance.checkMaintenanceDue(MONDAY);
+      const [row] = await weekly();
+      expect(row.detail).not.toContain('Pump Oil Change');
+      expect(row.read_at && row.done_at).toBeTruthy();
+      await maintenance.checkMaintenanceDue(NEXT_MONDAY);
+      expect(await weekly()).toMatchObject([{ read_at: null, done_at: null }]);
+    });
+
     test('every overdue service on a pump repeats; one only due soon does not', async () => {
       await db('equipment').where({ id: truckId }).update({ category: 'pump' });
       await due('Air Filter Clean/Replace', 27500);
@@ -134,7 +152,7 @@ postgres('service due bell on PostgreSQL', () => {
   test('a bell that fails leaves the check finished and its alerts saved', async () => {
     await due('Oil Change', 27500);
     jest.spyOn(compose, 'raiseAdminAlert').mockRejectedValue(new Error('synthetic'));
-    await expect(maintenance.checkMaintenanceDue()).resolves.toMatchObject({ overdueCount: 1 });
+    await expect(maintenance.checkMaintenanceDue(TUESDAY)).resolves.toMatchObject({ overdueCount: 1 });
     expect(await alerts()).toHaveLength(1);
     expect(await bells()).toHaveLength(0);
   });
@@ -165,7 +183,7 @@ postgres('service due bell on PostgreSQL', () => {
     expect(await alerts()).toHaveLength(1);
     await alerts().update({ status: 'resolved' });
     await maintenance.checkWarrantyExpirations();
-    await maintenance.checkMaintenanceDue();
+    await maintenance.checkMaintenanceDue(TUESDAY);
     expect(await alerts()).toHaveLength(1);
     expect((await bells())[0].done_at).toBeTruthy();
   });

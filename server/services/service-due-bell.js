@@ -56,12 +56,14 @@ async function ring(items, opts = {}) {
 const repeats = ({ schedule, isOverdue }) => isOverdue
   && (schedule.category === 'pump' || /\boil\b.*\bchange\b/i.test(schedule.task_name));
 
-// The date is the version, so a check that runs twice on a Monday rings once.
+// Rings once a Monday: a second check that day, after one service is logged, only updates the list.
 async function ringAgain(stillOpen, now) {
   const items = stillOpen.filter(repeats);
   if (!items.length || etParts(now).dayOfWeek !== MONDAY) return;
+  const today = etDateString(now);
   await ring(items, {
-    dedupeKey: `${KEY_PREFIX}weekly`, dedupeVersion: etDateString(now), refreshOnDedupe: true, bumpOnRefresh: true,
+    dedupeKey: `${KEY_PREFIX}weekly`, dedupeVersion: today, refreshOnDedupe: true, bumpOnRefresh: true,
+    ringOnRefresh: (_row, meta) => meta.dedupeVersion !== today,
     metadata: { alertIds: items.map(({ alert }) => alert.id), autoCleared: false },
   });
 }
