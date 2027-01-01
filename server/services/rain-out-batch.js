@@ -687,7 +687,7 @@ function resolvePreviewDeps(conn, deps) {
     loadStopsFn: deps.loadDayStops || loadDayStops, loadGroupMembersFn: deps.loadGroupMembers || defaultLoadGroupMembers,
     loadStopAddonsFn: deps.loadStopAddons || defaultLoadStopAddons, loadReminderOffIdsFn: deps.loadReminderOffIds || loadReminderOffIds,
     withCatalogKeysFn: deps.withCatalogKeys || withCatalogKeys, loadSeriesFn: deps.loadSeries || loadSeriesRows,
-    loadLinkedFn: deps.openLinkedJobs,
+    linkedIdsFn: deps.linkedVisitIds,
     loadHoldsFn: deps.loadActiveOutdoorHolds || loadActiveOutdoorHolds,
     loadAssignableTechsFn: deps.loadAssignableTechs || defaultLoadAssignableTechs, loadTechShiftsFn: deps.loadTechShifts || loadTechShifts,
     loadAbsentTechDaysFn: deps.loadAbsentTechDays || absentTechDays,
@@ -712,20 +712,20 @@ function willMoveWholePlan(job, targetDate, seriesRow = null) {
  * Linked jobs are one visit (owner 2026-12-30): gives each its `visit` and puts them next to each other in the list. Only
  * jobs this batch has to move, of one technician at one address; an unreadable link leaves every job on its own.
  */
-async function linkStops(stops, conn, loadLinkedFn = require('./linked-visits-cancel').openLinkedJobs) {
+async function linkStops(stops, date, conn, linkedIdsFn = require('./linked-day-jobs').linkedVisitIds) {
   if (!linkedVisitsTogetherLive()) return stops;
-  const placeOf = (stop) => [stop.anchor.customer_id, stop.anchor.technician_id, pointCacheKey(stop.point)].join('|');
+  const visitIds = await linkedIdsFn(conn, [date]).catch((err) => { logger.warn(`[rain-out-batch] linked jobs not read: ${err.message}`); return new Map(); });
+  const visitOf = (stop) => {
+    const visitId = isGroupedStop(stop) ? null : visitIds.get(String(stop.anchor.id));
+    return visitId ? [visitId, stop.anchor.customer_id, stop.anchor.technician_id, pointCacheKey(stop.point)].join('|') : null;
+  };
   const ordered = [];
   for (const stop of stops) {
     if (ordered.includes(stop)) continue;
-    const near = stops.filter((other) => !ordered.includes(other) && !isGroupedStop(other) && placeOf(other) === placeOf(stop));
-    const linked = near.length > 1 && near.includes(stop)
-      ? await loadLinkedFn(conn, stop.anchor.id).catch((err) => { logger.warn(`[rain-out-batch] linked jobs not read: ${err.message}`); return []; })
-      : [];
-    const ids = new Set(linked.map((job) => String(job.id)));
-    const visit = near.filter((other) => other === stop || ids.has(String(other.anchor.id)));
+    const key = visitOf(stop);
+    const visit = key ? stops.filter((other) => visitOf(other) === key) : [stop];
     if (visit.length > 1) stop.visit = visit;
-    ordered.push(...(visit.length > 1 ? visit : [stop]));
+    ordered.push(...visit);
   }
   return ordered;
 }
@@ -904,7 +904,7 @@ async function previewBatchRainOut({
     : new Map();
 
   const movable = await packMovableStops({
-    reminderOn: await linkStops(packable, conn, d.loadLinkedFn), date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
+    reminderOn: await linkStops(packable, date, conn, d.linkedIdsFn), date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
     assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
     seriesMap, callList, readForecast: d.readForecast, readAlerts: d.readAlerts, forecastDeadlineMs: deps.forecastDeadlineMs,
     rainOut: d.rainOut, sourceDateClosed, reasonCode,
