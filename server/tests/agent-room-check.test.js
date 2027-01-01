@@ -74,6 +74,13 @@ test('a larger chat counts against its own size once it has passed the usual one
   expect(endTurn([answer(710000)])).toContain('71% full');
 });
 
+test('a larger chat told early is told again at 70% of its own size, even within one turn', () => {
+  expect(endTurn([answer(300000)])).toContain('75% full');
+  expect(endTurn([answer(390000)])).toBe('');
+  expect(endTurn([answer(390000), answer(500000), answer(710000)])).toContain('71% full');
+  expect(endTurn([answer(720000)])).toBe('');
+});
+
 test('a size set for the chat wins, and a smaller model keeps its own', () => {
   expect(endTurn([answer(290000)], {}, { CLAUDE_CODE_AUTO_COMPACT_WINDOW: '800000' })).toBe('');
   expect(endTurn([answer(150000)], { context_window: { context_window_size: 200000 } })).toContain('75% full');

@@ -6,7 +6,7 @@
  * How full: the last answer's tokens in the transcript, against the size at which this chat is condensed. The hook's own
  * `context_window_size` says 1,000,000 for a chat that is condensed at 400,000, so 400,000 counts until a chat has grown past it.
  * The chat checks the size itself before it moves. It is not told while helper agents run: they would be lost.
- * Told once, and again only after it was condensed and filled up a second time. On any error it lets the turn end.
+ * Told once, and again only when it filled up after it was condensed, or proved larger than it seemed. On any error it lets the turn end.
  */
 const fs = require('fs');
 const os = require('os');
@@ -52,8 +52,12 @@ const moveText = (percent) => [
   'You are told this once. If your last message asked Adam something, ask it again in full at the end of your reply. Do not mention this check.',
 ].join('\n');
 
-/** How often this chat was condensed. Being told counts only until the next time, even when it filled up again within one turn. */
-const timesCondensed = ({ transcript_path: file }) => String(fs.readFileSync(file, 'utf8').split('\n').filter((line) => /"isCompactSummary":\s*true/.test(line)).length);
+/** The round this chat is in: how often it was condensed, and the size it counts against. Being told counts for one round only. */
+function roundOf(input) {
+  const transcript = fs.readFileSync(input.transcript_path, 'utf8');
+  const condensed = transcript.split('\n').filter((line) => /"isCompactSummary":\s*true/.test(line)).length;
+  return `${condensed} of ${roomFor(usedIn(transcript), input)}`;
+}
 
 function decision(input, toldFile) {
   const percent = percentFull(input);
@@ -62,10 +66,10 @@ function decision(input, toldFile) {
     return '';
   }
   const helpers = (input.background_tasks || []).some(({ type }) => HELPER.test(type));
-  const condensed = timesCondensed(input);
-  const told = fs.existsSync(toldFile) && fs.readFileSync(toldFile, 'utf8') === condensed;
+  const round = roundOf(input);
+  const told = fs.existsSync(toldFile) && fs.readFileSync(toldFile, 'utf8') === round;
   if (input.stop_hook_active || helpers || told) return '';
-  fs.writeFileSync(toldFile, condensed);
+  fs.writeFileSync(toldFile, round);
   return JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: moveText(percent) } });
 }
 
