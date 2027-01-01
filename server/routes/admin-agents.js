@@ -16,6 +16,7 @@ const SavedAnswers = require('../services/saved-answers');
 const ClaudeDone = require('../services/claude-done');
 const ClaudeJobs = require('../services/claude-jobs');
 const AgentBoard = require('../services/agent-board');
+const CallCards = require('../services/call-cards-waiting');
 const { transitionCore } = require('./admin-triage');
 const AiCredits = require('../services/ai-credits');
 const AiSubscriptions = require('../services/ai-subscriptions');
@@ -121,6 +122,16 @@ router.get('/board', ownerOnly, async (req, res, next) => {
     res.json(await AgentBoard.list(req.technicianId));
   } catch (err) {
     next(err);
+  }
+});
+// One call card as he opens it: what Accept covers right now (services/call-cards-waiting.js).
+router.get('/board/card/:key', ownerOnly, async (req, res, next) => {
+  try {
+    res.set('Cache-Control', 'private, no-store');
+    const card = await CallCards.card(req.params.key);
+    return card ? res.json(card) : res.status(404).json({ error: 'That one is not open anymore.' });
+  } catch (err) {
+    return next(err);
   }
 });
 router.post('/board/answer', ownerOnly, async (req, res, next) => {

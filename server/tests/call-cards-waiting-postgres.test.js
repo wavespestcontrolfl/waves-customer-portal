@@ -25,6 +25,8 @@ const SKIP = !process.env.DATABASE_URL;
   }
   // The database may hold other tests' cards, so each test reads only its own.
   const mine = async (...cards) => { const calls = cards.map((one) => one.call_log_id); return (await CallCards.waiting(conn)).filter((item) => calls.includes(item.call_id)); };
+  // One accept card as he opens it.
+  const opened = async (row) => CallCards.card((await mine(row))[0].key, conn);
   const say = (key, answer) => CallCards.answer(owner, { key, answer }, { conn, closeCard });
   const statusOf = async (row) => (await conn('triage_items').where({ id: row.id }).first('status')).status;
 
@@ -87,9 +89,12 @@ const SKIP = !process.env.DATABASE_URL;
   test('an annual prepay card shows the terms its tap covers, and only Accept or keeping the estimate open ends it', async () => {
     prepay.tapStateOf.mockResolvedValue({ can_accept: true, amount: 472, preview_token: 'seen', message: null, plan: { service_type: 'Quarterly Pest Control Service', cadence: 'quarterly', covered_visits: 4, first_visit_date: '2027-01-12' } });
     const row = await card('call_prepay_choice', await person());
-    const [item] = await mine(row);
+    expect(await mine(row)).toEqual([expect.objectContaining({ title: "Accept Sample Harper's annual prepay?", fact: 'Call on Dec 20' })]);
+    // The list reads no estimate, however many cards wait.
+    expect(prepay.tapStateOf).not.toHaveBeenCalled();
+    const item = await opened(row);
     expect(item).toMatchObject({
-      title: "Accept Sample Harper's annual prepay?", fact: '$472, first visit Jan 12', warnings: [],
+      title: "Accept Sample Harper's annual prepay?", warnings: [],
       rows: expect.arrayContaining([{ label: 'Draft invoice', value: '$472' }, { label: 'First visit', value: 'Jan 12' }]),
       accept: { id: row.id, expected_updated_at: row.updated_at, preview_token: 'seen' },
     });
@@ -101,16 +106,33 @@ const SKIP = !process.env.DATABASE_URL;
   test('a tap that cannot run says why and offers no Accept, and a switched-off kind is not asked', async () => {
     prepay.tapStateOf.mockResolvedValue({ can_accept: false, amount: 472, message: 'The customer already has a plan.' });
     const row = await card('call_prepay_choice', await person());
-    expect(await mine(row)).toEqual([expect.objectContaining({ accept: null, warnings: ['The customer already has a plan.'] })]);
+    const item = await opened(row);
+    expect(item).toMatchObject({ accept: null, warnings: ['The customer already has a plan.'] });
     process.env.GATE_CALL_PREPAY_CHOICE = 'false';
+    expect(await CallCards.card(item.key, conn)).toBeNull();
     expect(await mine(row)).toEqual([]);
   });
 
   test('an estimate with no yes on the call says so above Accept, and names the email the customer gets', async () => {
     phoneYes.tapStateOf.mockResolvedValue({ can_accept: true, preview_token: 'seen', plan: 'Quarterly', per_visit: 118, visit_date: '2027-01-12', terms_note: null, fee_note: null, message: null });
-    const [silent] = await mine(await card('call_phone_yes', await person(), { payload: JSON.stringify({ yes_heard: false }) }));
+    const silent = await opened(await card('call_phone_yes', await person(), { payload: JSON.stringify({ yes_heard: false }) }));
     expect(silent).toMatchObject({ title: "Accept Sample Harper's estimate?", quote: null, warnings: ['No yes was heard on the call.'], lines: ['The customer gets the membership email.'] });
-    const [said] = await mine(await card('call_phone_yes', await person(), { payload: JSON.stringify({ yes_heard: true, caller_words: 'Yes, go ahead' }) }));
+    const said = await opened(await card('call_phone_yes', await person(), { payload: JSON.stringify({ yes_heard: true, caller_words: 'Yes, go ahead' }) }));
     expect(said).toMatchObject({ quote: 'Yes, go ahead', warnings: [], accept: { preview_token: 'seen' } });
+    const later = await opened(await card('call_phone_yes', await person(), { payload: JSON.stringify({ yes_heard: false, no_yes_reason: 'annual_choice', no_yes_message: 'The caller chose annual prepay.' }) }));
+    expect(later.warnings).toEqual(['No yes was heard. The caller chose annual prepay.']);
+  });
+
+  test('an answer about one customer never closes a card whose call now belongs to another', async () => {
+    const row = await card('do_not_contact_requested', await person());
+    const [item] = await mine(row);
+    await conn('call_log').where({ id: row.call_log_id }).update({ customer_id: (await person({ first_name: 'Dana' })).id });
+    expect(await say(item.key, 'done')).toBe(false);
+    // The same when the relink lands between the read and the lock.
+    const [now] = await mine(row);
+    const other = await person({ first_name: 'Lou' });
+    const racing = new Proxy(conn, { get: (target, name) => (name === 'transaction' ? async (work) => { await target('call_log').where({ id: row.call_log_id }).update({ customer_id: other.id }); return target.transaction(work); } : target[name]) });
+    expect(await CallCards.answer(owner, { key: now.key, answer: 'done' }, { conn: racing, closeCard })).toBe(false);
+    expect(await statusOf(row)).toBe('open');
   });
 });

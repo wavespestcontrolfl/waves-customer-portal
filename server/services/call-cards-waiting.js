@@ -3,7 +3,7 @@
 /**
  * Call review cards that are the owner's to decide, in Agents, Waiting (owner "Yes, go ahead with those three steps" 2027-01-01):
  *   call_prepay_choice, call_phone_yes - one tap accepts the estimate, on the card's own route (routes/admin-triage.js),
- *     which checks everything again. What the tap can do is read live, as the card's own service decides it.
+ *     which checks everything again. What the tap can do is read live when he opens the card (`card`), never for the list.
  *   do_not_contact_requested, cancellation_request, prior_complaint_unresolved - a person settles these. One question for
  *     each customer and kind, however many calls said it: Done resolves every card in it, Not needed dismisses them.
  * A cancellation with a staged visit change is settled in Promises, so it is not asked here. Nothing here writes to a
@@ -27,8 +27,8 @@ const SETTLE = {
 };
 // The two kinds one tap accepts. `live`: its switch. `read`: what the tap can do now.
 const ACCEPT = {
-  call_prepay_choice: { live: () => gates.callPrepayChoiceLive(), read: (card) => require('./call-prepay-choice').tapStateOf(card), card: prepayCard },
-  call_phone_yes: { live: () => gates.callPhoneYesAcceptLive(), read: (card) => require('./call-phone-yes-accept').tapStateOf(card), card: phoneYesCard },
+  call_prepay_choice: { title: (who) => `Accept ${who}'s annual prepay?`, live: () => gates.callPrepayChoiceLive(), read: (card) => require('./call-prepay-choice').tapStateOf(card), card: prepayCard },
+  call_phone_yes: { title: (who) => `Accept ${who}'s estimate?`, live: () => gates.callPhoneYesAcceptLive(), read: (card) => require('./call-phone-yes-accept').tapStateOf(card), card: phoneYesCard },
 };
 const KINDS = [...Object.keys(ACCEPT), ...Object.keys(SETTLE)];
 
@@ -37,12 +37,11 @@ const money = (value) => Number(value).toLocaleString('en-US', { style: 'currenc
 const dateOnly = (value) => shortDateET(`${value}T12:00:00Z`);
 const rowsOf = (pairs) => pairs.filter(([, value]) => value).map(([label, value]) => ({ label, value }));
 const whoOf = (card) => fullName(card) || card.caller_name || 'this caller';
-const keyOf = (cards) => `card:${crypto.createHash('md5').update(cards.map((c) => `${c.id}@${new Date(c.updated_at).getTime()}`).sort().join()).digest('hex')}`;
+// The cards, their versions and whose they are: a call linked to someone else since he looked is a new question.
+const keyOf = (cards) => `card:${crypto.createHash('md5').update(cards.map((c) => `${c.id}@${new Date(c.updated_at).getTime()}@${c.customer_id}`).sort().join()).digest('hex')}`;
 
-function prepayCard(who, { can_accept: can, amount, plan, message }) {
+function prepayCard({ can_accept: can, amount, plan, message }) {
   return {
-    title: `Accept ${who}'s annual prepay?`,
-    fact: [amount && money(amount), plan && `first visit ${dateOnly(plan.first_visit_date)}`].filter(Boolean).join(', '),
     rows: rowsOf([
       ['Plan', plan && plan.service_type], ['Visits a year', plan && plan.covered_visits],
       ['First visit', plan && dateOnly(plan.first_visit_date)], ['Draft invoice', amount && money(amount)],
@@ -52,16 +51,21 @@ function prepayCard(who, { can_accept: can, amount, plan, message }) {
   };
 }
 
-function phoneYesCard(who, tap, { payload }) {
-  const heard = payload?.yes_heard === true;
+// Why no yes counts, in the card's own words: none was heard, or a later call refused, cancelled or chose another way to pay.
+function noYesLine(payload) {
+  if (payload?.yes_heard === true) return null;
+  if (payload?.yes_rechecking === true) return 'The call with the yes is being read again.';
+  const why = payload?.no_yes_reason !== 'no_yes_heard' && payload?.no_yes_message;
+  return why ? `No yes was heard. ${why}` : 'No yes was heard on the call.';
+}
+
+function phoneYesCard(tap, { payload }) {
   return {
-    title: `Accept ${who}'s estimate?`,
-    fact: [tap.per_visit && `${money(tap.per_visit)} a visit`, tap.visit_date && `first visit ${dateOnly(tap.visit_date)}`].filter(Boolean).join(', '),
-    quote: heard ? payload.caller_words : null,
+    quote: payload?.yes_heard === true ? payload.caller_words : null,
     rows: rowsOf([['Plan', tap.plan], ['Each visit', tap.per_visit && money(tap.per_visit)], ['First visit', tap.visit_date && dateOnly(tap.visit_date)]]),
     // The same accept as Mark accepted, so the same email.
     lines: tap.can_accept ? ['The customer gets the membership email.', tap.terms_note, tap.fee_note].filter(Boolean) : [],
-    warnings: [!heard && 'No yes was heard on the call.', tap.message].filter(Boolean),
+    warnings: [noYesLine(payload), tap.message].filter(Boolean),
   };
 }
 
@@ -99,11 +103,22 @@ function settleItem(cards) {
   };
 }
 
-async function acceptItem(card) {
+const acceptItem = (card) => ({
+  key: keyOf([card]), kind: card.reason_code, title: ACCEPT[card.reason_code].title(whoOf(card)), fact: `Call on ${shortDateET(card.at)}`,
+  customer_id: card.customer_id, call_id: card.call_log_id,
+});
+
+/** One accept card as he opens it, with the terms its tap covers now. Null when it is not open, or changed since the list. */
+async function card(key, conn = db) {
+  const found = (await openCards(conn)).find((one) => ACCEPT[one.reason_code]?.live() && keyOf([one]) === key);
+  return found ? withTap(found) : null;
+}
+
+async function withTap(card) {
   const { read, card: words } = ACCEPT[card.reason_code];
   const tap = await read(card);
   return {
-    key: keyOf([card]), kind: card.reason_code, ...words(whoOf(card), tap, card), customer_id: card.customer_id, call_id: card.call_log_id,
+    ...acceptItem(card), ...words(tap, card),
     accept: tap.can_accept ? { id: card.id, expected_updated_at: card.updated_at, preview_token: tap.preview_token } : null,
   };
 }
@@ -112,7 +127,7 @@ async function acceptItem(card) {
 async function waiting(conn = db) {
   const cards = await openCards(conn);
   const taps = cards.filter(({ reason_code: kind }) => ACCEPT[kind]?.live());
-  return [...await Promise.all(taps.map(acceptItem)), ...settleGroups(cards).map(settleItem)];
+  return [...taps.map(acceptItem), ...settleGroups(cards).map(settleItem)];
 }
 
 /**
@@ -123,17 +138,24 @@ async function waiting(conn = db) {
 async function answer(technicianId, { key, answer: said }, { closeCard, conn = db }) {
   const status = CLOSES[said];
   if (!status) return false;
-  const cards = await openCards(conn);
-  const group = [...settleGroups(cards), ...cards.filter(({ reason_code: kind }) => ACCEPT[kind]).map((card) => [card])].find((one) => keyOf(one) === key);
+  const find = async (from) => {
+    const cards = await openCards(from);
+    return [...settleGroups(cards), ...cards.filter(({ reason_code: kind }) => ACCEPT[kind]).map((one) => [one])].find((one) => keyOf(one) === key);
+  };
+  const group = await find(conn);
   // An accept card is done only by its accept.
   if (!group || (said === 'done' && ACCEPT[group[0].reason_code])) return false;
   const changed = new Error('card changed');
   try {
     await conn.transaction(async (trx) => {
       // Every call's lock before any card row, in one order (waves-db lock order).
-      for (const callId of [...new Set(group.map((card) => card.call_log_id).filter(Boolean))].sort()) await lockTriageCall(trx, callId);
-      for (const card of group) {
-        const { outcome } = await closeCard({ id: card.id, nextStatus: status, note: null, assignedTo: technicianId, expectedUpdatedAt: card.updated_at, requireVersion: true, conn: trx });
+      const callIds = [...new Set(group.map((one) => one.call_log_id).filter(Boolean))].sort();
+      for (const callId of callIds) await lockTriageCall(trx, callId);
+      // A relink takes only the call's row, so that row is held too, and the question is read again under it.
+      await trx('call_log').whereIn('id', callIds).orderBy('id').forUpdate().select('id');
+      if (!(await find(trx))) throw changed;
+      for (const one of group) {
+        const { outcome } = await closeCard({ id: one.id, nextStatus: status, note: null, assignedTo: technicianId, expectedUpdatedAt: one.updated_at, requireVersion: true, conn: trx });
         if (outcome !== 'ok') throw changed;
       }
     });
@@ -144,4 +166,4 @@ async function answer(technicianId, { key, answer: said }, { closeCard, conn = d
   return true;
 }
 
-module.exports = { waiting, answer };
+module.exports = { waiting, card, answer };

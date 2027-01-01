@@ -26,6 +26,7 @@ function serve(items, refuse = {}, checks = [], board = { questions: [], audits:
     if (name.startsWith('waiting')) return answer({ waiting, finished: more.finished || [] });
     if (name === 'checks') return answer({ needsYou, waiting: [], answered: [], ...more });
     if (name === 'board') return answer(board);
+    if (String(path).includes('/board/card/')) return more.opened ? answer(more.opened) : answer({ error: 'That one is not open anymore.' }, 404);
     if (name === 'answer' || options?.method === 'DELETE') return answer({ saved: true });
     if (name === 'done' || name === 'retry') { needsYou = []; return answer({ done: true }); }
     const { pending_action_id: id, words } = JSON.parse(options.body);
@@ -518,14 +519,18 @@ test('answers Claude uses are listed with how often, and can be removed', async 
 });
 
 const prepayCard = { key: 'card:a', kind: 'call_prepay_choice', title: "Accept Pat Sample's annual prepay?", fact: '$472, first visit Jan 12', rows: [{ label: 'Draft invoice', value: '$472' }], lines: ['Nothing is sent to the customer.'], warnings: [], call_id: 'call-1', accept: { id: 'triage-1', expected_updated_at: '2026-12-31T02:00:00Z', preview_token: 'seen' } };
+// The list names the card; its terms come when he opens it.
+const listed = { key: prepayCard.key, kind: prepayCard.kind, title: prepayCard.title, fact: 'Call on Dec 31', call_id: prepayCard.call_id };
 const complaint = { key: 'card:b', kind: 'prior_complaint_unresolved', title: "Is Lou Lee's complaint settled?", fact: '2 calls, last Dec 21', place: '2 calls, last Dec 21', quote: 'The grass is still brown.', call_id: 'call-2' };
 const withCalls = (...calls) => ({ calls, questions: [], audits: [] });
 
 test('accepting a call card sends the terms he saw to the card itself, then opens the next one', async () => {
-  serve([], {}, [], withCalls(prepayCard, complaint));
+  serve([], {}, [], withCalls(listed, complaint), { opened: prepayCard });
   page();
+  await screen.findByText('Call on Dec 31');
+  expect(fetch.mock.calls.some(([path]) => String(path).includes('/board/card/'))).toBe(false);
   await press("Decide: Accept Pat Sample's annual prepay?");
-  expect(screen.getByText('Nothing is sent to the customer.')).toBeInTheDocument();
+  expect(await screen.findByText('Nothing is sent to the customer.')).toBeInTheDocument();
   expect(screen.getByRole('button', { name: 'Keep estimate open' })).toBeInTheDocument();
   expect(screen.getByRole('link', { name: 'Open call' })).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-1');
   fetch.mockImplementationOnce(async () => answer({ ok: true, warnings: [] }));
@@ -538,9 +543,10 @@ test('accepting a call card sends the terms he saw to the card itself, then open
 });
 
 test('an accept that went through with a problem after it says so before the next card', async () => {
-  serve([], {}, [], withCalls(prepayCard));
+  serve([], {}, [], withCalls(listed), { opened: prepayCard });
   page();
   await press("Decide: Accept Pat Sample's annual prepay?");
+  await screen.findByRole('button', { name: 'Accept' });
   fetch.mockImplementationOnce(async () => answer({ ok: true, warnings: ['The plan was not added to the schedule.'] }));
   await press('Accept');
   expect(await screen.findByText('The plan was not added to the schedule.')).toBeInTheDocument();
@@ -548,9 +554,17 @@ test('an accept that went through with a problem after it says so before the nex
 });
 
 test('a card whose accept cannot run shows why and no Accept', async () => {
-  serve([], {}, [], withCalls({ ...prepayCard, accept: null, lines: [], warnings: ['The customer already has a plan.'] }));
+  serve([], {}, [], withCalls(listed), { opened: { ...prepayCard, accept: null, lines: [], warnings: ['The customer already has a plan.'] } });
   page();
   await press("Decide: Accept Pat Sample's annual prepay?");
-  expect(screen.getByText('The customer already has a plan.')).toBeInTheDocument();
+  expect(await screen.findByText('The customer already has a plan.')).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+});
+
+test('a card that closed since the list loaded says so and offers no answer', async () => {
+  serve([], {}, [], withCalls(listed));
+  page();
+  await press("Decide: Accept Pat Sample's annual prepay?");
+  expect(await screen.findByText('That one is not open anymore.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /Accept$|Keep estimate open/ })).not.toBeInTheDocument();
 });
