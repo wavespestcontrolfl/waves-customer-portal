@@ -355,10 +355,10 @@ describe('daily spend limit', () => {
     expect(await takeDraft()).toBe(false);
   });
 
-  test('counts from midnight Eastern', async () => {
+  test('counts from midnight Eastern to the next, a call saved a moment ago included', async () => {
     spent({});
     await takeDraft({ now: new Date('2026-12-29T03:00:00Z') });
-    expect(laneCosts.mock.calls.at(-1)[0].toISOString()).toBe('2026-12-28T05:00:00.000Z');
+    expect(laneCosts.mock.calls.at(-1).map((date) => date.toISOString())).toEqual(['2026-12-28T05:00:00.000Z', '2026-12-29T05:00:00.000Z']);
   });
 
   test('drafts one after another stop at the limit even when the ledger records nothing', async () => {
@@ -421,6 +421,20 @@ describe('daily spend limit', () => {
     expect(await takeDraft(NOON)).toBe(false);
     counts.set(`${OPEN} ${DAY}`, 0);
     expect(await takeDraft(NOON)).toBe(DAY);
+  });
+
+  test('the cents of a finished draft are given back only once its cost is saved', async () => {
+    spent({});
+    await takeDraft(NOON);
+    let saved;
+    db.mockReturnValueOnce({ insert: () => ({ returning: () => new Promise((resolve) => { saved = () => resolve([{ id: 1 }]); }) }) });
+    void require('../services/llm-dispatch-metrics').recordCall({ provider: 'anthropic', requestedModel: 'm', ok: true, laneId: 'estimate_followup' });
+    const finishing = finishDraft(DAY);
+    await new Promise((resolve) => { setTimeout(resolve, 20); });
+    expect(counts.get(`${OPEN} ${DAY}`)).toBe(20);
+    saved();
+    await finishing;
+    expect(counts.get(`${OPEN} ${DAY}`)).toBe(0);
   });
 
   test('a draft that ends after midnight settles on the day it was taken from', async () => {

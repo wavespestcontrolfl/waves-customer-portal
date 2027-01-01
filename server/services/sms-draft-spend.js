@@ -16,7 +16,7 @@
 const db = require('../models/db');
 const logger = require('./logger');
 const { gateEnvValue, llmCostTrackingLive } = require('../config/feature-gates');
-const { etDateString, parseETDateTime } = require('../utils/datetime-et');
+const { etDateString, parseETDateTime, addETDays } = require('../utils/datetime-et');
 
 const LANES = ['estimate_followup', 'sms_verifier', 'sms_service_identity', 'sms_person_check'];
 const DEFAULT_CAP_USD = 3;
@@ -59,7 +59,9 @@ async function takeSpend(cents, { now = new Date() } = {}) {
   try {
     const { setAside, open } = await addCents(day, cents, cents);
     taken = true;
-    const { byLane, priced } = await require('./llm-cost').laneCosts(parseETDateTime(`${day}T00:00`), now);
+    // To the end of the day, not to `now`: a call saved while the cents above were being taken counts.
+    const midnight = (date) => parseETDateTime(`${etDateString(date)}T00:00`);
+    const { byLane, priced } = await require('./llm-cost').laneCosts(midnight(now), midnight(addETDays(now, 1)));
     if (!priced) throw new Error('no model prices');
     const spent = LANES.reduce((sum, id) => {
       const lane = byLane.get(id);
@@ -80,6 +82,7 @@ async function takeSpend(cents, { now = new Date() } = {}) {
  */
 async function finishSpend(day, cents, usual) {
   if (!day) return; // nothing was taken
+  await require('./llm-dispatch-metrics').ledgerWritesDone(); // the cost is saved behind the answer: it must show before the cents are given back
   await addCents(day, usual - cents, -cents)
     .catch((err) => logger.warn(`[sms-draft-spend] a finished request keeps its full amount until midnight (${err.message})`));
 }
