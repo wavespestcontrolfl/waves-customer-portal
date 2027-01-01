@@ -9,15 +9,15 @@ export const money = (n) => `${n < 0 ? "−" : ""}$${Math.round(Math.abs(n)).toL
 export const signedMoney = (n) => (Math.round(n) > 0 ? `+${money(n)}` : money(n));
 export const percent = (n) => `${n < 0 ? "−" : ""}${Math.abs(n)}%`;
 
-// A slide with nothing to draw says why, never a zero.
+// A slide with nothing to draw says why, never a zero. The Overview leaves out all but one still loading (`readable`).
 export function blankSlide(name, feed, error) {
   let state = feed == null ? "loading" : "none";
   if (error) state = "unavailable";
   return { name, say: MISSING_SUB[state], state };
 }
 
-// A slide whose read failed is left out: the red line above the cards already says so.
-export const readable = (slide) => slide.state !== "unavailable";
+// A slide with nothing in it is left out, and so is one whose read failed: the red line above the cards already says so.
+export const readable = (slide) => slide.state !== "unavailable" && slide.state !== "none";
 
 // What each technician has earned today and how far along the stops are. A feed that could not be read is a dash, never a
 // zero. So is a count kept from an earlier day, when a refresh failed past midnight.
