@@ -18,14 +18,26 @@ function calculateFootprint(homeSqFt, stories) {
 // or 0. It describes this home only while the size and the story count are exactly the lookup's; a typed one goes back to the
 // split. A quote saved without it replays on the split it was sold on.
 const NOT_ONE_WHOLE_HOME = /condo|town|duplex|triplex|quad|attached|multi|villa|apartment|commercial/i;
-function countyFirstFloorSqFt(input) {
-  const sqFt = toPositiveNumber(input.firstFloor?.sqFt);
-  const living = toPositiveNumber(input.firstFloor?.livingSqFt);
+function isHomeTheCountyDrew(input) {
   const wholeHome = input.isCommercial !== true && input.unitScoped !== true && input.footprintUnknown !== true
     && !NOT_ONE_WHOLE_HOME.test(String(input.propertyType || ''));
-  const sameHome = living === toPositiveNumber(input.homeSqFt)
+  return wholeHome && toPositiveNumber(input.firstFloor?.livingSqFt) === toPositiveNumber(input.homeSqFt)
     && Number(input.firstFloor?.stories) === (Number(input.stories) || 1);
-  return wholeHome && sqFt < living && sameHome ? sqFt : 0;
+}
+
+function countyFirstFloorSqFt(input) {
+  const sqFt = toPositiveNumber(input.firstFloor?.sqFt);
+  return sqFt < toPositiveNumber(input.homeSqFt) && isHomeTheCountyDrew(input) ? sqFt : 0;
+}
+
+// The ground a pest visit goes around: the county's first floor with its garage and covered porches (`firstFloor.underRoofSqFt`, owner
+// 2027-01-01), or nothing. Pest prices only. A footprint somebody measured already says what is on the ground. More than twice
+// the living area is another building's or a misread.
+function pestGround(input, footprint) {
+  const sqFt = toPositiveNumber(input.firstFloor?.underRoofSqFt);
+  const derived = [calculateFootprint(input.homeSqFt, input.stories || 1), countyFirstFloorSqFt(input)].includes(footprint);
+  const plausible = sqFt > footprint && sqFt <= 2 * toPositiveNumber(input.homeSqFt);
+  return derived && plausible && isHomeTheCountyDrew(input) ? { pestGroundSqFt: Math.round(sqFt) } : {};
 }
 
 // A caller's own footprint wins, unless it is only the even split worked out again (the estimate tool sends that).
@@ -735,7 +747,7 @@ function calculatePropertyProfile(input) {
     : 'ACRE';
 
   return {
-    footprint, hardscape, lawnSqFt, turfSf: lawnSqFt,
+    footprint, hardscape, lawnSqFt, turfSf: lawnSqFt, ...pestGround(input, footprint),
     // Persisted twin of the input flag (false once a real footprint exists):
     // consumers of the returned property — the admin price-breakdown fallback
     // included — must not re-derive homeSqFt/stories from a footprint of 0
