@@ -8104,6 +8104,10 @@ refresh, so re-POSTing `/reserve` is not a way around it. An extension whose
 window a COMMITTED visit has since taken supersedes the hold and answers 409
 `SLOT_UNAVAILABLE` rather than keeping a hold the accept is guaranteed to
 refuse — and the supersede is committed, never rolled back with the refusal.
+When the route check itself cannot run (a failed read, its time spent), the
+hold is neither extended nor deleted: `/extend` answers its ordinary 500
+(`retry: true`) and `/accept` its ordinary 500, booking nothing, and the page
+keeps the time and tries again.
 Reviving a hold that has ALREADY LAPSED (inside the grace) arbitrates against
 live HOLDS as well as committed visits — a lapsed row stopped occupying its
 window, so another customer may hold it — and is refused outright under
