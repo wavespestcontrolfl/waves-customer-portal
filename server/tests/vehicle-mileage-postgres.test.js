@@ -36,8 +36,8 @@ describeDb('truck miles, gallons and fuel dollars', () => {
   test('counts gas station charges, takes off refunds, and leaves out personal ones and anything booked as something else', async () => {
     const [meals] = await trx('expense_categories').insert({ name: 'Sample meals' }).returning('id');
     const [lunch] = await trx('expenses').insert({ description: 'Synthetic', amount: 9, expense_date: '2031-07-04', category_id: meals.id }).returning('id');
-    await charge('2031-07-01', 50);
-    await charge('2031-07-02', 60, { description: 'WAWA 0002' });
+    await charge('2031-07-01', 50, { description: 'SHELL 0001' });
+    await charge('2031-07-02', 60, { description: 'CIRCLEK 0002' });
     await charge('2031-07-03', 10, { direction: 'credit' });
     await charge('2031-07-04', 9, { matched_expense_id: lunch.id, status: 'matched_expense' });
     await charge('2031-07-08', 9, { direction: 'credit', status: 'refund_applied', suggestion: { refundAppliedTo: lunch.id } });

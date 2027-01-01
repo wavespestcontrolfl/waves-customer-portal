@@ -99,6 +99,12 @@ postgres('stops added to a day', () => {
       expect(await reached()).toEqual(before);
     });
 
+    test('a preview says the same time as adding it, and adds nothing', async () => {
+      const slot = await add({ preview: true });
+      expect(await trx('calendar_reminders').where({ assigned_to_id: sam })).toEqual([]);
+      expect(await add()).toMatchObject(slot);
+    });
+
     test('that day it is too late for that, so the stop goes on the next day with visits', async () => {
       const tenFive = new Date('2031-03-05T15:05:00Z');
       await trx('scheduled_services').where({ technician_id: sam, scheduled_date: date }).where('window_start', '<', '10:00').update({ status: 'skipped' });
@@ -178,8 +184,8 @@ postgres('stops added to a day', () => {
   test('a technician\'s login reaches every call the cards make, and an admin-only one is still refused', () => {
     const { technicianMayReach } = require('../middleware/technician-scope');
     const reaches = (method, path) => Boolean(technicianMayReach(method, path));
-    expect([['GET', '/api/tech/truck-day'], ['GET', '/api/tech/truck-day/ready'], ['POST', '/api/tech/truck-day/gas'], ['POST', '/api/tech/truck-day/stops'], ['POST', '/api/tech/truck-day/picked-up'], ['PATCH', `/api/admin/schedule/reminders/${randomUUID()}`]]
-      .map(([method, path]) => reaches(method, path))).toEqual([true, true, true, true, true, true]);
+    expect([['GET', '/api/tech/truck-day'], ['GET', '/api/tech/truck-day/ready'], ['POST', '/api/tech/truck-day/gas'], ['POST', '/api/tech/truck-day/stops'], ['POST', '/api/tech/truck-day/stops/preview'], ['POST', '/api/tech/truck-day/picked-up'], ['PATCH', `/api/admin/schedule/reminders/${randomUUID()}`]]
+      .map(([method, path]) => reaches(method, path))).toEqual(Array(7).fill(true));
     expect([reaches('POST', '/api/tech/truck-day'), reaches('POST', '/api/tech/truck-day/ready')]).toEqual([false, false]);
   });
 
@@ -392,7 +398,8 @@ postgres('stops added to a day', () => {
         { type: 'REGULAR_UNLEADED', price: { currencyCode: 'USD', units: String(Math.floor(dollars)), nanos: Math.round((dollars % 1) * 1e9) }, updateTime: extra.at || now.toISOString() }] } } : {}),
     });
     const google = (places) => { global.fetch = jest.fn(async (url) => ({ ok: true, json: async () => (url.includes('computeRoutes') ? { routes: [{ polyline: { encodedPolyline: 'abc' } }] } : { places }) })); };
-    const look = () => gasFor({ technicianId: sam, date, now, conn: trx });
+    const lookAt = (percent) => gasFor({ technicianId: sam, date, percent, now, conn: trx });
+    const look = async () => (await lookAt(20)).stations;
     const used = async () => (await trx('gas_lookups').where({ month: '2031-03' }).first())?.lookups || 0;
     beforeEach(async () => { await visit(sam, WEST, '08:00'); await visit(sam, EAST, '11:00'); });
 
@@ -406,6 +413,15 @@ postgres('stops added to a day', () => {
       expect(stations.map((row) => row.name)).not.toContain('Stale');
       expect(stations[0].price).toBeCloseTo(2.89);
       expect(await used()).toBe(1);
+    });
+
+    test('the fill is what the tank needs: a small one is not worth a detour that a big one is; no reading asks Google nothing', async () => {
+      google([station('detour-one', 'Cheap', { lat: 27.49, lng: -82.41 }, 2.89), station('nearby-one', 'Near', { lat: 27.44, lng: -82.41 }, 3.49)]);
+      const [low, high] = [await lookAt(4), await lookAt(92)];
+      expect([low.gallons, high.gallons]).toEqual([24, 2]);
+      expect([low.stations[0].name, high.stations[0].name]).toEqual(['Cheap', 'Near']);
+      await expect(lookAt(undefined)).rejects.toThrow('The gas level did not load.');
+      expect(await used()).toBe(2);
     });
 
     test('a station outside the service area is never offered, since it could not be added', async () => {
