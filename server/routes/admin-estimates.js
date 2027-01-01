@@ -7165,6 +7165,7 @@ async function markAcceptedHandler(req, res, next) {
     if (result.dryRun) return res.json({ success: true, ...result });
     clearRouteCacheForRequest(req, ['/admin/dashboard']);
     await techActions.bellForWin(req, result);
+    void require('../services/call-booking-prep').sendPrepForStaffAccept(result);
     res.json(techActions.winForCaller(req, result));
   } catch (err) {
     // err.code rides along (same shape as POST /:id/send): the converter's

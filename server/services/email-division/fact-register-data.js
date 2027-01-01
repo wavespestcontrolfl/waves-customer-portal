@@ -42,6 +42,7 @@
  */
 
 const { INTERESTING_TIP_FACTS } = require('./interesting-tip-facts');
+const { CHAT_FACTS } = require('./chat-facts');
 
 const SOURCE = 'email-division-fact-register';
 const VERIFIED_ON = '2026-09-28';
@@ -1473,6 +1474,7 @@ const FACTS = [
     newsletter: false,
   },
   ...INTERESTING_TIP_FACTS,
+  ...CHAT_FACTS,
 ];
 
 module.exports = { FACTS, SOURCE, VERIFIED_ON };

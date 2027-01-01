@@ -470,12 +470,12 @@ describe('availability excludes the estimate\'s own hold', () => {
   const fs = require('fs');
   const path = require('path');
   const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'estimate-slot-availability.js'), 'utf8');
-  // The whole function, to the next one: a fixed length stopped reaching the hold exclusion when the function grew.
-  const fnStart = src.indexOf('async function filterCollidingSlots');
+  // The whole row read, to the next function: a fixed length stopped reaching the hold exclusion when it grew.
+  const fnStart = src.indexOf('async function readCollisionRows');
   const fn = src.slice(fnStart, src.indexOf('\nasync function ', fnStart + 1));
 
   test('the collision query skips this estimate\'s uncommitted hold only', () => {
-    expect(fn).toContain('ownEstimateId = null');
+    expect(fn).toContain('ownEstimateId, readMakeRoomMoves }');
     expect(fn).toContain("own.where('scheduled_services.source_estimate_id', ownEstimateId)");
     // Conditionally chained, not .modify() — this module's unit doubles
     // implement a bare builder sequence.
@@ -489,7 +489,7 @@ describe('availability excludes the estimate\'s own hold', () => {
   });
 
   test('every production call site passes the estimate id', () => {
-    const calls = src.match(/filterCollidingSlots\([^)]*ownEstimateId: estimateId \}/g) || [];
+    const calls = src.match(/filterCollidingSlots\([^)]*ownEstimateId: estimateId\b/g) || [];
     expect(calls.length).toBeGreaterThanOrEqual(2);
   });
 });

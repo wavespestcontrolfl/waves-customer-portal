@@ -474,6 +474,14 @@ function ledgerRow({ ctx, rowKind, laneId, policyLabel, provider, requestedModel
 }
 
 // The ledger's write path for call rows: one row, resolves the new id.
+const ledgerWrites = new Set(); // this server's ledger rows being saved
+/** Resolves once every ledger row this server has started to save is saved or has failed, or after `ms`. */
+function ledgerWritesDone(ms = 5000) {
+  let timer;
+  const limit = new Promise((resolve) => { timer = setTimeout(resolve, ms); });
+  return Promise.race([Promise.allSettled([...ledgerWrites]), limit]).finally(() => clearTimeout(timer));
+}
+
 async function insertLedgerRow(row) {
   try {
     return await writtenId(require('../models/db')('llm_dispatch_log').insert(row));
@@ -494,6 +502,14 @@ async function insertLedgerRow(row) {
  * row is labelled by lane, then by provider/model, so loadStats (chain rows
  * only) is untouched either way.
  */
+function trackLedgerWrite(row) {
+  const write = insertLedgerRow(row);
+  ledgerWrites.add(write);
+  const done = () => ledgerWrites.delete(write);
+  write.then(done, done);
+  return write;
+}
+
 async function recordCall({
   provider, requestedModel, servedModel = null, ok, errorCode = null, usage = null,
   latencyMs = null, promptVersion = null, providerRef = null, laneId = null, policyLabel: label = null,
@@ -502,7 +518,7 @@ async function recordCall({
     if (!ledgerEnabled()) return null;
     const ctx = agentContext.current();
     const lane = laneId || ctx.laneId || null;
-    return await insertLedgerRow(ledgerRow({
+    return await trackLedgerWrite(ledgerRow({
       ctx,
       rowKind: 'call',
       laneId: lane,
@@ -1481,6 +1497,7 @@ module.exports = {
   recordDispatch,
   recordHeartbeat,
   recordCall,
+  ledgerWritesDone,
   failCall,
   ledgerCall: (...args) => trackBilledKey(() => ledgerCall(...args)),
   recordStreamedMessage,

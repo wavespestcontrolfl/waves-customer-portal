@@ -13,7 +13,8 @@
 
 const { scorePests, MODEL_VERSION } = require('./pests');
 const { resolveLocation } = require('./locations');
-const { getWeatherSignals, flags } = require('./weather');
+const { getWeatherSignals, signalsSoFar, flags } = require('./weather');
+const { answerWithin } = require('../../utils/answer-within');
 const { historyEnabled, compareForecasts, readPreviousForecast } = require('./history');
 const logger = require('../logger');
 
@@ -148,16 +149,18 @@ async function getForecastWithFreshness({ location, zip } = {}, { now } = {}) {
   const promise = (async () => {
     const signals = await getWeatherSignals({ lat: loc.lat, lng: loc.lng, region: loc.region });
     let forecast = computeForecast(loc, signals, now || new Date());
+    let previous = null;
     if (withHistory) {
       try {
-        forecast = compareForecasts(forecast, await readPreviousForecast(forecast));
+        previous = await readPreviousForecast(forecast);
+        forecast = compareForecasts(forecast, previous);
       } catch (err) {
         // Missing migration / DB outage must not take the weather outlook down
         // or turn an unavailable comparison into an invented "flat" trend.
         logger.warn(`[pest-forecast] history unavailable: ${err.message}`);
       }
     }
-    const entry = { forecast, freshUntil: signals.freshUntil };
+    const entry = { forecast, previous, freshUntil: signals.freshUntil };
     _cache.set(cacheKey, entry);
     return entry;
   })().finally(() => {
@@ -166,6 +169,20 @@ async function getForecastWithFreshness({ location, zip } = {}, { now } = {}) {
 
   _inFlight.set(cacheKey, promise);
   return promise;
+}
+
+/**
+ * getForecastWithFreshness for a page that is waiting: after 2.5 seconds it answers from what is known by then. That is
+ * today's latest reading of each part of the weather, and last week's forecast when one was read for an earlier answer.
+ * It is already past its freshness (0), so nothing keeps it, and the full forecast still fills the cache for the next ask.
+ */
+async function getForecastForPage({ location, zip } = {}) {
+  const loc = resolveLocation({ location, zip });
+  return answerWithin(getForecastWithFreshness({ location, zip }), () => {
+    const now = new Date();
+    const previous = _cache.get(`${loc.slug}:${historyEnabled()}`)?.previous;
+    return { forecast: compareForecasts(computeForecast(loc, signalsSoFar(loc, now), now), previous), freshUntil: 0 };
+  });
 }
 
 /** The live forecast payload alone (see getForecastWithFreshness). */
@@ -213,4 +230,4 @@ function _clearCache() {
   _inFlight.clear();
 } // test hook
 
-module.exports = { getForecast, getForecastWithFreshness, getForecastFast, computeForecast, _clearCache, LANDING, BRAND };
+module.exports = { getForecast, getForecastWithFreshness, getForecastForPage, getForecastFast, computeForecast, _clearCache, LANDING, BRAND };

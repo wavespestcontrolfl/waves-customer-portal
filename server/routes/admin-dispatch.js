@@ -4182,13 +4182,23 @@ function stripCatalogOwnerPricing(row) {
   return out;
 }
 
-// GET /api/admin/dispatch/products/catalog
+// What the visit and project forms read of a product (products-catalog-form-fields.test.js follows their code). The label texts, prices and
+// review columns are two thirds of a row and no form shows them: a technician on a weak signal should not wait for them.
+const FORM_CATALOG_FIELDS = [
+  'id', 'name', 'display_name', 'category', 'subcategory', 'active', 'active_ingredient', 'product_type', 'formulation', 'epa_reg_number',
+  'moa_group', 'irac_group', 'frac_group', 'hrac_group', 'hrac_group_secondary', 'analysis_n', 'analysis_p',
+  'default_rate', 'default_unit', 'rate_unit', 'default_rate_per_1000', 'max_label_rate_per_1000', 'application_method',
+  'use_site_rates', 'target_pests', 'service_lines', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold', 'unit_weight_oz',
+];
+
+// GET /api/admin/dispatch/products/catalog (?fields=form: only FORM_CATALOG_FIELDS of each product; else the whole row)
 router.get('/products/catalog', async (req, res, next) => {
   try {
     const products = await db('products_catalog')
       .where({ active: true, tech_selectable: true })
       .orderBy('category')
-      .orderBy('name');
+      .orderBy('name')
+      .select(req.query.fields === 'form' ? FORM_CATALOG_FIELDS : '*');
     const isAdminRequest = req.techRole === 'admin';
     const shown = isAdminRequest ? products : (await closeoutStock(req, { products })).products.map(stripCatalogOwnerPricing);
     res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) })) });
