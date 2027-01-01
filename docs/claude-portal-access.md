@@ -4,6 +4,8 @@ The owner turns this on in Settings > Account > Access and saves the key as a ne
 
 Each cloud environment has its own key, named after it on that card. Renewing or deleting one leaves the others working. Never tell the owner to save one key in two environments. A key has no end date (owner 2026-12-31), so never tell him one is about to run out. It works until he renews or deletes it, turns Claude off, changes his password or loses the owner login.
 
+At its start a chat in this repository gets a list of what its key reaches, from a real try: `node scripts/agent-reach.js` prints it again.
+
 It looks things up, and it makes changes in one of two ways. The owner picks which with "Ask me first" on the same card:
 
 - **On** (how it starts): `suggest_change` makes a card under Agents (Waiting), and the change happens only when the owner taps it. Two kinds happen at once, and the answer says `changed: true`: a lead status the records prove (quote sent, quote opened, or a repeat of an open lead), and a new draft of a step-by-step procedure when no draft waits and it is not about pay. At most ten an hour; he can undo each under "Done for you", and what he undid asks from then on. If the records already show the change, there is no card and the answer says `already_true`. The same change asked for twice stays one card (`already_asked`). Write `why` so the owner understands it at once: it stands on the card. Give `due_at` when the change is no use after a certain time.
