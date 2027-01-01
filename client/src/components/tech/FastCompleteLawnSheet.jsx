@@ -120,7 +120,7 @@ import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import lawnNamedWeeds from '@lawn-named-weeds';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
-import { SheetDraftContext } from '../../hooks/useSheetDraft';
+import { useStopPart } from './useStopPart';
 import { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
 import CustomerInfoCard from '../visit/CustomerInfoCard';
 import TechMowingDayCard from './TechMowingDayCard';
@@ -445,7 +445,7 @@ export function contextFrom(data, service) {
   };
 }
 
-function useLawnFastContext({ base, request, service }) {
+export function useLawnFastContext({ base, request, service }) {
   const [ctx, setCtx] = useState(EMPTY_CONTEXT);
   // Bumped by Try again: the same read, run once more.
   const [attempt, setAttempt] = useState(0);
@@ -479,7 +479,7 @@ const chinchNymphsQuery = (confirmed) => (confirmed ? '&confirmedChinchNymphs=1'
 // The note's dictation outcome tracker. FastCompleteLawnSheet owns it because the form is gone by the time the visit is saved.
 const NoteOutcomeContext = createContext(null);
 const ChinchNymphsContext = createContext({ confirmed: false, setConfirmed: null, month: null });
-function ChinchNymphsProvider({ month, children }) {
+export function ChinchNymphsProvider({ month, children }) {
   const [confirmed, setConfirmed] = useState(false);
   const value = useMemo(() => ({ confirmed, setConfirmed, month }), [confirmed, month]);
   return <ChinchNymphsContext.Provider value={value}>{children}</ChinchNymphsContext.Provider>;
@@ -865,7 +865,7 @@ function strengthOf(row) {
 // completion is refused as `property_service_area_changed` it waits for a FRESH
 // version. A failed refresh keeps the hold (PropertyServiceAreas shows the error
 // with Retry); it never turns into "no area, go ahead" with the stale fence gone.
-function usePropertyAreaLifecycle() {
+export function usePropertyAreaLifecycle() {
   const [data, setData] = useState(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -1657,7 +1657,7 @@ function RefusalBlock({ submission, keptNotice }) {
 // their units and stock from it); null once the form can show. A saved
 // attempt above needs none of it. `framed`: the unreadable view sits in the
 // sheet's body frame.
-function waitingView(ctx, catalog, catalogError) {
+export function waitingView(ctx, catalog, catalogError) {
   const message = (text, error = false) => <ActionFeedback error={error} className="tech-visit-feedback tech-visit-loading">{text}</ActionFeedback>;
   if (ctx.loading) return { content: message('Loading…') };
   if (ctx.loadError) {
@@ -1954,56 +1954,7 @@ function LawnPhotos({ block, captureFor: { serviceId, onNote, locked }, withClip
   );
 }
 
-// What the lawn form says to a stop's sheet: what it still needs, whether anything was touched, and its completion on Send.
-function useStopPart(stop, { missing, touched, barAction, buildBody, setForm }) {
-  const note = stop?.note;
-  useEffect(() => { if (note !== undefined) setForm((prev) => (prev.note === note ? prev : { ...prev, note })); }, [note, setForm]);
-  const onPart = stop?.onPart;
-  // Its own step before Done (Confirm photos), on the same button as on the lawn sheet.
-  const latest = useRef(barAction);
-  latest.current = barAction;
-  const { label, disabled = false } = barAction || {};
-  useEffect(() => {
-    onPart?.({ missing, touched, action: label ? { label, disabled, onAction: () => latest.current?.onClick?.() } : null });
-  }, [onPart, missing, touched, label, disabled]);
-  useEffect(() => { if (stop) stop.bodyRef.current = buildBody; });
-}
-
-// The stop's sheet has the note, the closeout, the contact block and the one report.
-const ofStop = (ctx) => ({ ...ctx, oneBreathCloseout: false, wrapUp: false, fastCompletePhase1: false });
-
-/** The lawn visit as one page of a pest visit's sheet (FastCompleteBothVisits.jsx useLawnPage). */
-export function LawnStopPage({ service, request, submission, locked, isMobile, dictationPending, onDictationPending, onOverlay, ...stop }) {
-  const ctx = useLawnFastContext({ base: `/admin/dispatch/${service.id}`, request, service });
-  const stopCtx = useMemo(() => ofStop(ctx), [ctx]);
-  const troubleAnchor = useLawnTroubleAnchor(ctx, request);
-  const propertyAreas = usePropertyAreaLifecycle();
-  const savedRef = useRef(false);
-  const [catalog, setCatalog] = useState({ products: [], error: '' });
-  useEffect(() => {
-    let live = true;
-    request('/admin/dispatch/products/catalog')
-      .then(({ products }) => { if (live) setCatalog({ products, error: '' }); })
-      .catch(() => { if (live) setCatalog({ products: [], error: 'Could not load the products.' }); });
-    return () => { live = false; };
-  }, [request]);
-  const waiting = waitingView(ctx, catalog.products, catalog.error);
-  const cannot = !ctx.loading && [ctx.handoff, ctx.blockedReason, ctx.loadError].some(Boolean);
-  const { onPart } = stop;
-  useEffect(() => { if (cannot) onPart({ cannot, touched: false, missing: '', action: null }); }, [cannot, onPart]);
-  if (ctx.handoff) return <p className="tech-visit-muted tech-visit-status--warn" role="status">Finish this lawn from the schedule.</p>;
-  if (waiting) return waiting.content;
-  return (
-    // The stop's sheet keeps its own draft; the lawn keeps the lawn's.
-    <SheetDraftContext.Provider value={null}>
-      <ChinchNymphsProvider month={ctx.addOnsMonth}>
-        <LawnFastForm stop={stop} service={service} request={troubleAnchor.request} troubleAnchor={troubleAnchor} catalog={catalog.products} ctx={stopCtx} propertyAreas={propertyAreas} submission={submission} savedRef={savedRef} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} isMobile={isMobile} />
-      </ChinchNymphsProvider>
-    </SheetDraftContext.Provider>
-  );
-}
-
-function LawnFastForm({ stop = null, service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, onWrapChecking }) {
+export function LawnFastForm({ stop = null, service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, onWrapChecking }) {
   const serviceId = service?.id;
   const base = `/admin/dispatch/${serviceId}`;
   const typed = ctx.findingsType === LAWN_FINDINGS_TYPE;
