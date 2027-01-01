@@ -16,7 +16,8 @@ const { dimensionsFrom } = require('./estimate-pricing-audit');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { basisOf, pricedVisits } = require('./real-margins');
 const { TARGET_PCT } = require('./customer-margins');
-const { KINDS, lineOf } = require('./margin-rows');
+const { KINDS, lineOf, plain } = require('./margin-rows');
+const { SERVICE_LINE_LABELS } = require('./estimate-service-lines');
 
 const DAYS = 365;
 const ENOUGH = 10; // estimates on each side of the middle price, and visits behind a margin
@@ -173,8 +174,8 @@ function byVisits(list) {
   return [...groups.values()];
 }
 
-function serviceRow(own, visits) {
-  const [{ service, name, per }] = own;
+function serviceRow(own, visits, name) {
+  const [{ service, per }] = own;
   const sizes = ['small', 'middle', 'large', NO_SIZE].map((size) => ({ size, lists: byVisits(own.filter((one) => one.size === size)) })).filter(({ lists }) => lists.length);
   // Homes of a size we do not know can be of any size, so their prices are not compared.
   sizes.filter(({ size }) => size !== NO_SIZE).forEach(({ lists }) => lists.forEach(markDearer));
@@ -187,10 +188,20 @@ function serviceRow(own, visits) {
   };
 }
 
-/** The names of the Margins rows. Two jobs of one Margins row are two prices here, so each of them keeps its own. */
-function namedAsMargins(services) {
-  const names = services.map(({ key, name, per }) => (per === 'month' ? `Recurring ${KINDS[key.split(':')[0]].toLowerCase()}` : lineOf(name).of));
-  return services.map((one, i) => ({ ...one, name: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : lineOf(one.name).name }));
+/** The name of its Margins row. An old one-time estimate can have only the name of the service family, which alone would read as its plans. */
+function marginsName({ service, name, per }) {
+  if (per === 'month') return `Recurring ${KINDS[service].toLowerCase()}`;
+  return name === SERVICE_LINE_LABELS[service] ? `One-time ${KINDS[service].toLowerCase()}` : lineOf(name).of.replace(/^Recurring /, 'One-time ');
+}
+
+/** One name for each row. Two jobs of one Margins row are two prices here, so each of them keeps its own, and still says it is one-time. */
+function namesOf(rows) {
+  const names = rows.map(([one]) => marginsName(one));
+  return names.map((name, i) => {
+    if (names.indexOf(name) === names.lastIndexOf(name)) return name;
+    const own = plain(rows[i][0].name);
+    return /^One-time /.test(name) && !/^One-time /.test(own) ? `${own}, one time` : own;
+  });
 }
 
 /** A plan is one row per service. A one-time job is one row per job: an inspection and a treatment are not two prices of one thing. */
@@ -245,7 +256,8 @@ async function getPriceStudy(db, { now = new Date() } = {}) {
   for (const one of list) rowsOf.set(rowKeyOf(one), [...(rowsOf.get(rowKeyOf(one)) || []), one]);
   // A job done once or twice has nothing to compare, so it is counted and not listed. A plan always has its row.
   const [listed, rare] = [true, false].map((shown) => [...rowsOf.values()].filter((own) => (own[0].per === 'month' || own.length >= ENOUGH_FOR_A_MIDDLE) === shown));
-  const services = namedAsMargins(listed.map((own) => serviceRow(own, visitsBehind(own, visits))));
+  const names = namesOf(listed);
+  const services = listed.map((own, i) => serviceRow(own, visitsBehind(own, visits), names[i]));
   return {
     from,
     to,

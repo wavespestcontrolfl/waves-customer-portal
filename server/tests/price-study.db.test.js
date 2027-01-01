@@ -287,6 +287,20 @@ postgres('the price check (live Postgres)', () => {
     expect((await study()).services.map(({ name }) => name).sort()).toEqual(['Cockroach treatment', 'Initial native roach knockdown', 'One-time pest', 'Recurring pest']);
   });
 
+  test('calls a one-time price one-time, also when its estimate has only the name of the service, on the screen and in the bell', async () => {
+    const bare = { estimate_data: { inputs: { homeSqFt: 2000, leadServiceInterest: 'Pest Control' } }, service_interest: 'Pest Control' };
+    await tooDear();
+    for (const [count, price, status] of [[15, 200, 'accepted'], [5, 200, 'expired'], [5, 300, 'accepted'], [15, 300, 'declined']]) for (let i = 0; i < count; i += 1) await estimate(0, status, { ...bare, onetime_total: price });
+    const names = async () => Object.fromEntries((await study()).services.map(({ key, name }) => [key, name]));
+    expect(await names()).toEqual({ 'pest:month': 'Recurring pest', 'pest control:once': 'One-time pest' });
+    await runPriceStudyMonthly({ now: NOW });
+    const { why } = composeAdminAlert(mockAlert.mock.calls[0][1]);
+    expect(why.toLowerCase()).toContain('recurring pest looks too high');
+    expect(why.toLowerCase()).toContain('one-time pest looks too high');
+    for (let i = 0; i < 4; i += 1) await job('One-Time Pest Control', 250);
+    expect(await names()).toEqual({ 'pest:month': 'Recurring pest', 'pest control:once': 'Pest control, one time', 'one-time pest control:once': 'One-time pest control' });
+  });
+
   test('says nothing while there is not enough to say', async () => {
     await estimate(40, 'accepted');
     expect(await runPriceStudyMonthly({ now: NOW })).toEqual({ found: 0 });

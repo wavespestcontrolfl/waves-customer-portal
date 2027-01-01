@@ -40,6 +40,19 @@ it("has the recurring services A to Z, then the one-time ones, then those with n
   expect(list.getByText("49%")).not.toHaveClass("text-alert-fg");
 });
 
+it("opens on iOS 17.2, which has no Map.groupBy or Object.groupBy", async () => {
+  const saved = [Map.groupBy, Object.groupBy];
+  Object.assign(Map, { groupBy: undefined });
+  Object.assign(Object, { groupBy: undefined });
+  try {
+    show();
+    expect(await rowOf("Recurring", "Pest")).toBeInTheDocument();
+  } finally {
+    Object.assign(Map, { groupBy: saved[0] });
+    Object.assign(Object, { groupBy: saved[1] });
+  }
+});
+
 it("puts work that no list knows under Other, never under One-time", async () => {
   withPlans(({ key }) => key.startsWith("Slab") && { of: "Gutter cleaning", heading: "Other" });
   show();
