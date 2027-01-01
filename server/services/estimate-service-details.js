@@ -847,7 +847,7 @@ const SERVICE_DETAILS_COPY = {
         ['Watch list', 'Scale, whiteflies, aphids, mealybugs, mites, lace bugs, caterpillars, thrips & other covered ornamental pests'],
         ['Every visit', 'Plant-by-plant inspection first — treatment only where the evidence and the label support it'],
         ['Disease', 'Symptoms evaluated before fungicide — some problems need a sample or lab work, and some are cultural, not chemical'],
-        ['Plant nutrition', 'Slow-release granular feedings: palm fertilizer spread under the canopy, and a bed and shrub feeding in spring and late fall, outside the summer limits. Iron or manganese only where new growth shows a shortage — palms get palm-specific care, never lawn fertilizer pointed at a palm'],
+        ['Plant nutrition', 'Slow-release palm fertilizer spread under the canopy, 3 or 4 times a year depending on your plan. Shrubs and beds are fed only when they show a need, outside the summer limits. Iron or manganese only where new growth shows a shortage — palms get palm-specific care, never lawn fertilizer pointed at a palm'],
         ['Pollinators & edibles', 'Blooms, foraging bees, and food plants are checked before treatment — tell us about hives, butterfly gardens, and edibles'],
         ['Documentation', 'Digital report every visit: plants inspected, findings, exact products, photos, watering & re-entry instructions'],
         ['Separate services', 'Pruning, hedge shaping, tree removal, structural tree-risk assessment, irrigation repair, bed weed control, palm trunk injections (own program), plant replacement'],
@@ -892,7 +892,7 @@ const SERVICE_DETAILS_COPY = {
       },
       {
         q: 'How do you feed plants — through the leaves or the roots?',
-        a: 'Mostly through the soil: slow-release palm fertilizer under the canopy, a bed and shrub feeding in spring and late fall, and iron or manganese only where new growth shows a shortage. A yellow plant gets a look before any extra nutrient, because yellow has a dozen causes and most are not hunger.',
+        a: 'Mostly through the soil: slow-release palm fertilizer under the canopy, shrub food only when the plants show a need, and iron or manganese only where new growth shows a shortage. A yellow plant gets a look before any extra nutrient, because yellow has a dozen causes and most are not hunger.',
       },
       {
         q: 'Do you spray every plant at every visit?',
@@ -908,7 +908,7 @@ const SERVICE_DETAILS_COPY = {
       },
       {
         q: 'What about my palms specifically?',
-        a: 'Palms get palm care, not shrub care. Their most common problems in our area are nutritional — potassium, magnesium, manganese, boron — and those deficiencies can mimic disease, which is why palm discoloration should never automatically trigger fungicide. Palms get controlled-release palm fertilizer on the program, about three months apart, using analyses in line with UF/IFAS guidance, not lawn fertilizer. Palms are inspected and coordinated with this program, but trunk injections are their own program: diagnosed first, then quoted by the treatment needed, palm size, and the number of palms — never automatically included. And we are straight about the hard cases: some palm diseases, like Ganoderma butt rot, have no effective treatment — a suspected lethal disease or trunk decay gets documented and referred promptly instead of being dressed up as a treatable condition.',
+        a: 'Palms get palm care, not shrub care. Their most common problems in our area are nutritional — potassium, magnesium, manganese, boron — and those deficiencies can mimic disease, which is why palm discoloration should never automatically trigger fungicide. Palms get controlled-release palm fertilizer on the program, 3 or 4 times a year depending on your plan, using analyses in line with UF/IFAS guidance, not lawn fertilizer. Palms are inspected and coordinated with this program, but trunk injections are their own program: diagnosed first, then quoted by the treatment needed, palm size, and the number of palms — never automatically included. And we are straight about the hard cases: some palm diseases, like Ganoderma butt rot, have no effective treatment — a suspected lethal disease or trunk decay gets documented and referred promptly instead of being dressed up as a treatable condition.',
       },
       {
         q: 'Can you save a dying plant?',
