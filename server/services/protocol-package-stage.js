@@ -84,15 +84,29 @@ function isTreatmentCard(programKey, reason) {
   return !followup.followupOf || followup.followupOf.includes(reason) || reason === followup.reason;
 }
 
+// The series is keyed by its first row: this visit's parent, or this visit itself when it is that first row.
+const seriesIdOf = (visit) => visit.recurring_parent_id || visit.id;
+
+const readSeries = (dbh, seriesIds) => dbh('scheduled_services as ps')
+  .leftJoin('services as sv', 'ps.service_id', 'sv.id')
+  .where(function series() { this.whereIn('ps.id', seriesIds).orWhereIn('ps.recurring_parent_id', seriesIds); })
+  .select('ps.id', 'ps.recurring_parent_id', 'ps.status', 'ps.scheduled_date', 'ps.service_type', 'ps.recurring_ongoing', 'ps.service_key_snapshot', 'sv.service_key as catalog_service_key');
+
+/** The series of many visits, by its first row, in one read: `series` of isLaterPackageVisit. Each visit is { scheduled_service_id, recurring_parent_id }. */
+async function packageSeriesOf(dbh, visits) {
+  const ids = [...new Set(visits.map((visit) => seriesIdOf({ ...visit, id: visit.scheduled_service_id })))];
+  const series = new Map(ids.map((id) => [id, []]));
+  for (const row of ids.length ? await readSeries(dbh, ids) : []) {
+    for (const id of new Set([row.id, row.recurring_parent_id])) series.get(id)?.push(row);
+  }
+  return series;
+}
+
 // visit: { id, recurring_parent_id, recurring_ongoing }.
-async function isLaterPackageVisit(dbh, visit, { protocols = null } = {}) {
+async function isLaterPackageVisit(dbh, visit, { protocols = null, series: known = null } = {}) {
   if (!dbh || visit?.id == null || visit.recurring_ongoing !== false) return false;
-  // The series is keyed by its first row: this visit's parent, or this visit itself when it is that first row.
-  const seriesId = visit.recurring_parent_id || visit.id;
-  const rows = await dbh('scheduled_services as ps')
-    .leftJoin('services as sv', 'ps.service_id', 'sv.id')
-    .where(function series() { this.where('ps.id', seriesId).orWhere('ps.recurring_parent_id', seriesId); })
-    .select('ps.id', 'ps.status', 'ps.scheduled_date', 'ps.service_type', 'ps.recurring_ongoing', 'ps.service_key_snapshot', 'sv.service_key as catalog_service_key');
+  const seriesId = seriesIdOf(visit);
+  const rows = known ? known.get(seriesId) : await readSeries(dbh, [seriesId]);
   const series = Array.isArray(rows) ? rows : [];
   if (series.length < 2) return false;
   const self = series.find((row) => String(row.id) === String(visit.id));
@@ -112,4 +126,4 @@ async function isLaterPackageVisit(dbh, visit, { protocols = null } = {}) {
   });
 }
 
-module.exports = { isLaterPackageVisit, PACKAGE_PROGRAMS, PACKAGE_SERVICE_KEYS };
+module.exports = { isLaterPackageVisit, packageSeriesOf, PACKAGE_PROGRAMS, PACKAGE_SERVICE_KEYS };

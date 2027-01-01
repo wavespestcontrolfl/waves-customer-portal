@@ -80,6 +80,39 @@ postgres('planned margins (live Postgres)', () => {
   const lines = async () => besideMade(trx, await plannedServices(trx, { now: NOW }), await getRealMargins(trx, { now: NOW }), await offeredServices(trx));
   const row = async (key) => (await lines()).find((service) => service.key === key);
 
+  it('reads the rates, the lawn program, the amounts and the packages once for the whole screen, and the goals come out the same', async () => {
+    const steps = await trx('lawn_protocol_windows as w').join('lawn_protocols as p', 'p.id', 'w.lawn_protocol_id')
+      .where({ 'p.status': 'staged', 'p.version': LAWN_V13_VERSION, 'p.grass_track': 'st_augustine' }).orderBy('w.month').limit(3).select('w.id', 'p.id as protocol');
+    const micros = await idOf(MICROS);
+    const customer_id = randomUUID();
+    await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142' });
+    await trx('customer_turf_profiles').insert({ customer_id, track_key: 'st_augustine', lawn_sqft: 10000, active: true });
+    const book = async (service_type, scheduled = {}, step = null) => {
+      const id = randomUUID();
+      await trx('scheduled_services').insert({ id, customer_id, service_type, status: 'completed', scheduled_date: '2026-12-10', ...scheduled });
+      const [record] = await trx('service_records').insert({ customer_id, service_type, status: 'completed', scheduled_service_id: id, service_date: '2026-12-10' }).returning('id');
+      await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_record_id: record.id, service_date: '2026-12-10', service_type, revenue: 90, labor_cost: 20, drive_cost: 7, products_cost: 0.2, total_cost: 27.2,
+        products_used: JSON.stringify([{ product_id: micros, qty: 2, unit: 'fl_oz', unit_cost: 0.1, line: 0.2 }]) });
+      if (step) await trx('lawn_protocol_service_completions').insert({ service_record_id: record.id, scheduled_service_id: id, customer_id, protocol_version: LAWN_V13_VERSION, lawn_protocol_window_id: step.id, lawn_protocol_id: step.protocol });
+      return id;
+    };
+    for (const step of steps) await book('Monthly Lawn Care Service', { recurring_pattern: 'monthly' }, step);
+    for (const day of ['2026-02-02', '2026-03-02', '2026-04-02']) await trx('company_financials').insert({ effective_date: day, loaded_labor_rate: 30 });
+    for (let i = 0; i < 2; i += 1) {
+      const first = await book('German Roach Cleanout', { recurring_ongoing: false });
+      await book('German Roach Cleanout', { recurring_ongoing: false, recurring_parent_id: first });
+    }
+    const asked = [];
+    const note = ({ sql }) => asked.push(sql);
+    trx.on('query', note);
+    const margins = await getRealMargins(trx, { now: NOW });
+    const screen = await besideMade(trx, await plannedServices(trx, { now: NOW, known: margins }), margins, await offeredServices(trx));
+    trx.removeListener('query', note);
+    const times = (pattern) => asked.filter((sql) => pattern.test(sql)).length;
+    expect([/from "company_financials"/, /from "pricing_config"/, /from "product_aliases" where "product_id" in/, /FROM service_product_usage spu/, /from "scheduled_services" as "ps"/].map(times)).toEqual([1, 1, 1, 1, 1]);
+    expect(screen).toEqual(await lines());
+  });
+
   it('takes every goal from the price, the target minutes, the planned drive and the plan, never from a visit', async () => {
     await pestList();
     const before = await plannedServices(trx, { now: NOW });
