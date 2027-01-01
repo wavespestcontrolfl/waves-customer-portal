@@ -1535,8 +1535,7 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
   const taxabilityMap = await loadTaxabilityMap(database);
   const out = monetaryLines(estimateData, estimate, taxabilityMap);
   const recurring = [out.programs, out.monthlyLines].flat().filter(Boolean);
-  const formLines = out.formLines || [];
-  const oneTimeWork = [formLines, out.correctiveWork].flat().filter(Boolean);
+  const oneTimeWork = [out.formLines, out.correctiveWork].flat().filter(Boolean);
   // Taxable generated items need a tax rate beside them — a synthesized
   // draft initializes the builder at 0%, and saving taxable programs at 0%
   // silently undercharges (codex 1A-ii r3). Resolution goes through the
@@ -1556,7 +1555,7 @@ async function deriveProposalDraft(estimate = {}, { database } = {}) {
     programs: out.programs,
     monthlyLines: [
       ...out.monthlyLines.map(({ service, description, unitPrice, taxable, needsPrice, site }) => ({ family: service, description, unitPrice, taxable, needsPrice, ...(site ? { site } : {}) })),
-      ...formLines.map(({ label, ...line }) => line),
+      ...oneTimeWork.filter((line) => line.frequency).map(({ label, ...line }) => line),
     ],
     correctiveWork: out.correctiveWork,
     customerResponsibilities: deriveResponsibilities(recurring),

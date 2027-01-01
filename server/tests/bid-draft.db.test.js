@@ -109,6 +109,7 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect([quote.monthly_total, quote.annual_total, quote.onetime_total].every((total) => !Number(total))).toBe(true);
     const data = typeof quote.estimate_data === 'string' ? JSON.parse(quote.estimate_data) : quote.estimate_data;
     expect(data.requiresCustomQuote).toBe(true);
+    expect(data.commercialProspect.bidId).toBe(bidId);
     expect(data.result.recurring.services.map((line) => [line.service, line.requiresManualReview])).toEqual([['commercial_pest', true], ['commercial_termite_bait', true]]);
     expect(data.commercialProspect.openQuestions).toEqual([
       'Station setup is a separate one-time price. Add it to the proposal.', 'Also asked for. Add it by hand: Bee relocation.', 'They also ask for work we do not do: Mowing.',

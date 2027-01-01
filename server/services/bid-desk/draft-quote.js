@@ -98,6 +98,7 @@ function estimateRow(bid, scope, rows) {
       },
       result: { recurring: { services: rows } },
       commercialProspect: {
+        bidId: bid.id, // the builder fills the lines in when it opens a quote that has it
         propertyProfile: { units: positive(only.homes), buildings: positive(only.buildings), footprintSqft: positive(only.building_sqft) },
         openQuestions: [
           ...(rows.some((row) => /_bait$/.test(row.service)) ? ['Station setup is a separate one-time price. Add it to the proposal.'] : []),

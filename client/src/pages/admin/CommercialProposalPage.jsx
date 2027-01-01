@@ -483,7 +483,6 @@ function CommercialProposalEditor() {
   // own generated rows, and generation must not treat them as authored
   // content it refuses to replace (codex 1A-ii r1).
   const [loadedAuthored, setLoadedAuthored] = useState(false);
-  const [startedFromBid, setStartedFromBid] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [linkCopied, setLinkCopied] = useState(false);
 
@@ -737,7 +736,6 @@ function CommercialProposalEditor() {
     // An already-authored proposal means download/send are meaningful now.
     setSavedOnce(p.enabled === true);
     setLoadedAuthored(p.enabled === true && p.synthesized !== true);
-    setStartedFromBid(data.startedFromBid === true);
     buildingsEditedRef.current = false;
     persistedBuildingsRef.current = p.enabled === true && p.synthesized !== true
       && (p.buildings || []).some((b) => (b.lineItems || []).length > 0);
@@ -1008,10 +1006,10 @@ function CommercialProposalEditor() {
   // A quote a bid's Draft started opens with its lines filled in, once, while nothing is saved or typed.
   const filledForRef = React.useRef(null);
   useEffect(() => {
-    if (loading || estimate?.id !== estimateId || !startedFromBid || loadedAuthored || locked || filledForRef.current === estimateId) return;
+    if (loading || estimate?.id !== estimateId || !prospectBrief?.bidId || loadedAuthored || locked || filledForRef.current === estimateId) return;
     filledForRef.current = estimateId;
     generateFromEstimate();
-  }, [loading, estimate?.id, startedFromBid, loadedAuthored, locked, estimateId]);
+  }, [loading, estimate, prospectBrief, loadedAuthored, locked, estimateId]);
 
   const touch = () => markEdit();
 

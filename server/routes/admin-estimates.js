@@ -5587,8 +5587,6 @@ router.get('/:id/proposal', async (req, res, next) => {
       ...(firstVisit ? { firstVisit } : {}),
       // Private operator inputs live beside the public proposal allowlist.
       projectCosting: parseEstimateData(estimate.estimate_data)?.proposalCosting || null,
-      // A quote a bid's Draft started: the builder fills its lines on open while nothing is saved.
-      startedFromBid: Boolean(parseEstimateData(estimate.estimate_data)?.bidRequest),
       // Engine-composed prospect research (commercial proposal lane) — the
       // builder page shows it read-only above the line items. Additive:
       // null for operator-originated proposals.

@@ -17,7 +17,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url, options = {}) => {
     if (options.method === 'PUT') puts.push(JSON.parse(options.body));
     const data = String(url).endsWith('/proposal/generated') ? { draft } : {
-      bidToolsEnabled: true, startedFromBid: fromBid, proposal: loaded, familyRegistry: { lawn: { taxable: false }, other: { taxable: true } },
+      bidToolsEnabled: true, prospectBrief: fromBid ? { bidId: 'b1' } : null, proposal: loaded, familyRegistry: { lawn: { taxable: false }, other: { taxable: true } },
       estimate: { id: 'synthetic-proposal', status: 'draft', editVersion: 'v1', customerName: 'Synthetic HOA' },
     };
     return { ok: true, status: 200, json: async () => structuredClone(data), clone() { return this; } };
