@@ -118,4 +118,15 @@ maybeDescribe('month planner on real PostgreSQL', () => {
     expect(plan.degraded).toBe(false);
     expect(plan.picks.map((p) => [p.first_name, p.toDate])).toEqual(expected);
   });
+
+  test('a move that looks good on the map but saves under 5 minutes at the locked hours is not picked', async () => {
+    process.env.GATE_ZONE_ROUTE_DAYS = 'false';
+    const east = { lat: 27.45, lng: -82.35 };
+    await visit(await customer('South', 'Venice'), THURSDAY, 12, VENICE, true);
+    await visit(await customer('NorthEarly', 'Parrish'), FRIDAY, 10, NORTH);
+    await visit(await customer('East', 'Parrish'), FRIDAY, 11, east);
+    await visit(await customer('NorthLate', 'Parrish'), FRIDAY, 16, NORTH);
+
+    expect(await runMultidayShadowIfEnabled({ conn: mockConn, now: NOW })).toMatchObject({ degraded: false, savedDriveMin: 0, picks: [] });
+  });
 });

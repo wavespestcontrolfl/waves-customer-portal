@@ -10,7 +10,7 @@ Owner, 2026-12-31: "I'm going to remove the all restrictions to give us the best
 - A day holds up to 12 visits. Two nearby customers may share an hour.
 - Any visit may join a far-south Friday. A far-south visit already on its Friday stays on one.
 - A moved visit counts as 5 minutes of drive, so a customer's day does not change for nearly nothing. On January 2027 that gave 60 moves instead of 85 for 27 minutes more drive over the month.
-- Every changed day is planned hour by hour (`day-replan/planner.js`). A visit that does not fit is kept off that day and the month is planned again. The saving it reports compares those hours with the best hours for the days as they are now. A plan that saves nothing at real hours is not shown.
+- Every changed day is planned hour by hour (`day-replan/planner.js`). A visit that does not fit is kept off that day and the month is planned again. The saving it reports compares those hours with the best hours for the days as they are now. A plan that saves less at real hours than its moves count for (5 minutes each) is not shown.
 - Without set work hours, the van is home by 8 PM and the last job starts at 5 PM. Set work hours still hold.
 
 **Not changed.** It still only reports: the nightly email lists its picks and nothing moves. Every lock and promise it read before, it still reads. It never picks a Sunday.

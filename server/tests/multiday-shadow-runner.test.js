@@ -217,15 +217,24 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       days: ['2026-12-23', '2026-12-24'].map((date) => ({ date, technicianId: 'tech-1', setHours: false, shiftStartMin: 480, shiftEndMin: 1080, startPoint: HOME })),
     });
     const join = [{ serviceId: 'mover', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' }];
-    let sharing;
-    beforeEach(() => { sharing = process.env.GATE_SHARED_ARRIVAL_WINDOWS; process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'false'; });
-    afterEach(() => { if (sharing === undefined) delete process.env.GATE_SHARED_ARRIVAL_WINDOWS; else process.env.GATE_SHARED_ARRIVAL_WINDOWS = sharing; });
+    const GATES = { GATE_SHARED_ARRIVAL_WINDOWS: 'false', GATE_SCHEDULING_CAPACITY: 'true' };
+    const saved = {};
+    beforeEach(() => { for (const key of Object.keys(GATES)) { saved[key] = process.env[key]; process.env[key] = GATES[key]; } });
+    afterEach(() => { for (const key of Object.keys(GATES)) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; } });
 
     test('one home with two promised hours keeps both', () => {
       const sameHome = { customer_id: 'c-home', property_id: 'p-home' };
       const rows = [row('am', '2026-12-24', 8, HOME, sameHome), row('pm', '2026-12-24', 15, HOME, sameHome), row('mover', '2026-12-23', 9, HOME)];
       const { hours } = checkPlanHours(join, snap(rows, ['am', 'pm']));
       expect([hours.get('am'), hours.get('pm')]).toEqual([480, 900]);
+    });
+
+    test.each([['the short one first', ['short', 'long']], ['the long one first', ['long', 'short']]])('two services at one home hold the longer window, %s', (_, order) => {
+      const home = { customer_id: 'c-home', property_id: 'p-home', is_recurring: true, service_type: 'Quarterly Pest Control Service' };
+      const pair = { short: row('short', '2026-12-24', 9, HOME, home), long: row('long', '2026-12-24', 9, HOME, { ...home, window_end: '12:00' }) };
+      const others = [8, 12, 13, 14, 15, 16, 17].map((h) => row(`l${h}`, '2026-12-24', h, HOME, { estimated_duration_minutes: 30 }));
+      const rows = [...order.map((id) => pair[id]), ...others, row('mover', '2026-12-23', 9, HOME, { estimated_duration_minutes: 30 })];
+      expect(checkPlanHours(join, snap(rows, rows.slice(0, -1).map((r) => r.id))).rejected).toEqual([{ id: 'mover', date: '2026-12-24' }]);
     });
 
     test('a detour that locked hours already force today is not charged to the plan', () => {

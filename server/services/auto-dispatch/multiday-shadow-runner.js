@@ -361,10 +361,9 @@ function withResolvedGeo(row) {
 function tripStop(rows, day, { movedIds, lockedIds }) {
   const head = withResolvedGeo(rows[0]);
   const start = hhmmMin(head.window_start);
-  const end = hhmmMin(head.window_end);
   const isMoved = movedIds.has(String(head.id));
   const workMin = rows.reduce((sum, r) => sum + stopPlanningMinutes(r), 0) + (Number(day.rampExtraMinutes) || 0);
-  const slotWidthMin = Math.max(60, end != null && end > start ? end - start : 0);
+  const slotWidthMin = Math.max(60, ...rows.map((r) => (hhmmMin(r.window_end) ?? 0) - hhmmMin(r.window_start)));
   return {
     id: String(head.id), lat: Number(head.lat), lng: Number(head.lng), workMin, slotWidthMin,
     slotStartMin: isMoved ? UNPLACED_SLOT_MIN : start, movable: isMoved || !rows.some((r) => lockedIds.has(String(r.id))), pref: null,
@@ -472,7 +471,7 @@ function runSolverOffThread(payload) {
 }
 
 // Search, check the hours, keep what did not fit off that day, and search again. A plan whose hours never work, or that
-// saves nothing at those hours, is empty. A search that ran out of time before it read the schedule keeps its null saving.
+// saves less at those hours than its moves count for, is empty. A search that ran out of time before it read the schedule keeps its null saving.
 async function planMonth(snapshot, options) {
   const banned = new Map();
   for (let rounds = 1; ; rounds += 1) {
@@ -481,7 +480,7 @@ async function planMonth(snapshot, options) {
     if (!result.moves.length) return result;
     const { hours, rejected } = checkPlanHours(result.moves, snapshot);
     const savedDriveMin = rejected.length ? 0 : savedAtHours(result.moves, snapshot);
-    if (savedDriveMin > 0) {
+    if (savedDriveMin > result.movesCostMin) {
       const after = { ...result.after, totalDriveMin: round1(result.before.totalDriveMin - savedDriveMin) };
       return { ...result, savedDriveMin, after, moves: result.moves.map((m) => ({ ...m, startMin: hours.get(m.serviceId) })) };
     }

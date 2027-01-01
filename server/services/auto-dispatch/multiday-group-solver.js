@@ -337,6 +337,7 @@ function solveMultiDaySchedule({ stops = [], days = [], todayEt, options = {} })
   return {
     before, after, savedDriveMin: state.baselineReady ? round1(before.totalDriveMin - after.totalDriveMin) : null,
     clearedLightDays: Math.max(0, before.lightDays - after.lightDays), moves: collectMoves(state),
+    movesCostMin: units.filter((u) => u.day !== u.home).length * opts.moveCostMin,
     movableUnits: units.filter((u) => !u.locked).length, lockedUnits: units.filter((u) => u.locked).length,
     iterations, elapsedMs: Date.now() - started, timedOut: state.timedOut || Date.now() >= deadline,
   };
