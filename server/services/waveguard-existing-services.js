@@ -643,6 +643,8 @@ function ownershipFamiliesFromText(raw) {
   // duplicate-coverage checks see the live plan), but never claims barrier-mosquito ownership and never qualifies for a
   // WaveGuard tier: toQualifyingKeys above leaves it out (Codex #6503 r9).
   if (isMistingSystemIdentity(raw)) add('mosquito_misting');
+  // Owned, and never a WaveGuard tier service (owner 2027-01-01).
+  if (/\bbed weed control\b/.test(s)) add('bed_weed_control');
   if (s.includes('commercial')) addCommercialOwnedFamilies(s, raw, add);
   // Rodent ownership means the BAIT-MONITORING product (codex #3253 r4):
   // trapping / exclusion / rodent_general_one_time are distinct specialties
@@ -686,7 +688,7 @@ function ownershipKeysForRow(row = {}) {
     // stale 'Pest Control' must own NOTHING, not pest). Only a catalog with
     // no family tokens at all ("Premium Home Plan") defers to service_type.
     const s = catalogText.toLowerCase();
-    const informative = /\b(pest|lawn|turf|tree|shrub|ornamental|mosquito|termite|palms?)\b/.test(s)
+    const informative = /\b(pest|lawn|turf|tree|shrub|ornamental|mosquito|termite|palms?|bed weed)\b/.test(s)
       || RODENT_TOKEN_RE.test(s)
       // foam_recurring is an informative termite identity despite carrying
       // no termite token — without this, a foam row under a stale generic

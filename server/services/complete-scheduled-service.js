@@ -10880,7 +10880,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
         const reported = new Set();
         const reportedSums = new Set();
         const { extractYearlySumAdvisoryLines } = require('./yearly-chemical-sum-warnings');
-        const checkOpts = closeoutLimitOpts(svc, record);
+        const checkOpts = { ...closeoutLimitOpts(svc, record), lawnReads: new Map() };
         for (const { product_id: productId } of ledgered) {
           const { blocks, warnings } = await LimitChecker.checkLimits(svc.customer_id, productId, capDate, connection, checkOpts);
           const sumLines = extractYearlySumAdvisoryLines(warnings, reportedSums);
@@ -10992,18 +10992,15 @@ async function completeScheduledService(completionInput, packetContext = null, l
         // default DATE parser) or a 'YYYY-MM-DD' string depending on
         // the upstream query path. checkLimits feeds proposedDate into
         // getYearStart() / etParts() which call Intl.DateTimeFormat —
-        // a string crashes with RangeError: Invalid time value, and
-        // because this whole block is best-effort the completion would
-        // silently skip MOA alerts. Normalize to a Date upfront.
-        // T12:00:00 keeps us well clear of tz-boundary corner cases.
-        // Codex P1 on PR #324.
+        // a string crashes with RangeError, and this best-effort block would
+        // silently skip MOA alerts. Normalize to a Date upfront, at noon.
         const proposedDate = svc.scheduled_date instanceof Date
           ? svc.scheduled_date
           : new Date(`${svc.scheduled_date}T12:00:00`);
         const alertedMoa = new Set();
-        for (const p of products) {
-          if (!p.productId) continue;
-          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, { propertyId: svc.property_id || null, service: svc, excludeScheduledServiceId: svc.id });
+        const moaOpts = { propertyId: svc.property_id || null, service: svc, excludeScheduledServiceId: svc.id, lawnReads: new Map() };
+        for (const p of products.filter((used) => used.productId)) {
+          const result = await LimitChecker.checkLimits(svc.customer_id, p.productId, proposedDate, connection, moaOpts);
           // checkLimits returns blocks (hard_block severity) and
           // warnings (warn/info severity). We surface BOTH for MOA
           // violations — operationally the difference is that hard
@@ -15351,17 +15348,16 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // the owner confirms the copy. The autopay_ entry point routes it
     // through the GATE_AUTOPAY_CUSTOMER_SMS rollout gate like every other
     // automated-charge customer text.
+    payUrl = await require('../services/collections/collection-hold').payLinkUnlessOnPlan(invoice, payUrl);
     // Collections dispute hold: the customer was told on a collections call
     // that all billing follow-up is on hold, so NO completion-time text carries
     // the pay link — the decline notice below and the completion/report SMS
     // (allowCompletionInvoiceLinkBase) both honor this. The report link and the
     // rest of the message still send. Read once, fail closed (a lookup failure
     // omits the link). The mobile in-person payment sheet
-    // (invoicePaymentActionRequired) is a tech-facing prompt, not a customer
-    // message, and is left untouched.
+    // (invoicePaymentActionRequired) is a tech-facing prompt, left untouched.
     let payLinkHeldByDisputeHold = (invoiceCreated && payUrl && svc.customer_id)
-      ? await require('../services/collections/collection-hold').shouldWithholdPayLink(svc.customer_id)
-      : false;
+      ? await require('../services/collections/collection-hold').shouldWithholdPayLink(svc.customer_id) : false;
     // Live recheck immediately before each completion-time send that would carry
     // the pay link (the decline notice, then the completion text, both ahead of
     // the message body being composed/committed to the provider). A dispute hold

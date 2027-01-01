@@ -24,9 +24,9 @@ afterEach(() => {
 
 describe('area add-on treatment pricing', () => {
   test.each([
-    ['bed_pre_emergent', 1000, 99, 69],
-    ['bed_pre_emergent', 2000, 139, 109],
-    ['bed_pre_emergent', 3500, 199, 169],
+    ['bed_pre_emergent', 1000, 149, 99],
+    ['bed_pre_emergent', 2000, 179, 129],
+    ['bed_pre_emergent', 3500, 219, 169],
     ['lawn_insect_spot', 1000, 79, 49],
     ['lawn_insect_spot', 2000, 89, 59],
     ['lawn_insect_spot', 3500, 109, 79],
@@ -185,8 +185,8 @@ describe('area add-ons in the estimate engine (GATE_AREA_ADDONS)', () => {
   test('two add-ons on one estimate are two line items and sum into the one-time total', () => {
     const estimate = generateEstimate({ ...HOME, services: { areaAddOns: TWO_ADDONS } });
     const lines = addOnLines(estimate);
-    expect(lines.map((l) => [l.addOnKey, l.price])).toEqual([['bed_pre_emergent', 139], ['web_sweep', 39]]);
-    expect(estimate.summary.oneTimeTotal).toBe(178);
+    expect(lines.map((l) => [l.addOnKey, l.price])).toEqual([['bed_pre_emergent', 179], ['web_sweep', 39]]);
+    expect(estimate.summary.oneTimeTotal).toBe(218);
   });
 
   test('a recurring customer gets no discount on an add-on, at any tier', () => {
@@ -214,7 +214,7 @@ describe('area add-ons in the estimate engine (GATE_AREA_ADDONS)', () => {
     expect(withAddOns.waveGuard.tier).toBe(without.waveGuard.tier);
     expect(withAddOns.waveGuard.activeServices).toEqual(without.waveGuard.activeServices);
     expect(withAddOns.summary.recurringAnnualAfterDiscount).toBe(without.summary.recurringAnnualAfterDiscount);
-    expect(withAddOns.summary.oneTimeTotal).toBe(without.summary.oneTimeTotal + 178);
+    expect(withAddOns.summary.oneTimeTotal).toBe(without.summary.oneTimeTotal + 218);
     // Add-ons alone are not a qualifying service.
     const alone = generateEstimate({ ...HOME, services: { areaAddOns: TWO_ADDONS } });
     expect(alone.waveGuard.activeServices).toEqual([]);
@@ -226,8 +226,8 @@ describe('area add-ons in the estimate engine (GATE_AREA_ADDONS)', () => {
       manualDiscount: { type: 'PERCENT', value: 10 },
       services: { areaAddOns: TWO_ADDONS },
     });
-    expect(addOnLines(estimate).map((l) => l.price)).toEqual([139, 39]);
-    expect(estimate.summary.oneTimeTotal).toBe(178);
+    expect(addOnLines(estimate).map((l) => l.price)).toEqual([179, 39]);
+    expect(estimate.summary.oneTimeTotal).toBe(218);
   });
 
   test.each([
@@ -478,7 +478,7 @@ describe('several area add-ons are one visit with one drive', () => {
     const price = (key, areaSqFt, opts) => priceAreaAddOn(key, { areaSqFt, grassType: 'st_augustine', ...opts }).price;
     const table = {
       // [own carrier, own follower, same carrier, same follower]
-      bed_pre_emergent: { 1000: [99, 49, 69, 49], 2000: [139, 89, 109, 89], 3500: [199, 149, 169, 149] },
+      bed_pre_emergent: { 1000: [149, 99, 99, 99], 2000: [179, 129, 129, 129], 3500: [219, 169, 169, 169] },
       lawn_insect_spot: { 1000: [79, 29, 49, 29], 2000: [89, 39, 59, 39], 3500: [109, 59, 79, 59] },
       fire_ant_yard: { 3000: [99, 49, 69, 49], 5000: [129, 79, 99, 79], 8000: [169, 119, 139, 119] },
       lawn_insect_preventive: { 3000: [99, 49, 69, 49], 5000: [119, 69, 89, 69], 8000: [149, 99, 119, 99] },
@@ -583,7 +583,7 @@ describe('area add-ons through the legacy mapper', () => {
     const estimate = generateEstimate({ ...HOME, services: { areaAddOns: TWO_ADDONS } });
     const mapped = mapV1ToLegacyShape(estimate);
     expect(mapped.oneTime.items.map((i) => [i.service, i.name, i.price, i.addOnKey])).toEqual([
-      ['area_addon', 'Bed Pre-Emergent Weed Control', 139, 'bed_pre_emergent'],
+      ['area_addon', 'One-Time Bed Weed Control', 179, 'bed_pre_emergent'],
       ['area_addon', 'Web Sweep', 39, 'web_sweep'],
     ]);
     expect(mapped.oneTime.items[0]).toMatchObject({
@@ -598,8 +598,8 @@ describe('area add-ons through the legacy mapper', () => {
     expect(mapped.oneTime.items[0].onSiteMinutes).toBeCloseTo(6 + 8 * 2, 5);
     expect(mapped.oneTime.items[1]).toMatchObject({ catalogServiceKey: 'area_addon_web_sweep', addOnCategory: 'pest_control', visitContext: 'standalone', carriesVisitDrive: false, carriesJobAdmin: false });
     expect(mapped.oneTime.specItems).toEqual([]);
-    expect(mapped.oneTime.total).toBe(178);
-    expect(mapped.oneTime.otSubtotal).toBe(178);
+    expect(mapped.oneTime.total).toBe(218);
+    expect(mapped.oneTime.otSubtotal).toBe(218);
     expect(mapped.hasOneTime).toBe(true);
   });
 

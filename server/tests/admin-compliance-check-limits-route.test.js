@@ -26,12 +26,12 @@ beforeEach(() => { LimitChecker.checkLimits.mockClear(); mockOwned.value = true;
 test('a named property is passed to the checker', async () => {
   const res = await post({ customerId: C1, propertyId: P1, products: [{ productId: 'prod-1', name: 'X' }] });
   expect(res.body.allowed).toBe(true);
-  expect(LimitChecker.checkLimits).toHaveBeenCalledWith(C1, 'prod-1', expect.any(Date), undefined, { propertyId: P1, proposal: true });
+  expect(LimitChecker.checkLimits).toHaveBeenCalledWith(C1, 'prod-1', expect.any(Date), undefined, { propertyId: P1, proposal: true, lawnReads: expect.any(Map) });
 });
 
 test('no property: the checker is asked without one (it then judges the busiest property of the customer)', async () => {
   await post({ customerId: C1, products: [{ productId: 'prod-1' }] });
-  expect(LimitChecker.checkLimits).toHaveBeenCalledWith(C1, 'prod-1', expect.any(Date), undefined, { propertyId: null, proposal: true });
+  expect(LimitChecker.checkLimits).toHaveBeenCalledWith(C1, 'prod-1', expect.any(Date), undefined, { propertyId: null, proposal: true, lawnReads: expect.any(Map) });
 });
 
 test('customerId and products are still required', async () => {
@@ -69,5 +69,6 @@ test('optional service context is forwarded to checkLimits for landscape blackou
     proposal: true,
     serviceType: 'Tree & Shrub Fertilization',
     serviceCategory: 'tree_shrub',
+    lawnReads: expect.any(Map),
   });
 });

@@ -26,6 +26,8 @@ const LABEL_RATE_STEPS = {
   'Arena 50 WDG': [
     { label: 'Low', ratePer1000: 0.2203 }, { label: 'Medium', ratePer1000: 0.2571 }, { label: 'High', ratePer1000: 0.2938 },
   ],
+  // Dylox 420 SL (EPA 432-1464), turf table: 6.9 fl oz only, in at least 2 gal per 1,000 sq ft. One rate, no slider.
+  'Dylox 420 SL T&O Insecticide': [{ label: 'Low', ratePer1000: 6.9, galPer1000: 2 }],
   // Tetrino (EPA 432-1591), turf table: 0.367 to 0.735 fl oz; 64 fl oz an acre a year, which is two high sprays.
   'Tetrino Insecticide': between(0.367, 0.735),
   // Artavia 2 SC (EPA 91234-74), turf table: 0.38 to 0.77 fl oz for the patch diseases, gray leaf spot and Pythium.
@@ -54,8 +56,15 @@ const STEP_WORDS = {
       'Also for grubs, at egg hatch', 'FlowZone #2 or #3', 'Stay 25 ft from water', 'Keep it off anything in bloom', 'Wait 4 weeks before spraying it again, 6 weeks for grubs',
     ],
   },
+  'Dylox 420 SL T&O Insecticide': {
+    reason: 'Chinch bugs or grubs, the backup after Arena',
+    conditions: [
+      'Chinch bugs: once a year, after Arena', 'Grubs: large ones', 'Dry soil: water the spot first', 'Not on soaked ground', 'Water it in the same day', 'Stay 25 ft from water',
+      'Wait 7 days before spraying it again', 'At most twice a year on each lawn',
+    ],
+  },
   'Arena 50 WDG': {
-    reason: 'Chinch bugs, used first',
+    reason: 'Chinch bugs or grubs, used first',
     conditions: [
       'Count the bugs first, at the edge of the damaged patch', 'Spray it into the thatch and keep the tank stirring', 'Recheck at 5 and 12 days', 'Once a year on each lawn',
       'Water it in through the thatch',

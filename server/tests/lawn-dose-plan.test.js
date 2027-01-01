@@ -53,10 +53,9 @@ describe('the lawn dose on a visit card', () => {
   });
 
   test('keeps watering in and waiting times, and takes out only what the row already says', () => {
-    expect(dose({ raw: lineFor('Apr', 'Suprado') })).toMatchObject({
-      reason: 'Resistant chinch bug nymphs hot-spot breaker',
-      conditions: ['Backpack spot only', 'In 4 gal of water into the thatch', expect.stringMatching(/^Water in same day within 4 hours with 0\.25 to 0\.5 in of irrigation .*30-day minimum interval, max 6\.76 fl oz/)],
-    });
+    const dylox = dose({ raw: lineFor('Apr', 'Dylox 420') });
+    expect(dylox.reason).toBe('Chinch bugs found at the edge of a damaged patch (look first)');
+    expect(dylox.conditions).toEqual(expect.arrayContaining(['Water it in the same day', 'At least 25 ft from water', 'At most two applications per lawn per year, at least 7 days apart']));
     expect(dose({ raw: lineFor('Apr', 'LESCO 24-0-11') }).conditions).toEqual([]);
     // Every rule after the first semicolon of a spot line, in every grass program, reaches the row.
     const spare = /^(hose|spreader|in the (celsius )?weed mix|.*\bper 1,000 sq ft( \([^)]*\))?|.*\bN\)|.*% of the spray volume.*|.*\$.*)$/i;

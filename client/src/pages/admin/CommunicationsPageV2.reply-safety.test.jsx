@@ -138,11 +138,11 @@ it("drops the previous person's suggested reply as soon as the recipient changes
     ? response({ draft: { decisionId: "d1", suggestedMessage: "Reply meant for the gate" } }) : late.promise);
   await setup();
   fireEvent.click(screen.getByText("Please check the gate")); await tick();
-  expect(screen.getByRole("button", { name: "Use" })).toBeInTheDocument();
+  expect(screen.getByTestId("agent-draft")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Back" }));
   fireEvent.click(screen.getByText("Ants in the kitchen"));
   expect(screen.queryByText("Reply meant for the gate")).not.toBeInTheDocument();
-  expect(screen.queryByRole("button", { name: "Use" })).not.toBeInTheDocument();
+  expect(screen.queryByTestId("agent-draft")).not.toBeInTheDocument();
   late.release(response({}));
 });
 
@@ -154,11 +154,60 @@ it("shows a suggested reply without repeating the open chat's text or the agent'
   await setup();
   fireEvent.click(screen.getByText("Please check the gate")); await tick();
   const card = screen.getByTestId("agent-draft");
-  expect(card).toHaveTextContent("Suggested reply");
+  expect(card).toHaveTextContent(/^Until the yard is dry\.Send$/);
+  // right under the customer's text, above the reply box
+  expect(document.getElementById("sms-compose-v2")).not.toContainElement(card);
   expect(card).not.toHaveTextContent("How long do I keep the pups inside?");
   expect(card).not.toHaveTextContent(/triage|nudge|trigger|agent/i);
-  fireEvent.click(screen.getByRole("button", { name: "Use" }));
+  fireEvent.click(screen.getByRole("button", { name: "Until the yard is dry." }));
   expect(screen.getByLabelText("Text message")).toHaveValue("Until the yard is dry.");
+  expect(screen.getByLabelText("Text message")).toHaveFocus();
+});
+
+const openSuggestion = async (draft) => {
+  agentDraft = () => response({ draft: { decisionId: "d1", suggestedMessage: "Until the yard is dry.", ...draft } });
+  await setup();
+  fireEvent.click(screen.getByText("Please check the gate")); await tick();
+};
+const sendSuggestion = () => screen.queryByRole("button", { name: "Send suggested reply" });
+
+it("sends the suggested reply in one tap, once, to the person in the open chat", async () => {
+  await openSuggestion();
+  const button = sendSuggestion();
+  fireEvent.click(button); fireEvent.click(button); await tick();
+  expect(bodies("/communications/sms")).toEqual([expect.objectContaining({
+    to: alice, body: "Until the yard is dry.", agentDecisionId: "d1", agentDraft: "Until the yard is dry.",
+  })]);
+  expect(screen.queryByTestId("agent-draft")).not.toBeInTheDocument();
+});
+
+it.each([
+  ["it has a warning", { lintFailures: [{ rule: "price", reason: "Price not on file" }] }],
+  ["something must be done first", { intendedActions: [{ type: "book_visit" }] }],
+])("offers only Edit when %s", async (_, draft) => {
+  await openSuggestion(draft);
+  expect(screen.getByRole("button", { name: "Edit" })).toBeInTheDocument();
+  expect(sendSuggestion()).toBeNull();
+});
+
+it("never sends the suggestion over words already typed", async () => {
+  await openSuggestion();
+  type("My own words");
+  expect(sendSuggestion()).toBeNull();
+  expect(screen.queryByRole("button", { name: "Until the yard is dry." })).toBeNull(); // nor does a stray tap on it
+});
+
+it("says under the suggestion why it did not send", async () => {
+  await openSuggestion();
+  sendAnswer = { sent: true, providerMessageId: "suppressed" };
+  fireEvent.click(sendSuggestion()); await tick();
+  expect(screen.getByTestId("agent-draft")).toHaveTextContent(/Failed:/);
+});
+
+it("leaves the open chat when the To field names someone else", async () => {
+  await openSuggestion();
+  fireEvent.change(recipientBox(), { target: { value: "+19415550177" } }); await tick();
+  expect(document.getElementById("sms-compose-v2")).toContainElement(screen.getByTestId("agent-draft"));
 });
 
 const searchFor = async (text) => {

@@ -15,6 +15,7 @@ const SERVICE_KEYWORDS = {
   tree_shrub: ['tree', 'shrub', 'ornamental', 'landscape', 'disease', 'mites', 'scale'],
   termite_bait: ['termite', 'bait', 'monitoring', 'station', 'wdo'],
   termite: ['termite', 'bait', 'monitoring', 'station', 'wdo'],
+  bed_weed_control: ['weed', 'landscape', 'bed', 'pre-emergent'],
   palm_injection: ['palm', 'injection', 'lethal bronzing', 'nutrition', 'borer'],
   rodent_bait: ['rodent', 'rat', 'mouse', 'bait station', 'monitoring'],
   one_time_lawn: ['lawn', 'fungicide', 'weed', 'fertilization', 'follow-up'],
@@ -22,6 +23,7 @@ const SERVICE_KEYWORDS = {
 };
 
 const SERVICE_LABEL_PATTERNS = [
+  ['bed_weed_control', /\bbed[\s_-]weed[\s_-]control\b/i], // first: "weed" alone reads as lawn work
   ['pest_control', /\bpest|roach|ant|spider|perimeter\b/i],
   ['lawn_care', /\blawn|turf|weed|fertil|fungus|chinch|grass\b/i],
   ['mosquito', /\bmosquito|midge|no[-\s]?see[-\s]?um\b/i],

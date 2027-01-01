@@ -37,9 +37,9 @@ function pdfHref(inv) {
 }
 
 // What takes something back comes last, and asks first.
-function takeBackItems({ inv, canCollect, canUndoPayment, isAdmin, busy, on }) {
+function takeBackItems({ inv, can, canCollect, canUndoPayment, isAdmin, busy, on }) {
   return [
-    isAdmin && inv.active_payment_plan && {
+    (isAdmin || can.paymentPlan) && inv.active_payment_plan && {
       key: "cancel-plan", label: "Cancel plan", disabled: busy.cancelPlan,
       onClick: () => on.cancelPlan(inv.id, inv.active_payment_plan.id),
     },

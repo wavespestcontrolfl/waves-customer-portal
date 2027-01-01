@@ -741,7 +741,7 @@ function onOrderByProduct(orderRows, units, problems, unsettled) {
 
 // Returns { products, onOrderProblems, onOrderUnsettled }. Callers read it inside ONE snapshot (inSnapshot): stock and what is on order
 // must be the same moment, or a receive between the two reads is counted twice (or missed).
-async function readCatalog(knex, { ids, mixRows, now }) {
+async function readCatalog(knex, { ids, mixRows, now, deals = true }) {
   const rows = ids.length
     ? await knex('products_catalog as pc')
       .leftJoin('vendors as v', 'v.id', 'pc.auto_reorder_vendor_id')
@@ -760,7 +760,7 @@ async function readCatalog(knex, { ids, mixRows, now }) {
       'pv.name as vendor_name', 'pv.code as vendor_code')
     : [];
   const pricingOf = (id) => pricing.filter((p) => String(p.product_id) === String(id));
-  const dealEmails = await readRecentDealEmails(knex, rows.map(({ id, name }) => ({ id, name, stores: pricingOf(id).map((p) => p.vendor_name).filter(Boolean) })), now);
+  const dealEmails = await readRecentDealEmails(knex, (deals ? rows : []).map(({ id, name }) => ({ id, name, stores: pricingOf(id).map((p) => p.vendor_name).filter(Boolean) })), now);
   const onOrderProblems = new Set();
   const onOrderUnsettled = new Set();
   const onOrder = onOrderByProduct(await readOnOrder(knex, ids), new Map(rows.map((r) => [String(r.id), r.inventory_unit])), onOrderProblems, onOrderUnsettled);
@@ -772,8 +772,9 @@ async function readCatalog(knex, { ids, mixRows, now }) {
   return { products, onOrderProblems, onOrderUnsettled };
 }
 
-async function readPlanProducts({ knex = db, ids, now }) {
-  return (await inSnapshot(knex, (conn) => readCatalog(conn, { ids, mixRows: { matched: [] }, now }))).products;
+// `deals: false` for a reader that shows no sale note: finding one reads and parses a month of store sale emails.
+async function readPlanProducts({ knex = db, ids, now, deals = true }) {
+  return (await inSnapshot(knex, (conn) => readCatalog(conn, { ids, mixRows: { matched: [] }, now, deals }))).products;
 }
 
 // One consistent read: a read-only REPEATABLE READ transaction, so every statement sees the same moment. A caller

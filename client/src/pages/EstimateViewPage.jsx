@@ -4712,6 +4712,7 @@ const SERVICE_CARD_HEADLINES = {
   mosquito: 'Mosquito Defense by Waves — evenings outside, mosquito-free',
   // The misting SYSTEM plan is its own service (owner 2026-10-30, item A): never the barrier line above.
   mosquito_misting: 'Mosquito Misting Service Plan',
+  bed_weed_control: 'Bed Weed Control',
   termite_bait: 'Termite Defense by Waves — protecting the biggest investment you own',
   lawn_care: 'Lawn Care by Waves — pick the program that fits your turf',
   tree_shrub: 'Tree & Shrub Care by Waves — ornamental protection through the seasons',
