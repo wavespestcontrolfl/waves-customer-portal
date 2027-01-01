@@ -35,6 +35,7 @@ const SKIP = !process.env.DATABASE_URL;
     number, placedOn: '2027-01-07', totalCents: 24845, status, branchStoreId: '9', details: items && { items, poNumber, pickupOn }, ...more,
   });
   const item = (sku, quantity = 2, title = 'Synthetic Granules from SiteOne') => ({ sku, title, quantity });
+  const seen = (number) => order(number, { items: [item('SKU-C')] });
   const save = (orders, now = NOW) => saveOrders([order('M900000000', { status: 'Closed' }), ...orders], { conn: mockTrx, now });
   const row = (number) => mockTrx('siteone_orders').where({ order_number: number }).first();
   const lastLook = (time, over = {}) => mockTrx('job_health').insert({ job_name: READ_JOB, last_started_at: time, last_status: 'success', consecutive_failures: 0, ...over });
@@ -212,6 +213,52 @@ const SKIP = !process.env.DATABASE_URL;
       expect(alerts()[0].why).toBe('Its 2 products are back in the cart, and nothing was ordered again.');
     });
 
+    test('what comes back counts the pack size checked for the store, not the one in the catalog', async () => {
+      const productId = await product('SKU-A');
+      await mockTrx('products_catalog').where({ id: productId }).update({ inventory_unit: 'each', container_size: null });
+      const connection = await insert('vendor_connections', { vendor_id: vendorId, connection_type: 'api' });
+      await insert('distributor_product_map', { product_id: productId, vendor_id: vendorId, vendor_connection_id: connection, distributor_sku: 'SKU-A', mapping_status: 'verified', verified_at: NOW, active: true, pack_size: '25 sachets', package_size_value: 25, package_size_unit: 'each', purchase_uom: 'each' });
+      await save([order('M900000001', { items: [item('SKU-A')] })]);
+      await save([order('M900000001', { status: 'Canceled' })]);
+      await pass();
+      expect(await requestsFor(productId)).toMatchObject([{ status: 'open', requested_quantity: '50.0000', unit: 'each' }]);
+    });
+
+    test('one whose page was not read waits for it, looked for each hour; after four hours the office hears without it', async () => {
+      const productId = await product('SKU-A');
+      await portalOrder(productId, 'WAVES-AAAAAAAA');
+      await save([]);
+      await save([order('M900000001', { status: 'Canceled' })]);
+      await pass();
+      expect(alerts()).toEqual([]);
+      await lastLook(at('08T14:00:00'));
+      expect([await due(at('08T14:59:00')), await due(at('08T15:00:00'))]).toEqual([null, 'canceled']);
+      await save([order('M900000001', { status: 'Canceled', items: [item('SKU-A', 0)], poNumber: 'WAVES-AAAAAAAA' })]);
+      await pass();
+      expect((await requestsFor(productId)).map(({ status }) => status).sort()).toEqual(['cancelled', 'open']);
+      expect(alerts()).toHaveLength(1);
+      await save([order('M900000002', { status: 'Canceled' })]);
+      await pass();
+      expect(alerts()).toHaveLength(1);
+      await pass(new Date(NOW.getTime() + 4 * 3600000));
+      expect(alerts()).toHaveLength(2);
+    });
+
+    test('one marked as bought after an automatic try that failed comes back as a new line, which the cart can show', async () => {
+      const productId = await product('SKU-A');
+      const { requestId, ledgerId } = await portalOrder(productId, 'WAVES-AAAAAAAA');
+      await mockTrx('vendor_orders').where({ id: ledgerId }).update({ status: 'failed', placed_at: null, error: 'sku_not_found' });
+      await mockTrx('product_restock_requests').where({ id: requestId }).update({ metadata: JSON.stringify({ lastManualAction: { action: 'mark_ordered', recordedAt: '2027-01-08T12:30:00Z' } }) });
+      await save([order('M900000001', { items: [item('SKU-A')] })]);
+      await save([order('M900000001', { status: 'Canceled' })]);
+      await pass();
+      const lines = await requestsFor(productId);
+      expect(lines.find(({ id }) => id === requestId).status).toBe('cancelled');
+      const fresh = lines.find(({ id }) => id !== requestId);
+      expect(fresh).toMatchObject({ status: 'open', source: 'admin_order_screen', requested_quantity: '100.0000' });
+      expect(alerts()[0].ids).toEqual([fresh.id]);
+    });
+
     test('nothing of ours in it: one notice says what it was, and the cart stays as it is', async () => {
       await save([order('M900000001', { items: [item('SKU-C', 1, 'Synthetic Gasket')] })]);
       await save([order('M900000001', { status: 'Cancelled' })]);
@@ -234,7 +281,7 @@ const SKIP = !process.env.DATABASE_URL;
       const sam = await insert('technicians', { name: 'Sam Sample', email: `${randomUUID()}@example.invalid`, role: 'technician', active: true });
       const stop = await insert('calendar_reminders', { kind: 'reminder', title: 'Stop at SiteOne (Sarasota)', reminder_date: '2027-01-11', reminder_time: '13:00', duration_minutes: 15, assigned_to_id: sam, created_by_id: sam, status: 'active', stop_key: 'siteone:9', lat: 27.4, lng: -82.4, created_at: at('08T12:00:00') });
       const status = async () => (await mockTrx('calendar_reminders').where({ id: stop }).first('status')).status;
-      await save([order('M900000001'), order('M900000002')]);
+      await save([seen('M900000001'), seen('M900000002')]);
       await save([order('M900000001', { status: 'Canceled' }), order('M900000002')]);
       await pass();
       expect(await status()).toBe('active');
@@ -248,7 +295,7 @@ const SKIP = !process.env.DATABASE_URL;
       const stop = await insert('calendar_reminders', { kind: 'reminder', title: 'Stop at SiteOne (Sarasota)', reminder_date: '2027-01-11', reminder_time: '13:00', duration_minutes: 15, assigned_to_id: sam, created_by_id: sam, status: 'active', stop_key: 'siteone:9', lat: 27.4, lng: -82.4, created_at: at('08T12:00:00') });
       const both = async () => { await endCollectedStops({ conn: mockTrx, now: NOW }); await pass(); return (await mockTrx('calendar_reminders').where({ id: stop }).first('status')).status; };
       await ready('M900000001', at('08T13:00:00'));
-      await save([order('M900000001'), order('M900000002')]);
+      await save([seen('M900000001'), seen('M900000002')]);
       await save([order('M900000001', { status: 'Canceled' }), order('M900000002')]);
       expect(await both()).toBe('active');
       await save([order('M900000002', { status: 'Canceled' })]);
@@ -259,7 +306,7 @@ const SKIP = !process.env.DATABASE_URL;
       await saveOrders([order('M900000009', { status: 'Canceled' })], { conn: mockTrx, now: NOW });
       await pass();
       expect(raiseAdminAlert).not.toHaveBeenCalled();
-      await save([order('M900000001')]);
+      await save([seen('M900000001')]);
       await save([order('M900000001', { status: 'Canceled' })]);
       raiseAdminAlert.mockRejectedValueOnce(new Error('no alert'));
       await pass();

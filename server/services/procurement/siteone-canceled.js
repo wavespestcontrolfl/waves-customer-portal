@@ -12,12 +12,13 @@
 const db = require('../../models/db');
 const logger = require('../logger');
 const { restockMeta } = require('../inventory-restock-queue');
-const { buildOrderSize } = require('../inventory-order-sizes');
+const { buildOrderSize, loadVerifiedPackSizes } = require('../inventory-order-sizes');
 const { findLiveRestockRequest } = require('./live-restock-request');
 const { accountOrders, stopOf } = require('./siteone-account-orders');
 const { revokeBlocker, revokeOrder } = require('./order-revoke');
 const { lockStore, endStops } = require('../truck-stops');
 
+const PAGE_WAIT_MS = 4 * 60 * 60 * 1000;
 const OFFICE_CART = 'admin_order_screen';
 const KEPT = ['product_id', 'scheduled_service_id', 'customer_id', 'priority', 'requested_quantity', 'unit', 'current_stock', 'target_stock', 'vendor', 'needed_by', 'reason', 'created_by', 'created_by_name'];
 
@@ -39,13 +40,14 @@ async function recordCanceled(rows) {
   }
 }
 
+const keptOf = (request) => Object.fromEntries(KEPT.map((column) => [column, request[column]]));
 const stopMark = (now) => ({ why: 'store_canceled', at: now.toISOString() });
 
 // A line of ours as it was before it was ordered. One the portal would order by itself goes in the office's cart instead.
 function lineAgain(request, now) {
   const { cart } = restockMeta(request.metadata);
   const before = cart?.before;
-  return { ...Object.fromEntries(KEPT.map((column) => [column, request[column]])), source: before?.source || OFFICE_CART, metadata: { ...(before?.cart ? { cart: before.cart } : {}), stop: stopMark(now) } };
+  return { ...keptOf(request), source: before?.source || OFFICE_CART, metadata: { ...(before?.cart ? { cart: before.cart } : {}), stop: stopMark(now) } };
 }
 
 async function canceledLines(trx, rows, order, now) {
@@ -55,23 +57,36 @@ async function canceledLines(trx, rows, order, now) {
   }
   const ours = order.items.filter(({ productId, quantity }) => productId && quantity > 0);
   const products = await trx('products_catalog').whereIn('id', ours.map(({ productId }) => productId)).orderBy('id').select('id', 'inventory_unit', 'container_size', 'inventory_on_hand');
+  const packSizes = await loadVerifiedPackSizes(trx, products.map(({ id }) => id));
   return products.flatMap((product) => {
-    const size = buildOrderSize(product);
+    const size = buildOrderSize(product, packSizes[product.id]);
     const count = ours.filter(({ productId }) => productId === String(product.id)).reduce((sum, { quantity }) => sum + quantity, 0);
     return size ? [{ product_id: product.id, priority: 'normal', requested_quantity: size.amountPerUnit * count, unit: size.unit, current_stock: product.inventory_on_hand, source: OFFICE_CART, metadata: { stop: stopMark(now) } }] : [];
   });
+}
+
+const addLine = async (trx, line) => (await trx('product_restock_requests').insert({ ...line, status: 'open', metadata: JSON.stringify(line.metadata) }).returning('id'))[0].id;
+
+// The request staff marked as bought, whatever became of an automatic order before it: open again in the office's cart. The cart leaves
+// out one the portal ever tried to order, so a new line takes its place.
+async function reopenBought(trx, live, stop) {
+  const { lastManualAction: _bought, ...metadata } = restockMeta(live.metadata);
+  const change = (values) => trx('product_restock_requests').where({ id: live.id }).update({ ...values, updated_at: new Date() });
+  if (await trx('vendor_orders').where({ restock_request_id: live.id }).first('id')) {
+    await change({ status: 'cancelled' });
+    return addLine(trx, { ...keptOf(live), source: OFFICE_CART, metadata: { stop } });
+  }
+  await change({ status: 'open', source: OFFICE_CART, metadata: JSON.stringify({ ...metadata, stop }) });
+  return live.id;
 }
 
 // One product's line. The one staff marked as bought is the same need, so it opens again; anything else on its way or in a cart already is left alone.
 async function putBack(trx, line) {
   await trx('products_catalog').where({ id: line.product_id }).forUpdate().first('id');
   const live = await findLiveRestockRequest(trx, line.product_id, { preferActorId: line.created_by || null });
-  if (!live) return (await trx('product_restock_requests').insert({ ...line, status: 'open', metadata: JSON.stringify(line.metadata) }).returning('id'))[0].id;
-  const byHand = live.status === 'ordered' && restockMeta(live.metadata).lastManualAction?.action === 'mark_ordered' && !await trx('vendor_orders').where({ restock_request_id: live.id }).first('id');
-  if (!byHand) return live.status === 'open' ? live.id : null;
-  const { lastManualAction: _bought, ...metadata } = restockMeta(live.metadata);
-  await trx('product_restock_requests').where({ id: live.id }).update({ status: 'open', source: OFFICE_CART, metadata: JSON.stringify({ ...metadata, stop: line.metadata.stop }), updated_at: new Date() });
-  return live.id;
+  if (!live) return addLine(trx, line);
+  if (live.status === 'open') return live.id;
+  return restockMeta(live.metadata).lastManualAction?.action === 'mark_ordered' ? reopenBought(trx, live, line.metadata.stop) : null;
 }
 
 function noticeWhy(names, back) {
@@ -102,6 +117,8 @@ async function endStopFor(trx, { canceledAt }, { stopKey, now }) {
 
 async function handleCanceled(order, { conn, now }) {
   const rows = await ledgerRows(conn, order);
+  // Its page, which names its PO and products, was not read yet: the Mac looks again within the hour. After four hours the office hears without it.
+  if (!rows.length && !order.pageRead && now - order.canceledAt < PAGE_WAIT_MS) return;
   await recordCanceled(rows);
   const { stopKey } = stopOf(order);
   await conn.transaction(async (trx) => {

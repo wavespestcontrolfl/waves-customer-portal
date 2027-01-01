@@ -160,6 +160,18 @@ function GasAction({ technicianId, plan, step, onAdd }) {
   );
 }
 
+// Two orders at one branch have a card each and go in one stop, so they share one answer until the day is read again.
+const previews = new WeakMap();
+function previewOnce(read, body) {
+  const ask = () => post('/tech/truck-day/stops/preview', body);
+  if (!read) return ask();
+  if (!previews.has(read)) previews.set(read, new Map());
+  const asked = previews.get(read);
+  const key = JSON.stringify(body);
+  if (!asked.has(key)) asked.set(key, ask());
+  return asked.get(key);
+}
+
 // Where a store's stop would go, before it is added, asked again each time the day is read again (`plan.read`). With no answer the card is as it was: Add stop says why it does not fit.
 function StoreTime({ errand, technicianId, plan }) {
   const { stopKey, store } = errand;
@@ -169,7 +181,7 @@ function StoreTime({ errand, technicianId, plan }) {
   useEffect(() => {
     let current = true;
     const answer = (found) => { if (current) setSlot(found); };
-    post('/tech/truck-day/stops/preview', { technicianId, date, stopKey, number }).then(answer, () => answer(null));
+    previewOnce(read, { technicianId, date, stopKey, number }).then(answer, () => answer(null));
     return () => { current = false; };
   }, [technicianId, date, stopKey, number, read]);
   return slot && <div className="mb-2 text-ink-secondary u-nums">{`${addedNote(slot, date)}, adds ${slot.addedMin} min`}</div>;
