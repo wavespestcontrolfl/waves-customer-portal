@@ -37,14 +37,17 @@ it("walks the home's own amounts from Bring to the next visit", () => {
   expect(part("Next visit").getByText("March 4")).toBeInTheDocument();
 });
 
-it("brings the blower only to spread granules, and safety glasses only for a product whose label asks for them", () => {
+it("brings no blower and pulls no weeds, and brings safety glasses only for a product whose label asks for them", () => {
   show();
-  expect(part("Spread").getByText("Leaf blower")).toBeInTheDocument();
+  expect(screen.queryByText("Leaf blower")).toBeNull();
   expect(part("Site").getByText("Yard sign")).toBeInTheDocument();
   expect(screen.queryByText("Safety glasses")).toBeNull();
+  step("Check");
+  expect(screen.queryByText(/weeds/i)).toBeNull();
+  step("Spread");
+  expect(screen.getByText("Any on pavement: sweep it back into the bed")).toBeInTheDocument();
   cleanup();
   show({ spread: [], finds: [find("Whitefly"), find("Root rot on file", { name: "Reliant", eyewear: true })] });
-  expect(screen.queryByText("Leaf blower")).toBeNull();
   expect(part("Safety").getByText("Only for Reliant")).toBeInTheDocument();
   step("Treat");
   fireEvent.click(screen.getByRole("button", { name: /Root rot/ }));
