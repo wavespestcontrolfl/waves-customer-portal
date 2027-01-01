@@ -7,15 +7,16 @@
  *
  * Give it a few words about the topic, or one file. It prints what is already settled, newest ruling
  * first: What's true now, the decision notes, dated rulings in other docs and in code comments, then the
- * files with what their top comment says and who uses them, matching switches, open PRs and recent merges.
+ * files with what their top comment says and who uses them, matching switches, the portal look-ups that hold the live record, open PRs and recent merges.
  *
  * It reads a fresh origin/main, not this checkout, and changes nothing. A search part that failed says so:
- * silence never means "nothing found". The words go to GitHub's search, so never type a customer's name.
+ * silence never means "nothing found". The words go to GitHub's search and to our portal, so never type a customer's name.
  */
 const { execFile, execFileSync } = require('child_process');
 const path = require('path');
 
 const MAIN = 'refs/remotes/origin/main';
+const PORTAL = 'https://portal.wavespestcontrol.com/api/mcp-admin';
 const TRUE_NOW = 'docs/whats-true-now.md';
 const DECISIONS = 'docs/design/decisions/';
 const OLD_DECISIONS = 'docs/design/DECISIONS.md';
@@ -303,13 +304,34 @@ function fileLines({ file, says, users }) {
   return [`- ${file}`, says && `  Says: ${short(says, 600)}`, use && `  ${use}`].filter(Boolean);
 }
 
-/** A GitHub part: its lines, or that it could not be read. Never an empty answer for a failed look. */
-async function fromGitHub(title, look) {
+/** The portal's own search: which look-ups and screens hold the answer. The key is the session's; curl, as it knows the session's proxy. */
+function askPortal(question) {
+  const body = JSON.stringify({ jsonrpc: '2.0', id: 1, method: 'tools/call', params: { name: 'look_up', arguments: { question: question.slice(0, 200) } } });
+  return new Promise((resolve, reject) => {
+    execFile('curl', ['-sS', '-f', '-m', '8', PORTAL, '-H', 'content-type: application/json', '-d', '@-'], (error, stdout) => {
+      try {
+        if (error) throw error;
+        const { result, error: refused } = JSON.parse(stdout);
+        const answer = JSON.parse(result?.content?.[0]?.text || 'null');
+        if (!answer?.data) throw new Error(refused?.message || answer?.error || 'no answer');
+        resolve(answer.data);
+      } catch (failed) { reject(failed); }
+    }).stdin.end(body);
+  });
+}
+
+const portalLines = ({ look_ups: tools = [], screens = [] }) => [
+  ...tools.map(({ tool, about }) => `${tool}: ${short(oneLine(about), 160)}`),
+  ...screens.map(({ endpoint }) => `read_admin_data ${endpoint}`),
+];
+
+/** A GitHub or portal part: its lines, or that it could not be read. Never an empty answer for a failed look. */
+async function fromOutside(place, title, look) {
   try {
     const lines = await look();
     return [`\n${title}`, ...(lines.length ? lines.map((line) => `- ${line}`) : ['None.'])];
   } catch (error) {
-    return [`\n${title}`, `COULD NOT READ GITHUB, so check this yourself: ${oneLine(String(error.message)).slice(0, 160)}`];
+    return [`\n${title}`, `COULD NOT READ ${place}, so check this yourself: ${oneLine(String(error.message)).slice(0, 160)}`];
   }
 }
 
@@ -318,7 +340,7 @@ function matchingFiles(tracked, words) {
   return named.sort((a, b) => a.length - b.length);
 }
 
-async function look(root, query, { gh = ghJson, repo, fetched, today }) {
+async function look(root, query, { gh = ghJson, portal = askPortal, repo, fetched, today }) {
   const tracked = git(root, ['ls-tree', '-r', '--name-only', MAIN]).split('\n').filter(Boolean);
   const asked = askedFile(root, tracked, query);
   const words = stems(asked ? path.basename(asked.file).replace(/\.\w+$/, '') : query);
@@ -339,14 +361,15 @@ async function look(root, query, { gh = ghJson, repo, fetched, today }) {
     ...(gates.length ? [`\nSWITCHES (${GATES}; on or off is only known in production)`, ...gates.slice(0, SHOWN).map((name) => `- ${name}`)] : []),
   ];
   const prLine = (pr) => `#${pr.number} ${pr.title}${pr.same.length ? ` (changes ${pr.same.slice(0, 3).join(', ')})` : ''}`;
-  const github = await Promise.all([
-    fromGitHub('OPEN PRS ON THIS', async () => {
+  const outside = await Promise.all([
+    fromOutside('THE PORTAL', 'IN THE PORTAL (live records: call these for the answer, docs/claude-portal-access.md)', async () => portalLines(await portal(query))),
+    fromOutside('GITHUB', 'OPEN PRS ON THIS', async () => {
       const prs = await openPrs(gh, repo, asked ? [] : words, files);
       return [...prs.slice(0, PRS_SHOWN).map(prLine), ...(prs.length > PRS_SHOWN ? [`${prs.length - PRS_SHOWN} more. Use narrower words to see them.`] : [])];
     }),
-    fromGitHub('LAST MERGES', () => merges(gh, repo, words, asked?.file)),
+    fromOutside('GITHUB', 'LAST MERGES', () => merges(gh, repo, words, asked?.file)),
   ]);
-  return [...out, ...github.flat()].join('\n');
+  return [...out, ...outside.flat()].join('\n');
 }
 
 function fetchMain(root) {
