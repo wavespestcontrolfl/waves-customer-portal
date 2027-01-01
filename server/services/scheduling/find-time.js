@@ -18,6 +18,7 @@ const db = require('../../models/db');
 const { HQ, driveMin } = require('../auto-dispatch/geo');
 const { techColumns, techStartPoint } = require('./tech-start-point');
 const { normalizeRampMinutes, capExpectedMinutesWithRamp, withRampField } = require('./tech-ramp');
+const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 const { etParts, etDateString } = require('../../utils/datetime-et');
 const { dateOnlyString } = require('../../utils/date-only');
 const { stampedDivergesSql } = require('../stamped-address');
@@ -275,22 +276,16 @@ async function arrivalTargetServicesForCapabilityCheck(baseServices, opts, targe
 
 // One route read per technician and day, a few at a time, each filed under
 // `routeKey`. The first is read alone: it may geocode the visit's address,
-// which the rest then take from the cache.
+// which the rest then take from the cache. A transaction has one connection
+// and its savepoints cannot overlap, so there they are all read one by one.
 const ROUTE_READS_AT_ONCE = 4;
 const routeKey = (date, tech) => `${tech.id}:${date}`;
 async function loadRouteContexts(dates, techs, skipped, load) {
   const found = new Map();
-  const queue = dates.flatMap((date) => techs.filter((tech) => !skipped(date, tech)).map((tech) => ({ date, tech })));
-  const readOne = async () => {
-    const { date, tech } = queue.shift();
-    found.set(routeKey(date, tech), await load(date, tech));
-  };
-  const drain = async () => { while (queue.length) await readOne(); };
-  if (queue.length) await readOne();
-  await Promise.all(Array.from({ length: ROUTE_READS_AT_ONCE }, () => drain().catch((err) => {
-    queue.length = 0;
-    throw err;
-  })));
+  const [first, ...rest] = dates.flatMap((date) => techs.filter((tech) => !skipped(date, tech))
+    .map((tech) => async () => { found.set(routeKey(date, tech), await load(date, tech)); }));
+  if (first) await first();
+  await runBoundedPool(effectivePoolConcurrency(db, ROUTE_READS_AT_ONCE), rest);
   return found;
 }
 

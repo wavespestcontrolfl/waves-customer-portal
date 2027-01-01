@@ -294,9 +294,11 @@ test('the picker road check off: no Google, no re-check', async () => {
 });
 
 // A read per day waits on the database; four weeks of them one after another took seconds. The first goes alone,
-// since it may geocode the visit's address for the rest.
-test.each([['arrival', ''], ['capacity', 'true']])('the %s finder reads the first route alone, then up to four at once', async (_name, gate) => {
+// since it may geocode the visit's address for the rest. Inside a transaction (one connection) none overlap.
+test.each([['arrival', '', false, 3], ['capacity', 'true', false, 3], ['arrival', '', true, 0], ['capacity', 'true', true, 0]])('the %s finder (gate %p) in a transaction: %p, has at most %i other reads open', async (_name, gate, inTransaction, most) => {
   const { loadArrivalRouteContext } = require('../services/scheduling/arrival-route');
+  const db = require('../models/db');
+  db.isTransaction = inTransaction;
   process.env.GATE_SCHEDULING_CAPACITY = gate;
   enumerateArrivalPlacements.mockReturnValue({ placements: [], evaluated: 0, rejections: {} });
   evaluateArrivalPlacement.mockReturnValue({ feasible: false, reason: 'arrival_window' });
@@ -309,8 +311,8 @@ test.each([['arrival', ''], ['capacity', 'true']])('the %s finder reads the firs
     open -= 1;
     return { date, target: { id: 'candidate' }, rows: [] };
   });
-  await findAvailableSlots({ ...BASE, dateFrom: ymd(30), dateTo: ymd(39) });
+  try { await findAvailableSlots({ ...BASE, dateFrom: ymd(30), dateTo: ymd(39) }); } finally { delete db.isTransaction; }
   expect(openAtStart).toHaveLength(10);
   expect(openAtStart.slice(0, 2)).toEqual([0, 0]);
-  expect(Math.max(...openAtStart)).toBe(3);
+  expect(Math.max(...openAtStart)).toBe(most);
 });
