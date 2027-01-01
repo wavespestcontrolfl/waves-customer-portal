@@ -4048,7 +4048,7 @@ async function sendPrepayInvoice({ sendNext, ...result }) {
     return { ...result, delivery: await adminFetch(`/admin/invoices/${result.invoice.id}/send`, { method: "POST", body: JSON.stringify({ firstDelivery: true }) }) };
   } catch (err) {
     // Only an answer from us that it was refused says nothing went out.
-    return { ...result, delivery: { ok: false, code: err.status >= 400 && err.status < 500 ? err.code : "OUTCOME_UNCERTAIN", error: err.message } };
+    return { ...result, delivery: { ok: false, code: err.status >= 400 && err.status < 500 ? err.body?.code : "OUTCOME_UNCERTAIN", error: err.message } };
   }
 }
 
@@ -9281,15 +9281,12 @@ function useCustomerProfileNavigation({
   // The prepay exists now. Both forms close before the re-read, so a slow or
   // failed read cannot leave one open to be submitted again.
   const handleAnnualPrepaySaved = async (result) => {
-    setAnnualPrepayOpen(false);
-    setAnnualPrepayInvoiceOpen(false);
+    for (const close of [setAnnualPrepayOpen, setAnnualPrepayInvoiceOpen]) close(false);
     requestTabChange("billing");
-    const delivery = result?.delivery;
-    if (delivery?.ok !== false) return refreshAfterSave("");
-    const { code, error, sms, email } = delivery;
-    const reason = error || sms?.error || email?.error || "no reason given";
-    const unsure = [code, sms?.deliveryOutcome, email?.deliveryOutcome].some((value) => /uncertain$/i.test(value));
-    return refreshAfterSave(unsure ? `Invoice created, but it may already have gone out (${reason}). Check it in Invoices before sending it again.` : `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.`);
+    const said = [result?.delivery, result?.delivery?.sms, result?.delivery?.email].filter(Boolean);
+    const unsure = said.some(({ code, deliveryOutcome }) => /uncertain$/i.test(deliveryOutcome || code));
+    const reason = said.map(({ error }) => error).find(Boolean) || "no reason given";
+    await refreshAfterSave(said[0]?.ok !== false ? "" : `Invoice created, but ${unsure ? `it may already have gone out (${reason}). Check it in Invoices before sending it again.` : `delivery failed: ${reason}. Open Invoices to resend.`}`);
   };
   useEffect(() => {
     setAnnualPrepayOpen(false);

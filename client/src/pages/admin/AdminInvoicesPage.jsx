@@ -4206,6 +4206,9 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
   );
 }
 
+// By whether the office is asking: a technician's year always names its service.
+const COVERED_SERVICE_LABEL = { true: "Service name on the schedule (optional)", false: "Service name on the schedule" };
+
 // Cadence → default visit count, mirroring the Customer 360 annual-prepay form
 // (and the server's coverageCadence normalization). Picking a cadence presets
 // the visit count; the operator can still override it.
@@ -4517,7 +4520,7 @@ function AnnualPrepayModal({
             disabled={locked}
           />
         </Field>
-        <Field label={office ? "Service name on the schedule (optional)" : "Service name on the schedule"} className="min-w-0">
+        <Field label={COVERED_SERVICE_LABEL[office]} className="min-w-0">
           <Input
             value={serviceType}
             onChange={(e) => setServiceType(e.target.value.slice(0, 100))}
