@@ -7,6 +7,8 @@ const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-kn
 const { _test: copilotTest } = require('../services/live-call-copilot');
 const cleanupMigration = require('../models/migrations/20261203043000_turf_specialties_catalog_cleanup');
 const quikproMigration = require('../models/migrations/20261203044500_deactivate_discontinued_quikpro_vendor_quote');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const MEASURED = {
   homeSqFt: 2000,

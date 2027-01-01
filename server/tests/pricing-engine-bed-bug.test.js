@@ -29,6 +29,8 @@ const {
   normalizeOneTimeBreakdown,
   resolveEstimateQuoteRequirement,
 } = require('../routes/estimate-public');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 // This file holds the prices of quotes made before 2026-12-28, which keep them; the prices of new quotes: bed-bug-prices-20261228.test.js.
 const MADE_BEFORE = { legacyBedBugPrices1228: true };

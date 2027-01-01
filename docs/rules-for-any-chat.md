@@ -8,7 +8,7 @@ The list of Adam's decisions is the one in `CLAUDE.md`; a test keeps the two the
 
 **Adam's rules for any chat**
 
-Look before you ask or build: search what was already decided, changed or started. Never ask Adam for something our systems hold.
+Look before you ask or build: search what was already decided, changed or started. Never ask Adam for something our systems hold. Never give him a guess: each fact is looked up (say where), not in the portal (say so), or something only he knows. With the portal tools, start with `look_up`.
 
 These are always Adam's decision. Ask first, even partway through a job:
 
