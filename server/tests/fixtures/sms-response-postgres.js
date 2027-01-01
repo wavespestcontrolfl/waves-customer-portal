@@ -32,6 +32,7 @@ async function createSmsResponseTables(trx) {
         service_type text, status varchar(30)
       );
       CREATE TABLE invoices (id uuid PRIMARY KEY, customer_id uuid, payment_recorded_at timestamptz, payment_recorded_by text);
+      CREATE TABLE reschedule_log (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid, scheduled_service_id uuid, original_date date, new_date date, initiated_by text, reason_code text, created_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE blocked_numbers (id uuid PRIMARY KEY, number varchar(32), block_type varchar(20) NOT NULL DEFAULT 'hard_block');
       CREATE TABLE message_drafts (id uuid PRIMARY KEY, sms_log_id uuid, customer_id uuid, flags jsonb, intent text, sent_at timestamptz);
       CREATE TABLE messaging_audit_log (
