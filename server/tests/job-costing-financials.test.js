@@ -1636,7 +1636,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
     });
     expect((await calculateJobCost('svc-1', comboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
 
-    // Unstamped legacy combined invoice identified by scheduled_<sibling>_primary line items is also excluded.
+    // A combined invoice whose lines name their visits (scheduled_<id>_primary) counts only this visit's line, never the bundle.
     const unstampedComboDb = fakeCostingDb({
       scheduled_services: [baseSvc()],
       service_records: [baseRec()],
@@ -1657,7 +1657,7 @@ describe('scheduled_service_id invoice fallback & customer_plan_rates multi-serv
         ],
       }],
     });
-    expect((await calculateJobCost('svc-1', unstampedComboDb, { recomputeRevenue: true })).revenue).toBe(111.99);
+    expect((await calculateJobCost('svc-1', unstampedComboDb, { recomputeRevenue: true })).revenue).toBe(112);
 
     // Explicit standalone (is_recurring: false, no parent/pattern) never inherits recurring plan revenue.
     const standaloneDb = fakeCostingDb({

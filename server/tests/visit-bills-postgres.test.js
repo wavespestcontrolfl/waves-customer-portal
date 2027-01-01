@@ -1,0 +1,156 @@
+// What a finished visit counts is what it was billed, on real PostgreSQL (one rolled-back transaction per test).
+// All names and numbers are synthetic. No network, no spend, no customer.
+// CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+
+const { randomUUID } = require('node:crypto');
+const { calculateJobCost } = require('../services/job-costing');
+const { recostNightly } = require('../services/job-cost-recost');
+
+jest.setTimeout(60000);
+const PEST = 'Quarterly Pest Control Service';
+const LAWN = 'Every 6 Weeks Lawn Care Service';
+
+postgres('a finished visit counts its own bill (live Postgres)', () => {
+  let database;
+  let trx;
+  let customer_id;
+  let technician_id;
+
+  beforeAll(() => {
+    const target = new URL(process.env.DATABASE_URL);
+    const local = ['localhost', '127.0.0.1'].includes(target.hostname);
+    if (!local || !(target.pathname === '/waves_test' || /^\/waves_qa_[a-f0-9]{32}$/.test(target.pathname))) throw new Error('Use the isolated test database');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 2 } });
+  });
+  afterAll(async () => { if (database) await database.destroy(); });
+  beforeEach(async () => {
+    trx = await database.transaction();
+    await trx('job_costs').del();
+    [customer_id, technician_id] = [randomUUID(), randomUUID()];
+    await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142', monthly_rate: 29 });
+    await trx('technicians').insert({ id: technician_id, name: 'Sample Tech' });
+  });
+  afterEach(() => trx.rollback());
+
+  const visit = async (service_type, estimated_price, fields = {}) => {
+    const id = randomUUID();
+    await trx('scheduled_services').insert({ id, customer_id, technician_id, scheduled_date: '2026-11-08', service_type, estimated_price, status: 'completed', is_recurring: true, recurring_pattern: 'quarterly', ...fields });
+    return id;
+  };
+  const record = (scheduled_service_id, service_type, fields = {}) => trx('service_records').insert({ scheduled_service_id, customer_id, technician_id, service_date: '2026-11-08', service_type, status: 'completed', ...fields });
+  const bill = async (scheduled_service_id, lines, fields = {}) => {
+    const id = randomUUID();
+    const subtotal = lines.reduce((sum, [, amount]) => sum + Math.max(0, amount), 0);
+    await trx('invoices').insert({
+      id, token: randomUUID(), invoice_number: `SAMPLE-${id.slice(0, 8)}`, customer_id, scheduled_service_id, status: 'paid', service_date: '2026-11-08', subtotal,
+      discount_amount: lines.reduce((sum, [, amount]) => sum - Math.min(0, amount), 0), total: subtotal, line_items: JSON.stringify(lines.map(([description, amount]) => ({ description, quantity: 1, unit_price: amount, amount }))), ...fields,
+    });
+    return id;
+  };
+  const settle = (scheduled_service_id, disposition, invoice_id = null) => trx('visit_billing_dispositions').insert({ scheduled_service_id, disposition, invoice_id });
+  const counted = async (id, opts) => (await calculateJobCost(id, trx, opts)).revenue;
+  const stored = async (id) => { const row = await trx('job_costs').where({ scheduled_service_id: id }).first('revenue'); return row ? Number(row.revenue) : null; };
+
+  test('the bill, not the planned price or an amount recorded before it, and the price again when the bill is void', async () => {
+    const id = await visit(LAWN, 80);
+    await record(id, LAWN, { revenue: 80 });
+    const invoice = await bill(id, [[LAWN, 80], ['Discount', -12]]);
+    expect(await counted(id, { keepRecordedRevenue: true })).toBe(68);
+    expect(await counted(id)).toBe(68);
+    await trx('invoices').where({ id: invoice }).update({ status: 'void' });
+    expect(await counted(id, { recomputeRevenue: true })).toBe(80);
+  });
+
+  test('a setup fee alone never makes a priced visit $0', async () => {
+    const id = await visit(PEST, 90);
+    await bill(id, [['One-time setup fee', 99]]);
+    expect(await counted(id)).toBe(90);
+  });
+
+  test('a visit marked free counts $0 until it has a live bill of its own', async () => {
+    const id = await visit(PEST, 117);
+    await settle(id, 'intentionally_free');
+    expect(await counted(id)).toBe(0);
+    const invoice = await bill(id, [[PEST, 117]]);
+    expect(await counted(id)).toBe(117);
+    await trx('invoices').where({ id: invoice }).update({ status: 'void' });
+    expect(await counted(id, { recomputeRevenue: true })).toBe(0);
+  });
+
+  test('a visit nobody performed counts what it was billed, else $0', async () => {
+    const id = await visit('Cockroach Treatment Service', 350);
+    await record(id, 'Cockroach Treatment Service', { structured_notes: JSON.stringify({ visitOutcome: 'inspection_only' }) });
+    expect(await counted(id)).toBe(0);
+    await bill(id, [['Inspection', 75]]);
+    expect(await counted(id)).toBe(75);
+  });
+
+  test('one first bill for a plan: each service counts its own line, and together they count the bill once', async () => {
+    const source_estimate_id = randomUUID();
+    await trx('estimates').insert({ id: source_estimate_id, customer_id, token: randomUUID(), status: 'accepted' });
+    const pest = await visit(PEST, 300, { source_estimate_id });
+    const others = [await visit(LAWN, null, { source_estimate_id }), await visit('Quarterly Rodent Bait Station Service', null, { source_estimate_id }), await visit('Bi-Monthly Tree & Shrub Care Service', null, { source_estimate_id })];
+    const invoice = await bill(pest, [['Rodent Bait Stations', 60], ['Lawn Care', 90], ['Pest Control (Quarterly)', 100], ['Tree & Shrub', 50]], { title: 'First application', notes: 'Auto-generated from accepted estimate #1. Customer selected pay per application — first application only.' });
+    await trx('scheduled_services').whereIn('id', [pest, ...others]).update({ first_application_invoice_id: invoice });
+    expect([await counted(pest), await counted(others[0]), await counted(others[1]), await counted(others[2])]).toEqual([100, 90, 60, 50]);
+  });
+
+  test('one bill for three homes: each home counts its part by its own price', async () => {
+    const homes = [await visit(PEST, 108), await visit(PEST, 100.8), await visit(PEST, 109.8)];
+    const invoice = await bill(homes[0], [[PEST, 120], ['Multi-Home Discount', -12], [PEST, 112], ['Multi-Home Discount', -11.2], [PEST, 122], ['Multi-Home Discount', -12.2]]);
+    await settle(homes[1], 'billed_elsewhere', invoice);
+    await settle(homes[2], 'billed_elsewhere', invoice);
+    expect([await counted(homes[0]), await counted(homes[1]), await counted(homes[2])]).toEqual([108, 100.8, 109.8]);
+    // The same when the bill is linked to the first home's record as well.
+    await record(homes[0], PEST);
+    const { id: service_record_id } = await trx('service_records').where({ scheduled_service_id: homes[0] }).first('id');
+    await trx('invoices').where({ id: invoice }).update({ service_record_id });
+    expect(await counted(homes[0])).toBe(108);
+  });
+
+  test('a shared bill that does not say whose line is whose is never counted whole', async () => {
+    const [named, other] = [await visit(PEST, 105), await visit(PEST, 95)];
+    const invoice = await bill(null, [[PEST, 110], [PEST, 120], [PEST, 130]]);
+    await settle(named, 'billed_elsewhere', invoice);
+    await settle(other, 'billed_elsewhere', invoice);
+    expect([await counted(named), await counted(other)]).toEqual([105, 95]);
+  });
+
+  describe('the nightly run', () => {
+    const NOW = new Date('2027-01-20T06:40:00Z');
+    const gates = ['GATE_TECH_OPEN_TIME', 'GATE_TECH_COST_RATES'];
+    const before = gates.map((name) => process.env[name]);
+    beforeEach(() => gates.forEach((name) => { process.env[name] = 'true'; }));
+    afterEach(() => gates.forEach((name, index) => { if (before[index] === undefined) delete process.env[name]; else process.env[name] = before[index]; }));
+
+    const paidYear = async (id) => {
+      const [term, invoice] = [randomUUID(), await bill(null, [['12 months prepaid', 348]])];
+      await trx('annual_prepay_terms').insert({ id: term, customer_id, term_start: '2026-11-01', term_end: '2027-11-01', prepay_amount: 348, coverage_visit_count: 4, prepay_invoice_id: invoice, status: 'active' });
+      await trx('invoices').where({ id: invoice }).update({ annual_prepay_term_id: term });
+      await trx('scheduled_services').where({ id }).update({ annual_prepay_term_id: term });
+    };
+
+    test('counts again a visit whose year was paid after it was done, and writes the costs of one closed by hand', async () => {
+      const late = await visit(PEST, null, { scheduled_date: '2027-01-08' });
+      await record(late, PEST, { service_date: '2027-01-08' });
+      expect(await counted(late)).toBe(29);
+      await paidYear(late);
+      const byHand = await visit(LAWN, 75, { scheduled_date: '2027-01-09' });
+      await recostNightly({ now: NOW, conn: trx });
+      expect([await stored(late), await stored(byHand)]).toEqual([87, 75]);
+    });
+
+    test('leaves the visits before January 1, 2027 as they are', async () => {
+      const old = await visit(PEST, null);
+      await record(old, PEST);
+      await counted(old);
+      await paidYear(old);
+      const byHand = await visit(LAWN, 75);
+      await recostNightly({ now: NOW, conn: trx });
+      expect([await stored(old), await stored(byHand)]).toEqual([29, null]);
+    });
+  });
+});

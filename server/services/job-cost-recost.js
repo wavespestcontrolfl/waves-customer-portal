@@ -22,7 +22,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { dateString, loadVisitRates } = require('./tech-cost-rates');
 const { etDayBounds } = require('./visit-gps-context');
-const { etDateString } = require('../utils/datetime-et');
+const { addETDays, etDateString, etMonthStart } = require('../utils/datetime-et');
 
 const LOG = '[job-cost-recost]';
 
@@ -73,6 +73,33 @@ async function recostVisits(conn, scheduledServiceIds, { dryRun, keepRecordedRev
   return out;
 }
 
+// Owner 2027-01-01: he reads the list of older visits before any of their amounts change, so the nightly run leaves them.
+const RECOUNT_FROM = '2027-01-01';
+
+/**
+ * Money that moved after a visit was costed: a year paid, a bill cut, changed or split later. The visits that count another amount than their
+ * bill (the daily check's own list, number-costs.js) are counted again, and so is a finished visit with no cost row: one closed by
+ * hand skips the step that writes it. The last three months, from RECOUNT_FROM on.
+ * @returns {Promise<{recosted:number, skipped:number, failed:number}>}
+ */
+async function recountMoney(conn, now) {
+  const out = { recosted: 0, skipped: 0, failed: 0 };
+  const [from, to] = [[RECOUNT_FROM, etMonthStart(now, -2)].sort().at(-1), etDateString(addETDays(now, -1))];
+  if (to < from) return out;
+  const missing = await require('./real-margins').visitsLeftOut(conn, from, to).pluck('ss.id');
+  const { wrong } = await require('./number-costs').visitsAgainstBills(conn, from, to);
+  for (const id of [...missing, ...wrong.map((visit) => visit.id)]) {
+    try {
+      await require('./job-costing').calculateJobCost(id, conn, { keepRecordedRevenue: !missing.includes(id) });
+      out.recosted += 1;
+    } catch (err) {
+      out.failed += 1;
+      logger.warn(`${LOG} visit ${id} not counted again (${(err && (err.code || err.name)) || 'error'})`);
+    }
+  }
+  return out;
+}
+
 /**
  * The nightly run: the visits whose legs sit on the last two ET days, and every leg the trip link wrote tonight.
  * Gate off (either gate) = returns before any query. Throws when any visit failed, after the whole loop,
@@ -88,7 +115,8 @@ async function recostNightly({ now = new Date(), conn = db } = {}) {
   const counts = await recostVisits(conn, recent);
   // On an older day only the drive is new, so its revenue stands.
   const late = await recostVisits(conn, older, { keepRecordedRevenue: 'exact' });
-  const result = Object.fromEntries(Object.entries(counts).map(([key, count]) => [key, count + late[key]]));
+  const money = await recountMoney(conn, now);
+  const result = Object.fromEntries(Object.entries(counts).map(([key, count]) => [key, count + late[key] + money[key]]));
   logger.info(`${LOG} done`, { days, ...result });
   if (result.failed > 0) throw new Error(`${LOG} ${result.failed} visit(s) failed to re-cost`);
   return { days, ...result };

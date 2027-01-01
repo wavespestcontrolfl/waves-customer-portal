@@ -13,7 +13,7 @@
  *
  * Data sources:
  *   revenue       — see deriveRevenueFromOwnSources(): the visit's own prepay share,
- *                   recorded revenue, price or linked invoice (callbacks $0)
+ *                   live bill, recorded revenue or price (callbacks $0)
  *   labor_cost    — the standard on-site minutes for the service type (see
  *                   JOB_COST_STANDARD), else time_entries.duration_minutes (else
  *                   actual_start/end span, else, for a completed visit nothing
@@ -64,6 +64,7 @@ const logger = require('./logger');
 const { etDateString, etCalendarDayOf } = require('../utils/datetime-et');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { hasAuthoritativeZeroPrice } = require('./billing-lane');
+const { visitWasPerformed } = require('./visit-outcomes');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
 const { flaggedDeductionsOf, storedThousandths } = require('./flagged-product-lines');
@@ -527,28 +528,34 @@ function isStampedZeroVisit(svc) {
   return stampedZeroFreeLive() && hasAuthoritativeZeroPrice(svc.estimated_price, svc.primary_line_price);
 }
 
-// Rule 1 of deriveRevenueFromOwnSources: a prepaid visit's share, or null. An always-free type, an included
-// follow-up, a consultation or a callback never takes a share. An add-on invoice on a covered visit is not
-// added: invoice.js voids a covered visit's invoice that carries extras today (invoiceHasNonBaseCharges).
-function prepaidVisitRevenue(svc, rec, serviceType, ownRevenue) {
-  if (ownRevenue.exact != null) return ownRevenue.exact;
-  if (svc.followup_included === true || isAlwaysFreeServiceType(serviceType)) return null;
-  if (isConsultationServiceType(serviceType) || isCallbackVisit(svc, rec)) return null;
-  return positiveMoney(ownRevenue.prepayShare);
+// A visit that bills nothing by its kind, whatever a bill or a paid year says: these never take a share of either.
+function billsNothingByKind(svc, rec, serviceType) {
+  return svc.followup_included === true || isAlwaysFreeServiceType(serviceType) || isConsultationServiceType(serviceType) || isCallbackVisit(svc, rec);
 }
 
-// The visit's revenue (owner ruling 2026-10-31). Order:
-//   1. the visit's share of its paid annual-prepay term (prepaidVisitRevenue), even over a recorded amount and
+// Rules 1 and 2 of deriveRevenueFromOwnSources: the visit's share of its paid year, else its own live bill, else $0 when
+// nobody performed it (its record says inspection only or declined: the completion never bills one), else null. An add-on
+// invoice on a covered visit is not added: invoice.js voids a covered visit's invoice that carries extras today (invoiceHasNonBaseCharges).
+function chargedVisitRevenue(svc, rec, serviceType, ownRevenue) {
+  if (ownRevenue.exact != null) return ownRevenue.exact;
+  const charged = billsNothingByKind(svc, rec, serviceType) ? null : positiveMoney(ownRevenue.prepayShare) ?? positiveMoney(ownRevenue.invoiceTotal);
+  return charged ?? (visitWasPerformed(parseJsonObject(rec.structured_notes).visitOutcome) ? null : 0);
+}
+
+// The visit's revenue (owner ruling 2026-10-31; its bill first, 2027-01-01). Order:
+//   1. the visit's share of its paid annual-prepay term (chargedVisitRevenue), even over a recorded amount and
 //      before its price: a covered visit is not billed on its own, so a recorded amount came from the old
 //      fallback (today's monthly rate), and annual prepay keeps the full estimated_price beside the discounted
 //      share it stamps in prepaid_amount; a covered visit can also carry estimated_price 0;
-//   2. a recorded revenue above $0 is kept under keepRecordedRevenue; a recorded $0 falls through to the
+//   2. its live bill above $0, even over a recorded amount and before its price: the price is what
+//      was planned, the bill is what was charged; then $0 when nobody performed the visit;
+//   3. a recorded revenue above $0 is kept under keepRecordedRevenue; a recorded $0 falls through to the
 //      visit's OWN sources below, never to customers.monthly_rate (today's plan, not this visit's);
-//   3. always-free types and included follow-ups are $0;
-//   4. the explicit visit price, then an unpriced consultation or a callback is $0, then its
+//   4. always-free types and included follow-ups are $0;
+//   5. the explicit visit price, then an unpriced consultation or a callback is $0, then its
 //      linked invoice's service money, $0 included (a fully discounted or fees-only invoice is still the
 //      visit's billing; null = no linked invoice);
-//   5. a stamped zero is $0; the monthly_rate fallback runs only when nothing recorded is being kept.
+//   6. a stamped zero is $0; the monthly_rate fallback runs only when nothing recorded is being kept.
 // Pure (no I/O): ownRevenue = { prepayShare, invoiceTotal } is loaded by loadOwnRevenueSources.
 function deriveRevenueFromOwnSources({
   serviceRecord, scheduledService, customer, ignoreExistingRevenue, keepRecordedRevenue, ownRevenue,
@@ -556,8 +563,8 @@ function deriveRevenueFromOwnSources({
   const rec = serviceRecord || {};
   const svc = scheduledService || {};
   const serviceType = svc.service_type || rec.service_type;
-  const prepaid = prepaidVisitRevenue(svc, rec, serviceType, ownRevenue);
-  if (prepaid != null) return prepaid;
+  const charged = chargedVisitRevenue(svc, rec, serviceType, ownRevenue);
+  if (charged != null) return charged;
   const recorded = positiveMoney(rec.revenue);
   if (recorded != null && (keepRecordedRevenue || !ignoreExistingRevenue)) return recorded;
 
@@ -1003,16 +1010,62 @@ async function loadPlanVisitRevenue(db, svc, customer) {
   return { planVisitRevenue: null, suppressAggregateMonthlyFallback: hasOtherFamily };
 }
 
-// The visit's linked non-prepay invoice total (null = none; $0 = real zero-revenue invoice).
-// Covers service_record_id first, then falls back to scheduled_service_id when an invoice was
-// linked to the appointment without a service_record_id (excluding combined multi-visit
-// first-application invoices via estimate-first-application-invoice). Annual-prepay invoices
+// The bills that name a visit without being linked to it: the combined first bill of its plan (billing-lane.js), and the
+// bill the office named for it in Billing Recovery (one bill for several homes).
+async function billsNamedForVisit(db, svc) {
+  if (!svc?.id) return [];
+  const { siblingInvoiceCoverageVerdict } = require('./billing-lane');
+  const first = await siblingInvoiceCoverageVerdict(svc, db);
+  const named = await db('visit_billing_dispositions').where({ scheduled_service_id: svc.id }).first('invoice_id');
+  return [...new Set([first.status === 'covered' ? first.invoice.id : null, named?.invoice_id].filter(Boolean))];
+}
+
+// Every visit one bill is for: this one, the one it is linked to, and each that names it (billsNamedForVisit).
+async function visitsOnBill(db, bill, svc) {
+  const named = await db('visit_billing_dispositions').where({ invoice_id: bill.id }).select('scheduled_service_id');
+  const ids = [bill.scheduled_service_id, ...named.map((row) => row.scheduled_service_id)].filter(Boolean);
+  const linked = await db('scheduled_services').whereIn('id', ids).select('*');
+  const members = await require('./estimate-first-application-invoice').firstApplicationVisits(db, bill.id);
+  return [...new Map([...linked, ...members, svc].map((visit) => [visit.id, visit])).values()];
+}
+
+// One visit's part of a bill several visits share, or null when the bill does not say (never a guess, never the whole bill):
+//   the lines that carry the visit's id; else the one line of its service, when it is the only visit of that service on the
+//   bill; else, with one line a visit and all of one service (several homes), the bill split by the visits' own prices.
+function shareOfBill(bill, svc, visits) {
+  const usable = usableServiceLines(parseInvoiceLines(bill));
+  const bucketMap = buildClientIdBucketMap(usable);
+  const named = usable.filter((li) => lineOwnVisitId(li, bucketMap));
+  if (named.length) return allocateServiceLines(bill, usable, named.filter((li) => lineOwnVisitId(li, bucketMap) === svc.id), bucketMap);
+  const charges = usable.filter((li) => signedLineAmount(li) > 0);
+  const family = serviceFamilyForCosting(svc);
+  const mine = charges.filter((li) => family && serviceFamilyForCosting({ service_type: li.description, recurring_pattern: svc.recurring_pattern }) === family);
+  const alike = visits.filter((visit) => serviceFamilyForCosting(visit) === family);
+  if (mine.length === 1 && alike.length === 1) return allocateServiceLines(bill, usable, mine, bucketMap);
+  const prices = visits.map((visit) => Number(visit.estimated_price) || 0);
+  if ([mine, alike, visits].some((list) => list.length !== charges.length) || prices.some((price) => !(price > 0))) return null;
+  return round2((invoiceServiceRevenue(bill) * Number(svc.estimated_price)) / prices.reduce((sum, price) => sum + price, 0));
+}
+
+// The part of a bill linked to this visit. Lines that carry visit ids, and a bill for this visit alone, are read as they are.
+async function partOfLinkedBill(db, bill, svc, record) {
+  const { isSharedFirstApplicationInvoice } = require('./estimate-first-application-invoice');
+  const usable = usableServiceLines(parseInvoiceLines(bill));
+  const bucketMap = buildClientIdBucketMap(usable);
+  if (usable.some((li) => lineOwnVisitId(li, bucketMap))) return linkedInvoiceOwnerRevenue(bill, svc, record);
+  const visits = await visitsOnBill(db, bill, svc);
+  const shared = visits.some((visit) => visit.id !== svc.id) || await isSharedFirstApplicationInvoice(db, svc, bill);
+  return shared ? shareOfBill(bill, svc, visits) : linkedInvoiceOwnerRevenue(bill, svc, record);
+}
+
+// The visit's own part of its live non-prepay bill (null = none; $0 = real zero-revenue invoice).
+// The bill linked to its service record first, then one linked to the appointment, then one that names it
+// (billsNamedForVisit); a bill several visits share counts only the visit's part (shareOfBill). Annual-prepay invoices
 // are excluded both by invoices.annual_prepay_term_id and by any annual_prepay_terms row
 // pointing at the invoice (prepay_invoice_id).
 async function loadLinkedInvoiceTotal(db, svc, record) {
   if (!record?.id && !svc?.id && !svc?.customer_id) return null;
   try {
-    const { isSharedFirstApplicationInvoice } = require('./estimate-first-application-invoice');
     const termInvoiceIds = svc?.customer_id
       ? (await db('annual_prepay_terms')
         .where({ customer_id: svc.customer_id })
@@ -1027,23 +1080,21 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
       .whereNull('annual_prepay_term_id')
       .whereNotIn('id', termInvoiceIds)
       .orderBy('created_at', 'desc');
-    let invoice = record?.id
-      ? await linkedQuery({ service_record_id: record.id }).first('id', 'line_items', 'subtotal', 'discount_amount')
-      : null;
-    if (!invoice && svc?.id) {
-      const candidates = await linkedQuery({ scheduled_service_id: svc.id })
-        .select('id', 'line_items', 'subtotal', 'discount_amount');
-      for (const cand of candidates || []) {
-        if (!(await isSharedFirstApplicationInvoice(db, svc, cand))) {
-          invoice = cand;
-          break;
-        }
-      }
+    const columns = ['id', 'scheduled_service_id', 'line_items', 'subtotal', 'discount_amount'];
+    const own = record?.id ? await linkedQuery({ service_record_id: record.id }).first(...columns) : null;
+    const linked = svc?.id ? await linkedQuery({ scheduled_service_id: svc.id }).select(...columns) : [];
+    for (const bill of [own, ...linked].filter(Boolean)) {
+      const share = await partOfLinkedBill(db, bill, svc, record);
+      if (share != null) return share;
     }
-    if (invoice) return linkedInvoiceOwnerRevenue(invoice, svc, record);
+    for (const id of await billsNamedForVisit(db, svc)) {
+      const bill = await linkedQuery({ id }).first(...columns);
+      const share = bill ? shareOfBill(bill, svc, await visitsOnBill(db, bill, svc)) : null;
+      if (share != null) return share;
+    }
     return await loadBundledSameDayInvoiceTotal(db, svc, record, termInvoiceIds);
   } catch (err) {
-    logger.debug(`[job-costing] linked invoice error: ${err.message}`);
+    logger.warn(`[job-costing] linked invoice error: ${err.message}`);
     return null;
   }
 }
@@ -1052,19 +1103,19 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
 const revenueSources = (db, svc, record, opts) => (opts.keepRecordedRevenue === 'exact' && record?.revenue != null
   ? { exact: Number(record.revenue) } : loadOwnRevenueSources(db, svc, record, opts));
 
-// The visit's own revenue sources. The prepay share is always read: it wins
-// over a recorded amount, and a visit with no term returns at once. The invoice is read only when no share, no
-// recorded revenue that wins (kept, or not recomputed) and no visit price comes first.
-async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue = false, recomputeRevenue = false, customer = null } = {}) {
+const NO_PLAN_RATE = { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
+
+// The visit's own revenue sources. The prepay share is always read: it wins over a recorded amount, and a visit with no term
+// returns at once. The bill of a finished visit is read unless there is a share; the plan rate only when no share, no
+// recorded revenue that wins (kept, or not recomputed), no price and no bill comes first.
+async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, recomputeRevenue, customer = null } = {}) {
   const prepayShare = await loadPrepayVisitShare(db, svc);
+  if (prepayShare > 0) return { prepayShare, invoiceTotal: null, ...NO_PLAN_RATE };
   const recordedWins = Number(record?.revenue) > 0 && (keepRecordedRevenue || !recomputeRevenue);
-  const readInvoice = !(prepayShare > 0) && !recordedWins && !(Number(svc.estimated_price) > 0);
-  const invoiceTotal = readInvoice ? await loadLinkedInvoiceTotal(db, svc, record) : null;
-  const readPlanRate = !keepRecordedRevenue && readInvoice && invoiceTotal == null && !isStampedZeroVisit(svc);
-  const { planVisitRevenue, suppressAggregateMonthlyFallback } = readPlanRate
-    ? await loadPlanVisitRevenue(db, svc, customer)
-    : { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
-  return { prepayShare, invoiceTotal, planVisitRevenue, suppressAggregateMonthlyFallback };
+  const priced = recordedWins || Number(svc.estimated_price) > 0;
+  const invoiceTotal = priced && svc.status !== 'completed' ? null : await loadLinkedInvoiceTotal(db, svc, record);
+  const readPlanRate = !keepRecordedRevenue && !priced && invoiceTotal == null && !isStampedZeroVisit(svc);
+  return { prepayShare, invoiceTotal, ...(readPlanRate ? await loadPlanVisitRevenue(db, svc, customer) : NO_PLAN_RATE) };
 }
 
 /**
@@ -1657,6 +1708,19 @@ function serviceRecordDriveAllocationStamp({ record, ambiguous }) {
   ]);
 }
 
+// An operator can dispose a completed visit as intentionally_free in the Billing Recovery workbench
+// (visit_billing_dispositions). That decision is authoritative: never let a derived estimated_price/monthly_rate put revenue
+// on a visit a human marked no-cost. (disposition='billed' keeps the derived value.) Only a live bill outranks it: a visit
+// marked free while it was closed by mistake, then done and paid, still counted $0.
+async function markedFree(db, svc, record) {
+  try {
+    const disposition = await db('visit_billing_dispositions').where({ scheduled_service_id: svc.id }).first();
+    return disposition?.disposition === 'intentionally_free' && !((await loadLinkedInvoiceTotal(db, svc, record)) > 0);
+  } catch { // table may be absent before 20260619000001
+    return false;
+  }
+}
+
 /**
  * calculateJobCost(scheduledServiceId, db?, opts?)
  * Upserts a job_costs row AND writes the financials through to service_records.
@@ -1773,19 +1837,7 @@ async function calculateJobCost(scheduledServiceId, db, {
     allocatedLaborMinutes = Number.isInteger(frozen) && frozen >= 0 ? frozen : null;
   }
 
-  // An operator can dispose a completed visit as intentionally_free in the
-  // Billing Recovery workbench (visit_billing_dispositions). That decision is
-  // authoritative — never let a derived estimated_price/monthly_rate put revenue
-  // on a visit a human marked no-cost. (disposition='billed' keeps the derived
-  // value, which approximates the invoice the operator cut.)
-  let intentionallyFree = false;
-  try {
-    const disposition = await db('visit_billing_dispositions')
-      .where({ scheduled_service_id: scheduledServiceId })
-      .first();
-    intentionallyFree = disposition?.disposition === 'intentionally_free';
-  } catch { /* table may be absent before 20260619000001 */ }
-
+  const intentionallyFree = await markedFree(db, svc, record);
   const { laborRate } = await getFinancials(db, svc.scheduled_date);
   // The visit's own revenue sources (owner ruling 2026-10-31); an intentionally-free visit books $0 and reads none.
   const ownRevenue = intentionallyFree

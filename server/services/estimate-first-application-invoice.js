@@ -964,6 +964,9 @@ function sumVisitChargeCents(rows, visitId) {
   return rows.reduce((sum, r) => sum + sumBaseApplicationCents(r, { alsoCount }), 0);
 }
 
+/** The visits stamped as covered by one combined first bill, its own included. */
+const firstApplicationVisits = (conn, invoiceId) => conn('scheduled_services').where({ first_application_invoice_id: invoiceId }).select('*');
+
 async function isSharedFirstApplicationInvoice(conn, svc, invoice) {
   if (!invoice || !invoice.id) return false;
   const svcId = String((svc && svc.id) || '');
@@ -1013,4 +1016,5 @@ module.exports = {
   sumBaseApplicationCents,
   sumVisitChargeCents,
   isSharedFirstApplicationInvoice,
+  firstApplicationVisits,
 };
