@@ -1309,9 +1309,10 @@ router.post('/margin-check', async (req, res) => {
       return res.json({ error: 'Pricing engine not available', services: [] });
     }
 
-    const { GLOBAL } = pricingEngine.constants;
+    const GLOBAL = pricingEngine.constants?.GLOBAL || { DRIVE_TIME: 20 };
     const laborRate = await resolveMarginCheckLaborRate(pricingEngine);
-    const driveCost = laborRate * GLOBAL.DRIVE_TIME / 60;
+    const driveMin = GLOBAL.DRIVE_TIME || 20;
+    const driveCost = laborRate * driveMin / 60;
     // Fully-allocated COGS per POLICY.md's MARGIN_FLOOR definition: labor +
     // materials + drive + ADMIN_ANNUAL ($/service/yr). Omitting the admin
     // allocation overstated every margin this tool reported.
