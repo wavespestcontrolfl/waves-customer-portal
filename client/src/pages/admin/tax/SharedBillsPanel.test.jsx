@@ -158,7 +158,7 @@ it('loads a saved actual-method row into the form', async () => {
 it('keeps the newer year when an older year answers late, and blocks Save until the year loads', async () => {
   let releaseThisYear;
   const base = fetch.getMockImplementation();
-  const thisYear = etParts().year;
+  const thisYear = etParts().year; // the Eastern year, as the screen reads it
   fetch.mockImplementation(async (url, opts = {}) => {
     const u = String(url);
     if (u.endsWith(`/home-office/${thisYear}`) && !opts.method) {
