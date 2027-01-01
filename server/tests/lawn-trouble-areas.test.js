@@ -269,7 +269,7 @@ describe('limitWarnings: the yearly-limit words, read once for the whole lawn', 
     });
     expect(words).toEqual({ [P_CEL]: 'Celsius: 2/2 this year.' });
     expect(engine.v13VisitLimits).toHaveBeenCalledTimes(1);
-    expect(engine.v13VisitLimits.mock.calls[0]).toHaveLength(5);
+    expect(engine.v13VisitLimits.mock.calls[0][5]).not.toHaveProperty('place');
   });
 
   test('no products: nothing is read', async () => {
