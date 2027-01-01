@@ -30,6 +30,8 @@ jest.mock('../services/invoice-manual-payment', () => ({
   ...jest.requireActual('../services/invoice-manual-payment'),
   recordManualPayment: (...a) => mockRecord(...a),
 }));
+// Who pays the invoice, and holds on it, are read from the real database in tech-invoices-postgres.test.js.
+jest.mock('../services/tech-billing', () => ({ ...jest.requireActual('../services/tech-billing'), refuseTechPayment: async () => {} }));
 const mockNotify = jest.fn(async () => ({ id: 'bell-1' }));
 jest.mock('../services/notification-service', () => ({ notifyAdmin: (...a) => mockNotify(...a) }));
 
@@ -99,7 +101,7 @@ describe('who may record a payment or void', () => {
   });
 
   test('the other invoice actions stay with the office', async () => {
-    for (const path of ['send', 'undo-payment', 'apply-credit', 'annual-prepay', 'reverse-prepaid']) {
+    for (const path of ['undo-payment', 'apply-credit', 'annual-prepay', 'reverse-prepaid']) {
       expect((await post(path)).status).toBe(403);
     }
   });

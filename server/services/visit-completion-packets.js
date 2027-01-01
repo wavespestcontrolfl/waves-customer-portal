@@ -1071,7 +1071,7 @@ async function packetInvoiceSendInFlight({ customerId = null, scheduledServiceId
  */
 async function invoicePayerOwnedNow(invoiceId, database = db) {
   if (!invoiceId) return false;
-  const run = async (trx) => {
+  const read = async (trx) => {
     const invoice = await trx('invoices').where({ id: invoiceId })
       .first('id', 'payer_id', 'scheduled_send_error', 'visit_completion_packet_id');
     if (!invoice) return true; // unreadable ownership is never "self-pay"
@@ -1081,7 +1081,7 @@ async function invoicePayerOwnedNow(invoiceId, database = db) {
     const { payerId } = await resolvePacketOwnershipLocked(invoice.visit_completion_packet_id, trx);
     return Boolean(payerId);
   };
-  return database.isTransaction ? run(database) : database.transaction(run);
+  return database.isTransaction ? read(database) : database.transaction(read);
 }
 
 // The live Bill-To decision for a packet, made under held rows: the customer

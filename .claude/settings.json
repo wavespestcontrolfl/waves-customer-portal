@@ -92,7 +92,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Edit|Write",
+        "matcher": "Bash|Edit|Write|mcp__.*__save_note",
         "hooks": [
           {
             "type": "command",
