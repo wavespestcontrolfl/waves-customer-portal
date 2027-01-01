@@ -12,19 +12,20 @@ const mixPlan = require('../tech-mix-plan');
 const { UUID_RE } = require('./task-context');
 
 const RIG_BY_ID = new Map(mixPlan.ACTIVE_CHEMICAL_RIGS.map((r) => [r.id, r]));
-const FRESH_WATER_65_RE = /\b65\b|fresh\s*water|eye\s*flush|rinse\s*tank/i;
+// The fresh water tank holds 50 gal. It was on file as 65 until 2027-01-01, so that number still stops too.
+const FRESH_WATER_RE = /\b(?:50|65)\b|fresh\s*water|eye\s*flush|rinse\s*tank/i;
 const RETIRED_PRO_TRADE_RE = /pro[\s-]*trade|\b2[\s-]*gal/i;
 
 function checkRigSafety(input) {
   const rigText = String(input.rig_id || input.rig || '').trim();
   const cap = Number(input.tank_capacity_gal);
-  if (cap === 65 || FRESH_WATER_65_RE.test(rigText)) {
-    const msg = 'STOP: the 65-gallon tank is fresh water only for eye flush and rinse — NEVER put chemical mix in it. Use 110-gal Tank #1 (lawn), 4-gal FlowZone #2 or #3 (tree & shrub), or 1-gal B&G.';
+  if (cap === 50 || cap === 65 || FRESH_WATER_RE.test(rigText)) {
+    const msg = 'STOP: the 50-gallon tank is fresh water only for eye flush and rinse — NEVER put chemical mix in it. Use 110-gal Tank #1 (lawn), 4-gal FlowZone #2 or #3 (tree & shrub), or 1-gal B&G.';
     return {
       blocked: true,
       code: 'fresh_water_tank_only',
       error: msg,
-      speak: 'Stop. The 65-gallon tank is fresh water only for eye flush and rinse. Never put chemical mix in it. Use 110-gallon Tank 1 for lawn, the 4-gallon FlowZone 2 or 3 for tree and shrub, or the 1-gallon B and G.',
+      speak: 'Stop. The 50-gallon tank is fresh water only for eye flush and rinse. Never put chemical mix in it. Use 110-gallon Tank 1 for lawn, the 4-gallon FlowZone 2 or 3 for tree and shrub, or the 1-gallon B and G.',
       active_rigs: mixPlan.ACTIVE_CHEMICAL_RIGS,
     };
   }
@@ -220,7 +221,7 @@ function runSoilDrench(input) {
 function runRigsAndOrder(input) {
   const safety = checkRigSafety(input);
   if (safety) return safety;
-  const speak = 'Active chemical rigs: 110-gallon Tank 1 for lawn at 2 gallons per 1,000, 110-gallon Tank 2 for termite pre-treats at the label volume and for separately quoted tree jobs at 4 gallons per 1,000, 4-gallon FlowZone backpack, and 1-gallon B and G. Tree and shrub visits use FlowZone 2 or 3, never a 110-gallon tank. The 65-gallon tank is fresh water only. Follow WALES mix order: pre-fill water, conditioner, dry powders, flowables, solutions, emulsifiable concentrates, then surfactants last.';
+  const speak = 'Active chemical rigs: 110-gallon Tank 1 for lawn at 2 gallons per 1,000, 110-gallon Tank 2 for termite pre-treats at the label volume and for separately quoted tree jobs at 4 gallons per 1,000, 4-gallon FlowZone backpack, and 1-gallon B and G. Tree and shrub visits use FlowZone 2 or 3, never a 110-gallon tank. The 50-gallon tank is fresh water only. Follow WALES mix order: pre-fill water, conditioner, dry powders, flowables, solutions, emulsifiable concentrates, then surfactants last.';
   return {
     calc: 'rigs_and_order',
     inputs: {},

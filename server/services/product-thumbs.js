@@ -25,6 +25,8 @@ const PLAIN_WORDS = new Set(['omri', 'insecticide', 'herbicide', 'fungicide', 't
   'halosulfuron', 'dithiopyr', 'crabgrass', 'granular', 'bait', 'sprayable', 'liquid', 'tablets', 'station', 'atbs', 'concentrate', 'igr', 'intrinsic']);
 // Catalog names that start another way than the file's own name.
 const ALSO = {
+  // Our fresh water tank is this RomoTech 82123919 (owner 2027-01-01).
+  'romotech-water-tank-50-gal': ['50 gallon fresh water tank'],
   'mosquito-dunks': ['summit mosquito dunk', 'mosquito dunks', 'mosquito dunk'],
   // The van's row says RWD, which it is; the picture was filed under its first name.
   'ford-transit-250-awd': ['ford transit 250 rwd'],
