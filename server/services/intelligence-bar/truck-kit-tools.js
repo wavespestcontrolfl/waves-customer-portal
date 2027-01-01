@@ -89,8 +89,10 @@ async function getToolIssues() {
 // A truck's row may say neither "van" nor "truck".
 const NAMED = "concat_ws(' ', e.name, e.make, e.model, e.asset_tag, CASE WHEN e.category = 'vehicle' THEN 'van truck vehicle' END)";
 const DETAILS = `concat_ws(' ', ${NAMED}, e.notes, replace(e.specs::text, '_', ' '))`;
-const hasWords = (text, words) => (q) => {
-  for (const word of words.split(/\s+/)) q.whereRaw(`${text} ILIKE ?`, [`%${word.replace(/[\\%_]/g, '\\$&')}%`]);
+// A word that starts with the letters asked for comes before one that only holds them: "van" is the van, not "Advance".
+const MATCHES = [[NAMED, '\\m'], [DETAILS, '\\m'], [NAMED, ''], [DETAILS, '']];
+const hasWords = ([text, start], words) => (q) => {
+  for (const word of words.split(/\s+/)) q.whereRaw(`${text} ~* ?`, [`${start}${word.replace(/[^\p{L}\p{N}_]/gu, '\\$&')}`]);
 };
 const day = (value) => (value ? dateOnlyString(value) : null);
 
@@ -99,8 +101,8 @@ async function getEquipment({ name, include_gone: includeGone = false }) {
   const query = db('equipment as e').leftJoin('technicians as t', 't.id', 'e.assigned_to').leftJoin('equipment as v', 'v.id', 'e.assigned_vehicle_id')
     .orderBy('e.name').limit(LIST_MAX + 1).select('e.*', 't.name as technician', 'v.name as truck');
   if (!includeGone) query.whereNotIn('e.status', GONE);
-  const named = words ? await query.clone().where(hasWords(NAMED, words)) : await query;
-  const rows = named.length || !words ? named : await query.clone().where(hasWords(DETAILS, words));
+  let rows = words ? [] : await query;
+  for (const match of words ? MATCHES : []) if (!rows.length) rows = await query.clone().where(hasWords(match, words));
   if (words && rows.length === 1) return { equipment: await equipmentDetail(rows[0]) };
   return {
     count: Math.min(rows.length, LIST_MAX), ...(rows.length > LIST_MAX ? { more: true } : {}),
