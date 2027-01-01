@@ -54,6 +54,9 @@ function InspectionForm(props) {
   // Shown where the full form shows it (offersInspectionCredit), and on until the tech turns it off.
   const creditShown = service?.inspectionCredit === true;
   const [offerCredit, setOfferCredit] = useDraftState('credit', true);
+  // On a stop's sheet an answer tapped here finishes the visit, also one that says what it opened on.
+  const [answered, setAnswered] = useDraftState(props.stop ? 'answered' : null, false);
+  const touched = answered || form.notice !== NO_ANSWERS.notice || !offerCredit;
   const record = () => ({
     products: [],
     // `quoted`: the app copied these from the note, so the server screens them as customer copy.
@@ -68,13 +71,14 @@ function InspectionForm(props) {
       slots={PHOTO_SLOTS}
       capture="termite_inspection"
       state={state}
+      touched={touched}
       missing={missingAnswer(form, heard)}
       reminder={reminderFor(heard)}
       record={record}
       summary="Termite inspection"
     >
-      <ChoiceChips title="Notice posted?" choices={YES_NO} value={form.notice} locked={locked} onPick={(value) => setField('notice', value)} />
-      {creditShown && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={setOfferCredit} />}
+      <ChoiceChips title="Notice posted?" choices={YES_NO} value={form.notice} locked={locked} onPick={(value) => { setAnswered(true); setField('notice', value); }} />
+      {creditShown && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={(value) => { setAnswered(true); setOfferCredit(value); }} />}
     </TermiteVisitForm>
   );
 }
