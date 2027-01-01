@@ -2,7 +2,7 @@
 import { blockText, blocksPerStockUnit, shownStock } from "../../lib/bait-blocks";
 import ProductPhoto from "../../components/ProductPhoto";
 import { stockInOunces } from "../../lib/dry-ounces";
-import { fieldName } from "../../lib/field-names";
+import { inventoryRowName } from "../../lib/inventory-row-names";
 import { bagCountText, itemCountText } from "../../lib/stock-count-text";
 import { useLayoutEffect, useRef, useState } from "react";
 import KeptRowsBase from "../../components/admin/KeptRows";
@@ -157,17 +157,15 @@ export const formatStockText = (p) => {
 };
 
 export function ProductNameButton({ product, expanded, children }) {
-  const label = product.displayName || fieldName(product.name);
-  const brand = product.manufacturer || "";
-  // "LESCO 24-0-11" reads 24-0-11 with LESCO under it.
-  const branded = brand && label.toLowerCase().startsWith(`${brand.toLowerCase()} `);
+  const { title, brand } = inventoryRowName(product);
+  const label = brand ? `${title}, ${brand}` : title;
   return (
     <div className="flex items-center gap-[10px]">
       {/* The picture's space stays when there is none, so the names line up. */}
       <span className="w-[40px] shrink-0"><ProductPhoto url={product.photoUrl} size={40} enlarge={label} /></span>
       <button type="button" aria-label={label} aria-expanded={expanded} className="inv-row-toggle u-focus-ring">
         <span className="inv-row-name">
-          {branded ? label.slice(brand.length + 1) : label}
+          {title}
           {product.active === false && !product.archivedAt && <span className="inv-row-inactive"> · Inactive</span>}
           {brand && <span className="inv-row-brand">{brand}</span>}
           {product.missingDocuments?.length > 0 && <span className="block text-alert-fg">{product.missingDocuments.join(", ")}</span>}
