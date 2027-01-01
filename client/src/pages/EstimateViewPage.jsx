@@ -3961,7 +3961,6 @@ export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMet
         <ConfirmBookingButton needs={needs} onConfirm={onConfirm} submitting={submitting} disabled={confirmDisabled} style={estimateCtaStyle}>
           {submitting && submittingLabel ? submittingLabel : confirmLabel}
         </ConfirmBookingButton>
-        {prefSwitch}
         {confirmSub ? (
           <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, textAlign: 'center' }}>
             {confirmSub}
@@ -3972,6 +3971,7 @@ export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMet
             {depositNote}
           </div>
         ) : null}
+        {prefSwitch}
         {!usingExistingAppointment ? (
           // Locked while submitting (Codex #2681 r3 P1): during the inline
           // card confirmation the phase deliberately stays 'review' — a
@@ -10584,7 +10584,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
                 onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
-                prepay={paymentPreference === 'prepay_annual'} bankLinkedNote="Bank linked. One step left: check the box, then tap Confirm booking."
+                prepay={paymentPreference === 'prepay_annual'} billingDetails={{ name: estimate.customerName, email: estimate.customerEmail }} bankLinkedNote="Bank linked. One step left: check the box, then tap Confirm booking."
                 prepayAfterVisit={prepayAfterVisit}
                 {...captureTiming}
               />
