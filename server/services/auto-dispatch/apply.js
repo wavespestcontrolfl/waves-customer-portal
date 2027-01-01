@@ -697,6 +697,23 @@ async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse
   }
 }
 
+// Jobs the office linked by hand are one visit, also at two homes (owner 2026-12-30: overnight never splits a linked pair to
+// save driving): one of them never leaves the other's day. Jobs linked by themselves share a home and technician, which
+// assertDoesNotBreakSourceCoVisit keeps. A failed read throws, so nothing moves.
+async function assertKeepsHandLinkedJobs(trx, row, best, destination, refuse) {
+  if (!destination || !require('../../config/feature-gates').linkedVisitsTogetherLive()) return;
+  const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
+  const left = await trx('linked_day_choices as mine')
+    .join('linked_day_choices as theirs', 'theirs.visit_group', 'mine.visit_group')
+    .join('scheduled_services as me', 'me.id', 'mine.scheduled_service_id')
+    .join('scheduled_services as other', 'other.id', 'theirs.scheduled_service_id')
+    .where('me.id', row.id).whereNot('other.id', row.id).whereNot('me.scheduled_date', best.date)
+    .whereRaw('other.scheduled_date = me.scheduled_date AND other.customer_id = me.customer_id AND mine.unlinked IS NOT TRUE AND theirs.unlinked IS NOT TRUE')
+    .where((q) => q.whereNull('other.status').orWhereNotIn('other.status', TERMINAL_ROW_STATUSES))
+    .first('other.id');
+  if (left) throw refuse(row.id, 'is linked by the office with another job that day');
+}
+
 function makeMoveGuard({ service, best, config = {} }) {
   const refuse = (rowId, why) => Object.assign(
     new Error(`Cannot auto-move this stop: service ${rowId} ${why}`),
@@ -747,6 +764,7 @@ function makeMoveGuard({ service, best, config = {} }) {
     await assertNearbyMultiPropertyPartnerActive(trx, row, best, receiving, refuse, config);
     const destVerified = await assertAnyDestinationPartnerActive(trx, row, best, receiving, refuse);
     await assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse, config, destination, destVerified);
+    await assertKeepsHandLinkedJobs(trx, row, best, destination, refuse);
     await assertCapabilitiesActive(trx, receiving, [row], refuse);
     // GATE_TERRITORY_NIGHT_RUN: the moving visit lands only in its own territory, read at apply (a ZIP can
     // change hands, or the visit's address change, after the run scored the move).
@@ -1803,6 +1821,7 @@ module.exports.assertNotToldOnMove = assertNotToldOnMove;
 module.exports.syncMovedReminders = syncMovedReminders;
 module.exports.LOCATION_FIELDS = LOCATION_FIELDS;
 module.exports.assertCoVisitPartnerActive = assertCoVisitPartnerActive;
+module.exports.assertKeepsHandLinkedJobs = assertKeepsHandLinkedJobs;
 module.exports.assertNearbyMultiPropertyPartnerActive = assertNearbyMultiPropertyPartnerActive;
 module.exports.assertAnyDestinationPartnerActive = assertAnyDestinationPartnerActive;
 module.exports.assertDoesNotBreakSourceCoVisit = assertDoesNotBreakSourceCoVisit;
