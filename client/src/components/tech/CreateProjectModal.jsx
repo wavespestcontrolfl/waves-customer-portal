@@ -1010,7 +1010,7 @@ export default function CreateProjectModal({
 
   useEffect(() => {
     if (!typeCfg?.findingsFields || !hasCatalogBackedProjectFields(typeCfg.findingsFields) || productCatalog.length) return;
-    adminFetch('/admin/dispatch/products/catalog')
+    adminFetch('/admin/dispatch/products/catalog?fields=form')
       .then(r => r.json())
       .then(d => setProductCatalog(d.products || []))
       .catch(() => { /* product search can still accept free text */ });

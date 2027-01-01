@@ -141,11 +141,11 @@ postgres('the margin of a proposed price (live Postgres)', () => {
 
   it('prices a nine-visit lawn by its round, not by the month', async () => {
     const lawn = { serviceType: 'Lawn Care', sizes: { lawn: 5000 }, visitsPerYear: 9 };
-    const usesDimension = async (asked) => (await quote({ ...lawn, ...asked })).where_from.product_prices.some(({ product }) => /Dimension/.test(product));
+    const usesStonewall = async (asked) => (await quote({ ...lawn, ...asked })).where_from.product_prices.some(({ product }) => /Stonewall 0\.37%/.test(product));
     // February 15 is round 2, which takes the April step; April 15 is round 3, which takes February's.
-    expect(await usesDimension({ months: [2] })).toBe(true);
-    expect(await usesDimension({ months: [4] })).toBe(false);
-    expect(await usesDimension({ months: [2], visitsPerYear: 12 })).toBe(false);
+    expect(await usesStonewall({ months: [2] })).toBe(true);
+    expect(await usesStonewall({ months: [4] })).toBe(false);
+    expect(await usesStonewall({ months: [2], visitsPerYear: 12 })).toBe(false);
     const [nine, twelve] = [await quote({ ...lawn, months: [2] }), await quote({ ...lawn, months: [2], visitsPerYear: 12 })];
     expect(nine.notes.join(' ')).toContain('goes by rounds');
     expect(twelve.notes.join(' ')).not.toContain('goes by rounds');

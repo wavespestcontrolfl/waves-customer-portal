@@ -58,7 +58,7 @@ const visit = (id, overrides = {}) => ({
 
 function mount(services, path = '/admin/dispatch?date=2026-09-12') {
   vi.mocked(adminFetch).mockImplementation(async (url) => (
-    url === '/admin/dispatch/products/catalog'
+    url === '/admin/dispatch/products/catalog?fields=form'
       ? { products: [] }
       : { services, technicians: [], techSummary: [], products: [], types: [] }
   ));
