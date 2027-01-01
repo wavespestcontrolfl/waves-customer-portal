@@ -1,5 +1,5 @@
 /**
- * Pricing > Margins, one row a service: what a visit SHOULD keep (goals only) beside what the visits MADE. Read-only.
+ * Pricing > Margins, what a visit of every service SHOULD keep, from the goals only. Read-only. margin-rows.js puts it beside what the visits made.
  *
  * Should is the live quote price of the sample home, the target minutes, the planned drive, the pricing labor rate and the planned
  * amount of each product at today's catalog price. Nothing in plannedServices comes from a visit: no logged minute, drive, product or
@@ -15,6 +15,7 @@ const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-of
 const jobCosting = require('./job-costing');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
+const { lineOf } = require('./margin-rows');
 const { PLANNED_DRIVE_MINUTES, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { readUsageRows } = require('./tech-scorecard-siteone-use');
@@ -41,55 +42,41 @@ const CARTRIDGE = 'Trelona Compressed Termite Bait Cartridges';
 
 const lawnQuote = (visits, tier) => ({ lawnFreq: visits, services: { lawn: { track: 'st_augustine', tier, lawnFreq: visits } } });
 
-const TREE_SHRUB = 'Tree and shrub';
-const SPECIALTY = 'Specialty pest';
-
 /**
- * The rows, in the order of the screen. `of` is the row it is a line of: the screen shows one row a service. `booked` is the service's name on a visit: it picks the target minutes and the visits of Made.
+ * The services with a goal. `booked` is the service's name on a visit: it picks the row, the target minutes and the visits of Made. `plan` is its name in a row of several plans, `size` the job the goal is for.
  * `secondBooked` is the name of a second visit that is booked as its own service. `minutesOn` takes the minutes of a job the time
  * standards leave to its quote. `list` names its stored amounts, `once` when they are for the whole job, and `area` the part of the home they are for. `everyLine`: the quote splits the price over its lines. `trips` are the visits one price pays for: every figure is a visit's share of it, as Made is.
  */
 const SERVICES = [
-  { key: 'pest_quarterly', name: 'Quarterly', of: 'Pest', booked: 'Quarterly Pest Control Service', services: { pest: { frequency: 'quarterly' } }, list: 'Quarterly Pest Control', area: 'home' },
-  { key: 'pest_bimonthly', name: 'Bi-monthly', of: 'Pest', booked: 'Bi-Monthly Pest Control Service', services: { pest: { frequency: 'bimonthly' } }, list: 'Bi-Monthly Pest Control', area: 'home' },
-  { key: 'pest_monthly', name: 'Monthly', of: 'Pest', booked: 'Monthly Pest Control Service', services: { pest: { frequency: 'monthly' } }, list: 'Monthly Pest Control', area: 'home' },
+  { key: 'pest_quarterly', plan: 'Quarterly', booked: 'Quarterly Pest Control Service', services: { pest: { frequency: 'quarterly' } }, list: 'Quarterly Pest Control', area: 'home' },
+  { key: 'pest_bimonthly', plan: 'Bi-monthly', booked: 'Bi-Monthly Pest Control Service', services: { pest: { frequency: 'bimonthly' } }, list: 'Bi-Monthly Pest Control', area: 'home' },
+  { key: 'pest_monthly', plan: 'Monthly', booked: 'Monthly Pest Control Service', services: { pest: { frequency: 'monthly' } }, list: 'Monthly Pest Control', area: 'home' },
   // Owner 2026-12-30: a one-time visit is the same as a plan's first one. It bills about twice as much, so it is no part of Pest.
-  { key: 'one_time_pest', name: 'One-time pest', of: 'One-time pest', booked: 'One-Time Pest Control Service', services: { oneTimePest: {} }, list: 'Quarterly Pest Control', area: 'home' },
-  { key: 'lawn_9', name: '9 visits', of: 'Lawn', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
-  { key: 'lawn_12', name: '12 visits', of: 'Lawn', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
-  { key: 'tree_shrub', name: '6 visits', of: TREE_SHRUB, booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
-  { key: 'mosquito', name: 'Monthly', of: 'Mosquito', booked: 'Monthly Mosquito Control Service', services: { mosquito: { tier: 'monthly12' } }, list: 'Mosquito Treatment - Monthly Plan', area: 'lot' },
-  { key: 'rodent_bait', name: 'Bait stations', of: 'Rodent', booked: 'Quarterly Rodent Bait Station Service', services: { rodentBait: {} }, list: 'Rodent Bait', area: 'home' },
-  { key: 'termite_bait', name: 'Bait stations, yearly', of: 'Termite', booked: 'Annual Termite Active Bait Station Service', services: { termiteBait: NEW_TERMITE_BAIT_OFFER }, products: termiteBaitProducts },
-  { key: 'cockroach', name: 'Cockroach, 2 visits', of: SPECIALTY, booked: 'Cockroach Treatment Service', services: { germanRoach: {} }, list: 'Cockroach Treatment', area: 'home', trips: 2 },
-  { key: 'flea', name: 'Flea, 2 visits', of: SPECIALTY, booked: 'Flea Control Service', services: { flea: {} }, list: 'Flea Treatment', area: 'home', trips: 2 },
+  { key: 'one_time_pest', booked: 'One-Time Pest Control Service', services: { oneTimePest: {} }, list: 'Quarterly Pest Control', area: 'home' },
+  { key: 'lawn_9', plan: '9 visits', booked: 'Every 6 Weeks Lawn Care Service', ...lawnQuote(9, 'enhanced') },
+  { key: 'lawn_12', plan: '12 visits', booked: 'Monthly Lawn Care Service', ...lawnQuote(12, 'premium') },
+  { key: 'tree_shrub', plan: '6 visits', booked: 'Bi-Monthly Tree & Shrub Care Service', services: { treeShrub: { offerFourAndSix: true } }, products: treeShrubProducts },
+  { key: 'mosquito', plan: 'Monthly', booked: 'Monthly Mosquito Control Service', services: { mosquito: { tier: 'monthly12' } }, list: 'Mosquito Treatment - Monthly Plan', area: 'lot' },
+  { key: 'rodent_bait', plan: 'Quarterly', booked: 'Quarterly Rodent Bait Station Service', services: { rodentBait: {} }, list: 'Rodent Bait', area: 'home' },
+  { key: 'termite_bait', plan: 'Yearly', booked: 'Annual Termite Active Bait Station Service', services: { termiteBait: NEW_TERMITE_BAIT_OFFER }, products: termiteBaitProducts },
+  { key: 'cockroach', size: '2 visits', booked: 'Cockroach Treatment Service', services: { germanRoach: {} }, list: 'Cockroach Treatment', area: 'home', trips: 2 },
+  { key: 'flea', size: '2 visits', booked: 'Flea Control Service', services: { flea: {} }, list: 'Flea Treatment', area: 'home', trips: 2 },
   // The $350 trapping job has its setup and one trap check. The bed bug row is one room, ready for treatment, not heavy: two treatments,
   // 60 and 30 minutes (owner 2026-12-08). Foam is the smallest job the quote sells: up to 5 holes and one can.
-  { key: 'rodent_trapping', name: 'Trapping, 1 check', of: 'Rodent', booked: 'Rodent Trapping Service', secondBooked: 'Rodent Trapping Follow-Up Visit Service', services: { rodentTrapping: {} }, list: 'Rodent Trapping', once: true, trips: 2 },
-  { key: 'bed_bug', name: 'Bed bug, 1 room, 2 visits', of: SPECIALTY, booked: 'Bed Bug Treatment Service', services: { bedBug: { method: 'CHEMICAL', rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' } },
+  { key: 'rodent_trapping', size: 'setup and 1 check', booked: 'Rodent Trapping Service', secondBooked: 'Rodent Trapping Follow-Up Visit Service', services: { rodentTrapping: {} }, list: 'Rodent Trapping', once: true, trips: 2 },
+  { key: 'bed_bug', size: '1 room, 2 visits', booked: 'Bed Bug Treatment Service', services: { bedBug: { method: 'CHEMICAL', rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' } },
     list: 'Bed Bug Treatment', trips: 2, minutesOn: (line) => [line.estimatedOnSiteMinutes, 30] },
-  { key: 'termite_foam', name: 'Foam, up to 5 holes', of: 'Termite', booked: 'Termite Foam Service', services: { foam: { points: 5 } }, products: foamProducts, minutesOn: (line) => [line.estimatedOnSiteMinutes] },
+  { key: 'termite_foam', size: 'up to 5 holes', booked: 'Termite Foam Service', services: { foam: { points: 5 } }, products: foamProducts, minutesOn: (line) => [line.estimatedOnSiteMinutes] },
   // Owner 2026-12-30: both Bora-Care jobs so far were curative, on about 1,500 sq ft.
   // A usual exclusion is one hole, 15 to 20 minutes: planned at 20, at the seal price without the inspection. Its materials are not on file.
-  { key: 'bora_care', name: 'Bora-Care, 1,500 sq ft', of: 'Termite', booked: 'Bora-Care Wood Treatment Service', services: { boraCare: { atticSqFt: 1500, treatmentType: 'curative' } },
+  { key: 'bora_care', size: '1,500 sq ft', booked: 'Bora-Care Wood Treatment Service', services: { boraCare: { atticSqFt: 1500, treatmentType: 'curative' } },
     products: ({ catalog, line }) => named(catalog, [[BORA_CARE, line.gallons, 'gal']]), minutesOn: (line) => [line.estimatedOnSiteMinutes] },
-  { key: 'exclusion', name: 'Exclusion, 1 hole, before materials', of: 'Rodent', booked: 'Rodent Exclusion Service', services: { exclusion: { pricingVersion: 'v2', standardWireMeshPoints: 1, waiveInspection: true } },
+  { key: 'exclusion', size: '1 hole, before materials', booked: 'Rodent Exclusion Service', services: { exclusion: { pricingVersion: 'v2', standardWireMeshPoints: 1, waiveInspection: true } },
     everyLine: true, products: () => [], minutesOn: () => [20] },
   // Owner 2026-12-30: about 2 gallons of Crosscheck mix a nest, 4 at most. The protocol's strength: 1 fl oz a gallon, with surfactant.
-  { key: 'bee_wasp', name: 'Bee and wasp nest', of: SPECIALTY, booked: 'Bee / Wasp Nest Removal Service', services: { stinging: {} }, products: ({ catalog }) => named(catalog, NEST_SPRAY) },
-  { key: 'wdo', name: 'WDO inspection', of: 'Termite', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
+  { key: 'bee_wasp', size: '1 nest', booked: 'Bee / Wasp Nest Removal Service', services: { stinging: {} }, products: ({ catalog }) => named(catalog, NEST_SPRAY) },
+  { key: 'wdo', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
 ];
-
-/** The plans that repeat. Every other row is a one-time job. */
-const RECURRING = new Set(['pest_quarterly', 'pest_bimonthly', 'pest_monthly', 'lawn_9', 'lawn_12', 'tree_shrub', 'mosquito', 'rodent_bait', 'termite_bait']);
-
-/** Services with a fact only the owner has. Each says which one, never a guess. */
-const WAITING = [
-  ['trenching', 'Trenching', 'Termite', 'No jobs yet'],
-].map(([key, name, of, waiting]) => ({ key, name, of, waiting }));
-
-/** The row of a visit whose name is on no line above, by its service in real-margins.js. */
-const ROW_OF = { pest: 'Pest', lawn: 'Lawn', tree_shrub: TREE_SHRUB, mosquito: 'Mosquito', rodent: 'Rodent', termite: 'Termite', cockroach: SPECIALTY, flea: SPECIALTY, bed_bug: SPECIALTY, stinging: SPECIALTY };
 
 const sum = (list, valueOf) => list.reduce((total, item) => total + valueOf(item), 0);
 const round = (value, places = 2) => Math.round(value * 10 ** places) / 10 ** places;
@@ -215,7 +202,8 @@ function plannedJob(service, { line, price }, context) {
 
 async function plannedService(service, context) {
   const quote = quoted(service);
-  const row = { key: service.key, name: service.name, of: service.of, recurring: RECURRING.has(service.key), booked: [service.booked, service.secondBooked].filter(Boolean) };
+  const { of, name } = lineOf(service.booked);
+  const row = { key: service.key, of, name: service.plan || name, size: service.size, booked: [service.booked, service.secondBooked].filter(Boolean) };
   if (!(quote.price > 0)) return { ...row, waiting: 'No price' };
   return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : plannedJob(service, quote, context)) };
 }
@@ -233,7 +221,7 @@ async function readPlanned(db, now) {
   const planned = [];
   for (const service of SERVICES) planned.push(await plannedService(service, context));
   await useDisplayNames(db, planned);
-  return [...planned, ...WAITING];
+  return planned;
 }
 
 /** The short name staff gave a product, where it has one. */
@@ -244,43 +232,11 @@ async function useDisplayNames(db, planned) {
   for (const item of items) item.name = names.get(item.id) || item.name;
 }
 
-/** The goal of every service, in the order of the screen. It never reads a visit. */
+/** The goal of every service that has one. It never reads a visit. */
 async function plannedServices(db, { now = new Date() } = {}) {
   // A goal at yesterday's price is no goal: without the live prices the screen says that it did not load.
   if (pricingEngine.needsSync() && !(await pricingEngine.syncConstantsFromDB(db))) throw new Error('The live prices could not be read');
   return db.transaction((trx) => readPlanned(trx, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-/** The visits of a job booked under two names, as one. */
-const added = (one, two) => Object.fromEntries(Object.entries(one).map(([part, value]) => [part, part === 'buyer' ? added(value, two.buyer) : value + two[part]]));
-
-/** What the average visit made, those billed $0 included, at the buyer's rate as in the rest of the screen (real-margins.js `byName`). */
-function madeOf(own) {
-  if (!own) return null;
-  const { visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer } = own;
-  const each = (total) => round(total / visits);
-  return {
-    visits, unbilled, noProducts, noTime, estimatedTime, price: each(billed), minutes: each(onJobMinutes), labor: each(buyer.labor), driveMinutes: each(driveMinutes), drive: each(buyer.drive),
-    products: each(products), other: each(other), kept: each(buyer.kept), marginPct: billed > 0 ? round((buyer.kept / billed) * 100) : null,
-  };
-}
-
-const partsOf = ({ visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } }) => (
-  { visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } });
-
-/** The services list of the screen: each goal beside its own visits. */
-const besideMade = (planned, byName) => planned.map(({ booked, ...service }) => ({ ...service, made: madeOf(booked?.map((name) => byName[name]).filter(Boolean).map(partsOf).reduce((one, two) => (one ? added(one, two) : two), null)) }));
-
-/** The visits whose name is on no line, as one more line of their service: every visit is on the screen once. They have no goal. */
-function otherVisits(byName) {
-  const onALine = new Set(SERVICES.flatMap(({ booked, secondBooked }) => [booked, secondBooked]));
-  const rows = new Map();
-  for (const [name, own] of Object.entries(byName)) {
-    if (onALine.has(name)) continue;
-    const of = ROW_OF[own.key] || 'Other';
-    rows.set(of, rows.has(of) ? added(rows.get(of), partsOf(own)) : partsOf(own));
-  }
-  return [...rows].map(([of, own]) => ({ key: `${of}:other`, name: 'Other visits', of, noPlan: true, made: madeOf(own) }));
-}
-
-module.exports = { besideMade, otherVisits, plannedServices, spotSpray };
+module.exports = { plannedServices, spotSpray };
