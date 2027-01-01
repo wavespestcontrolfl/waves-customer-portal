@@ -63,7 +63,7 @@ import { submittedAmount } from '../../lib/measure-units';
 import { prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import { recordedDimension } from '../../lib/fast-complete-products';
 import { inUsageUnit, lawnAmountText, lawnRateText, spotAmountText } from '../../lib/lawn-sheet-rows';
-import { entryRecord, pastLawn, recordedSqft, tankGallons } from '../../lib/lawn-spray-entry';
+import { asksSqft, entryRecord, pastLawn, recordedSqft, tankGallons } from '../../lib/lawn-spray-entry';
 import { areaOf, isAreaApart, sqftBoxOf, stamped, strengthOf, workedRows } from '../../lib/lawn-reservice-entry';
 import { areaRateOf, atSprayedGallons, sprayAsk, tankRateOf } from '../../lib/spray-gallons';
 import LawnEntryAsks from './LawnEntryAsks';
@@ -75,9 +75,8 @@ import {
   SEND_LABEL,
 } from './FastCompleteParts';
 import LawnProductLine from './LawnProductLine';
-import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
-import { VisitCustomer } from './TalkVisitLines';
+import { useCustomerFromNote } from './TalkVisitLines';
 import { ProductSlides } from './ProductList';
 import ProductsHead from './ProductsHead';
 import {
@@ -141,7 +140,7 @@ function productRow(product, { last = null, added = false, ctx }) {
 }
 
 // A weed mix's row (the server's `weedMix`, the month's program): measured in gallons sprayed on its one card (WeedMixCard), starting
-// empty, never from the last visit. A typed amount (Different mix) stands. Moved off spot treatment, it is an ordinary row again.
+// empty, never from the last visit. A typed amount stands. Moved off spot treatment, it is an ordinary row again.
 const isMixRow = (row) => !!row.weedGroup && row.method === 'spot_treatment';
 function mixRow(planned, mix, ctx) {
   const item = atVisitRate(planned, ctx.visit?.id, planned.productId);
@@ -612,8 +611,9 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const { rows } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useDraftState('form', { note: '', customerHome: initialCustomerHomeOf(service, DEFAULT_CUSTOMER_HOME) });
+  const [form, setForm] = useDraftState('form', { note: '', customerHome: initialCustomerHomeOf(service) });
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
+  useCustomerFromNote({ note: form.note, service, setForm });
   // Each dictated chunk joins what is already in the box.
   const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), []);
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL, the `voiceFillEnabled` prop): the
@@ -688,7 +688,6 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
           <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />
-          <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -814,11 +813,14 @@ const spotGallonsText = ({ gallons }) => (gallons ? gallonsText(gallons) : 'How 
 function entryOf(row, ctx) {
   const shown = inUsageUnit(row);
   const strong = !!strengthOf(row, strengthRate(row, ctx.visit));
-  const sqft = showsSqft(ctx, row) ? sqftBoxOf(row, ctx.lawnSqft) : null;
+  const needed = needsSqft(ctx, row);
+  const box = showsSqft(ctx, row) ? sqftBoxOf(row, ctx.lawnSqft) : null;
+  const sqft = box && { ...box, ask: asksSqft(row, box, needed) };
   const rate = rateOf(row, ctx);
   const { amount, unit } = row.gallonRate || {};
   return {
     row, shown, strong, sqft,
+    area: needed ? recordedSqft(row, areaOf(row), ctx.lawnSqft) : '',
     byGallons: row.byGallons,
     gallons: tankGallons(row, gallonsOf(row, MAX_GALLONS)),
     detail: spotAmountText(shown, null),

@@ -59,9 +59,9 @@ function reschedulablePayload(overrides = {}) {
   };
 }
 
-function renderPage() {
+function renderPage(path = '/reschedule/deadbeef') {
   return render(
-    <MemoryRouter initialEntries={['/reschedule/deadbeef']}>
+    <MemoryRouter initialEntries={[path]}>
       <Routes>
         <Route path="/reschedule/:token" element={<ScheduleFlowPage flow="reschedule" />} />
       </Routes>
@@ -1534,11 +1534,30 @@ describe('ReschedulePage linked jobs', () => {
 
   it('"Move both" sends the answer and the list it was shown, and the success card gives both times', async () => {
     const moved = linkedJobs.jobs.map((job, i) => ({ ...job, start: ['13:00', '14:00'][i] }));
-    const fetchMock = await pickTime({ post: jsonResponse({ success: true, newDate: '2026-07-12', window: { start: '13:00', end: '14:00' }, linkedJobs: moved }) });
+    const fetchMock = await pickTime({ post: jsonResponse({ success: true, newDate: '2026-07-12', window: { start: '13:00', end: '14:00' }, linkedJobs: moved, texted: true }) });
     fireEvent.click(screen.getByRole('button', { name: 'Move both' }));
     expect(await screen.findByText(/Both jobs are now scheduled for/)).toBeInTheDocument();
     expect(screen.getByText('Lawn Care').closest('li')).toHaveTextContent('2:00–4:00 PM');
+    expect(screen.getByText(/text you a confirmation/)).toBeInTheDocument();
     expect(sent(fetchMock)).toEqual([expect.objectContaining({ linked_choice: 'both', linked_stamp: 'seal', start_time: '13:00' })]);
+  });
+
+  it("passes the day reminder's key on to the server, on the load and on the move", async () => {
+    const fetchMock = stubFetch({ get: jsonResponse(reschedulablePayload({ linkedJobs })), post: jsonResponse({ success: true, newDate: '2026-07-12', window: { start: '13:00', end: '14:00' } }) });
+    renderPage('/reschedule/deadbeef?day=abc123');
+    fireEvent.click(await screen.findByRole('button', { name: /1:00 PM/ }));
+    fireEvent.click(screen.getByRole('button', { name: 'Only Pest Control' }));
+    await screen.findByText(/now scheduled/);
+    const urls = fetchMock.mock.calls.map(([url]) => String(url)).filter((url) => /reschedule\/deadbeef(\?|$)/.test(url));
+    expect(urls.length).toBeGreaterThan(1);
+    expect(urls.every((url) => url.endsWith('?day=abc123'))).toBe(true);
+  });
+
+  it('promises no text when none went out', async () => {
+    await pickTime({ post: jsonResponse({ success: true, newDate: '2026-07-12', window: { start: '13:00', end: '14:00' }, linkedJobs: linkedJobs.jobs, texted: false }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Move both' }));
+    expect(await screen.findByText(/Both jobs are now scheduled for/)).toBeInTheDocument();
+    expect(screen.queryByText(/text you a confirmation/)).not.toBeInTheDocument();
   });
 
   it('"Only" sends that answer and no list', async () => {
@@ -1568,5 +1587,10 @@ describe('ReschedulePage linked jobs', () => {
   it('a plan visit says what each answer does to the later visits', async () => {
     await pickTime({ payload: { isRecurring: true, collectiveAnchor: true } });
     expect(screen.getByTestId('plan-note')).toHaveTextContent('Move both and your later visits stay as they are. Move only this one to a different day and your later visits follow the new date.');
+  });
+
+  it('a plan visit placed within 3 days keeps that disclosure for "only this one"', async () => {
+    await pickTime({ payload: { isRecurring: true, collectiveAnchor: true, futurePlacementDays: 3 } });
+    expect(screen.getByTestId('plan-note')).toHaveTextContent('Move both and your later visits stay as they are. Move only this one to a different day and your later visits will follow the new schedule, with each day and time arranged within 3 days of its due date. Existing appointment commitments will be reviewed separately.');
   });
 });

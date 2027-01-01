@@ -42,7 +42,7 @@ import { useNoIndexMeta, usePageTitle } from '../hooks/useNoIndexMeta';
 import SchedulePicker, { sameSlot, rankBestTimes, SchedulePickerStyles } from '../components/booking/SchedulePicker';
 import { etParts } from '../lib/timezone';
 import { noClearAnswer } from '../lib/noClearAnswer';
-import { LinkedJobsNote, LinkedMoveChoice, OnlyThisOne, LinkedMoved, OTHERS_STAY, laterVisitsCopy, linkedAnswer } from '../components/booking/LinkedJobs';
+import { LinkedJobsNote, LinkedMoveChoice, OnlyThisOne, LinkedMoved, OTHERS_STAY, laterVisitsCopy, linkedAnswer, linkProof } from '../components/booking/LinkedJobs';
 import RescheduleRequestCard from '../components/booking/RescheduleRequestCard';
 import VisitPrepPhotoForm from '../components/visit-prep/VisitPrepPhotoForm';
 import {
@@ -1092,7 +1092,7 @@ function RescheduleHero({ data, selectedSlot }) {
         <LinkedJobsNote linked={data.linkedJobs} nameOf={weatherMoveServiceLabel} color={S.body} />
         {data.isRecurring ? (
           <div data-testid="plan-note" style={{ marginTop: 14, color: S.body, fontSize: 16, lineHeight: 1.55 }}>
-            {laterVisitsCopy(data.linkedJobs, recurringNoteCopy(data, selectedSlot))}
+            {laterVisitsCopy(data.linkedJobs, recurringNoteCopy(data, selectedSlot), data.futurePlacementDays)}
           </div>
         ) : null}
         <MoveLimitNote moveLimit={data.moveLimit} />
@@ -1110,7 +1110,7 @@ function RescheduleSuccessCard({ result, service, waitingPick = false }) {
       <Card>
         <CardTitle>You&apos;re all set</CardTitle>
         <div style={{ fontSize: 16, color: S.body, lineHeight: 1.6 }}>
-          <LinkedMoved jobs={result.linkedJobs} day={formatDateLabel(result.newDate)} nameOf={weatherMoveServiceLabel} />
+          <LinkedMoved jobs={result.linkedJobs} day={formatDateLabel(result.newDate)} nameOf={weatherMoveServiceLabel} texted={result.texted} />
         </div>
       </Card>
     );
@@ -2030,7 +2030,7 @@ function ScheduleFlowPage({ flow }) {
   const appliedSlotParamRef = useRef(false);
 
   const laneQuery = flow === 'reservice' && selectedLane && (data?.lanes || []).filter(lane => !lane.alreadyBooked).length > 1
-    ? `?lane=${selectedLane}` : '';
+    ? `?lane=${selectedLane}` : linkProof(searchParams);
   const availabilityUrl = `${API_BASE}/public/${cfg.endpoint}/${token}${laneQuery}`;
 
   const load = useCallback(async () => {
@@ -2363,7 +2363,7 @@ function ScheduleFlowPage({ flow }) {
     const pageRequests = loadAbortRef.current;
     const payload = cfg.payload({ slot: slotToBook, data, lane: selectedLane, details, pests: selectedPests, address: resolvedAddress });
     try {
-      const res = await fetch(`${API_BASE}/public/${cfg.endpoint}/${token}`, {
+      const res = await fetch(`${API_BASE}/public/${cfg.endpoint}/${token}${linkProof(searchParams)}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),

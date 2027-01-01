@@ -26,10 +26,16 @@ const NO_FIT = 'That time does not fit all of these jobs. Nothing moved.';
 const stampOf = (jobs) => jobs.map((j) => [j.id, dateOnlyString(j.scheduled_date), clock(j.window_start), clock(j.window_end), j.technician_id, j.service_type, j.customer_asked_time, j.is_recurring === true, j.customer_id, j.property_id, j.moves, j.restorations].join('|')).join(';');
 const dispatch = () => require('../routes/admin-dispatch');
 
-async function movableJobs(conn, req, id) {
+// The jobs that are one visit with `id`, and their own rows, in one read.
+async function linkedRows(conn, id) {
   const linked = await openLinkedJobs(conn, id);
-  if (!linked.length) return [];
-  const rows = await conn('scheduled_services').whereIn('id', linked.map((j) => j.id));
+  return { linked, rows: linked.length ? await conn('scheduled_services').whereIn('id', linked.map((j) => j.id)) : [] };
+}
+
+// `seen`: linkedRows, for a caller that has read them already.
+async function movableJobs(conn, req, id, seen) {
+  const { linked, rows } = seen || await linkedRows(conn, id);
+  if (!rows.length) return [];
   // A technician: every job theirs, and none older than the days they may still open.
   const { technicianVisitRowInScope } = require('./technician-visit-scope');
   if (!rows.every((row) => technicianVisitRowInScope(req, row))) return [];
@@ -37,10 +43,11 @@ async function movableJobs(conn, req, id) {
   if (rows.some((row) => row.visit_id || !row.window_start || !row.window_end || rowIsHeld(row))) return [];
   // Whether the customer asked for the time it has now: a choice made for an older slot no longer holds.
   const { memberIntentState } = require('./time-promise');
+  const logged = await conn('reschedule_log').whereIn('scheduled_service_id', rows.map((r) => r.id)).groupBy('scheduled_service_id').select('scheduled_service_id').count({ n: '*' });
   const jobs = [];
   for (const { id: one, restorations } of linked) {
     const row = rows.find((r) => same(r.id, one));
-    const { n: moves } = await conn('reschedule_log').where({ scheduled_service_id: one }).count({ n: '*' }).first();
+    const moves = Number(logged.find((l) => same(l.scheduled_service_id, one))?.n) || 0;
     jobs.push({ ...row, customer_asked_time: (await memberIntentState(conn, row)).intent === true, moves, restorations });
   }
   return jobs;
@@ -131,7 +138,7 @@ async function lockJobs(trx, { customerId, days, routes, ids, moving }) {
   }
 }
 
-async function moveInOneTransaction({ req, id, stamp, date, plans, reason, byCustomer }) {
+async function moveInOneTransaction({ req, id, stamp, date, plans, reason, byCustomer, onceLocked }) {
   const [{ job: first }] = plans;
   const days = [...new Set([dateOnlyString(first.scheduled_date), date])].sort();
   const ids = plans.map(({ job }) => job.id);
@@ -139,6 +146,7 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason, byCus
     await lockJobs(trx, { customerId: first.customer_id, days, ids, moving: ids, routes: days.flatMap((date) => plans.flatMap(({ job, techId }) => [job.technician_id, techId].map((one) => ({ techId: one, date })))) });
     const now = await movableJobs(trx, req, id);
     if (stampOf(now) !== stamp) throw changed();
+    if (onceLocked) await onceLocked(trx, now);
     const results = [];
     // Linked jobs never clash with each other: two may share an hour.
     for (const { job, window, options } of plans) {
@@ -246,11 +254,12 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
 }
 
 // The move itself, for staff and for the customer's own (`byCustomer`, linked-visits-customer.js). `plans`: [{ job, window, options, plan, techId }].
-async function carryOut({ req, id, stamp, plans, newDate, notify, reason, byCustomer = false }) {
+// `onceLocked(trx, jobs)`: the caller's own last check, before anything is written.
+async function carryOut({ req, id, stamp, plans, newDate, notify, reason, byCustomer = false, onceLocked }) {
   const ids = plans.map(({ job }) => job.id);
   // Addresses are looked up here, never while the days are locked.
   if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, ids);
-  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason, byCustomer }));
+  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason, byCustomer, onceLocked }));
   // Saved by now: nothing below may answer that the jobs did not move.
   const { current, left } = await followThrough(req, id, plans, results, { newDate, notify, byCustomer });
   const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate, byCustomer)) || { sent: false, error: 'The text could not be sent.' });
@@ -273,4 +282,4 @@ async function planMoveAfterEdit(req, id, move) {
   };
 }
 
-module.exports = { MOVED_TEXT, clock, minutes, movableJobs, landingsFor, carryOut, stampOf, moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };
+module.exports = { MOVED_TEXT, clock, minutes, linkedRows, movableJobs, landingsFor, carryOut, stampOf, moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };

@@ -40,7 +40,8 @@ async function moveAll({ svc, offer, date, start, ctx }) {
     }
   };
   try {
-    const done = await require('../linked-visits-customer').customerMoveTogether(svc, { stamp: offer.stamp, date, start, guard });
+    const { VERIFIED_CALLER, customerMoveTogether } = require('../linked-visits-customer');
+    const done = await customerMoveTogether(svc, { stamp: offer.stamp, date, start, key: VERIFIED_CALLER, guard });
     for (const id of done.ids) ctx.markRescheduled?.(id, { confirmed: true });
     return `Visits rescheduled to ${date}: ${named(done.jobs)}. Tell the caller each arrival window clearly.${done.texted ? ' A text with the new time was sent.' : ''}`;
   } catch (err) {
@@ -56,7 +57,8 @@ async function moveAll({ svc, offer, date, start, ctx }) {
  * real call, as the single move checks it.
  */
 async function moveWithLinked({ svc, args, date, start, ctx, isLive, moveOne }) {
-  const offer = linkedVisitsTogetherLive() ? await require('../linked-visits-customer').customerOffer(svc) : null;
+  const { VERIFIED_CALLER, customerOffer } = require('../linked-visits-customer');
+  const offer = linkedVisitsTogetherLive() ? await customerOffer(svc, VERIFIED_CALLER) : null;
   if (!offer) return moveOne('');
   const stays = ` Also tell the caller: ${named(offer.jobs.filter((job) => !job.opened))} on ${dateOnlyString(svc.scheduled_date)} did not move.`;
   if (!offer.together) return moveOne(`${stays} To move that too, offer log_callback or transfer_to_office.`);

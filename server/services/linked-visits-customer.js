@@ -7,7 +7,10 @@
  * linked-visits-move.js moves them: all or none, one text. Here are the customer's rules, for EVERY job that moves: what the
  * reschedule page checks for one visit (its verdict, notice, move limits and open hours), read again once the jobs are locked.
  *  - These visits only: a plan's later visits stay.
- *  - The page says nothing of a job whose texts go to other people: its link may be in a tenant's hands.
+ *  - A reschedule link never expires, so it may be in the hands of a tenant who left. The page names and moves the others only for
+ *    a link that carries the signed `?day=` key of the account holder's own day reminder (appointment-link.js), while the
+ *    account's links still reach the holder alone. Any other link: the page is about its one visit.
+ *  - A booking the office has not reviewed yet is never named, and the visit then goes alone.
  *  - No ids leave: the customer's side gets service names, start times and a hash of the list it was shown.
  */
 const { createHash } = require('node:crypto');
@@ -16,8 +19,9 @@ const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 const { formatETDate, parseETDateTime } = require('../utils/datetime-et');
-const { openLinkedJobs, textGroups } = require('./linked-visits-cancel');
-const { MOVED_TEXT, carryOut, clock, landingsFor, minutes, movableJobs, stampOf } = require('./linked-visits-move');
+const { dayListKeyValid } = require('./appointment-link');
+const { dayMayBeListed, live: dayLinksLive, toldToCustomer } = require('./day-visits');
+const { carryOut, clock, landingsFor, linkedRows, minutes, movableJobs, stampOf } = require('./linked-visits-move');
 
 const same = (a, b) => String(a) === String(b);
 // Whose jobs these are is the link's or the call's to prove: no technician's scope applies.
@@ -30,38 +34,50 @@ const sealed = (jobs) => createHash('sha256').update(stampOf(jobs)).digest('hex'
 const shown = (jobs, id) => [...jobs].sort((a, b) => clock(a.window_start).localeCompare(clock(b.window_start)))
   .map((job) => ({ service: job.service_type || 'service', start: clock(job.window_start), opened: same(job.id, id) }));
 
+// In place of a link's key: the phone agent has verified the caller as the account holder.
+const VERIFIED_CALLER = Symbol('verified caller');
+
+// May whoever holds this link see and move these jobs? `key`: signed for the day the visit was on. Read each time.
+async function mayHandle(conn, svc, jobs, { key, day = dateOnlyString(svc.scheduled_date) }) {
+  if (!jobs.every(toldToCustomer)) return false;
+  if (key === VERIFIED_CALLER) return true;
+  return dayLinksLive() && dayListKeyValid(svc, day, key) && dayMayBeListed(await conn('customers').where({ id: svc.customer_id }).first(), jobs);
+}
+
 // Can the customer move every one of these today? One that cannot keeps them all from moving together.
-async function allMovable(jobs) {
+async function allMovable(svc, jobs) {
   const moveLimits = require('./scheduling/customer-move-limits');
-  for (const { id } of jobs) {
-    const svc = await page().loadById(id);
-    const verdict = svc ? await page().pageEligibility(svc) : { ok: false };
+  const ids = jobs.map((job) => job.id);
+  const visits = [svc, ...await page().loadByIds(ids.filter((id) => !same(id, svc.id)))];
+  const historyOf = await moveLimits.moveHistories(ids, db);
+  for (const visit of visits) {
+    const verdict = await page().pageEligibility(visit);
     if (!verdict.ok || verdict.missed) return false;
-    const limit = await moveLimits.loadMoveLimit(svc, { database: db, missed: false });
-    if (limit?.firstVisitBlocked || await moveLimits.dayCapReached(svc, { database: db })) return false;
+    const read = { database: db, history: historyOf(visit.id) };
+    if ((await moveLimits.loadMoveLimit(visit, read))?.firstVisitBlocked || await moveLimits.dayCapReached(visit, read)) return false;
   }
-  return true;
+  return visits.length === jobs.length;
 }
 
 /**
- * The jobs that are one visit with this one: { stamp, together, jobs: [{ service, start, opened }] }, or null when it goes alone.
- * `together` false: named, but the others stay. `onlySamePeople`: null when their texts go to different people.
+ * The jobs that are one visit with this one: { stamp, together, jobs: [{ service, start, opened }] }, or null when it goes alone or
+ * the link does not prove who holds it. `together` false: named, but the others stay. List, proof and stamp are of one read.
  */
-async function customerOffer(svc, { onlySamePeople = false } = {}) {
+async function customerOffer(svc, key) {
   if (!linkedVisitsTogetherLive() || !svc.window_start) return null;
-  const linked = await openLinkedJobs(db, svc.id);
-  if (!linked.length || (onlySamePeople && (await textGroups(linked, MOVED_TEXT)).length > 1)) return null;
-  const jobs = await movableJobs(db, NO_STAFF, svc.id);
+  const seen = await linkedRows(db, svc.id);
+  if (!seen.rows.length || !await mayHandle(db, svc, seen.rows, { key })) return null;
+  const jobs = await movableJobs(db, NO_STAFF, svc.id, seen);
   // Customers pick whole hours, so the others must be whole hours away.
   const wholeHours = jobs.length > 0 && jobs.every((job) => (minutes(job.window_start) - minutes(svc.window_start)) % 60 === 0);
-  const together = wholeHours && await allMovable(jobs);
-  return { stamp: together ? sealed(jobs) : null, together, jobs: shown(linked, svc.id) };
+  const together = wholeHours && await allMovable(svc, jobs);
+  return { stamp: together ? sealed(jobs) : null, together, jobs: shown(seen.rows, svc.id) };
 }
 
 /** For the page's load: { linkedJobs }, or {} when it goes alone. A list that cannot be read never takes the page down. */
-async function pageOffer(svc) {
+async function pageOffer(svc, key) {
   try {
-    const linkedJobs = await customerOffer(svc, { onlySamePeople: true });
+    const linkedJobs = await customerOffer(svc, key);
     return linkedJobs ? { linkedJobs } : {};
   } catch (err) {
     logger.error(`[linked-visits-customer] linked jobs unreadable for ${svc.id}: ${err.message}`);
@@ -69,53 +85,74 @@ async function pageOffer(svc) {
   }
 }
 
-// The job's hour on the page's own open-hours list, every moving job left out of it. Jobs that share an hour need the room of all
-// of them. No hour that leans on another stop moving over, or that was proven for one visit alone.
-async function openHour(svc, { window, landings, date, config }) {
+// Jobs that share an hour need the room of all of them: how many minutes this one's hour must hold.
+function roomFor(svc, { job, window }, landings) {
   const lengthOf = (one) => minutes(one.end) - minutes(one.start);
-  const sharing = landings.filter(({ job, window: other }) => !same(job.id, svc.id) && other.start === window.start);
-  const own = Math.max(Number(svc.estimated_duration_minutes) || 0, lengthOf(window));
+  const sharing = landings.filter((other) => !same(other.job.id, job.id) && other.window.start === window.start);
+  return sharing.reduce((sum, other) => sum + lengthOf(other.window), Math.max(Number(svc.estimated_duration_minutes) || 0, lengthOf(window)));
+}
+
+// The job's hour on the page's own open-hours list, every moving job left out of it. No hour that leans on another stop moving
+// over, or that was proven for one visit alone.
+async function openHour(svc, { window, room, ids, date, config }) {
   const list = await page().buildAvailabilityForService(
-    { ...svc, estimated_duration_minutes: sharing.reduce((sum, { window: other }) => sum + lengthOf(other), own) },
-    { rangeFrom: date, rangeTo: date, config, allowMakeRoom: false, review: { excludeServiceIds: landings.map(({ job }) => job.id), capacityPlacement: false } },
+    { ...svc, estimated_duration_minutes: room },
+    { rangeFrom: date, rangeTo: date, config, allowMakeRoom: false, review: { excludeServiceIds: ids, capacityPlacement: false } },
   );
   return list?.days?.find((day) => day.date === date)?.slots?.find((slot) => slot.start_time === window.start && slot.make_room !== true);
 }
 
+// The mover checks each job's own length against everybody else's visits; the room jobs at one hour need together is checked here,
+// with the days locked.
+async function assertRoomForAll(trx, plans, date) {
+  const excludeServiceIds = plans.map(({ job }) => job.id);
+  const hhmm = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
+  for (const { job, window, room, techId, at } of plans) {
+    const { rows } = await require('./rebooker').probeMoveConflicts({
+      conn: trx, excludeServiceIds, options: { placeInRoute: page().bookingPlacesInRoute() }, travel: at,
+      target: { id: job.id, date, windowStart: window.start, windowEnd: hhmm(minutes(window.start) + room), technicianId: techId, allowArrivalGrace: true },
+    });
+    if (rows.length) throw noFit(plans.length);
+  }
+}
+
 // The page's rules again on the locked job.
-function lockedRules(svc, { date, window, guard }) {
+function lockedRules(svc, { date, window }) {
   return async ({ trx }) => {
     const now = await page().loadById(svc.id, trx);
     const verdict = now ? await page().pageEligibility(now, new Date(), trx) : { ok: false };
     if (!verdict.ok || verdict.missed || page().cadenceChangedSince(svc, now)) throw listChanged();
     if (await require('./scheduling/customer-move-limits').dayCapReached(now, { database: trx })) throw listChanged();
     if (require('./scheduling/self-serve-notice').violatesSelfServeNotice({ date, startTime: window.start })) throw noFit();
-    if (guard) await guard(trx);
   };
 }
 
-async function customerPlans(jobs, id, { date, start, guard }) {
+async function customerPlans(jobs, id, { date, start }) {
   const config = await require('../routes/booking')._internals.loadBookingConfig();
   const range = page().bookingRange(config);
   if (date < range.rangeFrom || date > range.rangeTo) throw noFit(jobs.length);
   const landings = landingsFor(jobs, id, date, { start });
+  const ids = jobs.map((job) => job.id);
+  const visits = await page().loadByIds(ids);
   const plans = [];
-  for (const { job, window } of landings) {
-    const svc = await page().loadById(job.id);
-    const verdict = await page().pageEligibility(svc);
+  for (const landing of landings) {
+    const { job, window } = landing;
+    const svc = visits.find((visit) => same(visit.id, job.id));
+    const verdict = svc ? await page().pageEligibility(svc) : { ok: false };
     if (!verdict.ok || verdict.missed) throw listChanged();
     await page().assertMoveLimitAllows(svc, verdict, range, config, date);
-    const slot = await openHour(svc, { window, landings, date, config });
+    const room = roomFor(svc, landing, landings);
+    const slot = await openHour(svc, { window, room, ids, date, config });
     if (!slot) throw noFit(jobs.length);
     const qualityDates = new Set();
     plans.push({
-      job, window, techId: slot.technician_id,
+      job, window, room, techId: slot.technician_id, at: { lat: svc.latitude ?? null, lng: svc.longitude ?? null },
       // The text names the hour: the customer picked it.
       plan: { qualityDates, customerAskedTime: true },
       options: {
         technicianId: slot.technician_id, seriesPolicy: 'single', travelGap: true, qualityDates, placeInRoute: page().bookingPlacesInRoute(),
         expect: { scheduled_date: svc.scheduled_date, window_start: svc.window_start, customer_id: svc.customer_id },
-        moveGuard: lockedRules(svc, { date, window, guard }), ...(await page().dayPromiseMoveIntent(svc)),
+        moveGuard: lockedRules(svc, { date, window }), ...(await page().dayPromiseMoveIntent(svc)),
       },
     });
   }
@@ -127,12 +164,14 @@ async function doneBefore(jobs, id, date, start) {
   const opened = jobs.find((job) => same(job.id, id));
   if (!opened || dateOnlyString(opened.scheduled_date) !== date || clock(opened.window_start) !== start) return null;
   const moves = new Set();
+  let from = null;
   for (const job of jobs) {
-    const last = await db('reschedule_log').where({ scheduled_service_id: job.id }).orderBy('created_at', 'desc').first('initiated_by', 'created_at');
+    const last = await db('reschedule_log').where({ scheduled_service_id: job.id }).orderBy('created_at', 'desc').first('initiated_by', 'created_at', 'original_date');
     if (last?.initiated_by !== 'customer_self_serve') return null;
     moves.add(new Date(last.created_at).getTime());
+    if (job === opened) from = dateOnlyString(last.original_date);
   }
-  return moves.size === 1 ? { jobs: shown(jobs, id), ids: jobs.map((job) => job.id), window: { start, end: clock(opened.window_end) }, texted: false } : null;
+  return moves.size === 1 ? { from, jobs: shown(jobs, id), ids: jobs.map((job) => job.id), window: { start, end: clock(opened.window_end) }, texted: false } : null;
 }
 
 // What the single move does after its save, for each job, and one line for the office about them all. Nothing here can undo the move.
@@ -169,68 +208,77 @@ function forCustomer(err, count) {
 
 /**
  * Moves this visit and its linked jobs, or none: { jobs: [{ service, start, opened }], ids, window, texted }. The opened one lands on
- * `start`, the others keep their distance. Throws SCOPE_CHANGED (ask again) or LINKED_NO_FIT with nothing moved. `guard(trx)`: the
- * caller's own check once the jobs are locked.
+ * `start`, the others keep their distance. Throws SCOPE_CHANGED (ask again) or LINKED_NO_FIT with nothing moved. `key`: the link's
+ * proof. `guard(trx)`: the caller's own check once the jobs are locked.
  */
-async function customerMoveTogether(svc, { stamp, date, start, onlySamePeople = false, guard }) {
+async function customerMoveTogether(svc, { stamp, date, start, key, guard }) {
   if (!linkedVisitsTogetherLive()) throw listChanged();
+  // The same request again: its key was signed for the day the move left.
+  const repeated = async (jobs) => {
+    const done = await doneBefore(jobs, svc.id, date, start);
+    return done && await mayHandle(db, svc, jobs, { key, day: done.from }) ? done : null;
+  };
   const jobs = await movableJobs(db, NO_STAFF, svc.id);
-  if (onlySamePeople && (await textGroups(jobs, MOVED_TEXT)).length > 1) throw listChanged();
-  const before = await doneBefore(jobs, svc.id, date, start);
+  const before = await repeated(jobs);
   if (before) return before;
-  if (!jobs.length || sealed(jobs) !== stamp) throw listChanged();
+  if (!jobs.length || sealed(jobs) !== stamp || !await mayHandle(db, svc, jobs, { key })) throw listChanged();
   let plans;
   let moved;
   try {
-    plans = await customerPlans(jobs, svc.id, { date, start, guard });
-    moved = await carryOut({ req: NO_STAFF, id: svc.id, stamp: stampOf(jobs), plans, newDate: date, notify: true, reason: 'customer_request', byCustomer: true });
+    plans = await customerPlans(jobs, svc.id, { date, start });
+    const onceLocked = async (trx, locked) => {
+      if (!await mayHandle(trx, svc, locked, { key })) throw listChanged();
+      if (guard) await guard(trx);
+      await assertRoomForAll(trx, plans, date);
+    };
+    moved = await carryOut({ req: NO_STAFF, id: svc.id, stamp: stampOf(jobs), plans, newDate: date, notify: true, reason: 'customer_request', byCustomer: true, onceLocked });
   } catch (err) {
     // A second tap that waited for the first one: the jobs did change, to what it asked for.
-    const done = err.code === 'jobs_changed' && await doneBefore(await movableJobs(db, NO_STAFF, svc.id), svc.id, date, start);
+    const done = err.code === 'jobs_changed' && await repeated(await movableJobs(db, NO_STAFF, svc.id));
     if (done) return done;
     throw forCustomer(err, jobs.length);
   }
   plans.sort((a, b) => a.window.start.localeCompare(b.window.start));
   await afterMove(svc, plans, { date, moved });
   const landed = plans.map(({ job, window }) => ({ ...job, window_start: window.start }));
-  return { jobs: shown(landed, svc.id), window: plans.find(({ job }) => same(job.id, svc.id)).window, ids: moved.ids, texted: moved.notificationSent === true };
+  return { jobs: shown(landed, svc.id), ids: moved.ids, window: plans.find(({ job }) => same(job.id, svc.id)).window, texted: moved.notificationSent === true };
 }
 
-async function moveFromPage(svc, { date, start, stamp }) {
-  const done = await customerMoveTogether(svc, { stamp, date, start, onlySamePeople: true });
+async function moveFromPage(svc, { date, start, stamp, key }) {
+  const done = await customerMoveTogether(svc, { stamp, date, start, key });
   return {
     success: true, originalDate: dateOnlyString(svc.scheduled_date), newDate: date, window: done.window,
-    seriesShifted: false, futurePlacementDays: null, occurrencesRescheduled: done.jobs.length, linkedJobs: done.jobs,
+    seriesShifted: false, futurePlacementDays: null, occurrencesRescheduled: done.jobs.length, linkedJobs: done.jobs, texted: done.texted,
   };
 }
 
-// What the page answered: null when there is nothing for this step ('one', or the gate is off) or the request is malformed, which
-// moves nothing: the single move refuses it with its own words.
+// What the page answered, trimmed as the single move trims it, so both read one request the same way.
 function answerOf(req) {
-  const { linked_choice: choice, linked_stamp: stamp, date, start_time: start } = req.body || {};
-  if (choice === 'one' || (choice !== 'both' && !linkedVisitsTogetherLive())) return null;
-  const wellFormed = page().TOKEN_RE.test(req.params.token || '') && /^\d{4}-\d{2}-\d{2}$/.test(date || '') && /^\d{2}:\d{2}$/.test(start || '');
-  return wellFormed ? { choice, stamp, date, start } : null;
+  const said = (name) => String(req.body?.[name] ?? '').trim();
+  const answer = { choice: said('linked_choice').toLowerCase(), stamp: said('linked_stamp'), date: said('date'), start: said('start_time'), key: req.query?.day };
+  return { ...answer, wellFormed: page().TOKEN_RE.test(req.params.token || '') && /^\d{4}-\d{2}-\d{2}$/.test(answer.date) && /^\d{2}:\d{2}$/.test(answer.start) };
 }
 
 // There is a choice and it was not made. A visit already on that time is the same request again.
-async function mustAsk(svc, { date, start }) {
+async function mustAsk(svc, { date, start, key }) {
   const there = dateOnlyString(svc.scheduled_date) === date && clock(svc.window_start) === start;
-  return !there && (await customerOffer(svc, { onlySamePeople: true }))?.together === true;
+  return !there && (await customerOffer(svc, key))?.together === true;
 }
 
 /**
  * POST /api/public/reschedule/:token, before the single move. 'one' goes on to it, and so does a visit that goes alone. 'both' ends
- * here, moved or refused. No answer while there is a choice: refused, so a page opened before the jobs were linked asks first.
+ * here, moved or refused, a malformed one too. No answer while there is a choice: refused, so a page opened before the jobs were linked asks first.
  */
 async function commitChoice(req, res, next) {
   const answer = answerOf(req);
-  if (!answer) return next();
+  const both = answer.choice === 'both';
+  if (!both && (answer.choice === 'one' || !answer.wellFormed || !linkedVisitsTogetherLive())) return next();
+  if (!answer.wellFormed) return res.status(400).json({ error: 'date (YYYY-MM-DD) and start_time (HH:MM) required' });
   let svc = null;
   try {
     svc = await page().loadByToken(req.params.token);
     if (!svc || svc.customer_deleted_at) return res.status(404).json({ error: 'Not found' });
-    if (answer.choice === 'both') return res.json(await moveFromPage(svc, answer));
+    if (both) return res.json(await moveFromPage(svc, answer));
     if (await mustAsk(svc, answer)) throw listChanged();
     return next();
   } catch (err) {
@@ -242,4 +290,4 @@ async function commitChoice(req, res, next) {
   }
 }
 
-module.exports = { customerOffer, pageOffer, customerMoveTogether, commitChoice };
+module.exports = { VERIFIED_CALLER, customerOffer, pageOffer, customerMoveTogether, commitChoice };

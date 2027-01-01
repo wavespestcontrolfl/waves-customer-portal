@@ -698,7 +698,7 @@ function AppointmentPageInner({ token }) {
             Need a different time?
           </div>
           <MoveNote visits={data.dayVisits} />
-          <a href={`/reschedule/${data.rescheduleToken}`} data-glass="chip" style={{ ...QUIET_CTA, marginTop: 8 }}>
+          <a href={`/reschedule/${data.rescheduleToken}${dayQuery()}`} data-glass="chip" style={{ ...QUIET_CTA, marginTop: 8 }}>
             See open times
           </a>
         </Card>

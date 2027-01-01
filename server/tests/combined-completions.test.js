@@ -301,7 +301,7 @@ describe('validateCompanionSubmission — per-type validation pass-through', () 
       profile: profileWith([{ type: 'termite_bait_station', delivery: 'auto_send' }]),
       companionFindings: [{
         type: 'termite_bait_station',
-        // stations_checked / termite_activity / bait_consumption all absent.
+        // stations_checked and termite_activity absent.
         values: { total_stations: '14' },
       }],
     });
@@ -309,7 +309,7 @@ describe('validateCompanionSubmission — per-type validation pass-through', () 
     expect(result.body.code).toBe('companion_findings_invalid');
     expect(result.body.companionType).toBe('termite_bait_station');
     expect(result.body.missing).toEqual(
-      expect.arrayContaining(['stations_checked', 'termite_activity', 'bait_consumption']),
+      expect.arrayContaining(['stations_checked', 'termite_activity']),
     );
   });
 

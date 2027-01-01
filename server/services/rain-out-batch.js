@@ -48,6 +48,7 @@ const { isRealProviderSend } = require('./sms-auto-send');
 const { last10 } = require('./messaging/deferred-recipient-identity');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { promiseMetaOf } = require('./time-promise');
+const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { addDateOnlyDays, dateOnlyString, validDateOnly } = require('../utils/date-only');
 
@@ -208,11 +209,14 @@ function clashesTaken(taken, techId, date, start, end, techScoped = techScopedCo
   return taken.some((t) => t.date === date && (tech == null || t.tech == null || t.tech === tech) && overlaps(t, { start, end }));
 }
 
+// A grouped stop is one old shared record. Linked jobs looked at as one (`asOneStop`) are not: each still moves by itself.
+const isGroupedStop = (stop) => !stop.linked && (stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id));
+
 function slotIsFree(stop, date, startMin, endMin, { occupancy, taken, rainOut, targetTechId = null }) {
   const techId = targetTechId !== null ? targetTechId : stop.anchor.technician_id;
   const origTechId = stop.anchor.technician_id ? String(stop.anchor.technician_id) : null;
   const isCrossTech = Boolean(techId != null && String(techId) !== origTechId);
-  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  const isGrouped = isGroupedStop(stop);
   const techScoped = !(isGrouped && isCrossTech) && techScopedConfirmActive();
   if (clashesTaken(taken, techId, date, startMin, endMin, techScoped)) return false;
   const conflicts = rainOut.conflictsForTarget(
@@ -280,7 +284,7 @@ function addedDriveMinutesForSlot(stop, techId, candDate, startMin, { occupancyC
 
 function groupedOriginBlockedOnDate(stop, tech, candDate, ctx) {
   const origId = normId(stop.anchor.technician_id);
-  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  const isGrouped = isGroupedStop(stop);
   return Boolean(isGrouped && origId && normId(tech.id) !== origId && ctx.absentTechDays?.has(`${origId}:${candDate}`));
 }
 
@@ -305,7 +309,7 @@ function eligibleTechsForStop(stop, ctx) {
   const ordered = [];
   const own = origId ? pool.find((t) => String(t.id) === origId) : null;
   if (own) ordered.push(own);
-  const isGrouped = stop.memberIds.length > 1 || Boolean(stop.anchor.visit_id);
+  const isGrouped = isGroupedStop(stop);
   const groupedOrigBlocked = isGrouped && origId && !own;
   if (ctx.allowCrossTech !== false && !groupedOrigBlocked) {
     for (const tech of pool) {
@@ -683,6 +687,7 @@ function resolvePreviewDeps(conn, deps) {
     loadStopsFn: deps.loadDayStops || loadDayStops, loadGroupMembersFn: deps.loadGroupMembers || defaultLoadGroupMembers,
     loadStopAddonsFn: deps.loadStopAddons || defaultLoadStopAddons, loadReminderOffIdsFn: deps.loadReminderOffIds || loadReminderOffIds,
     withCatalogKeysFn: deps.withCatalogKeys || withCatalogKeys, loadSeriesFn: deps.loadSeries || loadSeriesRows,
+    linkedIdsFn: deps.linkedVisitIds,
     loadHoldsFn: deps.loadActiveOutdoorHolds || loadActiveOutdoorHolds,
     loadAssignableTechsFn: deps.loadAssignableTechs || defaultLoadAssignableTechs, loadTechShiftsFn: deps.loadTechShifts || loadTechShifts,
     loadAbsentTechDaysFn: deps.loadAbsentTechDays || absentTechDays,
@@ -703,6 +708,59 @@ function willMoveWholePlan(job, targetDate, seriesRow = null) {
   return Boolean(fromDate && toDate && datesMoveSeries(row, fromDate, toDate));
 }
 
+/**
+ * Linked jobs are one visit (owner 2026-12-30): gives each its `visit` and puts them next to each other in the list. Only
+ * jobs this batch has to move, of one technician at one saved home; an unreadable link leaves every job on its own.
+ */
+async function linkStops(stops, date, conn, linkedIdsFn = require('./linked-day-jobs').linkedVisitIds) {
+  if (!linkedVisitsTogetherLive()) return stops;
+  const visitIds = await linkedIdsFn(conn, [date]).catch((err) => { logger.warn(`[rain-out-batch] linked jobs not read: ${err.message}`); return new Map(); });
+  const visitOf = (stop) => {
+    const visitId = isGroupedStop(stop) || !stop.anchor.property_id ? null : visitIds.get(String(stop.anchor.id));
+    return visitId ? [visitId, stop.anchor.customer_id, stop.anchor.technician_id, stop.anchor.property_id].join('|') : null;
+  };
+  const ordered = [];
+  for (const stop of stops) {
+    if (ordered.includes(stop)) continue;
+    const key = visitOf(stop);
+    const visit = key ? stops.filter((other) => visitOf(other) === key) : [stop];
+    if (visit.length > 1) stop.visit = visit;
+    ordered.push(...visit);
+  }
+  return ordered;
+}
+
+// Linked jobs as one stop: each starts on the first whole hour after the one before it.
+function asOneStop(visit) {
+  const startsAfter = [];
+  let length = 0;
+  for (const stop of visit) {
+    startsAfter.push(Math.ceil(length / 60) * 60);
+    length = startsAfter[startsAfter.length - 1] + stop.durationMin;
+  }
+  const whole = {
+    ...visit[0], linked: true, durationMin: length,
+    memberIds: visit.flatMap((stop) => stop.memberIds),
+    dryAfterHours: Math.max(...visit.map((stop) => stop.dryAfterHours)),
+    mowingRule: visit.find((stop) => stop.mowingRule)?.mowingRule || null,
+    blockedTechIds: new Set(visit.flatMap((stop) => [...(stop.blockedTechIds || [])])),
+  };
+  return { whole, startsAfter };
+}
+
+// Both when one dry opening holds both; otherwise each is looked at by itself, as before.
+function findTogether(stop, placed, find) {
+  if (stop.visit) {
+    const { whole, startsAfter } = asOneStop(stop.visit);
+    const { target } = find(whole);
+    stop.visit.forEach((one, i) => {
+      const startMin = target ? target.startMin + startsAfter[i] : null;
+      if (target) placed.set(one, { target: { ...target, startMin, endMin: startMin + one.durationMin } });
+    });
+  }
+  return placed.get(stop) || find(stop);
+}
+
 async function packMovableStops({
   reminderOn, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
   assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
@@ -715,15 +773,16 @@ async function packMovableStops({
   const taken = [];
   const vacatedIds = new Set();
   const movable = [];
+  const placed = new Map();
   for (const stop of reminderOn) {
     const key = pointCacheKey(stop.point);
     const cached = key ? prefetched.get(key) : null;
     const hourly = cached ? cached.hourly : null;
     const alerts = cached ? cached.alerts : (readAlerts ? null : []);
-    const search = findDryTargetForStop(stop, hourly, alerts, {
+    const search = findTogether(stop, placed, (one) => findDryTargetForStop(one, hourly, alerts, {
       date, block: resolvedBlock, todayStr, nowMin, lookaheadDates, occupancy, occupancyCoords,
       taken, vacatedIds, rainOut, sourceDateClosed, assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
-    });
+    }));
     const pick = await resolvePickEligibility(stop, { isFutureDate: isTomorrow, now, rainOut, reasonCode });
     if (!search.target) {
       callList.push({
@@ -845,7 +904,7 @@ async function previewBatchRainOut({
     : new Map();
 
   const movable = await packMovableStops({
-    reminderOn: packable, date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
+    reminderOn: await linkStops(packable, date, conn, d.linkedIdsFn), date, resolvedBlock, todayStr, now, lookaheadDates, occupancy, occupancyCoords,
     assignableTechs, techShifts, absentTechDays: absentDays, techHomes, allowCrossTech,
     seriesMap, callList, readForecast: d.readForecast, readAlerts: d.readAlerts, forecastDeadlineMs: deps.forecastDeadlineMs,
     rainOut: d.rainOut, sourceDateClosed, reasonCode,
