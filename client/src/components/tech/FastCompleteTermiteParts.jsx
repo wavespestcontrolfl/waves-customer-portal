@@ -24,7 +24,8 @@ import {
 } from './FastCompleteParts';
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, slotsToShow, usePhotoSlotState } from './FastCompletePhotoSlots';
-import { CollectPayment, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { CollectPayment } from './FastCompleteReport';
+import { DEFAULT_CUSTOMER_HOME } from '../../lib/customer-home-choices';
 import { VisitCustomer } from './TalkVisitLines';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';

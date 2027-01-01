@@ -140,7 +140,8 @@ import {
 } from './FastCompleteParts';
 import { LawnSizeField } from './LawnProductLine';
 import ProductsHead from './ProductsHead';
-import { BlogPostSection, CollectPayment, DEFAULT_CUSTOMER_HOME, useBlogPostOffer } from './FastCompleteReport';
+import { BlogPostSection, CollectPayment, useBlogPostOffer } from './FastCompleteReport';
+import { DEFAULT_CUSTOMER_HOME } from '../../lib/customer-home-choices';
 import { VisitCustomer } from './TalkVisitLines';
 import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import { useLawnOutlineReuseSkip } from './OptionalOutlineReuseBanner';

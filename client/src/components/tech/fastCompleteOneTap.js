@@ -7,7 +7,8 @@ import { eachGallon, isEnteredAmount } from '../../lib/pest-sheet-rows';
 import { gallonsRecord } from '../../lib/amount-gallons';
 import { typedPatch } from '../../lib/fast-complete-voice-plan';
 import { heldByAsks } from './FastCompleteReserviceAsks';
-import { customerHomeWriterLabel, photoCaptionsOf } from './FastCompleteReport';
+import { photoCaptionsOf } from './FastCompleteReport';
+import { customerHomeWriterLabel } from '../../lib/customer-home-choices';
 import { SEND_LABEL, techTipsOf, submissionHolds } from './FastCompleteParts';
 
 export const EXTERIOR_ONLY_LANES = new Set(['mosquito', 'fire_ant']);

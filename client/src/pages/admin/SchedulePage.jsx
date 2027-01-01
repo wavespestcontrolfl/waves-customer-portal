@@ -182,7 +182,7 @@ import {
   reviewPreviewSubmitVerdict,
   reviewScheduledForOf,
 } from "../../lib/completion-review-timing";
-import { RECONCILE_LABELS, SEND_AS_IS_LABELS } from "../../lib/completionQuestionLabels";
+import { RECONCILE_LABELS, SEND_AS_IS_LABELS, completionReconcilePrompt, completionReportRulesPrompt } from "../../lib/completionQuestionLabels";
 import { completionInvoicePrediction, isCallbackVisit } from "../../lib/completion-invoice-prediction";
 import { FullFormNotBilledNote } from "../../components/schedule/InspectionNotBilledNote";
 import { sprayEvidence, sprayProductFromSelection } from "../../lib/spray-evidence";
@@ -315,7 +315,7 @@ import {
   describeCardRequestResult,
   canSendCardRequest,
 } from "../../components/schedule/cardLinkStatus";
-import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
+import { createCompletionIdempotencyKey, shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { derivePanelSkipCardState } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
@@ -1135,14 +1135,6 @@ function lawnDerivedTotal(product, areaSqft) {
   return derivedTotalAmount(product.rate, areaSqft);
 }
 
-export function createCompletionIdempotencyKey(serviceId) {
-  const randomPart =
-    window.crypto?.randomUUID?.() ||
-    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  return `complete_${serviceId}_${randomPart}`;
-}
-
-
 // completion_side_effects_running means the completion COMMITTED (the claim
 // only returns it for an attempt that already has a service_record) and the
 // server is still running its post-commit side effects — usually the
@@ -1195,20 +1187,6 @@ export function completionStatusPlan(status) {
   return "wait";
 }
 
-// The completion route's pre-submit reconciliation 409 (code
-// 'report_reconcile'): the server packs the human-readable contradictions into
-// the error string because adminFetch surfaces only message + code. Returns
-// the confirm() text, or null for any other error so the generic handler keeps
-// it. The 409 deliberately does NOT reset the idempotency key
-// (shouldResetCompletionIdempotencyKey), so a confirmed resubmit replays
-// under the same key.
-export function completionReconcilePrompt(error) {
-  if (error?.code !== "report_reconcile") return null;
-  const lead = String(error?.message || "").trim()
-    || "The report disagrees with the recorded values.";
-  return `${lead}\n\nIf you complete it anyway, the recorded values win on the report. To change it, go back and fix the fields or regenerate the AI report.`;
-}
-
 // Whether the notes still carry a generated report's titles: the two-section
 // paragraph or the four-section report (writer rules), each title on its own
 // line or written inline with its text ("WHAT WE FOUND: You mentioned…"),
@@ -1231,22 +1209,9 @@ export function shouldCaptureHandwrittenNotes({ notes, installedText = null, dra
   return text.trim() !== String(installedText || '').trim();
 }
 
-// The completion route's edit heads-up 409 (code 'report_rules_review',
-// four-section report under GATE_REPORT_WRITER_RULES): an edit added
-// something the report leaves out. Returns the confirm() text, or null for
-// any other error. Like the reconciliation 409 it keeps the idempotency key,
-// so the confirmed resubmit replays under the same key.
 // An open photo description (GATE_NOTE_BOX_PHOTOS) may hold typed or
 // dictated words not yet on the photo: Generate and Complete wait for it.
 export const PHOTO_DESCRIPTION_OPEN_ALERT = "Save or cancel the photo description first.";
-
-// This form no longer marks promises (owner 2026-12-24). A stop's packet saved
-// before that can still carry marks, so its 409 still asks (visit-closeout-packet.js).
-export function completionPromiseMarksPrompt(error) {
-  if (error?.code !== "promise_marks_changed") return null;
-  const lead = String(error?.message || "").trim();
-  return lead;
-}
 
 // A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
 async function chooseFirstAskReason(reasons, ask) {
@@ -1256,12 +1221,6 @@ async function chooseFirstAskReason(reasons, ask) {
     if (approved) return code;
   }
   return null;
-}
-
-export function completionReportRulesPrompt(error) {
-  if (error?.code !== "report_rules_review") return null;
-  const lead = String(error?.message || "").trim();
-  return `Heads-up on your edits:\n${lead}`;
 }
 
 const DEFAULT_PEST_RATING_SCALE = ["none", "very low", "low", "moderate", "elevated", "high"];

@@ -74,7 +74,8 @@ import {
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import ProductList, { ProductNote, useOpenProduct } from './ProductList';
 import ProductsHead from './ProductsHead';
-import { CollectPayment, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { CollectPayment } from './FastCompleteReport';
+import { DEFAULT_CUSTOMER_HOME } from '../../lib/customer-home-choices';
 import { VisitCustomer } from './TalkVisitLines';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';

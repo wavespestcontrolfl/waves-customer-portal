@@ -11,45 +11,13 @@ import { getAdminAuthToken } from './adminAuth';
 import { routerPath } from './adminBookmarkMeta';
 import { trackStaffImport } from './staleChunkReload';
 
-const LOADERS = {
-  schedule: [
-    () => import('../pages/admin/AdminDispatchPage'),
-    () => import('../pages/admin/DispatchPageV2'),
-  ],
-  messages: [() => import('../pages/admin/CommunicationsPageV2')],
-  quotes: [
-    () => import('../pages/admin/EstimatesPageV2'),
-    // Quotes opens on Leads, which reads that first list.
-    () => import('../pages/admin/LeadsTabs'),
-  ],
-  customers: [() => import('../pages/admin/CustomersPageV2')],
-  menu: [() => import('../pages/admin/MorePage')],
-  dashboard: [() => import('../pages/admin/DashboardPageV2')],
-  projects: [() => import('../pages/admin/ProjectsPage')],
-  timetracking: [() => import('../pages/admin/TimeTrackingPage')],
-  invoices: [() => import('../pages/admin/AdminInvoicesPage')],
-  billingRecovery: [() => import('../pages/admin/BillingRecoveryPage')],
-  payers: [() => import('../pages/admin/PayersPage')],
-  reviews: [() => import('../pages/admin/ReviewsPage')],
-  seo: [() => import('../pages/admin/SEOPage')],
-  ads: [() => import('../pages/admin/AdsPage')],
-  blog: [() => import('../pages/admin/BlogPage')],
-  agents: [() => import('../pages/admin/AgentsHubPage')],
-  knowledge: [() => import('../pages/admin/KnowledgeHubPage')],
-  inventory: [() => import('../pages/admin/InventoryPage')],
-  equipment: [() => import('../pages/admin/EquipmentPage')],
-  serviceLibrary: [() => import('../pages/admin/ServiceLibraryPage')],
-  contracts: [() => import('../pages/admin/ContractsPage')],
-  compliance: [() => import('../pages/admin/CompliancePage')],
-  newsletter: [() => import('../pages/admin/NewsletterPage')],
-  socialMedia: [() => import('../pages/admin/SocialMediaPage')],
-  referrals: [() => import('../pages/admin/ReferralsPageV2')],
-  banking: [() => import('../pages/admin/BankingPage')],
-  accounting: [() => import('../pages/admin/AccountingPage')],
-  tax: [() => import('../pages/admin/TaxPage')],
-  pricingHub: [() => import('../pages/admin/PricingHubPage')],
-  settings: [() => import('../pages/admin/SettingsPage')],
-};
+// The pages' own import() table, from pages/adminRouteLoaders.js. It is handed in, not imported: the staff frame and
+// Schedule import this file, and a file that names every page gets a new name, and is downloaded again, whenever any
+// page changes.
+let routeLoaders = {};
+export function setAdminRouteLoaders(loaders) {
+  routeLoaders = loaders;
+}
 
 const ROUTE_PRELOAD_KEYS = new Map([
   ['/admin/dispatch', 'schedule'],
@@ -106,13 +74,14 @@ const ROUTE_PRELOAD_KEYS = new Map([
   ['/admin/settings', 'settings'],
 ]);
 
-const DAILY_TAB_KEYS = ['schedule', 'messages', 'quotes', 'customers', 'menu'];
+// The phone tabs, then what a tap on a stop opens (SchedulePage.jsx), which Schedule's first view does without.
+const DAILY_TAB_KEYS = ['schedule', 'messages', 'quotes', 'customers', 'menu', 'stopSheets'];
 
 const preloaded = new Set();
 // Each loaded page's own reader for its first list (`warmTab`), for the phone tabs.
 const loaded = new Map();
 
-function runLoaders(key, loaders = LOADERS) {
+function runLoaders(key, loaders = routeLoaders) {
   if (!key || preloaded.has(key)) return false;
   const fns = loaders[key];
   if (!fns?.length) return false;
@@ -154,7 +123,7 @@ export function preloadAdminRouteForPath(pathname, options = {}) {
   const {
     hasToken = () => Boolean(getAdminAuthToken()),
     isMobile = typeof window !== 'undefined' && window.innerWidth < 768,
-    loaders = LOADERS,
+    loaders = routeLoaders,
   } = options;
   if (!hasToken()) return null;
   const key = routePreloadKeyForPath(pathname, { isMobile });
@@ -183,7 +152,7 @@ export function scheduleDailyAdminPrefetch(options = {}) {
     hasToken = () => Boolean(getAdminAuthToken()),
     nav = typeof navigator !== 'undefined' ? navigator : null,
     win = typeof window !== 'undefined' ? window : null,
-    loaders = LOADERS,
+    loaders = routeLoaders,
     timeoutMs = 1500,
   } = options;
   if (!win || !hasToken() || !canIdlePrefetch(nav)) return () => {};

@@ -75,7 +75,7 @@ import {
   SEND_LABEL,
 } from './FastCompleteParts';
 import LawnProductLine from './LawnProductLine';
-import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { DEFAULT_CUSTOMER_HOME } from '../../lib/customer-home-choices';
 import { initialCustomerHomeOf } from './SameDrivewayParts';
 import { VisitCustomer } from './TalkVisitLines';
 import { ProductSlides } from './ProductList';

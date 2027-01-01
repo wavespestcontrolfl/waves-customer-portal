@@ -3,6 +3,7 @@ import react from '@vitejs/plugin-react';
 import { fieldViewAssetsPlugin, adminCoreBuildAssetsPlugin } from './src/lib/fieldViewAssets.js';
 import { customerBuildAssetsPlugin } from './src/lib/customerBuildAssets.js';
 import { stylesheetRetryPlugin } from './src/lib/stylesheetRetry.js';
+import { appSharedGroup } from './src/lib/appSharedChunk.js';
 
 // Stable entry-vendor chunk boundary: isolates core React + React Router into
 // an immutable vendor-react chunk so routine deploys shrink the busted entry
@@ -208,7 +209,12 @@ export default defineConfig({
     chunkSizeWarningLimit: 2000,
     rollupOptions: {
       output: {
-        manualChunks: matchVendorChunk,
+        codeSplitting: {
+          groups: [
+            { name: matchVendorChunk, priority: 2 },
+            appSharedGroup(fileURLToPath(new URL('./index.html', import.meta.url))),
+          ],
+        },
       },
     },
     // Ensure @rollup/plugin-commonjs also processes the linked CJS package

@@ -11,7 +11,7 @@ import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { ProductWarningsProvider } from '../ProductWarnings';
 import { prepareCompletionPhoto } from '../../lib/completion-photo';
 import { clearGuidedPhotoQueue, saveGuidedPhoto } from '../../lib/photo-local-queue';
-import { DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
+import { DEFAULT_CUSTOMER_HOME } from '../../lib/customer-home-choices';
 import serverSlots from '../../../../server/config/tree-shrub-photo-slots.js';
 
 const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);

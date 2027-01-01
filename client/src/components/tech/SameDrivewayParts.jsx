@@ -1,10 +1,12 @@
 // client/src/components/tech/SameDrivewayParts.jsx
 // Same-Driveway Tech Flow (PR 1B): BackgroundHoldStrip
 // and Customer-home-only carry-over helper.
-import { useEffect, useRef, useState } from 'react';
+import { Suspense, useEffect, useRef, useState } from 'react';
 import { computeSecondsLeft } from '../../hooks/useUndoSendStage';
+import { lazyPanel } from '../LazyPanel';
 import { cn } from '../ui';
-import FinishedVisitSheet from './FinishedVisitSheet';
+
+const FinishedVisitSheet = lazyPanel(() => import('./FinishedVisitSheet'), { dialog: 'Visit complete' });
 
 // `name`: the customer the finished stop was for, on the Schedule; Today names the service.
 function holdLabel({ hold, name, sec, failed, committing }) {
@@ -86,7 +88,11 @@ export function BackgroundHoldStrip({ holds, onOpenService, onCancelHold = null,
           cancelling={cancellingId === h.serviceId}
         />
       )))}
-      {opened && <FinishedVisitSheet hold={opened} request={request} onClose={() => setOpenId(null)} onDone={() => { setOpenId(null); onDone?.(opened.serviceId); }} />}
+      {opened && (
+        <Suspense fallback={null}>
+          <FinishedVisitSheet hold={opened} request={request} onClose={() => setOpenId(null)} onDone={() => { setOpenId(null); onDone?.(opened.serviceId); }} />
+        </Suspense>
+      )}
     </section>
   );
 }
