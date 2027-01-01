@@ -6009,7 +6009,7 @@ function translateV2CallToV1Input(profile, selectedServices, options) {
     };
   }
   if (sel.has('POWDERPOST_BEETLE')) addBeetleServices(services, o);
-  [['FIRE_ANT', 'fireAnt', o.fireAntAreaSqFt], ['TICK_CONTROL', 'tickControl', o.tickAreaSqFt]]
+  [['FIRE_ANT', 'fireAnt', o.fireAntAreaSqFt], ['TICK_CONTROL', 'tickControl', o.tickAreaSqFt], ['BED_WEED_CONTROL', 'bedWeedControl', o.bedWeedAreaSqFt]]
     .filter(([token]) => sel.has(token))
     .forEach(([, key, areaSqFt]) => { services[key] = { areaSqFt }; });
   if (sel.has('PRESLAB')) {

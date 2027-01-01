@@ -549,7 +549,7 @@ const LANE_TITLES = {
   mosquito_misting_install: 'Misting install',
   plugging: 'Plugging',
   lawn_soil_test: 'Soil test',
-  area_addon_bed_pre_emergent: 'Bed pre-emergent',
+  area_addon_bed_pre_emergent: 'Bed weeds',
   area_addon_fire_ant_yard: 'Fire ant yard',
   area_addon_hardscape_weed: 'Hard-surface weed',
   area_addon_lawn_insect_preventive: 'Lawn insect preventive',

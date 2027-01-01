@@ -736,10 +736,11 @@ async function buildHeldLawnGuidance(dbh, svc, summary, rounds) {
 
 async function applyLawnGuidanceLimits(svc, serviceDate, shaped) {
   const LimitChecker = require('./application-limits');
+  const lawnReads = new Map();
   for (const entry of shaped) {
     if (!entry.fixed || !entry.productId) continue;
     const limits = await LimitChecker.checkLimits(svc.customer_id, entry.productId, serviceDate, undefined, {
-      propertyId: svc.property_id || null, excludeScheduledServiceId: svc.id, service: svc,
+      propertyId: svc.property_id || null, excludeScheduledServiceId: svc.id, service: svc, lawnReads,
     });
     const violations = [
       ...(limits.blocks || []).map((v) => ({ severity: 'block', type: v.type || null, message: cleanText(v.message || v.description, 200) })),

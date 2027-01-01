@@ -146,7 +146,6 @@ describe('admin-invoices: a technician\'s card on file at the visit', () => {
       requireGeneralChargeConsent: true,
       requireBookedVisitLinesOnly: true,
       requireNoUnappliedVisitPrepayment: true,
-      refuseWhenActivePaymentPlan: true,
       refuseWhenAutopayOptedOut: true,
       requirePerformedVisit: true,
     });

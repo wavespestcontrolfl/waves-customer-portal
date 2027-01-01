@@ -138,6 +138,7 @@ async function loadCatalogAndLimits(visit, candidates, visitDate) {
   const limitBlockedReasons = new Map();
   try {
     const catalogIdByKey = buildCatalogIdMap(await db('products_catalog').where({ active: true }).select('id', 'name'));
+    const lawnReads = new Map();
     for (const c of candidates) {
       const productId = catalogIdByKey.get(c.key);
       const spec = SIGNED_SPOT_ALLOWLIST[c.key];
@@ -146,6 +147,7 @@ async function loadCatalogAndLimits(visit, candidates, visitDate) {
         propertyId: visit.property_id || null,
         excludeScheduledServiceId: visit.id,
         proposed: { ratePer1000: spec.ratePer1k, unit: spec.rateUnit },
+        lawnReads,
       });
       if (check?.allowed === false || check?.blocks?.length) {
         limitBlockedReasons.set(c.key, check.blocks?.[0]?.message || 'Blocked by annual property application limit.');

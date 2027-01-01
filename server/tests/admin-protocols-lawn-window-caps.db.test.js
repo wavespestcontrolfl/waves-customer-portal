@@ -10,7 +10,7 @@ jest.mock('../middleware/admin-auth', () => ({
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
-const CAPPED = ['Celsius WG', 'Certainty Turf Herbicide', 'Blindside Herbicide', 'Arena 50 WDG'];
+const CAPPED = ['Celsius WG', 'Certainty Turf Herbicide', 'Blindside Herbicide', 'Arena 50 WDG', 'Dylox 420 SL T&O Insecticide'];
 
 describeDb('GET /lawn/window carries the v13 count caps', () => {
   const saved = process.env.GATE_LAWN_V13;

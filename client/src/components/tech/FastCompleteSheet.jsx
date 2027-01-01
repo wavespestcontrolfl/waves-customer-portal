@@ -127,7 +127,7 @@ import { afterSaid, gallonsRecord, typedOver } from '../../lib/amount-gallons';
 import { blankRows, eachGallon, inOneUnit, insideSprayRows, pestTankOf, shownStrength, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import ValueRow from './ValueRow';
-import { addOnRowsHold, seedAddOnRows } from '../../lib/area-addon-report-rows';
+import { addOnRowsHold, isAddOnRow, seedAddOnRows, withSpotSprays } from '../../lib/area-addon-report-rows';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
 import { keepsClassicCompleteSheet } from '../../lib/classic-complete-sheet';
 import FastCompleteReserviceAsks, { heldByAsks, useReserviceAsks, withAsksHold } from './FastCompleteReserviceAsks';
@@ -1015,12 +1015,13 @@ function useBaitRows({ ctx, serviceType, lane, setRows, removedIdsRef }) {
 // sets how much and how.
 export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo = null, areaAddOnOwn = null } = {}) {
   const startRow = (product) => ({ ...productRow(product, { serviceType, added: true, lane }), ...mixFor(product, ctx) });
-  const [rows, setRows] = useDraftRows('rows', () => hydrateProductRowsFromUndo(
+  const [savedRows, setRows] = useDraftRows('rows', () => hydrateProductRowsFromUndo(
     [...ctx.rows, ...seedAddOnRows(areaAddOnOwn, ctx.products, (product) => productRow(product, { serviceType, lane }))],
     restoredFromUndo,
     ctx.products,
     startRow,
   ), { products: ctx.products, build: startRow });
+  const rows = useMemo(() => withSpotSprays(areaAddOnOwn, savedRows), [areaAddOnOwn, savedRows]);
   const [editingId, setEditingId] = useState(null);
   const removedIdsRef = useDraftRef('removedRows', () => new Set());
   const commonById = useMemo(() => new Map(ctx.commonProducts.map((common) => [String(common.productId), common])), [ctx.commonProducts]);
@@ -3096,7 +3097,7 @@ function ProductsSection({
           editor={(row) => {
             if (row.added) return addedEditorFor(row);
             // An add-on's total follows its area and rate (AreaAddOnAmounts), so its line has no amount of its own.
-            if (isChemicalAreaAddOnKey(row.lane)) return null;
+            if (isAddOnRow(row)) return null;
             const tank = pestTankOf(rows, row);
             return tank ? <TankGallons tank={tank} rows={rows} locked={locked} onScale={scaleRows} /> : amountRowFor(row);
           }}

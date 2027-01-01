@@ -50,6 +50,15 @@ function governedVisit(serviceKey) {
   return { facts, productName: hints[0] || null };
 }
 
+// The ids of the sprays an add-on's card allows beside its governed product (bed weeds: the spot spray of weeds already up).
+// Such a row is a plain application: no governed rate, and never the add-on's own record. Reads only for an add-on that lists any.
+async function spotSprayIds(knex, serviceKeys, { catalog = null } = {}) {
+  const names = serviceKeys.flatMap((key) => governedVisit(key)?.facts.spotSprayProducts || []);
+  if (!names.length) return new Set();
+  const rows = catalog || await loadProductCatalog(knex);
+  return new Set(names.flatMap((name) => resolveProductIn(name, rows).ids).map(String));
+}
+
 // The catalog service key of the add-on a matched protocol visit belongs to (a booking whose snapshot carries no key), or null.
 function addOnKeyOfVisit(visit) {
   const rule = MATCH_RULES.find((r) => r.programKey === 'area_addon' && r.visit === visit?.visit);
@@ -175,8 +184,11 @@ async function areaAddOnFeed(knex, byVisit, serviceRows = []) {
   const attached = [...byVisit.values()].flat().filter((entry) => isGoverned(entry.key));
   if (!ownRows.length && !attached.length) return own;
   let resolved = null;
+  let sprays = new Set();
   try {
-    resolved = await resolveGovernedProducts(knex, [...ownRows.map(([, key]) => key), ...attached.map((entry) => entry.key)]);
+    const catalog = await loadProductCatalog(knex);
+    sprays = await spotSprayIds(knex, ownRows.map(([, key]) => key), { catalog });
+    resolved = await resolveGovernedProducts(knex, [...ownRows.map(([, key]) => key), ...attached.map((entry) => entry.key)], { catalog });
   } catch (err) {
     logger.warn(`[area-addon-governed-rate] governed product lookup failed: ${err.message}`);
   }
@@ -188,6 +200,8 @@ async function areaAddOnFeed(knex, byVisit, serviceRows = []) {
       key, governed: feedRate(key, { grassType: sold?.grassType || null, resolution: resolutionOf(key) }),
       // The square feet the estimate sold it for: what the sheet starts its treated area at.
       ...(Number(sold?.areaSqFt) > 0 && { areaSqFt: Number(sold.areaSqFt) }),
+      // The sprays its card allows beside that product: the sheet takes their amount only, as the closeout does.
+      ...(sprays.size && governedVisit(key)?.facts.spotSprayProducts && { spotSprayIds: [...sprays] }),
     });
   }
   return own;
@@ -203,7 +217,7 @@ const productRowKey = (product) => `${product?.productId}|${typeof product?.area
  * key. A tag is accepted only when that add-on is actually on the visit (the visit's own service or a
  * scheduled_service_addons row) and is a chemical add-on; anything else is dropped, so a client cannot
  * name an add-on the visit does not carry. On a visit whose own service is a chemical add-on, an untagged
- * row is that add-on's. The attached add-on rows are read only when a submitted row claims an add-on other
+ * row is that add-on's, unless it is a spot spray its card allows (spotSprayIds). The attached add-on rows are read only when a submitted row claims an add-on other
  * than the visit's own; a visit that is not an add-on and whose rows claim none runs no query (every ordinary
  * completion). Never throws: a read that was needed and failed marks the map `unreadable`, and a FRESH
  * completion refuses to go on (requireAddOnActuals), because an empty map from a failed read looks like a
@@ -212,16 +226,17 @@ const productRowKey = (product) => `${product?.productId}|${typeof product?.area
 async function resolveApplicationAddOnTags(knex, svc, products) {
   const tags = new Map();
   const own = ownAreaAddOnKey(svc);
-  const list = Array.isArray(products) ? products : [];
-  const claimsOther = list.some((p) => p && typeof p.areaAddOnKey === 'string' && p.areaAddOnKey !== own);
+  const list = (Array.isArray(products) ? products : []).filter((p) => p && p.productId);
+  const claimsOther = list.some((p) => typeof p.areaAddOnKey === 'string' && p.areaAddOnKey !== own);
   if (!own && !claimsOther) return tags;
   try {
     const attached = claimsOther ? (await areaAddOnKeysByVisit(knex, [svc?.id])).get(String(svc?.id)) || [] : [];
     const onVisit = new Set([own, ...attached].filter((key) => key && isGoverned(key)));
     if (!onVisit.size) return tags;
     const ownChemical = own && onVisit.has(own) ? own : null;
+    const sprays = await spotSprayIds(knex, [...onVisit]);
     for (const p of list) {
-      if (!p || !p.productId) continue;
+      if (sprays.has(String(p.productId))) continue;
       const claimed = typeof p.areaAddOnKey === 'string' ? p.areaAddOnKey : null;
       const tag = claimed && onVisit.has(claimed) ? claimed : ownChemical;
       if (tag) tags.set(productRowKey(p), tag);

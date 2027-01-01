@@ -22,8 +22,9 @@ const { V13_VERSION, NAMES: N } = require('../models/migrations/20261005120000_l
     const all = await rows();
     for (const name of migration.PRODUCTS) {
       const live = all.filter((row) => row.product_name === name && !retired(row));
-      expect(live.length).toBeGreaterThan(0);
-      expect([name, ...new Set(live.map((row) => Number(row.carrier_gal_per_1000)))]).toEqual([name, 2]);
+      // Tetrino left the program on 2027-01-01 (migration 20270101090000), so it has no live row.
+      const gallons = name === N.TET ? [] : [2];
+      expect([name, ...new Set(live.map((row) => Number(row.carrier_gal_per_1000)))]).toEqual([name, ...gallons]);
     }
     const mixed = new Set(all.filter((row) => row.product_name === N.CER && !retired(row)).map((row) => row.lawn_protocol_window_id));
     for (const row of all.filter((one) => one.product_name === N.CEL && !retired(one))) {
@@ -34,7 +35,7 @@ const { V13_VERSION, NAMES: N } = require('../models/migrations/20261005120000_l
   test('only a live row at 1 changes: a retired row, another number and every other product stay; a second run writes nothing', async () => {
     await setAll(1);
     const before = await rows();
-    const kept = before.find((row) => row.product_name === N.TET && !retired(row));
+    const kept = before.find((row) => ours(row) && !retired(row));
     await trx('lawn_protocol_products').where({ id: kept.id }).update({ carrier_gal_per_1000: 3 });
     const logged = await audits();
     await migration.up(trx);

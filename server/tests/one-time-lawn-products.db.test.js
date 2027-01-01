@@ -89,7 +89,7 @@ run('the job card of a one-time lawn visit', () => {
     expect(feeding.visitNotes.join()).toMatch(/No N or P/);
     const insects = await steps('pest', '2027-06-14');
     expect(insects.lawn).toMatchObject({ ways: [], weeds: null });
-    expect(seen(insects)).toEqual(['Chinch bugs', 'Mole crickets', 'Red, sticky blades']);
+    expect(seen(insects)).toEqual(['Chinch bugs', 'Mole crickets', 'Grubs', 'Fire ant mounds', 'Red, sticky blades']);
     const fungus = await steps('fungicide');
     expect(fungus.lawn).toMatchObject({ ways: [], weeds: null });
     expect(seen(fungus)).toEqual(['Large patch']);

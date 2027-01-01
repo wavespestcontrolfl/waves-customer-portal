@@ -64,7 +64,7 @@ test('a tool added to Equipment by the name it was ordered by is no longer missi
 
 test('a kit key counts whatever the row is called', async () => {
   mockTables.equipment = [{ name: 'Green one', kit_key: 'hand_spreader' }];
-  expect((await toolsOf('mole-cricket'))[0].missing).toBeUndefined();
+  expect((await toolsOf('american-cockroach'))[0].missing).toBeUndefined();
 });
 
 test('one on the Order list says so, and a technician is not told who else asked', async () => {

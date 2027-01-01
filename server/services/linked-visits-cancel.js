@@ -118,7 +118,7 @@ async function textGroups(jobs, notice = []) {
   return [...groups.values()];
 }
 
-async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, notifyCustomer, notes }) {
+async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, notifyCustomer, notes, stillTrue }) {
   const { transitionJobStatus, nextClaimTs } = require('./job-status');
   const tokens = new Map(groups.flatMap((ids) => { const token = nextClaimTs(); return ids.map((one) => [one, token]); }));
   return db.transaction(async (trx) => {
@@ -130,7 +130,7 @@ async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, not
     if (!jobs.length || jobs.length !== tokens.size || jobs.some((j) => !tokens.has(j.id)) || !ownsAll(req, jobs)) throw refuse(LIST_CHANGED);
     // The fee as it stands with the jobs held, not as it stood when the window opened.
     const fees = await feesByHome(jobs, id, new Date());
-    if (stampOf(jobs, fees) !== stamp) throw refuse(LIST_CHANGED);
+    if (stampOf(jobs, fees) !== stamp || !(await stillTrue(trx))) throw refuse(LIST_CHANGED);
     // Nothing due now is nothing due later, whatever changes before the fee step runs.
     const asked = fees.filter((fee) => fee.terms !== NOTHING_DUE);
     const owing = asked.map((fee) => fee.id).filter((one) => !waived.includes(one));
@@ -246,9 +246,10 @@ async function doneBefore(req, id, stamp, waived) {
 
 /**
  * POST /admin/dispatch/:serviceId/cancel-together. Returns { ids, notice }; throws code 'jobs_changed' and changes nothing
- * when the jobs are no longer the ones shown.
+ * when the jobs are no longer the ones shown. `stillTrue(trx)`: what else a card promised (Ask Waves: no bill, no fee), asked
+ * with the jobs locked.
  */
-async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeFor }) {
+async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeFor, stillTrue = async () => true }) {
   if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw refuse(LIST_CHANGED);
   const waived = Array.isArray(waiveFeeFor) ? waiveFeeFor : [];
   if (req.body?.waiveCardHoldFee === true && !waived.length) throw refuse(LIST_CHANGED); // waived, without saying for which job
@@ -261,7 +262,7 @@ async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeF
   if (!jobs.length) throw refuse(LIST_CHANGED);
   const groups = await textGroups(jobs);
   const done = await cancelInOneTransaction({
-    req, id, stamp, waived, groups, day: jobs[0], notifyCustomer, notes,
+    req, id, stamp, waived, groups, day: jobs[0], notifyCustomer, notes, stillTrue,
   });
   // The jobs are cancelled by now: a failed text never keeps the fee, the tracker and the records from being finished.
   const notice = await tellCustomer(groups, done.tokens, notifyCustomer !== false).catch((err) => {

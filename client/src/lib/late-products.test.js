@@ -53,6 +53,10 @@ test.each([
   ['completed', 'Lawn Care Service', '2026-09-30', false],
   ['confirmed', 'Lawn Care Service', '2026-12-21', false],
   ['completed', 'Pest Inspection', '2026-12-21', false],
+  ['completed', 'Bee / Wasp Nest Removal Service', '2026-10-04', true],
+  ['confirmed', 'Bee / Wasp Nest Removal Service', '2026-10-04', false],
+  ['completed', 'Bee / Wasp Nest Removal Service', '2026-09-25', false],
+  ['completed', 'Mud Dauber Nest Removal Service', '2026-10-04', false],
   ['completed', 'Mosquito Service', '2026-12-21', false],
 ])('%s %s on %s may have products: %s', (status, serviceType, scheduledDate, expected) => {
   expect(mayHaveProducts({ status, serviceType, scheduledDate })).toBe(expected);

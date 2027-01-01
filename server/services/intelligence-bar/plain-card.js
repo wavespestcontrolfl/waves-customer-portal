@@ -88,6 +88,7 @@ const COVERED = {
   add_customer: /^(Adds |Phone |Email |Address |Note: |The office is told)/,
   book_visit: /^(Books |At |Starts |Repeats |Price per visit|Visit note|The customer gets|Check: )/,
   change_my_cart: /^(Puts |Changes |Takes |Nothing is ordered yet)/,
+  change_linked_visits: /^(For |Cancels |Moves |Only these visits|One message|No text)|The move still saves/,
   cancel_my_visit: /^(Cancels |Skips |On |A late-cancel|The late-cancel|\$[\d,.]+ late-cancel|Next visit|Note: |No text goes|The customer|The admins)/,
   change_visit_price: /^(Changes |On |Price: |Reason: |Only this visit|The admins)/,
   take_visit_payment: /^(Charges |Records |Paid with|Bill: |Card fee|Account credit used|The customer gets|No receipt|The admins)/,
@@ -365,6 +366,21 @@ WORDS.order_my_cart = ({ preview: card }) => card.preview === true && {
   rows: [...card.products.map((product, i) => ({ label: `Product ${i + 1}`, value: product })), { label: 'Pick up at', value: card.branch }],
   lines: [`${require('./tech-cart-action').cartActions.whoBuys(card)}.`],
   button: card.buys ? 'Order' : 'Ask', done: card.buys ? 'It is on its way to the store.' : 'The office has it.', not_done: 'Nothing was sent.', says: card.buys ? ['undo'] : [],
+};
+WORDS.change_linked_visits = ({ preview: card }) => {
+  if (card.linked_visits !== true) return null;
+  const { howMany } = require('./linked-visits-tools');
+  const cancel = card.action === 'cancel';
+  const all = howMany(card.jobs);
+  const where = (job) => (cancel ? [slot(card.day, job.start), job.place].filter(Boolean).join(', ') : `${slot(card.day, job.start)} to ${slot(card.new_day, job.new_start)}`);
+  return {
+    title: `${cancel ? 'Cancel' : 'Move'} ${all} for ${card.customer_name}?`,
+    rows: card.jobs.map((job) => ({ label: job.service, value: where(job) })),
+    lines: [card.texts ? `${first(card.customer_name)} gets a message about ${all}. A job that tells someone else gets its own.` : `No text goes to ${first(card.customer_name)}.`, !cancel && card.plan && 'Only these visits move. Later visits of the plan stay.'],
+    warnings: (card.overlaps || []).map((text) => `${text}. The move still saves.`),
+    button: `${cancel ? 'Cancel' : 'Move'} ${all}`, done: cancel ? 'The visits are canceled.' : 'The visits are moved.',
+    not_done: cancel ? 'Nothing was canceled.' : 'Nothing moved.', says: ['contact', (card.overlaps || []).length && 'overlap'],
+  };
 };
 WORDS.cancel_my_visit = ({ preview: card }) => card.preview === true && {
   title: `${card.skip ? 'Skip' : 'Cancel'} ${first(card.name)}'s ${visitName(card.service)}?`,

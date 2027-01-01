@@ -506,6 +506,7 @@ function overrideLinePrice(item, price, reason, { additive = false } = {}) {
 }
 
 const { applyAllLinePriceOverrides } = require('./line-price-raises');
+const bedWeedPlan = require('./bed-weed-plan');
 const {
   operatorInput,
   allowedServiceSpecificCredits,
@@ -3192,9 +3193,8 @@ function generateEstimate(rawInput, opts) {
     }));
     lineItems.push(result);
   }
-  // Recurring spot-foam termite program. Standalone recurring line: priced by
-  // cadence multiplier, NOT added to activeServiceKeys (no WaveGuard tier) and
-  // excluded from the bundle % discount via WAVEGUARD.excludedFromPercentDiscount.
+  // Recurring spot-foam termite program. Standalone recurring line: priced by cadence multiplier, NOT added to activeServiceKeys
+  // (no WaveGuard tier) and excluded from the bundle % discount via WAVEGUARD.excludedFromPercentDiscount.
   // Owner directive (2026-06-25): unlike other commercial services (which route
   // to a manual quote via the safety gate), recurring foam is auto-priced at the
   // cadence rate for commercial too — the feature was requested by commercial
@@ -3203,12 +3203,10 @@ function generateEstimate(rawInput, opts) {
   if (foamRecurringService) {
     const foamRecOptions = serviceOptions(foamRecurringService);
     const hasFoamRecPointsKey = Object.prototype.hasOwnProperty.call(foamRecOptions, 'points');
-    const result = safeFoamEstimateLine('foam_recurring', 'Recurring Termite Foam Service', hasFoamRecPointsKey, foamRecOptions.points, (pts) => priceRecurringFoam(pts, {
+    lineItems.push(safeFoamEstimateLine('foam_recurring', 'Recurring Termite Foam Service', hasFoamRecPointsKey, foamRecOptions.points, (pts) => priceRecurringFoam(pts, {
       cadence: foamRecOptions.cadence || foamRecOptions.frequency,
       knobs: input.foamRecurringPricingKnobs && typeof input.foamRecurringPricingKnobs === 'object' ? input.foamRecurringPricingKnobs : undefined,
-    }));
-    lineItems.push(result);
-    // foam_recurring does NOT add to activeServiceKeys for tier determination
+    })));
   }
   if (services.stinging && !useCommercialManualQuote(services.stinging, 'pest_control', { scopedOneTime: true })) {
     const memberWaspDecision = resolveMemberFreeTier1WaspDecision(input, activeServiceKeys, propertyIsCommercial);
@@ -3586,6 +3584,8 @@ function generateEstimate(rawInput, opts) {
     rodentPostureReplay && rodentPostureReplay.tierQualifier !== false && tierServiceKeys.includes('rodent_bait')
       ? { assumeQualifying: ['rodent_bait'] }
       : undefined);
+  // Priced here because its price already includes the tier %, so every reader after this sees a fixed plan price.
+  lineItems.push(...bedWeedPlan.planLines(services.bedWeedControl, input.bedWeedPlanKnobs, useCommercialManualQuote, waveGuardTier.discount));
 
   // ── 5. Apply discounts to each line item ───────────────────
   // paymentMethod is no longer a pricing input (ACH discount retired in an
