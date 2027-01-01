@@ -15,7 +15,7 @@ const {
 
 describe('lawn-diagnostic prompt v0.5 naming gate', () => {
   test('prompt version is bumped to v0.7 (RESULT TIMING now generated from the expectation rows)', () => {
-    expect(PROMPT_VERSION).toBe('lawn-diagnostic-v0.7');
+    expect(PROMPT_VERSION).toBe('lawn-diagnostic-v0.8');
   });
 
   test('perception prompt observes only — it forbids naming/concluding a cause', () => {
