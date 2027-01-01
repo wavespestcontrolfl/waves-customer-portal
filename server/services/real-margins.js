@@ -31,7 +31,7 @@ const { currentServiceName, legacyCatalogName } = require('../config/service-nam
 const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
-const { emptyPaidTime, marginHour } = require('./margin-goals');
+const { crewOf, emptyPaidTime, marginHour } = require('./margin-goals');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { causesOf } = require('./corrects-visit');
@@ -148,13 +148,12 @@ async function uncostedByRecord(db, rows) {
 }
 
 /** Today's cost card of every technician in the visits, or the owner's card for one who has none. No cards, so no Yours column, while job costing has them switched off. */
-async function cardsByTechnician(db, technicianIds, today) {
+async function cardsByTechnician(db, technicianIds, today, crew) {
   if (!featureGates.techCostRatesLive()) return new Map();
-  const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
-  const owner = await resolveOwnerTechnician(db);
-  const fallback = owner.id ? await loadVisitRates(db, owner.id, today) : null;
+  const [owner, book] = [await crew.owner(), await crew.book()];
+  const fallback = owner.id ? await loadVisitRates(db, owner.id, today, book) : null;
   const cards = new Map();
-  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today)) || fallback);
+  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today, book)) || fallback);
   return cards;
 }
 
@@ -438,9 +437,9 @@ async function plansOf(db, rows) {
   ]);
 }
 
-/** Every finished visit between two days, priced on both bases. */
-/** `buyerOnly`: no Yours column, so no cost card is read. */
-async function pricedVisits(db, from, to, { buyerOnly = false } = {}) {
+/** Every finished visit between two days, priced on both bases. `buyerOnly`: for the buyer's margin and nothing else, so what only Yours, the plan or
+ * the product lists need is not read. */
+async function pricedVisits(db, from, to, { buyerOnly = false, crew = crewOf(db) } = {}) {
   // A row typed in by hand can hold anything in its product list.
   const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
   const buyerRate = await marginHour(db);
@@ -450,11 +449,11 @@ async function pricedVisits(db, from, to, { buyerOnly = false } = {}) {
     rateOn,
     drives: drivesByVisit(legs, rows),
     stops: stopsByVisit(legs, rows, rateOn),
-    uncosted: await uncostedByRecord(db, rows),
+    uncosted: buyerOnly ? new Map() : await uncostedByRecord(db, rows),
     fees: await feesByVisit(db, rows),
-    cards: buyerOnly ? new Map() : await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
-    plans: await plansOf(db, rows),
-    supplies: new Set(await db('products_catalog').whereRaw("LOWER(TRIM(category)) = 'supplies'").pluck('id')),
+    cards: buyerOnly ? new Map() : await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to, crew),
+    plans: buyerOnly ? new Map() : await plansOf(db, rows),
+    supplies: new Set(buyerOnly ? [] : await db('products_catalog').whereRaw("LOWER(TRIM(category)) = 'supplies'").pluck('id')),
   };
   return { buyerRate, visits: rows.map((row) => priceVisit(row, context)) };
 }
@@ -462,7 +461,8 @@ async function pricedVisits(db, from, to, { buyerOnly = false } = {}) {
 async function readMargins(db, months, now) {
   const list = monthsBetween(now, months);
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
-  const { buyerRate, visits } = await pricedVisits(db, from, to);
+  const crew = crewOf(db);
+  const { buyerRate, visits } = await pricedVisits(db, from, to, { crew });
   const catalog = await catalogOf(db, visits, now);
   const causes = await causeVisits(db, visits);
   const [placed, rest] = [true, false].map((known) => visits.filter((visit) => causes.has(visit.visitId) === known));
@@ -493,7 +493,7 @@ async function readMargins(db, months, now) {
     total,
     office: await officeLine(db, visits, from, buyerRate),
     ads: await adLines(db, from, to),
-    ...(featureGates.marginGoalsLive() && { emptyTime: await emptyPaidTime(db, { from, now }) }),
+    ...(featureGates.marginGoalsLive() && { emptyTime: await emptyPaidTime(db, { from, now, crew }) }),
     leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free], returned: figures(placed, buyerRate) }),
   };

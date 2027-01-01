@@ -10,13 +10,18 @@
 const featureGates = require('../config/feature-gates');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
-const { computeOpenTime } = require('./open-time');
+const { computeOpenTime, readClockRows } = require('./open-time');
 const { loadCardBook, loadVisitRates } = require('./tech-cost-rates');
 
 const GOAL_HOUR = 45; // owner 2027-01-01
 const FILLED = 36 / 40;
 
 const marginHour = async (db) => (featureGates.marginGoalsLive() ? GOAL_HOUR : resolveConfiguredLaborRate(db, { preferPricingConfig: true }));
+
+const once = (read) => { let found; return () => (found ||= read()); };
+
+/** The owner and the cost cards, each read once however many parts of a screen need them, and not at all when none does. */
+const crewOf = (db) => ({ owner: once(() => require('./ops-buyer-metrics').resolveOwnerTechnician(db)), book: once(() => loadCardBook(db)) });
 
 const NO_HOURS = { reason: 'No clocked hours yet' };
 
@@ -30,23 +35,22 @@ function emptyHoursOf(onTheClock, clocked, rates) {
 }
 
 /** Empty paid time of the hired technicians: { paidHours, emptyHours, cost }, or the reason it is not known. The owner's own day is not paid. */
-async function emptyPaidTime(db, { from, now = new Date() }) {
-  const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
+async function emptyPaidTime(db, { from, now = new Date(), crew = crewOf(db) }) {
   const to = etDateString(addETDays(parseETDateTime(`${etDateString(now)}T12:00`), -1)); // today is not over
-  const clocked = await db('time_entry_daily_summary').whereBetween('work_date', [from, to]).where('total_shift_minutes', '>', 0)
-    .groupBy('technician_id').select('technician_id').count('* as days');
-  if (!clocked.length) return NO_HOURS;
-  const owner = await resolveOwnerTechnician(db);
+  const clockRows = await readClockRows(db, from, to);
+  const clocked = Map.groupBy(clockRows.filter((row) => Number(row.total_shift_minutes) > 0), (row) => row.technician_id);
+  if (!clocked.size) return NO_HOURS;
+  const owner = await crew.owner();
   if (!owner.id) return { reason: 'No technician is marked as the owner' };
-  const hired = clocked.filter((row) => row.technician_id !== owner.id);
+  const hired = [...clocked].filter(([id]) => id !== owner.id);
   if (!hired.length) return NO_HOURS;
-  const book = await loadCardBook(db);
-  const { days } = await computeOpenTime(db, { from, to, book });
+  const book = await crew.book();
+  const { days } = await computeOpenTime(db, { from, to, book, clockRows });
   const onTheClock = Map.groupBy(days.filter(({ paidSource }) => paidSource === 'clock'), (day) => day.technicianId);
-  const each = await Promise.all(hired.map(async ({ technician_id: id, days: clockedDays }) => emptyHoursOf(onTheClock.get(id) || [], Number(clockedDays), await loadVisitRates(db, id, to, book))));
+  const each = await Promise.all(hired.map(async ([id, own]) => emptyHoursOf(onTheClock.get(id) || [], own.length, await loadVisitRates(db, id, to, book))));
   if (each.includes(null)) return { reason: 'A clocked day has no cost card' };
   const sum = (part) => Math.round(each.reduce((total, one) => total + one[part], 0) * 100) / 100;
   return { paidHours: sum('paid'), emptyHours: sum('empty'), cost: sum('cost') };
 }
 
-module.exports = { GOAL_HOUR, emptyPaidTime, marginHour };
+module.exports = { GOAL_HOUR, crewOf, emptyPaidTime, marginHour };

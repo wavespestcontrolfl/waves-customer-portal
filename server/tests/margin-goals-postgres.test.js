@@ -264,6 +264,34 @@ postgres('margin goals (live Postgres)', () => {
     expect(await queries()).toEqual([few, 570]);
   });
 
+  it('reads the clock, the cost cards and the owner once for a whole Margins request, and only what its margin needs for the Dashboard', async () => {
+    on();
+    mockOwner.id = await person();
+    for (let i = 0; i < 2; i += 1) {
+      const hired = await person();
+      await clock(hired, '2026-12-10', 600);
+      await visit(hired, '2026-12-10', [300, 120]);
+      await visit(hired, '2026-12-11', [30, 12], 80, 'Monthly Lawn Care Service');
+    }
+    const owner = jest.spyOn(require('../services/ops-buyer-metrics'), 'resolveOwnerTechnician');
+    const readsOf = async (work) => {
+      const asked = [];
+      const note = ({ sql }) => asked.push(sql);
+      trx.on('query', note);
+      const found = await work();
+      trx.removeListener('query', note);
+      return { found, of: (table) => asked.filter((sql) => sql.includes(`from "${table}"`)).length };
+    };
+    const margins = await readsOf(() => getRealMargins(trx, { now: NOW }));
+    expect(['time_entry_daily_summary', 'technician_cost_cards', 'vehicle_cost_cards'].map(margins.of)).toEqual([1, 1, 1]);
+    expect(owner).toHaveBeenCalledTimes(1);
+    expect(margins.found.emptyTime).toEqual({ paidHours: 20, emptyHours: 4, cost: 120 });
+    expect(margins.found.total.yours.marginPct).toBe(-9.4);
+    const dashboard = await readsOf(() => jobMargins(trx, '2026-10-01', '2026-12-27'));
+    expect(['lawn_protocols', 'property_application_history', 'products_catalog', 'technician_cost_cards'].map(dashboard.of)).toEqual([0, 0, 0, 0]);
+    expect(dashboard.found.all).toBe(margins.found.total.buyer.marginPct);
+  });
+
   it('takes the sign into the goal of the lawns a plan was done on', async () => {
     await addSign();
     const technician = await person();
