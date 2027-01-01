@@ -885,7 +885,7 @@ postgres('one-time job to plan offer, shadow step (live Postgres)', () => {
     // options: the start offer's lookup never asks for the sizing of a business suite.
     expect(Lookup.performPropertyLookup).toHaveBeenCalled();
     for (const [, options] of Lookup.performPropertyLookup.mock.calls) {
-      expect(options).toEqual({ cacheOnly: true, persist: false, strictCacheReads: true });
+      expect(options).toEqual({ cacheOnly: true, persist: false, strictCacheReads: true, countyFirstFloor: true });
     }
     const [offer] = await sampleRows(job.id);
     expect(offer.text_snapshot).toMatch(/Price: \$\d+(\.\d{2})? per application/);

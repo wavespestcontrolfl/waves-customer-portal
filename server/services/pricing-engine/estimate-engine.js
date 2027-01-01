@@ -287,7 +287,7 @@ function raiseLawnListForFixedDiscount(item, fixedAmount, otherDiscountable, min
   item.monthlyAfterDiscount = roundMoney(newPaid / 12);
   return delta;
 }
-const { calculatePropertyProfile } = require('./property-calculator');
+const { calculatePropertyProfile, resolveGroundFootprint } = require('./property-calculator');
 const { deriveModifiers, deriveNotes } = require('./modifiers');
 const { trustedUnitBand } = require('./unit-band-pricing');
 const { oneTimePestNoHomeAgeLive, quarterlyPerAppWithoutHomeAge } = require('./one-time-pest-home-age');
@@ -964,12 +964,10 @@ function stripBedBugInternalPricing(result) {
 function twoStoryWholeHomeFootprint(exclusion, property, input, stories, rawLivingSqFt) {
   if (legacyRodentAudit1202(input, 'rodent_exclusion') || stories < 2) return rawLivingSqFt;
   if (Number(exclusion.footprint) > 0) return Number(exclusion.footprint);
-  const explicitPropFp = Number(input?.footprintSqFt ?? input?.footprint ?? 0);
-  if (explicitPropFp > 0 && property.footprintUnknown !== true && input.footprintUnknown !== true) {
-    return explicitPropFp;
-  }
-  const basisLiving = Number(exclusion.homeSqFt) > 0 ? Number(exclusion.homeSqFt) : Number(rawLivingSqFt || 0);
-  return basisLiving > 0 ? Math.max(1, Math.round(basisLiving / stories)) : rawLivingSqFt;
+  const homeSqFt = Number(exclusion.homeSqFt) > 0 ? exclusion.homeSqFt : rawLivingSqFt;
+  // A footprint the lookup refused to claim is not used, nor is the county floor: the living area over its floors stands.
+  const claimed = [property.footprintUnknown, input.footprintUnknown].includes(true) ? { footprint: 0, footprintSqFt: 0, firstFloor: null, footprintUnknown: false } : {};
+  return resolveGroundFootprint({ ...input, homeSqFt, stories, ...claimed }) || rawLivingSqFt;
 }
 
 function twoStoryWholeHomeGuaranteeArea(exclusion, property, input, stories, rawLivingSqFt, selectedFootprint) {
@@ -1999,7 +1997,7 @@ function generateEstimate(rawInput, opts) {
     slabSqFt: input.slabSqFt,
     foundationSqFt: input.foundationSqFt,
     buildingSlabSqFt: input.buildingSlabSqFt,
-    newConstructionSlabSqFt: input.newConstructionSlabSqFt, termiteBaitWalls: input.termiteBaitWalls,
+    newConstructionSlabSqFt: input.newConstructionSlabSqFt, termiteBaitWalls: input.termiteBaitWalls, firstFloor: input.firstFloor,
   };
   const property = calculatePropertyProfile(propertyProfileInput);
 

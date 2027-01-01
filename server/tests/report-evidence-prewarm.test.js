@@ -48,7 +48,7 @@ test('runs the composer itself with a PERSISTING lookup — the one difference f
   await opts.propertyLookup('123 Test Ln, Sarasota FL');
   expect(performPropertyLookup).toHaveBeenCalledWith(
     '123 Test Ln, Sarasota FL',
-    { cacheOnly: false, persist: true },
+    { cacheOnly: false, persist: true, countyFirstFloor: true },
   );
 });
 

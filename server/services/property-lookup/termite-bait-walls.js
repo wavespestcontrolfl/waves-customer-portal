@@ -5,6 +5,8 @@
  * for the callers that declare them in lookup-callers.js. Manatee behind GATE_TERMITE_COUNTY_WALLS; Sarasota behind
  * GATE_TERMITE_SARASOTA_WALLS (owner 2026-12-28).
  *
+ * The same drawing gives the first floor's size (`enriched.firstFloor`, owner 2027-01-01, GATE_COUNTY_FIRST_FLOOR; county-first-floor.js).
+ *
  * Free sources only: the county's drawing and one roof outline per home, both kept on the cached lookup row by
  * parcel. A measurement that outlasts its caller's deadline still finishes, for the home's next lookup.
  * Any failure leaves the profile without a stamp, so the quote keeps the formula.
@@ -12,6 +14,7 @@
 
 const logger = require('../logger');
 const { measureCountyDrawing } = require('./county-wall-sketch');
+const { manateeFirstFloor, sarasotaFirstFloor } = require('./county-first-floor');
 const { measureSarasotaDrawing, readBuildingPage, readPicture } = require('./sarasota-wall-sketch');
 
 const SKETCH_URL = 'https://www.manateepao.gov/wp-content/themes/frontier-child/models/pao-model-sketches.php';
@@ -62,10 +65,10 @@ function eligibleHome(address, { propertyRecord: record, enriched, satellite, ai
   if (!COUNTIES[parcel?.county] || !parcel.paoParcelId || !isTypedLot(address, parcel) || !isTrustedDetachedHome(enriched)) return null;
   if (parcel.residentialUnits !== 1 || parcel.buildingCount > 1 || record.unitCount > 1) return null;
   const livingSqFt = positive(parcel.livingAreaSqft);
-  return livingSqFt && { county: parcel.county, parcelId: String(parcel.paoParcelId), livingSqFt, polygon: parcel.polygon, point: satellite || {} };
+  return livingSqFt && { county: parcel.county, parcelId: String(parcel.paoParcelId), livingSqFt, firstFloorUnderRoofSqFt: positive(parcel.firstFloorUnderRoofSqft), polygon: parcel.polygon, point: satellite || {} };
 }
 
-async function measureManatee({ parcelId }) {
+async function measureManatee({ parcelId, livingSqFt, firstFloorUnderRoofSqFt }) {
   const res = await fetch(`${SKETCH_URL}?parid=${encodeURIComponent(parcelId)}`, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
   if (!res.ok) throw new Error(`county drawing ${res.status}`);
   const body = await res.json();
@@ -74,7 +77,7 @@ async function measureManatee({ parcelId }) {
   const names = (cols || []).map((col) => String(col?.title || col?.data || col)); // for rows that answer as arrays
   const read = rows.map((row) => (Array.isArray(row) ? Object.fromEntries(names.map((name, i) => [name, row[i]])) : row));
   if (read.some((row) => String(row?.PARID ?? '') !== parcelId)) throw new Error('county drawing is for another parcel');
-  return measureCountyDrawing(read);
+  return { ...measureCountyDrawing(read), firstFloorSqFt: manateeFirstFloor(read, livingSqFt, firstFloorUnderRoofSqFt) };
 }
 
 async function fetchSarasota(path) {
@@ -88,7 +91,8 @@ async function measureSarasota(home) {
   const { rows, picture, reason } = readBuildingPage(await page.text(), home);
   if (reason) return { ok: false, reason };
   const image = await fetchSarasota(picture);
-  return measureSarasotaDrawing(await readPicture(Buffer.from(await image.arrayBuffer())), rows);
+  const walls = measureSarasotaDrawing(await readPicture(Buffer.from(await image.arrayBuffer())), rows);
+  return { ...walls, firstFloorSqFt: sarasotaFirstFloor(rows, home.livingSqFt) };
 }
 
 // No Sarasota home goes to the office (owner 2026-12-28). The county draws no pool cages, so a home with one keeps the
@@ -134,20 +138,31 @@ function shareRequest(key, ask) {
   return inFlight.get(key);
 }
 
+// What the county says now. A drawing kept before first floors were read keeps its walls and gains only the floor, and a county
+// that is down never costs the caller the walls it already had.
+async function askCounty(home, known) {
+  try {
+    const measured = await shareRequest(`drawing|${home.parcelId}`, () => COUNTIES[home.county].measure(home));
+    const firstFloorSqFt = measured.firstFloorSqFt ?? null;
+    return known ? { ...known, firstFloorSqFt } : { parcelId: home.parcelId, ...measured, firstFloorSqFt, photoFt: null };
+  } catch (err) {
+    if (known) return known;
+    throw err;
+  }
+}
+
 // A drawing we cannot trust is kept too, so it is asked for once. It is kept before the photo is in, then completed.
-async function measureAndKeep(address, home, known, { mayKeep, rowVersion }, soFar) {
-  const { parcelId } = home;
+async function measureAndKeep(address, home, known, { mayKeep, rowVersion, needsFloor = false, needsRoof = true }, soFar) {
   const keep = async (walls, replaces) => {
     if (mayKeep) await require('./lookup-cache').attachCountyWallsToCachedLookup(address, walls, { replaces, ...rowVersion });
     return walls;
   };
-  const photo = fetchRoofOutlineFt(home).catch(() => null);
+  const photo = needsRoof && !known?.photoFt ? fetchRoofOutlineFt(home).catch(() => null) : null;
   let walls = known;
-  if (!walls) {
-    const measured = await shareRequest(`drawing|${parcelId}`, () => COUNTIES[home.county].measure(home));
-    walls = { parcelId, ...measured, photoFt: null };
+  if (!walls || (needsFloor && walls.firstFloorSqFt === undefined)) {
+    walls = await askCounty(home, known);
     soFar.walls = walls; // before the write: a slow save never costs the caller its drawing
-    if (walls.reason !== 'no_drawing') await keep(walls, null);
+    if (walls !== known && walls.reason !== 'no_drawing') await keep(walls, known);
   }
   const photoFt = walls.ok ? await photo : null;
   if (!photoFt) return walls;
@@ -164,16 +179,20 @@ function waitAtMost(run, ms, soFar) {
   return Promise.race([run, late]).finally(() => clearTimeout(timer));
 }
 
-async function readOrMeasure(address, result, home, options, deadline) {
+async function readOrMeasure(address, result, home, { options, wantsBait, wantsFloor }, deadline) {
   const kept = result.propertyRecord._countyWalls;
   const known = kept?.parcelId === home.parcelId ? kept : null;
   const backfill = options.termiteBaitBackfill === true;
-  if ((options.cacheOnly === true && !backfill) || (known && (!known.ok || known.photoFt))) return known;
+  const has = known || { ok: true };
+  const needsFloor = wantsFloor && has.firstFloorSqFt === undefined;
+  const needsRoof = wantsBait && has.ok && !has.photoFt;
+  if ((options.cacheOnly === true && !backfill) || !(needsFloor || needsRoof)) return known;
   const soFar = { walls: known };
   const meta = result.meta || {};
   const run = measureAndKeep(address, home, known, {
     mayKeep: options.persist !== false || backfill,
     rowVersion: { attemptId: meta.attemptId, dataSavedAt: meta.cachedAt },
+    needsFloor, needsRoof,
   }, soFar);
   return deadline ? waitAtMost(run, Math.max(0, deadline - Date.now()), soFar) : run;
 }
@@ -210,21 +229,52 @@ function stampFor(home, walls, result) {
   };
 }
 
-/** The lookup result with the stamp on its profile, or the result untouched. Never throws. `deadline`: epoch ms, or null for no limit. */
-async function withTermiteBaitWalls(address, result, options = {}, deadline = null) {
-  if (options.termiteBaitWalls !== true) return result;
+function baitStamp(home, walls, result) {
+  const reason = formulaReason(walls, COUNTIES[home.county]);
+  logger.info(`[termite-bait-walls] ${home.county} ${reason ? `formula kept: ${reason}` : 'walls measured'}`);
+  return reason ? {} : { termiteBaitWalls: stampFor(home, walls, result) };
+}
+
+// Only a home with living area upstairs needs it. The story count is the lookup's: a count typed over it later drops the stamp.
+function floorStamp(home, walls, { enriched }) {
+  const sqFt = positive(walls.firstFloorSqFt);
+  const livingSqFt = positive(enriched.homeSqFt); // the size this lookup hands out, so a price can tell a typed one
+  if (!sqFt || sqFt >= livingSqFt) return {};
+  // The slab, attic and perimeter prefills were worked out from the even split; they stand on the same floor.
+  const split = positive(enriched.estimatedSlabSqFt);
+  return {
+    firstFloor: { sqFt, livingSqFt, stories: positive(enriched.stories) || 1 },
+    ...(split ? {
+      estimatedSlabSqFt: sqFt, estimatedAtticSqFt: sqFt,
+      estimatedPerimeterLF: Math.round(enriched.estimatedPerimeterLF * Math.sqrt(sqFt / split)),
+    } : {}),
+  };
+}
+
+// What this caller declared, with the gates as they are now.
+function wantedFrom(options, home, result) {
+  return {
+    // A home sized from anything but the county's living area keeps the split: the drawing adds up to another size.
+    wantsFloor: options.countyFirstFloor === true && require('../../config/feature-gates').countyFirstFloorLive()
+      && Math.abs(Number(result.enriched.homeSqFt) - home.livingSqFt) <= home.livingSqFt * 0.02,
+    wantsBait: options.termiteBaitWalls === true && COUNTIES[home.county].canQuote(result),
+  };
+}
+
+/** The lookup result with the stamps its caller declared on its profile, or the result untouched. Never throws. `deadline`: epoch ms, or null for no limit. */
+async function withCountyDrawing(address, result, options = {}, deadline = null) {
+  if (options.termiteBaitWalls !== true && options.countyFirstFloor !== true) return result;
   try {
     const home = eligibleHome(address, result || {});
-    if (!home || !COUNTIES[home.county].canQuote(result)) return result;
-    const walls = await readOrMeasure(address, result, home, options, deadline);
+    if (!home) return result;
+    const { wantsFloor, wantsBait } = wantedFrom(options, home, result);
+    if (!wantsBait && !wantsFloor) return result;
+    const walls = await readOrMeasure(address, result, home, { options, wantsBait, wantsFloor }, deadline);
     if (!walls) return result;
-    const reason = formulaReason(walls, COUNTIES[home.county]);
-    logger.info(`[termite-bait-walls] ${home.county} ${reason ? `formula kept: ${reason}` : 'walls measured'}`);
-    if (reason) return result;
-    const termiteBaitWalls = stampFor(home, walls, result);
-    return { ...result, enriched: { ...result.enriched, termiteBaitWalls } };
+    const stamps = { ...(wantsFloor ? floorStamp(home, walls, result) : {}), ...(wantsBait ? baitStamp(home, walls, result) : {}) };
+    return Object.keys(stamps).length ? { ...result, enriched: { ...result.enriched, ...stamps } } : result;
   } catch (err) {
-    logger.warn(`[termite-bait-walls] formula kept: ${err.message}`);
+    logger.warn(`[termite-bait-walls] formula and even split kept: ${err.message}`);
     return result;
   }
 }
@@ -235,7 +285,7 @@ const askedForVisits = new Set();
 /**
  * The county drawing for a pest visit's outside sprays (owner 2026-12-24, Manatee only), or null. Reads the home's cached lookup row and starts no
  * lookup. A home with no kept drawing has it asked for once, in the background: the card never waits, and the next one has it.
- * No gate: the feet go on a technician's form, and a termite quote reads a kept drawing only through withTermiteBaitWalls above.
+ * No gate: the feet go on a technician's form, and a termite quote reads a kept drawing only through withCountyDrawing above.
  */
 function countyWallsForVisit(address, row) {
   try {
@@ -259,4 +309,4 @@ function countyWallsForVisit(address, row) {
   return null;
 }
 
-module.exports = { withTermiteBaitWalls, countyWallsForVisit };
+module.exports = { withCountyDrawing, countyWallsForVisit };
