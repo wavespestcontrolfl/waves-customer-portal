@@ -15344,8 +15344,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // (allowCompletionInvoiceLinkBase) both honor this. The report link and the
     // rest of the message still send. Read once, fail closed (a lookup failure
     // omits the link). The mobile in-person payment sheet
-    // (invoicePaymentActionRequired) is a tech-facing prompt, not a customer
-    // message, and is left untouched.
+    // (invoicePaymentActionRequired) is a tech-facing prompt, left untouched.
     let payLinkHeldByDisputeHold = (invoiceCreated && payUrl && svc.customer_id)
       ? await require('../services/collections/collection-hold').shouldWithholdPayLink(svc.customer_id)
       : false;
