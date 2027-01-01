@@ -1862,7 +1862,7 @@ async function recordOfficeMoveIntent(conn, ids, body) {
 // `reading`: the same read, started earlier (readOfficeToldFields, the day feed: it is the longest chain of lookups in a day).
 async function attachOfficeToldFields(req, rows, reading) {
   try {
-    if (!Array.isArray(rows) || !rows.length) return;
+    if (!rows.length) return;
     const technician = isTechnicianRequest(req);
     if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
     const fields = await (reading || require('../services/time-promise').loadOfficeToldFields(db, rows));
