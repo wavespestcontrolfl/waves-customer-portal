@@ -101,7 +101,7 @@ export function addOnForRow(service, row) {
 // plain application: no treated square feet and no governed rate, and it is not the add-on's own record.
 export function isSpotSpray(own, row) {
   // On a Bed Weed Control plan visit only the granules are put down by area, the ones it opened with or ones added by hand.
-  if (own?.plan) return !row?.bedDose && !/granul/i.test(row?.product?.formulation || "");
+  if (own?.plan) return !row?.bedDose && !/granul/i.test(row?.product?.formulation);
   const id = row?.productId ?? row?.id;
   return !row?.areaAddOnKey && id != null && (own?.spotSprayIds || []).some((spray) => String(spray) === String(id));
 }
