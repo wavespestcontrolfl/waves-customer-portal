@@ -852,7 +852,7 @@
     "service_area": "Venice / North Port / Parrish",
     "notes": [
       "Track rotation by IRAC/FRAC group and active ingredient. Merit, Zylam, Safari, and IMA-jet all count as Group 4A/neonic-style pressure.",
-      "Snapshot 2.5TG is the quarterly bed pre-emergent. Match the rate to the target weed and labeled site; treatment history determines whether an application is due.",
+      "Bed weeds are not part of the plan (owner 2027-01-01). Customers whose shrub plan was sold before January 2, 2027 keep the quarterly bed pre-emergent, Snapshot 2.5TG, at the same price. Match the rate to the target weed and labeled site; treatment history determines whether an application is due.",
       "CRM ordinance zone is required. Sarasota/Venice and Manatee/Parrish landscape N/P blackout runs June 1-Sept. 30. North Port turf blackout starts April 1, but landscape plants are route-gated separately. Unknown zone defaults to Sarasota/Manatee conservative.",
       "Palm/tree injections are add-ons only. Minimum $35/palm, not included in Tree & Shrub tiers.",
       "Do not make oil + copper, oil + broad-spectrum pyrethroid, or neonic systemics a default production tank. Use plant safety, pollinator status, pest ID, and life stage gates.",
@@ -987,7 +987,7 @@
     ],
     "tiers": {
       "six_x": "6 visits a year, about every 60 days. Palms fed 3 times: two 8-0-12 feedings outside the blackout and one 0-0-16 in summer, each about 3 months after the last.",
-      "four_x": "4 visits a year, about every 90 days. Weed barrier and palm feeding at each visit when due; palms fed up to 4 times, each about 3 months after the last."
+      "four_x": "4 visits a year, about every 90 days. Palm feeding at each visit when due; palms fed up to 4 times, each about 3 months after the last."
     },
     "final_operating_sentence": "Every tree/shrub treatment must be legal by ordinance zone, safe for pollinators and plant stress, and documented before application with the host, target and live stage or a label-supported preventive reason. Nutrition is need-based, not calendar-only. A scout-only visit with no treatment is valid. Record product, rate, IRAC/FRAC group, plant group and a customer-facing note for any application.",
     "visits": [
@@ -995,8 +995,8 @@
         "visit": 1,
         "month": "Jan",
         "visit_type": "Granular bed visit + targeted drench if justified",
-        "main_goal": "Clean visual start, winter palm nutrition, bed pre-emergent, and documented systemic only where needed.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
+        "main_goal": "Clean visual start, winter palm nutrition, and documented systemic only where needed.",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
         "secondary": "Merit 2F drench only for documented scale/whitefly/borer history; log as IRAC 4A ($4.25)\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nOrganic acidifier (Espoma) only for high-pH/chlorosis properties ($17.72)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil",
         "material_cost": null,
         "labor_cost": "standard",
@@ -1010,7 +1010,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f8012",
@@ -1056,8 +1056,8 @@
         "month": "Feb",
         "visit_type": "Foliar PHC visit",
         "main_goal": "Clean up scale/mites/whitefly pressure, correct micros, and avoid unnecessary systemics.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
-        "secondary": "Conserve SC: target-specific label rate; no generic mix range\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil\nFloramite 4-8 fl oz/100 gal for confirmed mites ($6.02)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
+        "secondary": "DiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nConserve SC: target-specific label rate; no generic mix range\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil\nFloramite 4-8 fl oz/100 gal for confirmed mites ($6.02)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)",
         "material_cost": null,
         "labor_cost": "standard",
         "tier_4x": true,
@@ -1070,7 +1070,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds, when due"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f8012",
@@ -1082,6 +1082,10 @@
             }
           ],
           "conditional": [
+            {
+              "key": "dipel",
+              "where": "Young caterpillars, live finds"
+            },
             {
               "key": "tritek",
               "where": "Live scale crawlers, nymphs or mites"
@@ -1135,7 +1139,7 @@
         "month": "Mar",
         "visit_type": "Foliar/systemic PHC visit",
         "main_goal": "Break whitefly/scale cycles before summer without back-to-back 4A pressure.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
         "secondary": "Zylam rescue only for severe documented pressure; log as 4A/neonic pressure and apply pollinator gate ($17.63)\nSafari 20 SG is the backup when Zylam is not on hand: same pests and the same yearly limit; weigh it in grams\nCytogro is premium/stressed-account support, not universal ($4.82)\nInspect ficus and spiraling whitefly undersides, honeydew, and sooty mold\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nReliant Systemic Fungicide (phosphite) only on beds with root-rot history or replacement plantings; foliar spray 2–4 tsp/gal, repeat at 14–21 days; not on dormant, heat-stressed or drought-stressed plants; not when rain is forecast within 24 hours; keep people and pets out until the spray dries; no tank mix with copper; no soil drench on the program; FRAC P07\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
         "material_cost": null,
         "labor_cost": "standard",
@@ -1149,7 +1153,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds, when due"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f8012",
@@ -1216,7 +1220,7 @@
         "month": "Apr",
         "visit_type": "Granular bed visit + optional targeted foliar",
         "main_goal": "Visible bed cleanup, Q2 nutrition, spring crawler check, and route-speed discipline.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
         "secondary": "Distance IGR on live whitefly finds only: whiteflies 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nShortstop PGR add-on only on healthy established hedges ($26.56)\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft",
         "material_cost": null,
         "labor_cost": "standard",
@@ -1230,7 +1234,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f8012",
@@ -1287,8 +1291,8 @@
         "month": "May",
         "visit_type": "Nutrition + systemic PHC",
         "main_goal": "Finish legal nutrition before June blackout in Sarasota/Manatee and use non-neonic systemic rotation.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nMainspring GNL: 4-8 fl oz/100 gal if target pest/resistance history fits ($26.98)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago and before the June 1 blackout\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
-        "secondary": "Floramite for confirmed mites ($6.02)\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil\nPalm weevil and decline inspection: photo and note crown, trunk-wound, or decline symptoms and refer for diagnosis; quote an injection only after a diagnosis supports it and the palm is eligible\nSuperThrive/root drench only for premium/stressed accounts ($2.50 est)\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nMainspring GNL: 4-8 fl oz/100 gal if target pest/resistance history fits ($26.98)\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago and before the June 1 blackout\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
+        "secondary": "DiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nFloramite for confirmed mites ($6.02)\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil\nPalm weevil and decline inspection: photo and note crown, trunk-wound, or decline symptoms and refer for diagnosis; quote an injection only after a diagnosis supports it and the palm is eligible\nSuperThrive/root drench only for premium/stressed accounts ($2.50 est)\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
         "material_cost": null,
         "labor_cost": "standard",
         "tier_4x": true,
@@ -1301,7 +1305,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds, when due"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f8012",
@@ -1313,6 +1317,10 @@
             }
           ],
           "conditional": [
+            {
+              "key": "dipel",
+              "where": "Young caterpillars, live finds"
+            },
             {
               "key": "mnsulfate",
               "where": "Palm frizzle-top on new fronds"
@@ -1359,7 +1367,7 @@
         "month": "Jun",
         "visit_type": "Foliar PHC + scout",
         "main_goal": "Begin Sarasota/Manatee N/P blackout, manage summer pest/disease pressure, and avoid heat injury.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
         "secondary": "Distance IGR on live whitefly finds only: whiteflies 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)\nFloramite for confirmed mites ($6.02)\nScout/photo/customer note when heat stress makes chemistry the wrong move\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nReliant Systemic Fungicide (phosphite) only on beds with root-rot history or replacement plantings; foliar spray 2–4 tsp/gal, repeat at 14–21 days; not on dormant, heat-stressed or drought-stressed plants; not when rain is forecast within 24 hours; keep people and pets out until the spray dries; no tank mix with copper; no soil drench on the program; FRAC P07",
         "material_cost": null,
         "labor_cost": "standard",
@@ -1373,7 +1381,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds, when due"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f0016",
@@ -1433,15 +1441,15 @@
       {
         "visit": 7,
         "month": "Jul",
-        "visit_type": "Granular Snapshot + scout/spot PHC",
+        "visit_type": "Scout/spot PHC",
         "main_goal": "Keep beds clean during summer while maintaining a zero-N/P route for Sarasota/Manatee.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nScout bed weeds, whitefly, scale crawlers, palm deficiency symptoms, and heat stress\nSarasota/Manatee: zero N/P landscape fertilizer during blackout\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nScout bed weeds, whitefly, scale crawlers, palm deficiency symptoms, and heat stress\nSarasota/Manatee: zero N/P landscape fertilizer during blackout\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago",
         "secondary": "Distance IGR on live whitefly finds only: whiteflies 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nMainspring GNL 4-8 fl oz/100 gal for whitefly pressure ($26.98)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nTrue 0-N/0-P corrective product only if legal and diagnosis supports it ($3.00 est)\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft",
         "material_cost": null,
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "notes": "July palm/ornamental N/P fertilizer is blocked on Sarasota/Manatee landscape accounts. Snapshot is fine; LESCO 8-0-12 #511542 and 13-0-13 are not.",
+        "notes": "July palm/ornamental N/P fertilizer is blocked on Sarasota/Manatee landscape accounts. LESCO 8-0-12 #511542 and 13-0-13 wait for October.",
         "conditional_cost": null,
         "fieldGuide": {
           "title": "Spreader visit",
@@ -1449,7 +1457,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f0016",
@@ -1503,8 +1511,8 @@
         "month": "Aug",
         "visit_type": "Scout-first PHC",
         "main_goal": "Prevent summer collapse with low burn-risk pest correction and high observation.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nCytogro: label rate for premium/stressed accounts ($4.82)",
-        "secondary": "Floramite for confirmed mites ($6.02)\nNo alfalfa meal or other N/P bed products during Sarasota/Manatee blackout\nSevere whitefly: pair adult/nymph strategy to life stage, not calendar habit\nHeat stress: document and communicate instead of adding chemistry\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\nMainspring GNL: 4-8 fl oz/100 gal, IRAC 28 where target pest fits ($26.98)\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nCytogro: label rate for premium/stressed accounts ($4.82)",
+        "secondary": "DiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nFloramite for confirmed mites ($6.02)\nNo alfalfa meal or other N/P bed products during Sarasota/Manatee blackout\nSevere whitefly: pair adult/nymph strategy to life stage, not calendar habit\nHeat stress: document and communicate instead of adding chemistry\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nAcelepryn Insecticide: 2–16 fl oz/100 gal for leaf-feeding caterpillars, live finds only; not for whitefly; no more than 0.37 fl oz per 1,000 sq ft in one spray and 0.88 fl oz per 1,000 sq ft a year, lawn Acelepryn on the same area included; at least 1 gal of mix per 1,000 sq ft; not when rain is forecast within 48 hours; keep people and pets out until the spray dries; at least 7 days between sprays ($5.66)",
         "material_cost": null,
         "labor_cost": "scout",
         "tier_4x": true,
@@ -1517,7 +1525,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds, when due"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f0016",
@@ -1525,6 +1533,10 @@
             }
           ],
           "conditional": [
+            {
+              "key": "dipel",
+              "where": "Young caterpillars, live finds"
+            },
             {
               "key": "mainspring",
               "where": "Whitefly"
@@ -1570,7 +1582,7 @@
         "month": "Sep",
         "visit_type": "Foliar PHC + scout",
         "main_goal": "Break late-summer scale/whitefly life cycles and prepare fall nutrition without N/P until October in Sarasota/Manatee.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 0-0-16 #510513 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\nDistance IGR on live whitefly egg or nymph finds only: 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)",
         "secondary": "Shortstop PGR add-on only on healthy established hedges ($26.56)\n4A/neonic systemic only if documented and annual 4A log allows ($4.25)\nDiagnose palm K/Mg/Mn/Fe before treating\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0% only, before 9 AM, on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)",
         "material_cost": null,
         "labor_cost": "standard",
@@ -1584,7 +1596,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds, when due"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f0016",
@@ -1630,13 +1642,13 @@
         "month": "Oct",
         "visit_type": "Granular bed visit + optional disease/root PHC",
         "main_goal": "Restart legal nutrition after blackout, reset beds, and protect fall disease/root-prone ornamentals.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks",
         "secondary": "Distance IGR on live whitefly finds only: whiteflies 6–8 fl oz/100 gal at the label volume of 5 gal of mix per 1,000 sq ft, one 8 fl oz spray a year or 6 then 6 with 21 to 28 days between; scale: HOLD — do not apply it for scale (the label's yearly limit is unresolved) ($16.52)\nFall scale flush inspection\nHigh-value palms: offer injection assessment, not automatic injection\nTriStar 8.5 SL (acetamiprid): whitefly, mealybug, aphid or soft scale (Florida wax, cottony maple), live finds only; foliar only; not for armored scale (Distance scale use is on hold; use oil on live crawlers or a label-supported Zylam drench); label rate\nReliant Systemic Fungicide (phosphite) only on beds with root-rot history or replacement plantings; foliar spray 2–4 tsp/gal, repeat at 14–21 days; not on dormant, heat-stressed or drought-stressed plants; not when rain is forecast within 24 hours; keep people and pets out until the spray dries; no tank mix with copper; no soil drench on the program; FRAC P07",
         "material_cost": null,
         "labor_cost": "standard",
         "tier_4x": true,
         "tier_6x": true,
-        "notes": "Visible fall reset: Snapshot + legal fertility + fall inspection. Keep this as a granular-first production visit whenever possible. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
+        "notes": "Visible fall reset: legal fertility + fall inspection. Keep this as a granular-first production visit whenever possible. Palm dose: width × width ÷ 105 lb, rounded down to one decimal (6 ft = 0.3 lb, 8 ft = 0.6 lb, 10 ft = 0.9 lb, 12 ft = 1.3 lb, 14 ft = 1.8 lb, 16 ft = 2.4 lb, 18 ft = 3.0 lb, 20 ft = 3.8 lb); spread under the canopy, not at the trunk.",
         "conditional_cost": null,
         "fieldGuide": {
           "title": "Spreader visit",
@@ -1644,7 +1656,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f8012",
@@ -1693,7 +1705,7 @@
         "month": "Nov",
         "visit_type": "Foliar cleanup + root/add-on work",
         "main_goal": "Cool-season cleanup, micronutrient correction, root support, and diagnosed injection add-on opportunities.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nOrganic acidifier (Espoma) only where pH/chlorosis data supports it ($17.72)",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nOrganic acidifier (Espoma) only where pH/chlorosis data supports it ($17.72)",
         "secondary": "Mn-Jet Fe add-on for diagnosed palm Mn/Fe deficiency pattern ($11.50)\nPalm-Jet Mg add-on for diagnosed Mg deficiency ($12.56)\nPropizol only for labeled diagnosed tree disease ($11.83)\nManganese sulfate (Southern Ag): palms with frizzle-top on new fronds only; label size class, spread under the canopy\nTriTek spray oil 1.0–1.5% on live scale crawlers, nymphs or mites only; under 90°F; not on drought-stressed plants; not within 7 days of a forecast cold snap ($6.08)\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil",
         "material_cost": null,
         "labor_cost": "standard",
@@ -1707,7 +1719,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds, when due"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f8012",
@@ -1754,7 +1766,7 @@
         "month": "Dec",
         "visit_type": "Scout/report + selective nutrition/systemic",
         "main_goal": "Retention, customer proof of value, winter palm nutrition where due, and next-year correction plan.",
-        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nCytogro: label rate for premium/stressed accounts ($4.82)\nAnnual health report with photos, IRAC/FRAC history, Snapshot history, fertility dates, pest pressure, and next-year plan",
+        "primary": "Snapshot 2.5TG: 2.3–4.6 lb/1,000 sq ft beds; select the labeled weed rate; water in ($17.16); only when due (60+ days since the last, one per quarter); never more than 13.8 lb per 1,000 sq ft in 12 months; only for customers whose shrub plan was sold before January 2, 2027, new plans leave it out\nLESCO 8-0-12 #511542 palm fertilizer: Waves canopy chart, in lb per palm, only when the last palm feed was about 3 months ago\n13-0-13 ornamental fertilizer (LESCO 13-0-13, 50 lb): beds 0.75 lb per 100 sq ft (a 1,200 sq ft bed is 9 lb); trees and large shrubs ½ lb per inch of trunk diameter spread under the drip line, never more than 0.75 lb per 100 sq ft of the area under it; Waves runs below the bag's 1 to 1½ lb per 100 sq ft because the Sarasota County fertilizer code caps nitrogen at 1 lb per 1,000 sq ft; only when a documented plant or site need supports feeding and history says it is due (at most 2 a year, spring and late fall, at least 5 months apart; none June 1 to Sept. 30); sweep granules off walks\nCytogro: label rate for premium/stressed accounts ($4.82)\nAnnual health report with photos, IRAC/FRAC history, Snapshot history, fertility dates, pest pressure, and next-year plan",
         "secondary": "Zylam only if pest history/pressure and 4A log allow ($17.63)\nSafari 20 SG is the backup when Zylam is not on hand: same pests and the same yearly limit; weigh it in grams\nDo not treat blooming plants with bee-toxic systemic/contact products while bees forage\nInspect declining palms: photo, note, and refer for diagnosis; quote an injection only after a diagnosis supports it and the palm is eligible (see the palm diagnosis note)\nNote soil pH, irrigation water, or salt issues for chronic chlorosis\nDiPel PRO DF (Bt): young oleander or other leaf-eating caterpillars, live finds only; trees 1–2 tsp/gal, shrubs and beds 0.2–0.7 oz per 1,000 sq ft\nSequestar 6% Fe EDDHA: only for iron chlorosis (yellow new leaves with green veins; ixora, gardenia and others on high-pH soil near slabs); 2 oz per small shrub, up to 2 oz per inch of trunk diameter on large shrubs and trees, or up to 2 oz per 100 sq ft of bed; dissolve in water, pour at the root zone and water in; label direction for shrubs and trees: apply annually in the spring before the flush of growth, or when deficiency symptoms appear; never tank-mix with oil",
         "material_cost": null,
         "labor_cost": "report",
@@ -1768,7 +1780,7 @@
           "routine": [
             {
               "key": "snapshot",
-              "where": "Beds, when due"
+              "where": "Beds, when due, on plans sold before 2027"
             },
             {
               "key": "f8012",
@@ -2956,15 +2968,15 @@
   "mosquito": {
     "name": "Mosquito Control Protocol",
     "notes": [
-      "Dump and drain, larvicide, then one barrier tank: Suspend PolyZone + Tekko Pro by mist blower. No fogger, no ULV: the bifenthrin and Fendona labels ban ULV and thermal fog for residuals.",
-      "Monthly and seasonal plans take turns (owner 2026-12-25): the first visit is PolyZone + Tekko Pro, then Crosscheck alone and PolyZone alone, 1 gallon per 1,000 sq ft. The app picks from the products logged at the home: 28 days after any bifenthrin, 21 days after PolyZone, else no spray. A callback within 28 days of bifenthrin is PolyZone alone, or no spray.",
+      "Dump and drain, larvicide, then one barrier tank: Adjourn SC + Tekko Pro by mist blower. No fogger, no ULV: the bifenthrin and Fendona labels ban ULV and thermal fog for residuals.",
+      "Monthly and seasonal plans (owner 2026-12-31): the first visit is Adjourn + Tekko Pro, then Crosscheck alone each visit, 1 gallon per 1,000 sq ft. Any bifenthrin at the home in the last 28 days: Adjourn alone, 21 days after the last Adjourn or PolyZone, else no spray. The app picks from the products logged at the home. A callback within 28 days of bifenthrin is Adjourn alone, or no spray.",
       "Stay 25 ft from every lake, pond, retention pond and canal; 10 ft from storm drains. Inside that strip: dump and drain and Bti only. Say it at the sale.",
-      "PolyZone repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days (on a Mosquito Callback card, hold BOTH PolyZone and Tekko Pro until day 21; before day 21, apply low-rate LESCO Crosscheck Plus to shaded resting sites ONLY when adults are resting there, no repeat inside 7 days). Out of PolyZone (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
+      "Adjourn repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days (on a Mosquito Callback card, hold BOTH Adjourn and Tekko Pro until day 21; before day 21, apply low-rate LESCO Crosscheck Plus to shaded resting sites ONLY when adults are resting there, no repeat inside 7 days). Out of Adjourn (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
       "Monthly plan: all year; barrier December to February only when adults are present. Seasonal: 9 visits, March to November. Success: fewer bites reported, fewer containers with larvae. No landing counts.",
       "Demand CS and Cyzmic CS go on shrubs only, never on a lawn (\"DO NOT apply directly to residential lawns and turf\"). Scion, In2Care stations and Tekko Trio are not part of this card.",
-      "Visit 1 or heavy pressure: PolyZone up to 1.5 fl oz per 1,000 sq ft (label high rate). Mix by hand; the app shows the standard rate.",
+      "Visit 1 or heavy pressure: Adjourn up to 1.5 fl oz per 1,000 sq ft (label high rate). Mix by hand; the app shows the standard rate.",
       "Also on tree and shrub: barrier at most monthly, low shaded foliage only; no spray on blooming plants, sago, ficus, camellia, holly or magnolia.",
-      "Customer expectations: never claim disease prevention and never promise a fixed 21-day visit schedule (Waves runs 9x seasonal Mar-Nov or 12x monthly; 21 days is the callback hold for PolyZone and Tekko Pro, not a routine spray cadence). On automatic misting systems, customers use the misting system's app (not the Waves app); systems must pause below 50 F (verify the installed controller's pause setting, do not promise automatic shutoff or a weather sensor unless verified/installed on that unit, and pause manually when automatic protection is unavailable)."
+      "Customer expectations: never claim disease prevention and never promise a fixed 21-day visit schedule (Waves runs 9x seasonal Mar-Nov or 12x monthly; 21 days is the callback hold for Adjourn and Tekko Pro, not a routine spray cadence). On automatic misting systems, customers use the misting system's app (not the Waves app); systems must pause below 50 F (verify the installed controller's pause setting, do not promise automatic shutoff or a weather sensor unless verified/installed on that unit, and pause manually when automatic protection is unavailable)."
     ],
     "safety_rules": [
       "No spraying in rain, within 4 hours of rain, or when the wind is over 15 mph (label). In the wet season, do mosquito stops before about 1 PM.",
@@ -2981,7 +2993,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Mosquito Barrier Treatment\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon\nTell the customer which containers held water",
+        "primary": "Mosquito Barrier Treatment\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon\nTell the customer which containers held water",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
         "material_cost": "inventory",
         "labor_cost": "standard",
@@ -2993,18 +3005,18 @@
         },
         "notes": "Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
-          "Barrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
+          "Barrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Suspend Polyzone"
+              "Adjourn SC"
             ],
             "completionApplicationMethod": "foliar_spray",
             "labelRatePerGallon": {
               "amount": 1.1,
               "unit": "fl_oz",
               "use": "mosquitoes",
-              "epa": "101563-143"
+              "epa": "91234-243"
             }
           },
           "Growth regulator in the same tank: Tekko Pro 1 fl oz per gallon": {
@@ -3037,12 +3049,12 @@
           }
         },
         "completionDefaultProducts": [
-          "Suspend Polyzone",
+          "Adjourn SC",
           "Tekko Pro IGR"
         ],
         "mixRates": [
           {
-            "product": "Suspend Polyzone",
+            "product": "Adjourn SC",
             "where": "Barrier: shaded foliage and resting sites",
             "perGallon": {
               "amount": 1.1,
@@ -3053,11 +3065,11 @@
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
             "limit": "21 days between applications; no spray in wind over 15 mph",
-            "epa": "101563-143"
+            "epa": "91234-243"
           },
           {
             "product": "Tekko Pro IGR",
-            "where": "Same tank as the PolyZone",
+            "where": "Same tank as the Adjourn",
             "perGallon": {
               "amount": 1,
               "unit": "fl oz"
@@ -3126,7 +3138,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Event / Heavy-Pressure Mosquito Service\nInspect seating, lanai, pool deck and paths 24 to 72 hours before the event\nBarrier only on shaded shrubs, hedges and beds around those areas. No spray on the pool deck, paths or other paving\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon",
+        "primary": "Event / Heavy-Pressure Mosquito Service\nInspect seating, lanai, pool deck and paths 24 to 72 hours before the event\nBarrier only on shaded shrubs, hedges and beds around those areas. No spray on the pool deck, paths or other paving\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out\nShort-term relief; recommend the recurring plan for seasonal pressure",
         "material_cost": "inventory",
         "labor_cost": "event",
@@ -3138,18 +3150,18 @@
         },
         "notes": "One-time event or heavy-pressure visit. Do not promise how long it lasts.",
         "lineMeta": {
-          "Barrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
+          "Barrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Suspend Polyzone"
+              "Adjourn SC"
             ],
             "completionApplicationMethod": "foliar_spray",
             "labelRatePerGallon": {
               "amount": 1.1,
               "unit": "fl_oz",
               "use": "mosquitoes",
-              "epa": "101563-143"
+              "epa": "91234-243"
             }
           },
           "Growth regulator in the same tank: Tekko Pro 1 fl oz per gallon": {
@@ -3182,12 +3194,12 @@
           }
         },
         "completionDefaultProducts": [
-          "Suspend Polyzone",
+          "Adjourn SC",
           "Tekko Pro IGR"
         ],
         "mixRates": [
           {
-            "product": "Suspend Polyzone",
+            "product": "Adjourn SC",
             "where": "Barrier: shaded foliage and resting sites",
             "perGallon": {
               "amount": 1.1,
@@ -3198,11 +3210,11 @@
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
             "limit": "21 days between applications; no spray in wind over 15 mph",
-            "epa": "101563-143"
+            "epa": "91234-243"
           },
           {
             "product": "Tekko Pro IGR",
-            "where": "Same tank as the PolyZone",
+            "where": "Same tank as the Adjourn",
             "perGallon": {
               "amount": 1,
               "unit": "fl oz"
@@ -3225,9 +3237,9 @@
         "visit": 4,
         "month": "Any",
         "primary": "Mosquito Callback\nAsk the customer where and when they are bitten\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond",
-        "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out\nAdults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No PolyZone or Tekko Pro before day 21\nNote why it came back: new water, a neighbor's yard, rain, a missed area",
+        "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out\nAdults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No Adjourn or Tekko Pro before day 21\nNote why it came back: new water, a neighbor's yard, rain, a missed area",
         "lineMeta": {
-          "Adults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No PolyZone or Tekko Pro before day 21": {
+          "Adults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No Adjourn or Tekko Pro before day 21": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -3260,7 +3272,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Re-service visit; no spray pre-fills. PolyZone repeats only at 21 days; Tekko Pro outdoors not inside 14 days.",
+        "notes": "Re-service visit; no spray pre-fills. Adjourn repeats only at 21 days; Tekko Pro outdoors not inside 14 days.",
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
@@ -3319,7 +3331,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Plan rotation: Crosscheck alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "notes": "Crosscheck alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
           "Barrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
             "scope": "exterior",
@@ -3358,7 +3370,7 @@
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
-            "where": "Plan visit after PolyZone: shaded foliage and resting sites",
+            "where": "Plan visit after the first: shaded foliage and resting sites",
             "perGallon": {
               "amount": 1,
               "unit": "fl oz"
@@ -3382,7 +3394,7 @@
       {
         "visit": 7,
         "month": "Any",
-        "primary": "Mosquito Barrier Treatment: PolyZone Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nTell the customer which containers held water",
+        "primary": "Mosquito Barrier Treatment: Adjourn Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Adjourn SC 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nTell the customer which containers held water",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
         "material_cost": "inventory",
         "labor_cost": "standard",
@@ -3392,20 +3404,20 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Plan rotation: PolyZone alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "notes": "Adjourn alone this visit: bifenthrin went down here in the last 28 days. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
-          "Barrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
+          "Barrier: Adjourn SC 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Suspend Polyzone"
+              "Adjourn SC"
             ],
             "completionApplicationMethod": "foliar_spray",
             "labelRatePerGallon": {
               "amount": 0.75,
               "unit": "fl_oz",
               "use": "mosquitoes",
-              "epa": "101563-143"
+              "epa": "91234-243"
             }
           },
           "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
@@ -3426,11 +3438,11 @@
           }
         },
         "completionDefaultProducts": [
-          "Suspend Polyzone"
+          "Adjourn SC"
         ],
         "mixRates": [
           {
-            "product": "Suspend Polyzone",
+            "product": "Adjourn SC",
             "where": "Plan visit after bifenthrin: shaded foliage and resting sites",
             "perGallon": {
               "amount": 0.75,
@@ -3441,7 +3453,7 @@
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "21 days between applications; no spray in wind over 15 mph",
-            "epa": "101563-143"
+            "epa": "91234-243"
           },
           {
             "product": "Summit Mosquito Dunk Tablets",
@@ -3450,12 +3462,12 @@
             "epa": "6218-87"
           }
         ],
-        "visit_type": "Mosquito Barrier Treatment: PolyZone Visit"
+        "visit_type": "Mosquito Barrier Treatment: Adjourn Visit"
       },
       {
         "visit": 8,
         "month": "Any",
-        "primary": "Mosquito Visit: No Spray\nNo barrier spray today: bifenthrin was used here in the last 28 days and PolyZone in the last 21\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nTell the customer which containers held water",
+        "primary": "Mosquito Visit: No Spray\nNo barrier spray today: bifenthrin was used here in the last 28 days and Adjourn or PolyZone in the last 21\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nTell the customer which containers held water",
         "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out",
         "lineMeta": {
           "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {

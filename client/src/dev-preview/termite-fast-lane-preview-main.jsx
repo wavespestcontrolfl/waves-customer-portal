@@ -43,7 +43,7 @@ const CATALOG = [
   { id: 'new', name: 'Sample Termiticide', category: 'termiticide', formulation: 'SC' },
 ];
 const MOSQUITO_CATALOG = [
-  { id: 'poly', name: 'Suspend Polyzone', category: 'insecticide' },
+  { id: 'adjourn', name: 'Adjourn SC', category: 'insecticide' },
   { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' },
   { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
   { id: 'cross', name: 'LESCO Crosscheck Plus', category: 'insecticide' },

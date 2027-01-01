@@ -25,7 +25,7 @@
  *   (reminder_24h_off: the customer turned it off, or the answer is unknown or unreadable; it is the only notice of a new hour).
  * A night tool never changes a time the customer was already told (owner 2026-11-05, "D1 a"), so three more kinds of
  * stop are fixed, checked after the rules above: first_or_one_time (not a recurring visit with a parent series),
- * person_placed (the customer asked for the time, or a Waves Assessment; the auto-dispatch rule
+ * person_placed (the customer asked for the time; the auto-dispatch rule
  * eligibility.isPersonPlacedVisit, and an unreadable history keeps the stop fixed) and time_told (the customer has a
  * known time from a delivered text, email, call or booking, by the no-show detector's promise reader). A stop held only by
  * first_or_one_time or time_told may still start up to 2 hours LATER than the slot the customer was told
@@ -300,7 +300,8 @@ async function loadSetTime(conn, rows, now) {
 
 /**
  * Ids of stops the customer holds on their current date or time, or staff locked, by the auto-dispatch rule
- * (eligibility.isPersonPlacedVisit: the customer asked for the time, or a Waves Assessment; a staff placement no longer
+ * (eligibility.isPersonPlacedVisit with sameDay: the customer asked for the time; a Waves Assessment may change its hour
+ * inside its day, owner 2027-01-01; a staff placement no longer
  * counts, owner 2026-11-22, nor the customer's own move, owner 2026-11-26). A day holds a handful of rows, so one
  * bounded read per row. isPersonPlacedVisit fails CLOSED: a read failure counts as placed, so the stop stays fixed.
  */
@@ -308,7 +309,7 @@ async function loadPersonPlaced(conn, rows) {
   const { isPersonPlacedVisit } = require('../auto-dispatch/eligibility');
   const personPlaced = new Set();
   for (const row of rows) {
-    const verdict = await isPersonPlacedVisit(row, conn);
+    const verdict = await isPersonPlacedVisit(row, conn, { sameDay: true });
     if (!verdict || verdict.placed !== false) personPlaced.add(row.id);
   }
   return { personPlaced };
@@ -410,7 +411,7 @@ function unifiedToldLockReason(row, { told, personPlaced, toldStart, toldCap }) 
 
 function toldLockReason(row, ctx) {
   // Unified aggressive nightly lock rule (owner 2026-11-29 /grill-me): matches 4:10 AM
-  // auto-dispatch. Only explicit customer_asked_time / Waves Assessment / staff_lock
+  // auto-dispatch. Only explicit customer_asked_time / staff_lock
   // (personPlaced, fail closed) and told-hour promises (with +0..+2 hr window slide)
   // lock a stop; un-told online bookings, reschedules, first visits, and one-time visits move freely.
   if (ctx.unifiedNightLocks === true) return unifiedToldLockReason(row, ctx);
@@ -1611,7 +1612,7 @@ function applyDeps() {
     toldFactsOf,
     // Whether the visit's time is now a set time (apply.js toldLockFacts).
     loadSetTime,
-    isPersonPlacedVisit: (row, conn) => require('../auto-dispatch/eligibility').isPersonPlacedVisit(row, conn),
+    isPersonPlacedVisit: (row, conn) => require('../auto-dispatch/eligibility').isPersonPlacedVisit(row, conn, { sameDay: true }),
     rowHours,
     excludedStatuses: EXCLUDED_STATUSES,
     // The rebooker's own occupancy statuses for a move: a completed morning visit never blocks an afternoon one.

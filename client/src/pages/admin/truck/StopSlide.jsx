@@ -2,7 +2,8 @@
 // Gas, or a store with an order waiting. The technician chooses whether it becomes a stop (owner 2026-12-24): the server puts it where
 // it adds the least driving and nobody is reached later, a store's on the next day with room. Once added it says when, with Directions
 // and Remove. An order the store said is ready opens on a tap, with its number for the counter and Picked up (owner 2026-12-30).
-import { useState } from 'react';
+// One the store is still making opens too, to show its number and what is in it (owner 2027-01-01).
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { Fuel } from 'lucide-react';
 import { BrandLogo } from '../../../components/admin/BrandLogo';
 import { Button, CloseButton, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, buttonStyles, useUiDensity } from '../../../components/ui';
@@ -62,7 +63,6 @@ function GasDialog({ stations, step, onAdd, onClose }) {
         <CloseButton onClick={onClose} />
       </DialogHeader>
       <DialogBody>
-        {!stations.length && <div className="text-ink-secondary">No station fits the route.</div>}
         <ul className="m-0 list-none p-0" aria-label="Gas stations">
           {stations.map((station) => (
             <li key={station.placeId} className="flex items-center justify-between gap-3 border-t border-hairline border-zinc-200 py-3 first:border-t-0">
@@ -76,7 +76,7 @@ function GasDialog({ stations, step, onAdd, onClose }) {
         </ul>
         {step.error && <div role="alert" className="text-alert-fg">{step.error}</div>}
         {/* Google asks for its name beside its places and prices. */}
-        {stations.length > 0 && <div className="mt-2 text-ink-secondary" translate="no">Google Maps</div>}
+        <div className="mt-2 text-ink-secondary" translate="no">Google Maps</div>
       </DialogBody>
     </Dialog>
   );
@@ -96,23 +96,113 @@ function AddedActions({ added, name, step, onChange }) {
   );
 }
 
-function AddAction({ errand, name, technicianId, plan, step }) {
-  const [stations, setStations] = useState(null);
-  const day = { technicianId, date: plan.date };
-  const add = (station) => step.run(async () => {
-    await post('/tech/truck-day/stops', { ...day, stopKey: errand.stopKey, number: errand.store?.ready?.number, ...(station ? { station: { placeId: station.placeId, lat: station.lat, lng: station.lng } } : {}) });
-    setStations(null);
-    await plan.onChange();
-  });
-  const find = () => step.run(async () => setStations((await post('/tech/truck-day/gas', day)).stations));
-  if (errand.stopKey !== 'gas') return <Button variant="primary" loading={step.busy} aria-label={`Add stop: ${name}`} onClick={() => add()}>Add stop</Button>;
+// One paid lookup for a truck's day, kept an hour while the page is open. Google lets its prices be shown, not stored.
+const LOOKUP_MS = 60 * 60 * 1000;
+const lookups = new Map();
+function lookUpGas(day) {
+  const key = `${day.technicianId}|${day.date}`;
+  const had = lookups.get(key);
+  if (had && Date.now() - had.at < LOOKUP_MS) return had.answer;
+  const answer = post('/tech/truck-day/gas', day);
+  lookups.set(key, { at: Date.now(), answer });
+  answer.catch(() => lookups.delete(key));
+  return answer;
+}
+
+// Asked again each time the day is read again (`read`), which reaches Google once the hour is up. After a failure it waits for a tap.
+function useGas({ technicianId, date, read }) {
+  const [gas, setGas] = useState({});
+  const failed = useRef(false);
+  const look = useCallback(async () => {
+    failed.current = false;
+    setGas((had) => (had.stations ? had : { busy: true }));
+    try {
+      setGas(await lookUpGas({ technicianId, date }));
+    } catch (err) {
+      failed.current = true;
+      setGas({ error: err.message || 'Gas prices did not load. Try again.' });
+    }
+  }, [technicianId, date]);
+  useEffect(() => { if (!failed.current) void look(); }, [look, read]);
+  return { ...gas, look };
+}
+
+const fillNote = (gallons, price) => [`About ${gallons} gal`, price && `$${Math.round(gallons * price)}`].filter(Boolean).join(', ');
+
+// The best station for the trip shows by itself (owner 2026-12-31). The others are one tap away.
+function GasAction({ technicianId, plan, step, onAdd }) {
+  const { busy, error, gallons, stations, look } = useGas({ technicianId, date: plan.date, read: plan.read });
+  const [open, setOpen] = useState(false);
+  if (!stations) {
+    return (
+      <>
+        {error && <div role="alert" className="mb-2 text-alert-fg">{error}</div>}
+        <Button variant="primary" loading={busy} onClick={look}>Find gas</Button>
+      </>
+    );
+  }
+  const [best] = stations;
+  if (!best) return <div className="text-ink-secondary">No station fits the route.</div>;
   return (
     <>
-      <Button variant="primary" loading={step.busy && !stations} onClick={find}>Find gas</Button>
-      {stations && <GasDialog stations={stations} step={step} onAdd={add} onClose={() => setStations(null)} />}
+      <div className="mb-2">
+        <div className="break-words text-zinc-900">{best.name}</div>
+        <div className="text-ink-secondary u-nums">{stationNote(best)}</div>
+        <div className="text-ink-secondary u-nums">{fillNote(gallons, best.price)}</div>
+        <div className="text-ink-secondary" translate="no">Google Maps</div>
+      </div>
+      <div className="flex gap-2">
+        <Button variant="primary" loading={step.busy} aria-label={`Add ${best.name}`} onClick={() => onAdd(best)}>Add</Button>
+        {stations.length > 1 && <Button variant="ghost" aria-label="More gas stations" onClick={() => setOpen(true)}>More</Button>}
+      </div>
+      {open && <GasDialog stations={stations} step={step} onAdd={onAdd} onClose={() => setOpen(false)} />}
     </>
   );
 }
+
+// Two orders at one branch have a card each and go in one stop, so they share one answer until the day is read again.
+const previews = new WeakMap();
+function previewOnce(read, body) {
+  const ask = () => post('/tech/truck-day/stops/preview', body);
+  if (!read) return ask();
+  if (!previews.has(read)) previews.set(read, new Map());
+  const asked = previews.get(read);
+  const key = JSON.stringify(body);
+  if (!asked.has(key)) asked.set(key, ask());
+  return asked.get(key);
+}
+
+// Where a store's stop would go, before it is added, asked again each time the day is read again (`plan.read`). With no answer the card is as it was: Add stop says why it does not fit.
+function StoreTime({ errand, technicianId, plan }) {
+  const { stopKey, store } = errand;
+  const { date, read } = plan;
+  const number = store?.ready?.number;
+  const [slot, setSlot] = useState(null);
+  useEffect(() => {
+    let current = true;
+    const answer = (found) => { if (current) setSlot(found); };
+    previewOnce(read, { technicianId, date, stopKey, number }).then(answer, () => answer(null));
+    return () => { current = false; };
+  }, [technicianId, date, stopKey, number, read]);
+  return slot && <div className="mb-2 text-ink-secondary u-nums">{`${addedNote(slot, date)}, adds ${slot.addedMin} min`}</div>;
+}
+
+function AddAction({ errand, name, technicianId, plan, step }) {
+  const add = (station) => step.run(async () => {
+    await post('/tech/truck-day/stops', { technicianId, date: plan.date, stopKey: errand.stopKey, number: errand.store?.ready?.number, ...(station ? { station: { placeId: station.placeId, lat: station.lat, lng: station.lng } } : {}) });
+    await plan.onChange();
+  });
+  if (errand.stopKey === 'gas') return <GasAction technicianId={technicianId} plan={plan} step={step} onAdd={add} />;
+  return (
+    <>
+      <StoreTime errand={errand} technicianId={technicianId} plan={plan} />
+      <Button variant="primary" loading={step.busy} aria-label={`Add stop: ${name}`} onClick={() => add()}>Add stop</Button>
+    </>
+  );
+}
+
+// What the store has or is making for us, when its number is known.
+const orderOf = (store) => store?.ready || store?.order;
 
 function PickupRow({ product }) {
   return <CartRow photoUrl={useProductPhoto(product.productId)} name={product.name} note={product.amountText} />;
@@ -121,7 +211,7 @@ function PickupRow({ product }) {
 // The number the counter asks for, and what to check before leaving. An order placed on the store's own site has its number alone.
 function PickupDialog({ store, onPickedUp, onClose }) {
   const step = useStep();
-  const { number, products } = store.ready;
+  const { number, products } = orderOf(store);
   const pickedUp = () => step.run(async () => {
     await post('/tech/truck-day/picked-up', { number });
     onClose();
@@ -136,7 +226,7 @@ function PickupDialog({ store, onPickedUp, onClose }) {
           {step.error && <div role="alert" className="text-alert-fg">{step.error}</div>}
         </DialogBody>
       )}
-      <DialogFooter><Button variant="primary" loading={step.busy} onClick={pickedUp}>Picked up</Button></DialogFooter>
+      {store.ready && <DialogFooter><Button variant="primary" loading={step.busy} onClick={pickedUp}>Picked up</Button></DialogFooter>}
     </Dialog>
   );
 }
@@ -148,11 +238,12 @@ export default function StopSlide({ errand, technicianId, plan }) {
   const { added, takenBy, stopKey, store } = errand;
   const canAdd = stopKey === 'gas' ? plan.gasPrices : Boolean(stopKey) && !takenBy;
   const picture = stopKey === 'gas' ? <Fuel size={44} aria-hidden="true" /> : <BrandLogo name={store?.name || 'SiteOne'} website={store?.website} size="lg" />;
-  const ready = Boolean(store?.ready);
+  const hasOrder = Boolean(orderOf(store));
   return (
-    <Slide picture={picture} name={ready ? <span className="text-[color:var(--waves-ocean)]">{name}</span> : name} error={step.error} note={noteOf(errand, plan.date)} onOpen={ready ? () => setOpen(true) : undefined}>
+    <Slide picture={picture} name={hasOrder ? <span className="text-[color:var(--waves-ocean)]">{name}</span> : name} error={step.error} note={noteOf(errand, plan.date)} onOpen={hasOrder ? () => setOpen(true) : undefined}>
       {added && <AddedActions added={added} name={name} step={step} onChange={plan.onChange} />}
-      {!added && canAdd && <AddAction errand={errand} name={name} technicianId={technicianId} plan={plan} step={step} />}
+      {/* Another truck or day starts over, so an answer still on its way for the last one never lands here. */}
+      {!added && canAdd && <AddAction key={`${technicianId}|${plan.date}`} errand={errand} name={name} technicianId={technicianId} plan={plan} step={step} />}
       {open && <PickupDialog store={store} onPickedUp={plan.onPickedUp} onClose={() => setOpen(false)} />}
     </Slide>
   );

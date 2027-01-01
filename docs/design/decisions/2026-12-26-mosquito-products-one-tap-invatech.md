@@ -11,3 +11,5 @@
 **Context** The sheet hid the rate and the gallons behind a tap on each product. The cards said to fill the 3.7-gallon tank to 3 for headspace, and listed the FlowZone as well. The owner: "it's always using" the Invatech.
 
 **Reasoning** 3.7 gallons (14 liters) is the tank size in the equipment list, and the visit cost already counted refills at 14 liters.
+
+**Since 2027-01-01:** [Adjourn SC took PolyZone's place, and the turns ended](2027-01-01-mosquito-visits-start-on-adjourn-then-crosscheck.md).

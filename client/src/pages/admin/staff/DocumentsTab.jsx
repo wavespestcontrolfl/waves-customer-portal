@@ -58,7 +58,7 @@ function DocumentRow({ doc, archived, onDownload, onEdit, onArchive, onRestore }
         {doc.description && <span className="block text-ink-secondary min-[1101px]:line-clamp-2 min-[1101px]:max-w-80">{doc.description}</span>}
       </TD>
       <TD data-label="Category">{categoryLabel(doc.category)}</TD>
-      <TD data-label="Assigned to">{doc.technician_name || "Company-wide"}</TD>
+      <TD data-label="Assigned to">{[doc.technician_name, doc.vehicle_name].filter(Boolean).join(" · ") || "Company-wide"}</TD>
       <ExpiryCell value={doc.expiration_date} />
       <TD data-label="Uploaded">{doc.created_at && formatETDate(doc.created_at, DATE_OPTS)}</TD>
       {/* A crowded desktop table would squeeze the buttons to one letter a line: keep the labels whole there. */}

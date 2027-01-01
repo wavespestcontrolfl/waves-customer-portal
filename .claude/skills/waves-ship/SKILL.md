@@ -88,6 +88,7 @@ status being green.
   use it only when those effects and that base match the authorized task.
 
 ### 2. Before every commit
+- Portal code: the change follows [the speed rules](../../../docs/speed-rules.md), and the before and after numbers are ready for the PR body.
 - `git branch --show-current` — auto-applied CLAUDE.md edits and parallel sessions can silently flip HEAD.
 - Stage explicit paths. Never `git add -A` (the external Codex process leaves stray files, and a live-edit fetch-stub under `client/public/__stub/` is REAL prod payload — a stub once reached the public repo and forced a token rotation; gitignore `client/public/__stub/` in every worktree that uses the rig BEFORE the first commit).
 - Write the commit message from a FILE (`git commit -F`), never reconstructed from `git log` — squash-merge uses the COMMIT MESSAGE, not the PR title, so this text is what lands on main.
@@ -137,7 +138,11 @@ status being green.
 - For an authorized merged release, confirm the Railway deploy went green
   before reporting it deployed. Local and PR-only tasks use the completion
   states above.
-- **Continue the authorized lane.** After verifying the merge and applicable deployment, start the next already-authorized PR in the same lane without waiting for another prompt. Confirm its scope and ownership from the approved plan or handoff; do not take over another session's branch or treat a proposed follow-up as authorization. Report completion when the lane is done, or the specific decision/blocker when it cannot continue.
+- **Continue the authorized lane, and do not wait for the review or the tests to do it (owner 2027-01-01).** Once a PR is pushed and with Codex or CI, start the next already-authorized step without another prompt.
+  - Use a new branch and PR from `main`. Adam's rule is the permission for that extra branch, also in a cloud session that was given one branch. Never push the new work to the PR under review: that restarts its review. Stack only when the step cannot work without the waiting PR (§4).
+  - The waiting PR comes first: when a finding, a failed test or a pass arrives, commit the new work, go back, fix or merge, then return. Its merge gate does not change.
+  - Wait only when nothing else is authorized, or the next step depends on how the review turns out. Then say so in one line and end the turn.
+  - Confirm the next step's scope and ownership from the approved plan or handoff; do not take over another session's branch or treat a proposed follow-up as authorization. Report completion when the lane is done, or the specific decision/blocker when it cannot continue.
 - When the lane closes, remove only a worktree created by this task, after
   confirming its changes are preserved, no other session is using it, and
   no process or shared dependency still needs it. Never force removal.

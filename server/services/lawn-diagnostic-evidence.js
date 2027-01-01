@@ -32,7 +32,7 @@ const EVIDENCE_BY_LABEL = {
   'chinch bug activity': {
     kind: 'cause',
     why: 'Chinch bug damage shows as irregular yellow-to-brown patches in full sun or along hot edges like a driveway, and the patches keep spreading instead of greening up after watering.',
-    confirm: 'What would settle it: a quick float test at the edge of the patch.',
+    confirm: 'What would settle it: a quick look for live bugs at the edge of the patch.',
   },
   'caterpillar activity': {
     kind: 'cause',

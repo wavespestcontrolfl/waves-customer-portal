@@ -187,9 +187,9 @@ describe('standard job costing', () => {
         ['Rodent Trap Check - Additional', 20],
         ['Rodent Bait Monitoring', 16],
         ['Commercial Rodent Bait Stations', 20],
-        ['Termite Bait Monitoring', 30],
-        ['Quarterly Termite Monitoring', 30],
-        ['Commercial Termite Bait Monitoring', 30],
+        ['Termite Bait Monitoring', 60],
+        ['Quarterly Termite Monitoring', 60],
+        ['Commercial Termite Bait Monitoring', 60],
         ['Flea & Tick Treatment', 45],
         ['Flea Elimination Package', 45],
         ['Flea Pest Control', 45],
@@ -491,8 +491,8 @@ describe('standard job costing', () => {
       });
       const res = await cost(fakeDb());
       expect(res.costRates).toMatchObject({ onJobMinutes: 25, driveSource: 'default' });
-      // (25 on site + 24 default drive minutes) / 60 x $30
-      expect(res.labor_cost).toBe(24.5);
+      // (25 on site + 12 default drive minutes) / 60 x $30
+      expect(res.labor_cost).toBe(18.5);
       expect(res.laborHours).toBe(0.42);
     });
   });

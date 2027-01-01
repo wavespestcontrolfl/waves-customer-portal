@@ -117,6 +117,7 @@ describe('GET /stats', () => {
       if (sql.includes('total_products')) return [{ total_products: 3, priced: 1, needs_price: 2, in_stock: 2, low_stock: 1, missing_documents: 1, avg_price: 10 }];
       if (sql.includes('from "vendors"')) return [{ total_vendors: 1, scraping_enabled: 0 }];
       if (sql.includes('from "product_restock_requests"')) return [{ count: 2 }];
+      if (sql.includes('approved_product_generics')) return [{ count: 4 }];
       if (sql.includes('count(*)')) return [{ count: 0 }];
       return [];
     };
@@ -124,6 +125,6 @@ describe('GET /stats', () => {
     const next = jest.fn();
     await handler('/stats')({ query: {}, params: {}, techRole: 'technician' }, res, next);
     expect(next).not.toHaveBeenCalled();
-    expect(res.json.mock.calls[0][0].products).toEqual({ total: 3, priced: null, needsPrice: null, inStock: 2, lowStock: 1, missingDocuments: 1, avgPrice: null });
+    expect(res.json.mock.calls[0][0].products).toEqual({ total: 3, priced: null, needsPrice: null, inStock: 2, lowStock: 1, generics: 4, missingDocuments: 1, avgPrice: null });
   });
 });

@@ -391,12 +391,11 @@ describe('recheckVisit inside the move transaction (apply mode)', () => {
     expect(await w.run()).toEqual({ status: 'applied', reason: 'applied', moved: 2 });
   });
 
-  // Owner 2026-12-15: a recurring plan's first visit is always fixed, even under unified nightly locks or day-only notice.
-  test('a recurring first visit refuses in apply mode (visit_not_movable:recurring_first_visit)', async () => {
+  // Owner 2027-01-01 ("use the same rule"): a plan's first visit told only the day changes its hour like any other visit.
+  test('a recurring first visit told only the day is written in apply mode', async () => {
     const over = deps({ levels: { a: 'day', b: 'day' } });
     const w = world({ rowExtra: recurringFirst, over });
-    expect(await w.run()).toEqual({ status: 'skipped', reason: 'visit_not_movable:recurring_first_visit', moved: 0 });
-    expect(w.rowWrites()).toEqual([]);
+    expect(await w.run()).toEqual({ status: 'applied', reason: 'applied', moved: 2 });
   });
 
   test('applyDeps carries loadPromiseFacts, toldFactsOf and loadSetTime', () => {

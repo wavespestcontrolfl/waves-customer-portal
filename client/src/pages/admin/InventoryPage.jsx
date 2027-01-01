@@ -1492,7 +1492,7 @@ function LoadedRows({ what, error, onRetry, loading, held, children }) {
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
-const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents", archived: "&stock=archived" };
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents", generics: "&stock=generics", archived: "&stock=archived" };
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold", "labelUrl", "sdsUrl"];
 const STOCK_AMOUNTS = ["inventoryOnHand", "lowStockThreshold"];

@@ -628,7 +628,7 @@ const V13_TREATMENT_CATEGORIES = Object.freeze([
   { key: 'barrier', reason: 'A herbicide barrier at the soil surface that stops weed seeds as they sprout. It needs about 1/2 inch of rain or irrigation within 14 days to activate; your regular watering counts. Never on new sod or thin turf.' },
   { key: 'micros', reason: 'Iron and other micronutrients for color without forcing growth. They carry the lawn through the summer limits on nitrogen.' },
   { key: 'weeds', reason: 'Post-emergent herbicide on existing weeds only, by backpack sprayer, never across the whole lawn.' },
-  { key: 'insects', reason: 'Insect treatment is only as needed after current evidence is recorded: a chinch-bug count at the damaged edge, or current grub observations plus a local flight or hatch indication. A scouting-only May visit is valid.' },
+  { key: 'insects', reason: 'Insect treatment is only as needed after current evidence is recorded: live chinch bugs seen at the damaged edge, or current grub observations plus a local flight or hatch indication. A scouting-only May visit is valid.' },
   { key: 'disease', reason: 'Fungicide on active disease, plus preventive passes on areas mapped for large patch (as the soil cools through 80\u00b0F in fall) and take-all root rot (spring and fall).' },
   { key: 'dry_spots', reason: 'A soil surfactant that helps water soak into dry, water-repellent spots.' },
   { key: 'report', label: 'Service report', reason: 'Lists each product applied with its EPA number where it has one, what was found, photos, and any action items.' },

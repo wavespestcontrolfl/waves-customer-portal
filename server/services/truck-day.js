@@ -48,7 +48,7 @@ function gasOf(vehicle, now) {
 }
 
 // Technician id -> the gas level of the vehicle their tracker is in, only where there is one.
-async function gasByTechnician(technicianIds, { conn, now }) {
+async function gasByTechnician(technicianIds, { conn = db, now = new Date() } = {}) {
   const vehicles = await trackerVehicles(now);
   if (!vehicles.length || !technicianIds.length) return {};
   const byImei = new Map(vehicles.map((v) => [String(v.imei).trim(), v]));
@@ -120,10 +120,10 @@ function boughtAt({ metadata, placed_at: placedAt }, now) {
 const hasOwnCard = (ready, store) => ready.some((order) => order.requestIds.includes(store.requestId)
   || (order.stopKey === store.stopKey && (order.waiting || (!order.requestIds.length && order.readyAt > store.boughtAt))));
 
-// Without its emails, an order at SiteOne is a stop like any other.
-const siteOneReady = (options) => require('./procurement/siteone-ready').readyOrders(options).catch((err) => {
-  logger.warn(`[truck-day] ready SiteOne orders not read: ${err.message}`);
-  return [];
+// What SiteOne said is ready, and what the account lists as still being made. Without them, an order at SiteOne is a stop like any other.
+const siteOneOrders = (options) => require('./procurement/siteone-ready').siteOneOrders(options).catch((err) => {
+  logger.warn(`[truck-day] SiteOne orders not read: ${err.message}`);
+  return { ready: [], open: [] };
 });
 
 // Walk-in stores holding an order that is bought and not received yet: a stop on the way. The store the order was sent to,
@@ -132,14 +132,20 @@ async function readPickups({ conn, now }) {
   const { liveOrderSql } = require('./procurement/order-dispatch');
   const { siteOneStop } = require('./truck-stops');
   const { counterStoresFor, isCounterStore, siteLink } = require('./procurement/order-cart');
-  const ready = await siteOneReady({ conn, now });
+  const { ready, open: making } = await siteOneOrders({ conn, now });
+  const waiting = ready.filter((order) => order.waiting);
+  // One trip collects what is ready: an order still being made at that branch is not a second card.
+  const open = making.filter(({ stopKey }) => !waiting.some((order) => order.stopKey === stopKey));
   const rows = await conn('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').leftJoin('vendors as v', 'v.id', 'vo.vendor_id')
     .where('prr.status', 'ordered').whereRaw(`(vo.id IS NULL OR ${liveOrderSql('vo')} OR ${BY_HAND_SQL})`).select('prr.id', 'prr.product_id', 'prr.metadata', 'vo.placed_at', 'v.name', 'v.website');
   const usual = await counterStoresFor([...new Set(rows.filter((row) => !row.name).map((row) => String(row.product_id)))]);
   const stores = rows.map((row) => ({ requestId: row.id, metadata: row.metadata, boughtAt: boughtAt(row, now), ...(row.name ? { name: row.name, website: siteLink(row.website) } : usual.get(String(row.product_id))) })).filter((store) => isCounterStore(store.name))
-    .map((store) => (/^siteone\b/i.test(store.name) ? { ...store, ...siteOneStop(store.metadata?.branchStoreId) } : store)).filter((store) => !hasOwnCard(ready, store))
+    .map((store) => (/^siteone\b/i.test(store.name) ? { ...store, ...siteOneStop(store.metadata?.branchStoreId) } : store)).filter((store) => !hasOwnCard(ready, store) && !open.some((order) => order.requestIds.includes(store.requestId) || order.stopKey === store.stopKey))
     .map(({ name, website, stopKey, branch }) => ({ name, website, ...(stopKey === undefined ? {} : { stopKey, branch }) }));
-  const cards = ready.filter(({ waiting }) => waiting).map(({ number, by, products, stopKey, branch }) => ({ name: 'SiteOne', stopKey, branch, ready: { number, by, products } }));
+  const cards = [
+    ...waiting.map(({ number, by, products, stopKey, branch }) => ({ name: 'SiteOne', stopKey, branch, ready: { number, by, products } })),
+    ...open.map(({ number, products, stopKey, branch }) => ({ name: 'SiteOne', stopKey, branch, order: { number, products } })),
+  ];
   return [...cards, ...[...new Map(stores.map((store) => [store.stopKey || store.name, store])).values()].sort((a, b) => a.name.localeCompare(b.name))];
 }
 
@@ -189,4 +195,4 @@ async function truckDay({ technicianId = null, day = null, now = new Date(), con
   return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, water, stock, gearPhotos: gearPhotos(), pickups: waiting, addedStops: added, gasPrices: require('./gas-stations').available() };
 }
 
-module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };
+module.exports = { truckDay, readPickups, gasByTechnician, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };

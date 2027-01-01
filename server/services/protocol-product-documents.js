@@ -45,6 +45,8 @@ const labelPages = [
     'https://www3.epa.gov/pesticides/chem_search/ppls/073049-00039-20260901.pdf', [['Ornamentals', 18]]],
   ['Suspend Polyzone', '101563-143', 'SC',
     'https://bynder.envu.com/m/5044cd9c36d9212a/original/Digital_PPM_Suspend-PolyZone_label_NA_US_EN.pdf', [['Mosquitoes', 9]]],
+  ['Adjourn SC', '91234-243', 'SC',
+    'https://www3.epa.gov/pesticides/chem_search/ppls/091234-00243-20260929.pdf', [['Mosquitoes', 11]]],
   ['Termidor Foam', '499-563', 'foam',
     'https://www3.epa.gov/pesticides/chem_search/ppls/000499-00563-20160411.pdf', [['Applications', 5]]],
   ['Zylam Insecticide', '2217-937', 'SL',

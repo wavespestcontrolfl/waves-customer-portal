@@ -16,6 +16,8 @@ Each page chooses glass through `useGlassSurface(active)`. Check the page before
 
 ## Principles
 
+Every page also follows [the speed rules](../speed-rules.md).
+
 1. **Earn trust quickly.** A homeowner is deciding whether to let Waves into their home. Be clear, warm and specific.
 2. **Ask for one decision per page.** Give the main action the gold button. Keep everything else quieter.
 3. **Start on the phone.** Design at 390px first.

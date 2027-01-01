@@ -212,15 +212,15 @@ describe('buildPublicLawnReport whitelisting', () => {
         diagnosis: {
           primary_finding: 'Chinch bug pressure',
           confidence: 'moderate',
-          findings: [{ name: 'Chinch bug pressure', confidence: 'moderate', severity: 'moderate', confirmation_step: 'Float test or cut-and-pull test required to confirm active chinch pressure.' }],
+          findings: [{ name: 'Chinch bug pressure', confidence: 'moderate', severity: 'moderate', confirmation_step: 'Check for live chinch bugs at the edge of the damage.' }],
         },
         watering: {},
-        watch_items: ['Chinch bug pressure: Float test or cut-and-pull test required to confirm active chinch pressure.'],
+        watch_items: ['Chinch bug pressure: Check for live chinch bugs at the edge of the damage.'],
         customer_summary: 'ok',
       }),
     });
     const report = buildPublicLawnReport(diag);
-    expect(JSON.stringify(report)).not.toMatch(/float test|cut-and-pull|confirm active/i);
+    expect(JSON.stringify(report)).not.toMatch(/check for live|edge of the damage/i);
     expect(report.watch_items).toEqual(["We'll keep an eye on chinch bug activity and how it responds."]);
   });
 

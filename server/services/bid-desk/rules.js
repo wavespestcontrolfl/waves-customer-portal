@@ -13,7 +13,7 @@
  * from an earlier email stays as it was and the bid is flagged `needs_date_confirmation` so a person looks.
  * A later email may fill a due date that was never read, and that date is still unconfirmed.
  */
-const { etDateString } = require('../../utils/datetime-et');
+const { etDateString, etParts, etWallClockOccurrences, parseETDateTime, validCalendarDate } = require('../../utils/datetime-et');
 
 const DAY_MS = 24 * 60 * 60 * 1000;
 const OPEN_STATUSES = ['new', 'bid'];
@@ -128,6 +128,34 @@ function daysLeft(dueAt, now = new Date()) {
   return Math.round((toUtcDay(dueAt) - toUtcDay(now)) / DAY_MS);
 }
 
+// An ET wall time (typed by the operator, or read from the bid's files) must be exactly one real Eastern clock
+// reading: hours 00-23, minutes 00-59, a real calendar day, not inside the spring-forward gap (parseETDateTime would roll it forward) and not the
+// repeated fall-back hour (two instants; the operator must pick another time).
+function toInstant(value) {
+  if (value === null) return { ok: true, at: null };
+  const [day, clock] = value.split('T');
+  const [hour, minute] = clock.split(':').map(Number);
+  if (!validCalendarDate(day) || !(hour >= 0 && hour <= 23) || !(minute >= 0 && minute <= 59)) return { ok: false };
+  const at = parseETDateTime(value);
+  if (Number.isNaN(at.getTime())) return { ok: false };
+  const p = etParts(at);
+  const pad = (n) => String(n).padStart(2, '0');
+  const roundTrip = `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
+  if (roundTrip !== value || etWallClockOccurrences(at) !== 1) return { ok: false };
+  return { ok: true, at };
+}
+
+/**
+ * What a read of the bid's files (draft-reader.js) fills: the agency and the due date, only where the bid has none. Like a
+ * date read from the first email, it waits for a person to confirm it. Pure; an empty object when there is nothing to fill.
+ */
+function readPatch(bid, { scope, due }) {
+  const patch = {};
+  if (!bid.gc_or_agency && scope?.client_name) patch.gc_or_agency = scope.client_name;
+  if (!bid.due_at && due) Object.assign(patch, { due_at: toInstant(due.at).at, due_source_line: due.quote });
+  return patch;
+}
+
 // ---------- work we do not do ----------
 
 // Not our work (owner 2026-10-29): "we are a lawn care, as in herbicide, micronutrients, fertilizer, lawn pest
@@ -159,6 +187,6 @@ function notOurWork(title) {
 }
 
 module.exports = {
-  attachPatch, reminderDue, dueDateSettled, datesDue, daysLeft, lapsedBid, OPEN_STATUSES, FILL_FIELDS, AUTO_CLOSE_NOTE, LAPSED_AFTER_MS, LAPSED_FLAGGED_AFTER_MS, UNCLEAR_AFTER_MS,
+  attachPatch, readPatch, toInstant, reminderDue, dueDateSettled, datesDue, daysLeft, lapsedBid, OPEN_STATUSES, FILL_FIELDS, AUTO_CLOSE_NOTE, LAPSED_AFTER_MS, LAPSED_FLAGGED_AFTER_MS, UNCLEAR_AFTER_MS,
   notOurWork, NOT_OUR_WORK_NOTE,
 };

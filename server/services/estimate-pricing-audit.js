@@ -283,7 +283,7 @@ function keyFromName(name) {
 const MOSQUITO_PLAN_LISTS = { 9: 'Mosquito Treatment - Seasonal Plan', 12: 'Mosquito Treatment - Monthly Plan' };
 
 // `plan.identity` is the line's service key and name, `plan.visits` its visits a year. Only a 9 or 12-visit home plan reads a plan
-// list; a one-time, commercial, misting or unrecognized line costs the PolyZone + Tekko Pro tank.
+// list; a one-time, commercial, misting or unrecognized line costs the Adjourn + Tekko Pro tank.
 function mosquitoCogs(program, addOns = {}, plan = {}) {
   const raw = String(program || '').toLowerCase();
   const planList = /commercial|misting|one[-_ ]?time/i.test(plan.identity) ? null : MOSQUITO_PLAN_LISTS[plan.visits];

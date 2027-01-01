@@ -52,7 +52,6 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
     ];
     const res = solveMultiDaySchedule({ stops, days, todayEt });
     expect(res.savedDriveMin).toBeGreaterThan(40);
-    expect(res.operations.some((op) => op.type === 'exchange')).toBe(true);
     expect(res.moves).toEqual(expect.arrayContaining([
       expect.objectContaining({ serviceId: 's-out', fromDate: '2026-12-23', toDate: '2026-12-24' }),
       expect.objectContaining({ serviceId: 'p-out', fromDate: '2026-12-24', toDate: '2026-12-23' }),
@@ -98,28 +97,28 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
     expect(new Set(res.moves.map((m) => m.toDate))).toEqual(new Set(['2026-12-24']));
   });
 
-  test('strictly respects hard locks, 5-day destination floor, mowing day, Sunday last-resort, and 15-30d reserve cap', () => {
-    // Target dates: Dec 21 (< 5-day floor from Dec 17), Dec 27 (Sunday), Dec 23 (Wed mowing blocked), Jan 05 (19d out, already at reserveCap=9)
-    const days = makeDays(['2026-12-21', '2026-12-23', '2026-12-24', '2026-12-27', '2027-01-05', '2027-01-06']);
+  test('strictly respects hard locks, 4-day destination floor, mowing day, Sunday last-resort, and a full day', () => {
+    // Target dates: Dec 20 (< 4-day floor from Dec 17), Dec 27 (Sunday), Dec 23 (Wed mowing blocked), Jan 05 (19d out, already holding its 9 stops)
+    const days = makeDays(['2026-12-20', '2026-12-23', '2026-12-24', '2026-12-27', '2027-01-05', '2027-01-06']).map(({ maxStops, ...day }) => day);
     const stops = [
       // Locked Visit 1 outlier -> MUST NOT move
       { id: 'locked-v1', serviceDate: '2026-12-24', technicianId: 'tech-1', ...VENICE_1, durationMin: 25, locked: true, minDate: '2026-12-22', maxDate: '2026-12-30' },
-      // Lawn visit whose only corridor day is Wed Dec 23 (mowing blocked) or Sun Dec 27 (Sunday) or Dec 21 (<5d floor) -> MUST NOT move
-      { id: 'lawn-mow', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, durationMin: 20, locked: false, blockedWeekdays: [3], minDate: '2026-12-21', maxDate: '2026-12-27' },
+      // Lawn visit whose only corridor day is Wed Dec 23 (mowing blocked) or Sun Dec 27 (Sunday) or Dec 20 (<4d floor) -> MUST NOT move
+      { id: 'lawn-mow', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, durationMin: 20, locked: false, blockedWeekdays: [3], minDate: '2026-12-20', maxDate: '2026-12-27' },
       // Anchors on illegal days
-      { id: 'p-floor', serviceDate: '2026-12-21', technicianId: 'tech-1', ...PARRISH_2, durationMin: 25, locked: true },
+      { id: 'p-floor', serviceDate: '2026-12-20', technicianId: 'tech-1', ...PARRISH_2, durationMin: 25, locked: true },
       { id: 'p-wed', serviceDate: '2026-12-23', technicianId: 'tech-1', ...PARRISH_2, durationMin: 25, locked: true },
       { id: 'p-sun', serviceDate: '2026-12-27', technicianId: 'tech-1', ...PARRISH_2, durationMin: 25, locked: true },
-      // 19d out day Jan 05 already has 9 locked Parrish stops -> reserve cap (9) blocks adding a 10th stop!
+      // Jan 05 already has 9 locked Parrish stops -> a cap of 9 blocks a 10th stop!
       ...Array.from({ length: 9 }, (_, i) => ({
         id: `jan5-${i}`, serviceDate: '2027-01-05', technicianId: 'tech-1', lat: 27.588 + i * 0.001, lng: -82.426, durationMin: 25, locked: true,
       })),
       { id: 'jan6-lone', serviceDate: '2027-01-06', technicianId: 'tech-1', ...PARRISH_3, durationMin: 25, locked: false, minDate: '2027-01-04', maxDate: '2027-01-07' },
     ];
-    const res = solveMultiDaySchedule({ stops, days, todayEt, options: { reserveMinDaysOut: 15, reserveCap: 9 } });
+    const res = solveMultiDaySchedule({ stops, days, todayEt, options: { maxStopsSoftCap: 9 } });
     expect(res.moves).toEqual([]);
-    // Raising reserveCap to 10 permits jan6-lone to consolidate onto Jan 05 (proving the reserve guard actually fired)
-    const relaxed = solveMultiDaySchedule({ stops, days, todayEt, options: { reserveMinDaysOut: 15, reserveCap: 10 } });
+    // A cap of 10 lets jan6-lone join Jan 05, so the cap is what kept it out
+    const relaxed = solveMultiDaySchedule({ stops, days, todayEt, options: { maxStopsSoftCap: 10 } });
     expect(relaxed.moves).toEqual([expect.objectContaining({ serviceId: 'jan6-lone', fromDate: '2027-01-06', toDate: '2027-01-05' })]);
     // Missing todayEt fails closed instead of disabling 5-day floor
     expect(() => solveMultiDaySchedule({ stops, days, todayEt: null })).toThrow(/todayEt/);
@@ -182,10 +181,9 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
       ],
       days: [...makeDays(['2026-12-23', '2026-12-24'], ['tech-1', null])],
       todayEt,
-      options: { minMoveSavingMin: 0, allowCrossTech: true },
+      options: { moveCostMin: 0, allowCrossTech: true },
     });
     expect(unassignedFreezeRes.moves).toEqual([]);
-    expect(unassignedFreezeRes.iterations).toBe(1);
   });
 
   test('never collapses recurring siblings onto one date, never ping-pongs lone stops across empty days, and honors customer blackouts & preferred weekdays', () => {
@@ -215,7 +213,6 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
       todayEt,
     });
     expect(pingRes.moves).toEqual([]);
-    expect(pingRes.iterations).toBe(1);
   });
 
   describe('owner rules for the month planner (2026-12-30)', () => {
@@ -239,11 +236,11 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
       expect(nextDoor(null).moves).toEqual([]);
     });
 
-    test('Friday takes only south visits, and a south visit stays on its Friday', () => {
+    test('any visit may join the far-south Friday (owner 2026-12-31), and a south visit stays on its Friday', () => {
       const FRI = '2026-12-25'; const south = { [FRI]: { routeZones: ['venice'] } };
       const friday = [near('a', FRI, SARASOTA_2), near('b', FRI, SARASOTA_3)];
       expect(solve([lone, ...friday], ['2026-12-22', FRI]).moves).toHaveLength(1);
-      expect(solve([lone, ...friday], ['2026-12-22', FRI], south).moves).toEqual([]);
+      expect(solve([lone, ...friday], ['2026-12-22', FRI], south).moves).toHaveLength(1);
 
       const southStop = { ...lone, ...VENICE_1, routeZone: 'venice' };
       expect(solve([southStop, near('v', FRI, VENICE_2)], ['2026-12-22', FRI], south).moves).toEqual([expect.objectContaining({ serviceId: 'lone', toDate: FRI })]);
@@ -252,6 +249,46 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
       const tuesday = [near('v', '2026-12-22', VENICE_2)];
       expect(solve([onFriday, ...tuesday], ['2026-12-22', FRI]).moves).toHaveLength(1);
       expect(solve([onFriday, ...tuesday], ['2026-12-22', FRI], south).moves).toEqual([]);
+    });
+  });
+
+  describe('the whole month at once (owner 2026-12-31)', () => {
+    const DATES = ['2027-01-11', '2027-01-12', '2027-01-13', '2027-01-14', '2027-01-15'];
+    const TOWNS = [PARRISH_1, SARASOTA_1, VENICE_1, { lat: 27.498, lng: -82.575 }];
+    // Twenty visits booked with no thought for the map: each day holds one of every town.
+    const scattered = DATES.flatMap((date, d) => TOWNS.map((town, n) => ({
+      id: `v${d}-${n}`, serviceDate: date, technicianId: 'tech-1', customerId: `c-${d}-${n}`, lat: town.lat + d * 0.004, lng: town.lng, durationMin: 25,
+      minDate: DATES[0], maxDate: DATES[4],
+    })));
+    const month = (options, overrides = {}) => solveMultiDaySchedule({ stops: scattered, days: makeDays(DATES, ['tech-1'], overrides), todayEt: '2026-12-31', options });
+
+    test('sorts a scattered week by town, and the same week always gives the same plan', () => {
+      const plan = month();
+      expect(plan.savedDriveMin).toBeGreaterThan(plan.before.totalDriveMin * 0.3);
+      expect(month().moves).toEqual(plan.moves);
+    });
+
+    test('moves a visit only when the month is better for it', () => {
+      const plan = month();
+      expect(plan.savedDriveMin / plan.moves.length).toBeGreaterThan(5);
+      expect(month({ moveCostMin: 500 }).moves).toEqual([]);
+    });
+
+    test('never fills a day past 12 stops, and keeps a visit off a day it was refused', () => {
+      const full = (count) => solveMultiDaySchedule({
+        stops: [
+          ...Array.from({ length: count }, (_, i) => ({ id: `held-${i}`, serviceDate: DATES[0], technicianId: 'tech-1', customerId: `h-${i}`, lat: VENICE_1.lat + i * 0.001, lng: VENICE_1.lng, durationMin: 25, locked: true })),
+          { id: 'joins', serviceDate: DATES[2], technicianId: 'tech-1', customerId: 'c-j', ...VENICE_2, durationMin: 25, minDate: DATES[0], maxDate: DATES[4] },
+        ],
+        days: makeDays(DATES).map(({ maxStops, ...day }) => day), todayEt: '2026-12-31',
+      }).moves;
+      expect(full(11)).toEqual([expect.objectContaining({ serviceId: 'joins', toDate: DATES[0] })]);
+      expect(full(12)).toEqual([]);
+      const first = month().moves[0];
+      const refused = solveMultiDaySchedule({
+        stops: scattered.map((s) => (s.id === first.serviceId ? { ...s, bannedDates: [first.toDate] } : s)), days: makeDays(DATES), todayEt: '2026-12-31',
+      });
+      expect(refused.moves.find((m) => m.serviceId === first.serviceId)?.toDate).not.toBe(first.toDate);
     });
   });
 });

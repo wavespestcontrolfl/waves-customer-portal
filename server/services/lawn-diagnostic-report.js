@@ -88,7 +88,7 @@ function findingId(finding, index) {
 
 function inferConfirmationStep(finding) {
   const text = `${finding.name || ''} ${finding.primary_finding || ''}`.toLowerCase();
-  if (text.includes('chinch')) return 'Float test or cut-and-pull test required to confirm active chinch pressure.';
+  if (text.includes('chinch')) return 'Check for live chinch bugs at the edge of the damage.';
   if (text.includes('fung') || text.includes('large patch') || text.includes('gray leaf')) {
     return 'Confirm with close-up blade and patch-margin inspection before calling disease active.';
   }

@@ -454,6 +454,9 @@ async function runOutboundReviewConfirmHook(db, svc, routeTag = 'outbound-review
     } catch (e) { logger.warn(`[${routeTag}] card-request funnel failed for ${svc.id}: ${e.message}`); }
   }
 
+  // 5. The roach, flea or bed bug prep guide. Never fails the confirm.
+  await require('./call-booking-prep').sendPrepForOfficeConfirm(svc.id, opts);
+
   // ⭐ 0a's MIRROR: a cancellation that landed DURING the legs. The entry check
   // closes the wide window (sweep-path minutes); this closes the narrow one.
   // The cancel path's own cleanup ran before the reminder existed and found
@@ -485,8 +488,7 @@ async function runOutboundReviewConfirmHook(db, svc, routeTag = 'outbound-review
       if (String(post.status) === 'cancelled') {
         // The cancelled path also takes the cancellation-notice claim (a
         // sendNotification:false caller claims to BLOCK a later auto-send).
-        const AppointmentReminders = require('./appointment-reminders');
-        await AppointmentReminders.handleCancellation(svc.id, { sendNotification: false }).catch(() => {});
+        await require('./appointment-reminders').handleCancellation(svc.id, { sendNotification: false }).catch(() => {});
       }
       logger.info(`[${routeTag}] visit ${svc.id} went ${post.status} during the confirm hook — reminder closed, activation stood down`);
       return false;

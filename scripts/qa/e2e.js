@@ -41,6 +41,8 @@ const journeys = [
   require('./journeys/office-plan-downgrade-tier-change-and-cancel'),
   // Last: accepting an annual prepay enrolls the saved card in Auto Pay, which earlier journeys' invoices must not see.
   require('./journeys/prepay-at-booking-matches-quoted-total'),
+  // Only opens screens, so it runs once every other journey is done with the records.
+  require('./journeys/screens-open-with-few-requests'),
 ];
 
 // The journeys book visits for "today" and look for them there minutes later. A run that would cross midnight in

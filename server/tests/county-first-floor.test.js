@@ -110,6 +110,45 @@ describe('the lookup', () => {
     expect((await ask()).enriched).not.toHaveProperty('firstFloor');
     expect(global.fetch).not.toHaveBeenCalled();
   });
+  describe('the ground under roof, for pest prices', () => {
+    const ROOF = { livingSqFt: 2600, stories: 2, underRoofSqFt: 1600 };
+    const sarasota = (stories, record = {}) => home(
+      { _parcel: { ...PARCEL, county: 'Sarasota', firstFloorUnderRoofSqft: undefined, groundAreaSqft: 3400 }, ...record },
+      { stories, storiesSource: 'ai' },
+    );
+    beforeEach(() => { delete process.env.GATE_COUNTY_FIRST_FLOOR; process.env.GATE_PEST_GARAGE_PORCH = 'true'; });
+    afterEach(() => { delete process.env.GATE_PEST_GARAGE_PORCH; });
+
+    test('comes with the parcel, with no request, even for a cache-only caller', async () => {
+      expect((await run()).enriched.firstFloor).toEqual(ROOF);
+      expect((await run(home(), { countyFirstFloor: true, cacheOnly: true })).enriched.firstFloor).toEqual(ROOF);
+      expect(global.fetch).not.toHaveBeenCalled();
+    });
+    test('sits beside the drawn floor when both switches are on, and outlasts a county that is down', async () => {
+      process.env.GATE_COUNTY_FIRST_FLOOR = 'true';
+      expect((await run()).enriched.firstFloor).toEqual({ ...STAMP, underRoofSqFt: 1600 });
+      global.fetch = jest.fn().mockRejectedValue(new Error('down'));
+      expect((await run()).enriched.firstFloor).toEqual(ROOF);
+    });
+    test('Sarasota adds the upstairs in, so only a home on record with one floor counts', async () => {
+      expect((await run(sarasota(1))).enriched.firstFloor).toEqual({ livingSqFt: 2600, stories: 1, underRoofSqFt: 3400 });
+      expect((await run(sarasota(2))).enriched).not.toHaveProperty('firstFloor');
+      expect((await run(sarasota(1, { _storiesEvidence: { basis: 'estimated' } }))).enriched).not.toHaveProperty('firstFloor');
+      const guessed = sarasota(1);
+      guessed.enriched.storiesSource = 'default';
+      expect((await run(guessed)).enriched).not.toHaveProperty('firstFloor');
+    });
+    test.each([
+      ['the gate is off', () => { delete process.env.GATE_PEST_GARAGE_PORCH; return run(); }],
+      ['the caller did not declare it', () => run(home(), {})],
+      ['the home size in use is not the county\'s', () => run(home({}, { homeSqFt: 2900 }))],
+      ['the home is a townhome', () => run(home({}, { propertyType: 'Townhome' }))],
+      ['the county has no number', () => run(home({ _parcel: { ...PARCEL, firstFloorUnderRoofSqft: null } }))],
+    ])('is left out when %s', async (_name, ask) => {
+      expect((await ask()).enriched).not.toHaveProperty('firstFloor');
+    });
+  });
+
   test('a caller may decline it, and one that is not declared cannot ask', () => {
     expect(lookupOptionsFor('public_quote', {}).countyFirstFloor).toBe(true);
     expect(lookupOptionsFor('public_quote', { countyFirstFloor: false })).not.toHaveProperty('countyFirstFloor');
@@ -122,6 +161,41 @@ describe('the price', () => {
   const firstFloor = { sqFt: 2000, livingSqFt: 3200, stories: 2 };
   const pest = (more = {}) => generateEstimate({ ...HOME, ...more }).lineItems.find((line) => line.service === 'pest_control').perApp;
   const [split, real] = [pest(), pest({ homeSqFt: 2000, stories: 1 })];
+
+  describe('with the garage and covered porches', () => {
+    const roofed = { firstFloor: { livingSqFt: 3200, stories: 2, underRoofSqFt: 2500 } };
+    const lines = (more = {}) => generateEstimate({ ...HOME, ...more }).lineItems;
+    const ground = pest({ homeSqFt: 2500, stories: 1 });
+
+    test('a pest visit takes the size step of all the ground under roof, with the drawn floor or without it', () => {
+      expect(ground).toBeGreaterThan(real);
+      expect(pest(roofed)).toBe(ground);
+      expect(pest({ firstFloor: { ...roofed.firstFloor, sqFt: 2000 } })).toBe(ground);
+      expect(pest({ ...roofed, footprint: 1600 })).toBe(ground); // the split the estimate tool sends along
+    });
+    test('a one-time visit follows the pest price, and nothing else moves', () => {
+      const services = {
+        pest: { frequency: 'quarterly', roachType: 'regular' }, oneTimePest: {}, lawn: { track: 'st_augustine', tier: 'enhanced' },
+        mosquito: { tier: 'monthly12' }, termite: {}, rodentBait: {}, trenching: {}, germanRoach: {},
+      };
+      const [before, after] = [lines({ services }), lines({ services, ...roofed })];
+      const moved = after.filter((line, i) => JSON.stringify([line.price, line.perApp, line.annual]) !== JSON.stringify([before[i].price, before[i].perApp, before[i].annual]));
+      expect(after.length).toBeGreaterThan(5);
+      expect(moved.map((line) => line.service).sort()).toEqual(['one_time_pest', 'pest_control']);
+    });
+    test.each([
+      ['a home size typed over the lookup\'s', { homeSqFt: 3300 }],
+      ['a story count typed over it', { stories: 1 }],
+      ['a footprint someone measured', { footprint: 1900 }],
+      ['a townhome', { propertyType: 'townhome' }],
+      ['a commercial building', { isCommercial: true }],
+      ['a number no home could have', { firstFloor: { ...roofed.firstFloor, underRoofSqFt: 6500 } }],
+      ['a number smaller than the floor itself', { firstFloor: { ...roofed.firstFloor, underRoofSqFt: 900 } }],
+    ])('is left out for %s', (_name, more) => {
+      const priced = (input) => generateEstimate({ ...HOME, ...input }).lineItems.map((line) => [line.service, line.perApp]);
+      expect(priced({ ...roofed, ...more })).toEqual(priced({ ...more, firstFloor: undefined }));
+    });
+  });
 
   test('a pest visit prices on the real first floor', () => {
     expect(real).toBeGreaterThan(split);

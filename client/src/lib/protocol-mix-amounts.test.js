@@ -49,7 +49,7 @@ describe("protocol mix amounts", () => {
     expect(amounts("pest", 1, "Atticus Antapex WSG").bg_1_gal).toBe("10 g");
     expect(amounts("cockroach", 1, "Gentrol IGR")).toEqual({ bg_1_gal: "1 fl oz" });
     expect(amounts("cockroach", 1, "Tekko Pro IGR")).toEqual({ bg_1_gal: "2 fl oz" });
-    expect(amounts("mosquito", 1, "Suspend Polyzone")).toEqual({ mist_blower_3_7_gal: "4.07 fl oz" });
+    expect(amounts("mosquito", 1, "Adjourn SC")).toEqual({ mist_blower_3_7_gal: "4.07 fl oz" });
     expect(amounts("mosquito", 1, "Tekko Pro IGR").mist_blower_3_7_gal).toBe("3.7 fl oz");
     expect(amounts("mosquito", 4, "LESCO Crosscheck Plus")).toEqual({ mist_blower_3_7_gal: "1.22 fl oz" });
     expect(amounts("area_addon", 5, "Roundup QuikPro SC").bg_1_gal).toBe("16 fl oz");
