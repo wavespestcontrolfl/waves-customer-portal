@@ -752,6 +752,15 @@ postgres('moving linked jobs together', () => {
       expect(await behind(lawn)).toBeUndefined();
     });
 
+    test('when each has left the other before, the last time they were together counts, from both boxes', async () => {
+      await moveOne(lawn, next, '08:00-09:00');
+      await moveOne(pest, next, '09:00-10:00');
+      await moveOne(pest, next, '10:00-11:00');
+      await moveOne(pest, day, '10:00-11:00');
+      expect((await behind(lawn))[0].bring).toMatchObject({ day: next, start: '10:00' });
+      expect((await behind(pest))[0].bring).toMatchObject({ day, start: '08:00' });
+    });
+
     test('three jobs two hours apart: only those that were one visit', async () => {
       const noon = await visit('Mosquito', '10:00', { scheduled_date: day });
       await trx('scheduled_services').where({ id: noon.id }).update({ window_start: '11:00', window_end: '12:00', created_at: addETDays(new Date(), -1) });

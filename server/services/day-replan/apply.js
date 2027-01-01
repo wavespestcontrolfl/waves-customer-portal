@@ -420,6 +420,7 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
       occurrence_service_type: row.service_type || null,
       occurrence_service_id: row.service_id || null,
       occurrence_property_id: row.property_id || null,
+      occurrence_technician_id: row.technician_id,
     });
     written.push(writtenEntry(move, row, start, end));
   }
