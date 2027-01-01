@@ -72,6 +72,7 @@ postgres('the night run and jobs the office linked by hand', () => {
     ['when the other was cancelled', async () => trx('scheduled_services').where({ id: there.id }).update({ status: 'cancelled' }), () => next],
     ['when the other waits for a new date', async () => trx('scheduled_services').where({ id: there.id }).update({ status: 'rescheduled' }), () => next],
     ['when the other is on hold', async () => trx('scheduled_services').where({ id: there.id }).update({ held_at: new Date() }), () => next],
+    ['when the other has no time yet', async () => trx('scheduled_services').where({ id: there.id }).update({ window_start: null, window_end: null, recurring_dispatch_due_date: day }), () => next],
     ['when the other is on another day already', async () => trx('scheduled_services').where({ id: there.id }).update({ scheduled_date: next }), () => next],
     ['with the switch off', async () => { process.env.GATE_LINKED_VISITS_TOGETHER = 'false'; }, () => next],
   ])('it may still move: %s', async (_name, change, date) => {

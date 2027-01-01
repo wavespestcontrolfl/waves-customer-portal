@@ -709,7 +709,8 @@ async function assertKeepsHandLinkedJobs(trx, row, best, destination, refuse) {
     .join('scheduled_services as other', 'other.id', 'theirs.scheduled_service_id')
     .where('me.id', row.id).whereNot('other.id', row.id).whereNot('me.scheduled_date', best.date)
     .whereRaw('other.scheduled_date = me.scheduled_date AND other.customer_id = me.customer_id AND mine.unlinked IS NOT TRUE AND theirs.unlinked IS NOT TRUE')
-    .where((q) => q.whereNull('other.status').orWhereNotIn('other.status', RETAINED_HISTORY_STATUSES));
+    .where((q) => q.whereNull('other.status').orWhereNotIn('other.status', RETAINED_HISTORY_STATUSES))
+    .whereRaw(require('../stops-ahead').placedOrLegacySql('other')); // one still waiting for its time is no stop yet
   require('../visit-hold').excludeHeld(partner, 'other'); // a visit on hold is not that day's work (linked-day-jobs.js dayRows)
   const left = await partner.first('other.id');
   if (left) throw refuse(row.id, 'is linked by the office with another job that day');
