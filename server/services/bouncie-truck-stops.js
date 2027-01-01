@@ -145,13 +145,27 @@ async function loadTruckTrips(conn, imei, { fromMs, toMs, now = Date.now() }) {
 }
 
 /**
+ * The tracker reports 0,0 when it has no GPS signal. A trip that ended so ended where the vehicle's next trip began:
+ * it takes that place and keeps its own end time.
+ */
+function placeLostEnds(trips) {
+  const ordered = [...trips.values()].filter((trip) => trip.first && trip.last).sort((a, b) => a.first.ms - b.first.ms);
+  const lost = (point) => point.lat === 0 && point.lng === 0;
+  ordered.slice(0, -1).forEach((trip, i) => {
+    const { lat, lng } = ordered[i + 1].first;
+    if (lost(trip.last) && !lost({ lat, lng })) trip.last = { ...trip.last, lat, lng };
+  });
+  return trips;
+}
+
+/**
  * A vehicle's trips that END inside [fromMs, toMs) and its stops that START inside it (see loadTruckTrips), from ONE
  * read. The stops are derived over every trip the read saw, as loadTruckStops does, so a stop at the end of the
- * window's last trip (its next trip begins after toMs) is kept.
+ * window's last trip (its next trip begins after toMs) is kept. A lost trip end is placed first (placeLostEnds).
  */
 async function loadTruckDay(conn, imei, { fromMs, toMs, maxGapMeters, now = Date.now(), minMinutes = MIN_STOP_MINUTES }) {
   if (!imei) return { trips: [], stops: [] };
-  const trips = await readTripMap(conn, imei, { fromMs, toMs, now, readFromMs: fromMs - EARLY_READ_MS });
+  const trips = placeLostEnds(await readTripMap(conn, imei, { fromMs, toMs, now, readFromMs: fromMs - EARLY_READ_MS }));
   const inWindow = (ms) => ms >= fromMs && ms < toMs;
   return {
     trips: tripList(trips).filter((trip) => inWindow(trip.endMs)),

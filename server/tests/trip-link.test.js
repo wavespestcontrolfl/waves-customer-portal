@@ -342,6 +342,17 @@ describe('the trips read agrees with the stops read', () => {
     expect(after.trips.map((t) => [t.tripId, t.startMs, t.endMs])).toEqual([['t2', min(40), min(55)]]);
   });
 
+  test('a trip that ended with no GPS signal (0,0) ended where the next trip began; with no next trip it stays unplaced', async () => {
+    const lost = { lat: 0, lng: 0 };
+    const read = (events) => truckStops.loadTruckDay(fakeConn(events), 'imei-1', { fromMs: FROM, toMs: TO, maxGapMeters: GAP, now: NOW });
+    const signalLost = [row(1, event('t1', sample(0, at(-5000)), sample(10, lost))), row(2, event('t2', sample(40, at(0)), sample(55, lost)))];
+    const day = await read(signalLost);
+    expect(day.stops).toEqual([{ ...at(0), startMs: min(10), endMs: min(40), minutes: 30 }]);
+    expect(day.trips.map((t) => [t.endLat, t.endLng, t.endMs])).toEqual([[at(0).lat, at(0).lng, min(10)], [0, 0, min(55)]]);
+    // A trip that ended somewhere else with a signal is still a lost trip event: no stop is claimed.
+    expect((await read([row(1, event('t1', sample(0, at(-5000)), sample(10, at(-900)))), signalLost[1]])).stops).toEqual([]);
+  });
+
   test('both reads use the same bounded query as the stops read, and no vehicle reads nothing', async () => {
     const conn = fakeConn(rows);
     await truckStops.loadTruckTrips(conn, 'imei-1', { fromMs: FROM, toMs: TO, now: NOW });
