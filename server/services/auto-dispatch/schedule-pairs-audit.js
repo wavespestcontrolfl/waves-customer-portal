@@ -104,16 +104,20 @@ const slotChanged = ({ before, after }) => toDateStr(before?.scheduled_date) !==
   || startOf(before?.window_start) !== startOf(after?.window_start) || before?.technician_id !== after?.technician_id;
 const windowText = (slot) => (slot?.window_start ? `${slot.window_start}-${slot.window_end}` : null);
 
-/** Every move of the visits, newest first. A plan move logs only its first visit; the later ones are in series_moves.rows. */
-async function loadMoves(conn, ids) {
+/** Every move of the visits, newest first. A plan move logs only its first visit; the later ones are in series_moves.rows. One
+ * customer's id keeps the read to that customer's plans. */
+async function loadMoves(conn, ids, customerId = null) {
   const logged = await conn('reschedule_log').whereIn('scheduled_service_id', ids).whereNotNull('new_date')
-    .select('scheduled_service_id', 'created_at', 'initiated_by', 'reason_code', 'original_date', 'new_date', 'original_window', 'new_window');
-  const series = await conn('series_moves as m').joinRaw('CROSS JOIN LATERAL jsonb_array_elements(m.rows) AS r(visit)')
+    .select('scheduled_service_id', 'created_at', 'initiated_by', 'reason_code', 'original_date', 'new_date', 'original_window', 'new_window',
+      'occurrence_technician_id', 'occurrence_property_id');
+  const plans = conn('series_moves as m').joinRaw('CROSS JOIN LATERAL jsonb_array_elements(m.rows) AS r(visit)')
     .where('m.status', 'committed').whereIn(conn.raw("r.visit->>'id'"), ids)
     .select('m.created_at', 'm.initiated_by', 'm.reason_code', 'r.visit');
+  if (customerId) plans.where('m.customer_id', customerId);
+  const series = await plans;
   const seriesMoves = series.filter((r) => slotChanged(r.visit)).map(({ visit: { id, before, after }, ...move }) => ({
     ...move, scheduled_service_id: id, original_date: before?.scheduled_date, new_date: after?.scheduled_date,
-    original_window: windowText(before), new_window: windowText(after),
+    original_window: windowText(before), new_window: windowText(after), occurrence_technician_id: before?.technician_id,
   }));
   return [...logged, ...seriesMoves].sort((a, b) => ms(b.created_at) - ms(a.created_at));
 }
@@ -265,4 +269,4 @@ const pairsTextSection = (data) => pairSections(data).flatMap(({ heading, lines 
 const pairsHtmlSection = (data, esc) => pairSections(data)
   .flatMap(({ heading, lines }) => [`<h3>${esc(heading)}</h3>`, `<ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`]);
 
-module.exports = { loadSharedHours, loadSplitDays, findSplitDays, buildSharedHourIssues, pairsTextSection, pairsHtmlSection };
+module.exports = { loadMoves, loadSharedHours, loadSplitDays, findSplitDays, buildSharedHourIssues, pairsTextSection, pairsHtmlSection };

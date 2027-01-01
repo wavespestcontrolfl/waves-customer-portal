@@ -123,8 +123,8 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
     if (await ask((box.send.textOnly ? textQuestion : sendQuestion)(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
   };
   const bring = async (job) => {
-    const { day, start } = job.bring;
-    if (await ask(`${job.title} moves to ${dayLabel(day)}, ${startLabel(start)}. The customer gets a text.`, { title: 'Bring here?', confirmLabel: 'Bring here' })) await save({ jobId: job.id, day, start }, '/bring');
+    const { day, start, from } = job.bring;
+    if (await ask(`${job.title} moves to ${dayLabel(day)}, ${startLabel(start)}. The customer gets a text.`, { title: 'Bring here?', confirmLabel: 'Bring here' })) await save({ jobId: job.id, day, start, fromDay: job.day, from }, '/bring');
   };
   if (!box) return error ? <div role="alert" className="text-alert-fg" style={{ fontSize: 14, marginTop: 8 }}>{error}</div> : null;
   return (

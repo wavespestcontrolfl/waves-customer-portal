@@ -132,7 +132,7 @@ it('Send says which part of several invoices no text will carry', async () => {
 
 it('a linked job left on another day: its day, and Bring here after a question', async () => {
   const pest = { id: 'p', title: 'Pest Control', day: '2035-01-18' };
-  serve(reply({ box: { jobs: [], count: 0, behind: [{ ...pest, bring: { day: '2035-01-15', start: '10:00', end: '11:00' } }] } }), reply({ box: two, notes: ['The text could not be sent.'] }));
+  serve(reply({ box: { jobs: [], count: 0, behind: [{ ...pest, bring: { day: '2035-01-15', start: '10:00', end: '11:00', from: '09:00' } }] } }), reply({ box: two, notes: ['The text could not be sent.'] }));
   render(<SameDayJobs visitId="a" />);
   expect(await screen.findByText('Booked Thu, Jan 18')).toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Bring Pest Control here' }));
