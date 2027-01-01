@@ -49,7 +49,7 @@ jest.mock('../services/sms-shadow-drafter', () => ({
 }));
 
 jest.mock('../services/sms-person-check', () => ({ personCheck: jest.fn() }));
-jest.mock('../services/sms-draft-spend', () => ({ takeDraft: jest.fn(), takeCheck: jest.fn(async () => true) }));
+jest.mock('../services/sms-draft-spend', () => ({ takeDraft: jest.fn(), finishDraft: jest.fn(async () => {}), takeCheck: jest.fn(async () => '2026-12-28'), finishCheck: jest.fn(async () => {}) }));
 
 jest.mock('../services/context-aggregator', () => ({
   getContextForCustomer: jest.fn(async () => ({ summary: 'ctx', flags: [] })),
@@ -109,11 +109,11 @@ const db = require('../models/db');
 const { generateGroundedDraft, replyQuotesUngroundedAmount } = require('../services/sms-shadow-drafter');
 const ContextAggregator = require('../services/context-aggregator');
 const MODELS = require('../config/models');
-const { takeDraft } = require('../services/sms-draft-spend');
+const { takeDraft, finishDraft } = require('../services/sms-draft-spend');
 const { personCheck } = require('../services/sms-person-check');
 const { processInboundSms, _test } = require('../services/estimate-conversion-agent');
 
-beforeEach(() => { personCheck.mockReset().mockResolvedValue('no'); takeDraft.mockReset().mockResolvedValue(true); });
+beforeEach(() => { personCheck.mockReset().mockResolvedValue('no'); takeDraft.mockReset().mockResolvedValue('2026-12-28'); finishDraft.mockClear(); });
 
 const CUSTOMER = { id: 'cust-1', first_name: 'Catherine', last_name: 'Jones', city: 'Venice' };
 
@@ -411,6 +411,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
     expect(payload.suggested_message).toBeNull();
     expect(JSON.parse(payload.input_snapshot).review_draft).toEqual({ source: 'none' });
     expect(takeDraft).toHaveBeenCalledTimes(1);
+    expect(finishDraft.mock.calls).toEqual([['2026-12-28']]); // a failed draft is done too, on the day it was taken from
   });
 
   test('LLM failure on a scheduling text never echoes the customer back (re-service regression)', async () => {
@@ -480,6 +481,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
     if (limitReached) takeDraft.mockResolvedValue(false);
     await processInboundSms({ customer: CUSTOMER, from: '+19415551234', to: '+19415550000', body, smsLogId: 'sms-in-guard' });
     expect(generateGroundedDraft).not.toHaveBeenCalled();
+    expect(finishDraft).not.toHaveBeenCalledWith(expect.any(String)); // nothing was taken, so nothing is given back
     expect(lastDecisionInsert().suggested_message).toBeNull();
   });
 
