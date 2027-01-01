@@ -251,6 +251,22 @@ describe('POST /:id/payment-plan stops dunning inside the plan transaction', () 
     });
   });
 
+  test.each([['another customer', { customer_id: 'cust-3' }], ['a third party that pays', { payer_id: 7 }]])('a bill moved to %s before the email gets no plan email', async (_to, moved) => {
+    const email = require('../services/payment-lifecycle-email');
+    trxPlans.insert = jest.fn(() => ({ returning: jest.fn(async () => {
+      trxInvoices.first = jest.fn(async () => ({ ...LOCKED_INVOICE, ...moved }));
+      return [CREATED_PLAN];
+    }) }));
+    await withServer(async (baseUrl) => {
+      const res = await fetch(`${baseUrl}/admin/invoices/inv-1/payment-plan`, {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paymentFrequency: 'monthly', paymentAmount: 25, nextPaymentDate: '2099-08-01' }),
+      });
+      expect(res.status).toBe(201);
+      expect(email.sendPaymentPlanConfirmed).not.toHaveBeenCalled();
+    });
+  });
+
   test('P2: a plan cancelled between commit and the post-commit email gets NO confirmation (fence re-reads under the invoice lock)', async () => {
     const email = require('../services/payment-lifecycle-email');
     // The fence's under-lock first('status') sees the concurrent cancel's
