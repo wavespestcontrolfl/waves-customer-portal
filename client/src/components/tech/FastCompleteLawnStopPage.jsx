@@ -19,7 +19,7 @@ export function LawnStopPage({ service, request, submission, locked, isMobile, d
   const [catalog, setCatalog] = useState({ products: [], error: '' });
   useEffect(() => {
     let live = true;
-    request('/admin/dispatch/products/catalog')
+    request('/admin/dispatch/products/catalog?fields=form')
       .then(({ products }) => { if (live) setCatalog({ products, error: '' }); })
       .catch(() => { if (live) setCatalog({ products: [], error: 'Could not load the products.' }); });
     return () => { live = false; };
