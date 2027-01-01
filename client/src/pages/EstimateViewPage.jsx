@@ -9048,7 +9048,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     && effectiveRecurringCardPolicy?.required === true;
   // The inline payment form's state, null while that form is not on screen.
   const inlineCapture = inlineAutoPayActive && inlineCardIntent ? { ...inlineCardState, saved: !!inlineCardIntent.capturedMethodType || inlineCardState.savedNow } : null;
-  const walletBooks = useWalletBooking({ capture: inlineCapture, intent: inlineCardIntent, onBook: handleConfirm, data, blockers: [paymentPreference === 'prepay_annual', consumerNoticeBlocked, staleQuoteNote] });
+  const walletBooks = useWalletBooking({ capture: inlineCapture, onBook: handleConfirm, data, blockers: [paymentPreference === 'prepay_annual', consumerNoticeBlocked, staleQuoteNote] });
 
   // Pre-mint the Auto Pay SetupIntent as the review renders so the Payment
   // Element is interactive by the time the customer reads the card. A mint

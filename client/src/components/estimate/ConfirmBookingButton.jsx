@@ -39,15 +39,17 @@ export function busyWords(capture) {
 // quote; a missing name, email or phone in `data` counts too. Only a wallet saves a card before
 // Confirm. Decided once, as the save lands: a plan switch or a filled-in gap
 // later never books by itself, and after a refusal the customer taps Confirm.
-export function useWalletBooking({ capture, intent, data, blockers, onBook }) {
+export function useWalletBooking({ capture, data, blockers, onBook }) {
   const books = ![...blockers, ...Object.values(data?.contactGaps || {})].some(Boolean);
-  const settledFor = useRef(null);
-  const landed = Boolean(capture?.savedNow && capture.ready);
+  const settled = useRef(false);
+  const savedNow = Boolean(capture?.savedNow);
   useEffect(() => {
-    if (!landed || settledFor.current === intent.clientSecret) return;
-    settledFor.current = intent.clientSecret;
+    // A replaced form reports "not saved" first, which arms the next save.
+    if (!savedNow) settled.current = false;
+    if (!savedNow || !capture.ready || settled.current) return;
+    settled.current = true;
     if (books && capture.agreed && capture.methodType === 'card') onBook();
-  }, [landed, books, capture, intent, onBook]);
+  }, [savedNow, books, capture, onBook]);
   return books;
 }
 
