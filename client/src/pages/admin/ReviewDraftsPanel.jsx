@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 import React, { useCallback, useEffect, useRef, useState } from "react";
-import { ActionFeedback, Badge, Button, Card, Select as UiSelect } from "../../components/ui";
+import { ActionFeedback, Badge, Card, Select as UiSelect } from "../../components/ui";
+import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch } from "../../utils/admin-fetch";
 import { loadFailed } from "./reviewsLoadFailed";
 import { formatETDateOnly, formatETDateTime } from "../../lib/timezone";
@@ -137,19 +138,17 @@ function DraftCard({ d }) {
 export default function ReviewDraftsPanel() {
   const [days, setDays] = useState("14");
   const [data, setData] = useState(null);
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const gen = useRef(0);
   const load = useCallback(() => {
     const mine = ++gen.current;
-    setLoading(true);
     setError(null);
     return adminFetch(`/admin/review-requests/tech-voice-drafts?days=${days}`)
       .then((d) => { if (mine === gen.current) setData({ ...d, window: days }); })
-      .catch((e) => { if (mine === gen.current) setError(e.message); })
-      .finally(() => { if (mine === gen.current) setLoading(false); });
+      .catch((e) => { if (mine === gen.current) setError(e.message); });
   }, [days]);
   useEffect(() => { load(); }, [load]);
+  useVisiblePageRefresh(load, { intervalMs: 0 });
 
   // Only what was loaded for the selected window is shown: a load still in
   // flight for the last window can land after the selection changed.
@@ -169,9 +168,6 @@ export default function ReviewDraftsPanel() {
             <option key={o.value} value={o.value}>{o.label}</option>
           ))}
         </UiSelect>
-        <Button onClick={load} disabled={loading}>
-          Refresh
-        </Button>
       </div>
       {error && <ActionFeedback error onRetry={load}>{loadFailed("Texts", error)}</ActionFeedback>}
       {holds.length > 0 && (

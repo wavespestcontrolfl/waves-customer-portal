@@ -146,12 +146,33 @@ describe("Tech-voice review texts panel", () => {
     expect(screen.queryByText("Marta R")).not.toBeInTheDocument();
   });
 
-  it("an empty window shows the time window and Refresh alone: no title, no switch name", async () => {
+  it("an empty window shows the time window alone: no title, no switch name, no Refresh", async () => {
     const fetch = vi.fn(async () => response({ days: 14, drafts: [], paymentHolds: [] }));
     vi.stubGlobal("fetch", fetch);
     const { container } = render(<ReviewDraftsPanel />);
-    await waitFor(() => expect(screen.getByRole("button", { name: "Refresh" })).toBeEnabled());
+    await waitFor(() => expect(fetch).toHaveBeenCalledTimes(1));
     expect(screen.getByLabelText("Time window")).toHaveValue("14");
+    expect(screen.queryByRole("button")).not.toBeInTheDocument();
     expect(container.textContent).not.toMatch(/GATE_|Nothing in this window|review texts/);
+  });
+
+  it("reads the picked window again when you come back to it, and a failed read keeps the texts with Retry", async () => {
+    const draft = (customerName) => ({ id: 1, customerName, step: 0, channel: "sms", outcome: "fallback", reason: "no_draft", body: null, sentences: [], repeat: null, createdAt: "2026-10-02T15:00:00Z" });
+    const fetch = vi.fn()
+      .mockImplementationOnce(async () => response({ days: 14, drafts: [draft("First Read")], paymentHolds: [] }))
+      .mockImplementationOnce(async () => response({ days: 30, drafts: [draft("Month Read")], paymentHolds: [] }))
+      .mockImplementationOnce(async () => response({ days: 30, drafts: [draft("Later Read")], paymentHolds: [] }))
+      .mockImplementationOnce(async () => response({ error: "Synthetic outage" }, 500));
+    vi.stubGlobal("fetch", fetch);
+    render(<ReviewDraftsPanel />);
+    expect(await screen.findByText("First Read")).toBeInTheDocument();
+    fireEvent.change(screen.getByLabelText("Time window"), { target: { value: "30" } });
+    expect(await screen.findByText("Month Read")).toBeInTheDocument();
+    fireEvent.focus(window);
+    expect(await screen.findByText("Later Read")).toBeInTheDocument();
+    expect(fetch.mock.calls[2][0]).toContain("days=30");
+    fireEvent.focus(window);
+    expect(await screen.findByRole("button", { name: "Retry" })).toBeInTheDocument();
+    expect(screen.getByText("Later Read")).toBeInTheDocument();
   });
 });
