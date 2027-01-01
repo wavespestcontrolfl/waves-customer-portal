@@ -650,7 +650,8 @@ async function moveNoticeStillCurrent({ kind, scheduledServiceId, apptTime, canc
   const svc = await db('scheduled_services').where({ id: scheduledServiceId }).first('status');
   if (!svc) return false;
   if (kind === 'cancelled') return cancellationStillOwned(svc, scheduledServiceId, cancellation);
-  if (MOVE_NOTICE_TERMINAL.has(String(svc.status)) || apptTime.getTime() <= Date.now()) return false;
+  // 'rescheduled' waits for a new time and still holds its old one.
+  if (MOVE_NOTICE_TERMINAL.has(String(svc.status)) || svc.status === 'rescheduled' || apptTime.getTime() <= Date.now()) return false;
   return !(await require('./visit-groups').appointmentSendHeld(scheduledServiceId, apptTime.getTime()));
 }
 
@@ -798,10 +799,25 @@ function bouncedNoticeTime(kind, meta, row) {
 // The visit's service, or every job of a combined cancellation that is still cancelled.
 async function bouncedServiceLabel(meta, row) {
   const together = meta.cancel_visit_ids && await require('./linked-visits-cancel').linkedServices(meta.cancel_visit_ids, visitServiceNames);
-  return together ? `visit for ${together}` : smsServiceLabelStored(row.service_type);
+  return together ? `visit for ${together}` : meta.service_label || smsServiceLabelStored(row.service_type);
 }
 
+// A bounced moved text that stood for several linked jobs (linked-visits-move.js): each job gets its own email, by what the text
+// said about it, checked on its own: its home, its hour, moved again since. A text about one job is that job's.
 async function deliverBouncedMoveNoticeEmail({ kind, audit, customerId, scheduledServiceId }) {
+  const { digest_members: members = [], digest_service_ids: _ids, linked_scheduled_service_ids: _linked, ...meta } = audit.metadata || {};
+  if (kind !== 'rescheduled' || members.length < 2) {
+    await emailBouncedJob({ kind, audit, customerId, scheduledServiceId });
+    return;
+  }
+  const { PROMISE_META_KEYS } = require('./time-promise');
+  for (const key of [...PROMISE_META_KEYS, 'rendered_slot_ms', 'move_notice_slot_ms']) delete meta[key];
+  for (const member of members) {
+    await emailBouncedJob({ kind, audit: { ...audit, metadata: { ...meta, ...member } }, customerId, scheduledServiceId: member.scheduled_service_id });
+  }
+}
+
+async function emailBouncedJob({ kind, audit, customerId, scheduledServiceId }) {
   const meta = audit.metadata || {};
   const row = scheduledServiceId
     ? await db('appointment_reminders').where({ scheduled_service_id: scheduledServiceId }).first('appointment_time', 'service_type').catch(() => null)
@@ -2999,7 +3015,7 @@ async function queueHeldNoticeContacts({ customer, heldContacts, messageType, pu
         // records a DAY promise, not an unknown window (which the readers count as an hour). {} for a window body.
         ...require('./time-promise').promiseMetaOf(metaExtra),
         ...(requiredVisitStatuses ? { required_visit_statuses: requiredVisitStatuses } : {}),
-        ...(slotStamp || {}),
+        ...(slotStamp || {}), ...metaExtra.linked_replay, // the other linked jobs it names, if any
         resolve_from_by_customer: true,
       }),
     };
@@ -6644,15 +6660,20 @@ const AppointmentReminders = {
     return { would_send: true, body: recipients[0].body, template_body: templateBody, recipients, reason: null };
   },
 
-  // Read-only: who a visit's cancellation text goes to, as one key, so jobs cancelled together can share a text. Read from the
+  // Read-only: who a visit's cancellation text goes to (or its text of another kind), as one key, so linked jobs can share a text. Read from the
   // visit, whether or not it has a reminder row. Unreadable preferences match no other visit.
-  async cancellationRecipientKey(scheduledServiceId) {
-    const visit = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id');
-    const { customer } = await getCustomerAndTech(visit?.customer_id, scheduledServiceId);
-    const prefs = await visitPrefsRow(visit?.customer_id, scheduledServiceId);
+  async cancellationRecipientKey(scheduledServiceId, messageType = 'appointment_cancelled', purpose = 'appointment_cancellation') {
+    const { customer_id: customerId } = await db('scheduled_services').where({ id: scheduledServiceId }).first('customer_id') || {};
+    const { customer } = await getCustomerAndTech(customerId, scheduledServiceId);
+    const prefs = await visitPrefsRow(customerId, scheduledServiceId);
     if (!customer || prefs === PREFS_UNAVAILABLE || prefs?.__prefsUnavailable === true) return `visit:${scheduledServiceId}`;
-    const { allowedContacts } = await resolveNoticeContacts(customer, prefs || {}, 'appointment_cancelled', 'appointment_cancellation');
-    return allowedContacts.map((contact) => noticeRecipientKey(contact.phone)).sort().join();
+    // This home has these texts switched off: it shares none, and its own way decides (it may still get the email).
+    const { prefsColumn } = require('./messaging/policy').PURPOSE_POLICY[purpose] || {};
+    if ([].concat(prefsColumn || []).some((column) => prefs?.[column] === false)) return `off:${scheduledServiceId}`;
+    const { allowedContacts } = await resolveNoticeContacts(customer, prefs || {}, messageType, purpose);
+    // A moved text may promise the hour "the day before": homes with that reminder off do not share one with homes that get it.
+    const dayBefore = purpose === 'appointment_confirmation' && prefs?.service_reminder_24h === false ? '|no-day-before' : '';
+    return allowedContacts.map((contact) => noticeRecipientKey(contact.phone)).sort().join() + dayBefore;
   },
 
   // Read-only: where the card-approved cancellation text of a visit stands (approvedNoticeStatus, above).
@@ -7641,6 +7662,8 @@ AppointmentReminders.resolveChannelPrefsRow = resolveChannelPrefsRow;
 // the cron's 24.25h / start-in-the-future cutoffs.
 AppointmentReminders.reminder72hStillReachable = reminder72hStillReachable;
 AppointmentReminders.reminder24hStillReachable = reminder24hStillReachable;
+AppointmentReminders.reminderFlagsCoveredByNotice = reminderFlagsCoveredByNotice;
+AppointmentReminders.visitServiceNames = visitServiceNames;
 // Shared appointment-notice fanout (recipient routing, opt-in holds,
 // landline guard) — the admin reschedule notice sends through this instead
 // of texting customers.phone directly, so appointment_notify_primary and

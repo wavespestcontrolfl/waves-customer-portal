@@ -67,7 +67,35 @@ async function finishInlineWalletSave({ setupIntent, methodTypeRef, savedIdRef, 
   if (typeof onWalletSaved === 'function') await onWalletSaved(setupIntent);
 }
 
-function SavedMethodBanner({ replay, walletSaved, bank, savedFor }) {
+// Stripe's form: bank first (owner 2026-11-01). The name and email we already
+// hold are filled in, so a bank customer does not type them again (owner
+// 2026-12-31). They stay editable, and a card ignores the ones it does not ask for.
+function paymentElementOptions({ hideWallets, billingDetails }) {
+  const known = Object.fromEntries(Object.entries(billingDetails || {})
+    .filter(([key, value]) => ['name', 'email'].includes(key) && typeof value === 'string' && value.trim()));
+  return {
+    paymentMethodOrder: ['us_bank_account', 'card'],
+    ...(hideWallets ? { wallets: { applePay: 'never', googlePay: 'never' } } : {}),
+    ...(Object.keys(known).length ? { defaultValues: { billingDetails: known } } : {}),
+  };
+}
+
+function SavedMethodBanner({ replay, walletSaved, bank, savedFor, elements = null, agreed = false, bankLinkedNote = null }) {
+  // Linking a bank only fills the form: nothing is saved until Confirm, so
+  // say a step is left (owner 2026-12-31). The page passes the words
+  // (`bankLinkedNote`): each page has its own final button.
+  const [bankLinked, setBankLinked] = useState(false);
+  useEffect(() => {
+    setBankLinked(false);
+    const element = elements?.getElement?.('payment');
+    if (!element) return undefined;
+    const onChange = (event) => setBankLinked(event?.value?.type === 'us_bank_account' && event?.complete === true);
+    element.on('change', onChange);
+    return () => element.off?.('change', onChange);
+  }, [elements]);
+  if (bankLinkedNote && bankLinked && !agreed && !replay && !walletSaved) {
+    return <div role="status" style={{ fontSize: 16, color: NAVY, fontWeight: 600, marginTop: 14 }}>{bankLinkedNote}</div>;
+  }
   if (walletSaved) {
     return (
       <div data-testid="wallet-card-saved-banner" style={{ fontSize: 14, color: '#16794F', fontWeight: 600, marginTop: 14 }}>
@@ -167,7 +195,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // appointment), "Auto Pay" (standalone link). Copy only.
   // hideWallets: hand-off mode (Book at the Table) — the owner's phone is in the
   // customer's hand, so Apple Pay and Google Pay (his own wallet) are never offered.
-  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
+  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', bankLinkedNote, billingDetails, afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
   ref,
 ) {
   const held = paused || autopayOff;
@@ -275,10 +303,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
       const elements = stripe.elements({ clientSecret, appearance: buildInlineAppearance(website, glassActive) });
       // Bank first (owner 2026-11-01); a card-only intent has no bank tab, so
       // the order simply resolves to card.
-      const paymentElement = elements.create('payment', {
-        paymentMethodOrder: ['us_bank_account', 'card'],
-        ...(hideWallets ? { wallets: { applePay: 'never', googlePay: 'never' } } : {}),
-      });
+      const paymentElement = elements.create('payment', paymentElementOptions({ hideWallets, billingDetails }));
       paymentElement.mount(mountRef.current);
       paymentElement.on('ready', () => { if (!cancelled) setReady(true); });
       paymentElement.on('change', (event) => {
@@ -421,7 +446,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
               ? 'After each completed service, that service’s amount is debited from your bank account automatically. Bank transfers have no added card surcharge.'
               : `After each completed service, your ${bankOffered ? 'card or bank account' : 'card'} is charged that service’s amount automatically.`))}
       </div>
-      <SavedMethodBanner replay={replay} walletSaved={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} />
+      <SavedMethodBanner replay={replay} walletSaved={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} elements={walletCtx.elements} agreed={agreed} bankLinkedNote={bankLinkedNote} />
       <div style={{ marginTop: 14 }}>
         <WalletCardSaveButton enabled={Boolean(intent?.walletCardSave) && !savedIntentId} visible={!bank} hideWallets={hideWallets} agreed={agreed} blocked={walletBlocked} busy={locked} stripe={walletCtx.stripe} elements={walletCtx.elements} onBeforeConfirm={() => runBeforeInlineWalletConfirm(onBeforeWalletConfirm)} onConfirmingChange={(active) => handleInlineWalletConfirmingChange({ active, paymentElementRef, savedIdRef: walletSavedIdRef, setWalletCtx, onWalletBusyChange })} onSaved={handleWalletSaved} onError={setError} />
         <div ref={mountRef} />

@@ -711,8 +711,10 @@ export function MaintenanceForm({
   const scheduleId = form.scheduleId ?? scheduleNamed(schedules, form.taskName);
   const path = `/admin/equipment-maintenance/${equipmentId}/records${record ? `/${record.id}` : ""}`;
   const submit = () => form.taskName.trim() && send(record ? "PUT" : "POST", path, entryBody({ ...form, scheduleId }), record ? "Entry saved" : "Maintenance recorded");
+  // deleteMaintenance counts the entry's own schedule again (server/services/equipment-maintenance.js), so the question says it.
   const remove = async () => {
-    if (await confirm(`Delete “${record.task_name}” from ${formatETDate(record.performed_at)}?`, { confirmLabel: "Delete" })) send("DELETE", path, undefined, "Entry deleted");
+    const recounted = record.schedule_id ? " Its schedule's next due date is worked out again without it." : "";
+    if (await confirm(`Delete “${record.task_name}” from ${formatETDate(record.performed_at)}?${recounted}`, { confirmLabel: "Delete" })) send("DELETE", path, undefined, "Entry deleted");
   };
   return <div {...swipeHold(true)} className="mt-4">
       {actionError && <ActionFeedback error className="mb-4">{actionError}</ActionFeedback>}

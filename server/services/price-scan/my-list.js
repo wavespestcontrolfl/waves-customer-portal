@@ -201,7 +201,7 @@ const possibleText = ({ product, possible, price, possiblePrice, lessPct }) => `
 // A product we do not carry (new-products.js): what is the same, what EPA's record says of its label, and what nobody checked.
 const foundText = ({ product, found, registration, price, foundPrice, lessPct, same, form, pests, places }) => `${found} (EPA ${registration}), which we do not carry, could stand in for ${product}, ${percent(lessPct)} less an ounce: `
   + `${priceText(foundPrice)}${foundPrice.estimated ? ', shipping is an estimate' : ''}, against ${priceText(price)}. Same ${same.toLowerCase()}, ${form}. `
-  + `Its label names ${pests[0]} of the ${pests[1]} pests and ${places[0]} of the ${places[1]} places on ours. The price is a lead, not proof. Florida registration not checked. Read its label rates first. Not approved`;
+  + `Its label names ${pests[0]} of the ${pests[1]} pests and ${places[0]} of the ${places[1]} places on ours. ${foundPrice.checkSeller ? 'We do not know this seller: check it first. ' : ''}The price is a lead, not proof. Florida registration not checked. Read its label rates first. Not approved`;
 
 /** The Monday note, as plain lines. Empty when there is nothing to say. */
 function noteLines(week, cleared = []) {

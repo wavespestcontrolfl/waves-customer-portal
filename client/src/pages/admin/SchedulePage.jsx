@@ -141,6 +141,7 @@ import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixS
 import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
+import { saveMove, shownSlot, useLinkedJobs } from "../../components/schedule/linkedJobs";
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
@@ -8531,6 +8532,16 @@ export function ProtocolPanel({ service, onClose, dayServices, onOpenDetails, in
   );
 }
 
+const RESCHEDULE_REASONS = [
+  { value: "weather_rain", label: "Weather: Rain" },
+  { value: "weather_wind", label: "Weather: Wind" },
+  { value: "customer_request", label: "Customer Request" },
+  { value: "customer_noshow", label: "Customer No-Show" },
+  { value: "gate_locked", label: "Gate Locked" },
+  { value: "tech_callout", label: "Tech Unavailable" },
+  { value: "route_overload", label: "Route Overload" },
+];
+
 export function RescheduleModal({ service, onClose, onRescheduled }) {
   const { dialog, inform } = useVisitDialogs(service.id);
   const [reason, setReason] = useState("customer_request");
@@ -8635,15 +8646,16 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
   // re-submits with the ack bound to it. A refusal without a preview (or
   // any other error) reports as before. Gate off: unchanged.
   const [seriesConfirm, setSeriesConfirm] = useState(null);
+  const linked = useLinkedJobs(service.id, "move-together", shownSlot(service));
   const submitReschedule = async (body) => {
     if (submitRescheduleBlocked(sendingRef.current, service, timePromisePicked)) return;
     sendingRef.current = true;
     setSending(true);
     try {
-      const result = await adminFetch(
+      const result = await saveMove(service.id, body, () => adminFetch(
         `/admin/dispatch/${service.id}/reschedule`,
         { method: "POST", body: JSON.stringify(body) },
-      );
+      ));
       if (body.notifyCustomer && result?.notificationSent === false) {
         await inform(
           `Appointment moved, but SMS notification failed: ${result.notificationError || "customer was not notified"}`,
@@ -8672,6 +8684,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         });
       } else {
         console.error(e);
+        linked.refused(e);
         await inform(
           `Reschedule failed: ${e.message || "the slot may have just been taken, pick another"}`,
         );
@@ -8700,7 +8713,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     });
   })();
 
-  const handleManualReschedule = async () => {
+  const handleManualReschedule = async (together) => {
     if (!manualDate) return;
     // No-op guard: submitting the visit's existing slot would log a
     // reschedule and (with Text selected) tell the customer their
@@ -8724,6 +8737,7 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
       reasonText: notes,
       notifyCustomer,
       ...askedTimeFields,
+      ...(together?.stamp ? { stamp: together.stamp } : {}),
     });
   };
 
@@ -8731,16 +8745,6 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
     const [h, min] = t.split(":").map(Number);
     return `${h % 12 || 12}:${String(min).padStart(2, "0")} ${h >= 12 ? "PM" : "AM"}`;
   }
-
-  const REASONS = [
-    { value: "weather_rain", label: "Weather: Rain" },
-    { value: "weather_wind", label: "Weather: Wind" },
-    { value: "customer_request", label: "Customer Request" },
-    { value: "customer_noshow", label: "Customer No-Show" },
-    { value: "gate_locked", label: "Gate Locked" },
-    { value: "tech_callout", label: "Tech Unavailable" },
-    { value: "route_overload", label: "Route Overload" },
-  ];
 
   return (
     <>
@@ -8755,13 +8759,15 @@ export function RescheduleModal({ service, onClose, onRescheduled }) {
         seriesConfirmDate={seriesConfirmDate}
         confirmSeriesMove={confirmSeriesMove}
         clearSeriesConfirm={() => setSeriesConfirm(null)}
-        reasons={REASONS}
+        reasons={RESCHEDULE_REASONS}
         manualDate={manualDate}
         setManualDate={(value) => { setManualDate(value); setSeriesConfirm(null); }}
         manualTime={manualTime}
         setManualTime={(value) => { setManualTime(value); setSeriesConfirm(null); }}
         durationMinutes={durationMinutes}
-        handleManualReschedule={handleManualReschedule}
+        handleManualReschedule={() => handleManualReschedule()}
+        linked={linked}
+        handleMoveBoth={() => handleManualReschedule(linked.together)}
         manualConflicts={manualConflicts}
         manualShiftWarning={manualShiftWarning}
         manualAvailability={manualAvailability}

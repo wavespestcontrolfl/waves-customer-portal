@@ -6,6 +6,7 @@ import { isCollectivePreview, seriesMoveSummary } from './seriesMove';
 export default function SeriesMoveNotice({
   preview,
   loading = false,
+  lead = 'Recurring plan', // the button this is about, when the window has one that moves no later visits
   stale = '', // server message from a refused ack — the plan changed since
   className = '',
   style,
@@ -27,7 +28,7 @@ export default function SeriesMoveNotice({
         </p>
       ) : null}
       <p className="m-0 text-14 text-ink-primary leading-relaxed">
-        <strong className="font-medium">Recurring plan:</strong> {seriesMoveSummary(preview)}
+        <strong className="font-medium">{lead}:</strong> {seriesMoveSummary(preview)}
       </p>
     </div>
   );

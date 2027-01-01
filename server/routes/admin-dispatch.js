@@ -7779,6 +7779,33 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
   }
 });
 
+// The jobs linked with this visit that a move window may offer to move with it: { together } or { together: null }.
+router.get('/:serviceId/move-together', async (req, res, next) => {
+  try {
+    if (await techMoveRefusal(req)) return res.json({ together: null });
+    return res.json({ together: await require('../services/linked-visits-move').moveOffer(req, req.params.serviceId) });
+  } catch (err) { return next(err); }
+});
+// "Move both": this visit and the jobs linked with it that day, all or none. Body: { stamp } from the GET, newDate, newWindow
+// ({ start } or "HH:MM-HH:MM"), notifyCustomer, reasonCode, the lock choice and, from a drag onto another lane, technicianId for
+// every job the opened one's technician has. 409 with the reason when nothing moved.
+router.post('/:serviceId/move-together', async (req, res, next) => {
+  try {
+    const refusal = await techMoveRefusal(req);
+    if (refusal) return res.status(refusal.status).json(refusal.payload);
+    const newDate = validScheduleDate(req.body?.newDate);
+    if (!newDate || pastRescheduleDateError(req.body.newDate)) return res.status(400).json({ error: 'Pick a current or future date.' });
+    const { stamp, newWindow, notifyCustomer, reasonCode, technicianId, ...body } = req.body;
+    const done = await require('../services/linked-visits-move').moveTogether(req, req.params.serviceId, {
+      stamp, newDate, newWindow: { start: parseRawWindowBounds(newWindow).windowStart }, notifyCustomer, reasonCode, technicianId, body,
+    });
+    return res.json({ success: true, ...done });
+  } catch (err) {
+    if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    return next(err);
+  }
+});
+
 // GET /api/admin/dispatch/weather/tomorrow
 // Office only (audit A1 / P1-9): lists every visit booked tomorrow with
 // customer name, phone, and tier — no technician screen calls it.
@@ -8733,6 +8760,8 @@ module.exports.mergeCardHoldPreviews = mergeCardHoldPreviews;
 module.exports.cancelServiceFromBar = cancelServiceFromBar;
 module.exports.applySeriesMoveEffects = applySeriesMoveEffects;
 module.exports.syncRescheduleReminder = syncRescheduleReminder;
+module.exports.broadcastVisitMove = broadcastVisitMove;
+module.exports.recordBadPairOverrideIfNeeded = recordBadPairOverrideIfNeeded;
 module.exports.reconcileSeriesMoveEffects = reconcileSeriesMoveEffects;
 module.exports.rearmRescheduleReminderWindows = rearmRescheduleReminderWindows;
 // Test surface for the reminder-time normalization (series-move incident).
