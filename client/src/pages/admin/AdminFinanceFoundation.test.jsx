@@ -1182,6 +1182,9 @@ describe("Banking: sections, amounts and the export preview", () => {
     open(BankingPage);
     fireEvent.click(await screen.findByRole("button", { name: "Payout 7/19/2026, $120.00" }));
     expect(await screen.findAllByText("-$45.00")).toHaveLength(2);
+    // One page of payouts says how many there are, with no "1–1 of 1".
+    expect(screen.getByText("1 payout")).toBeInTheDocument();
+    expect(screen.queryByText(/1–1 of/)).toBeNull();
     expect(screen.queryByText("$-45.00")).toBeNull();
   });
 
@@ -1225,7 +1228,7 @@ describe("Banking: sections, amounts and the export preview", () => {
     edit("Start date", "");
     expect(screen.getByText("Pick a start date and an end date, start first.")).toBeInTheDocument();
     expect(screen.queryByText(/paid payouts? in the file/)).toBeNull();
-    expect(screen.getByRole("button", { name: "Generate & download" })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Download" })).toBeDisabled();
     expect(previews()).toHaveLength(before);
   });
 

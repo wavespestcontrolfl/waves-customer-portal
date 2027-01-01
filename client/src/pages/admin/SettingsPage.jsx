@@ -1354,7 +1354,7 @@ function LinkLibraryTab({ initial, keep }) {
         </CardHeader>
         <CardBody className="space-y-3">
         <p className="text-ui-caption text-ink-secondary u-nums">
-          {all.length} links
+          {all.length} {all.length === 1 ? "link" : "links"}
         </p>
         {loadErr && <ActionFeedback error onRetry={load}>{loadErr}</ActionFeedback>}
         {notice && (
@@ -1407,7 +1407,7 @@ function LinkLibraryTab({ initial, keep }) {
           <Field label="Link name" required><Input value={form.name} onChange={(e) => setForm((f) => ({ ...f, name: e.target.value }))} /></Field>
           <Field label="Link URL" required><Input type="url" value={form.url} onChange={(e) => setForm((f) => ({ ...f, url: e.target.value }))} /></Field>
           <Field label="Category"><Select value={form.category} onChange={(e) => setForm((f) => ({ ...f, category: e.target.value }))}>{LINK_LIBRARY_CATEGORIES.map(([value, label]) => <option key={value} value={value}>{label}</option>)}</Select></Field>
-          <Field label="Text before the link (optional)"><Input value={form.clause} onChange={(e) => setForm((f) => ({ ...f, clause: e.target.value }))} /></Field>
+          <Field label="Text before the link"><Input value={form.clause} onChange={(e) => setForm((f) => ({ ...f, clause: e.target.value }))} /></Field>
           <Button type="submit" loading={saving} className="sm:justify-self-start">Add link</Button>
         </form></CardBody>
       </Card>
@@ -1623,7 +1623,7 @@ function BlackoutDaysTab({ initial, keep }) {
       <CardBody>
       <div ref={formRef} className="mb-4 grid items-end gap-3 md:grid-cols-[minmax(180px,0.6fr)_minmax(240px,1fr)_auto]">
         <Field label="Blackout date"><Input type="date" value={date} onChange={(e) => setDate(e.target.value)} /></Field>
-        <Field label="Reason (optional)"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} /></Field>
+        <Field label="Reason"><Input value={reason} onChange={(e) => setReason(e.target.value)} maxLength={200} /></Field>
         <div className="flex gap-2 [&>*]:flex-1">
           {editingId && <Button variant="ghost" disabled={saving} onClick={() => fillForm(null)}>Cancel</Button>}
           <Button onClick={add} loading={saving} disabled={!date}>{editingId ? "Save" : "Block day"}</Button>

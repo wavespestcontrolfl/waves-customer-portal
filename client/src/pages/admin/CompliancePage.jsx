@@ -199,7 +199,7 @@ function ProductLimitsTab({ token }) {
         {nitrogenError ? <ErrorState onRetry={reloadNitrogen}>Couldn't load nitrogen status: {nitrogenError}</ErrorState>
           : !nitrogenData ? <ActionFeedback>Loading lawn customers…</ActionFeedback>
             : lawnCustomers.length ? <HoldUntilFresh held={!nitrogenKnown}><Table layout="records">
-          <THead><TR>{["Customer", "City", "Rules", "Lawn type", "N apps YTD", "Blackout"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
+          <THead><TR>{["Customer", "City", "Rules", "Lawn type", "Nitrogen applications this year", "Blackout"].map((heading) => <TH key={heading} scope="col">{heading}</TH>)}</TR></THead>
           <TBody>{lawnCustomers.map((customer) => <TR key={customer.customerId}>
             <TD><button type="button" onClick={() => check(customer.customerId, customer.customerName)} aria-label={`Check limits for ${customer.customerName}`}
               aria-current={customer.customerId === customerId ? "true" : undefined}
@@ -207,7 +207,7 @@ function ProductLimitsTab({ token }) {
             <TD data-label="City" className="text-ink-secondary">{customer.city}</TD>
             <TD data-label="Rules" className="text-ink-secondary">{(customer.jurisdictions || []).map(titleCaseCounty).join(", ") || "—"}</TD>
             <TD data-label="Lawn type" className="text-ink-secondary">{customer.lawnType}</TD>
-            <TD data-label="N apps YTD" nums>{customer.nitrogenAppsYTD}</TD>
+            <TD data-label="Nitrogen applications this year" nums>{customer.nitrogenAppsYTD}</TD>
             <TD data-label="Blackout"><BlackoutBadge known={nitrogenKnown} active={customer.blackoutActive} /></TD>
           </TR>)}</TBody>
         </Table></HoldUntilFresh> : <p className="text-ui-body text-ink-secondary">{allLawn.length ? "No lawn customers match the search" : "No lawn customers found"}</p>}

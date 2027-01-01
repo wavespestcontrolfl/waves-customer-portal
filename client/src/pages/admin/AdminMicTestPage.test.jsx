@@ -167,8 +167,7 @@ describe("AdminMicTestPage", () => {
 
     // Delete session fails -> old session ID stays, no second POST /sessions call.
     fireEvent.click(screen.getByRole("button", { name: /Delete session/i }));
-    const confirmBtns = await screen.findAllByRole("button", { name: /^Delete session$/i });
-    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.getByText(/Storage unavailable/)).toBeTruthy());
     expect(screen.getByTestId("mic-test-session-id").textContent).toBe("11111111-2222-3333-4444-555555555555");
     const sessionPosts = global.fetch.mock.calls.filter(([u, o]) => String(u).endsWith("/admin/mic-test/sessions") && o?.method === "POST");
@@ -258,8 +257,7 @@ describe("AdminMicTestPage", () => {
 
     // Delete session succeeds, replacement POST fails -> saved clips and session ID are cleared immediately.
     fireEvent.click(screen.getByRole("button", { name: "Delete session" }));
-    const confirmBtns = await screen.findAllByRole("button", { name: /^Delete session$/i });
-    fireEvent.click(confirmBtns[confirmBtns.length - 1]);
+    fireEvent.click(await screen.findByRole("button", { name: "Delete" }));
     await waitFor(() => expect(screen.getByText(/Deleted old session, but could not start a new session/)).toBeTruthy());
     expect(screen.getByText("0 / 25 saved")).toBeTruthy();
     expect(screen.getByTestId("mic-test-record-btn").disabled).toBe(true);

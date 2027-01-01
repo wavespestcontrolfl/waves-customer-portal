@@ -371,8 +371,8 @@ function SessionFooterBar({ sessionId, copied, busy, onCopy, onNewSession, onDel
           className="min-w-0"
           actions={[
             { key: "copy", label: copied ? "Copied" : "Copy", quiet: true, disabled: !sessionId, onClick: onCopy },
-            { key: "new", label: "New session", quiet: true, disabled: busy, onClick: onNewSession },
-            { key: "delete", label: "Delete session", quiet: true, disabled: !sessionId || busy, onClick: onDeleteSession },
+            { key: "new", label: "New", "aria-label": "New session", quiet: true, disabled: busy, onClick: onNewSession },
+            { key: "delete", label: "Delete", "aria-label": "Delete session", quiet: true, disabled: !sessionId || busy, onClick: onDeleteSession },
           ]}
         />
       </CardBody>
@@ -454,7 +454,7 @@ function useMicTestActions({ sessionId, speaker, pass, currentLine, setSavedClip
 
   const handleDeleteSession = useCallback(async () => {
     if (!sessionId || busyRef.current) return;
-    if (!(await confirm("Delete all saved clips in this mic test session?", { title: "Delete mic test session", confirmLabel: "Delete session" }))) return;
+    if (!(await confirm("Delete all saved clips in this mic test session?", { title: "Delete mic test session", confirmLabel: "Delete" }))) return;
     await runExclusive(async () => {
       const del = await deleteMicTestSession(sessionId);
       if (!del.ok) { setFeedback({ tone: "error", message: del.error }); return; }
@@ -464,7 +464,7 @@ function useMicTestActions({ sessionId, speaker, pass, currentLine, setSavedClip
       try {
         await createNewSession();
         setFeedback({ tone: "success", message: "Deleted old session and started a fresh session." });
-      } catch { setFeedback({ tone: "error", message: "Deleted old session, but could not start a new session. Tap New session to try again." }); }
+      } catch { setFeedback({ tone: "error", message: "Deleted old session, but could not start a new session. Tap New to try again." }); }
     });
   }, [clearSessionState, confirm, createNewSession, runExclusive, sessionId, setActiveIndex, setFeedback]);
 
