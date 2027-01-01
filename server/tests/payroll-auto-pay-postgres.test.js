@@ -67,7 +67,7 @@ postgres('automatic paychecks', () => {
   const limits = (patch = {}) => trx('payroll_auto_pay_settings').where({ id: 1 }).update({ max_check_cents: 300000, max_week_cents: 900000, stopped_at: null, ...patch });
   const tick = (now) => autoPay.runTick({ now, sendClient: send, readClient: read });
   const keys = (problems) => (problems || []).map((one) => one.key.replace(/-[0-9a-f]{8}-.*$/, '')).sort();
-  const payments = () => trx('payroll_payments').where({ week_start: WEEK }).orderBy('created_at');
+  const payments = () => trx('payroll_payments').where({ week_start: WEEK }).orderBy(['created_at', 'attempt']);
   const week = () => trx('payroll_auto_pay_weeks').where({ week_start: WEEK }).first();
   const poll = (now) => poller.pollPayments({ client: read, now });
   const openBells = async () => (await trx('notifications').where({ recipient_type: 'admin', category: 'payroll' }).whereNull('done_at')
@@ -259,6 +259,15 @@ postgres('automatic paychecks', () => {
       expect((await payments())[0]).toMatchObject({ state: 'approved', mercury_transaction_id: 'tx-found' });
       await tick(now);
       expect(send.sendPayment).toHaveBeenCalledTimes(1);
+    });
+
+    it('a payment Mercury expects after pay day rings at once; one that arrives on pay day does not', async () => {
+      await staff('Sample Alpha', 'Sample Beta');
+      send.sendPayment.mockResolvedValueOnce({ transactionId: 'tx-1', arrivesOn: '2026-09-25' }).mockResolvedValueOnce({ transactionId: 'tx-2', arrivesOn: '2026-09-28' });
+      await noticeThen();
+      const late = await trx('notifications').whereRaw("metadata->>'dedupeKey' like 'payroll-pay:%:late'").select('title', 'body');
+      expect(late).toEqual([{ title: 'Billing — tell Sample Beta their pay will be late', body: expect.stringMatching(/arrive after pay day\.$/) }]);
+      expect((await payments()).map((row) => row.state)).toEqual(['approved', 'approved']);
     });
 
     it('a payment Mercury never shows for a day is failed, so a paper check can pay it; code still sends nothing', async () => {

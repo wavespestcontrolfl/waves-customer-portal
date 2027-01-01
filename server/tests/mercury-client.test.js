@@ -193,11 +193,11 @@ describe('direct send (automatic paychecks)', () => {
   const SEND_TOKEN = 'send-token-for-tests-0002';
   const sendEnv = { ...env, MERCURY_SEND_TOKEN: SEND_TOKEN };
   const body = { recipientId: RECIPIENT, amountCents: 81240, idempotencyKey: 'idem-1', note: 'waves-pay:abc', externalMemo: 'Waves pay' };
-  const sent = { id: 'tx-1', amount: -812.4, status: 'pending' };
+  const sent = { id: 'tx-1', amount: -812.4, status: 'pending', estimatedDeliveryDate: '2026-09-25T00:00:00Z' };
 
   test('uses the send key only, never the read key, and posts one ACH payment', async () => {
     const fetchImpl = fakeFetch(answer(200, sent));
-    await expect(createSendClient({ fetchImpl, env: sendEnv }).sendPayment(body)).resolves.toMatchObject({ transactionId: 'tx-1' });
+    await expect(createSendClient({ fetchImpl, env: sendEnv }).sendPayment(body)).resolves.toEqual({ transactionId: 'tx-1', arrivesOn: '2026-09-25' });
     const [call] = fetchImpl.calls;
     expect(fetchImpl).toHaveBeenCalledTimes(1);
     expect(call.url).toBe(`https://api.mercury.com/api/v1/account/${ACCOUNT}/transactions`);

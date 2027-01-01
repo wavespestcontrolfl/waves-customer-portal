@@ -144,7 +144,8 @@ function createSendClient({ fetchImpl = globalThis.fetch, env = process.env, tim
         throw err.status === 409 ? new MercuryError('unknown', { status: 409 }) : err;
       }
       if (!answer.id || Math.abs(CENTS(answer.amount)) !== amountCents) throw new MercuryError('unknown', { status: 200 });
-      return { transactionId: String(answer.id), arrivesAt: answer.estimatedDeliveryDate || null };
+      // The day Mercury expects it to arrive (estimatedDeliveryDate, on every transaction), as YYYY-MM-DD.
+      return { transactionId: String(answer.id), arrivesOn: String(answer.estimatedDeliveryDate || '').slice(0, 10) };
     },
   };
 }

@@ -47,6 +47,11 @@ const EVENTS = {
     why: (p) => `The ${money(p.amountCents)} bank transfer came back; wages and taxes stay as filed.`,
     doneWhen: 'payment_settled',
   },
+  late: {
+    action: [(n) => `tell ${n} their pay will be late`, (n) => `check ${n}'s late pay`],
+    why: (p) => `Mercury expects the ${money(p.amountCents)} payment to arrive after pay day.`,
+    doneWhen: 'payment_settled',
+  },
   unknown: {
     action: [(n) => `check Mercury for ${n}'s pay`, (n) => `check ${n}'s pay`],
     why: (p) => `We cannot tell if the ${money(p.amountCents)} request reached Mercury; it is not sent again by itself.`,

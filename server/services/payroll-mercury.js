@@ -194,7 +194,15 @@ async function insertQueued(trx, { check, recipientId, accountId, actorId, path 
 // poller reads it as sent.
 const SENDERS = {
   approval: { bell: 'send', send: async (client, body) => ({ state: 'requested', mercury_request_id: (await client.requestSendMoney(body)).requestId }) },
-  direct: { bell: 'direct', send: async (client, body) => ({ state: 'approved', mercury_transaction_id: (await client.sendPayment(body)).transactionId }) },
+  direct: {
+    bell: 'direct',
+    send: async (client, body, row) => {
+      const { transactionId, arrivesOn } = await client.sendPayment(body);
+      // It is out, but it will be late: the owner hears now. The bell swallows its own error.
+      if (arrivesOn > row.pay_date) await alerts.raisePaymentAlert('late', row);
+      return { state: 'approved', mercury_transaction_id: transactionId };
+    },
+  },
 };
 
 // POST the request for a queued row and record what came back. A lost answer is `unknown`: never sent again here.
@@ -216,7 +224,7 @@ async function dispatch(row, client, conn = db) {
       idempotencyKey: row.idempotency_key,
       note: row.note,
       externalMemo: EXTERNAL_MEMO,
-    });
+    }, row);
     patch = { ...accepted, error: null };
     await alerts.closeKeyBell({ kind: sender.bell, conn });
   } catch (err) {
