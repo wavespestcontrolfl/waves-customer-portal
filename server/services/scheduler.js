@@ -2419,7 +2419,8 @@ function initScheduledJobs() {
       if (result.failures > 0) throw new Error(`restaurant prospect sync: ${result.failures} failure(s)`);
     }).catch((err) => logger.error(`Restaurant prospect sync failed: ${err.message}`));
   };
-  cron.schedule('36 10 * * 1', () => runRestaurantProspectSyncTick(), { timezone: 'America/New_York' });
+  // The same Monday run reads the associations (HOAs, condos, community districts; owner 2027-01-01): association-job.js.
+  cron.schedule('36 10 * * 1', () => Promise.all([runRestaurantProspectSyncTick(), require('./prospects/association-job').run()]), { timezone: 'America/New_York' });
   // The files hold one fiscal year and start over on July 1 (no CSV of the year before), so the last week of June
   // runs daily: at most the last day of June goes unread. A Monday in that week runs once (one lease).
   cron.schedule('36 10 24-30 6 *', () => runRestaurantProspectSyncTick(), { timezone: 'America/New_York' });
@@ -11151,6 +11152,8 @@ function runDuplicatesEmailTick() {
 function initBankingSync() {
   // Also ungated by GATE_CRON_JOBS: the one-time call move test has its own gate and does nothing without it.
   require('./call-move-replay').startCallMoveReplay();
+  // The first associations list, or one a missed Monday owes (live portal only).
+  void require('./prospects/association-job').catchUp();
   cron.schedule('0 8,20 * * *', async () => {
     try {
       const StripeBanking = require('./stripe-banking');
