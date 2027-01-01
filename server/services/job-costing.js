@@ -586,24 +586,28 @@ function deriveRevenueFromOwnSources({
 async function loadPrepayVisitShare(db, svc) {
   if (!svc.annual_prepay_term_id) return 0;
   try {
-    const { coveredTermsAsOf, ANNUAL_PREPAY_PREPAID_METHOD } = require('./annual-prepay-renewals');
+    const { coveredTermsAsOf } = require('./annual-prepay-renewals');
     const term = await coveredTermsAsOf(db, null)
       .where('t.id', svc.annual_prepay_term_id)
       .first('t.id', 't.prepay_amount', 't.coverage_visit_count');
     if (!term || !(Number(term.prepay_amount) > 0)) return 0;
-    const stamped = svc.prepaid_method === ANNUAL_PREPAY_PREPAID_METHOD ? positiveMoney(svc.prepaid_amount) : null;
-    if (stamped != null) return stamped;
-    const counted = await db('scheduled_services')
-      .where({ annual_prepay_term_id: term.id })
-      .whereNotIn('status', PREPAY_UNCOUNTED_VISIT_STATUSES)
-      .count({ c: '*' })
-      .first();
-    const visits = Math.max(Number(counted?.c) || 0, Number.parseInt(term.coverage_visit_count, 10) || 0);
-    return visits >= 1 ? round2(Number(term.prepay_amount) / visits) : 0;
+    return await shareOfTerm(db, svc, term);
   } catch (err) {
     logger.debug(`[job-costing] prepay share error: ${err.message}`);
     return 0;
   }
+}
+
+async function shareOfTerm(db, svc, term) {
+  const stamped = svc.prepaid_method === require('./annual-prepay-renewals').ANNUAL_PREPAY_PREPAID_METHOD ? positiveMoney(svc.prepaid_amount) : null;
+  if (stamped != null) return stamped;
+  const counted = await db('scheduled_services')
+    .where({ annual_prepay_term_id: term.id })
+    .whereNotIn('status', PREPAY_UNCOUNTED_VISIT_STATUSES)
+    .count({ c: '*' })
+    .first();
+  const visits = Math.max(Number(counted?.c) || 0, Number.parseInt(term.coverage_visit_count, 10) || 0);
+  return visits >= 1 ? round2(Number(term.prepay_amount) / visits) : 0;
 }
 
 const PATTERN_VISITS_PER_YEAR = {
@@ -771,12 +775,32 @@ async function revenueSources(db, svc, record, opts) {
   return stands != null ? { exact: Number(stands) } : loadOwnRevenueSources(db, svc, record, { ...opts, readBilled });
 }
 
-// What a re-cost of a visit that has a paid year or a live bill, or is marked free, would count, by the same rules; null = it has none of them.
-async function revenueAsBilled(db, svc, record) {
-  const ownRevenue = await revenueSources(db, svc, record, { keepRecordedRevenue: true, asBilled: true });
-  if (!ownRevenue) return 0;
-  if (!(ownRevenue.prepayShare > 0) && ownRevenue.invoiceTotal == null) return null;
-  return deriveRevenueFromOwnSources({ serviceRecord: record, scheduledService: svc, keepRecordedRevenue: true, ownRevenue });
+// Does the amount the visit counts come from money that no longer stands: a bill void, cancelled or refunded since, or a paid year taken back?
+// A visit with a price goes back to it once its bill is gone. With no price there is only the amount to go by, so it must be the one that
+// bill or year gave; any other amount nothing decides, and it stays as stored.
+async function countsWithdrawnMoney(db, svc, amounts, own) {
+  if (own.prepayShare > 0 || own.invoiceTotal > 0 || own.othersCharged) return false;
+  if (own.withdrawn.length && Number(svc.estimated_price) > 0) return true;
+  const gave = (share) => share > 0 && amounts.some((amount) => amount != null && round2(amount) === round2(share));
+  if (own.withdrawn.some(gave)) return true;
+  const term = svc.annual_prepay_term_id ? await db('annual_prepay_terms').where({ id: svc.annual_prepay_term_id }).first('id', 'prepay_amount', 'coverage_visit_count') : null;
+  return Boolean(term) && gave(await shareOfTerm(db, svc, term));
+}
+
+// What a re-cost of a visit that has or had a paid year or a bill, or is marked free, would count, by the same rules, and the options that
+// re-cost takes. null = nothing decides its amount. stored: the amount its cost row holds.
+async function revenueAsBilled(db, svc, record, { stored = null, customer = null } = {}) {
+  const keep = { keepRecordedRevenue: true };
+  const own = await revenueSources(db, svc, record, { ...keep, asBilled: true });
+  if (!own) return { billed: 0, recost: keep };
+  const withdrawn = await countsWithdrawnMoney(db, svc, [record?.revenue, stored], own);
+  if (!withdrawn && !(own.prepayShare > 0) && own.invoiceTotal == null) return null;
+  const recost = withdrawn ? { recomputeRevenue: true } : keep;
+  const ownRevenue = withdrawn ? await revenueSources(db, svc, record, { ...recost, asBilled: true, customer }) : own;
+  const billed = deriveRevenueFromOwnSources({
+    serviceRecord: record, scheduledService: svc, customer, ignoreExistingRevenue: withdrawn, keepRecordedRevenue: !withdrawn, ownRevenue,
+  });
+  return { billed, recost, withdrawn };
 }
 
 const NO_PLAN_RATE = { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
@@ -789,9 +813,9 @@ async function loadOwnRevenueSources(db, svc, record, { keepRecordedRevenue, rec
   if (prepayShare > 0) return { prepayShare, invoiceTotal: null, ...NO_PLAN_RATE };
   const recordedWins = Number(record?.revenue) > 0 && (keepRecordedRevenue || !recomputeRevenue);
   const priced = recordedWins || Number(svc.estimated_price) > 0;
-  const { total: invoiceTotal, othersCharged } = priced && svc.status !== 'completed' ? { total: null } : await readBilled();
+  const { total: invoiceTotal, othersCharged, withdrawn } = priced && svc.status !== 'completed' ? { total: null, withdrawn: [] } : await readBilled();
   const readPlanRate = !keepRecordedRevenue && !priced && invoiceTotal == null && !isStampedZeroVisit(svc);
-  return { prepayShare, invoiceTotal, othersCharged, ...(readPlanRate ? await loadPlanVisitRevenue(db, svc, customer) : NO_PLAN_RATE) };
+  return { prepayShare, invoiceTotal, othersCharged, withdrawn, ...(readPlanRate ? await loadPlanVisitRevenue(db, svc, customer) : NO_PLAN_RATE) };
 }
 
 /**

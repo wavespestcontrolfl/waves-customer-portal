@@ -15,6 +15,8 @@
 - If a bill does not say whose line is whose, no visit counts a part of it and each keeps its price. Nothing is guessed.
 - A visit on a bill that charges only the other visits counts $0.
 - Two live bills for one visit both count. The same service for the same amount billed twice counts once, also when one of the two bills is shared with other homes. Either way the office already gets "may be billed twice".
+- A bill linked to no visit gives a visit only its own charges: the line that names it, or the one line that names its service on its day. Its other charges are nobody's.
+- An amount from money that no longer stands (a bill void, cancelled or refunded since, a paid year taken back) is not kept. A visit with a price goes back to it. A visit with no price is counted as if never billed, but only when it holds the amount that bill or year gave. Any other amount stays as stored. The nightly run does this from January 1, 2027 on.
 - A visit its record says nobody performed (inspection only, or declined) counts its bill, else $0.
 - A bill of only a setup fee does not make a priced visit $0.
 - A visit before January 1, 2027 that already counts an amount keeps it, whatever costs it again: the nightly run, an expense, Recalculate or a corrected time (`BILL_FIRST_FROM` in `job-costing.js`). The owner reads the list of older visits before any of them changes. Marking a visit free still makes it $0.

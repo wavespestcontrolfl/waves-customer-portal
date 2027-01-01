@@ -74,9 +74,9 @@ async function recostVisits(conn, scheduledServiceIds, { dryRun, keepRecordedRev
 }
 
 /**
- * Money that moved after a visit was costed: a year paid, a bill cut, changed or split later. A finished visit is counted again only when it
+ * Money that moved after a visit was costed: a year paid or taken back, a bill cut, changed, split, voided or refunded later. A finished visit is counted again only when it
  * has no cost row at all (one closed by hand skips the step that writes it), or its row holds another amount, to the cent, than costing would
- * count from its paid year or its bill (number-costs.js). What Margins leaves out plays no part: a record meant to stay incomplete is never
+ * count from its paid year or its bill (number-costs.js). An amount from a bill that no longer stands is not kept. What Margins leaves out plays no part: a record meant to stay incomplete is never
  * written complete, so it would come back every night. The last three months, from BILL_FIRST_FROM (job-costing.js) on.
  * @returns {Promise<{recosted:number, skipped:number, failed:number}>}
  */
@@ -89,9 +89,9 @@ async function recountMoney(conn, now) {
   const costed = costRows(conn).whereRaw(`${COST_VISIT} IS NOT NULL`).select(conn.raw(COST_VISIT));
   const missing = await done().whereNotIn('ss.id', costed).pluck('ss.id');
   const { wrong } = await require('./number-costs').visitsAgainstBills(conn, costRows(conn).whereRaw(`${COST_VISIT} IN (?)`, [done().select('ss.id')]), 0);
-  for (const id of [...missing, ...wrong.map((visit) => visit.id)]) {
+  for (const { id, recost } of [...missing.map((id) => ({ id, recost: {} })), ...wrong]) {
     try {
-      await calculateJobCost(id, conn, { keepRecordedRevenue: !missing.includes(id) });
+      await calculateJobCost(id, conn, recost);
       out.recosted += 1;
     } catch (err) {
       out.failed += 1;
