@@ -165,6 +165,25 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
     expect(await counted(id)).toBe(100);
     await bill(id, [['Pest Control (Quarterly)', 100]]);
     expect(await counted(id)).toBe(100);
+    // The same total for other charges is another bill.
+    await bill(id, [[PEST, 50], ['Wasp nest', 50]]);
+    expect(await counted(id)).toBe(200);
+  });
+
+  test('the same service on a shared bill and again on its own bill counts once', async () => {
+    const [pest, lawn] = [await visit(PEST, 100), await visit(LAWN, 50)];
+    await settle(lawn, 'billed_elsewhere', await bill(pest, [[PEST, 100], [LAWN, 50]]));
+    await bill(pest, [[PEST, 100]]);
+    expect([await counted(pest), await counted(lawn)]).toEqual([100, 50]);
+  });
+
+  test('the bills around a visit are read once', async () => {
+    const id = await visit(PEST, 100);
+    await bill(id, [[PEST, 100]]);
+    const reads = [];
+    trx.on('query', ({ sql }) => { if (/^select .*"line_items".* from "invoices"/.test(sql)) reads.push(sql); });
+    expect(await counted(id)).toBe(100);
+    expect(reads).toHaveLength(1);
   });
 
   test('whatever the mix of lines, links, discounts and siblings, the visits add up to the bills to the cent', async () => {

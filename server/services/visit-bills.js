@@ -200,14 +200,14 @@ function partsByPrice({ visits, buckets }) {
   if (buckets.length !== visits.length || prices.some((price) => !(price > 0))) return null;
   const net = buckets.reduce((sum, bucket) => sum + bucket.net, 0);
   const all = prices.reduce((sum, price) => sum + price, 0);
-  return visits.map((visit, index) => [visit.id, (net * prices[index]) / all]);
+  return visits.map((visit, index) => [visit.id, { net: (net * prices[index]) / all, lines: buckets.flatMap((bucket) => bucket.lines) }]);
 }
 
-// The charges that carry no visit id, as [visit id, dollars], or null when the bill does not say. Each goes to the one visit of its
+// The charges that carry no visit id, as [visit id, { net, lines }], or null when the bill does not say. Each goes to the one visit of its
 // service (one that has no charge of its own yet comes first). A charge that names no service on the bill goes to the one visit
 // still without a charge, else to the visit the bill is linked to.
 function partsOfUntagged(buckets, visits, tagged, owner) {
-  if (visits.length === 1) return buckets.map((bucket) => [visits[0].id, bucket.net]);
+  if (visits.length === 1) return buckets.map((bucket) => [visits[0].id, bucket]);
   const groups = new Map();
   for (const bucket of buckets) {
     const alike = visits.filter((visit) => bucket.lines.some((line) => lineIsForService(line, visit)));
@@ -219,19 +219,20 @@ function partsOfUntagged(buckets, visits, tagged, owner) {
   const loose = groups.get('')?.buckets || [];
   groups.delete('');
   const parts = [...groups.values()].map((group) => (group.visits.length === 1
-    ? group.buckets.map((bucket) => [group.visits[0].id, bucket.net]) : partsByPrice(group)));
+    ? group.buckets.map((bucket) => [group.visits[0].id, bucket]) : partsByPrice(group)));
   if (parts.includes(null)) return null;
   const charged = new Set([...tagged, ...parts.flat().map(([id]) => id)]);
   const waiting = visits.filter((visit) => !charged.has(visit.id)).map((visit) => visit.id);
   const last = waiting.length ? waiting : [owner].filter(Boolean);
   if (loose.length && last.length !== 1) return null;
-  return [...parts.flat(), ...loose.map((bucket) => [last[0], bucket.net])];
+  return [...parts.flat(), ...loose.map((bucket) => [last[0], bucket])];
 }
 
 /**
  * Pure: one bill's service cents over every visit on it, adding up to the bill. on = { owner, visits, visitOfRecord }:
  * the visit the bill is linked to, every visit on it in one fixed order, and the visit of each service record.
- * @returns {Map<string, number>|null} cents by visit id ($0 = on the bill, charged nothing), or null when the bill does not say.
+ * @returns {Map<string, {cents:number, lines:Array}>|null} by visit id, its cents ($0 = on the bill, charged nothing) and the lines they
+ * are for, or null when the bill does not say.
  */
 function splitBill(bill, { owner, visits, visitOfRecord }) {
   const total = Math.max(0, Math.round(invoiceServiceRevenue(bill) * 100));
@@ -239,18 +240,20 @@ function splitBill(bill, { owner, visits, visitOfRecord }) {
   const buckets = found.length ? found : [{ key: 'line:0', net: 1, lines: [] }]; // an old bill with a total and no lines
   const visitOf = ({ key }) => (key.startsWith('svc:') ? key.slice(4) : visitOfRecord.get(key.slice(4)) || key);
   if (total > 0 && buckets.some(({ key }) => key.startsWith('conflict:'))) return null;
-  const tagged = buckets.filter((bucket) => !isUntagged(bucket)).map((bucket) => [visitOf(bucket), bucket.net]);
+  const tagged = buckets.filter((bucket) => !isUntagged(bucket)).map((bucket) => [visitOf(bucket), bucket]);
   const taggedIds = new Set(tagged.map(([id]) => id));
   const everyone = [...visits, ...[...taggedIds].filter((id) => !visits.some((visit) => visit.id === id)).map((id) => ({ id }))];
-  const cents = new Map(everyone.map((visit) => [visit.id, 0]));
-  if (!everyone.length || total === 0) return cents;
+  const shares = new Map(everyone.map((visit) => [visit.id, { cents: 0, lines: [] }]));
+  if (!everyone.length || total === 0) return shares;
   const rest = partsOfUntagged(buckets.filter(isUntagged), everyone, taggedIds, owner);
   if (!rest) return null;
   const weights = new Map();
-  for (const [id, net] of [...tagged, ...rest]) weights.set(id, (weights.get(id) || 0) + net);
-  const shares = splitCents(total, [...weights.values()]);
-  [...weights.keys()].forEach((id, index) => cents.set(id, shares[index]));
-  return cents;
+  for (const [id, { net, lines }] of [...tagged, ...rest]) {
+    weights.set(id, (weights.get(id) || 0) + net);
+    shares.get(id).lines.push(...lines);
+  }
+  splitCents(total, [...weights.values()]).forEach((cents, index) => { shares.get([...weights.keys()][index]).cents = cents; });
+  return shares;
 }
 
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i; // a line's ids are free text
@@ -300,26 +303,21 @@ async function addSameDayVisits(db, bills, svc, { on, known }) {
 async function liveBillsAround(db, svc, record) {
   const terms = svc.customer_id
     ? await db('annual_prepay_terms').where({ customer_id: svc.customer_id }).whereNotNull('prepay_invoice_id').select('prepay_invoice_id') : [];
-  const live = () => db('invoices').whereNotIn('status', INVOICE_NO_REVENUE_STATUSES).whereNull('annual_prepay_term_id')
-    .whereNotIn('id', terms.map((term) => term.prepay_invoice_id).filter(Boolean)).orderBy('created_at', 'asc');
   const columns = ['id', 'customer_id', 'scheduled_service_id', 'service_record_id', 'service_date', 'title', 'notes', 'line_items', 'subtotal', 'discount_amount', 'created_at'];
   const named = await db('visit_billing_dispositions').where({ scheduled_service_id: svc.id }).whereNotNull('invoice_id').select('invoice_id');
-  const found = [
-    svc.customer_id ? await live().where({ customer_id: svc.customer_id }).select(...columns) : [],
-    svc.id ? await live().where({ scheduled_service_id: svc.id }).select(...columns) : [],
-    record?.id ? await live().where({ service_record_id: record.id }).select(...columns) : [],
-    named.length ? await live().whereIn('id', named.map((row) => row.invoice_id)).select(...columns) : [],
-  ];
-  return [...new Map(found.flat().map((bill) => [bill.id, bill])).values()];
+  return db('invoices').whereNotIn('status', INVOICE_NO_REVENUE_STATUSES).whereNull('annual_prepay_term_id')
+    .whereNotIn('id', terms.map((term) => term.prepay_invoice_id).filter(Boolean))
+    .where((any) => {
+      any.where({ scheduled_service_id: svc.id }).orWhereIn('id', named.map((row) => row.invoice_id));
+      if (svc.customer_id) any.orWhere({ customer_id: svc.customer_id });
+      if (record?.id) any.orWhere({ service_record_id: record.id });
+    }).orderBy('created_at', 'asc').select(...columns);
 }
 
-// The same charge billed twice (one visit, one service, one amount) is one charge. Two bills for other amounts both count,
+// The same charges billed twice (line by line, one visit, one service, one amount) count once. Any other two bills both count,
 // and the office hears that the visit may be billed twice (duplicate-bell-kinds.js loadBilledTwice).
-const chargeKey = (bill, cents, svc) => {
-  const own = billBuckets(bill).some((bucket) => bucket.lines.some((line) => lineIsForService(line, svc)));
-  const text = own ? 'its own service' : billBuckets(bill).flatMap((bucket) => bucket.lines.map((line) => String(line.description || '').trim().toLowerCase())).join('|');
-  return `${cents}:${text}`;
-};
+const chargeKey = ({ cents, lines }, svc) => JSON.stringify([cents, ...lines.map((line) => (
+  `${lineIsForService(line, svc) ? 'its own service' : String(line.description || '').trim().toLowerCase()} ${signedLineAmount(line)}`)).sort()]);
 
 const NO_BILL = { total: null, othersCharged: false };
 
@@ -340,10 +338,11 @@ async function loadVisitBilled(db, svc, record) {
     for (const bill of sure.length ? sure : isOn('sameDay')) {
       const { owner, linked, tagged, sameDay: guessed = [] } = around.on.get(bill.id);
       const visits = [...new Set([...linked, ...tagged, ...guessed])].sort().map((id) => around.known.get(id) || { id });
-      const cents = splitBill(bill, { owner, visits, visitOfRecord: around.visitOfRecord });
-      if (!cents?.has(svc.id)) continue;
-      charges.set(chargeKey(bill, cents.get(svc.id), svc), cents.get(svc.id));
-      othersCharged ||= [...cents.values()].some((part) => part > 0);
+      const shares = splitBill(bill, { owner, visits, visitOfRecord: around.visitOfRecord });
+      const share = shares?.get(svc.id);
+      if (!share) continue;
+      charges.set(chargeKey(share, svc), share.cents);
+      othersCharged ||= [...shares.values()].some((part) => part.cents > 0);
     }
     const total = [...charges.values()].reduce((sum, part) => sum + part, 0);
     return charges.size ? { total: total / 100, othersCharged: othersCharged && total === 0 } : NO_BILL;
