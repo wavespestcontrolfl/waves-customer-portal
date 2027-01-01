@@ -406,6 +406,14 @@ function classifyEmailDeliveryStatus(labelIds, row = null) {
 // Many senders (stores, vendors) fill in only the designed version, so its words stand in for a missing plain text.
 const emailText = (row) => row.body_text?.trim() || htmlToPlainText(row.body_html) || row.snippet || '';
 
+// A store's tracking links run to 400 characters each, so in an email too long to show they go before any words do.
+// The whole link goes: a shortened one could still hold part of a private code.
+function fitEmailText(row, room) {
+  const full = emailText(row);
+  const text = full.length > room ? full.replace(/https?:\/\/\S{100,}/gi, '[long link removed]') : full;
+  return { body_text: text.slice(0, room), body_cut: text.length > room };
+}
+
 async function getEmailThread({ thread_id, from_name, from_email, subject_search }, customerIds = []) {
   try {
     let threadId = thread_id;
@@ -439,12 +447,10 @@ async function getEmailThread({ thread_id, from_name, from_email, subject_search
     const room = Math.max(2000, Math.min(12000, Math.floor(60000 / messages.length)));
     const enriched = messages.map(m => {
       const { cc_address: _cc, bcc_address: _bcc, body_html: _html, snippet: _snippet, ...publicMsg } = m;
-      const text = emailText(m);
       return {
         ...publicMsg,
         ...classifyEmailDeliveryStatus(m.label_ids, m),
-        body_text: text.slice(0, room),
-        body_cut: text.length > room,
+        ...fitEmailText(m, room),
         attachments: attachments.filter(a => a.email_id === m.id),
       };
     });
@@ -528,7 +534,7 @@ function conversationText(thread, email) {
   return thread.filter((row) => !row.unsent).map((row) => [
     `FROM: ${row.from_name || row.from_address} (${new Date(row.received_at).toLocaleDateString('en-US', { timeZone: 'America/New_York' })})${row.id === email.id ? ' — REPLY TO THIS ONE' : ''}`,
     `SUBJECT: ${row.subject || '(no subject)'}`,
-    emailText(row).slice(0, row.id === email.id ? 6000 : 1500),
+    fitEmailText(row, row.id === email.id ? 6000 : 1500).body_text,
   ].join('\n')).join('\n---\n');
 }
 
