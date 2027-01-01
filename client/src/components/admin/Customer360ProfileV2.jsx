@@ -4030,7 +4030,7 @@ function prepayFirstVisit(chosen, visits, { serviceType, coverageCadence, visitC
   const visit = wanted && (visits || []).find((row) => {
     const date = dateInputValue(row.scheduled_date);
     const label = String(row.service_type || "");
-    if (row.is_callback || row.annual_prepay_term_id || /re-?service/i.test(label)) return false;
+    if ([row.is_callback, row.annual_prepay_term_id, row.prepay_skips].some(Boolean) || /re-?service/i.test(label)) return false;
     if (/palm/i.test(label) && !row.is_recurring) return false;
     return annualPrepaySuggestionLabelKey(label) === wanted && date >= termStart && date <= termEnd && lastVisit(date) <= termEnd;
   });

@@ -1045,6 +1045,17 @@ postgres('the Invoices page of a technician who handles billing', () => {
     return customerId;
   };
 
+  test('a visit that is free, or another year\'s, is not offered as the first of a new prepaid year', async () => {
+    const customerId = await household();
+    const [year] = await db('annual_prepay_terms').insert({ customer_id: customerId, plan_label: 'Synthetic', term_start: '2001-01-01', term_end: '2002-01-01', prepay_amount: 400, status: 'cancelled' }).returning('id');
+    const visits = [{}, { is_callback: true }, { annual_prepay_term_id: year.id }];
+    await db('scheduled_services').insert(visits.map((fields, i) => ({ customer_id: customerId, technician_id: me.id, scheduled_date: days(30 + i), service_type: 'Quarterly Pest Control', status: 'pending', is_callback: false, annual_prepay_term_id: null, ...fields })));
+    const { body } = await call('GET', `/customers/${customerId}`);
+    const later = body.upcomingScheduled.filter(({ scheduled_date: date }) => String(date).slice(0, 10) >= days(30));
+    expect(later.map((visit) => visit.prepay_skips)).toEqual([false, true, true]);
+    expect(later[2]).not.toHaveProperty('annual_prepay_term_id');
+  });
+
   test('a prepaid year: billed without being sent, or recorded as cash or a check, and sent by their own send', async () => {
     const billed = await household();
     const made = await call('POST', `/customers/${billed}/annual-prepay-invoice`, { ...YEAR, planLabel: 'Mine', chargeInPerson: true, allowOverlap: true, acknowledgeNoticedAmount: true });
@@ -1256,7 +1267,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
     }
     await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify(mine.line_items) });
     expect(await termId()).not.toBeNull();
+    // Undone, and the bill cannot be read back after: still undone.
+    const readBack = jest.spyOn(require('../services/invoice'), 'getById').mockRejectedValue(new Error('unreadable'));
     expect(await unmark()).toEqual({ status: 200, body: { ok: true } });
+    expect(readBack).toHaveBeenCalledTimes(1);
+    readBack.mockRestore();
     expect(await termId()).toBeNull();
     expect((await unmark()).body.error).toMatch(/not a prepaid year any more/);
     // One undone is made again by the office.
