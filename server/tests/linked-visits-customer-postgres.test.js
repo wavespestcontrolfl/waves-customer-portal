@@ -16,11 +16,13 @@ jest.mock('express-rate-limit', () => Object.assign(() => (_req, _res, next) => 
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/twilio', () => new Proxy({}, { get: (_t, key) => (key === '__esModule' ? false : jest.fn()) }));
 const mockTexts = [];
+let mockAsItSends = null;
 jest.mock('../services/messaging/send-customer-message', () => ({
   ...jest.requireActual('../services/messaging/send-customer-message'),
   sendCustomerMessage: async (message) => {
     const may = message.preDispatchCheck ? await message.preDispatchCheck() : { ok: true };
     if (!may.ok) return { sent: false, blocked: true, code: may.code };
+    await mockAsItSends?.();
     mockTexts.push({ to: message.to, body: message.body, metadata: message.metadata });
     return { sent: true, providerMessageId: `SM${require('node:crypto').randomUUID()}` };
   },
@@ -58,6 +60,7 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
   beforeEach(async () => {
     Object.assign(process.env, GATES);
     mockTexts.length = 0;
+    mockAsItSends = null;
     mockAlert.mockClear();
     trx = await database.transaction();
     require('../models/db').connection = trx;
@@ -166,6 +169,45 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect((await both(lawn, '12:00')).status).toBe(200);
   });
 
+  test('two jobs at one hour and a third the hour after need room for all three', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00' });
+    await visit('Mosquito', '10:00');
+    await neighbor('16:00');
+    expect(await both(lawn, '13:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+    expect(await places()).toEqual([STAYED[0], STAYED[0]]);
+    expect((await both(lawn, '12:00')).status).toBe(200);
+  });
+
+  test("two technicians' jobs at one hour do not take each other's room", async () => {
+    const other = await technician();
+    const group = randomUUID();
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00', technician_id: other.id });
+    await trx('linked_day_choices').insert([lawn, pest].map(({ id }) => ({ scheduled_service_id: id, service_date: day, visit_group: group })));
+    await neighbor('15:00');
+    expect((await both(lawn, '13:00')).status).toBe(200);
+  });
+
+  test('the time they already have: nothing is written and nobody is told', async () => {
+    expect(await both(lawn, '09:00', { date: day })).toMatchObject({ status: 200, body: { success: true, texted: false, linkedJobs: [{ start: '09:00' }, { start: '10:00' }] } });
+    expect(await places()).toEqual(STAYED);
+    expect(await trx('reschedule_log').whereIn('scheduled_service_id', [lawn.id, pest.id])).toHaveLength(0);
+    expect(mockTexts).toHaveLength(0);
+    expect(mockAlert).not.toHaveBeenCalled();
+  });
+
+  test.each([['stayed', false, '13:00'], ['moved again meanwhile', true, '11:00']])("the booking's own copy of the time, visit %s", async (_what, again, start) => {
+    const [{ id: copy }] = await trx('self_booked_appointments').insert({ customer_id: customerId, date: day, start_time: '09:00', end_time: '10:00' }).returning('id');
+    await trx('scheduled_services').where({ id: lawn.id }).update({ self_booking_id: copy });
+    if (again) {
+      mockAsItSends = async () => {
+        await trx('scheduled_services').where({ id: lawn.id }).update({ window_start: start, window_end: '12:00' });
+        await trx('self_booked_appointments').where({ id: copy }).update({ date: next, start_time: start, end_time: '12:00' });
+      };
+    }
+    expect((await both(lawn, '13:00')).status).toBe(200);
+    expect((await trx('self_booked_appointments').where({ id: copy }).first()).start_time.slice(0, 5)).toBe(start);
+  });
+
   test("a plan's later visits stay", async () => {
     const later = etDateString(addETDays(new Date(), 92));
     await trx('scheduled_services').where({ id: pest.id }).update({ is_recurring: true, recurring_pattern: 'quarterly' });
@@ -187,6 +229,42 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     // Its page asked nothing, so nothing is asked now.
     expect((await call(lawn, pick('13:00'), key())).status).toBe(200);
     expect(await places()).toEqual([MOVED[0], STAYED[1]]);
+  });
+
+  test.each([
+    ['day', () => ({ scheduled_date: next })],
+    ['customer', async () => ({ customer_id: (await neighbor('08:00')).customer_id })],
+  ])('jobs that went to another %s after the link was read are not named', async (_what, change) => {
+    const svc = await require('../routes/reschedule-public')._internals.loadById(lawn.id);
+    const { customerOffer } = require('../services/linked-visits-customer');
+    expect(await customerOffer(svc, keyOf(lawn))).not.toBeNull();
+    await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update(await change());
+    expect(await customerOffer(svc, keyOf(lawn))).toBeNull();
+  });
+
+  test('a link with no good key costs no read, and a single move with none goes straight on', async () => {
+    const svc = await require('../routes/reschedule-public')._internals.loadById(lawn.id);
+    const token = await tokenOf(lawn);
+    const { commitChoice, customerOffer } = require('../services/linked-visits-customer');
+    const read = jest.fn();
+    const next = jest.fn();
+    trx.on('query', read);
+    try {
+      expect(await customerOffer(svc, 'wrong')).toBeNull();
+      await commitChoice({ params: { token }, query: {}, body: pick('13:00') }, {}, next);
+    } finally { trx.removeListener('query', read); }
+    expect(read).not.toHaveBeenCalled();
+    expect(next).toHaveBeenCalledWith();
+  });
+
+  test("answers that are not text are refused, and a bad link stays a plain 404", async () => {
+    const answer = (body, token) => fetch(`http://127.0.0.1:${server.address().port}/r/${token}?day=${keyOf(lawn)}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const token = await tokenOf(lawn);
+    expect((await answer(pick('13:00', { linked_choice: { toString: 1 } }), token)).status).toBe(400);
+    expect((await answer(pick({ toString: 1 }, { linked_choice: 'both' }), token)).status).toBe(400);
+    const missing = await answer(pick('13:00', { linked_choice: 'both' }), 'zz');
+    expect([missing.status, await missing.json()]).toEqual([404, { error: 'Not found' }]);
+    expect(await places()).toEqual(STAYED);
   });
 
   test('a repeated request needs the proof too', async () => {
