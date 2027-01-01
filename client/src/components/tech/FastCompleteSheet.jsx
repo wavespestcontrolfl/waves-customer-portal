@@ -669,12 +669,12 @@ function protocolContextFields({ houseMix, initialRows, cardDefaults, data, type
     pickerProducts: Array.isArray(cardDefaults?.pickerProducts) ? cardDefaults.pickerProducts : [],
     dosageHints: data?.dosageHints || null,
     propertySizedAutofill,
-    ratedProductIds: cardDefaults?.ratedProductIds || null,
   };
 }
 
-// On a one-pest visit (`rated`), only the ones its label allows for that pest.
-function commonProductsFrom(data, rated) {
+// On a one-pest visit, only the ones whose label names that pest.
+function commonProductsFrom(data, card) {
+  const rated = card?.ratedProductIds;
   return Array.isArray(data?.commonProducts)
     ? data.commonProducts.filter((common) => common && common.productId != null && (!rated || rated.includes(common.productId)))
     : [];
@@ -712,7 +712,7 @@ export function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     contact: data?.contact || null,
     onSiteAt: data?.onSiteAt || null,
     products,
-    commonProducts: commonProductsFrom(data, cardDefaults?.ratedProductIds),
+    commonProducts: commonProductsFrom(data, cardDefaults),
     rows: initialRows,
     ...protocolContextFields({
       houseMix, initialRows, cardDefaults, data, typedType, propertySizedAutofill: autofill.propertySizedAutofill,

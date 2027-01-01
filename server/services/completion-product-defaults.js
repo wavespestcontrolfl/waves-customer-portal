@@ -542,11 +542,6 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
 
     const rateLines = resolved.cardRateLines;
     const pickerNames = resolved.pickerNames;
-    // A cockroach follow-up's card names no product, and still offers the ones for its pest.
-    if (resolved.programKey !== 'cockroach' && resolved.entries.length + rateLines.length + pickerNames.length + resolved.sprayerRows.length === 0) {
-      return { serviceId, programKey: resolved.programKey, matchedVisit: resolved.matchedVisit, source: resolved.source, products: [], unresolved: [], holds };
-    }
-
     const addons = await addonCards(db, serviceId, protocolSet);
     const hints = hintsOf(addons);
     resolved.labelRateMetaByName = Object.fromEntries(
@@ -566,7 +561,7 @@ async function resolveCompletionProductDefaults({ db, serviceId, protocols } = {
       ...(cardRates.length && { cardRates }),
       cardSprayers,
       ...(pickerProducts.length && { pickerProducts }),
-      ...(rated && { ratedProductIds: rated }),
+      ratedProductIds: rated,
     };
   } catch (err) {
     return { ...empty, error: err?.message || 'completion_product_defaults_failed' };
