@@ -4052,6 +4052,18 @@ async function sendPrepayInvoice({ sendNext, ...result }) {
   }
 }
 
+// What the page says when the year's invoice was made and its send was not plainly a success, or nothing. Only a clear refusal says
+// to send it again: one that went out, or may have, would reach the customer twice.
+function prepaySendProblem(delivery) {
+  if (delivery?.ok !== false) return "";
+  const legs = [delivery, delivery.sms, delivery.email].filter(Boolean);
+  const reason = legs.map(({ error }) => error).find(Boolean) || "no reason given";
+  const outcome = legs.map(({ code, deliveryOutcome }) => `${code} ${deliveryOutcome}`).join(" ");
+  if (/RECORD_FAILED/.test(outcome)) return `Invoice created. ${reason}`;
+  if (/uncertain/i.test(outcome)) return `Invoice created, but it may already have gone out (${reason}). Check it in Invoices before sending it again.`;
+  return `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.`;
+}
+
 export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], upcomingScheduled, onClose, onSaved }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const initialStart = defaultAnnualPrepayStart(activeTerm);
@@ -9281,12 +9293,10 @@ function useCustomerProfileNavigation({
   // The prepay exists now. Both forms close before the re-read, so a slow or
   // failed read cannot leave one open to be submitted again.
   const handleAnnualPrepaySaved = async (result) => {
-    for (const close of [setAnnualPrepayOpen, setAnnualPrepayInvoiceOpen]) close(false);
+    setAnnualPrepayOpen(false);
+    setAnnualPrepayInvoiceOpen(false);
     requestTabChange("billing");
-    const said = [result?.delivery, result?.delivery?.sms, result?.delivery?.email].filter(Boolean);
-    const unsure = said.some(({ code, deliveryOutcome }) => /uncertain$/i.test(deliveryOutcome || code));
-    const reason = said.map(({ error }) => error).find(Boolean) || "no reason given";
-    await refreshAfterSave(said[0]?.ok !== false ? "" : `Invoice created, but ${unsure ? `it may already have gone out (${reason}). Check it in Invoices before sending it again.` : `delivery failed: ${reason}. Open Invoices to resend.`}`);
+    await refreshAfterSave(prepaySendProblem(result?.delivery));
   };
   useEffect(() => {
     setAnnualPrepayOpen(false);

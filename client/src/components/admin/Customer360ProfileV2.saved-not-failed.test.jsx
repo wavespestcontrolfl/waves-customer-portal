@@ -137,6 +137,14 @@ describe('Saved work on the customer record never reads as failed', () => {
     expect(await screen.findByText(`Invoice created, but it may already have gone out (${reason}). Check it in Invoices before sending it again.`)).toBeInTheDocument();
   });
 
+  it('says a prepay invoice went out when only the record of it failed', async () => {
+    const error = 'The invoice went out, but the app could not record it as sent. Check the invoice by hand and do not send it again.';
+    installFetch({ routes: { 'POST /annual-prepay-invoice': () => response({ success: true, delivery: { ok: false, code: 'INVOICE_DELIVERY_RECORD_FAILED', error } }, 201) } });
+    await openRecord('billing');
+    await submitPrepay('Send prepay invoice', 'Send annual prepay invoice', 'Invoice amount', 'Create & send invoice');
+    expect(await screen.findByText(`Invoice created. ${error}`)).toBeInTheDocument();
+  });
+
   it('re-reads the record after Charge now, and keeps the result when that read fails', async () => {
     const state = installFetch({ routes: { 'POST /charge-now': () => { state.refreshFails = true; return response({ payment: { status: 'paid', amount: '55.00' } }); } } });
     await openRecord('billing');

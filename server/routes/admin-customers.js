@@ -1996,28 +1996,7 @@ function parseAnnualPrepayVisitCount(value) {
   return { visitCount: Math.min(count, 24) };
 }
 
-// Retired-for-sale plans (quarterly T&S) prepay only for a customer already
-// on that plan — the shared booking gate (codex r16 on #4786). The labels
-// handed to it: the posted service type and plan label, plus the plan AS THE
-// TERM WILL RUN IT — inferCoverageCadence over the same three fields
-// createTermForAnnualPrepay stores. An omitted visitCount defaults to 4 and
-// four stored "Tree & Shrub Care" visits infer a quarterly schedule, so the
-// effective count and cadence must reach the gate, never only the posted
-// ones (codex r17 P1). Both prepay endpoints (invoice and recorded payment)
-// read this one helper.
-function annualPrepayRetiredPlanLabels({ coverageServiceType, planLabel, coverageCadence, visitCount }) {
-  const { inferCoverageCadence } = require('../services/annual-prepay-renewals');
-  const effectiveCadence = inferCoverageCadence({
-    coverage_cadence: coverageCadence,
-    coverage_service_type: coverageServiceType,
-    coverage_visit_count: visitCount,
-  });
-  // The synthesized label carries the cadence the term will actually run at
-  // (explicit, else the label's, else the visit count's — a defaulted
-  // four-visit T&S term reads quarterly), never the raw count token: "4x"
-  // under an explicit bimonthly override is not the retired plan (codex r27).
-  return [coverageServiceType, planLabel, `${coverageServiceType} ${effectiveCadence}`];
-}
+const { annualPrepayRetiredPlanLabels } = require('../services/prepay-cadence');
 
 function parseDateOnlyInput(value, field) {
   if (value === undefined || value === null || value === '') return { date: null };

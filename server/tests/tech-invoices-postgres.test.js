@@ -1121,6 +1121,23 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
     await db('scheduled_services').where({ id: visit.id }).update({ self_pay_override: false });
     await db('customers').where({ id: customerId }).update({ payer_id: null });
+    // Nor for a visit still to come.
+    await db('scheduled_services').where({ id: visit.id }).update({ payer_id: payer.id });
+    expect((await mark()).body.error).toMatch(/Someone else pays/);
+    await db('scheduled_services').where({ id: visit.id }).update({ payer_id: null });
+    // A deposit already taken off the bill.
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([{ ...LINE, quantity: 1, unit_price: 500, amount: 500 }, { description: 'Deposit', quantity: 1, unit_price: -100, amount: -100, category: 'deposit_credit' }]) });
+    expect((await mark()).body.error).toMatch(/has a payment on it/);
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify(mine.line_items) });
+    // A year that only the year itself ties to this bill.
+    const [loose] = await db('annual_prepay_terms').insert({ customer_id: customerId, prepay_invoice_id: mine.id, plan_label: 'Synthetic', term_start: '2001-01-01', term_end: '2002-01-01', prepay_amount: 400, status: 'payment_pending' }).returning('id');
+    expect((await mark()).body.error).toMatch(/already a prepaid year/);
+    await db('annual_prepay_terms').where({ id: loose.id }).del();
+    // A plan no longer sold that they never had, and a station setup still to bill.
+    expect((await mark({ coverageServiceType: 'Lawn Care', planLabel: 'Lawn Care', coverageVisitCount: 4 })).body.error).toMatch(/retired for new sales/);
+    const setups = jest.spyOn(require('../services/secure-appointment-plans'), 'findDirectRodentSetupObligationForCoverage').mockResolvedValueOnce({ amount: 99, anchorId: null });
+    expect((await mark()).body.error).toMatch(/still owes the \$99\.00 bait station setup/);
+    setups.mockRestore();
     // Another home that only a colleague's visit knows of.
     const other = await person('technician');
     const [away] = await db('scheduled_services').insert({ customer_id: customerId, technician_id: other.id, scheduled_date: etDateString(), service_type: 'Quarterly Pest Control', status: 'confirmed', service_address_line1: '9 Elsewhere Ave', service_address_city: 'Sarasota', service_address_state: 'FL', service_address_zip: '34236' }).returning('id');
@@ -1156,11 +1173,19 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await whileSaved(unmark)).status).toBe(409);
     // Not the year, or the customer, the box showed.
     for (const body of [{ customerId: randomUUID() }, { customerId: undefined }, { termStart: days(1) }, { termStart: undefined }]) expect((await unmark(mine.id, body)).body.error).toMatch(/prepaid year changed/);
+    // Billed as a year, or with a deposit on it: undoing would leave a bill for nothing, or money with no year.
+    for (const [line, why] of [[{ category: 'Annual prepay' }, /Void it instead/], [{ category: 'deposit_credit', amount: -1 }, /deposit on it/]]) {
+      await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([{ ...LINE, ...line }]) });
+      expect((await unmark()).body.error).toMatch(why);
+    }
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify(mine.line_items) });
     expect(await termId()).not.toBeNull();
     expect(await unmark()).toEqual({ status: 200, body: { ok: true } });
     expect(await termId()).toBeNull();
     expect((await unmark()).body.error).toMatch(/not a prepaid year any more/);
-    expect(await bells(2)).toHaveLength(2);
+    // One undone may be made again.
+    expect([(await mark()).status, (await unmark()).status]).toEqual([200, 200]);
+    expect(await bells(4)).toHaveLength(4);
     expect(await told(/marked a prepaid year \(\$400\.00\)/)).toBe(true);
     expect(await told(/removed the prepaid year/)).toBe(true);
 

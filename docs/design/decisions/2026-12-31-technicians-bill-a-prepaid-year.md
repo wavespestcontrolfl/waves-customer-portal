@@ -13,6 +13,7 @@ with the Team switch Can handle billing)
 - The year covers the whole account, so a customer who may have more than one home stays with the office. So does one on monthly
   dues or with another recurring plan, which the year would stop billing, as in the office's own pop-ups.
 - A bill becomes a prepaid year only while **nothing is paid on it**, and the technician names the service it covers.
+- A bill that was made for a prepaid year is ended by voiding it, not by undoing the year: it asks for nothing else.
 - When the yearly price review already told the customer an amount, a technician charges that amount. Only the office can charge
   another.
 - The admins get a Billing bell with the amount for each one.
