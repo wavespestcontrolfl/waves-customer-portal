@@ -4111,7 +4111,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
         .where({ id: paymentPlan.id })
         .first('status');
       return !!(planNow && planNow.status === 'active');
-    }).catch(() => null);
+    }).catch(() => false);
     const emailResult = planStillActive
       ? await PaymentLifecycleEmail.sendPaymentPlanConfirmed({
         customerId: planCustomerId,
@@ -4123,9 +4123,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
         ...(req.ibApprovedPlan ? { expectedRecipientDigest: req.ibApprovedPlan.emailRecipientDigest } : {}),
         idempotencyKey: `payment.plan_confirmed:${paymentPlan.id}:${planCustomerId}`,
       }).catch((err) => ({ ok: false, error: err.message }))
-      : { ok: false, skipped: true, error: planStillActive === null
-        ? 'it could not be checked again just before the email'
-        : 'Plan is no longer active — confirmation email suppressed' };
+      : { ok: false, skipped: true, error: 'the plan is no longer active, or could not be checked again just before the email' };
 
     // NOTE: no post-commit pauseSequence here (codex r9 P1). The in-trx
     // stopInvoiceFollowupsForPaymentPlan above already stopped the sequence

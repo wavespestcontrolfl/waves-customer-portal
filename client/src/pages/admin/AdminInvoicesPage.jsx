@@ -3699,8 +3699,7 @@ function ApplyCreditModal({
           method: "POST",
           body: JSON.stringify({
             waiveSetupFee,
-            customerId: invoice.customer_id, // a technician's is held to what this box showed
-            amountDue,
+            customerId: invoice.customer_id, amountDue, // a technician's is held to what this box showed
             note: note.trim() || undefined,
           }),
         },
@@ -4704,8 +4703,7 @@ function PaymentPlanModal({
       const res = await adminFetch(`/admin/invoices/${invoice.id}/payment-plan`, {
         method: "POST",
         body: JSON.stringify({
-          customerId: invoice.customer_id,
-          totalBalance: owed,
+          customerId: invoice.customer_id, totalBalance: owed,
           paymentAmount: amount,
           paymentFrequency,
           planStartDate,
