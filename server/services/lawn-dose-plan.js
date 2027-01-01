@@ -8,8 +8,8 @@ const { rateSteps, granuleSteps, STEP_WORDS } = require('../config/label-rate-st
 const { lineLbRate } = require('./spreader-settings');
 const RATE_NOTES = new Set(['concentration', 'rateRange', 'paleTurfRate']);
 
-// "Arena 50 WDG — chinch bugs found at the edge (count first), 6.2 g per 1,000 sq ft in 4 gal into the thatch, recheck at
-// 5 days; one application per lawn per year" is for "Chinch bugs found at the edge (count first)". Everything
+// "Arena 50 WDG — chinch bugs found at the edge (look first), 6.2 g per 1,000 sq ft in 4 gal into the thatch, recheck at
+// 5 days; one application per lawn per year" is for "Chinch bugs found at the edge (look first)". Everything
 // after that stays, watering in and waiting times included: only what the row already says is taken out (its rate, the tool,
 // chemistry group and EPA numbers, a price). Past the first semicolon the text is another use or rule, kept word for word.
 const CODES = /\s*\((?=[^)]*\b(?:Group|EPA|IRAC|FRAC)\b)[^;,)]*(?:,[^)]*)?\)/g;

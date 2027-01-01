@@ -143,7 +143,7 @@ describe('buildCards: the rule table', () => {
     if (shown) {
       expect(cards[0]).toMatchObject({
         title: 'Insects: check for chinch bugs',
-        check: 'Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). Write the count in the notes.',
+        check: 'Check first: at one sunny spot where yellow grass meets green, part the grass and look at the soil. None showing: flood it with plain water from the hose or the truck and watch for 5 minutes. Look for small black bugs with white wings, or orange-red young ones with a white stripe, not big-eyed bugs (wide head, bulging eyes). Write found or not found in the notes.',
         detail: 'Chinch bugs at the edge of the damage: Arena 50 WDG, spot treatment, recheck at 5 and 12 days.', productIds: [P_ARENA], actionLabel: 'Found at the edge. Add it', dismissLabel: 'Nothing found',
       });
       expect(cards[1]).toMatchObject({

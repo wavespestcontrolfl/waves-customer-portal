@@ -47,7 +47,7 @@ describe('fill amounts', () => {
 
 describe('the rate a recipe line states', () => {
   const arena = { name: 'Arena 50 WDG', default_rate_per_1000: 0.29, rate_unit: 'oz', mixing_order_category: 'dry_wg_wdg_wp_df' };
-  const raw = 'Arena 50 WDG — chinch bugs found at the edge of a damaged patch (count first), 0.147 oz per 1,000 sq ft (6.4 oz per acre) in 4 gal per 1,000 sq ft into the thatch';
+  const raw = 'Arena 50 WDG — chinch bugs found at the edge of a damaged patch (look first), 0.147 oz per 1,000 sq ft (6.4 oz per acre) in 4 gal per 1,000 sq ft into the thatch';
   test('a label-rate row or no row takes the recipe line\'s rate, not the catalog default', () => {
     for (const v13Line of [{ row: { applicationMode: 'spot', ratePer1000: null, rateUnit: 'label_rate', gates: {} }, state: 'spot' }, undefined]) {
       expect(tankReference({ product: arena, item: conditional(raw), v13Line, backpack: BACKPACK })).toMatchObject({
