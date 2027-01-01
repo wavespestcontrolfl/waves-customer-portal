@@ -25,6 +25,7 @@ describeDb('fill-ups and their charges', () => {
   let database;
   let trx;
   let count = 0;
+  let level; // the last gauge of each truck
   beforeAll(() => {
     const connection = process.env.DATABASE_URL;
     if (!['localhost', '127.0.0.1'].includes(new URL(connection).hostname)) throw new Error('Use a disposable local or CI database');
@@ -32,6 +33,7 @@ describeDb('fill-ups and their charges', () => {
   });
   beforeEach(async () => {
     mockRole = 'admin';
+    level = {};
     trx = await database.transaction();
     require('../models/db').connection = trx;
     await trx('vehicle_fuel_readings').del(); // rolled back: the first and last reading of all set what is known
@@ -39,12 +41,13 @@ describeDb('fill-ups and their charges', () => {
   afterEach(() => trx.rollback());
   afterAll(() => database.destroy());
 
-  /** One trip, ended at noon Eastern unless told, and the gauge at its end. */
-  const trip = async (day, percent, { hour = 12, burned = 0, from = SHOP, to = SHOP, imei = 'fx-fill-1' } = {}) => {
+  /** One trip, ended at noon Eastern unless told, and the gauge at its end. It burned what the gauge fell, unless told. */
+  const trip = async (day, percent, { hour = 12, from = SHOP, to = SHOP, imei = 'fx-fill-1', miles = 5, burned = Math.max(0, (level[imei] ?? percent) - percent) / 4 } = {}) => {
     count += 1;
+    level[imei] = percent;
     const id = `fx-fill-trip-${count}`;
     await trx('mileage_log').insert({
-      vehicle_id: imei, vehicle_name: 'Sample truck', bouncie_trip_id: id, trip_date: day, distance_miles: 5, fuel_consumed_gal: burned,
+      vehicle_id: imei, vehicle_name: 'Sample truck', bouncie_trip_id: id, trip_date: day, distance_miles: miles, fuel_consumed_gal: burned,
       start_lat: from.lat, start_lng: from.lng, end_lat: to.lat, end_lng: to.lng, end_address: 'Sample Rd',
     });
     const at = new Date(`${day}T${String(hour + 4).padStart(2, '0')}:00:00Z`);
@@ -55,6 +58,8 @@ describeDb('fill-ups and their charges', () => {
     await trip(day, 20, { to: STATION, ...fields });
     await trip(day, after, { hour: 13, burned: 0.5, from: STATION, ...fields });
   };
+  /** A trip in the log whose gauge was not kept. */
+  const noGauge = (day, fields = {}) => trx('mileage_log').insert({ vehicle_id: 'fx-fill-1', bouncie_trip_id: `fx-fill-no-gauge-${count += 1}`, trip_date: day, distance_miles: 3, ...fields });
   const charge = async (day, amount, fields = {}) => {
     count += 1;
     const [row] = await trx('bank_transactions').insert({ account_label: 'sample-card', account_type: 'card', txn_date: day, description: 'SHELL OIL 0001', amount, direction: 'debit', row_hash: `fx-fill-${count}`, ...fields }).returning('id');
@@ -125,9 +130,10 @@ describeDb('fill-ups and their charges', () => {
   test('a logged trip with no gauge reading makes the gallons of that day "at least", though the truck came back to the same place', async () => {
     await begin();
     await fill('2031-07-08');
+    await trip('2031-07-11', 80);
     await fill('2031-07-18');
     await end();
-    await trx('mileage_log').insert({ vehicle_id: 'fx-fill-1', bouncie_trip_id: 'fx-fill-no-gauge', trip_date: '2031-07-08', distance_miles: 3 });
+    await noGauge('2031-07-08');
     await charge('2031-07-09', 60);
     await charge('2031-07-19', 60);
     expect((await read()).fills.map(({ day, atLeast, place, pricePerGallon }) => [day, atLeast, place === null, pricePerGallon])).toEqual([['2031-07-18', false, false, 3.33], ['2031-07-08', true, true, null]]);
@@ -249,26 +255,16 @@ describeDb('fill-ups and their charges', () => {
 
   describe('two trucks', () => {
     const second = { imei: 'fx-fill-2' };
-    test('a newer reading of one does not settle a charge the other can still show a fill for', async () => {
+    test('a newer reading of one does not settle a charge the other can still show a fill for, however long it stands', async () => {
       await begin();
       await trip('2031-07-08', 50);
       await trip('2031-06-20', 50, second);
       await trip('2031-07-30', 50, second);
       await charge('2031-07-09', 60);
-      await charge('2031-07-20', 61); // the first truck has not moved for more days than a charge takes to post
-      expect(states(await read())).toEqual({ 60: 'waiting', 61: 'no_fill' });
-    });
-
-    test('its trips with no reading keep a charge waiting, and its next reading settles it', async () => {
-      await begin();
-      await trip('2031-07-08', 50);
-      await trip('2031-06-20', 50, second);
-      await trip('2031-07-30', 50, second);
-      await trx('mileage_log').insert({ vehicle_id: 'fx-fill-1', bouncie_trip_id: 'fx-fill-no-gauge', trip_date: '2031-07-18', distance_miles: 3 });
-      await charge('2031-07-20', 61);
-      expect(states(await read())).toEqual({ 61: 'waiting' });
+      await charge('2031-07-20', 61); // the first truck may have been filled where it is parked: its next trip will show it
+      expect(states(await read())).toEqual({ 60: 'waiting', 61: 'waiting' });
       await trip('2031-07-29', 45);
-      expect(states(await read())).toEqual({ 61: 'no_fill' });
+      expect(states(await read())).toEqual({ 60: 'no_fill', 61: 'no_fill' });
     });
 
     test('a charge near one truck\'s fill is not certain while the other may have filled', async () => {
@@ -283,13 +279,63 @@ describeDb('fill-ups and their charges', () => {
       expect((await read()).fills[0]).toMatchObject({ status: 'matched' });
     });
 
-    test('one that never gives a reading leaves the charges of its days unknown', async () => {
+    test('one marked as sold keeps no charge waiting after its last trip', async () => {
+      const [{ id }] = await trx('equipment').insert({ name: 'Sample old truck', category: 'vehicle', status: 'active' }).returning('id');
       await begin();
+      await trip('2031-06-20', 50, second);
+      await trip('2031-07-04', 45, second);
+      await trx('mileage_log').where({ vehicle_id: second.imei }).update({ equipment_id: id });
+      await fill('2031-07-18');
       await end();
-      await trx('mileage_log').insert({ vehicle_id: 'fx-fill-3', bouncie_trip_id: 'fx-fill-never', trip_date: '2031-07-18', distance_miles: 3 });
-      await charge('2031-07-10', 60);
-      await charge('2031-07-20', 61);
-      expect(states(await read())).toEqual({ 60: 'no_fill', 61: 'unknown' });
+      await charge('2031-07-08', 60);
+      await charge('2031-07-19', 61);
+      expect(states(await read())).toEqual({ 60: 'waiting', 61: 'waiting' });
+      await trx('equipment').where({ id }).update({ status: 'sold' });
+      expect(states(await read())).toEqual({ 60: 'unknown', 61: 'matched' });
+    });
+  });
+
+  // One truck fills on July 8 and a $60 charge posts on the 9th. It is that fill's for certain only when no other truck can have been filled unseen.
+  describe('a charge is not given to one truck for certain while another can have been filled unseen', () => {
+    const other = { imei: 'fx-fill-2' };
+    const logged = (day) => noGauge(day, { vehicle_id: other.imei });
+    beforeEach(async () => {
+      await begin();
+      await fill('2031-07-08');
+      await end();
+      await charge('2031-07-09', 60);
+    });
+    const verdict = async () => { const found = await read(); return [found.fills.find(({ day }) => day === '2031-07-08').status, found.charges[0].status]; };
+
+    test('the other is read all along: certain', async () => {
+      await trip('2031-06-20', 50, other);
+      await trip('2031-07-30', 45, other);
+      expect(await verdict()).toEqual(['matched', 'matched']);
+    });
+
+    test.each([
+      ['before its first reading, though it has no trip yet', () => trip('2031-07-10', 50, other), 'unknown'],
+      ['before its first reading, with a later one', async () => { await trip('2031-07-10', 50, other); await trip('2031-08-10', 45, other); }, 'unknown'],
+      ['after its last reading, on the same day', () => trip('2031-07-09', 50, other), 'waiting'],
+      ['after its last reading, parked for weeks', () => trip('2031-06-20', 50, other), 'waiting'],
+      ['on a logged trip between two readings', async () => { await trip('2031-07-01', 50, other); await logged('2031-07-08'); await trip('2031-07-10', 40, other); await trip('2031-08-10', 35, other); }, 'unknown'],
+      ['on a trip that is not in the log: it stands somewhere else', async () => { await trip('2031-07-01', 50, other); await trip('2031-07-10', 40, { ...other, from: STATION }); await trip('2031-08-10', 35, other); }, 'unknown'],
+      ['while the tracker had no signal', async () => { await trip('2031-07-01', 50, other); await trip('2031-07-10', 40, { ...other, from: NO_SIGNAL }); await trip('2031-08-10', 35, other); }, 'unknown'],
+      ['on trips that are not in the log: it is back in its place with much less gas', async () => { await trip('2031-07-01', 90, other); await trip('2031-07-10', 40, { ...other, burned: 0.5 }); await trip('2031-08-10', 35, other); }, 'unknown'],
+      ['under a long trip whose gallons are not on file', async () => { await trip('2031-07-01', 50, other); await trip('2031-07-10', 50, { ...other, burned: null, miles: 60 }); await trip('2031-08-10', 45, other); }, 'unknown'],
+      ['in a gap where a fill of its own shows', async () => { await trip('2031-07-01', 50, other); await trip('2031-07-10', 90, { ...other, from: STATION }); await trip('2031-08-10', 45, other); }, 'unknown'],
+      ['at any time: it has trips and never a reading', () => logged('2031-07-25'), 'unknown'],
+      ['at any time, with a third truck that is read all along', async () => { await trip('2031-06-20', 50, { imei: 'fx-fill-3' }); await trip('2031-08-10', 45, { imei: 'fx-fill-3' }); await logged('2031-06-25'); }, 'unknown'],
+    ])('%s', async (_when, rest, status) => {
+      await rest();
+      expect(await verdict()).toEqual(['unknown', status]);
+    });
+
+    test('a hop across the yard with no gallons on file hides no fill', async () => {
+      await trip('2031-06-20', 50, other);
+      await trip('2031-07-08', 50, { ...other, burned: null, miles: 0.1 });
+      await trip('2031-08-10', 45, other);
+      expect(await verdict()).toEqual(['matched', 'matched']);
     });
   });
 
