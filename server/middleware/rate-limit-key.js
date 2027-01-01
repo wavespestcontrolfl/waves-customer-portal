@@ -66,9 +66,10 @@ function unauthenticatedAuthLimitKey(req) {
 }
 
 // The owner's Claude key has no request limit (owner 2026-12-28: "Just make it
-// unlimited"): a request to /api/mcp-admin with a signed, unexpired key, and the
-// GETs read_admin_data makes back to this server on the owner's login, which
-// would otherwise use up the allowance his own portal runs on.
+// unlimited"): a request to /api/mcp-admin with a key verifyMcpAdminKey takes
+// (signed, and not ended unless its row decides that), and the GETs
+// read_admin_data makes back to this server on the owner's login, which would
+// otherwise use up the allowance his own portal runs on.
 function isClaudeKeyRequest(req) {
   if (req.method === 'GET' && isAdminReadRequest(req)) return true;
   if (!/^\/api\/mcp-admin\/?(\?|$)/.test(req.originalUrl || '')) return false;
