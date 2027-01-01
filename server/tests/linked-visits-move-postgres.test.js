@@ -769,6 +769,17 @@ postgres('moving linked jobs together', () => {
       expect(await asTech((await staff('technician')).id)).toEqual([]);
     });
 
+    test('a date changed in Edit appointment, for that one job', async () => {
+      const edit = async (job, body) => (await fetch(`http://127.0.0.1:${server.address().port}/s/${job.id}/update-details`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) })).status;
+      const before = await trx('reschedule_log').where({ customer_id: customerId }).count({ n: '*' }).first();
+      expect(await edit(lawn, { windowStart: '08:00', windowEnd: '09:00', scheduledDate: day })).toBe(200);
+      expect(await behind(lawn)).toBeUndefined();
+      expect(await edit(lawn, { scheduledDate: next, windowStart: '13:00', windowEnd: '14:00' })).toBe(200);
+      expect(await behind(lawn)).toMatchObject([{ id: pest.id, bring: { day: next, start: '14:00' } }]);
+      expect(await behind(pest)).toMatchObject([{ id: lawn.id, bring: { day, start: '08:00' } }]);
+      expect(await trx('reschedule_log').where({ customer_id: customerId }).count({ n: '*' }).first()).toEqual(before);
+    });
+
     test('three jobs two hours apart: only those that were one visit', async () => {
       const noon = await visit('Mosquito', '10:00', { scheduled_date: day });
       await trx('scheduled_services').where({ id: noon.id }).update({ window_start: '11:00', window_end: '12:00', created_at: addETDays(new Date(), -1) });

@@ -17626,6 +17626,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         await assertAreaAddOnEdit(trx, req.params.id, { updates, replaceAddons, addressPlan });
         await assertRefillPropertyCurrent(trx, req.params.id, { replaceAddons, updates });
         await areaAddOnRows.clearOwnAreaAddOnScopeOnServiceChange(trx, req.params.id, updates);
+        await require('../services/linked-left-behind').keepOldSlot(trx, req.params.id, updates, req.technicianId);
         await trx('scheduled_services').where({ id: req.params.id }).update(updates);
         if (pkgDateBefore && dateOnly(pkgDateBefore.scheduled_date) !== dateOnly(updates.scheduled_date)) {
           await trx('reschedule_log').insert({
