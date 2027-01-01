@@ -621,7 +621,7 @@ describe('best rows rank by rain fit', () => {
     expect(isLawn24hService('One-Time Lawn Weed Treatment')).toBe(true);
     expect(isLawn24hService('One-Time Weed Control')).toBe(true);
     expect(isLawn24hService('Lawn Granular Fertilization')).toBe(false);
-    expect(isLawn24hService('Bed Pre-Emergent Weed Control')).toBe(false);
+    expect(isLawn24hService('One-Time Bed Weed Control')).toBe(false);
     expect(rainBookingWindowFor(['General Pest Control', { name: 'Lawn Insect Spot Treatment', serviceKey: 'area_addon_lawn_insect_spot' }])).toEqual({
       afterHours: 24, isLawn24h: true,
     });

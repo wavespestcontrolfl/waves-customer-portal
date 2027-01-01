@@ -32,7 +32,7 @@ const TODAY = '2026-10-09';
 const FROM = addDays(TODAY, 3);
 const BED = 'area_addon_bed_pre_emergent';
 const CATALOG = [
-  { id: 'p-snap', name: 'Snapshot 2.5TG', active: true }, { id: 'p-arena', name: 'Arena 50 WDG', active: true },
+  { id: 'p-snap', name: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', active: true }, { id: 'p-arena', name: 'Arena 50 WDG', active: true },
   { id: 'p-top', name: 'Topchoice Granular Insecticide', active: true }, { id: 'p-acel', name: 'Acelepryn Insecticide', active: true },
   { id: 'p-round', name: 'Roundup QuikPro SC', active: true },
 ];
@@ -63,11 +63,11 @@ const move = (tables, args, calls) => judge(tables, args, calls).then(() => unde
 const NEW_DAY = addDays(TODAY, 30);
 
 describe('a moved visit that carries a limited add-on is judged for the new day', () => {
-  test('Snapshot applied 20 days before the new day: refused; staff get the dates, a customer-facing caller gets the office hand-off', async () => {
+  test('Stonewall applied 20 days before the new day: refused; staff get the dates, a customer-facing caller gets the office hand-off', async () => {
     const tables = () => world({ property_application_history: [ledger(addDays(NEW_DAY, -20))] });
     await expect(move(tables(), { scheduledDate: NEW_DAY, staff: true })).rejects.toMatchObject({
       status: 409, statusCode: 409, isOperational: true, code: 'AREA_ADDON_YEARLY_LIMIT_REACHED', addOnKey: 'bed_pre_emergent',
-      message: expect.stringContaining(`The next one is allowed on ${addDays(addDays(NEW_DAY, -20), 60)}.`),
+      message: expect.stringContaining(`The next one is allowed on ${addDays(addDays(NEW_DAY, -20), 112)}.`),
     });
     const customer = await move(tables(), { scheduledDate: NEW_DAY }).catch((err) => err);
     expect(customer).toMatchObject({ status: 409, code: 'AREA_ADDON_YEARLY_LIMIT_REACHED', message: limits.MOVE_CUSTOMER_MESSAGE });
@@ -76,7 +76,7 @@ describe('a moved visit that carries a limited add-on is judged for the new day'
   });
 
   test('a day far enough from every application is open, and so is the day the visit already holds', async () => {
-    const tables = () => world({ property_application_history: [ledger(addDays(NEW_DAY, -70))] });
+    const tables = () => world({ property_application_history: [ledger(addDays(NEW_DAY, -120))] });
     await expect(move(tables(), { scheduledDate: NEW_DAY, staff: true })).resolves.toBeUndefined();
     // moved BEFORE a booked application of another customer record at the place, 20 days apart
     await expect(move(world({ scheduled_services: [moving(), otherBooking(addDays(NEW_DAY, 20), { 's.customer_id': OTHER_CUSTOMER })] }), { scheduledDate: NEW_DAY, staff: true }))
@@ -126,7 +126,7 @@ describe('a backdated move is judged against its own window', () => {
 // Codex round 27: a batch mover hands the visits it already judged for the same destination.
 describe('visits moved in the same batch count at the destination', () => {
   test('a pass returns what was judged; a sibling handed over as alsoMoving closes the day', async () => {
-    const tables = () => world({ property_application_history: [ledger(addDays(NEW_DAY, -70))] });
+    const tables = () => world({ property_application_history: [ledger(addDays(NEW_DAY, -120))] });
     await expect(judge(tables(), { scheduledDate: NEW_DAY, staff: true })).resolves.toEqual({ keys: ['bed_pre_emergent'], day: NEW_DAY });
     await expect(judge(tables(), { scheduledDate: NEW_DAY, staff: true, alsoMoving: { bed_pre_emergent: [NEW_DAY] } }))
       .rejects.toMatchObject({ code: 'AREA_ADDON_YEARLY_LIMIT_REACHED' });

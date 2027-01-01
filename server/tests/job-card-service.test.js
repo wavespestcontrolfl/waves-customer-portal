@@ -2399,7 +2399,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
   // Owner 2026-11-26: a granular area add-on has no tank amount, and the rate beside the warning is the BOOKED add-on rate, not the catalog default.
   test('a granular area add-on shows its booked rate and unit in the tank search, never the catalog default', async () => {
     const live = { carrier_gal_per_1000: 2, expires_at: '2026-10-01T00:00:00Z', calibration_status: 'field_verified', tank_capacity_gal: 110 };
-    const snapshot = { id: 'sn', name: 'Snapshot 2.5TG', default_rate_per_1000: 9, rate_unit: 'oz', application_method: 'granular', label_verified_at: '2026-07-12' };
+    const snapshot = { id: 'sn', name: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', default_rate_per_1000: 9, rate_unit: 'oz', application_method: 'granular', label_verified_at: '2026-07-12' };
     const visit = { customer_id: 'c1', scheduled_date: '2026-09-04', service_type: 'Quarterly Pest Control', service_category: 'pest_control', service_key: 'pest_general_quarterly' };
     const rows = { scheduled_services: [visit], products_catalog: [snapshot], equipment_calibrations: [live], scheduled_service_addons: [{ service_name: 'Bed Pre-Emergent Treatment', category: 'lawn_care', service_key: 'area_addon_bed_pre_emergent' }], product_aliases: [] };
     const dbh = (t) => {
@@ -2414,7 +2414,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     dbh.raw = (sql) => sql;
     const protocols = { pest: { visits: [{ visit: 1, month: 'Any', primary: 'Demand CS 0.4 fl oz/gal' }] }, area_addon: require('../config/protocols.json').area_addon };
     const out = await jobCard.mixForProduct('sn', 1, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn(), protocols }, now: new Date('2026-09-03T14:00:00Z') });
-    expect(out).toMatchObject({ amount: null, tankMixable: false, ratePer1000: 3.4, unit: 'lb', rateSource: 'governed' });
+    expect(out).toMatchObject({ amount: null, tankMixable: false, ratePer1000: 4, unit: 'lb', rateSource: 'governed' });
     expect(out.warnings.join(' ')).toMatch(/Not a tank mix/);
   });
 
@@ -2745,8 +2745,8 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   // Owner 2026-11-26: a tank line that names the product keeps its tank amount; each booked area add-on's rate rides under its name.
   test('a Tree & Shrub visit with a Bed Pre-Emergent add-on keeps the booked add-on rate under its service name', async () => {
-    const protocols = { tree_shrub: { visits: [{ visit: 1, month: 'Any', primary: 'Snapshot 2.5TG 3 lb per 1,000 sq ft broadcast', secondary: '' }] }, area_addon: require('../config/protocols.json').area_addon };
-    const snapshot = { id: 'sn', name: 'Snapshot 2.5TG', default_rate_per_1000: 9, rate_unit: 'oz', application_method: 'granular', label_verified_at: '2026-07-12' };
+    const protocols = { tree_shrub: { visits: [{ visit: 1, month: 'Any', primary: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer 3 lb per 1,000 sq ft broadcast', secondary: '' }] }, area_addon: require('../config/protocols.json').area_addon };
+    const snapshot = { id: 'sn', name: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', default_rate_per_1000: 9, rate_unit: 'oz', application_method: 'granular', label_verified_at: '2026-07-12' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-01-15', service_type: 'Tree & Shrub Care', service_category: 'tree_shrub', service_key: 'tree_shrub_care' }], products_catalog: [snapshot], equipment_calibrations: [], product_aliases: [],
       scheduled_service_addons: [{ service_name: 'Bed Pre-Emergent Treatment', category: 'lawn_care', service_key: 'area_addon_bed_pre_emergent' }] };
     const dbh = (t) => {
@@ -2760,8 +2760,8 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
     };
     dbh.raw = (sql) => sql;
     const out = await jobCard.mixForProduct('sn', 1, { serviceId: 'svc1', dbh, deps: { buildPlan: jest.fn(), protocols }, now: new Date('2026-01-14T14:00:00Z') });
-    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Bed Pre-Emergent Treatment', ratePer1000: 3.4, rateUnit: 'lb' })]);
-    expect(out.governedRates[0].text).toContain('3.4 lb per 1,000 sq ft');
+    expect(out.governedRates).toEqual([expect.objectContaining({ service: 'Bed Pre-Emergent Treatment', ratePer1000: 4, rateUnit: 'lb' })]);
+    expect(out.governedRates[0].text).toContain('4 lb per 1,000 sq ft');
   });
 
   // Owner 2026-11-26: the real April line states its rate in the same clause as its condition; the search still reads it.
@@ -3198,7 +3198,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       area_addon: require('../config/protocols.json').area_addon,
     };
     const PRODUCT_BY_KEY = {
-      area_addon_bed_pre_emergent: 'Snapshot 2.5TG',
+      area_addon_bed_pre_emergent: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer',
       area_addon_lawn_insect_spot: 'Arena 50 WDG',
       area_addon_fire_ant_yard: 'Topchoice Granular Insecticide',
       area_addon_lawn_insect_preventive: 'Acelepryn Insecticide',
@@ -3244,7 +3244,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         text[cfg.serviceKey] = [card.name, card.line, card.governed.rate, card.governed.area, card.governed.limit, card.governed.safety];
       }
       expect(text).toEqual({
-        area_addon_bed_pre_emergent: ['Snapshot 2.5TG', 'Granular pre-emergent on the beds, then water in.', '1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.', 'Bed square feet treated.', 'Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.', 'Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.'],
+        area_addon_bed_pre_emergent: ['LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer', 'Granular pre-emergent on the beds, then water in.', '4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Granular; water in.', 'Bed square feet treated.', 'Label limit 349 lb per acre (8.01 lb per 1,000 sq ft) a calendar year: 2 applications in 12 months. At least 112 days between applications.', 'Technician instruction: spot spray weeds already up before you apply. Stonewall does not kill weeds that are already up.'],
         area_addon_lawn_insect_spot: ['Arena 50 WDG', 'Spray the damaged area and the green edge into the thatch.', '6.2 g per 1,000 sq ft in 4 gal of water per 1,000 sq ft. St. Augustine only.', 'Treated square feet: the damaged area plus the green edge.', 'Once a year on each lawn. The label\'s yearly limit is 8.3 g per 1,000 sq ft (12.8 oz per acre).', 'Keep it off blooming plants. Children and pets off until the spray has dried.'],
         area_addon_fire_ant_yard: ['Topchoice Granular Insecticide', 'Broadcast the granules over the lawn.', '2 lb per 1,000 sq ft (87 lb per acre), broadcast.', 'Lawn square feet treated.', 'Once per 12 months.', 'Restricted-use product: only a certified applicator applies it. Closeout checks the technician\'s license after the visit.'],
         area_addon_lawn_insect_preventive: ['Acelepryn Insecticide', 'Yearly preventive spray over the lawn.', '0.184 fl oz per 1,000 sq ft (8 fl oz per acre).', 'Lawn square feet treated.', 'Once in 12 months.', null],
@@ -3353,7 +3353,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
       test('the card says what was sold and, for the insect spot, the grass on the estimate', async () => {
         const bed = await cardFor('area_addon_bed_pre_emergent', { areaSqFt: 1450, tierSqFt: 2000, grassType: null });
-        expect(bed.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', grass: null, rate: expect.stringMatching(/3\.4 lb/) });
+        expect(bed.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', grass: null, rate: expect.stringMatching(/^4 lb/) });
         const stAug = await cardFor(spot, { areaSqFt: 800, tierSqFt: 1000, grassType: 'st_augustine' });
         expect(stAug.governed).toMatchObject({ sold: 'Sold: up to 1,000 sq ft of treated lawn', grass: 'Grass on the estimate: St. Augustine', rate: expect.stringMatching(/^6\.2 g/), rateNote: null });
       });
@@ -3395,18 +3395,12 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
         return { out, cards: await cardsFor(out.lines) };
       };
 
-      test('Tree & Shrub host that selects Snapshot plus the Bed Pre-Emergent add-on: two cards, the add-on one governed', async () => {
+      test('a Tree & Shrub host plus the bed add-on: Stonewall shows once, governed, under the add-on', async () => {
         const { out, cards } = await cardsOf({ isLawn: false, serviceType: 'Tree & Shrub Care', serviceCategory: 'tree_shrub', scheduledDate: '2026-01-15', addons: [bedAddOn] });
-        const snapshot = cards.filter((card) => card.id === 'gov0');
-        expect(snapshot.map((card) => card.rowId)).toEqual(['gov0', `gov0::${BED}`]);
-        const [host, addOn] = snapshot;
-        // The host card: the plan's line, no governed block, no add-on identity.
-        expect(host.governed).toBeUndefined();
-        expect(host.addOnKey).toBeNull();
-        expect(host.source).toBeNull();
-        expect(host.line).toMatch(/^Snapshot 2\.5TG/);
-        // The add-on card: its governed rate, the sold scope, its source label.
-        expect(addOn.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', rate: expect.stringMatching(/3\.4 lb/), area: expect.any(String), limit: expect.any(String) });
+        const beds = cards.filter((card) => card.id === 'gov0');
+        expect(beds.map((card) => card.rowId)).toEqual([`gov0::${BED}`]);
+        const [addOn] = beds;
+        expect(addOn.governed).toMatchObject({ sold: 'Sold: up to 2,000 sq ft of bed', rate: expect.stringMatching(/^4 lb/), area: expect.any(String), limit: expect.any(String) });
         expect(addOn.addOnKey).toBe(BED);
         expect(addOn.source).toBe('Bed Pre-Emergent Treatment');
         expect(addOn.line).toMatch(/^Bed Pre-Emergent Treatment: /);
@@ -3464,7 +3458,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       test('a product with no selectable catalog row says so plainly, as an add-on and as the visit', async () => {
         const without = catalog.filter((row) => row.id !== 'gov0');
         const hosted = await cardsOf({ isLawn: false, serviceType: 'Quarterly Pest Control', serviceCategory: 'pest_control', scheduledDate: '2026-09-04', addons: [bedAddOn] }, {}, fullProtocols, without);
-        const sentence = 'Snapshot 2.5TG is not an active product in the Service Library, so no product can be chosen for this add-on. Ask the office.';
+        const sentence = 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer is not an active product in the Service Library, so no product can be chosen for this add-on. Ask the office.';
         expect(hosted.out.addons).toMatchObject([{ products: 0, note: sentence }]);
         const own = await cardsOf({ isLawn: true, serviceId: 'svc1', serviceType: 'x', serviceCategory: 'lawn_care', serviceKey: BED, scheduledDate: '2026-09-04', addons: [] }, {}, fullProtocols, without);
         expect(own.out.note).toBe(sentence);
@@ -3472,7 +3466,7 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
       });
 
       test('a product renamed with its old name kept as an alias is still the add-on line (the one resolver)', async () => {
-        const renamed = catalog.map((row) => (row.id === 'gov0' ? { ...row, name: 'Snapshot Pro Granular', aliases: ['Snapshot 2.5TG'] } : row));
+        const renamed = catalog.map((row) => (row.id === 'gov0' ? { ...row, name: 'Snapshot Pro Granular', aliases: ['LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer'] } : row));
         const { cards } = await cardsOf({ isLawn: false, serviceType: 'Quarterly Pest Control', serviceCategory: 'pest_control', scheduledDate: '2026-09-04', addons: [bedAddOn] }, {}, fullProtocols, renamed);
         expect(cards.find((card) => card.addOnKey === BED)).toMatchObject({ id: 'gov0', name: 'Snapshot Pro Granular', rowId: `gov0::${BED}` });
       });
