@@ -6,7 +6,7 @@
  * instead (arrival-route.js evaluateArrivalPlacement: every place in the route, planned minutes, ARRIVAL_MARGIN_MIN to
  * spare before the arrival window of the new visit and of every other stop closes; a stop that was tighter than that
  * already must not get later). An hour is offered when that drive keeps every arrival window. The owner's yes covers two nearby
- * customers in one hour for ONLINE BOOKING only; the night jobs still never create such a pair (owner 2026-12-24).
+ * customers in one hour for online booking.
  *
  * The rules, the same at the offer and at the hold, the extend and the accept (one function, routeKeepsHour):
  *   - A told window is a promise. A stop that now starts later than the hour its customer was last told is held to the

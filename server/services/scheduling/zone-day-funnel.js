@@ -48,8 +48,7 @@
  * "build south"): getZoneFunnelDays also returns each zone day's technicians
  * (techDays), and onZoneDay decides whether a date is a zone day for one
  * technician: a stop of that technician, or an unassigned stop (any truck may
- * take it). The night run's far-south rule (auto-dispatch/south-day-kept.js)
- * reads it. The booking pages (the estimate page, the assessment link) follow
+ * take it). The booking pages (the estimate page, the assessment link) follow
  * owner rule B (2026-11-19, "Only the truck that is already going south that
  * day"): dropOtherTruckDays removes each opening of a truck on another
  * truck's zone day, and it runs on the openings BEFORE a page chooses among

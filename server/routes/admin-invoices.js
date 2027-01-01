@@ -24,7 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
-const { techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -36,7 +36,7 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 // the flow false-fails into recovery. (2) Card on file at the visit
 // (charge-card-quote and charge-card), only while GATE_TECH_CARD_ON_FILE is
 // on; each handler pins a technician to its own visit today. (3) Record a
-// payment, void, send, receipt, files and reminders, for a technician who
+// payment, void, create, edit, send, schedule, receipt, files and reminders, for a technician who
 // handles billing (tech-billing.js, tech-invoices.js), on an invoice of a
 // customer on their route, and that one customer's list. The other named GET
 // siblings (/stats, search, credit-context) and every other mutation
@@ -48,8 +48,9 @@ const INVOICE_ID_SEGMENT = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9
 const SINGLE_INVOICE_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i');
 const CARD_ON_FILE_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(charge-card|charge-card-quote)$`, 'i');
 const TECH_BILLING_RE = {
-  GET: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(recipients|followup|attachments|attachments/${INVOICE_ID_SEGMENT}/url))?$`, 'i'),
-  POST: new RegExp(`^/${INVOICE_ID_SEGMENT}/(record-payment|void|send|send-receipt|attachments|followup/(pause|resume))$`, 'i'),
+  GET: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(recipients|followup|attachments|attachments/${INVOICE_ID_SEGMENT}/url)|service-records/${INVOICE_ID_SEGMENT})?$`, 'i'),
+  POST: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(record-payment|void|send|schedule-send|send-receipt|attachments|followup/(pause|resume)))?$`, 'i'),
+  PUT: new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i'),
   DELETE: new RegExp(`^/${INVOICE_ID_SEGMENT}/attachments/${INVOICE_ID_SEGMENT}$`, 'i'),
 };
 function staffInvoiceExemption(req) {
@@ -678,7 +679,7 @@ router.get('/customers/:customerId/properties', requireAdmin, async (req, res, n
 });
 
 // GET /service-records/:customerId — get recent services for a customer (to link invoice)
-router.get('/service-records/:customerId', async (req, res, next) => {
+router.get('/service-records/:customerId', billingAccess(({ params }) => params.customerId), async (req, res, next) => {
   try {
     const records = await db('service_records')
       .where({ customer_id: req.params.customerId })
@@ -1114,9 +1115,10 @@ function shouldReconcileSetupFeeAfterCreate(stampedEstimateId, ibApproved) {
   return Boolean(stampedEstimateId) && ibApproved?.deferSetupFeeReconcile !== true;
 }
 
-async function runIbPostCreateHook(trx, ibApproved, created) {
-  if (typeof ibApproved?.callerPostCreate === 'function') {
-    await ibApproved.callerPostCreate(trx, created);
+async function runIbPostCreateHook(trx, { ibApprovedCreate, techHold }, created) {
+  await techHold?.(trx, created);
+  if (typeof ibApprovedCreate?.callerPostCreate === 'function') {
+    await ibApprovedCreate.callerPostCreate(trx, created);
   }
 }
 
@@ -1167,7 +1169,7 @@ const invoiceCreateHandler = async (req, res, next) => {
       title, lineItems, notes, emailMessage, dueDate, taxRate, discountIds, serviceDate,
       ...(expectedDiscountStacking !== undefined ? { expectedDiscountStacking } : {}),
     };
-    const invoice = (linkedScheduledServiceId || stampedEstimateId || ibExpectedTotalCents !== undefined)
+    const invoice = [linkedScheduledServiceId, stampedEstimateId, ibExpectedTotalCents !== undefined, req.techHold].some(Boolean)
       ? await db.transaction(async (trx) => {
         if (linkedScheduledServiceId) {
           const { acquireScheduledInvoiceMintLock } = require('../services/scheduled-invoice-mint');
@@ -1183,7 +1185,7 @@ const invoiceCreateHandler = async (req, res, next) => {
             { isOperational: true, statusCode: 409, code: 'IB_TOTAL_MISMATCH' });
         }
         if (ibApproved) require('../services/intelligence-bar/create-invoice-tools').assertCreatedBillTo(created, ibApproved);
-        await runIbPostCreateHook(trx, ibApproved, created);
+        await runIbPostCreateHook(trx, req, created);
         return created;
       })
       : await InvoiceService.create(createArgs);
@@ -1216,7 +1218,7 @@ const invoiceCreateHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/', requireAdmin, invoiceCreateHandler);
+router.post('/', billingAccess(({ body }) => typeof body.customerId === 'string' && body.customerId), techInvoiceCreate, invoiceCreateHandler);
 
 // POST /from-service — create from service record (convenience)
 // Named so the Intelligence Bar's create_invoice card (createInvoiceFromServiceFromBar, below) runs this very handler.
@@ -1912,7 +1914,7 @@ const invoiceUpdateHandler = async (req, res, next) => {
     // card showed, enforced inside InvoiceService.update. The page's call is unchanged.
     const invoice = req.ibExpectedEdit
       ? await InvoiceService.update(req.params.id, req.body, { expected: req.ibExpectedEdit })
-      : await InvoiceService.update(req.params.id, req.body);
+      : await InvoiceService.update(req.params.id, req.body, ...(req.techHold ? [{ hold: req.techHold }] : []));
     // Coverage-changing transition (PR #3476): a line-item edit can add or
     // remove the charge the setup-fee alert tracks — reconcile post-commit.
     const reconcile = require('../services/setup-fee-alert-reconcile');
@@ -1928,7 +1930,7 @@ const invoiceUpdateHandler = async (req, res, next) => {
     sendInvoiceEditError(err, res, next);
   }
 };
-router.put('/:id', requireAdmin, invoiceUpdateHandler);
+router.put('/:id', billingAccess(customerOfInvoice), techInvoiceEdit, invoiceUpdateHandler);
 
 // POST /:id/send — send invoice via SMS + email
 // SMS fires via InvoiceService.sendViaSMS (the invoice_sent template);
@@ -2213,7 +2215,7 @@ const invoiceScheduleSendHandler = async (req, res, next) => {
       .returning('*');
     // The bar's schedule also re-asks, on the LOCKED invoice row, who owes the invoice right now (the live Bill-To resolver: a
     // payer assigned through the customer default or the scheduled service leaves every invoice column below untouched).
-    const updated = req.ibApprovedSchedule ? await scheduleIfCustomerOwned(req.params.id, scheduleUpdate) : await scheduleUpdate(db);
+    const updated = req.ibApprovedSchedule ? await scheduleIfCustomerOwned(req.params.id, scheduleUpdate) : await scheduleTheirs(req, scheduleUpdate);
     if (updated === null) {
       return res.status(409).json({ error: 'This invoice is parked for review (its earlier send could not be verified), so nothing was scheduled. Review it on the Invoices page.', code: 'PREVIEW_CHANGED' });
     }
@@ -2225,7 +2227,7 @@ const invoiceScheduleSendHandler = async (req, res, next) => {
     res.json({ ok: true, invoice });
   } catch (err) { next(err); }
 };
-router.post('/:id/schedule-send', requireAdmin, invoiceScheduleSendHandler);
+router.post('/:id/schedule-send', billingAccess(customerOfInvoice), techInvoiceSchedule, invoiceScheduleSendHandler);
 
 // POST /:id/charge-card-quote — exact saved-card amount, including the
 // funding-aware card fee and projected account credit. No money moves here.
