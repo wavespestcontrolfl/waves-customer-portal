@@ -32,7 +32,7 @@ const KNOWN = {
 const num = (value) => (value == null ? null : Number(value));
 const key = (list) => JSON.stringify(list.map((row) => JSON.stringify(row)).sort());
 const shape = (rows) => key(rows.map((row) => [row.name, num(row.usage_amount), row.usage_unit, num(row.usage_per_1000sf), row.is_primary === true, row.notes]));
-const withIds = (rows) => key(rows.map((row) => [row.id, num(row.usage_amount), row.usage_unit, num(row.usage_per_1000sf), row.is_primary === true, row.notes]));
+const withIds = (rows) => key(rows.map((row) => [row.id, row.product_id, num(row.usage_amount), row.usage_unit, num(row.usage_per_1000sf), row.is_primary === true, row.notes]));
 
 const read = (knex, serviceType) => knex('service_product_usage as spu').join('products_catalog as pc', 'pc.id', 'spu.product_id')
   .where('spu.service_type', serviceType).select('spu.*', 'pc.name');
