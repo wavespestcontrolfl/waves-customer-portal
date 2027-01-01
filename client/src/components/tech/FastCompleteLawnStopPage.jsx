@@ -9,7 +9,7 @@ import { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
 // The stop's sheet has the note, the closeout, the contact block and the one report.
 const ofStop = (ctx) => ({ ...ctx, oneBreathCloseout: false, wrapUp: false, fastCompletePhase1: false });
 
-/** `products`: what the stop's sheet already read, none when that read failed. The lawn visit as one page of a pest visit's sheet (FastCompleteBothVisits.jsx useLawnPage). */
+/** `products`: what the stop's sheet read, null while it is still reading, none when that failed. The lawn visit as one page of a pest visit's sheet (FastCompleteBothVisits.jsx useLawnPage). */
 export function LawnStopPage({ service, request, products, submission, locked, isMobile, dictationPending, onDictationPending, onOverlay, ...stop }) {
   const ctx = useLawnFastContext({ base: `/admin/dispatch/${service.id}`, request, service });
   const stopCtx = useMemo(() => ofStop(ctx), [ctx]);
@@ -17,8 +17,8 @@ export function LawnStopPage({ service, request, products, submission, locked, i
   const propertyAreas = usePropertyAreaLifecycle();
   const savedRef = useRef(false);
   const catalog = products?.length ? products : null;
-  const waiting = waitingView(ctx, catalog, 'The product list did not load.');
-  const cannot = !ctx.loading && [ctx.handoff, ctx.blockedReason, ctx.loadError, !catalog].some(Boolean);
+  const waiting = waitingView(ctx, catalog, products ? 'The product list did not load.' : '');
+  const cannot = !ctx.loading && [ctx.handoff, ctx.blockedReason, ctx.loadError, products && !catalog].some(Boolean);
   const { onPart } = stop;
   useEffect(() => { if (cannot) onPart({ cannot, touched: false, missing: '', action: null }); }, [cannot, onPart]);
   if (ctx.handoff) return <p className="tech-visit-muted tech-visit-status--warn" role="status">Finish this lawn from the schedule.</p>;
