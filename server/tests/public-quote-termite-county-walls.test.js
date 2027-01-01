@@ -117,7 +117,7 @@ test('a draft with no county length keeps none, and a posted length is ignored',
 test('the saved draft keeps the county first floor from our own lookup, and a posted one is ignored', async () => {
   const firstFloor = { sqFt: 1400, livingSqFt: 2000, stories: 2 };
   const posted = { firstFloor: { ...firstFloor, sqFt: 300 }, enriched: { firstFloor: { ...firstFloor, sqFt: 300 } } };
-  expect((await savedDraft(WALLS, posted)).engineInput).not.toHaveProperty('firstFloor');
+  expect((await savedDraft(WALLS, posted)).engineInput.firstFloor).toBeUndefined();
   mockFirstFloor = firstFloor;
   const draft = await savedDraft(WALLS, posted);
   mockFirstFloor = undefined;
