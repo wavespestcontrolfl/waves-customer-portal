@@ -46,27 +46,21 @@ function priceBedWeedPlan({ areaSqFt: rawArea, knobs: stored } = {}) {
   };
 }
 
-// The plan's line for a quote. Fresh: only while GATE_BED_WEEDS is on. A saved plan quote (its stamp rides in `knobs`) is refused while
+// The plan's line for a quote: none when it was not picked, or when a commercial property quotes it by hand (`quotedByHand` adds that
+// row). It never joins the services that set the tier. Fresh: only while GATE_BED_WEEDS is on. A saved plan quote (its stamp rides in `knobs`) is refused while
 // the gate is off, never repriced without the line. Only a size someone entered is priced, never the property's guessed bed area.
-function planLines(selection, knobs) {
+function planLines(selection, knobs, quotedByHand) {
+  if (!selection) return [];
   if (!require('../../config/feature-gates').bedWeedsLive()) {
     if (!knobs) return [];
     throw Object.assign(new Error('Bed Weed Control is not on sale (GATE_BED_WEEDS). Remove it or turn the gate on.'), { statusCode: 400, code: 'BED_WEEDS_GATED', failClosed: true });
   }
+  if (quotedByHand(selection, SERVICE)) return [];
   return [priceBedWeedPlan({ areaSqFt: selection.areaSqFt, knobs })];
 }
 
-// The least a year of visits can come to after every discount.
-const minimumAnnual = (line) => round2(line.pricingKnobs.minimumPerVisit * line.pricingKnobs.visitsPerYear);
-
-// The plan after its tier %: never under the minimum a visit. Sets the line's own after-discount fields.
-function applyPlanDiscount(line, discountedAnnual) {
-  const floor = minimumAnnual(line);
-  line.annualAfterDiscount = Math.max(discountedAnnual, floor);
-  if (discountedAnnual >= floor) return;
-  line.discountCapped = true;
-  line.postDiscountFloorAnnual = floor;
-}
+// The least a year of visits can come to after every discount; 0 for any other line.
+const minimumAnnual = (line) => (line.service === SERVICE && line.pricingKnobs ? round2(line.pricingKnobs.minimumPerVisit * line.pricingKnobs.visitsPerYear) : 0);
 
 // The stamp a saved quote replays: the numbers its own plan row was priced with.
 function bedWeedPlanKnobsFromRows(rows) {
@@ -74,4 +68,4 @@ function bedWeedPlanKnobsFromRows(rows) {
   return row ? row.pricingKnobs : null;
 }
 
-module.exports = { SERVICE, NAME, priceBedWeedPlan, planLines, applyPlanDiscount, bedWeedPlanKnobsFromRows };
+module.exports = { SERVICE, NAME, priceBedWeedPlan, planLines, minimumAnnual, bedWeedPlanKnobsFromRows };

@@ -3193,9 +3193,8 @@ function generateEstimate(rawInput, opts) {
     }));
     lineItems.push(result);
   }
-  // Recurring spot-foam termite program. Standalone recurring line: priced by
-  // cadence multiplier, NOT added to activeServiceKeys (no WaveGuard tier) and
-  // excluded from the bundle % discount via WAVEGUARD.excludedFromPercentDiscount.
+  // Recurring spot-foam termite program. Standalone recurring line: priced by cadence multiplier, NOT added to activeServiceKeys
+  // (no WaveGuard tier) and excluded from the bundle % discount via WAVEGUARD.excludedFromPercentDiscount.
   // Owner directive (2026-06-25): unlike other commercial services (which route
   // to a manual quote via the safety gate), recurring foam is auto-priced at the
   // cadence rate for commercial too — the feature was requested by commercial
@@ -3204,17 +3203,12 @@ function generateEstimate(rawInput, opts) {
   if (foamRecurringService) {
     const foamRecOptions = serviceOptions(foamRecurringService);
     const hasFoamRecPointsKey = Object.prototype.hasOwnProperty.call(foamRecOptions, 'points');
-    const result = safeFoamEstimateLine('foam_recurring', 'Recurring Termite Foam Service', hasFoamRecPointsKey, foamRecOptions.points, (pts) => priceRecurringFoam(pts, {
+    lineItems.push(safeFoamEstimateLine('foam_recurring', 'Recurring Termite Foam Service', hasFoamRecPointsKey, foamRecOptions.points, (pts) => priceRecurringFoam(pts, {
       cadence: foamRecOptions.cadence || foamRecOptions.frequency,
       knobs: input.foamRecurringPricingKnobs && typeof input.foamRecurringPricingKnobs === 'object' ? input.foamRecurringPricingKnobs : undefined,
-    }));
-    lineItems.push(result);
-    // foam_recurring does NOT add to activeServiceKeys for tier determination
+    })));
   }
-  // Bed Weed Control plan (GATE_BED_WEEDS): takes the tier % and does not count toward it, so it never reaches activeServiceKeys.
-  if (services.bedWeedControl && !useCommercialManualQuote(services.bedWeedControl, bedWeedPlan.SERVICE)) {
-    lineItems.push(...bedWeedPlan.planLines(services.bedWeedControl, input.bedWeedPlanKnobs));
-  }
+  lineItems.push(...bedWeedPlan.planLines(services.bedWeedControl, input.bedWeedPlanKnobs, useCommercialManualQuote));
   if (services.stinging && !useCommercialManualQuote(services.stinging, 'pest_control', { scopedOneTime: true })) {
     const memberWaspDecision = resolveMemberFreeTier1WaspDecision(input, activeServiceKeys, propertyIsCommercial);
     const result = priceStingingInsect({
@@ -3728,7 +3722,7 @@ function generateEstimate(rawInput, opts) {
 
     if (item.annual) {
       item.annualBeforeDiscount = item.annual;
-      const discountedAnnual = applyDiscount(item.annual, discount);
+      const discountedAnnual = applyDiscount(item.annual, discount, bedWeedPlan.minimumAnnual(item));
       // AUTO (WaveGuard) discounts are capped at the margin floor for the
       // services that expose a cost basis: Tree & Shrub and Pest Control.
       if (item.service === 'tree_shrub' || item.service === 'pest_control') {
@@ -3812,8 +3806,6 @@ function generateEstimate(rawInput, opts) {
           item.annualAfterDiscount = discountedAnnual;
         }
         stampLawnWaveGuardMargin(item, discount, waveGuardMarginWarnings);
-      } else if (item.service === bedWeedPlan.SERVICE) {
-        bedWeedPlan.applyPlanDiscount(item, discountedAnnual);
       } else {
         item.annualAfterDiscount = discountedAnnual;
         stampReportOnlyWaveGuardMargin(item, discount, waveGuardMarginWarnings);

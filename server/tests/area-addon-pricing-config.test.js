@@ -53,14 +53,14 @@ afterEach(() => { config.rebaseAreaAddOns(); });
 
 describe('the seed row is the code table, and the code table is the default', () => {
   test('the migration seeds exactly the in-code values (rate, setup, minutes, tiers, margin, admin) and no label-bound field', () => {
-    // The seed is frozen; 20261120201500 and 20261226110000 moved Arena material, 20270101130000 the bed material, and 20261130030000 extended Fire Ant tiers to 20k. Seed + the moves = the code table.
+    // The seed is frozen; 20261120201500 and 20261226110000 moved Arena material, 20270101130000 the bed material, 20270101150000 the plan prices, and 20261130030000 extended Fire Ant tiers to 20k. Seed + the moves = the code table.
     expect(migration.SEED.items.lawn_insect_spot.materialPer1000).toBe(arenaMove.OLD_MATERIAL);
     expect(migration.SEED.items.fire_ant_yard.tiers).toEqual(fireAntTiers.OLD_TIERS);
     expect({
       ...migration.SEED,
       items: {
         ...migration.SEED.items,
-        bed_pre_emergent: { ...migration.SEED.items.bed_pre_emergent, ...bedWeeds.NEW_PRICING },
+        bed_pre_emergent: { ...migration.SEED.items.bed_pre_emergent, ...bedWeeds.NEW_PRICING, planPrices: [79, 89, 119] },
         lawn_insect_spot: { ...migration.SEED.items.lawn_insect_spot, materialPer1000: arenaOnce.NEW.material },
         fire_ant_yard: { ...migration.SEED.items.fire_ant_yard, tiers: fireAntTiers.NEW_TIERS },
       },

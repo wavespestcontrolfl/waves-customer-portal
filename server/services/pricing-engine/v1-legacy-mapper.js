@@ -590,6 +590,7 @@ function termiticideMetadataFields(li = {}) {
   return fields;
 }
 
+// Bed Weed Control, the plan: takes the tier %, does not count toward a tier.
 function bedWeedMappedExtras(line) {
   return {
     service: line.service, cadence: line.cadence, annual: line.annual, detail: line.detail, areaSqFt: line.areaSqFt, tierSqFt: line.tierSqFt ?? null,
@@ -912,7 +913,6 @@ function mapV1ToLegacyShape(v1Result) {
   const tbRentLI = lineItems.find(l => l.service === 'termite_station_rental');
   const rbLI = lineItems.find(l => l.service === 'rodent_bait');
   const foamRecLI = lineItems.find(l => l.service === 'foam_recurring');
-  const bedWeedLI = lineItems.find(l => l.service === 'bed_weed_control');
   // Commercial auto-priced recurring lines (guard on .annual so a manual
   // commercial_lawn quote line is never mistaken for the priced program).
   const commLawnLI = lineItems.find(l => l.service === 'commercial_lawn' && l.annual);
@@ -1414,11 +1414,8 @@ function mapV1ToLegacyShape(v1Result) {
   // Recurring Foam — standalone recurring line (cadence-discounted). Stays in
   // summary.recurringAnnual* (so it's part of monthlyTotal/year totals) but does
   // NOT count toward the WaveGuard tier and is not bundle-discountable.
-  if (foamRecLI) {
-    svcAdd(foamRecLI.name || 'Recurring Foam', foamRecLI, foamRecurringMappedExtras(foamRecLI));
-  }
-  // Bed Weed Control plan: takes the tier %, does not count toward a tier.
-  if (bedWeedLI) svcAdd(bedWeedLI.name, bedWeedLI, bedWeedMappedExtras(bedWeedLI));
+  if (foamRecLI) svcAdd(foamRecLI.name || 'Recurring Foam', foamRecLI, foamRecurringMappedExtras(foamRecLI));
+  lineItems.filter((li) => li.service === 'bed_weed_control').forEach((li) => svcAdd(li.name, li, bedWeedMappedExtras(li)));
   // Commercial auto-priced programs — standalone recurring lines. Counted in
   // summary.recurringAnnual* (so they're in the monthly/year totals) but flat
   // (no WaveGuard tier, not bundle-discountable). Carry the engine's annual and

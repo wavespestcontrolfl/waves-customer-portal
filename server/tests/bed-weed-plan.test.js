@@ -2,6 +2,7 @@
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { areaAddOnReplayOverrides } = require('../services/estimate-area-addon-knob-replay');
+const { serviceCountsTowardWaveGuardTier, isTierDiscountEligible } = require('../services/pricing-engine/discount-engine');
 const { AREA_ADDONS } = require('../services/pricing-engine/constants');
 
 const HOME = { homeSqFt: 2000, lotSqFt: 8000 };
@@ -31,6 +32,8 @@ test('it takes the tier % of the other plans, and never goes under $79 a visit',
 });
 
 test('it does not count toward the tier', () => {
+  // The rule acceptance reads, then the quote itself.
+  expect([serviceCountsTowardWaveGuardTier('bed_weed_control'), isTierDiscountEligible('bed_weed_control')]).toEqual([false, true]);
   for (const others of [1, 2, 3]) {
     const without = generateEstimate({ ...HOME, lawnSqFt: 4000, services: Object.fromEntries(MORE.slice(0, others)) });
     expect(quote(2000, { others }).waveGuard.tier).toBe(without.waveGuard.tier);
@@ -40,6 +43,10 @@ test('it does not count toward the tier', () => {
 test('the saved row carries its price, its minutes and its discount rules', () => {
   const row = mapV1ToLegacyShape(quote(2000, { others: 2 })).recurring.services.find((service) => service.service === 'bed_weed_control');
   expect(row).toMatchObject({ name: 'Bed Weed Control', perTreatment: 89, visitsPerYear: 6, annual: 534, annualAfterDiscount: 480.6, estimatedOnSiteMinutes: 22, countsTowardWaveGuardTier: false, waveGuardDiscountEligible: true });
+});
+
+test('a commercial property gets no automatic price', () => {
+  expect(quote(2000, { isCommercial: true, propertyType: 'commercial' }).lineItems.filter((line) => line.service === 'bed_weed_control' && line.annual)).toEqual([]);
 });
 
 describe('a saved quote', () => {
