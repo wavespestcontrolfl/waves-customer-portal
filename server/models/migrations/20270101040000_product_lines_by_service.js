@@ -3,6 +3,8 @@
 // The service lines the Complete sheet's searches follow (owner 2026-12-31, product by product: "all good on the products"). Palm feeds,
 // palm injections and plant products move to the service that uses them; palm feeds and injections leave the lawn. Each label was
 // read for its new use. A row the office already changed is left alone. down() is a no-op: Inventory can edit these since.
+const { resolveProductUseSites } = require('../../services/product-use-rates');
+
 const LAWN = ['lawn'];
 const TREES = ['tree_shrub'];
 const PALM = ['palm'];
@@ -31,14 +33,12 @@ const MOVES = [
   ['Advance Termite Inspection Cartridge (TIC)', [], ['termite']],
 ];
 
-// A label rate with no use of its own on file is read only while a product has one line (server/services/product-use-rates.js).
-// NutriRoot gains a second, so its rate is written down for the lawn it was for: a tree and shrub visit still gets none.
-const NUTRIROOT = 'Arborjet NUTRIROOT 1 gal';
-const nutriRootRate = (row) => {
-  const [rateMin, rateMax = rateMin] = String(row.default_rate || '').split('-').map(Number);
-  const known = row.label_verified_at && row.default_unit === 'fl_oz/gal' && rateMin > 0 && rateMax >= rateMin;
-  if (!known || (row.use_site_rates || []).length) return {};
-  return { use_site_rates: JSON.stringify([{ site: 'catalog_default', siteLabel: 'Verified label rate', serviceLines: LAWN, basis: 'per_gallon', rateMin, rateMax, defaultRate: rateMin, unit: 'fl oz', note: null }]) };
+// A label rate with no use of its own on file is read only while a product has one line. A product that gains a second keeps its
+// rate, written down for the line it was for: a tree and shrub visit gets no lawn rate.
+const keptRate = (row, after) => {
+  if (after.length < 2 || (row.use_site_rates || []).length) return {};
+  const sites = resolveProductUseSites(row).sites.map(({ matchesServiceLine, ...site }) => site);
+  return sites.length ? { use_site_rates: JSON.stringify(sites) } : {};
 };
 
 const sameLines = (row, lines) => JSON.stringify(row.service_lines || []) === JSON.stringify(lines);
@@ -49,7 +49,7 @@ exports.up = async function up(knex) {
     const row = await knex('products_catalog').where({ name }).forUpdate().first();
     if (!row || !sameLines(row, before)) continue;
     await knex('products_catalog').where({ id: row.id })
-      .update({ service_lines: JSON.stringify(after), ...(name === NUTRIROOT && nutriRootRate(row)), updated_at: knex.fn.now() });
+      .update({ service_lines: JSON.stringify(after), ...keptRate(row, after), updated_at: knex.fn.now() });
   }
 };
 
