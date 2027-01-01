@@ -171,6 +171,11 @@ export function ExternalAnchor({ href, label }) {
 // "patch_candidate" reads "patch candidate".
 export const codeWords = (value) => String(value || "").replace(/_/g, " ");
 
+// The stored name of a check, alone or inside a longer reason, in words: "gsc_signal_attached" reads "Search Console signal attached".
+const CHECK_WORDS = { gsc: "Search Console", serp: "search results", nap: "name, address and phone", cta: "call to action", faq: "FAQ", pii: "personal details" };
+export const checkWords = (value) => String(value || "").replace(/\b[a-z0-9]+(?:_[a-z0-9]+)+\b/gi, (code) =>
+  code.toLowerCase().split("_").map((word) => CHECK_WORDS[word] || word).join(" "));
+
 // A reason is a code or free text. Only a code is reworded; text may name a file.
 export const reasonText = (value) => (/^\w+$/.test(value || "") ? codeWords(value) : value);
 

@@ -24,6 +24,8 @@ const answerFor = (path, patch = {}) => {
   return { ...PREVIEW, technician: { id: query.get('technicianId'), name: 'Sample' }, weekStart: query.get('weekStart'), ...patch };
 };
 
+const confirmClear = async () => fireEvent.click(within(await screen.findByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Clear' }));
+
 describe('percentToBps', () => {
   it('reads a percent with up to 2 decimals as basis points and nothing else', () => {
     expect(percentToBps('15')).toBe(1500);
@@ -191,6 +193,7 @@ describe('Production share preview', () => {
     fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
     expect(await screen.findByText('New refund since you set it')).toBeInTheDocument();
     fireEvent.click(screen.getByRole('button', { name: 'Clear the old credit' }));
+    await confirmClear();
     await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/stop-override', expect.objectContaining({ method: 'DELETE' })));
     expect(call.mock.calls.find(([path]) => path === '/production-share/stop-override')[1].body).toMatchObject({ visitId: 'v8', revision: 'ov8' });
   });
@@ -277,6 +280,7 @@ describe('Production share preview', () => {
       expect(screen.queryByText(/Sep 10, 2026/)).toBeNull(); // the 0-cent entry only keeps a dependency
       expect(screen.getByText(/Still owed and not yet taken: \$100\.00/)).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Clear' }));
+      await confirmClear();
       await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/refund-take-back', expect.objectContaining({ method: 'DELETE' })));
       expect(call.mock.calls.find(([path]) => path === '/production-share/refund-take-back')[1].body).toEqual({ checkId: 'check-1', visitId: 'v-paid', signalRevision: 'sig-1', answerRevision: '7:2026-09-20T10:00:00.000001' });
     });
@@ -473,6 +477,7 @@ describe('Production share preview', () => {
       ])();
       expect(screen.queryByRole('form', { name: 'Set the credit of this stop' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Clear the old credit' }));
+      await confirmClear();
       await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/stop-override', {
         method: 'DELETE', body: { technicianId: 'tech-a', visitId: 'v5', weekStart: '2026-09-14', revision: 'rev-5' },
       }));
@@ -530,12 +535,27 @@ describe('Production share preview', () => {
       await waitFor(() => expect(previews()).toBe(3));
     });
 
+    it('asks before it clears a credit, and Cancel clears nothing', async () => {
+      const mine = { visitId: 'v9', workDate: '2026-09-16', serviceType: 'Pest Control', kind: 'owner_set', creditCents: 2000, needsReview: false, reason: 'Set', overrideRevision: 'rev-9' };
+      const call = vi.fn(async (path) => answerFor(path, { stops: [mine], needsReview: [] }));
+      render(<ProductionSharePanel call={call} technicians={TECHS} />);
+      fireEvent.change(screen.getByLabelText('Employee'), { target: { value: 'tech-a' } });
+      fireEvent.click(screen.getByRole('button', { name: 'Show the week' }));
+      fireEvent.click(await screen.findByRole('button', { name: 'Clear the credit I set' }));
+      const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+      expect(dialog).toHaveTextContent('Clear the credit you set for this stop? The rules work its credit out again.');
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+      await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+      expect(call.mock.calls.some(([, options]) => options?.method === 'DELETE')).toBe(false);
+    });
+
     it('a stop whose closeout changed since the owner set its credit shows Clear and sends DELETE', async () => {
       const call = await forms([
         { visitId: 'v7', workDate: '2026-09-15', overrideRevision: 'rev-7', serviceType: 'Pest Control', kind: 'owner_override_closeout_changed', creditCents: 0, reason: 'The closeout of this stop changed', needsReview: true, refundCents: 0 },
       ])();
       expect(screen.queryByRole('form', { name: 'Set the credit of this stop' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Clear the old credit' }));
+      await confirmClear();
       await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/stop-override', {
         method: 'DELETE', body: { technicianId: 'tech-a', visitId: 'v7', weekStart: '2026-09-14', revision: 'rev-7' },
       }));
@@ -578,6 +598,7 @@ describe('Production share preview', () => {
       expect(screen.queryByRole('form', { name: 'Set the credit of this stop' })).toBeNull();
       expect(screen.getByText('Paid elsewhere since you set it')).toBeInTheDocument();
       fireEvent.click(screen.getByRole('button', { name: 'Clear the old credit' }));
+      await confirmClear();
       await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/stop-override', {
         method: 'DELETE', body: { technicianId: 'tech-a', visitId: 'v11', weekStart: '2026-09-14', revision: 'rev-11' },
       }));
@@ -590,6 +611,7 @@ describe('Production share preview', () => {
       ])();
       expect(screen.queryByRole('form', { name: 'Set the credit of this stop' })).toBeNull();
       fireEvent.click(screen.getByRole('button', { name: 'Clear the credit I set' }));
+      await confirmClear();
       await waitFor(() => expect(call).toHaveBeenCalledWith('/production-share/stop-override', {
         method: 'DELETE', body: { technicianId: 'tech-a', visitId: 'v3', weekStart: '2026-09-14', revision: 'rev-3' },
       }));

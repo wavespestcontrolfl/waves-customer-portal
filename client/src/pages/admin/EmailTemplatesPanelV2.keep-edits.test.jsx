@@ -165,7 +165,7 @@ it("scrolls the view row back to Email when an Issues link opens a template", as
   row.scrollLeft = 300;
   row.getBoundingClientRect = () => ({ left: 0, right: 300 });
   within(row).getByRole("button", { name: "Email" }).getBoundingClientRect = () => ({ left: -300, right: -200 });
-  fireEvent.click(await screen.findByRole("button", { name: "tpl_m" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Template M" }));
   await waitFor(() => expect(within(row).getByRole("button", { name: "Email" })).toHaveAttribute("aria-current", "page"));
   expect(row.scrollLeft).toBe(0);
 });
@@ -384,4 +384,27 @@ it("holds the page against a swipe while a new template is open, and lets go on 
   expect(held()).toContainElement(screen.getByText("New email template"));
   fireEvent.click(within(held()).getByRole("button", { name: "Cancel" }));
   expect(held()).toBeNull();
+});
+
+it("names a template problem and a delivery status in words, not as stored", async () => {
+  const issue = { id: "issue-2", template_key: "tpl_m", event_type: "missing_payload", workflow: "run-0001", entity_type: "scheduled_services", entity_id: "id-0001", reason: "Missing required variables: first_name" };
+  const original = fetch.getMockImplementation();
+  const ok = (body) => ({ ok: true, status: 200, json: async () => body });
+  fetch.mockImplementation(async (url, options) => {
+    if (String(url).includes("/issues")) return ok({ issues: [issue, { ...issue, id: "issue-3", template_key: "gone.notice", event_type: "new_kind" }] });
+    if (String(url).includes("/deliverability")) return ok({ status_counts: { spam_report: 2, delivered: 5 } });
+    return original(url, options);
+  });
+  window.location.hash = "";
+  const { container } = render(<EmailTemplatesPanelV2 />);
+  await screen.findByDisplayValue("Subject A");
+  fireEvent.click(screen.getByRole("button", { name: /^Issues/ }));
+  const table = await screen.findByRole("table", { name: "Email issues" });
+  for (const words of ["Template M", "Details missing", "Gone notice", "New kind"]) expect(table).toHaveTextContent(words);
+  expect(table).toHaveTextContent("Scheduled services");
+  expect(table.textContent).not.toMatch(/missing_payload|scheduled_services|tpl_m|0001/);
+  fireEvent.click(screen.getByRole("button", { name: /^Deliverability/ }));
+  expect(await screen.findByText("Marked as spam")).toBeInTheDocument();
+  expect(screen.getByText("Delivered")).toBeInTheDocument();
+  expect(container.textContent).not.toContain("spam_report");
 });

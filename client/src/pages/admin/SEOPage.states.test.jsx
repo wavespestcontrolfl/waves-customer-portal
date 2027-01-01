@@ -519,6 +519,23 @@ describe("Links agent", () => {
     await waitFor(() => expect(requested("/admin/backlink-agent/targets").length).toBe(reads + 2));
   });
 
+  it("asks before it removes an X target", async () => {
+    route([["/admin/backlink-agent/targets", () => respond({ targets: [{ id: "t1", x_username: "synthetic_handle", is_active: true }] })]]);
+    renderPage("?view=backlinks&linksTab=agent");
+    const deletes = () => fetch.mock.calls.filter(([url, options]) => String(url).endsWith("/targets/t1") && options?.method === "DELETE");
+    const ask = async (answer) => {
+      fireEvent.click(await screen.findByRole("button", { name: "Remove" }));
+      const dialog = await screen.findByRole("dialog", { name: "Confirmation" });
+      expect(dialog).toHaveTextContent("Remove @synthetic_handle? Waves stops checking its posts for links.");
+      fireEvent.click(within(dialog).getByRole("button", { name: answer }));
+      await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
+    };
+    await ask("Cancel");
+    expect(deletes()).toHaveLength(0);
+    await ask("Remove");
+    await waitFor(() => expect(deletes()).toHaveLength(1));
+  });
+
   it("keeps its three actions on one row that swipes, each label on one line", async () => {
     renderPage("?view=backlinks&linksTab=agent");
     const row = (await screen.findByRole("button", { name: "Verify emails" })).parentElement;

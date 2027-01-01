@@ -50,6 +50,21 @@ describe('GET / product search', () => {
     }
   });
 
+  test.each([
+    ['long-sleeve', 'Waves uniform polo shirt, long sleeve, Red, L, with logo (Port Authority K540LS)'],
+    ['5W-30', 'Kirkland Signature 5W-30 Full Synthetic Motor Oil'],
+    ['uniform', 'Waves mascot hat patch 2.25 in (PVC rubber)'],
+  ])('%s finds a product by the short name or brand its row shows', async (word, name) => {
+    const { list, count } = await search({ search: word }, 'technician');
+    for (const query of [list, count]) expect(query.bindings).toContain(name);
+  });
+
+  test('a maker finds its products by EPA company number', async () => {
+    const { list } = await search({ search: 'envu' }, 'technician');
+    expect(list.sql).toContain('split_part(epa_reg_number');
+    expect(list.bindings).toContain('101563');
+  });
+
   test('an admin\'s search also reads the SKU and the vendor', async () => {
     const { list, count } = await search({ search: 'arena' }, 'admin');
     for (const query of [list, count]) for (const column of OWNER_COLUMNS) expect(query.sql).toContain(column);

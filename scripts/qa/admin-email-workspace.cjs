@@ -208,7 +208,7 @@ async function main() {
     await shot(page, `issues-error-${label}`);
     state.fail.clear();
     await retry.click();
-    const issue = page.getByRole('button', { name: template.template_key, exact: true });
+    const issue = page.getByRole('button', { name: template.name, exact: true });
     const targets = [await checkTarget(issue, `issues-${label}`)];
     assert.equal(await error.count(), 0);
     await shot(page, `issues-${label}`);

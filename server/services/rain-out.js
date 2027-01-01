@@ -2799,9 +2799,30 @@ function cardPins(approved, wantsSeriesShift) {
   };
 }
 
+// The visit moved but its plan could not shift with it: parked for the office instead of failing the move. Never throws.
+async function ringPlanStayed(job, { date, reasonCode }) {
+  try {
+    const NotificationService = require('./notification-service');
+    // notifyAdmin swallows DB errors and resolves null (codex P2) — a falsy result means the cadence is broken with NO
+    // card prompting repair. Logged at error with full context (the durable signal Sentry picks up).
+    const card = await NotificationService.notifyAdmin(
+      'schedule_conflict',
+      'Rain-out series shift needs a look',
+      `A rain-out moved a recurring visit to ${date} but its future visits could not shift with it (a later occurrence conflicts). The plan's cadence no longer follows the moved visit — adjust from dispatch.`,
+      { link: `/admin/dispatch?tab=schedule&date=${String(date).split('T')[0]}&appointment=${encodeURIComponent(job.id)}`,
+        metadata: { scheduledServiceId: job.id, customerId: job.customer_id || null, targetDate: date, reasonCode: publicMoveReasonCode(reasonCode) } }
+    );
+    if (!card) {
+      logger.error(`[rain-out] schedule_conflict card insert FAILED for ${job.id} — series cadence broken with no admin card; targetDate=${date} reason=${publicMoveReasonCode(reasonCode)}`);
+    }
+  } catch (notifyErr) {
+    logger.error(`[rain-out] schedule_conflict notification failed for ${job.id}: ${notifyErr.message}`);
+  }
+}
+
 const ONE_STOP_REASON_REFUSALS = { customer_noshow: 'noshow_route_scope', gate_locked: 'gate_route_scope' };
 
-async function commit({ serviceId, technicianId, reasonCode, scope, target, notifyCustomer = true, customerNote = null, actorUserId = null, initiatedBy = 'tech', operatorInitiated = false, requireAssignedTechnicianId = null, allowSeriesForAssignedTechnician = false, movesWholePlan, roadSpender = null, approved, shownStops, asShown = {} }) {
+async function commit({ serviceId, technicianId, reasonCode, scope, target, notifyCustomer = true, customerNote = null, actorUserId = null, initiatedBy = 'tech', operatorInitiated = false, requireAssignedTechnicianId = null, allowSeriesForAssignedTechnician = false, movesWholePlan, roadSpender = null, approved, shownStops }) {
   const service = await loadServiceWithCustomer(serviceId);
   if (!service) return { ok: false, reason: 'not_found' };
   if (!isValidReason(reasonCode)) return { ok: false, reason: 'bad_reason' };
@@ -2813,7 +2834,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
   }
   if (scope === 'customer') {
     const who = { actorUserId, initiatedBy, operatorInitiated, requireAssignedTechnicianId, allowSeriesForAssignedTechnician };
-    return require('./customer-day-move').commitCustomerDay({ service, target, reasonCode, notifyCustomer, note, shownStops, movesWholePlan, roadSpender, ...who });
+    return require('./customer-day-move').commitCustomerDay({ service, target, reasonCode, notifyCustomer, note, shownStops, movesWholePlan, ...who });
   }
   const todayStr = etDateString();
   // "Same day" compares against the ANCHOR's scheduled date (not the wall
@@ -3109,10 +3130,9 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
             expectAnchor: {
               scheduled_date: job.scheduled_date, window_start: job.window_start,
               ...(requireAssignedTechnicianId ? { technician_id: requireAssignedTechnicianId } : {}),
-              // asShown: one stop of a customer's day (customer-day-move.js) moves only as the sheet showed it.
-              ...pins.anchor, ...asShown.slot,
+              ...pins.anchor,
             },
-            ...pins.series, ...asShown.guard,
+            ...pins.series,
           });
           shiftedOccurrences = Array.isArray(seriesResult?.rescheduledOccurrences)
             ? seriesResult.rescheduledOccurrences
@@ -3173,7 +3193,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
           // rain-outs (requireAssignedTechnicianId null) pin no
           // technician.
           ...(requireAssignedTechnicianId ? { technician_id: requireAssignedTechnicianId } : {}),
-          ...pins.expect, ...asShown.slot,
+          ...pins.expect,
         };
         const moveResult = await SmartRebooker.reschedule(job.id, target.date, newWindow, reasonCode, initiatedBy, {
           allowLive: true,
@@ -3194,7 +3214,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
           // by design) or the sheet asked for a single move.
           seriesPolicy: 'single',
           ...(Object.keys(casPin).length ? { expect: casPin } : {}),
-          ...pins.single, ...asShown.guard,
+          ...pins.single,
         });
         if (Array.isArray(moveResult?.warnings)) memberWarnings.push(...moveResult.warnings);
         coverMoved(moveResult, job);
@@ -3210,28 +3230,7 @@ async function commit({ serviceId, technicianId, reasonCode, scope, target, noti
           logger.error(`[rain-out] grouped move of visit ${unitMovePartial.visitId} for ${job.id} is INCOMPLETE — ${unitMovePartial.memberIds.length ? `${unitMovePartial.memberIds.length} member(s) still at the old stop (${unitMovePartial.memberIds.join(', ')})` : 'the visit record could not be retargeted'}; customer NOT texted`);
         }
         if (wantsSeriesShift) {
-          // The visit moved but the series could not shift atomically —
-          // park it for the office instead of failing the rain-out.
-          try {
-            const NotificationService = require('./notification-service');
-            // notifyAdmin swallows DB errors and resolves null (codex P2) —
-            // a falsy result means the cadence is intentionally broken with
-            // NO card prompting repair. Log at error with full context (the
-            // durable signal Sentry picks up); the moved visit itself is
-            // committed and must not read as retryable.
-            const card = await NotificationService.notifyAdmin(
-              'schedule_conflict',
-              'Rain-out series shift needs a look',
-              `A rain-out moved a recurring visit to ${target.date} but its future visits could not shift with it (a later occurrence conflicts). The plan's cadence no longer follows the moved visit — adjust from dispatch.`,
-              { link: `/admin/dispatch?tab=schedule&date=${String(target.date).split('T')[0]}&appointment=${encodeURIComponent(job.id)}`,
-                metadata: { scheduledServiceId: job.id, customerId: job.customer_id || null, targetDate: target.date, reasonCode: publicMoveReasonCode(reasonCode) } }
-            );
-            if (!card) {
-              logger.error(`[rain-out] schedule_conflict card insert FAILED for ${job.id} — series cadence broken with no admin card; targetDate=${target.date} reason=${publicMoveReasonCode(reasonCode)}`);
-            }
-          } catch (notifyErr) {
-            logger.error(`[rain-out] schedule_conflict notification failed for ${job.id}: ${notifyErr.message}`);
-          }
+          await ringPlanStayed(job, { date: target.date, reasonCode });
         }
       }
     } catch (err) {
@@ -4037,7 +4036,7 @@ module.exports = {
   // Shared helpers consumed by services/rain-out-batch.js (GATE_RAINOUT_BATCH_MOVER).
   sendMovedSms,
   // Shared with services/customer-day-move.js (GATE_QUICKMOVE_CUSTOMER_DAY).
-  bookedTarget, routeShiftRows, prepareNoteRungSms, summarizeCommitResults, aboutStops, movedTextLinksDay,
+  bookedTarget, routeShiftRows, prepareNoteRungSms, summarizeCommitResults, aboutStops, movedTextLinksDay, ringPlanStayed,
   MOVABLE_STATUSES,
   PICK_TEMPLATE_KEY,
   preparePickText,

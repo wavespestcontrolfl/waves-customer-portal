@@ -6,4 +6,6 @@
 
 **Reasoning:** A key for each environment means a renewal touches one place. The main switch, Make changes, Ask me first and the areas still cover every key. The key in use before this moved over and kept working.
 
+**Changed since:** keys no longer have an end date ([2026-12-31](2026-12-31-claude-keys-have-no-end-date.md)).
+
 **Revisit if:** one key should reach less than another.
