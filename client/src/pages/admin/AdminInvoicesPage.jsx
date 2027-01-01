@@ -88,6 +88,7 @@ import ChemicalReviewHoldBanner, {
 //   refund-error. Watch for decorative misuse.
 import { useState, useEffect, useCallback, useRef } from "react";
 import { cleanSearchInput } from "@search-query";
+import { filterAndRankServices } from "@service-search";
 import AdminLink from "../../components/admin/AdminLink";
 import { TierMark } from "../../components/admin/TierShield";
 import { splitInvoiceStatusWords } from "../../lib/invoiceSearchStatus";
@@ -95,7 +96,7 @@ import { ServicePickerSubtitle } from "../../components/schedule/ServiceSearchRe
 import InvoiceRowActions from "../../components/admin/InvoiceRowActions";
 import InvoiceAddressDialog from "../../components/admin/InvoiceAddressDialog";
 import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
-import { useSearchParams } from "react-router-dom";
+import { Navigate, useSearchParams } from "react-router-dom";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import {
   Banknote,
@@ -128,7 +129,7 @@ import {
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import DictationButton from "../../components/tech/DictationButton";
 import MobileCardOnFileSheet from "../../components/schedule/MobileCardOnFileSheet";
-import { getAdminUser } from "../../lib/adminAuth";
+import { useIsStaffAdmin } from "../../hooks/useStaffRole";
 import {
   useDiscountStackingState,
   ensureStackingFresh,
@@ -161,7 +162,8 @@ const INVOICE_SECTIONS = [
   { key: "archived", label: "Archived" },
   { key: "dashboard", label: "Dashboard" },
 ];
-const SECTION_KEYS = INVOICE_SECTIONS.map(({ key }) => key);
+// One customer's invoices have no charts, and archiving is the office's.
+const TECHNICIAN_SECTIONS = INVOICE_SECTIONS.filter(({ key }) => !["archived", "dashboard"].includes(key));
 // A link to an invoice or a customer's invoices, or an invoice just saved, is seen in the list, not behind the charts.
 const toList = (section) => (section === "dashboard" ? "all" : section);
 function useInvoiceSection() {
@@ -244,7 +246,7 @@ const isFirstDeliveryRow = (row) =>
   !row.email_sent_at;
 
 function isPayerBilledInvoice(row) {
-  return Boolean(row.payer_id) || /^payer_billed:/.test(String(row.scheduled_send_error || ""));
+  return Boolean(row.payer_id || row.payer_billed) || /^payer_billed:/.test(String(row.scheduled_send_error || ""));
 }
 
 function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
@@ -255,7 +257,7 @@ function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
   const collectAllowed = Boolean(canCollect) && !chemicalReviewHold;
   const directCollect = collectAllowed && !payerBilled;
   const sendAllowed = !chemicalReviewHold;
-  return {
+  const can = {
     payerBilled,
     chemicalReviewHold,
     sendAllowed,
@@ -263,13 +265,22 @@ function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
     canResend: sendAllowed && RESEND_STATUSES.has(row.status),
     copyPayLink: collectAllowed,
     chargeCard: directCollect,
-    chargeSavedCard: Boolean(isAdminUser && cardOnFile && directCollect),
+    chargeSavedCard: Boolean(cardOnFile && directCollect),
     tapToPay: directCollect,
     applyCredit: directCollect,
     paymentPlan: directCollect,
     addPayment: collectAllowed && !row.payer_statement_id && !withdrawnToPayer,
     statementLink: collectAllowed && Boolean(row.payer_statement_id && row.payer_id),
   };
+  return isAdminUser ? can : technicianInvoiceActions(can, row);
+}
+
+// What a technician who handles billing may do with a customer's invoice (server/services/tech-invoices.js): send it, take cash or a
+// check, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
+function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit }) {
+  const { payerBilled, chemicalReviewHold } = can;
+  if (payerBilled || chemicalReviewHold || reviewHold || noVisit) return { payerBilled, chemicalReviewHold, readOnly: true };
+  return { ...can, copyPayLink: false, chargeCard: false, chargeSavedCard: false, tapToPay: false, applyCredit: false, paymentPlan: false };
 }
 
 function annualPrepayInvoiceLabel(inv = {}) {
@@ -303,6 +314,16 @@ function NoteField({ label = "Note (optional)", value, onChange, max, rows = 2, 
     </Field>
   );
 }
+// The office searches the catalog. A technician searches the booking list: the same services and prices, without what they cost us.
+async function searchInvoiceServices(query, office) {
+  if (office) return (await adminFetch(`/admin/services?search=${encodeURIComponent(query)}&is_active=true&picker=1&limit=10`)).services || [];
+  const { groups } = await adminFetch("/admin/schedule/services-dropdown");
+  // What is sold now, as where a visit is booked.
+  const items = (groups || []).flatMap(({ category, items: list }) => list.filter((item) => item.id && !item.retiredForSale).map((item) => ({ ...item, service_key: item.serviceKey, category: item.serviceCategory || category })));
+  return filterAndRankServices(items, query, { includeDescription: false }).slice(0, 10);
+}
+// AI writing (it costs money) and another customer are the office's; a review is asked for from the visit.
+const OfficeOnly = ({ children }) => (useIsStaffAdmin() ? children : null);
 function AiWriteButton({ loading, disabled, onClick, title }) {
   return (
     <button
@@ -1108,7 +1129,7 @@ const DISCARD_WORK = "Discard your unsaved invoice changes?";
 // What voidInvoice does beside the status (server/services/invoice.js).
 const VOID_EFFECTS = "Its reminders stop, and a payment plan on it is cancelled. Any account credit or deposit used on it can be used again.";
 
-function invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setEditInvoice, setTab, openCheckModal }) {
+function invoiceHeaderActions({ office, tab, builderPending, builderDirty, confirm, setEditInvoice, setTab, openNew, openCheckModal }) {
   if (tab === "create") {
     return [{
       label: "Invoice list",
@@ -1122,15 +1143,38 @@ function invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setE
       },
     }];
   }
-  const actions = [{ label: "Invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) setTab("create"); } }];
-  if (getAdminUser()?.role === "admin") actions.push({ label: "Record check", icon: Banknote, onClick: openCheckModal });
-  return actions;
+  const actions = [{ label: "Invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) openNew(); } }];
+  return office ? [...actions, { label: "Record check", icon: Banknote, onClick: openCheckModal }] : actions;
 }
 
 const invoiceFormTitle = (editInvoice) =>
   editInvoice ? `Edit ${editInvoice.invoice_number || "invoice"}` : "New invoice";
 
-export default function AdminInvoicesPage() {
+// A technician's invoices are one customer's, opened from that customer's Billing tab.
+export default function InvoicesPage() {
+  const office = useIsStaffAdmin();
+  const [links] = useSearchParams();
+  if (!office && !links.get("customerId")) return <Navigate to="/admin/customers" replace />;
+  // Another customer starts the page over: nothing of the last one stays open or tappable.
+  return <AdminInvoicesPage key={office ? "office" : links.get("customerId")} office={office} sections={office ? INVOICE_SECTIONS : TECHNICIAN_SECTIONS} />;
+}
+
+// A technician's new invoice is for the customer on the page, known before the form opens.
+function useNewInvoice({ office, showToast, open }) {
+  const [links] = useSearchParams();
+  const [newFor, setNewFor] = useState(null);
+  const openNew = async () => {
+    if (office) return open();
+    try {
+      const { customer } = await adminFetch(`/admin/customers/${encodeURIComponent(links.get("customerId"))}?view=booking`);
+      setNewFor({ id: customer.id, first_name: customer.firstName, last_name: customer.lastName, phone: customer.phone, waveguard_tier: customer.tier, property_type: customer.propertyType });
+      return open();
+    } catch (error) { return showToast(`The form did not open: ${error.message}`, "error"); }
+  };
+  return [newFor, openNew];
+}
+
+function AdminInvoicesPage({ office, sections }) {
   const [tab, setTab] = useState("list");
   const [section, setSection] = useInvoiceSection();
   const [builderPending, setBuilderPending] = useState(false);
@@ -1165,10 +1209,13 @@ export default function AdminInvoicesPage() {
     toastTimerRef.current = setTimeout(() => setToast(""), tone === "error" ? 8000 : 3500);
   };
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
-  // Another URL of this page keeps the form mounted, so only leaving the page asks.
-  useUnsavedLeaveGuard(builderDirty, DISCARD_WORK, { samePageKeepsWork: true });
+  const [newFor, openNew] = useNewInvoice({ office, showToast, open: () => setTab("create") });
+  // Another URL of this page keeps the form mounted, so only leaving the page asks. A technician's page is one customer's: another
+  // customer's URL closes the form.
+  const customerId = useSearchParams()[0].get("customerId");
+  useUnsavedLeaveGuard(builderDirty, DISCARD_WORK, { samePageKeepsWork: office || ((url) => url.searchParams.get("customerId") === customerId) });
   return (
-    <PageSwipe sections={SECTION_KEYS} active={section} onSelect={setSection} disabled={tab !== "list"} className="min-h-[calc(100%-5rem)]">
+    <PageSwipe sections={sections.map(({ key }) => key)} active={section} onSelect={setSection} disabled={tab !== "list"} className="min-h-[calc(100%-5rem)]">
     <UiSurface
       density="comfortable"
       className="mx-auto max-w-[1300px] text-ui-body text-zinc-900 u-nums"
@@ -1177,33 +1224,24 @@ export default function AdminInvoicesPage() {
       <AdminCommandHeader
         title={tab === "create" ? invoiceFormTitle(editInvoice) : "Invoices"}
         icon={FileText}
-        actions={invoiceHeaderActions({ tab, builderPending, builderDirty, confirm, setEditInvoice, setTab, openCheckModal: () => setCheckModalOpen(true) })}
-        sections={tab === "list" ? INVOICE_SECTIONS : []}
+        actions={invoiceHeaderActions({ office, tab, builderPending, builderDirty, confirm, setEditInvoice, setTab, openNew, openCheckModal: () => setCheckModalOpen(true) })}
+        sections={tab === "list" ? sections : []}
         activeKey={section}
         onSectionChange={setSection}
         ariaLabel="Invoice sections"
       />
       {tab === "list" && (<>
-        <ZelleNoticesCard hidden={section !== "all"} showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
-        <CheckDepositsSection
-          section={section} adminFetch={adminFetch}
-          adminUpload={adminUpload}
-          showToast={showToast}
-          refreshKey={listRefreshKey}
-          modalOpen={checkModalOpen}
-          onCloseModal={() => setCheckModalOpen(false)}
-          onRefresh={handleDepositRefresh}
-          isMobile={isMobile}
-        />
+        {office && <>
+          <ZelleNoticesCard hidden={section !== "all"} showToast={showToast} refreshKey={noticesRefreshKey} onRefresh={handleZelleRefresh} />
+          <CheckDepositsSection section={section} adminFetch={adminFetch} adminUpload={adminUpload} showToast={showToast} refreshKey={listRefreshKey}
+            modalOpen={checkModalOpen} onCloseModal={() => setCheckModalOpen(false)} onRefresh={handleDepositRefresh} isMobile={isMobile} />
+        </>}
         {section === "dashboard" ? <ChartsTab path="/admin/invoices/charts" usual="6m" slides={invoiceSlides} /> : <InvoiceList
           section={section}
           showToast={showToast}
           onRefresh={handleInvoiceRefresh}
           refreshKey={listRefreshKey}
-          onEdit={(inv) => {
-            setEditInvoice(inv);
-            setTab("create");
-          }}
+          onEdit={(inv) => { setEditInvoice(inv); setTab("create"); }}
           isMobile={isMobile}
           promptResendId={promptResendId}
           onPromptResendHandled={() => setPromptResendId(null)}
@@ -1223,6 +1261,7 @@ export default function AdminInvoicesPage() {
           }}
           isMobile={isMobile}
           onStartOver={() => setBuilderRun((run) => run + 1)}
+          forCustomer={newFor}
           key={editInvoice?.id || `new-invoice-${builderRun}`}
         />
       )}
@@ -1772,7 +1811,7 @@ function InvoiceList({
   // (off-session saved-card charges are admin-only); the charge action only
   // renders for admin-role users, failing closed on missing/unknown role.
   // The "card on file" info badge stays visible to all staff.
-  const isAdminUser = getAdminUser()?.role === "admin";
+  const isAdminUser = useIsStaffAdmin();
   // `held`: these are last time's rows, and their buttons charge, refund and send, so they wait for the server's answer.
   const { list: { rows: invoices, total, held }, open: openList, read: readList, add: addToList, clear: clearList } =
     useLastCopy(invoiceListKey(buildInvoiceListParams({ section, customerFilterId })));
@@ -1897,11 +1936,17 @@ function InvoiceList({
       );
       return;
     }
+    // A technician's page holds one customer.
+    const elsewhere = (row) => !isAdminUser && String(row.customer_id) !== customerFilterId;
     setDeepLinkedInvoice((prev) =>
-      prev && String(prev.id) !== String(invoiceId) ? null : prev,
+      prev && (String(prev.id) !== String(invoiceId) || elsewhere(prev)) ? null : prev,
     );
     let cancelled = false;
-    adminFetch(`/admin/invoices/${encodeURIComponent(invoiceId)}`)
+    adminFetch(`/admin/invoices/${encodeURIComponent(invoiceId)}?full=1`)
+      .then((row) => {
+        if (elsewhere(row)) throw new Error("it is another customer's");
+        return row;
+      })
       .then((row) => {
         if (cancelled || !row?.id) return;
         // getById nests customer fields — flatten to the list-row shape
@@ -1926,7 +1971,7 @@ function InvoiceList({
     return () => {
       cancelled = true;
     };
-  }, [invoices, searchParams, deepLinkAttempt]);
+  }, [invoices, searchParams, deepLinkAttempt, isAdminUser, customerFilterId]);
   const toggleExpanded = (invoiceId) => {
     const isOpen = String(expanded) === String(invoiceId);
     const next = new URLSearchParams(searchParams);
@@ -2340,16 +2385,10 @@ function InvoiceList({
         value={query}
         onChange={(event) => setQuery(event.target.value)}
       />
-      {customerFilterId && (
+      {isAdminUser && customerFilterId && (
         <div className="mb-4 flex items-center justify-between gap-3 rounded-md border-hairline border-zinc-200 bg-white pl-4 text-ui-body">
           <span>One customer's invoices</span>
-          <TapButton
-            type="button"
-            onClick={clearCustomerFilter}
-            variant="ghost"
-          >
-            Show all
-          </TapButton>
+          <TapButton type="button" onClick={clearCustomerFilter} variant="ghost">Show all</TapButton>
         </div>
       )}
       {/* List */}
@@ -2418,7 +2457,7 @@ function InvoiceList({
                           <div className="mt-1 text-ui-body text-ink-secondary">
                             #{inv.invoice_number}
                           </div>
-                          {isAdminUser && invoicePaidSoFar(inv) > 0 && (
+                          {invoicePaidSoFar(inv) > 0 && (
                             <div
                               data-testid="invoice-row-part-payment"
                               className="mt-1 text-ui-body text-ink-secondary"
@@ -2472,7 +2511,7 @@ function InvoiceList({
                         <InvoiceTimeline invoice={inv} canCollect={canCollect} isAdmin={isAdminUser} onReleased={reload} showToast={showToast} />
                         {canCollect && inv.status !== "draft" && (
                           <FollowupPanel
-                            invoiceId={inv.id}
+                            invoiceId={inv.id} controlsFor={reminderControlsFor(isAdminUser, payerActions)}
                             showToast={showToast}
                           />
                         )}
@@ -2565,6 +2604,7 @@ function InvoiceList({
       {paymentModalInvoice && (
         <RecordPaymentModal
           invoice={paymentModalInvoice}
+          methods={paymentMethodsFor(isAdminUser)}
           partialPaymentsEnabled={partialPaymentsEnabled}
           onClose={() => setPaymentModalInvoice(null)}
           onRecorded={(msg, tone) => {
@@ -2907,7 +2947,7 @@ function useInvoiceFiles(invoiceId, showToast) {
   };
   return { attachments, load, readError, addFiles, fileRef, handleFiles };
 }
-function InvoiceFileList({ invoiceId, files, showToast }) {
+function InvoiceFileList({ invoiceId, files, readOnly, showToast }) {
   const { attachments, load, readError } = files;
   const [confirm, confirmDialog] = useConfirmDialog();
   const deletingIdRef = useRef(false);
@@ -2965,14 +3005,14 @@ function InvoiceFileList({ invoiceId, files, showToast }) {
             <span className="whitespace-nowrap text-ui-body text-ink-secondary">
               {formatFileSize(attachment.file_size_bytes)}
             </span>
-            <TapButton
+            {!readOnly && <TapButton
               onClick={() => deleteAttachment(attachment)}
               disabled={deletingId === attachment.id}
               aria-label={`Remove ${attachment.file_name}`}
               variant="ghost"
             >
               <Trash2 size={15} strokeWidth={2.2} />
-            </TapButton>
+            </TapButton>}
           </div>
         ))}
       </div>
@@ -2987,7 +3027,7 @@ function OpenInvoiceBody({ showToast, actions, children }) {
   const files = useInvoiceFiles(actions.inv.id, showToast);
   return (
     <>
-      <InvoiceRowActions {...actions} addFiles={files.addFiles} />
+      {!actions.can.readOnly && <InvoiceRowActions {...actions} addFiles={files.addFiles} />}
       <input
         id={`invoice-attachments-${actions.inv.id}`}
         name="invoice_attachments"
@@ -3000,7 +3040,7 @@ function OpenInvoiceBody({ showToast, actions, children }) {
       />
       <div className="px-4">
         {children}
-        <InvoiceFileList invoiceId={actions.inv.id} files={files} showToast={showToast} />
+        <InvoiceFileList invoiceId={actions.inv.id} files={files} readOnly={actions.can.readOnly} showToast={showToast} />
       </div>
     </>
   );
@@ -3814,8 +3854,13 @@ function invoicePaidSoFar(inv) {
   return Math.max(0, Number(inv.amount_paid) || 0);
 }
 
+const PAYMENT_METHODS = [["cash", "Cash"], ["check", "Check"], ["zelle", "Zelle"], ["venmo", "Venmo"], ["paypal", "PayPal"], ["other", "Other"]];
+// A technician takes cash or a check.
+const paymentMethodsFor = (isAdminUser) => (isAdminUser ? PAYMENT_METHODS : PAYMENT_METHODS.slice(0, 2));
+
 function RecordPaymentModal({
   invoice,
+  methods,
   partialPaymentsEnabled = false,
   onClose,
   onRecorded,
@@ -3931,6 +3976,8 @@ function RecordPaymentModal({
             amount: partialPaymentsEnabled ? typedCents / 100 : undefined,
             // The amount owed this page showed: a repeat of the same submit meets a smaller amount owed and is refused, not booked twice.
             owedSeen: partialPaymentsEnabled ? owedCents / 100 : undefined,
+            // Read for a technician, who records the whole balance at the amount this box showed.
+            totalSeen: owedCents / 100,
           }),
         },
       );
@@ -3999,12 +4046,7 @@ function RecordPaymentModal({
         )}
         <div className="text-ui-body font-medium text-zinc-900">Payment method</div>
         <div role="group" aria-label="Payment method" className="grid grid-cols-3 gap-2">
-          {methodChoice("cash", "Cash")}
-          {methodChoice("check", "Check")}
-          {methodChoice("zelle", "Zelle")}
-          {methodChoice("venmo", "Venmo")}
-          {methodChoice("paypal", "PayPal")}
-          {methodChoice("other", "Other")}
+          {methods.map(([key, label]) => methodChoice(key, label))}
         </div>
         <Field label={<>{referenceLabel}</>} className="min-w-0">
           <Input
@@ -4281,7 +4323,7 @@ function AnnualPrepayModal({
     let alive = true;
     setReadError("");
     setLoading(true);
-    adminFetch(`/admin/invoices/${invoice.id}`)
+    adminFetch(`/admin/invoices/${invoice.id}?full=1`)
       .then((data) => {
         if (!alive) return;
         const term = data?.annual_prepay;
@@ -4785,6 +4827,12 @@ function PaymentPlanModal({
   );
 }
 
+// A bill with a line for a home a technician does not visit is refused when saved (server/services/tech-invoices.js): said first.
+const namesOtherHome = (invoice, homes) => (invoice?.line_items || []).some((line) => line.property_id && !homes.some(({ id }) => id === line.property_id));
+
+// The note that ties a bill to its estimate is not on a technician's copy, so their form has no Notes box for that bill.
+const UnlessNotesLocked = ({ invoice, children }) => (invoice?.notes_locked ? null : children);
+
 // ── Create Invoice ──
 function CreateInvoice({
   showToast: reportToast,
@@ -4793,7 +4841,7 @@ function CreateInvoice({
   isMobile,
   onPendingChange,
   onDirtyChange,
-  onStartOver,
+  onStartOver, forCustomer,
 }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const [discountsLoading, setDiscountsLoading] = useState(true);
@@ -4909,7 +4957,8 @@ function CreateInvoice({
     unit_price: 0,
   });
   const [customerQuery, setCustomerQuery] = useState("");
-  const [selectedCustomer, setSelectedCustomer] = useState(null);
+  const office = useIsStaffAdmin();
+  const [selectedCustomer, setSelectedCustomer] = useState(forCustomer);
   const [serviceRecords, setServiceRecords] = useState([]);
   const [selectedService, setSelectedService] = useState(null);
   const [serviceDate, setServiceDate] = useState(defaultServiceDate);
@@ -5169,15 +5218,15 @@ function CreateInvoice({
     setCustomerProperties([]);
     setPropertiesError("");
     if (!customerIdForProperties) return;
-    adminFetch(
-      "/admin/invoices/customers/" + customerIdForProperties + "/properties",
-    )
+    // A technician's read leaves out the homes off their route.
+    adminFetch(`/admin/${office ? "invoices/customers" : "customers"}/${customerIdForProperties}/properties`)
       .then((data) => {
         if (!alive) return;
         const properties = Array.isArray(data?.properties)
           ? data.properties
           : [];
         setCustomerProperties(properties);
+        if (!office && namesOtherHome(editInvoice, properties)) setActionError("This invoice charges for a home off your route. Ask the office to edit it.");
         // Edit mode never rewrites the loaded lines (the save's dirty check
         // compares them to the stored baseline) and defaults nothing.
         if (properties.length < 2 || editMode) return;
@@ -5231,13 +5280,9 @@ function CreateInvoice({
     }
     setServiceSearchLoading(true);
     const timer = setTimeout(() => {
-      adminFetch(
-        "/admin/services?search=" +
-          encodeURIComponent(query) +
-          "&is_active=true&picker=1&limit=10",
-      )
-        .then((data) => {
-          if (alive) setServiceResults(data.services || []);
+      searchInvoiceServices(query, office)
+        .then((services) => {
+          if (alive) setServiceResults(services);
         })
         .catch((error) => {
           if (alive)
@@ -5253,7 +5298,7 @@ function CreateInvoice({
       alive = false;
       clearTimeout(timer);
     };
-  }, [serviceSearchIdx, lineItems, serviceSearchAttempt]);
+  }, [serviceSearchIdx, lineItems, serviceSearchAttempt, office]);
   // GitHub review round 1 P1 (PR #4659): stamps service_key/service_category
   // onto the picked line — the SAME two fields a scheduled-service
   // invoice line already snapshots (buildScheduledServiceInvoiceLines,
@@ -6071,7 +6116,7 @@ function CreateInvoice({
           // resend on a delivered row duplicates customer comms.
           let persisted = null;
           try {
-            persisted = await adminFetch(`/admin/invoices/${invoice.id}`);
+            persisted = await adminFetch(`/admin/invoices/${invoice.id}?full=1`);
           } catch {
             persisted = null;
           }
@@ -6207,6 +6252,7 @@ function CreateInvoice({
         notes: notes || null,
         email_message: emailMessage || null,
         due_date: dueDate,
+        edit_version: editInvoice.updated_at, // what this form was opened on: a technician's save is held to it
       };
       // Only send line_items when they actually changed. An unchanged save
       // (e.g. due-date only) skips the server retotal, so a draft that carries
@@ -6345,7 +6391,7 @@ function CreateInvoice({
       // still unsent; anything else re-offers a resend on a delivered row.
       let persisted = null;
       try {
-        persisted = await adminFetch(`/admin/invoices/${pInv.id}`);
+        persisted = await adminFetch(`/admin/invoices/${pInv.id}?full=1`);
       } catch {
         persisted = null;
       }
@@ -6385,7 +6431,7 @@ function CreateInvoice({
     // hide a live scheduled send that will text the customer.
     let persisted = null;
     try {
-      persisted = await adminFetch(`/admin/invoices/${pInv.id}`);
+      persisted = await adminFetch(`/admin/invoices/${pInv.id}?full=1`);
     } catch {
       persisted = null;
     }
@@ -6551,14 +6597,14 @@ function CreateInvoice({
                 <div className="text-ui-body text-ink-secondary">{formatPhone(selectedCustomer.phone)}</div>
               </div>
               {!editMode && (
-                <TapButton
+                <OfficeOnly><TapButton
                   onClick={changeCustomer}
                   variant="ghost"
                   aria-label="Clear selected customer"
                   disabled={builderBusy}
                 >
                   Change
-                </TapButton>
+                </TapButton></OfficeOnly>
               )}
             </div>
           ) : (
@@ -7296,7 +7342,7 @@ function CreateInvoice({
             }}
           >
             {aiSummaryEnabled && linkedServiceRecordId && (
-              <div
+              <OfficeOnly><div
                 style={{
                   display: "flex",
                   flexWrap: "wrap",
@@ -7324,15 +7370,15 @@ function CreateInvoice({
                 ].map(({ key, label }) => (
                   <SwitchRow key={key} label={label} checked={aiSources[key]} disabled={builderBusy} onChange={(on) => setAiSources((prev) => ({ ...prev, [key]: on }))} />
                 ))}
-              </div>
+              </div></OfficeOnly>
             )}
-            <BoxWithTools value={notes} busy={aiNotesLoading} tools={<>
-              <AiWriteButton
+            <UnlessNotesLocked invoice={editInvoice}><BoxWithTools value={notes} busy={aiNotesLoading} tools={<>
+              <OfficeOnly><AiWriteButton
                 disabled={builderBusy || dictationPending}
                 loading={aiNotesLoading}
                 onClick={handleWriteNotesWithAI}
                 title={notes.trim() ? "Rewrite with AI" : "Write with AI"}
-              />
+              /></OfficeOnly>
               <DictationButton
                 dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
                 disabled={builderBusy}
@@ -7353,7 +7399,7 @@ function CreateInvoice({
                   disabled={builderBusy}
                 />
               </Field>
-            </BoxWithTools>{" "}
+            </BoxWithTools></UnlessNotesLocked>{" "}
           </div>{" "}
           {emailMessageEnabled && (
             <div
@@ -7362,12 +7408,12 @@ function CreateInvoice({
               }}
             >
               <BoxWithTools value={emailMessage} busy={aiMessageLoading} tools={<>
-                <AiWriteButton
+                <OfficeOnly><AiWriteButton
                   disabled={builderBusy || dictationPending}
                   loading={aiMessageLoading}
                   onClick={handleWriteThankYouWithAI}
                   title={emailMessage.trim() ? "Rewrite with AI" : "Write with AI"}
-                />
+                /></OfficeOnly>
                 <DictationButton
                   dictationContext={{ customerId: selectedCustomer?.id || editInvoice?.customer_id }}
                   disabled={builderBusy}
@@ -7479,7 +7525,7 @@ function CreateInvoice({
             )}
           </div>{" "}
           {!editMode && (
-            <div
+            <OfficeOnly><div
               style={{
                 marginBottom: 16,
                 opacity: sendTiming !== "draft" ? 1 : 0.5,
@@ -7525,7 +7571,7 @@ function CreateInvoice({
                   )}
                 </div>
               )}
-            </div>
+            </div></OfficeOnly>
           )}{" "}
         </Card>{" "}
       </div>{" "}
@@ -7813,7 +7859,26 @@ const FOLLOWUP_STATUS_WORDS = { paused: "Paused", stopped: "Stopped", completed:
 // A reason the system stored as a code reads as words; one the office typed stays as typed.
 const reminderReason = (reason) => (/^[a-z]+(_[a-z]+)+(:\S+)?$/.test(reason) ? reason.replace(/:.*/, "").replaceAll("_", " ") : reason);
 const ASK_REASON = { input: "Reason (optional)", optional: true };
-function FollowupPanel({ invoiceId, showToast }) {
+// The panel's buttons by state. Stopping reminders, and sending one now, is the office's.
+const RESUME_CONTROLS = [
+  { control: "resume", label: "Resume", message: "Resume the reminders for this invoice? One that is due goes out on the next run." },
+  { control: "send-now", label: "Send now", office: true },
+];
+const REMINDER_CONTROLS = {
+  active: [
+    { control: "send-now", label: "Send next now", office: true },
+    { control: "pause", label: "Pause", asksReason: true, message: "Pause the reminders for this invoice? None go out until you tap Resume." },
+    { control: "stop", label: "Stop", office: true, asksReason: true, variant: "ghost", message: "Stop the reminders for this invoice? You can’t turn them back on here. Use Pause to hold them for now." },
+  ],
+  paused: RESUME_CONTROLS,
+  autopay_hold: RESUME_CONTROLS,
+};
+// What a person may press in the panel: `own` for this invoice's reminders, `combined` for the customer's.
+const reminderControlsFor = (isAdminUser, { readOnly }) => ({
+  own: (status) => (readOnly ? [] : (REMINDER_CONTROLS[status] || []).filter((control) => isAdminUser || !control.office)),
+  combined: (schedule) => (readOnly ? [] : combinedReminderControls(schedule)),
+});
+function FollowupPanel({ invoiceId, controlsFor, showToast }) {
   const [confirm, confirmDialog] = useConfirmDialog();
   const busyRef = useRef(false);
   const loadSeqRef = useRef(0);
@@ -7909,22 +7974,18 @@ function FollowupPanel({ invoiceId, showToast }) {
   const steps = data.steps || [];
   const nextStep = seq ? steps[seq.step_index] : null;
   const combinedSummary = combinedReminderSummary(data.customerSchedule);
-  const combinedControls = combinedReminderControls(data.customerSchedule);
   const sendNowPlan = followupSendNowPlan(data);
   if (!seq && !combinedSummary) return null;
-  const askThenAct = async (path, message, confirmLabel) => {
-    const reason = await confirm(message, { ...ASK_REASON, confirmLabel });
-    if (reason !== null) act(path, { reason });
-  };
   const sendNow = async () => {
     if (await confirm(sendNowPlan.confirmText, { confirmLabel: "Send now" }))
       act("send-now", sendNowPlan.body);
   };
-  const askThenActCombined = async ({ control, label, message, asksReason }) => {
+  const askThen = async (run, { control, label, message, asksReason }) => {
     const answer = await confirm(message, { ...(asksReason && ASK_REASON), confirmLabel: label });
     if (answer === null || answer === false) return;
-    actCombined(data.customerSchedule.customerId, control, asksReason ? { reason: answer } : undefined);
+    run(control, asksReason ? { reason: answer } : undefined);
   };
+  const runCombined = (control, body) => actCombined(data.customerSchedule.customerId, control, body);
   return (
     <RowPanel
       title="Reminders"
@@ -7981,41 +8042,18 @@ function FollowupPanel({ invoiceId, showToast }) {
           )}
         </div>
       )}
-      {status === "active" && (
-        <div className="u-mobile-slider u-action-row flex gap-2">
-          <TapButton disabled={busy} onClick={sendNow}>
-            Send next now
+      <div className="u-mobile-slider u-action-row flex gap-2">
+        {controlsFor.own(status).map((control) => (
+          <TapButton key={control.control} disabled={busy} variant={control.variant} onClick={() => (control.control === "send-now" ? sendNow() : askThen(act, control))}>
+            {control.label}
           </TapButton>
-          <TapButton
-            disabled={busy}
-            onClick={() => askThenAct("pause", "Pause the reminders for this invoice? None go out until you tap Resume.", "Pause")}
-          >
-            Pause
-          </TapButton>
-          <TapButton
-            disabled={busy}
-            onClick={() => askThenAct("stop", "Stop the reminders for this invoice? You can’t turn them back on here. Use Pause to hold them for now.", "Stop")}
-            variant="ghost"
-          >
-            Stop
-          </TapButton>
-        </div>
-      )}
-      {(status === "paused" || status === "autopay_hold") && (
-        <div className="grid grid-cols-2 gap-2 md:max-w-md">
-          <TapButton disabled={busy} onClick={() => act("resume")}>
-            Resume
-          </TapButton>
-          <TapButton disabled={busy} onClick={sendNow}>
-            Send now
-          </TapButton>
-        </div>
-      )}
-      {combinedControls.map((control) => (
+        ))}
+      </div>
+      {controlsFor.combined(data.customerSchedule).map((control) => (
         <TapButton
           key={control.control}
           disabled={busy}
-          onClick={() => askThenActCombined(control)}
+          onClick={() => askThen(runCombined, control)}
           className="w-full md:w-auto"
         >
           {control.label}

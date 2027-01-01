@@ -19,10 +19,17 @@ describe('what a sheet starts with', () => {
   test('among the service’s own, one with a blog post leads', () => {
     expect(suggestedTipId(library({ groups: [{ id: 'for_service', tips: [tip('trench'), tip('prune')] }] }))).toBe('prune');
   });
-  test('an interesting tip leads, then the service’s own; once sent it waits behind every other', () => {
-    const groups = [{ id: 'for_service', tips: [tip('trench')] }, { id: 'tree_shrub', tips: [tip('mulch'), tip('moss', { hook: 'myth' })] }];
-    expect(suggestedTipId(library({ groups }))).toBe('moss');
-    expect(suggestedTipId(library({ groups, lastSent: { moss: '2026-12-01' } }))).toBe('trench');
+  test('the service’s own lead an interesting tip for the whole line, which waits its turn (owner 2026-12-31)', () => {
+    const groups = [{ id: 'for_service', tips: [tip('trench'), tip('myth', { hook: 'myth' })] }, { id: 'tree_shrub', tips: [tip('mulch'), tip('moss', { hook: 'myth' })] }];
+    expect(suggestedTipId(library({ groups }))).toBe('myth');
+    expect(suggestedTipId(library({ groups, lastSent: { myth: '2026-12-01' } }))).toBe('trench');
+    expect(suggestedTipId(library({ groups, lastSent: { myth: '2026-12-01', trench: '2026-12-02' } }))).toBe('moss');
+  });
+  test('off a pest visit the post is one of the service’s own while it has any, even after all were sent', () => {
+    const groups = [{ id: 'for_service', tips: [tip('females')] }, { id: 'lighting', tips: [tip('porch')] }];
+    const blogPosts = { females: { url: '/mosquito' }, porch: { url: '/spiders' } };
+    expect(suggestedPost(library({ line: 'mosquito', groups, blogPosts, lastSentPosts: { '/mosquito': '2026-12-01' } }))).toEqual({ url: '/mosquito' });
+    expect(suggestedPost(library({ line: 'pest', groups, blogPosts, lastSentPosts: { '/mosquito': '2026-12-01' } }))).toEqual({ url: '/spiders' });
   });
   test('a lawn visit keeps the server’s order, which ranks by today’s findings', () => {
     const groups = [{ id: 'lawn', tips: [tip('webworm'), tip('cool', { hook: 'surprise' })] }];
@@ -47,6 +54,19 @@ describe('what a sheet starts with', () => {
     expect(next({ '/a': '2026-11-01' })).toBe('/b');
     expect(next({ '/a': '2026-11-01', '/b': '2026-12-15' })).toBe('/a');
     expect(next({ '/a': '2026-12-15', '/b': '2026-11-01' })).toBe('/b');
+  });
+  test('a visit sold for one pest starts with its own tip and post, never another pest’s', () => {
+    const groups = [{ id: 'for_service', tips: [tip('bait')] }, { id: 'lighting', tips: [tip('spider', { hook: 'myth' })] }];
+    const general = library({ line: 'pest', groups, blogPosts: { spider: { id: 'post-spider' } } });
+    expect([suggestedTipId(general), suggestedPost(general)]).toEqual(['spider', { id: 'post-spider' }]);
+    const roach = { ...general, ownTipsOnly: true };
+    expect([suggestedTipId(roach), suggestedPost(roach)]).toEqual(['bait', null]);
+    expect(suggestedPost({ ...roach, blogPosts: { bait: { id: 'post-roach' }, spider: { id: 'post-spider' } } })).toEqual({ id: 'post-roach' });
+  });
+  test('a tip that speaks of the roach bait waits until gel bait is on the visit', () => {
+    const roach = library({ line: 'pest', ownTipsOnly: true, blogPosts: {}, groups: [{ id: 'for_service', tips: [tip('bait', { needsBait: true }), tip('boxes')] }] });
+    expect(suggestedTipId(roach)).toBe('boxes');
+    expect(suggestedTipId(roach, { gelBait: true })).toBe('bait');
   });
   test('no library, nothing', () => {
     expect([suggestedTipId(null), suggestedPost(null)]).toEqual(['', null]);

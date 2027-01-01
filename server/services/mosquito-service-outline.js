@@ -176,12 +176,12 @@ const MOSQUITO_COPY = Object.freeze({
 });
 
 // The product list: catalog rows read by name at build time (decision D1-B, as on the lawn and pest outlines), never a
-// typed-in name. The barrier is the plan's rotation (owner 2026-12-25, mosquito-rotation.js): Suspend PolyZone with Tekko Pro first, then
-// LESCO Crosscheck Plus and PolyZone in turn, so all three print in the barrier step. The dunk and station rows print only when the estimate's program row holds that
+// typed-in name. The barrier is the plan's rotation (owner 2026-12-31, mosquito-rotation.js): Adjourn SC with Tekko Pro first, then
+// LESCO Crosscheck Plus, or Adjourn too soon after bifenthrin, so all three print in the barrier step. The dunk and station rows print only when the estimate's program row holds that
 // add-on. Left off: Scion (off the card, D7),
 // Tekko Trio (indoor-only, owner 2026-10-01), Bifen I/T and Talstar P (inactive), Cyzmic CS, Altosid.
 const MOSQUITO_PRODUCTS = Object.freeze([
-  { step: 'insects', names: ['Suspend Polyzone'] },
+  { step: 'insects', names: ['Adjourn SC'] },
   { step: 'insects', names: ['Tekko Pro IGR'] },
   { step: 'insects', names: ['LESCO Crosscheck Plus'] },
   { step: 'spots', names: ['Summit Mosquito Dunk Tablets'], addOn: 'dunks' },

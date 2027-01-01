@@ -41,7 +41,7 @@ const {
   notifyInboundCallScreenPop,
   notifyInboundCallEnded,
   clearLabeledCall,
-  _test: { deriveUnansweredTexts, pickFiveBestSlots },
+  _test: { leadPlace, deriveUnansweredTexts, pickFiveBestSlots },
 } = require('../services/call-screen-pop');
 
 const CALL_ID = '11111111-1111-4111-8111-111111111111';
@@ -119,6 +119,20 @@ describe('GATE_CALL_SCREEN_POP dark-by-default and admin-only isolation', () => 
     expect(active.status).toBe(403);
     const detail = await getJson(`/api/admin/call-screen-pop/${CALL_ID}`);
     expect(detail.status).toBe(403);
+    expect(mockDb).not.toHaveBeenCalled();
+  });
+
+  test('/times is closed while dark and to technicians, and needs a real point', async () => {
+    const at = '/api/admin/call-screen-pop/times';
+    expect((await getJson(`${at}?lat=27.58&lng=-82.42`)).status).toBe(404);
+    process.env.GATE_CALL_SCREEN_POP = 'true';
+    expect((await getJson(at)).status).toBe(400);
+    expect((await getJson(`${at}?lat=abc&lng=-82.42`)).status).toBe(400);
+    expect((await getJson(`${at}?leadId=1`)).status).toBe(400);
+    expect((await getJson(`${at}?lat=27.58&lng=-82.42&serviceId=1`)).status).toBe(400);
+    expect(await getJson(`${at}?lat=0&lng=0`)).toEqual({ status: 200, body: { ok: true, best_slots: [] } });
+    mockRole.role = 'technician';
+    expect((await getJson(`${at}?lat=27.58&lng=-82.42`)).status).toBe(403);
     expect(mockDb).not.toHaveBeenCalled();
   });
 
@@ -272,6 +286,18 @@ describe('a call labeled spam or a wrong number', () => {
   test('sends nothing while the gate is off', async () => {
     delete process.env.GATE_CALL_SCREEN_POP;
     expect(await cleared('spam')).toEqual([]);
+  });
+});
+
+describe("an open lead's address", () => {
+  test.each([
+    ['100 Example Ct', '100 Example Ct'],
+    ['100 Example Ct, Parrish, FL 34219, USA', '100 Example Ct'],
+    ['100 Example Ct, FL 34219', '100 Example Ct'],
+    ['100 Example Ct, Unit 4, parrish, FL', '100 Example Ct, Unit 4'],
+    [null, ''],
+  ])('%s keeps its street and unit only', (address, line1) => {
+    expect(leadPlace({ address, city: 'Parrish', zip: '34219' })).toEqual({ line1, city: 'Parrish', state: 'FL', zip: '34219' });
   });
 });
 

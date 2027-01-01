@@ -23,6 +23,18 @@ vi.mock('../../lib/adminAuth', () => ({
 }));
 
 const navGuardMock = { allow: true };
+// Google's suggestions are not in a test: typing, then the Pick button stands in for tapping one.
+vi.mock('../AddressAutocomplete', () => ({
+  default: ({ value, onChange, onSelect, id, geocodeOnBlur = true }) => (
+    <>
+      {/* The real box looks the text up again on blur unless told not to, and that answer has no unit. */}
+      <input id={id} value={value} onChange={(e) => onChange(e.target.value)} onBlur={() => geocodeOnBlur && onSelect({ line1: '100 Example Ct', line2: '', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 })} />
+      <button type="button" onClick={() => onSelect({ line1: '100 Example Ct', line2: '', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 })}>Pick</button>
+      <button type="button" onClick={() => onSelect({ line1: '100 Example Ct', line2: 'Unit 4', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 })}>Pick unit</button>
+    </>
+  ),
+}));
+
 vi.mock('../../lib/navigation-guard', () => ({
   confirmLeaveIfGuarded: vi.fn(() => navGuardMock.allow),
 }));
@@ -80,6 +92,8 @@ function renderPop({ initialUrl = '/admin/dispatch', isMobile = false } = {}) {
     </MemoryRouter>,
   );
 }
+
+const LEAD_CALL = { call_id: 'lead-1', state: 'live', started_at: '2035-01-02T15:00:00Z', caller_type: 'lead', caller_name: 'Sample Lead', lead: { id: 'l-1', name: 'Sample Lead', address: '200 Example Way, Parrish, 34219' } };
 
 describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
   const originalFetch = global.fetch;
@@ -283,7 +297,7 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
 
     const endedDrawer = await screen.findByTestId('call-screen-pop-drawer');
     expect(await within(endedDrawer).findByText('Call ended')).toBeInTheDocument();
-    expect(screen.getByRole('button', { name: 'Enter address to see 5 best slots' })).toBeInTheDocument();
+    expect(screen.getByLabelText('Address')).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Book' })).toBeInTheDocument();
     // callPop query param stripped cleanly
     expect(screen.getByTestId('current-url').textContent).toBe('/admin/schedule');
@@ -353,7 +367,7 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     renderPop();
     expect(await screen.findByText('First call checklist')).toBeInTheDocument();
     const facts = [...screen.getByTestId('call-screen-pop-facts').querySelectorAll('.schedule-status-item')];
-    expect(facts.slice(1).map((el) => el.textContent)).toEqual(['+19415550101', 'Google Business, Parrish']);
+    expect(facts.slice(1).map((el) => el.textContent)).toEqual(['(941) 555-0101', 'Google Business, Parrish']);
     expect(facts[1].querySelector('img')).toHaveAttribute('src', expect.stringContaining('google-business-profile'));
     expect(within(screen.getByTestId('call-screen-pop-drawer')).getByText('Google Business, Parrish')).toBeInTheDocument();
   });
@@ -677,5 +691,138 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
       await pass(MIN + 10 * 1000);
       expect(bar()).toBeNull();
     });
+  });
+
+  it("finds a new caller's best times at the picked address, and books and quotes with it", async () => {
+    const call = { call_id: 'new-1', state: 'live', started_at: '2035-01-02T15:00:00Z', caller_type: 'new', caller_name: '+19415550101', caller_phone: '+19415550101' };
+    let timesOk = false;
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/times?')) return { ok: timesOk, json: async () => ({ best_slots: EXISTING_DETAIL.best_slots }) };
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [call] }) };
+      return { ok: true, json: async () => ({ enabled: true, call }) };
+    });
+    renderPop({ isMobile: true });
+    fireEvent.click(await screen.findByRole('button', { name: 'Pick' }));
+    expect(screen.getByLabelText('Address')).toHaveValue('100 Example Ct, Parrish, 34219');
+    timesOk = true;
+    fireEvent.click(await screen.findByRole('button', { name: 'Retry' }));
+    expect(await screen.findAllByTestId('screen-pop-slot')).toHaveLength(2);
+    expect(global.fetch.mock.calls.filter(([url]) => url.includes('/times?')).at(-1)[0]).toContain('lat=27.58&lng=-82.42');
+
+    // Changing the address takes the old address's times away.
+    fireEvent.change(screen.getByLabelText('Address'), { target: { value: '200' } });
+    expect(screen.queryByTestId('screen-pop-slot')).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Pick' }));
+    fireEvent.click((await screen.findAllByTestId('screen-pop-slot'))[0]);
+    const booked = new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]);
+    expect(Object.fromEntries(booked)).toMatchObject({ book: '1', date: '2035-01-03', windowStart: '09:00', line1: '100 Example Ct', city: 'Parrish', zip: '34219', lat: '27.58', lng: '-82.42' });
+
+    // The card was only minimized, so the address is still there.
+    fireEvent.click(screen.getByRole('button', { name: 'Open call' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Quote' }));
+    const quoted = new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]);
+    expect(Object.fromEntries(quoted)).toEqual({ tab: 'new', customerPhone: '+19415550101', address: '100 Example Ct, Parrish, 34219' });
+  });
+
+  it("searches an open lead's own address as the card opens, and says so when it is not placed", async () => {
+    const call = LEAD_CALL;
+    let address = null;
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/times?')) return { ok: true, json: async () => ({ address, best_slots: address ? EXISTING_DETAIL.best_slots : [] }) };
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [call] }) };
+      return { ok: true, json: async () => ({ enabled: true, call }) };
+    });
+    renderPop();
+    expect(await screen.findByText('Pick this address from the list.')).toBeInTheDocument();
+    expect(screen.getByLabelText('Address')).toHaveValue('200 Example Way, Parrish, 34219');
+    cleanup();
+
+    address = { line1: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 };
+    renderPop();
+    fireEvent.click((await screen.findAllByTestId('screen-pop-slot'))[0]);
+    const booked = new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]);
+    expect(booked.get('line1')).toBe('200 Example Way');
+    expect(booked.get('techId')).toBeNull();
+  });
+
+  it('holds the space of five times while they load, so the card does not move', async () => {
+    const call = LEAD_CALL;
+    let answer;
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/times?')) return new Promise((resolve) => { answer = resolve; });
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [call] }) };
+      return { ok: true, json: async () => ({ enabled: true, call }) };
+    });
+    renderPop();
+    expect((await screen.findByRole('status', { name: 'Finding times' })).children).toHaveLength(5);
+    expect(screen.getByRole('button', { name: 'Book' })).toBeEnabled();
+    answer({ ok: true, json: async () => ({ address: null, best_slots: [] }) });
+    expect(await screen.findByText('Pick this address from the list.')).toBeInTheDocument();
+    expect(screen.queryByRole('status', { name: 'Finding times' })).toBeNull();
+  });
+
+  it('keeps the picked unit, and the times, when staff leave the address box', async () => {
+    const call = { ...LEAD_CALL, lead: null, caller_type: 'new' };
+    let searches = 0;
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/times?')) { searches += 1; return { ok: true, json: async () => ({ best_slots: EXISTING_DETAIL.best_slots }) }; }
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [call] }) };
+      return { ok: true, json: async () => ({ enabled: true, call }) };
+    });
+    renderPop();
+    fireEvent.click(await screen.findByRole('button', { name: 'Pick unit' }));
+    await screen.findAllByTestId('screen-pop-slot');
+    fireEvent.blur(screen.getByLabelText('Address'));
+    expect(screen.getByLabelText('Address')).toHaveValue('100 Example Ct Unit 4, Parrish, 34219');
+    expect(searches).toBe(1);
+    fireEvent.click((await screen.findAllByTestId('screen-pop-slot'))[0]);
+    expect(new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]).get('line1')).toBe('100 Example Ct Unit 4');
+  });
+
+  it('searches again for the picked service, books with it, and drops it with the X', async () => {
+    const service = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Rodent Exclusion Service' };
+    const searches = [];
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/admin/services?')) return { ok: true, json: async () => ({ services: [service] }) };
+      if (url.includes('/times?')) {
+        searches.push(Object.fromEntries(new URLSearchParams(url.split('?')[1])));
+        return { ok: true, json: async () => ({ address: { line1: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 }, best_slots: EXISTING_DETAIL.best_slots }) };
+      }
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [LEAD_CALL] }) };
+      return { ok: true, json: async () => ({ enabled: true, call: LEAD_CALL }) };
+    });
+    renderPop();
+    await screen.findAllByTestId('screen-pop-slot');
+    const pickService = async () => {
+      fireEvent.change(screen.getByLabelText('Service'), { target: { value: 'rodent' } });
+      fireEvent.click(await screen.findByRole('button', { name: service.name }));
+    };
+    await pickService();
+    await screen.findAllByTestId('screen-pop-slot');
+    fireEvent.click(screen.getByRole('button', { name: 'Remove service' }));
+    await screen.findAllByTestId('screen-pop-slot');
+    const point = { lat: '27.58', lng: '-82.42' };
+    expect(searches).toEqual([{ leadId: LEAD_CALL.lead.id }, { ...point, serviceId: service.id }, point]);
+
+    await pickService();
+    // A new address keeps the service and searches for it.
+    fireEvent.click(screen.getByRole('button', { name: 'Pick' }));
+    expect(searches.at(-1)).toEqual({ ...point, serviceId: service.id });
+    fireEvent.click((await screen.findAllByTestId('screen-pop-slot'))[0]);
+    const booked = new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]);
+    expect(booked.get('service')).toBe(service.name);
+    expect(booked.get('techId')).toBeNull();
+  });
+
+  it('says so when services do not load', async () => {
+    const call = { ...LEAD_CALL, lead: null, caller_type: 'new' };
+    global.fetch = vi.fn(async (url) => {
+      if (url.includes('/admin/services?')) return { ok: false, json: async () => ({}) };
+      if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [call] }) };
+      return { ok: true, json: async () => ({ enabled: true, call }) };
+    });
+    renderPop();
+    fireEvent.change(await screen.findByLabelText('Service'), { target: { value: 'rodent' } });
+    expect(await screen.findByRole('alert')).toHaveTextContent('Services could not be loaded');
   });
 });

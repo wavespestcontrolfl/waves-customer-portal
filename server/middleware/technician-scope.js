@@ -198,6 +198,12 @@ const TECHNICIAN_ALLOW_LIST = [
   // Billing by a technician whose Can handle billing switch is on (GATE_TECH_BILLING, owner 2026-12-22): the
   // routes check the switch and that the invoice's customer is on their route (tech-billing.js).
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices\/[^/]+\/(record-payment|void)$/ },
+  // The Invoices page of one customer on their route (owner 2026-12-30): list, create, edit, send, schedule, receipt, files and reminders (tech-invoices.js).
+  { bucket: 'own-visits', methods: READ, pattern: /^\/api\/admin\/invoices(\/[^/]+\/(recipients|followup|attachments|attachments\/[^/]+\/url)|\/service-records\/[^/]+)?$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/invoices(\/[^/]+\/(send|schedule-send|send-receipt|attachments|followup\/(pause|resume)))?$/ },
+  { bucket: 'own-visits', methods: ['PUT'], pattern: /^\/api\/admin\/invoices\/[^/]+$/ },
+  { bucket: 'own-visits', methods: ['DELETE'], pattern: /^\/api\/admin\/invoices\/[^/]+\/attachments\/[^/]+$/ },
+  { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/customers\/[^/]+\/dunning-schedule\/(pause|resume)$/ },
   { bucket: 'own-visits', methods: ['POST'], pattern: /^\/api\/admin\/pricing-config\/(estimate|quick-quote)$/ },
   // Job costs (/api/admin/job-costs) are not on the list (owner 2026-10-03,
   // "narrow"): per-job cost and margin data is the owner's.
@@ -317,11 +323,13 @@ const TECHNICIAN_ALLOW_LIST = [
   // lost or retired stays an admin write on the alert.
   { bucket: 'own-truck', methods: ['GET', 'HEAD', 'POST'], pattern: /^\/api\/tech\/truck-check$/ },
   { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-check\/photos$/ },
+  // The insurance card of the login's own truck, and no other company file (services/truck-insurance.js, owner 2026-12-31).
+  { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-check\/insurance$/ },
   // The Truck page: the route gives a technician only their own truck and visits. /ready is how many SiteOne orders wait, a number.
   { bucket: 'own-truck', methods: READ, pattern: /^\/api\/tech\/truck-day(\/ready)?$/ },
   // Its Count, Find gas and Add stop: the route acts on the login's own truck and day, whatever the request names (tech-truck-day.js).
   // Picked up says an order the page shows them was collected.
-  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(count|gas|stops|picked-up)$/ },
+  { bucket: 'own-truck', methods: ['POST'], pattern: /^\/api\/tech\/truck-day\/(count|gas|stops|stops\/preview|picked-up)$/ },
   // Sprayer calibration stays admin-only for now (owner 2026-10-03: not set
   // up yet; revisit when it is).
 ];

@@ -2968,15 +2968,15 @@
   "mosquito": {
     "name": "Mosquito Control Protocol",
     "notes": [
-      "Dump and drain, larvicide, then one barrier tank: Suspend PolyZone + Tekko Pro by mist blower. No fogger, no ULV: the bifenthrin and Fendona labels ban ULV and thermal fog for residuals.",
-      "Monthly and seasonal plans take turns (owner 2026-12-25): the first visit is PolyZone + Tekko Pro, then Crosscheck alone and PolyZone alone, 1 gallon per 1,000 sq ft. The app picks from the products logged at the home: 28 days after any bifenthrin, 21 days after PolyZone, else no spray. A callback within 28 days of bifenthrin is PolyZone alone, or no spray.",
+      "Dump and drain, larvicide, then one barrier tank: Adjourn SC + Tekko Pro by mist blower. No fogger, no ULV: the bifenthrin and Fendona labels ban ULV and thermal fog for residuals.",
+      "Monthly and seasonal plans (owner 2026-12-31): the first visit is Adjourn + Tekko Pro, then Crosscheck alone each visit, 1 gallon per 1,000 sq ft. Any bifenthrin at the home in the last 28 days: Adjourn alone, 21 days after the last Adjourn or PolyZone, else no spray. The app picks from the products logged at the home. A callback within 28 days of bifenthrin is Adjourn alone, or no spray.",
       "Stay 25 ft from every lake, pond, retention pond and canal; 10 ft from storm drains. Inside that strip: dump and drain and Bti only. Say it at the sale.",
-      "PolyZone repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days (on a Mosquito Callback card, hold BOTH PolyZone and Tekko Pro until day 21; before day 21, apply low-rate LESCO Crosscheck Plus to shaded resting sites ONLY when adults are resting there, no repeat inside 7 days). Out of PolyZone (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
+      "Adjourn repeats at 21 days. No Tekko Pro repeat outdoors inside 14 days (on a Mosquito Callback card, hold BOTH Adjourn and Tekko Pro until day 21; before day 21, apply low-rate LESCO Crosscheck Plus to shaded resting sites ONLY when adults are resting there, no repeat inside 7 days). Out of Adjourn (deltamethrin): LESCO Crosscheck Plus (bifenthrin).",
       "Monthly plan: all year; barrier December to February only when adults are present. Seasonal: 9 visits, March to November. Success: fewer bites reported, fewer containers with larvae. No landing counts.",
       "Demand CS and Cyzmic CS go on shrubs only, never on a lawn (\"DO NOT apply directly to residential lawns and turf\"). Scion, In2Care stations and Tekko Trio are not part of this card.",
-      "Visit 1 or heavy pressure: PolyZone up to 1.5 fl oz per 1,000 sq ft (label high rate). Mix by hand; the app shows the standard rate.",
+      "Visit 1 or heavy pressure: Adjourn up to 1.5 fl oz per 1,000 sq ft (label high rate). Mix by hand; the app shows the standard rate.",
       "Also on tree and shrub: barrier at most monthly, low shaded foliage only; no spray on blooming plants, sago, ficus, camellia, holly or magnolia.",
-      "Customer expectations: never claim disease prevention and never promise a fixed 21-day visit schedule (Waves runs 9x seasonal Mar-Nov or 12x monthly; 21 days is the callback hold for PolyZone and Tekko Pro, not a routine spray cadence). On automatic misting systems, customers use the misting system's app (not the Waves app); systems must pause below 50 F (verify the installed controller's pause setting, do not promise automatic shutoff or a weather sensor unless verified/installed on that unit, and pause manually when automatic protection is unavailable)."
+      "Customer expectations: never claim disease prevention and never promise a fixed 21-day visit schedule (Waves runs 9x seasonal Mar-Nov or 12x monthly; 21 days is the callback hold for Adjourn and Tekko Pro, not a routine spray cadence). On automatic misting systems, customers use the misting system's app (not the Waves app); systems must pause below 50 F (verify the installed controller's pause setting, do not promise automatic shutoff or a weather sensor unless verified/installed on that unit, and pause manually when automatic protection is unavailable)."
     ],
     "safety_rules": [
       "No spraying in rain, within 4 hours of rain, or when the wind is over 15 mph (label). In the wet season, do mosquito stops before about 1 PM.",
@@ -2993,7 +2993,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Mosquito Barrier Treatment\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon\nTell the customer which containers held water",
+        "primary": "Mosquito Barrier Treatment\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon\nTell the customer which containers held water",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
         "material_cost": "inventory",
         "labor_cost": "standard",
@@ -3005,18 +3005,18 @@
         },
         "notes": "Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
-          "Barrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
+          "Barrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Suspend Polyzone"
+              "Adjourn SC"
             ],
             "completionApplicationMethod": "foliar_spray",
             "labelRatePerGallon": {
               "amount": 1.1,
               "unit": "fl_oz",
               "use": "mosquitoes",
-              "epa": "101563-143"
+              "epa": "91234-243"
             }
           },
           "Growth regulator in the same tank: Tekko Pro 1 fl oz per gallon": {
@@ -3049,12 +3049,12 @@
           }
         },
         "completionDefaultProducts": [
-          "Suspend Polyzone",
+          "Adjourn SC",
           "Tekko Pro IGR"
         ],
         "mixRates": [
           {
-            "product": "Suspend Polyzone",
+            "product": "Adjourn SC",
             "where": "Barrier: shaded foliage and resting sites",
             "perGallon": {
               "amount": 1.1,
@@ -3065,11 +3065,11 @@
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
             "limit": "21 days between applications; no spray in wind over 15 mph",
-            "epa": "101563-143"
+            "epa": "91234-243"
           },
           {
             "product": "Tekko Pro IGR",
-            "where": "Same tank as the PolyZone",
+            "where": "Same tank as the Adjourn",
             "perGallon": {
               "amount": 1,
               "unit": "fl oz"
@@ -3138,7 +3138,7 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Event / Heavy-Pressure Mosquito Service\nInspect seating, lanai, pool deck and paths 24 to 72 hours before the event\nBarrier only on shaded shrubs, hedges and beds around those areas. No spray on the pool deck, paths or other paving\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon",
+        "primary": "Event / Heavy-Pressure Mosquito Service\nInspect seating, lanai, pool deck and paths 24 to 72 hours before the event\nBarrier only on shaded shrubs, hedges and beds around those areas. No spray on the pool deck, paths or other paving\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nGrowth regulator in the same tank: Tekko Pro 1 fl oz per gallon",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out\nShort-term relief; recommend the recurring plan for seasonal pressure",
         "material_cost": "inventory",
         "labor_cost": "event",
@@ -3150,18 +3150,18 @@
         },
         "notes": "One-time event or heavy-pressure visit. Do not promise how long it lasts.",
         "lineMeta": {
-          "Barrier: Suspend PolyZone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
+          "Barrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Suspend Polyzone"
+              "Adjourn SC"
             ],
             "completionApplicationMethod": "foliar_spray",
             "labelRatePerGallon": {
               "amount": 1.1,
               "unit": "fl_oz",
               "use": "mosquitoes",
-              "epa": "101563-143"
+              "epa": "91234-243"
             }
           },
           "Growth regulator in the same tank: Tekko Pro 1 fl oz per gallon": {
@@ -3194,12 +3194,12 @@
           }
         },
         "completionDefaultProducts": [
-          "Suspend Polyzone",
+          "Adjourn SC",
           "Tekko Pro IGR"
         ],
         "mixRates": [
           {
-            "product": "Suspend Polyzone",
+            "product": "Adjourn SC",
             "where": "Barrier: shaded foliage and resting sites",
             "perGallon": {
               "amount": 1.1,
@@ -3210,11 +3210,11 @@
             ],
             "sprayVolume": "1 gal per 1,500 sq ft",
             "limit": "21 days between applications; no spray in wind over 15 mph",
-            "epa": "101563-143"
+            "epa": "91234-243"
           },
           {
             "product": "Tekko Pro IGR",
-            "where": "Same tank as the PolyZone",
+            "where": "Same tank as the Adjourn",
             "perGallon": {
               "amount": 1,
               "unit": "fl oz"
@@ -3237,9 +3237,9 @@
         "visit": 4,
         "month": "Any",
         "primary": "Mosquito Callback\nAsk the customer where and when they are bitten\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond",
-        "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out\nAdults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No PolyZone or Tekko Pro before day 21\nNote why it came back: new water, a neighbor's yard, rain, a missed area",
+        "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out\nAdults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No Adjourn or Tekko Pro before day 21\nNote why it came back: new water, a neighbor's yard, rain, a missed area",
         "lineMeta": {
-          "Adults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No PolyZone or Tekko Pro before day 21": {
+          "Adults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No Adjourn or Tekko Pro before day 21": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
@@ -3272,7 +3272,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Re-service visit; no spray pre-fills. PolyZone repeats only at 21 days; Tekko Pro outdoors not inside 14 days.",
+        "notes": "Re-service visit; no spray pre-fills. Adjourn repeats only at 21 days; Tekko Pro outdoors not inside 14 days.",
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
@@ -3331,7 +3331,7 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Plan rotation: Crosscheck alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "notes": "Crosscheck alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
           "Barrier: LESCO Crosscheck Plus 1 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
             "scope": "exterior",
@@ -3370,7 +3370,7 @@
         "mixRates": [
           {
             "product": "LESCO Crosscheck Plus",
-            "where": "Plan visit after PolyZone: shaded foliage and resting sites",
+            "where": "Plan visit after the first: shaded foliage and resting sites",
             "perGallon": {
               "amount": 1,
               "unit": "fl oz"
@@ -3394,7 +3394,7 @@
       {
         "visit": 7,
         "month": "Any",
-        "primary": "Mosquito Barrier Treatment: PolyZone Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nTell the customer which containers held water",
+        "primary": "Mosquito Barrier Treatment: Adjourn Visit\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nBarrier: Adjourn SC 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft\nTell the customer which containers held water",
         "secondary": "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nOr an Altosid 30-day briquet in the same water, when dunks are out",
         "material_cost": "inventory",
         "labor_cost": "standard",
@@ -3404,20 +3404,20 @@
           "enhanced": true,
           "premium": true
         },
-        "notes": "Plan rotation: PolyZone alone this visit. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
+        "notes": "Adjourn alone this visit: bifenthrin went down here in the last 28 days. Recurring visit, about 20 minutes. Customer note: treated areas and water sources found. Tell the customer: keep people and pets out of treated yard areas until dry; tip or drain standing water between visits.",
         "lineMeta": {
-          "Barrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
+          "Barrier: Adjourn SC 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Suspend Polyzone"
+              "Adjourn SC"
             ],
             "completionApplicationMethod": "foliar_spray",
             "labelRatePerGallon": {
               "amount": 0.75,
               "unit": "fl_oz",
               "use": "mosquitoes",
-              "epa": "101563-143"
+              "epa": "91234-243"
             }
           },
           "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
@@ -3438,11 +3438,11 @@
           }
         },
         "completionDefaultProducts": [
-          "Suspend Polyzone"
+          "Adjourn SC"
         ],
         "mixRates": [
           {
-            "product": "Suspend Polyzone",
+            "product": "Adjourn SC",
             "where": "Plan visit after bifenthrin: shaded foliage and resting sites",
             "perGallon": {
               "amount": 0.75,
@@ -3453,7 +3453,7 @@
             ],
             "sprayVolume": "1 gal per 1,000 sq ft",
             "limit": "21 days between applications; no spray in wind over 15 mph",
-            "epa": "101563-143"
+            "epa": "91234-243"
           },
           {
             "product": "Summit Mosquito Dunk Tablets",
@@ -3462,12 +3462,12 @@
             "epa": "6218-87"
           }
         ],
-        "visit_type": "Mosquito Barrier Treatment: PolyZone Visit"
+        "visit_type": "Mosquito Barrier Treatment: Adjourn Visit"
       },
       {
         "visit": 8,
         "month": "Any",
-        "primary": "Mosquito Visit: No Spray\nNo barrier spray today: bifenthrin was used here in the last 28 days and PolyZone in the last 21\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nTell the customer which containers held water",
+        "primary": "Mosquito Visit: No Spray\nNo barrier spray today: bifenthrin was used here in the last 28 days and Adjourn or PolyZone in the last 21\nWalk the yard: count containers holding water, and those with larvae\nDump and drain: tip, drain or cover saucers, buckets, toys, tarps, gutters and bromeliads\nLarvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond\nTell the customer which containers held water",
         "secondary": "Or an Altosid 30-day briquet in the same water, when dunks are out",
         "lineMeta": {
           "Larvicide only water that cannot be dumped: a Summit Bti dunk per 100 sq ft of water surface (30 days). Never an HOA or CDD pond": {
@@ -4949,14 +4949,14 @@
       {
         "visit": 3,
         "month": "Any",
-        "primary": "Liquid Perimeter / Trench and Rod\nTermidor SC or approved termiticide per label\nTreat soil at foundation, expansion joints, plumbing penetrations, and active tube zones\nDiagram treated linear footage and gallons applied",
+        "primary": "Liquid Perimeter / Trench and Rod\nTaurus SC or approved termiticide per label\nTreat soil at foundation, expansion joints, plumbing penetrations, and active tube zones\nDiagram treated linear footage and gallons applied",
         "secondary": "Drill slab or paver zones only when required and approved\nProtect wells, drains, water bodies, and inaccessible areas per label\nSchedule reinspection based on activity",
         "lineMeta": {
-          "Termidor SC or approved termiticide per label": {
+          "Taurus SC or approved termiticide per label": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Termidor SC"
+              "Taurus SC"
             ],
             "completionApplicationMethod": "soil_drench",
             "tankRatePerGallon": {
@@ -4966,7 +4966,7 @@
           }
         },
         "completionDefaultProducts": [
-          "Termidor SC"
+          "Taurus SC"
         ],
         "material_cost": "inventory",
         "labor_cost": "linear_footage",
@@ -4979,7 +4979,8 @@
         "notes": "High liability: exact label rate, volume, diagram and access notes. Log real trench depth to top of footing (4 gal per 10 ft per ft of depth). Tell the customer: keep people and pets clear of trenched soil until dry and do not disturb the treated foundation band.",
         "mixRates": [
           {
-            "product": "Termidor SC",
+            "product": "Taurus SC",
+            "generic": "Navigator SC",
             "where": "Trench and rod along the foundation",
             "perGallon": {
               "amount": 0.8,
@@ -4991,12 +4992,11 @@
             ],
             "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig at 0.8 fl oz/gal: 88 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal. Never within 5 ft of a well. No yearly retreatment unless termites are back or the treated soil was disturbed",
-            "epa": "7969-210"
+            "epa": "53883-279"
           },
           {
-            "product": "Taurus SC",
-            "generic": "Navigator SC",
-            "where": "Same use, only when the work order names Taurus",
+            "product": "Termidor SC",
+            "where": "Same use, only when the work order names Termidor",
             "perGallon": {
               "amount": 0.8,
               "unit": "fl oz"
@@ -5007,7 +5007,7 @@
             ],
             "sprayVolume": "4 gal per 10 linear ft for each foot of depth. 100 gal tank: 78 fl oz (label table); 110 gal rig at 0.8 fl oz/gal: 88 fl oz",
             "limit": "Work order's product and rate. Never weaker than 0.8 fl oz per gal. Never within 5 ft of a well. No yearly retreatment unless termites are back or the treated soil was disturbed",
-            "epa": "53883-279"
+            "epa": "7969-210"
           }
         ]
       },

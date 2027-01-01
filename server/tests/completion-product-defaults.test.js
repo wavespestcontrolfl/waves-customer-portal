@@ -452,7 +452,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
   test('mosquito: the barrier visits prefill PolyZone + Tekko Pro; source reduction and callbacks prefill nothing (owner 2026-11-25, D7)', () => {
     for (const [serviceType, serviceKey] of [['Monthly Mosquito Control Service', 'mosquito_monthly'], ['Seasonal Mosquito Control Service', 'mosquito_seasonal'], ['One-Time Mosquito Control Service', 'mosquito_one_time']]) {
       const result = resolveCompletionDefaultProductNames({ protocols: realProtocols, serviceType, serviceKey });
-      expect([serviceType, result.programKey, result.source, result.names]).toEqual([serviceType, 'mosquito', 'protocol_visit', ['Suspend Polyzone', 'Tekko Pro IGR']]);
+      expect([serviceType, result.programKey, result.source, result.names]).toEqual([serviceType, 'mosquito', 'protocol_visit', ['Adjourn SC', 'Tekko Pro IGR']]);
     }
     // Source reduction prefills nothing: the tech picks the dunk or the briquet.
     // The briquet is the fallback when dunks are out: never base work beside the dunk on any card (Codex #8615 r1).
@@ -491,7 +491,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     for (const vNum of [1, 2, 6, 7, 8]) {
       expect(realProtocols.termite.visits.find((v) => v.visit === vNum).completionDefaultProducts).toBeUndefined();
     }
-    expect(realProtocols.termite.visits.find((v) => v.visit === 3).completionDefaultProducts).toEqual(['Termidor SC']);
+    expect(realProtocols.termite.visits.find((v) => v.visit === 3).completionDefaultProducts).toEqual(['Taurus SC']);
     expect(realProtocols.termite.visits.find((v) => v.visit === 4).completionDefaultProducts).toEqual(['Termidor Foam']);
     expect(realProtocols.termite.visits.find((v) => v.visit === 5).completionDefaultProducts).toEqual(['Bora-Care']);
     expect(realProtocols.pest.visits.find((v) => v.visit === 1).completionDefaultProducts).toBeUndefined();

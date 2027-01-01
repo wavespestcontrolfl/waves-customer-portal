@@ -4648,8 +4648,13 @@ async function zeroDueDirectSendOutcome(invoiceId, outcome) {
 // genuinely collectible again, not stuck. Bounded to the one retry the
 // caller's own `_zeroDueRetried` guard allows; omit it (or leave the
 // guard already tripped) to map `not_zero_due` like any other outcome.
-async function zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, retryOnceFn = null, { refusalOnly = false } = {}) {
+async function zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, retryOnceFn = null, { refusalOnly = false, expectedVersion = null } = {}) {
   if (err?.code !== "zero_due_detected") return null;
+  // A technician's send: settling would close the visit, and that is not what they tapped.
+  if (expectedVersion?.neverSettles) {
+    const nothingDue = { ok: false, code: "nothing_due", error: "Nothing is left to pay on this invoice. Ask the office." };
+    return { ...nothingDue, sms: nothingDue, email: nothingDue };
+  }
   const outcome = await settleZeroDueBeforeSend(invoiceId, { fenceOwnership: !allowClaimed });
   if (outcome.kind === "not_zero_due" && retryOnceFn) return retryOnceFn();
   return zeroDueWrapperOutcome(invoiceId, outcome, { refusalOnly });
@@ -5139,7 +5144,8 @@ async function approvedOwnerRefusal({ invoice, current, expectedVersion, databas
   if (!expectedVersion.verifyOwner) return null;
   let verdict = "The bar could not verify who owes this invoice, so it was not sent.";
   // The prior status AND the prior scheduled_send_at (the claim's flip clears it): a send the page scheduled is visible to the verifier.
-  try { verdict = await expectedVersion.verifyOwner({ ...invoice, status: current.status, scheduled_send_at: current.scheduled_send_at }, database); } catch { /* keep the fail-closed text */ }
+  // claimed_send_error: a review hold the flip released.
+  try { verdict = await expectedVersion.verifyOwner({ ...invoice, status: current.status, scheduled_send_at: current.scheduled_send_at, claimed_send_error: current.scheduled_send_error }, database); } catch { /* keep the fail-closed text */ }
   if (!verdict) return null;
   // A verifier may answer with its own refusal code ({ code, message }); a plain string is an approved-version refusal.
   return typeof verdict === "object" ? Object.assign(new Error(verdict.message), { code: verdict.code }) : approvedClaimRefusal(verdict);
@@ -6679,12 +6685,26 @@ async function classifyClaimForReversal(conn, invoiceRow, claimRecord, setupLine
   return { waveguard: false, isRodent, label: null };
 }
 
+// everyLeg: a technician's send, whose owner check runs before the email of a two-way send too.
 function emailOnlyExtraGuards(emailOnly, expectedVersion, expectedRecipients) {
-  if (!emailOnly) return {};
+  if (!emailOnly && !expectedVersion?.everyLeg) return {};
   const guards = {};
   if (expectedRecipients?.email !== undefined) guards.expectedRecipientEmail = expectedRecipients.email;
   if (expectedVersion?.verifyOwner) guards.verifyOwner = expectedVersion.verifyOwner;
   return guards;
+}
+
+// What an edit locks before the invoice row: the dues month, then (`hold`, a technician's edit) everything that says who pays
+// the invoice, refusing one they may not change. Returns the customer whose dues month is held.
+async function takeEditLocks(client, existing, { duesLockMonth, hold, data }) {
+  let customerId = existing.customer_id;
+  if (duesLockMonth) {
+    const freshOwner = await client("invoices").where({ id: existing.id }).first("customer_id");
+    if (freshOwner?.customer_id) customerId = freshOwner.customer_id;
+    await acquireMembershipDuesMonthLock(client, customerId, duesLockMonth);
+  }
+  if (hold) await hold(client, data);
+  return customerId;
 }
 
 const InvoiceService = {
@@ -9281,7 +9301,8 @@ const InvoiceService = {
       // found terminal at send never voids the invoice here (held for review,
       // INVOICE_VISIT_TERMINAL_UNVOIDED, exactly as a safety-refused void), and a
       // hold refusal never requeues it for a later send outside the approval.
-      refusalOnly = false,
+      // noLaterSend is that last part alone, plus no text queued for later: a technician's send sets only it.
+      refusalOnly, noLaterSend = refusalOnly,
       // Intelligence Bar send_invoice: { updatedAtMs, digest } of the invoice row its card
       // showed. The claim refuses (approved_version_changed, nothing sent) when an edit or
       // a partial credit changed the amount due or the lines after the card. Null = unchanged.
@@ -9304,7 +9325,7 @@ const InvoiceService = {
     const retryOnce = () => this.sendViaSMSAndEmail(invoiceId, {
       requestReview, reviewDelayMinutes, allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold,
       emailRecipientOverride, emailCc, payUrlParams, operatorInitiated, holdExempt, customerInitiated, actorTechnicianId, skipAccountCreditAutoApply, expectedTotal, _zeroDueRetried: true, _underRenewalGate,
-      expectedRecipients, refusalOnly, expectedVersion, channels, adoptsQueuedInvoiceSend,
+      expectedRecipients, refusalOnly, noLaterSend, expectedVersion, channels, adoptsQueuedInvoiceSend,
     });
 
     // Phase 2: an accrued invoice (on a payer statement) is never delivered
@@ -9327,7 +9348,7 @@ const InvoiceService = {
         return withRenewalSendGate({ id: invoiceId, annual_prepay_term_id: accrualPre.annual_prepay_term_id }, () => this.sendViaSMSAndEmail(invoiceId, {
           requestReview, reviewDelayMinutes, allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold,
           emailRecipientOverride, emailCc, payUrlParams, operatorInitiated, holdExempt, customerInitiated, actorTechnicianId, skipAccountCreditAutoApply, expectedTotal, _zeroDueRetried, _underRenewalGate: true,
-          expectedRecipients, refusalOnly, expectedVersion, channels, adoptsQueuedInvoiceSend,
+          expectedRecipients, refusalOnly, noLaterSend, expectedVersion, channels, adoptsQueuedInvoiceSend,
         }));
       }
     }
@@ -9349,7 +9370,7 @@ const InvoiceService = {
       packetClaim = await claimBillToFencedSend(invoiceId, accrualPre, { allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold, adoptsQueuedInvoiceSend, holdExempt, expectedVersion });
     } catch (err) {
       if (err?.code === "approved_version_changed") return approvedVersionChangedResult(err);
-      const zeroDueResult = await zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, _zeroDueRetried ? null : retryOnce, { refusalOnly });
+      const zeroDueResult = await zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, _zeroDueRetried ? null : retryOnce, { refusalOnly, expectedVersion });
       if (zeroDueResult) return zeroDueResult;
       // A self-pay renewal the clearance parked behind the customer's dispute hold: the same coded,
       // retryable refusal every unclaimed sender entry returns (nothing claimed, nothing sent).
@@ -9401,7 +9422,7 @@ const InvoiceService = {
       claim = packetClaim ? packetClaim.claim : await claimInvoiceForSend(invoiceId, { allowClaimed, claimToken, firstDeliveryOnly, overridesReviewHold, adoptsQueuedInvoiceSend, expectedVersion });
     } catch (err) {
       if (err?.code === "approved_version_changed") return approvedVersionChangedResult(err);
-      const zeroDueResult = await zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, _zeroDueRetried ? null : retryOnce, { refusalOnly });
+      const zeroDueResult = await zeroDueWrapperOutcomeIfDetected(invoiceId, err, allowClaimed, _zeroDueRetried ? null : retryOnce, { refusalOnly, expectedVersion });
       if (zeroDueResult) return zeroDueResult;
       throw err;
     }
@@ -9439,7 +9460,7 @@ const InvoiceService = {
       }
     }
     const { autoApplyAccountCreditIfEnabled } = require("./customer-credit");
-    const sendCreditResult = skipAccountCreditAutoApply ? null : await autoApplyAccountCreditIfEnabled(invoiceId);
+    const sendCreditResult = skipAccountCreditAutoApply ? null : await autoApplyAccountCreditIfEnabled(invoiceId, { expectedVersion });
     if (sendCreditResult?.fullyCovered) {
       // Resolve the adopted rows while the token still owns the row — the
       // resolution is token-scoped and would be a silent no-op after the
@@ -9532,7 +9553,7 @@ const InvoiceService = {
           ...(expectedVersion?.verifyOwner ? { verifyOwner: expectedVersion.verifyOwner } : {}),
           ...(expectedVersion?.followupCadence ? { approvedCadence: expectedVersion.followupCadence } : {}),
           // The bar never leaves a replay behind (no later text or email outside its approval).
-          ...(refusalOnly ? { noReplay: true } : {}),
+          ...(noLaterSend ? { noReplay: true } : {}),
         });
         if (smsResult?.payUrl) payUrl = smsResult.payUrl;
         if (smsResult?.settled_zero_due) {
@@ -9673,7 +9694,7 @@ const InvoiceService = {
     // A refusal-only send (the Intelligence Bar) never queues a later text:
     // that replay would run outside its approval (recipient, total).
     if (!allowClaimed
-      && !refusalOnly
+      && !noLaterSend
       && REPLAY_HOLD_CODES.includes(sms.code)
       && sms.deliveryOutcome !== "uncertain"
       && sms.deferred
@@ -10116,7 +10137,7 @@ const InvoiceService = {
       }
       // A collections dispute-hold refusal always leaves the invoice SCHEDULED, never a
       // draft nothing sends after the release (the sender holds it, then sends it).
-      if (restored && !allowClaimed && !refusalOnly && (sms.code === "COLLECTION_HOLD_DEFER" || email.code === "COLLECTION_HOLD_DEFER")) {
+      if (restored && !allowClaimed && !noLaterSend && (sms.code === "COLLECTION_HOLD_DEFER" || email.code === "COLLECTION_HOLD_DEFER")) {
         await require("./collections/collection-hold").requeueHeldInvoice(invoiceId, { customerId: claim.invoice.customer_id });
       }
     }
@@ -11289,6 +11310,7 @@ const InvoiceService = {
         "phone",
         "email",
         "waveguard_tier",
+        "property_type", // the edit form taxes a business, as on the list
         // Saved-card state rides along so a deep-linked invoice row keeps
         // its card badge and Charge-card action (Codex PR #3476 r20 P2).
         // customers has NO card_on_file column — it is the default
@@ -11556,7 +11578,7 @@ const InvoiceService = {
   // `expected` (third argument) is set only by the Intelligence Bar's edit_invoice shim (routes/admin-invoices.js): the invoice
   // version the card showed (services/invoice-bar-expected.js). The Invoices page calls update(id, body).
   // `preview` (previewInvoiceEditFromBar only): the same guards and arithmetic, returned before anything is written.
-  async update(id, updates, { expected, preview } = {}) {
+  async update(id, updates, { expected, preview, hold } = {}) {
     // `status` deliberately omitted — admins must use the explicit
     // /void, /charge-card, /record-payment, /archive, /unarchive routes
     // to transition state. Allowing a free-form `status` write here
@@ -11929,12 +11951,7 @@ const InvoiceService = {
       // row lock) whenever either side carries a marker.
       // The owner comes from a fresh UNLOCKED read (a customer merge may have
       // repointed the invoice since `existing` was read); the lock stays first.
-      let duesLockCustomerId = existing.customer_id;
-      if (duesLockMonth) {
-        const freshOwner = await client("invoices").where({ id }).first("customer_id");
-        if (freshOwner?.customer_id) duesLockCustomerId = freshOwner.customer_id;
-        await acquireMembershipDuesMonthLock(client, duesLockCustomerId, duesLockMonth);
-      }
+      const duesLockCustomerId = await takeEditLocks(client, existing, { duesLockMonth, hold, data });
       // Serialize against in-flight dun sends: lock the invoice row FIRST.
       // fireStep's claim transaction locks this same row before stamping
       // touch_claimed_at, so one of the two strictly precedes the other —
@@ -14621,6 +14638,7 @@ module.exports.alreadyDeliveredForFirstSend = alreadyDeliveredForFirstSend;
 // back, exercised directly by the ported Postgres adoption-restore cases
 // (invoice-claim-ownership-postgres.test.js) so a genuine restore failure can
 // be asserted against real schema without driving the whole send twice.
+module.exports.lockInvoiceOwnershipRows = lockUnvoidOwnershipRows;
 module.exports.restoreSendClaim = restoreSendClaim;
 module.exports.withPayLinkSendClaim = withPayLinkSendClaim;
 // Test-only seam (GATE_STAMPED_ZERO_FREE): exercises the unvoid linked-visit

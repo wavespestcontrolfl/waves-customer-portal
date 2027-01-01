@@ -229,7 +229,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
   // appointment), "Auto Pay" (standalone link). Copy only.
   // hideWallets: hand-off mode (Book at the Table) — the owner's phone is in the
   // customer's hand, so Apple Pay and Google Pay (his own wallet) are never offered.
-  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', bankLinkedNote, autoSaveBank, billingDetails, afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
+  { intent, loadStripeSdk, glassActive = false, website = false, bodyColor = '#3E5B73', borderColor = 'rgba(4,57,94,0.18)', busy = false, onStateChange, onReplace, saveOnly, prepay, prepayAfterVisit, savedFor = 'this plan', bankLinkedNote, autoSaveBank, walletBooks, billingDetails, afterVisit = false, paused = false, autopayOff = false, firstInvoiceNow = false, afterVisitSetup = false, hideWallets, walletBlocked, onBeforeWalletConfirm, onWalletSaved, onWalletBusyChange },
   ref,
 ) {
   const held = paused || autopayOff;
@@ -481,21 +481,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
               ? 'After each completed service, that service’s amount is debited from your bank account automatically. Bank transfers have no added card surcharge.'
               : `After each completed service, your ${bankOffered ? 'card or bank account' : 'card'} is charged that service’s amount automatically.`))}
       </div>
-      <SavedMethodBanner replay={replay} savedNow={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} bankLinked={bankLinked} agreed={agreed} bankLinkedNote={bankLinkedNote} />
-      <div style={{ marginTop: 14 }}>
-        <WalletCardSaveButton enabled={Boolean(intent?.walletCardSave) && !savedIntentId} visible={!bank} hideWallets={hideWallets} agreed={agreed} blocked={walletBlocked} busy={locked} stripe={walletCtx.stripe} elements={walletCtx.elements} onBeforeConfirm={() => runBeforeInlineWalletConfirm(onBeforeWalletConfirm)} onConfirmingChange={handleSaveBusy} onSaved={finishSave('card')} onError={setError} />
-        <div ref={mountRef} />
-      </div>
-      {(savedIntentId || staleReplay) && onReplace ? (
-        <button type="button" onClick={handleReplace} disabled={locked}
-          style={{ background: 'none', border: 'none', padding: 0, marginTop: 10, fontSize: 14, fontWeight: 600, color: NAVY, textDecoration: 'underline', cursor: 'pointer' }}
-        >{replacing ? 'Switching…' : 'Use a different payment method'}</button>
-      ) : null}
-      <div style={{ fontSize: 14, color: bodyColor, marginTop: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
-        <span aria-hidden="true">🔒</span>
-        <span>{`Secured by Stripe — remove your ${bankOffered ? 'payment method' : 'card'} anytime in the Waves app.`}</span>
-      </div>
-      <label style={{ display: 'flex', gap: 10, alignItems: 'flex-start', marginTop: 14, cursor: 'pointer' }}>
+      <label style={{ display: 'flex', gap: 12, alignItems: 'center', marginTop: 14, padding: 14, border: '1px solid #c9d6e2', borderRadius: 12, cursor: 'pointer' }}>
         <input
           type="checkbox"
           checked={agreed}
@@ -505,7 +491,7 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
           // uncheck landing mid-await would record consent the checkbox no
           // longer shows.
           disabled={locked}
-          style={{ marginTop: 3, width: 16, height: 16, flex: 'none' }}
+          style={{ margin: 0, width: 24, height: 24, flex: 'none' }}
         />
         <span style={{ fontSize: 14, color: NAVY, lineHeight: 1.5, fontWeight: 600 }}>
           {words
@@ -532,15 +518,29 @@ const InlineAutoPayCapture = forwardRef(function InlineAutoPayCapture(
         data-website-terms=""
         aria-expanded={termsOpen}
         onClick={() => setTermsOpen((v) => !v)}
-        style={{ background: 'none', border: 'none', padding: 0, marginTop: 8, marginLeft: 26, fontSize: 14, color: NAVY, textDecoration: 'underline', cursor: 'pointer' }}
+        style={{ background: 'none', border: 'none', padding: 0, marginTop: 8, fontSize: 14, color: NAVY, textDecoration: 'underline', cursor: 'pointer' }}
       >{termsOpen ? 'Hide full terms' : 'View full terms'}</button>
       {termsOpen ? (
-        <div style={{ fontSize: 14, color: bodyColor, lineHeight: 1.5, marginTop: 8, marginLeft: 26 }}>
+        <div style={{ fontSize: 14, color: bodyColor, lineHeight: 1.5, marginTop: 8 }}>
           {words
             ? words.terms
             : (bank ? ACH_CONSENT_TEXT : ((afterVisit || afterVisitSetup) ? AFTER_VISIT_CARD_CONSENT_TEXT : CARD_CONSENT_TEXT))}
         </div>
       ) : null}
+      <SavedMethodBanner replay={replay} savedNow={Boolean(walletCtx.savedId)} bank={bank} savedFor={savedFor} bankLinked={bankLinked} agreed={agreed} bankLinkedNote={bankLinkedNote} />
+      <div style={{ marginTop: 14 }}>
+        <WalletCardSaveButton books={walletBooks} consentHint="Check the authorization box above to use Apple Pay or Google Pay." enabled={Boolean(intent?.walletCardSave) && !savedIntentId} visible={!bank} hideWallets={hideWallets} agreed={agreed} blocked={walletBlocked} busy={locked} stripe={walletCtx.stripe} elements={walletCtx.elements} onBeforeConfirm={() => runBeforeInlineWalletConfirm(onBeforeWalletConfirm)} onConfirmingChange={handleSaveBusy} onSaved={finishSave('card')} onError={setError} />
+        <div ref={mountRef} />
+      </div>
+      {(savedIntentId || staleReplay) && onReplace ? (
+        <button type="button" onClick={handleReplace} disabled={locked}
+          style={{ background: 'none', border: 'none', padding: 0, marginTop: 10, fontSize: 14, fontWeight: 600, color: NAVY, textDecoration: 'underline', cursor: 'pointer' }}
+        >{replacing ? 'Switching…' : 'Use a different payment method'}</button>
+      ) : null}
+      <div style={{ fontSize: 14, color: bodyColor, marginTop: 10, display: 'flex', alignItems: 'center', gap: 6 }}>
+        <span aria-hidden="true">🔒</span>
+        <span>{`Secured by Stripe — remove your ${bankOffered ? 'payment method' : 'card'} anytime in the Waves app.`}</span>
+      </div>
       {error ? (
         <div role="alert" style={{ color: '#C8312F', fontSize: 14, lineHeight: 1.5, marginTop: 12 }}>{error}</div>
       ) : null}

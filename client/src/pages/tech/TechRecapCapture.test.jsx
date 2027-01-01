@@ -519,3 +519,28 @@ describe('TechRecapCapture upload recovery', () => {
     expect(request.mock.calls.filter(([path, options]) => isListRequest(path, options))).toHaveLength(1);
   });
 });
+
+describe('removing a clip', () => {
+  const clip = { id: 'clip-1', role: 'perimeter', caption: 'Spraying', status: 'ready' };
+  it.each([
+    ['a server fault', Object.assign(new Error('The server had a problem.'), { status: 500 }), 'The clip may still be there. Try again.'],
+    ['a refusal', Object.assign(new Error('Not assigned to this service'), { status: 403 }), 'Not assigned to this service'],
+  ])('after %s says so and reads the list again; a second try that works clears the line', async (_name, err, words) => {
+    let failing = true;
+    let items = [clip];
+    const request = vi.fn(async (path, options) => {
+      if (isListRequest(path, options)) return { items };
+      if (failing) throw err;
+      items = [];
+      return { ok: true };
+    });
+    render(<TechRecapCapture service={SERVICE_ONE} request={request} />);
+    fireEvent.click(await screen.findByRole('button', { name: '×' }));
+    expect(await screen.findByRole('alert')).toHaveTextContent(words);
+    await waitFor(() => expect(request.mock.calls.filter((c) => isListRequest(...c))).toHaveLength(2));
+    failing = false;
+    fireEvent.click(screen.getByRole('button', { name: '×' }));
+    await waitFor(() => expect(screen.queryByRole('button', { name: '×' })).toBeNull());
+    expect(screen.queryByRole('alert')).toBeNull();
+  });
+});

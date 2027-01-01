@@ -94,7 +94,7 @@ describe('protocol card mix rates', () => {
     const inside = Object.values(protocols).flatMap((program) => program?.visits || []).flatMap((visit) => visit.mixRates || []).filter((mix) => /antapex|gentrol/i.test(mix.product));
     expect(inside.length).toBeGreaterThan(8);
     for (const mix of [...inside, row('flea', 1, 'Tekko Pro IGR'), row('cockroach', 1, 'Tekko Pro IGR')]) expect(mix.sprayers).toEqual(['bg_1_gal']);
-    expect(row('mosquito', 1, 'Suspend Polyzone').sprayers).toEqual(['mist_blower_3_7_gal']);
+    expect(row('mosquito', 1, 'Adjourn SC').sprayers).toEqual(['mist_blower_3_7_gal']);
     expect(row('mosquito', 1, 'Tekko Pro IGR').sprayers).toEqual(['mist_blower_3_7_gal']);
     expect(row('mosquito', 4, 'LESCO Crosscheck Plus').sprayers).toEqual(['mist_blower_3_7_gal']);
     // Area add-on 5 (Roundup QuikPro SC) matches EPA 432-1532 at 16 fl oz/gal.

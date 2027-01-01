@@ -125,6 +125,7 @@ describe('20261126170000 mosquito card products', () => {
 
   test('every product the lists write is a product the mosquito card names', () => {
     const named = new Set(protocols.mosquito.visits.flatMap((visit) => Object.values(visit.lineMeta || {}).flatMap((meta) => meta.catalogProductHints || [])));
-    for (const name of new Set([...migration.RECURRING_AFTER, ...migration.EVENT_AFTER])) expect(named).toContain(name);
+    // Suspend PolyZone's place went to Adjourn SC (20270101050000).
+    for (const name of new Set([...migration.RECURRING_AFTER, ...migration.EVENT_AFTER].map((item) => (item === 'Suspend Polyzone' ? 'Adjourn SC' : item)))) expect(named).toContain(name);
   });
 });

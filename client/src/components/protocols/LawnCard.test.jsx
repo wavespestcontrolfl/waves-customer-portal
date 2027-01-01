@@ -130,9 +130,10 @@ it("rounds half of a top rate down", () => {
 
 it("takes a spot's rate from the stop when the program's line has none", () => {
   const spots = [{ see: "Chinch bugs", look: "Damage at sunny edges", uses: [use("LESCO Crosscheck Plus")] }];
-  show({ ...JAN, seen: {}, spots }, { products: [{ name: "LESCO Crosscheck Plus", lawnDose: { rate: { ratePer1000: 1, unit: "fl oz", galPer1000: 2 } } }] });
+  show({ ...JAN, seen: {}, spots, chinch: { steps: ["Part the grass"], photos: [], bigEyed: [] } }, { products: [{ name: "LESCO Crosscheck Plus", lawnDose: { rate: { ratePer1000: 1, unit: "fl oz", galPer1000: 2 } } }] });
+  expect(card("Site").getByText("Plain water")).toBeInTheDocument();
   tab("Check");
-  expect(screen.getByRole("region", { name: "Chinch bug count" })).toBeInTheDocument();
+  expect(card("Chinch bug check").getByText("Part the grass")).toBeInTheDocument();
   tab("Spots");
   fireEvent.click(screen.getByRole("button", { name: /Chinch bugs/ }));
   expect(card("1 gal, 500 sq ft").getByText(/0\.5 fl oz|3 tsp/)).toBeInTheDocument();

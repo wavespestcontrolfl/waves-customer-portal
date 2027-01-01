@@ -10,7 +10,7 @@
  *   - 'shadow': records constraints_checked.rain_term on audit rows only, moves
  *     nothing, calls no apply.js function.
  *   - 'true': in apply mode, moves eligible non-grouped outdoor visits that did
- *     not already move in the drive-time pass to their verified 5-day drier-date
+ *     not already move in the drive-time pass to their verified regular drier-date
  *     slot through index.js's applyAutoDispatchMove helper, respecting
  *     maxChangesPerRun, Sunday budget, and the move proofreader.
  *   - anything else (unset, 'off'): off, byte-identical: no forecast call, no
@@ -40,7 +40,7 @@
  *     travel source for zero paid requests (find-time.js providerTravel false
  *     -> route-optimizer.js createSchedulingTravel maxRequests 0 -> preload
  *     returns before any fetch). Same technician only.
- * Two answers are kept: with the current 5-day landing floor
+ * Two answers are kept: with the current 4-day landing floor
  * (route-tiers.js MIN_DESTINATION_DAYS_OUT) and with a 73-hour floor (an owner
  * decision pending). A visit that shares a stop with other live visits is not verified (the
  * grouped-move guard in apply.js writes, so no apply.js function is called here): its slot is
@@ -256,7 +256,7 @@ function startsAfterFloor(slot, run) {
   return !!at && at.getTime() >= floorInstant(run);
 }
 
-// The run's own window (5-day landing floor) and the same window with the
+// The run's own window (4-day landing floor) and the same window with the
 // 73-hour floor: flexTierMoveWindow again, with only its `today` moved so its
 // landing floor is the date 73 hours out (slots on it are checked by start time).
 function bandsFor(service, guard, run) {
@@ -573,7 +573,7 @@ async function searchVerdict({
   };
   const r5 = await firstFree(opts5, check);
   let r73 = await firstFree(opts73, check);
-  // Any slot valid under the 5-day floor is valid under 73 hours when it also starts 73 hours out.
+  // Any slot valid under the 4-day floor is valid under 73 hours when it also starts 73 hours out.
   if (!r73.opt && r5.opt && startsAfterFloor(r5.opt.slot, run)) r73 = r5;
   const use73h = floor73hEnabled();
   const activeResult = use73h ? r73 : r5;
@@ -631,7 +631,7 @@ function queueLiveCandidate(state, args, row, bestSlot, { candidateSlots = [], u
 function tallyVerdict(state, row) {
   state.counts[row.reason] = (state.counts[row.reason] || 0) + 1;
   if (row.would_move_73h && !row.would_move) {
-    // 73h-only counts only when the 5-day floor was a verified "no slot"; any doubt is 'uncertain'.
+    // 73h-only counts only when the 4-day floor was a verified "no slot"; any doubt is 'uncertain'.
     const key = row.status_5day === 'none' ? 'would_move_73h_only' : 'uncertain';
     state.counts[key] = (state.counts[key] || 0) + 1;
   }
@@ -640,7 +640,7 @@ function tallyVerdict(state, row) {
 /**
  * The per-visit hook: puts constraints_checked.rain_term on the evaluation's
  * audit. In 'shadow' mode, `evalResult.audit.constraints` is the only thing it
- * touches. In 'true' mode, a non-grouped, verified 5-day drier-date slot on a
+ * touches. In 'true' mode, a non-grouped, verified regular drier-date slot on a
  * visit that did not already qualify for a drive-time move is also queued in
  * `state.liveCandidates` for the post-pass applier. Never throws.
  */
@@ -893,7 +893,6 @@ async function logLiveBlocked(entry, state, run, helpers, block, checked = null)
 async function logLiveApplied(entry, state, run, helpers, result, checked) {
   markClaimed(run, String(entry.service.id));
   run.totals.changed += result.movedCount || 1;
-  if (run.southDays && typeof run.southDays.invalidate === 'function') run.southDays.invalidate();
   if (run.sundays && typeof run.sundays.note === 'function') run.sundays.note(entry.service, entry.bestSlot);
   state.counts.applied = (state.counts.applied || 0) + 1;
   const fromDate = toDateStr(entry.service.scheduled_date);
@@ -920,7 +919,6 @@ function accountPartialCommit(entry, run, err) {
   const moved = err && Number(err.movedCount) > 0 ? err.movedCount : 0;
   if (moved > 0) {
     run.totals.changed += moved;
-    if (run.southDays && typeof run.southDays.invalidate === 'function') run.southDays.invalidate();
     if (run.sundays && typeof run.sundays.note === 'function') run.sundays.note(entry.service, entry.bestSlot);
   }
   const failedMembers = err && Array.isArray(err.failedMembers) ? err.failedMembers : [];

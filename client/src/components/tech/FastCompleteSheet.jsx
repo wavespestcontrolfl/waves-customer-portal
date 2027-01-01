@@ -102,6 +102,7 @@ import { pickLineFor } from '../../lib/visit-rates';
 import {
   categoryLabel, hasAmount, productUnits, rowAmount, stockHolds,
 } from '../../lib/fast-complete-products';
+import { hasRoachGel } from '../../lib/roach-sheet-rows';
 import { submittedAmount } from '../../lib/measure-units';
 import { pestSweepActions, pestSweepCompletionFields } from '../../lib/pest-sweep-action';
 import useFastCompleteSubmit from '../../hooks/useFastCompleteSubmit';
@@ -592,7 +593,7 @@ const wholeFeetOf = (text) => (/^\d+$/.test(String(text).trim()) && Number(text)
 // inspections are diagnostic-only (owner 2026-12-16): never auto-seed chemical
 // products, protocol picker pills, or property-sized spray/bait defaults.
 // What Video and Photos read on this sheet (server/services/visit-capture/work.js).
-const PICKER_LINE = { termite_bait_station: 'stations' };
+const PICKER_LINE = { termite_bait_station: 'stations', rodent_bait_station: 'rodent', mosquito_event: 'mosquito', palm_injection: 'palm' };
 const captureFor = (service, stations = null) => stations || ({ work: routedTypedOf(service) === 'rodent_exclusion' ? 'exclusion' : 'general' });
 const isMechanicalTrappingVisit = (typedType) => typedType === 'rodent_trapping';
 const isDiagnosticInspectionVisit = (typedType) => typedType === 'rodent_inspection';
@@ -671,9 +672,11 @@ function protocolContextFields({ houseMix, initialRows, cardDefaults, data, type
   };
 }
 
-function commonProductsFrom(data) {
+// On a one-pest visit, only the ones whose label names that pest.
+function commonProductsFrom(data, card) {
+  const rated = card?.ratedProductIds;
   return Array.isArray(data?.commonProducts)
-    ? data.commonProducts.filter((common) => common && common.productId != null)
+    ? data.commonProducts.filter((common) => common && common.productId != null && (!rated || rated.includes(common.productId)))
     : [];
 }
 
@@ -709,7 +712,7 @@ export function buildFastCompleteContext(data, ratingContract, cardDefaults, {
     contact: data?.contact || null,
     onSiteAt: data?.onSiteAt || null,
     products,
-    commonProducts: commonProductsFrom(data),
+    commonProducts: commonProductsFrom(data, cardDefaults),
     rows: initialRows,
     ...protocolContextFields({
       houseMix, initialRows, cardDefaults, data, typedType, propertySizedAutofill: autofill.propertySizedAutofill,
@@ -1090,7 +1093,7 @@ function FastCompleteForm({ service, request, ctx, submission, locked, photos, d
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
   const tips = useTipLibrary({ base: `/admin/dispatch/${service?.id}`, request });
-  useSuggestedTip({ library: tips, setForm });
+  useSuggestedTip({ library: tips, gelBait: hasRoachGel(rows), setForm });
   const tipsAvailable = !!tips;
   const dictating = useDictationSources(onDictationPending);
   const serviceId = service?.id;
@@ -2375,7 +2378,7 @@ function ReportFlowForm({
   const diagUi = diagnosticInspectionUi(service, form, tips); const { materialTiles, materialsCard } = placedMaterials(materials, { ctx, service, diagUi });
   const tipsAvailable = !!diagUi.tips;
   const blog = useBlogPostOffer({ base, request });
-  const tipBlog = useTipBlogPairing({ service, form, tips: diagUi.tips, blog, setForm });
+  const tipBlog = useTipBlogPairing({ service, form, tips: diagUi.tips, blog, gelBait: hasRoachGel(rows), setForm });
   // A description saved or a photo removed in the note's box reads the
   // photos again, as closing the photo manager does.
   const [photoReloads, setPhotoReloads] = useState(0);
@@ -3003,7 +3006,7 @@ export function HouseMixLines({ products, method, dosageCtx, stickyPicks, locked
   };
   return (
     <PestProductLines
-      browse={{ catalog, picks, request, onAdd }}
+      browse={{ catalog, picks, rated: dosageCtx?.ratedProductIds, request, onAdd }}
       materials={materials} rows={rows} dosageCtx={dosageCtx} editingId={editingId} locked={locked} quickAmounts={quickAmounts} methodOf={(row) => rowMethod(row, method)}
       doseOf={(row) => suggestedDoseForRow(row, dosageCtx)} onRow={(id, patch) => updateRow(id, patch, method)} onScale={scaleRows}
       how={(row) => <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={(patch) => updateRow(row.productId, patch, method)} />}

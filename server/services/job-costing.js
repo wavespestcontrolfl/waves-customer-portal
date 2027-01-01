@@ -68,7 +68,7 @@ const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-unit
 const { calculateInventoryCost } = require('./inventory-cost');
 const { flaggedDeductionsOf, storedThousandths } = require('./flagged-product-lines');
 const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
-const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./scheduling/service-time-standards');
+const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes, isTermiteCheck, termiteCheckMinutes } = require('./scheduling/service-time-standards');
 const { lawnVisitMethod } = require('./scheduling/lawn-visit-method');
 // GATE_STAMPED_ZERO_FREE (owner ruling 2026-09-28): read at call time through
 // billing-lane's one resolver (lazy, so no require cycle).
@@ -76,9 +76,10 @@ const stampedZeroFreeLive = () => require('./billing-lane').stampedZeroFreeLive(
 
 const DEFAULT_DRIVE_COST_PER_STOP = 6;
 // GATE_TECH_COST_RATES: the drive a visit is charged when no matched GPS leg
-// exists for it. The 10-26 measurement: 11 miles and 24 minutes per stop.
-const DEFAULT_DRIVE_MINUTES_PER_STOP = 24;
-const DEFAULT_DRIVE_MILES_PER_STOP = 11;
+// exists for it. Owner 2026-12-31: the average drive between the stops planned for
+// Monday, January 4, "for now". (Until then 24 minutes and 11 miles, measured 10-26.)
+const DEFAULT_DRIVE_MINUTES_PER_STOP = 12;
+const DEFAULT_DRIVE_MILES_PER_STOP = 2.3;
 // The largest margin percent a decimal(5,2) column holds.
 const MARGIN_PCT_LIMIT = 999.99;
 // Real-GPS drive bounds for profit tracking (owner ruling 2026-12-02):
@@ -116,6 +117,7 @@ const JOB_COST_STANDARD = Object.freeze({
     Object.freeze({ pattern: /rodent.*trap/i, minutes: SERVICE_TIME_STANDARDS.rodentTrapping.workMinutes }),
     Object.freeze({ pattern: /^(?!.*commercial).*rodent.*bait/i, kind: 'rodentBait', minutes: SERVICE_TIME_STANDARDS.rodentBait.workMinutes }),
     Object.freeze({ pattern: /rodent.*(?:bait|station|monitor)/i, minutes: SERVICE_TIME_STANDARDS.rodentCheck.workMinutes }),
+    Object.freeze({ pattern: { test: isTermiteCheck }, kind: 'termiteCheck', minutes: SERVICE_TIME_STANDARDS.termiteCheck.workMinutes }),
     Object.freeze({ pattern: /termite.*(?:bait|station|monitor)/i, minutes: SERVICE_TIME_STANDARDS.rodentTermite.workMinutes }),
     Object.freeze({ pattern: /\bflea\b|\btick\b/i, minutes: SERVICE_TIME_STANDARDS.fleaTick.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.fleaTickFollowUp.workMinutes }),
     Object.freeze({ pattern: /dead\s*(?:animal|rodent|wildlife)/i, minutes: SERVICE_TIME_STANDARDS.deadAnimal.workMinutes }),
@@ -254,6 +256,7 @@ function techCostRatesOn() {
 function ruleMinutes(rule, visit) {
   const sizing = visit?.property_sizing;
   if (rule.kind === 'rodentBait') return rodentBaitMinutes(sizing, { install: visit?.is_new_visit });
+  if (rule.kind === 'termiteCheck') return termiteCheckMinutes(sizing, { install: visit?.is_new_visit });
   if (!rule.kind || !sizing) return rule.minutes;
   return sizedServiceMinutes(rule.kind, sizing, { plan: false, lawnMethod: lawnVisitMethod(visit) }) ?? rule.minutes;
 }

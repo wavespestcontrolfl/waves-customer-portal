@@ -102,7 +102,8 @@ describeDb('arrival-window offer/save agreement on real PostgreSQL', () => {
       const createTravel = optimizer.createSchedulingTravel;
       trafficSpy = jest.spyOn(optimizer, 'createSchedulingTravel').mockImplementation(opts => opts?.maxRequests === 0 ? createTravel(opts)
         : { lookup: () => ({ minutes: 0, source: 'google_traffic' }), preload: async () => {}, diagnostics: () => ({ requests: 0, elements: 0 }) });
-      expect((await findAvailableSlots({ ...OPTIONS, durationMinutes: 120 })).slots.some(slot => slot.start_time === '16:00')).toBe(false);
+      // Owner 2026-12-31: nobody has to be home by 6:00 PM, so a job that ends then is offered.
+      expect((await findAvailableSlots({ ...OPTIONS, durationMinutes: 120 })).slots.some(slot => slot.start_time === '16:00')).toBe(true);
       trafficSpy.mockRestore();
       await mockConn('tech_schedule_blocks').insert({ date: DAY, technician_id: TECH, block_type: 'unavailable', start_time: '08:00', end_time: '18:00' });
       expect((await findAvailableSlots(OPTIONS)).slots).toEqual([]);
@@ -285,6 +286,50 @@ describeDb('arrival-window offer/save agreement on real PostgreSQL', () => {
         else process.env.GATE_TECH_START_POINTS = savedStart;
       }
     });
+
+    // Owner 2027-01-01: the night search planned a big lawn at the flat 25 minutes and offered 5 PM; the save planned its
+    // real size, ran past the day's close and refused it. Each hour the search offers must be one the save takes.
+    test.each([
+      ['a 60,000 sq ft lawn', 60000, false],
+      ['a small lawn', 3000, true],
+    ])('the auto-dispatch search and its save agree on 5 PM for %s', async (_name, lawnSqft, fits) => {
+      const savedPlan = process.env.GATE_SCHEDULING_CAPACITY;
+      // A day the office is open, whatever day the suite runs.
+      const openDay = [10, 11, 12].map(n => etDateString(addETDays(new Date(), n))).find(day => ![0, 6].includes(new Date(`${day}T12:00:00Z`).getUTCDay()));
+      process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+      try {
+        for (const table of ['customer_properties', 'customer_turf_profiles', 'schedule_blackout_dates']) {
+          await mockConn.raw('CREATE TEMP TABLE ?? ON COMMIT DROP AS SELECT * FROM public.?? WITH NO DATA', [table, table]);
+        }
+        await mockConn('scheduled_services').whereIn('id', [NORTH, SOUTH]).update({ scheduled_date: openDay });
+        const home = { address_line1: '1 Fixture St', city: 'Bradenton', zip: '34212' };
+        await mockConn('customers').where({ id: CUSTOMER }).update(home);
+        await mockConn('customer_properties').insert({ id: VISIT, customer_id: CUSTOMER, is_primary: true, active: true, ...home });
+        await mockConn('customer_turf_profiles').insert({ customer_id: CUSTOMER, lawn_sqft: lawnSqft });
+        await mockConn('scheduled_services').where({ id: TARGET })
+          .update({ service_type: 'Every 6 Weeks Lawn Care Service', is_recurring: true, recurring_parent_id: PARTNER });
+
+        const service = await mockConn('scheduled_services').where({ id: TARGET }).first();
+        // The night tool's own request (auto-dispatch/candidate-slots.js findTimeArgs), with the size its loadGroupContext attaches.
+        await require('../services/property-sizing-sync').attachPropertySizing(mockConn, [service]);
+        expect(service.property_sizing).toMatchObject({ turfSqFt: lawnSqft });
+        const { slots } = await findAvailableSlots({
+          lat: 27.545, lng: -82.4, durationMinutes: 60, dateFrom: openDay, dateTo: openDay, excludeServiceIds: [TARGET], topN: 20, slotStepMinutes: 60,
+          arrivalSearch: true, arrivalInsert: true, providerTravel: false, techStartPoints: true, departureMinutes: 450,
+          isRecurring: true, propertySizing: service.property_sizing,
+        });
+        const starts = slots.map(slot => slot.start_time);
+        expect(starts).toContain('12:00');
+        expect(starts.includes('17:00')).toBe(fits);
+
+        await mockConn('scheduled_services').where({ id: TARGET }).update({ scheduled_date: openDay, window_start: '17:00', window_end: '18:00' });
+        const save = placeMovedVisit(mockConn, { serviceId: TARGET, autoDispatchPlace: true, startPoints: true, vanDepartureMin: 450 });
+        if (fits) await expect(save).resolves.toEqual([NORTH, SOUTH, TARGET]);
+        else await expect(save).rejects.toMatchObject({ code: 'ROUTE_ORDER_CHANGED' });
+      } finally {
+        if (savedPlan === undefined) delete process.env.GATE_SCHEDULING_CAPACITY; else process.env.GATE_SCHEDULING_CAPACITY = savedPlan;
+      }
+    }, 30000);
 
     test('a visit id with no live partner is a single visit, and is numbered', async () => {
       await mockConn('scheduled_services').where({ id: TARGET }).update({ scheduled_date: DAY, visit_id: VISIT });

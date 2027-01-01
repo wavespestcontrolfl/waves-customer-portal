@@ -14,6 +14,7 @@ import { atVisitRate, inUnit, visitRate, watchVisitRates } from "../../lib/visit
 import { VisitRatesContext } from "../admin/useVisitRate";
 import ProductPhoto from "../ProductPhoto";
 import { useEquipmentSteps } from "../schedule/EquipmentSection";
+import { PestPhotoStrip } from "../tech/PestPhotos";
 import { Button, Tab, TabList, Tabs } from "../ui";
 import SheetRows, { OpenRow, RowCard } from "./SheetRows";
 
@@ -132,7 +133,7 @@ function Bring({ ways, rows, weeds, gear, pictures, chinch, layer }) {
     </RowCard>
     <RowCard title="Site">
       {piece("sprinkler_gauges", { note: "3 for the customer, 3 to test" })}
-      {chinch && <Item name="Bottomless can" note="Chinch bug count" />}
+      {chinch && <Item name="Plain water" note="Hose or truck, for the chinch bug check" />}
       <Item url={pictures.blower} name="Leaf blower" note="With charged batteries" />
       <Item url={pictures.sign} name="Yard sign" />
     </RowCard>
@@ -150,8 +151,10 @@ function Check({ grass, lawnSqft, seen, weeds, spots, chinch }) {
     </RowCard>}
     <SheetRows title="Look for" lines={[weeds && "Weeds", ...spots.map(({ look }) => look)]} />
     {chinch && <>
-      <SheetRows title="Chinch bug count" ordered lines={["Go to the edge of the damage", "Push the can 3 in into the soil", "Fill it with water", "Count for 5 minutes", "Do it at 4 spots and log the count"]} />
-      <RowCard title="Do not count"><OpenRow name="Big-eyed bugs" note="Wide head, bulging eyes. They eat chinch bugs." /></RowCard>
+      <SheetRows title="Chinch bug check" ordered lines={chinch.steps} />
+      <PestPhotoStrip photos={chinch.photos} name="Chinch bug" />
+      <RowCard title="Leave these"><OpenRow name="Big-eyed bugs" note="Wide head, bulging eyes. They eat chinch bugs." /></RowCard>
+      <PestPhotoStrip photos={chinch.bigEyed} name="Big-eyed bug" />
     </>}
     <SheetRows title="Sprinklers, if you test them" ordered lines={["Set 3 rain gauges in one zone", "Run it 5 minutes", "Pour all 3 into one gauge", "Read it: that is 15 minutes of water"]} />
     <RowCard title="Photo and Diagnose"><OpenRow name="Yellow streaks between the veins" note="With no chinch bugs" /></RowCard>
@@ -308,10 +311,9 @@ export default function LawnCard({ card, products = null, grass, lawnSqft, layer
   const Body = step === "Spray" && card.weeds?.onLawn ? SprayWeeds : BODY[step];
   const rows = wholeRows(card.whole, products, visitId);
   const next = !open && steps[steps.indexOf(step) + 1];
-  const chinch = card.spots.some(({ see }) => see === "Chinch bugs");
   return <>
     <Tabs value={step} onValueChange={go}><TabList aria-label="Steps" className="flex justify-between sm:justify-center sm:gap-8">{steps.map((each) => <Tab key={each} value={each}>{each}</Tab>)}</TabList></Tabs>
-    <Body {...card} {...{ rateFor, grass, lawnSqft, layer, chinch, open, go }} rows={card.ways.includes(step) ? rows.filter(({ way }) => way === step) : rows} onStop={Boolean(products)} onOpen={setOpen} />
+    <Body {...card} {...{ rateFor, grass, lawnSqft, layer, open, go }} rows={card.ways.includes(step) ? rows.filter(({ way }) => way === step) : rows} onStop={Boolean(products)} onOpen={setOpen} />
     {next && <Button variant="primary" density="touch" className="w-full" onClick={() => go(next)}>{next}</Button>}
   </>;
 }

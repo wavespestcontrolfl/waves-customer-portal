@@ -33,8 +33,8 @@ describe('staff field checks', () => {
   test('an entry gets its own line, and an entry with none gets an empty list', () => {
     expect(fieldChecksForSpecies('mole-cricket')).toEqual(['Check tunnels and loosened soil, especially in bahiagrass and bermudagrass.']);
     expect(fieldChecksForSpecies('ghost-ant')).toEqual([]);
-    // Owner 2026-10-22 and 2026-12-22: looking for live bugs never replaces the can count.
-    expect(fieldChecksForSpecies('chinch-bug')).toEqual([expect.stringMatching(/look for live bugs.*Then do the can count before treating\.$/)]);
+    // Owner 2026-12-31: looking for live bugs replaces the can count.
+    expect(fieldChecksForSpecies('chinch-bug')).toEqual([expect.stringMatching(/look for live bugs.*flood that spot with plain water/)]);
   });
 
   test('only the staff entry, the staff assistant and the staff picture cards read them, and the catalog entries never carry them', () => {
@@ -42,9 +42,9 @@ describe('staff field checks', () => {
     expect(readers.map((f) => path.relative(SERVER, f)).sort()).toEqual([
       'services/pest-id-photos.js', 'services/species-field-checks.js', 'services/species-staff-entry.js', 'services/species-staff-search.js',
     ]);
-    // The staff entry carries them too: the Pest ID list, a stop's screen, and the staff tree & shrub card, which sends only the pictures.
+    // The staff entry carries them too: the Pest ID list, a stop's screen, and the staff tree & shrub and lawn cards, which send only the pictures.
     const entries = sourceFiles(SERVER).filter((f) => /species-staff-entry'/.test(fs.readFileSync(f, 'utf8')));
-    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/diagnose-read.js', 'services/stop-reference.js', 'services/tree-shrub-card.js']);
+    expect(entries.map((f) => path.relative(SERVER, f)).sort()).toEqual(['routes/tech-knowledge.js', 'services/diagnose-answers.js', 'services/diagnose-read.js', 'services/lawn-card.js', 'services/stop-reference.js', 'services/tree-shrub-card.js']);
     // The Diagnose answers name problems by the staff entry: the owner's list, a staff read of a photo, and the
     // staff route that checks a pick again (it sends product ids only).
     const answers = sourceFiles(SERVER).filter((f) => /\/diagnose-answers'/.test(fs.readFileSync(f, 'utf8')));

@@ -63,6 +63,7 @@ describe('knownGateCatalog', () => {
       'GATE_AUTOPAY_HOLD_TIMEOUT',
       'GATE_LSA_GAP_FILL',
       'GATE_CALL_MOVE_AGENT',
+      'GATE_CALL_SECOND_LISTEN_ADDRESS',
       'GATE_ESTIMATE_ACCEPTANCE_TERMS',
       'GATE_SMS_PROMPT_AUTOPROMOTE',
       // a version number

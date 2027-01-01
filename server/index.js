@@ -918,6 +918,7 @@ app.use(morgan(REDACTED_COMBINED_LOG, {
 // =========================================================================
 
 app.use('/api/auth', authRoutes);
+app.use('/api/home-open', require('./routes/home-open'));
 app.use('/api/services', serviceRoutes);
 app.use('/api/service/records', require('./routes/service-records'));
 app.use('/api/schedule', scheduleRoutes);

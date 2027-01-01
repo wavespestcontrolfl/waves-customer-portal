@@ -41,6 +41,15 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
     expect([await kept(truck), await kept(tool), await db('maintenance_records').where({ equipment_id: truck.id }).then((r) => r.length)]).toEqual([true, true, 1]);
   });
 
+  test('a truck with an insurance card stays', async () => {
+    const truck = await item({ name: 'Synthetic truck', category: 'vehicle' });
+    const [card] = await db('company_documents').insert({ title: 'Sample card', category: 'insurance', file_name: 'c.pdf', s3_key: 'k', equipment_id: truck.id }).returning('id');
+    const answer = await remove(truck);
+    await db('company_documents').where({ id: card.id }).del();
+    expect(answer.error).toContain('Synthetic truck has an insurance card.');
+    expect(await kept(truck)).toBe(true);
+  });
+
   test('every table that points at equipment is checked', async () => {
     const { rows } = await db.raw(`SELECT c.conrelid::regclass::text AS table, a.attname AS column FROM pg_constraint c
       JOIN pg_attribute a ON a.attrelid = c.conrelid AND a.attnum = ANY(c.conkey) WHERE c.contype = 'f' AND c.confrelid = 'equipment'::regclass`);

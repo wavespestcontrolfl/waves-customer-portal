@@ -180,7 +180,7 @@ postgres('real margins (live Postgres)', () => {
     await visit('2026-12-01', 'Lawn Care Service', { labor_cost: 40, drive_cost: 8, total_cost: 48, revenue: 100 });
     await visit('2026-12-01', 'Mosquito Service', { labor_cost: 40, drive_cost: 0, total_cost: 40, revenue: 100 }, { leg: { drive_minutes: 30, drive_miles: 10 } });
     const margins = await read();
-    expect(serviceOf(margins, 'lawn')).toMatchObject({ driveMinutes: 24, trips: 1, trackedTrips: 0 });
+    expect(serviceOf(margins, 'lawn')).toMatchObject({ driveMinutes: 12, trips: 1, trackedTrips: 0 });
     expect(serviceOf(margins, 'mosquito')).toMatchObject({ driveMinutes: 0, trips: 0, trackedTrips: 0 });
   });
 
@@ -227,6 +227,74 @@ postgres('real margins (live Postgres)', () => {
     await trx('service_records').insert({ id: service_record_id, scheduled_service_id: id, customer_id: customerId, technician_id: technicianId, service_date: '2026-12-07', service_type: 'Lawn Care Service', status: 'completed', structured_notes: JSON.stringify({ inventoryDeductions: { status: 'odd' } }) });
     await trx('job_costs').where({ scheduled_service_id: id }).update({ service_record_id });
     expect(serviceOf(await read(), 'lawn').visits).toBe(1);
+  });
+
+  it("counts the truck's own minutes at a stop, never a drive past or a parked truck, and says how many are estimates", async () => {
+    // Each is costed at the owner's 30 minutes ($20 at $40 an hour) and billed $100.
+    const costs = { labor_cost: 20, total_cost: 20, revenue: 100 };
+    const stop = (gps_on_site_minutes) => ({ leg: { gps_on_site_minutes } });
+    const minutesAt = async (options, service = 'Quarterly Pest Control Service') => {
+      await trx('visit_gps_legs').del();
+      await trx('job_costs').del();
+      await visit('2026-12-01', service, costs, options);
+      const { onJobMinutes, estimatedTime, buyer, yours } = serviceOf(await read(), 'pest');
+      return { onJobMinutes, estimatedTime, labor: buyer.labor, yours: yours.labor };
+    };
+    const standard = { onJobMinutes: 30, estimatedTime: 1, labor: 15, yours: 5 };
+    expect(await minutesAt(stop(48))).toEqual({ onJobMinutes: 48, estimatedTime: 0, labor: 24, yours: 8 });
+    expect(await minutesAt(stop(5))).toMatchObject({ onJobMinutes: 5, estimatedTime: 0 });
+    expect(await minutesAt(stop(4.9))).toEqual(standard);
+    expect(await minutesAt(stop(120))).toMatchObject({ onJobMinutes: 120, estimatedTime: 0 });
+    expect(await minutesAt(stop(121))).toEqual(standard);
+    expect(await minutesAt(stop(null))).toEqual(standard);
+    expect(await minutesAt({ leg: { status: 'ambiguous', gps_on_site_minutes: 48 } })).toEqual(standard);
+    expect(await minutesAt()).toEqual(standard);
+    // A job booked for three hours can hold the truck for five.
+    expect(await minutesAt({ ...stop(300), scheduled: { estimated_duration_minutes: 180 } })).toMatchObject({ onJobMinutes: 300, estimatedTime: 0 });
+    // The office's correction stands over the truck.
+    expect(await minutesAt({ ...stop(48), scheduled: { time_on_site_adjusted_minutes: 30 } })).toMatchObject({ onJobMinutes: 30, estimatedTime: 0 });
+  });
+
+  it('splits one stop between the services done as one visit, and never counts it twice', async () => {
+    const grouped = (gps_on_site_minutes) => ({ leg: { leg_group_key: 'one-visit', gps_on_site_minutes } });
+    const both = async (stop, pestScheduled = {}) => {
+      await trx('visit_gps_legs').del();
+      await trx('job_costs').del();
+      await visit('2026-12-01', 'Quarterly Pest Control Service', { labor_cost: 20, total_cost: 20, revenue: 100 }, { ...grouped(stop), scheduled: pestScheduled }); // 30 minutes
+      await visit('2026-12-01', 'Lawn Care Service', { labor_cost: 10, total_cost: 10, revenue: 50 }, grouped(stop)); // 15 minutes
+      const margins = await read();
+      return ['pest', 'lawn'].map((key) => [serviceOf(margins, key).onJobMinutes, serviceOf(margins, key).estimatedTime]);
+    };
+    expect(await both(60)).toEqual([[40, 0], [20, 0]]);
+    expect(await both(6)).toEqual([[4, 0], [2, 0]]); // the stop is judged whole, not each share
+    expect(await both(121)).toEqual([[30, 1], [15, 1]]);
+    // The office set the pest visit's 30 minutes: the lawn has the rest of the stop, or its own time when none is left.
+    expect(await both(50, { time_on_site_adjusted_minutes: 30 })).toEqual([[30, 0], [20, 0]]);
+    expect(await both(30, { time_on_site_adjusted_minutes: 30 })).toEqual([[30, 0], [15, 1]]);
+  });
+
+  it('judges a stop shared by visits booked apart as one stop', async () => {
+    const both = async (stop, present = 2) => {
+      await trx('visit_gps_legs').del();
+      await trx('job_costs').del();
+      const leg = { gps_arrived_at: '2026-12-01T15:00:00Z', gps_on_site_minutes: stop / 2, shared_stop_count: 2 };
+      await visit('2026-12-01', 'Quarterly Pest Control Service', { labor_cost: 20, total_cost: 20, revenue: 100 }, { leg }); // 30 minutes
+      if (present === 2) await visit('2026-12-01', 'Lawn Care Service', { labor_cost: 10, total_cost: 10, revenue: 50 }, { leg }); // 15 minutes
+      const margins = await read();
+      return ['pest', 'lawn'].slice(0, present).map((key) => [serviceOf(margins, key).onJobMinutes, serviceOf(margins, key).estimatedTime]);
+    };
+    expect(await both(9)).toEqual([[6, 0], [3, 0]]); // two shares of 4.5 minutes are one real stop
+    expect(await both(240)).toEqual([[30, 1], [15, 1]]); // two shares of 120 minutes are one parked truck
+    expect(await both(60)).toEqual([[40, 0], [20, 0]]);
+    expect(await both(60, 1)).toEqual([[30, 0]]); // the other visit has no costs yet: its share is not this one's
+  });
+
+  it('leaves the stored costs of a visit as they are', async () => {
+    const id = await visit('2026-12-01', 'Quarterly Pest Control Service', { labor_cost: 20, total_cost: 20, revenue: 100 }, { leg: { gps_on_site_minutes: 48 } });
+    const stored = () => trx('job_costs').where({ scheduled_service_id: id }).first();
+    const before = await stored();
+    await read();
+    expect(await stored()).toEqual(before);
   });
 
   it('keeps the costs of a row typed in by hand, without guessing its time, and knows a callback flagged on the record alone', async () => {
@@ -312,6 +380,25 @@ postgres('real margins (live Postgres)', () => {
     // The catalog price is no longer that vendor row's: its old price would be for another pack.
     await trx('products_catalog').where({ id: productId }).update({ best_price: 10 });
     expect((await lines())[0]).toMatchObject({ price: 10, previousPrice: null });
+  });
+
+  it('lists what each ad platform charged in the months shown, and puts none of it on a visit', async () => {
+    await trx('ad_performance_daily').del();
+    await visit('2026-12-10', 'Lawn Care Service', { labor_cost: 40, total_cost: 40, revenue: 100 });
+    const before = await read();
+    expect(before.ads).toEqual([]);
+    const charged = async (platform, days) => {
+      const campaign_id = randomUUID();
+      await trx('ad_campaigns').insert({ id: campaign_id, campaign_name: `Sample ${platform}`, platform });
+      await trx('ad_performance_daily').insert(Object.entries(days).map(([date, cost]) => ({ campaign_id, date, cost })));
+    };
+    await charged('google_lsa', { '2026-11-20': 50.05, '2026-12-01': 20 });
+    await charged('google_ads', { '2026-09-30': 500, '2026-10-01': 10.1, '2026-12-02': 5.2 }); // September is before the three months
+    await charged('google_ads', { '2026-12-02': 100 });
+    await charged('facebook', { '2026-12-02': 0 });
+    const after = await read();
+    expect(after.ads).toEqual([{ name: 'Google Ads', spend: 115.3 }, { name: 'Google Local Services', spend: 70.05 }]);
+    expect([after.total, after.services]).toEqual([before.total, before.services]);
   });
 
   it('takes the booked office bills, without the owner time allowance, off that month alone', async () => {

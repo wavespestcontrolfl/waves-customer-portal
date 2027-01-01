@@ -1075,7 +1075,7 @@
   {"method":"PUT","endpoint":"/admin/timetracking/daily/:id/reopen","fields":[]},
   {"method":"POST","endpoint":"/admin/timetracking/daily/bulk-approve","fields":[]},
   {"method":"DELETE","endpoint":"/admin/timetracking/documents/:id","fields":[]},
-  {"method":"PUT","endpoint":"/admin/timetracking/documents/:id","fields":["category","description","expirationDate","technicianId","title"]},
+  {"method":"PUT","endpoint":"/admin/timetracking/documents/:id","fields":["category","description","expirationDate","technicianId","title","vehicleId"]},
   {"method":"POST","endpoint":"/admin/timetracking/documents/:id/restore","fields":[]},
   {"method":"POST","endpoint":"/admin/timetracking/entries","fields":["clock_in","clock_out","edit_reason","notes","technician_id"]},
   {"method":"DELETE","endpoint":"/admin/timetracking/entries/:id","fields":["reason"]},

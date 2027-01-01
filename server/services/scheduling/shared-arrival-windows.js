@@ -1,5 +1,5 @@
 /**
- * Shared 2-hour arrival windows + `home 6` nightly packing policy
+ * Shared 2-hour arrival windows + nightly packing policy
  * (owner ruling 2026-11-29: "ok do your reccomendations", Phase 1).
  *
  * Single source of truth for all Phase 1 nightly seams behind
@@ -9,18 +9,14 @@
  *     route simulation on the free GPS-fitted drive clock proves every stop
  *     arrives inside its 2-hour window with at least ARRIVAL_MARGIN_MIN (15)
  *     minutes of cushion.
- *   - Since 2026-12-24 ("ok do it") no automatic mover puts two CUSTOMERS in one hour (allSameCustomer); these rules
- *     decide whether a pair that is already there is legal.
+ *   - The night tools may make such a pair of two customers again (owner 2026-12-31, "I'm going to remove the all
+ *     restrictions"; it replaced the 2026-12-24 one customer per hour).
  *   - Only standard <=60-min ungrouped stops may share an hour; longer jobs
  *     (>60 min booked span or planned work), grouped visits (visit_id),
  *     v2 combined allocations, live holds, unassigned rows, and booked
  *     interviews remain strictly exclusive.
- *   - Automatic nightly end-of-day cutoff (`home 6`):
- *       * Hired technicians (role !== 'admin', or any explicit shift) pack up
- *         to 6:00 PM ET (or shift end if earlier) AND must return to their
- *         start point / Bradenton office by that cutoff (returnAtMin <= returnByMin).
- *       * Admin (role === 'admin' with no explicit shift) packs up to 6:00 PM
- *         ET with no forced return-to-office cutoff (flexible late finish).
+ *   - Automatic nightly packing closes at 6:00 PM ET (a 5:00 PM start at the latest), with no home-by time; a technician
+ *     with set work hours is done and back by the end of them (packingPolicyForTech).
  *   - Zero Google API calls ($0/mo): uses RouteOptimizer.fallbackLegMetrics
  *     through route-reorder-window-fit.js simulateArrivalRoute only.
  *   - Fail closed: missing coordinates, missing times, or failed verification
@@ -51,7 +47,8 @@ const MAX_SHARED_PAIR_STRAIGHT_MILES = 4.0;
 // follow the size of the home for every technician, owner 2026-12-25.)
 const MAX_CONSECUTIVE_SHARED_HOURS = 2;
 const PACK_CLOSE_MIN = 18 * 60;
-const HOME_BY_SIX_MIN = 18 * 60;
+// The van is home by then (day-replan/route-check.js DISPATCH_DAY_END, arrival-route.js dayEndMin).
+const DAY_END_MIN = 20 * 60;
 const MAX_SHARED_PERMUTATIONS = 64;
 
 /** Call-time gate mode reader; resilient to partial feature-gates mocks in unit tests. */
@@ -188,36 +185,17 @@ function canShareHour(stopOrRow) {
 }
 
 /**
- * Nightly automatic packing cutoff policy (`home 6`, owner 2026-11-29).
- * Distinguishes admin (role === 'admin' with no explicit shift -> flexible
- * late finish, no return-to-office cap) from hired technicians (role !== 'admin'
- * or any explicit shift -> back at office/start point by 6:00 PM or shift end).
- * Unknown role fails closed to hired-tech safety.
+ * Nightly automatic packing policy for one technician-day. Nobody has to be home by 6:00 PM (owner 2026-12-31: "I think
+ * we can run late", his own days and technicians' days alike; replaces the 2026-11-29 `home 6`). The day ends at 8:00 PM,
+ * drive home included. Set work hours still hold: with an explicit shift the work closes by its end and the technician is
+ * back at the start point by then.
  */
-function packingPolicyForTech({ role = null, shift = null } = {}) {
-  if (shift && Number.isFinite(shift.endMin)) {
-    const closeMin = Math.min(PACK_CLOSE_MIN, shift.endMin);
-    return {
-      maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
-      closeMin,
-      returnByMin: closeMin,
-      homeBySixEnforced: true,
-    };
-  }
-  const isAdmin = String(role || '').trim().toLowerCase() === 'admin';
-  if (isAdmin) {
-    return {
-      maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
-      closeMin: PACK_CLOSE_MIN,
-      returnByMin: null,
-      homeBySixEnforced: false,
-    };
-  }
+function packingPolicyForTech({ shift = null } = {}) {
+  const shiftEnd = shift && Number.isFinite(shift.endMin) ? shift.endMin : null;
   return {
     maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
-    closeMin: PACK_CLOSE_MIN,
-    returnByMin: HOME_BY_SIX_MIN,
-    homeBySixEnforced: true,
+    closeMin: Math.min(PACK_CLOSE_MIN, shiftEnd ?? PACK_CLOSE_MIN),
+    returnByMin: Math.min(DAY_END_MIN, shiftEnd ?? DAY_END_MIN),
   };
 }
 
@@ -233,15 +211,6 @@ function isHardConflictRow(row, techId) {
   if (isHoldStop(row)) return true;
   if (row.visit_id != null || allocationKey(row)) return true;
   return false;
-}
-
-/**
- * ONE CUSTOMER PER HOUR (owner 2026-12-24, "ok do it": "the night scheduler goes back to one customer per hour"). An
- * automatic mover may put a visit in an hour other visits hold only when they are the SAME customer's (two homes close
- * together). A pair already in one hour stays legal: the rules above still judge it, so no day is forced to change.
- */
-function allSameCustomer(rows, customerId) {
-  return customerId != null && rows.every((r) => r.customer_id != null && String(r.customer_id) === String(customerId));
 }
 
 /**
@@ -619,7 +588,6 @@ async function loadTechDayMeta(conn, { techId, dateStr, shift, loadShift }) {
       .select('start_time', 'end_time', 'block_type')
       .then((rows) => (Array.isArray(rows) ? rows.filter((r) => !isNonBlockingScheduleBlock(r)) : []))
       .catch(() => []),
-    () => conn('technicians').where({ id: techId }).first('role').catch(() => null),
     () => (loadShift ? loadLiveShiftForTechDay(conn, techId, dateStr, shift) : Promise.resolve(shift ?? null)),
     () => loadTechRampMinutes(conn, techId).catch(() => 0),
   ];
@@ -634,7 +602,7 @@ async function loadTechDayMeta(conn, { techId, dateStr, shift, loadShift }) {
 
 /**
  * Load one technician's live timed day stops, home point, departure time,
- * schedule blocks, role, and live shift for transactional/conflict checks.
+ * schedule blocks and live shift for transactional/conflict checks.
  */
 async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuses, shift = undefined, loadShift = false, candidateStop = null }) {
   const { dayStopsQuery, guardedCoordSelects } = require('./day-stops');
@@ -666,7 +634,7 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
   const candidate = candidateStop && { ...candidateStop, scheduled_date: dateStr, technician_id: techId };
   await require('../property-sizing-sync').attachPropertySizing(conn, [...(stops || []), candidate].filter(Boolean));
 
-  const [techHomes, departureMin, blockRows, techRow, resolvedShift, rampExtraMinutes] = await loadTechDayMeta(
+  const [techHomes, departureMin, blockRows, resolvedShift, rampExtraMinutes] = await loadTechDayMeta(
     conn,
     { techId, dateStr, shift, loadShift },
   );
@@ -684,7 +652,6 @@ async function loadTechDayForSharedCheck(conn, { dateStr, techId, excludeStatuse
     origin: homeFromMap(techHomes, techId),
     departureMin,
     blockedIntervals,
-    role: techRow?.role || null,
     shift: resolvedShift,
     rampExtraMinutes,
   };
@@ -748,14 +715,14 @@ async function verifyTechDaySharedHours(conn, opts) {
       techId: cfg.techId,
       excludeStatuses: cfg.excludeStatuses ?? null,
       shift: cfg.shift,
-      loadShift: cfg.enforceReturnBySix === true,
+      loadShift: cfg.enforceShiftReturn === true,
       candidateStop: cfg.candidateStop,
     });
     const excluded = new Set((cfg.excludeServiceIds || []).map(String));
     if (cfg.replaceServiceId != null) excluded.add(String(cfg.replaceServiceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
     if (day.candidate) combined.push(attachRampIfMissing(day.candidate, day.rampExtraMinutes));
-    const policy = cfg.enforceReturnBySix === true ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
+    const policy = cfg.enforceShiftReturn === true ? packingPolicyForTech({ shift: day.shift }) : null;
     return routeFitsSharedHour({
       stops: combined,
       origin: day.origin,
@@ -784,7 +751,7 @@ async function verifyTechDaySharedHours(conn, opts) {
  *      window_start (zero unrelated overlaps, holds, interviews, or visit groups).
  *   2) Full route simulation over combined on-site work minutes keeps every
  *      stop's 2-hour arrival promise with >=15m margin, respects schedule
- *      blocks, and respects the technician's role/shift return-by cutoff.
+ *      blocks, and respects the end of the technician's set work hours.
  */
 function allClashesAreCoVisitPartners(clashIds, byId, candidateStop, techId) {
   for (const id of clashIds) {
@@ -810,9 +777,9 @@ function validateCoVisitVerifyArgs({ conn, dateStr, techId, candidateStop, clash
 }
 
 function runCoVisitRouteCheck({
-  liveStops, normalizedCand, day, enforceReturnBySix, candidateId,
+  liveStops, normalizedCand, day, enforceShiftReturn, candidateId,
 }) {
-  const policy = enforceReturnBySix ? packingPolicyForTech({ role: day.role, shift: day.shift }) : null;
+  const policy = enforceShiftReturn ? packingPolicyForTech({ shift: day.shift }) : null;
   const sharedLive = sharedArrivalWindowsLive();
   const targetId = candidateId ?? normalizedCand.id;
   const verdict = routeFitsSharedHour({
@@ -840,14 +807,14 @@ async function verifyTechDayCoVisitSameHour(conn, {
   excludeServiceIds = [],
   clashIds = [],
   excludeStatuses = null,
-  enforceReturnBySix = true,
+  enforceShiftReturn = true,
   shift = undefined,
 } = {}) {
   const badArg = validateCoVisitVerifyArgs({ conn, dateStr, techId, candidateStop, clashIds });
   if (badArg) return { fits: false, reason: badArg };
   try {
     const day = await loadTechDayForSharedCheck(conn, {
-      dateStr, techId, excludeStatuses, shift, loadShift: enforceReturnBySix, candidateStop,
+      dateStr, techId, excludeStatuses, shift, loadShift: enforceShiftReturn, candidateStop,
     });
     const excluded = new Set((excludeServiceIds || []).map(String));
     if (replaceServiceId != null) excluded.add(String(replaceServiceId));
@@ -861,7 +828,7 @@ async function verifyTechDayCoVisitSameHour(conn, {
     if (!allClashesAreCoVisitPartners(clashIds, byId, normalizedCand, techId)) {
       return { fits: false, reason: 'non_covisit_clash' };
     }
-    return runCoVisitRouteCheck({ liveStops, normalizedCand, day, enforceReturnBySix, candidateId });
+    return runCoVisitRouteCheck({ liveStops, normalizedCand, day, enforceShiftReturn, candidateId });
   } catch {
     return { fits: false, reason: 'verification_error' };
   }
@@ -912,10 +879,9 @@ async function loadServiceCoordsForSharedCheck(conn, serviceId) {
 }
 
 /**
- * Verify a non-overlapping automatic placement obeys the technician's role/shift
- * return-by cutoff (`home 6` or earlier shift end). Admin with no explicit shift
- * has no return cutoff and passes immediately; hired technicians and shifted
- * technicians must prove simulated `returnAtMin <= returnByMin` (fail closed).
+ * Verify a non-overlapping automatic placement brings the technician back by
+ * 8:00 PM, or by the end of set work hours: simulated
+ * `returnAtMin <= returnByMin` (fail closed).
  */
 async function verifyNonOverlappingReturnCutoff(conn, {
   dateStr,
@@ -930,13 +896,11 @@ async function verifyNonOverlappingReturnCutoff(conn, {
     const day = await loadTechDayForSharedCheck(conn, {
       dateStr, techId, shift, loadShift: true, candidateStop,
     });
-    const policy = packingPolicyForTech({ role: day.role, shift: day.shift });
-    if (policy.returnByMin == null) return { fits: true, reason: null };
+    const policy = packingPolicyForTech({ shift: day.shift });
     const endMin = parseHHMM(candidateStop.window_end)
       ?? ((parseHHMM(candidateStop.window_start) ?? 0) + rowSlotWidthMin(candidateStop));
-    // Only gate placements that enter the newly unlocked >17:00 window or the final hour of an explicit shift.
-    const cutoffGateStart = day.shift ? Math.min(17 * 60, policy.returnByMin - 60) : 17 * 60;
-    if (endMin <= cutoffGateStart) return { fits: true, reason: null };
+    // Only gate placements that end past 17:00 or in the shift's final hour.
+    if (endMin <= Math.min(17 * 60, policy.returnByMin - 60)) return { fits: true, reason: null };
     const excluded = new Set((excludeServiceIds || []).map(String));
     if (serviceId != null) excluded.add(String(serviceId));
     const combined = day.stops.filter((s) => !excluded.has(String(s.id)));
@@ -962,7 +926,6 @@ module.exports = {
   MAX_SHARED_PAIR_STRAIGHT_MILES,
   MAX_CONSECUTIVE_SHARED_HOURS,
   PACK_CLOSE_MIN,
-  HOME_BY_SIX_MIN,
   sharedArrivalWindowsMode,
   sharedArrivalWindowsLive,
   sharedArrivalWindowsShadow,
@@ -976,7 +939,6 @@ module.exports = {
   canShareHour,
   packingPolicyForTech,
   isHardConflictRow,
-  allSameCustomer,
   isSamePremiseSameHourPartner,
   coVisitSpillsIntoBlock,
   collapsePhysicalStops,

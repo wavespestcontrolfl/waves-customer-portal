@@ -18,11 +18,11 @@
  *   - Distinct customers only (never splits a legacy co-visit or same-customer
  *     pair across days).
  *   - Enforces every HARD filter via findValidCandidateSlots (flex window,
- *     preferences, away/blackout, mowing, south-day-kept, capability, shift
+ *     preferences, away/blackout, mowing, capability, shift
  *     hours, bounce guard, arrivalInsert), plus NO Sunday destinations and
  *     explicit non-regression on customer preference, tech skill, and
  *     combined destination workload (<= 480 min full-credit bar).
- *   - Same-destination pairs verify non-overlap, far-south compatibility,
+ *   - Same-destination pairs verify non-overlap,
  *     joint arrival-route feasibility (with A placed first, then B), exact
  *     combined drive, and exact post-A `route_order_ids` for B's commit.
  *   - Combined drive saving must clear `pairClearFloor(A, B, config)` (10 min
@@ -59,7 +59,6 @@ const insertByRouteOrder = (...args) => routeModel._internals.insertByRouteOrder
 const candidateSlots = require('./candidate-slots');
 const cs = () => candidateSlots._internals || {};
 const roadCheck = require('./road-check');
-const southDayKept = require('./south-day-kept');
 
 const PAIR_TOP_SLOTS = 12;
 const MAX_PAIR_DAYS_PER_RUN = 12;
@@ -330,14 +329,6 @@ function rankPairs(pairs, floor) {
       || Number(b.sameDest) - Number(a.sameDest)
       || (b.gainA + b.gainB) - (a.gainA + a.gainB)
       || a.index - b.index);
-}
-
-function sameDateSouthCompatible(ruleA, ruleB, candA, candB) {
-  if (Boolean(ruleA) === Boolean(ruleB)) return true;
-  if (candA.date !== candB.date) return true;
-  const activeRule = ruleA || ruleB;
-  if (!activeRule.techDays) return false;
-  return String(candA.technician_id || '') !== String(candB.technician_id || '');
 }
 
 function livePairRowsValid(rows, a, b, techId, expectedOrder) {
@@ -649,7 +640,7 @@ function buildSplitDestPair({
 }
 
 async function evaluatePairCombinations({
-  entryA, entryB, topA, topB, currentScoreA, currentScoreB, sourceInfo, ruleA, ruleB, run,
+  entryA, entryB, topA, topB, currentScoreA, currentScoreB, sourceInfo, run,
 }) {
   const a = entryA.service;
   const b = entryB.service;
@@ -673,7 +664,6 @@ async function evaluatePairCombinations({
   for (const aRow of topA) {
     for (const bRow of topB) {
       idx += 1;
-      if (!sameDateSouthCompatible(ruleA, ruleB, aRow.cand, bRow.cand)) continue;
       const sameDest = aRow.cand.date === bRow.cand.date
         && String(aRow.cand.technician_id || '') === String(bRow.cand.technician_id || '');
       if (pairNeedsOverlapCheck(aRow.cand, bRow.cand, sameDest)
@@ -791,11 +781,9 @@ async function findConfirmedPair(entryA, entryB, verified, run) {
   if (floor <= 0) return null;
   const ctxA = { ...entryA.ctx, roadTravel: null };
   const ctxB = { ...entryB.ctx, roadTravel: null };
-  const [resA, resB, ruleA, ruleB] = await Promise.all([
+  const [resA, resB] = await Promise.all([
     candidateSlots.findValidCandidateSlots(entryA.service, entryA.prefs, ctxA),
     candidateSlots.findValidCandidateSlots(entryB.service, entryB.prefs, ctxB),
-    southDayKept.ruleFor(entryA.service, ctxA),
-    southDayKept.ruleFor(entryB.service, ctxB),
   ]);
   if (!resA.current || !resB.current || resA.current.conflict || resB.current.conflict) return null;
   if (resA.current.detour_group_blind || resB.current.detour_group_blind) return null;
@@ -830,7 +818,7 @@ async function findConfirmedPair(entryA, entryB, verified, run) {
 
   const allPairs = await evaluatePairCombinations({
     entryA: { ...entryA, ctx: ctxA }, entryB: { ...entryB, ctx: ctxB },
-    topA, topB, currentScoreA, currentScoreB, sourceInfo, ruleA, ruleB, run,
+    topA, topB, currentScoreA, currentScoreB, sourceInfo, run,
   });
   const qualifying = rankPairs(allPairs, floor);
   if (!qualifying.length) return null;
@@ -961,7 +949,6 @@ module.exports = {
     singleDestEvaluation,
     sameDestRoadSpecFor,
     rankPairs,
-    sameDateSouthCompatible,
     pairNeedsOverlapCheck,
     usesArrivalRouting,
     legacyPairGapOk,

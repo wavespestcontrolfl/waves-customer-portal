@@ -206,7 +206,7 @@ const TOLD_ROW_COLUMNS = [
 async function toldLockFacts(trx, deps, { row, id, dateStr }) {
   const levels = await promiseLevelFacts(trx, deps, { id, dateStr });
   // Unified aggressive nightly locks (owner 2026-11-29): matches 4:10 AM auto-dispatch.
-  // Explicit customer_asked_time / Waves Assessment / staff_lock (via isPersonPlacedVisit)
+  // Explicit customer_asked_time / staff_lock (via isPersonPlacedVisit)
   // and told-hour promises (with +0..+2 hr slide) stay fixed; leftover set_time and
   // first_or_one_time freezes on un-told stops no longer block 4:40 AM.
   const verdict = await deps.isPersonPlacedVisit({ ...row, scheduled_date: dateStr }, trx);
@@ -420,6 +420,7 @@ async function writeMoves(trx, deps, { dateStr, moves, initiator = INITIATOR, re
       occurrence_service_type: row.service_type || null,
       occurrence_service_id: row.service_id || null,
       occurrence_property_id: row.property_id || null,
+      occurrence_technician_id: row.technician_id,
     });
     written.push(writtenEntry(move, row, start, end));
   }
@@ -472,7 +473,7 @@ function excludeIdsForWrittenRow(w, callerExcluded) {
 /** The final state, in this transaction, must pass the app's occupancy predicate for every moved visit (the others at their new hours too). */
 async function assertNoClash(trx, deps, opts) {
   const { dateStr, techId, written, route, fresh, env, excludeServiceIds, verifyReturnCutoff, includeBookedExpiredHolds, includeInterviews, now } = opts;
-  const { sharedArrivalWindowsLive, isHardConflictRow, allSameCustomer } = require('../scheduling/shared-arrival-windows');
+  const { sharedArrivalWindowsLive, isHardConflictRow } = require('../scheduling/shared-arrival-windows');
   const sharedLive = sharedArrivalWindowsLive() && Boolean(route);
   const allowedIds = sharedLive ? new Set((route.order || []).map(String)) : null;
   const callerExcluded = Array.isArray(excludeServiceIds) ? excludeServiceIds.map(String).filter(Boolean) : [];
@@ -485,7 +486,7 @@ async function assertNoClash(trx, deps, opts) {
       ...(includeInterviews === true ? { includeInterviews: true } : {}),
     });
     if (!clashes.length) continue;
-    if (!sharedLive || !allSameCustomer(clashes, w.customer_id) || clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
+    if (!sharedLive || clashes.some((c) => isHardConflictRow(c, techId) || !allowedIds.has(String(c.id)))) {
       throw coded('SLOT_TAKEN', `visit ${w.id} would overlap another visit`);
     }
     sharedClashSeen = true;

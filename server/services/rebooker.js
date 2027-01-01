@@ -368,7 +368,7 @@ async function tryClearCoVisitRebookerClash(trx, {
     replaceServiceId: serviceId,
     excludeServiceIds,
     clashIds: occupancyClash.map((c) => String(c.id)),
-    enforceReturnBySix: true,
+    enforceShiftReturn: true,
   });
   return verdict.fits === true ? { blocked: false, cleared: true, routeOrder: verdict.order || null } : null;
 }
@@ -413,7 +413,7 @@ async function resolveSharedArrivalRebookerClash(opts) {
   const deferWholeDay = canDeferWholeDaySharedCheck(opts);
   if (!hasClash) return resolveNonOverlappingReturnClash(opts, parseHHMM(occupancyGateEnd), deferWholeDay);
   const {
-    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, allSameCustomer, canShareHour, verifyTechDaySharedHours,
+    MAX_CONSECUTIVE_SHARED_HOURS, isHardConflictRow, canShareHour, verifyTechDaySharedHours,
   } = require('./scheduling/shared-arrival-windows');
   if (occupancyClash.some((c) => isHardConflictRow(c, keptTechId))) return NOOP;
   const { coords, candidateStop } = await loadSharedCandidateStop(trx, {
@@ -426,8 +426,7 @@ async function resolveSharedArrivalRebookerClash(opts) {
     });
     if (clearedCoVisit) return clearedCoVisit;
   }
-  // One customer per hour (owner 2026-12-24): another customer's stop in the hour is a taken slot.
-  if (!sharedHourAllowed || !allSameCustomer(occupancyClash, service.customer_id) || !canShareHour(candidateStop)) return NOOP;
+  if (!sharedHourAllowed || !canShareHour(candidateStop)) return NOOP;
   // Atomic full-day repack shifts neighbors before calling reschedule() inside one trx
   // and immediately enforces assertNoClash() under the new planned route_order. Deferring
   // the redundant whole-day simulation avoids reading stale pre-repack route_order values.
@@ -439,7 +438,7 @@ async function resolveSharedArrivalRebookerClash(opts) {
     candidateId: serviceId,
     replaceServiceId: serviceId,
     excludeServiceIds,
-    enforceReturnBySix: true,
+    enforceShiftReturn: true,
     allowEqualHourPermutations: true,
     ...autoPackSharedOpts(opts.initiatedBy, updates?.window_start, parseHHMM, MAX_CONSECUTIVE_SHARED_HOURS),
   });
@@ -3229,7 +3228,7 @@ class SmartRebooker {
         // the slot above and this scope are one snapshot, pinned by the CAS
         occurrence_service_type: service.service_type || null,
         occurrence_service_id: service.service_id || null,
-        occurrence_property_id: service.property_id || null,
+        occurrence_property_id: service.property_id || null, occurrence_technician_id: service.technician_id,
       });
       // An unassigned visit that gains a technician here closes its open
       // unassigned_overdue alerts in this transaction, as assignDispatchJob
@@ -3337,7 +3336,6 @@ class SmartRebooker {
         suppressTechNotice: options.suppressTechNotice === true,
         report: followUpReport,
         shiftLive: automaticShiftLive(initiatedBy),
-        holdOfficeHour: isNightWriter(initiatedBy),
       });
       if (shifted > 0) {
         logger.info(`[rebooker] shifted ${shifted} call-created follow-up visit(s) with parent ${serviceId} (-> ${newDateStr})`);
@@ -3408,9 +3406,15 @@ class SmartRebooker {
   // move commits, the day-14 bell of a released hold closes.
   async rescheduleSeries(serviceId, newDate, newWindow, reason, initiatedBy, options = {}) {
     const releasing = await require('./visit-hold').guardHeldMove(serviceId, { releaseHold: options.releaseHold === true });
-    const { anchorBefore, ...moved } = await this.rescheduleSeriesCore(serviceId, newDate, newWindow, reason, initiatedBy, options);
-    if (releasing) await require('./visit-hold').closeHoldBell(serviceId, 'released');
-    if (anchorBefore) this.notifyTechAfterSeriesMove({ service: anchorBefore, moved, initiatedBy, options });
+    const { anchorBefore, settle, ...moved } = await this.rescheduleSeriesCore(serviceId, newDate, newWindow, reason, initiatedBy, options);
+    const postCommit = async () => {
+      if (settle) await settle();
+      if (releasing) await require('./visit-hold').closeHoldBell(serviceId, 'released');
+      if (anchorBefore) this.notifyTechAfterSeriesMove({ service: anchorBefore, moved, initiatedBy, options });
+    };
+    // options.trx: the caller's transaction, as in reschedule(). The caller runs postCommit once it has committed.
+    if (options.trx) return { ...moved, postCommit };
+    await postCommit();
     return moved;
   }
 
@@ -3429,6 +3433,9 @@ class SmartRebooker {
   }
 
   async rescheduleSeriesCore(serviceId, newDate, newWindow, reason, initiatedBy, options = {}) {
+    // options.trx: every read joins the caller's transaction, and this move is a savepoint in it: a plan that cannot move
+    // takes back only its own writes.
+    const db = options.trx || require('../models/db');
     const service = await db('scheduled_services').where({ id: serviceId }).first();
     if (!service) throw new Error('Service not found');
     // GATE_VISIT_HOLD: the anchor's hold ends in this move's own UPDATE when a person chose the move (see guardHeldMove).
@@ -4551,7 +4558,7 @@ class SmartRebooker {
           anchor: false,
           partner: true,
           // the scope its reschedule_log row freezes (locked read; a move never changes it)
-          scope: { service_type: partner.service_type, service_id: partner.service_id, property_id: partner.property_id },
+          scope: { service_type: partner.service_type, service_id: partner.service_id, property_id: partner.property_id, technician_id: partner.technician_id },
           ...carriedRef,
           exception: false,
           before: snapshotRow(partner),
@@ -5275,7 +5282,7 @@ class SmartRebooker {
       const scopeOf = (row) => ({
         occurrence_service_type: (row && row.service_type) || null,
         occurrence_service_id: (row && row.service_id) || null,
-        occurrence_property_id: (row && row.property_id) || null,
+        occurrence_property_id: (row && row.property_id) || null, occurrence_technician_id: (row && row.technician_id) || null,
       });
       const lockedAnchor = siblings.find((r) => String(r.id) === String(serviceId)) || service;
       // slot AND scope from the one locked anchor read (Codex #5669 r2 pre-push)
@@ -5345,6 +5352,8 @@ class SmartRebooker {
           statusCode: 409, status: 409, isOperational: true, code: 'VISIT_CHANGED_RETRY',
         });
       }
+      // The caller's transaction still holds its locks: the record of a failed move is written by the caller, after it.
+      if (options.trx) throw Object.assign(err, { recordFailedMove: () => recordFailedSeriesMove(failedMoveFields, err) });
       // Two concurrent identical operations: the loser usually fails an
       // appointment CAS (SLOT_TAKEN) before it ever reaches the unique
       // series_moves insert (23505). On a transactional conflict, replay
@@ -5367,58 +5376,21 @@ class SmartRebooker {
       return replaySeriesMoveWithQuality(occurrencesRescheduled.replayedFrom, newDate, serviceId, options);
     }
 
-    // Live-anchor post-commit cleanup — same pattern as the single-job
-    // override in reschedule(): free the tech_status pointer and push
-    // the customer-tracker refresh so an open TrackPage doesn't sit on
-    // the stale en-route / on-site screen. Keyed on the trx's OWN rewind
-    // decision (anchorRewound — fresh read, date-change gated), so a
-    // same-day edit that preserved the lifecycle never clears an active
-    // tech, and a concurrent tap after the outer read is still covered.
-    // Cleanup completion is a durable effect of its own: series_moves.
-    // cleanup_done_at stamps only when every rewound row's tech pointer was
-    // released; until then the reconciler re-runs replaySeriesMoveCleanup
-    // for the operation (codex r14 P1).
-    let cleanupOk = true;
-    if (wasLive || anchorRewound) {
-      // The trx-fresh anchor row wins over the outer snapshot: a concurrent
-      // reassignment between the two reads would otherwise clear the OLD
-      // tech (or none) and leave the current tech pinned to the moved
-      // visit. Falls back to the outer read when the fresh row carries no
-      // tech — clearTechCurrentJob is conditional on the job pointer, so a
-      // stale fallback is a no-op at worst.
-      const anchorTechId = rewoundAnchorRow?.technician_id ?? service.technician_id;
-      if (anchorTechId) {
-        try {
-          await clearTechCurrentJob({
-            tech_id: anchorTechId,
-            current_job_id: serviceId,
-            status: 'idle',
-          });
-        } catch (err) {
-          cleanupOk = false;
-          logger.error(`[rebooker] tech_status clear after live series reschedule failed for ${serviceId}: ${err.message}`);
-        }
-      }
-      emitCustomerJobRefresh(
-        { ...service, ...(rewoundAnchorRow || {}), id: serviceId },
-        options.pendingConfirmation === true ? 'pending' : 'confirmed',
-      );
-    }
-    // Rewound non-anchor siblings get the same cleanup: release any tech
-    // pinned to them and refresh open trackers. Siblings keep their own
-    // status in the sweep, so the refresh carries it. Best-effort per row.
-    for (const rewoundSib of rewoundSiblings) {
-      try {
-        const out = await applyLiveMovePostCommitEffects(rewoundSib, { toStatus: String(rewoundSib.status) });
-        if (out && out.techCleared === false) cleanupOk = false;
-      } catch (err) {
-        cleanupOk = false;
-        logger.error(`[rebooker] track-rewind cleanup failed for series sibling ${rewoundSib.id}: ${err.message}`);
-      }
-    }
+    // What follows the save. The anchor and the rows are as the transaction's own locked reads found them.
+    const settle = () => this.settleSeriesMove({
+      service, newDate, initiatedBy, options, seriesMoveId, committedResult, moveRows, carriedMembers, seriesFollowUpDates,
+      rewound: wasLive || anchorRewound, rewoundAnchorRow, rewoundSiblings,
+    });
+    return { ...committedResult, settle, originalDate: service.scheduled_date, seriesMoveId, anchorBefore: moveRows.filter((r) => r.anchor).map((r) => ({ id: r.id, ...r.before }))[0] };
+  }
+
+  async settleSeriesMove(move) {
+    const { service, newDate, initiatedBy, options, seriesMoveId, committedResult, moveRows, carriedMembers, seriesFollowUpDates } = move;
+    const serviceId = service.id;
+    const cleanupOk = await this.releaseRewoundVisits(move);
     // Only an operation that rewound something owes the marker (the
     // reconciler selects on rewoundIds); a plain move writes nothing here.
-    if (wasLive || anchorRewound || rewoundSiblings.length) await markSeriesCleanupDone(seriesMoveId, cleanupOk);
+    if (move.rewound || move.rewoundSiblings.length) await markSeriesCleanupDone(seriesMoveId, cleanupOk);
 
     // Same escalation check the single-visit path runs — a series re-anchor
     // is still a reschedule of this visit, and the manual-review threshold
@@ -5442,37 +5414,26 @@ class SmartRebooker {
     // outbound-review anchor moved (and possibly texted) here would stay
     // customer_confirmed=false with its reminders, lead, and review card
     // stranded. Best-effort post-commit, at-most-once via the helper.
-    if (options.pendingConfirmation !== true) {
+    // Carried partners bypassed the per-row move seam that activates them.
+    for (const { id } of options.pendingConfirmation === true ? [] : [{ id: serviceId }].concat(carriedMembers)) {
       try {
         const { activateLegacyOutboundReviewRowIfNeeded } = require('./outbound-review-confirm');
-        await activateLegacyOutboundReviewRowIfNeeded(db, serviceId, 'rebooker-reschedule-series');
+        await activateLegacyOutboundReviewRowIfNeeded(db, id, 'rebooker-reschedule-series');
       } catch (activateErr) {
-        logger.warn(`[rebooker] legacy outbound activation failed for series anchor ${serviceId}: ${activateErr.message}`);
-      }
-      // Carried partners bypassed the per-row move seam that activates them.
-      for (const partner of carriedMembers) {
-        try {
-          const { activateLegacyOutboundReviewRowIfNeeded } = require('./outbound-review-confirm');
-          await activateLegacyOutboundReviewRowIfNeeded(db, partner.id, 'rebooker-reschedule-series');
-        } catch (activateErr) {
-          logger.warn(`[rebooker] legacy outbound activation failed for carried partner ${partner.id}: ${activateErr.message}`);
-        }
+        logger.warn(`[rebooker] legacy outbound activation failed for series visit ${id}: ${activateErr.message}`);
       }
     }
 
-    // Same payload the row stores (originalDate as the raw column value,
-    // matching the single path's return shape).
     // Visit-group seam (visit-group-scope.md §2, R3 interim): every moved
     // occurrence whose stop no longer matches its visit detaches. Unit-
     // moves land with the #3562 collective-move integration. Best-effort.
     try {
       const { handleChildStopChanged } = require('./visit-groups');
-      for (const occ of committedResult.rescheduledOccurrences || []) {
-        const occId = occ && (occ.id || occ.serviceId || occ);
+      for (const { id: occId } of committedResult.rescheduledOccurrences) {
         // The anchor's own seam is deferred by a unit move (skipVisitSeam);
         // projected future occurrences keep the per-row seam — a series
         // shift never carries their same-day visit siblings (out of scope).
-        if (occId && !(options.skipVisitSeam && String(occId) === String(serviceId))) await handleChildStopChanged(occId);
+        if (!(options.skipVisitSeam && String(occId) === String(serviceId))) await handleChildStopChanged(occId);
       }
     } catch (vgErr) {
       logger.warn(`[rebooker] series visit-group stop seam failed for ${serviceId}: ${vgErr.message}`);
@@ -5481,21 +5442,57 @@ class SmartRebooker {
     // Same shared-Set convention as the single-visit path above: a caller
     // batching several series moves (rain-out's collective-anchor branch)
     // passes qualityDates and flushes it once itself (codex #4295 r2 P2).
-    const seriesChangeDates = [
-      ...moveRows.flatMap(row => [row.before?.scheduled_date, row.after?.scheduled_date]),
-      // Call-booked follow-ups shifted with the anchor move onto days no
-      // series occurrence names (codex #4295 r1 P2).
-      ...seriesFollowUpDates,
-    ];
-    if (options.qualityDates) {
-      for (const date of seriesChangeDates) if (date) options.qualityDates.add(date);
-    } else {
-      await require('./scheduling/quality-after-change').refreshScheduleQualityAfterChange({
-        jobId: serviceId,
-        dates: seriesChangeDates,
-      });
+    // Call-booked follow-ups shifted with the anchor move onto days no
+    // series occurrence names (codex #4295 r1 P2).
+    const dates = [...moveRows.flatMap((row) => [row.before?.scheduled_date, row.after?.scheduled_date]), ...seriesFollowUpDates];
+    if (options.qualityDates) dates.filter(Boolean).forEach((date) => options.qualityDates.add(date));
+    else await require('./scheduling/quality-after-change').refreshScheduleQualityAfterChange({ jobId: serviceId, dates });
+  }
+
+  // Live-anchor post-commit cleanup — same pattern as the single-job
+  // override in reschedule(): free the tech_status pointer and push
+  // the customer-tracker refresh so an open TrackPage doesn't sit on
+  // the stale en-route / on-site screen. Keyed on the trx's OWN rewind
+  // decision (`rewound` — fresh read, date-change gated), so a
+  // same-day edit that preserved the lifecycle never clears an active
+  // tech, and a concurrent tap after the outer read is still covered.
+  // Answers whether every rewound row's tech pointer was released: until
+  // series_moves.cleanup_done_at is stamped the reconciler re-runs
+  // replaySeriesMoveCleanup for the operation (codex r14 P1).
+  async releaseRewoundVisits({ service, options, rewound, rewoundAnchorRow, rewoundSiblings }) {
+    let cleanupOk = true;
+    if (rewound) {
+      // The trx-fresh anchor row wins over the outer snapshot: a concurrent
+      // reassignment between the two reads would otherwise clear the OLD
+      // tech (or none) and leave the current tech pinned to the moved
+      // visit. Falls back to the outer read when the fresh row carries no
+      // tech — clearTechCurrentJob is conditional on the job pointer, so a
+      // stale fallback is a no-op at worst.
+      const anchorTechId = rewoundAnchorRow?.technician_id ?? service.technician_id;
+      try {
+        if (anchorTechId) await clearTechCurrentJob({ tech_id: anchorTechId, current_job_id: service.id, status: 'idle' });
+      } catch (err) {
+        cleanupOk = false;
+        logger.error(`[rebooker] tech_status clear after live series reschedule failed for ${service.id}: ${err.message}`);
+      }
+      emitCustomerJobRefresh(
+        { ...service, ...(rewoundAnchorRow || {}), id: service.id },
+        options.pendingConfirmation === true ? 'pending' : 'confirmed',
+      );
     }
-    return { ...committedResult, originalDate: service.scheduled_date, seriesMoveId, anchorBefore: moveRows.filter((r) => r.anchor).map((r) => ({ id: r.id, ...r.before }))[0] };
+    // Rewound non-anchor siblings get the same cleanup: release any tech
+    // pinned to them and refresh open trackers. Siblings keep their own
+    // status in the sweep, so the refresh carries it. Best-effort per row.
+    for (const rewoundSib of rewoundSiblings) {
+      try {
+        const out = await applyLiveMovePostCommitEffects(rewoundSib, { toStatus: String(rewoundSib.status) });
+        if (out && out.techCleared === false) cleanupOk = false;
+      } catch (err) {
+        cleanupOk = false;
+        logger.error(`[rebooker] track-rewind cleanup failed for series sibling ${rewoundSib.id}: ${err.message}`);
+      }
+    }
+    return cleanupOk;
   }
 
   // Read-only: where the NEXT plan visit lands for each candidate anchor

@@ -1,8 +1,8 @@
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
 /**
- * The month planner on real PostgreSQL, from the schedule to the email's list (owner 2026-12-30): Fridays stay for the south,
- * one home never gets two services on a day, and no visit changes. Synthetic customers on far-future days. The whole test runs
+ * The month planner on real PostgreSQL, from the schedule to the email's list (owner 2026-12-30): south visits stay on their Friday and others may
+ * join it, one home never gets two services on a day, and no visit changes. Synthetic customers on far-future days. The whole test runs
  * inside one transaction that always rolls back, and it refuses any database but a private QA one or CI's.
  */
 let mockConn;
@@ -81,7 +81,7 @@ maybeDescribe('month planner on real PostgreSQL', () => {
   }
 
   test.each([
-    ['true', [['South', 'Venice', FRIDAY]]],
+    ['true', [['North', 'Parrish', FRIDAY], ['South', 'Venice', FRIDAY]]],
     ['false', [['North', 'Parrish', FRIDAY], ['South', 'Venice', FRIDAY]]],
   ])('with the south Friday switch %s, the list has the right visits and nothing moves', async (gate, expected) => {
     process.env.GATE_ZONE_ROUTE_DAYS = gate;
@@ -117,5 +117,16 @@ maybeDescribe('month planner on real PostgreSQL', () => {
 
     expect(plan.degraded).toBe(false);
     expect(plan.picks.map((p) => [p.first_name, p.toDate])).toEqual(expected);
+  });
+
+  test('a move that looks good on the map but saves under 5 minutes at the locked hours is not picked', async () => {
+    process.env.GATE_ZONE_ROUTE_DAYS = 'false';
+    const east = { lat: 27.45, lng: -82.35 };
+    await visit(await customer('South', 'Venice'), THURSDAY, 12, VENICE, true);
+    await visit(await customer('NorthEarly', 'Parrish'), FRIDAY, 10, NORTH);
+    await visit(await customer('East', 'Parrish'), FRIDAY, 11, east);
+    await visit(await customer('NorthLate', 'Parrish'), FRIDAY, 16, NORTH);
+
+    expect(await runMultidayShadowIfEnabled({ conn: mockConn, now: NOW })).toMatchObject({ degraded: false, savedDriveMin: 0, picks: [] });
   });
 });

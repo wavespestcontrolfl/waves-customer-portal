@@ -3371,15 +3371,15 @@ const dunningScheduleControl = (control) => async (req, res, next) => {
   try {
     const { controlCustomerSchedule } = require('../services/customer-dunning/wiring');
     const reason = typeof req.body?.reason === 'string' ? req.body.reason.trim().slice(0, 200) : '';
-    const { status, body } = await controlCustomerSchedule(req.params.id, control, {
+    const { status, body } = await require('../services/tech-invoices').onTheirCustomer(req, control, () => controlCustomerSchedule(req.params.id, control, {
       adminId: req.technicianId || null, reason: reason || null,
-    });
+    }));
     res.status(status).json(body);
   } catch (err) { next(err); }
 };
 router.post('/:id/dunning-schedule/send-now', requireAdmin, dunningScheduleControl('send-now'));
-router.post('/:id/dunning-schedule/pause', requireAdmin, dunningScheduleControl('pause'));
-router.post('/:id/dunning-schedule/resume', requireAdmin, dunningScheduleControl('resume'));
+router.post('/:id/dunning-schedule/pause', billingAccess(customerOfProfile), dunningScheduleControl('pause'));
+router.post('/:id/dunning-schedule/resume', billingAccess(customerOfProfile), dunningScheduleControl('resume'));
 router.post('/:id/dunning-schedule/release', requireAdmin, dunningScheduleControl('release'));
 
 // GET /api/admin/customers/:id/collection-holds — active collections holds
@@ -4020,7 +4020,7 @@ router.get('/:id', async (req, res, next) => {
         customer: {
           id: c.id, firstName: c.first_name, lastName: c.last_name, phone: c.phone,
           address: { line1: c.address_line1, line2: c.address_line2, city: c.city, state: c.state, zip: c.zip },
-          tier: c.waveguard_tier,
+          tier: c.waveguard_tier, propertyType: c.property_type,
         },
       });
     }

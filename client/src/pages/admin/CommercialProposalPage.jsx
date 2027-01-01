@@ -88,8 +88,10 @@ const generatedProgramRow = (program, tax) => ({
 });
 // A commercial plan bills monthly, so it comes back as a monthly building line. One marked needsPrice has only a rough
 // price: it installs blank and Save waits for a typed one.
-const generatedMonthlyRow = ({ family, description, unitPrice, needsPrice }, tax) => ({
+// A line from an agency's own price form is one-time and keeps its unit and amount; an amount it does not give is typed too.
+const generatedMonthlyRow = ({ family, description, unitPrice, needsPrice, frequency, unit, quantity }, tax) => ({
   ...emptyLine(tax), family, description, unitPrice: unitPrice ?? '', needsPrice,
+  ...(frequency ? { frequency, unit, quantity: quantity ?? '' } : {}),
 });
 const generatedWorkRow = (w, tax) => ({
   id: w.id || crypto.randomUUID(),
@@ -308,7 +310,10 @@ function unpricedRowProblem({ programsState, buildings, correctiveWork }) {
   const program = programsState.find((row) => !programRowIsPriced(row));
   if (program) return `Program “${program.label?.trim() || '(unnamed)'}” needs a name, a per-application price of at least $0.01, and a whole-number frequency (1–52). Fix or remove it.`;
   const building = buildings.find((b) => b.lineItems.some(lineNeedsPrice));
-  if (building) return `Type the monthly price for “${building.lineItems.find(lineNeedsPrice).description.split(':')[0]}”${buildings.length > 1 ? ` at ${building.name}` : ''}.`;
+  const blank = building?.lineItems.find(lineNeedsPrice);
+  if (blank) return `Type the ${blank.frequency === 'one_time' ? `price for “${blank.description}”` : `monthly price for “${blank.description.split(':')[0]}”`}${buildings.length > 1 ? ` at ${building.name}` : ''}.`;
+  const uncounted = buildings.flatMap((b) => b.lineItems).find((line) => line.needsPrice && !(Number(line.quantity) > 0));
+  if (uncounted) return `Type the quantity for “${uncounted.description}”.`;
   const work = correctiveWork.find((w) => w.needsPrice && w.label.trim() && !(Number(w.amount) > 0));
   return work ? `Type the price for “${work.label}”.` : null;
 }
@@ -450,6 +455,23 @@ function FoldCard({ title, summary, open, onToggle, bodyClassName, children }) {
       </CardHeader>
       <CardBody className={bodyClassName} hidden={!open}>{children}</CardBody>
     </Card>
+  );
+}
+
+// Fills the empty sections from the estimate, when tapped. The page shows this once it has loaded, so a quote a bid's Draft started
+// (its brief names the bid) opens with its lines filled in until it is saved. Nothing saves until a person taps Save.
+function GenerateButton({ onGenerate, generating, brief, saved }) {
+  const filledRef = React.useRef(false);
+  useEffect(() => {
+    if (!brief?.bidId || saved || filledRef.current) return;
+    filledRef.current = true;
+    onGenerate();
+  }, []);
+  return (
+    <Button size="sm" onClick={onGenerate} disabled={generating}>
+      {generating ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
+      Generate from estimate
+    </Button>
   );
 }
 
@@ -1673,10 +1695,7 @@ function CommercialProposalEditor() {
         <fieldset disabled={sending || markingWon} className="flex-1 min-w-0 w-full space-y-5 m-0 p-0 border-0">
           {!locked && (
             <div className="flex flex-wrap items-center gap-3">
-              <Button size="sm" onClick={generateFromEstimate} disabled={generating}>
-                {generating ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
-                Generate from estimate
-              </Button>
+              <GenerateButton onGenerate={generateFromEstimate} generating={generating} brief={prospectBrief} saved={loadedAuthored} />
             </div>
           )}
           <Card>

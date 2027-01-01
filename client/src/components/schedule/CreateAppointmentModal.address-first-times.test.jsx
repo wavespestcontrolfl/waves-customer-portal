@@ -23,6 +23,7 @@ vi.mock('../../hooks/useDiscountStacking', () => ({
 import CreateAppointmentModal from './CreateAppointmentModal.jsx';
 
 const PEST = { id: 'svc-q', service_key: 'pest_control_quarterly', name: 'Quarterly Pest Control', billing_type: 'recurring', frequency: 'quarterly', base_price: 100, default_duration_minutes: 30 };
+const TRENCHING = { id: 'svc-t', service_key: 'termite_trenching', name: 'Termite Trenching Service', billing_type: 'one_time', base_price: 900, default_duration_minutes: 270 };
 const today = etDateString();
 const slot = (date, start) => ({
   date, start_time: start, end_time: '10:30', detour_minutes: 9, drive_in_minutes: 6, rain_chance: 10,
@@ -39,7 +40,7 @@ beforeEach(() => {
       if (String(url).includes('/find-time')) {
         return { ok: true, slots: [], summary: { open_times: { from: today, to: today }, days: [{ date: today, status: 'open', hours: [slot(today, '10:00')] }] } };
       }
-      if (String(url).includes('/admin/services?')) return { services: [PEST] };
+      if (String(url).includes('/admin/services?')) return { services: [PEST, TRENCHING] };
       if (String(url).includes('/customers/quick-add')) {
         return { customer: { id: 'cust-1', firstName: 'Pat', lastName: 'Example', phone: '9415550100', address: '100 Example Way', city: 'Bradenton', state: 'FL', zip: '34200' } };
       }
@@ -133,5 +134,26 @@ describe('CreateAppointmentModal address-first best times', () => {
     await act(async () => { await new Promise((r) => setTimeout(r, 400)); });
     expect(findTimeBodies().slice(searchesBefore).filter((b) => b.lat === 27.5)).toEqual([]);
     expect(screen.queryAllByTestId('open-time-row')).toEqual([]);
+  });
+
+  it('opens on the address picked on the call card: the block is filled and its times are searched', async () => {
+    renderModal({ defaultAddress: {
+      fields: { address: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219' },
+      target: { address: '200 Example Way, Parrish, FL, 34219', lat: 27.58, lng: -82.42 },
+    } });
+    await screen.findAllByTestId('open-time-row');
+    expect(screen.getByLabelText('quick-add address')).toHaveProperty('value', '200 Example Way');
+    expect(screen.getByDisplayValue('34219')).toBeTruthy();
+    expect(findTimeBodies()).toHaveLength(1);
+    expect(findTimeBodies()[0]).toMatchObject({ lat: 27.58, lng: -82.42 });
+  });
+
+  it('opens with the service picked on the call card added, and searches its length', async () => {
+    renderModal({ defaultServiceName: TRENCHING.name, defaultAddress: {
+      fields: { address: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219' },
+      target: { address: '200 Example Way, Parrish, FL, 34219', lat: 27.58, lng: -82.42 },
+    } });
+    expect(await screen.findByText(TRENCHING.name)).toBeTruthy();
+    await waitFor(() => expect(findTimeBodies().at(-1)).toMatchObject({ lat: 27.58, durationMinutes: 270 }));
   });
 });

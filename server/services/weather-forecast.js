@@ -645,6 +645,21 @@ async function getHourlyRainOutlook(lat, lng, { budgetMs = TOTAL_BUDGET_MS, nwsB
   return hours;
 }
 
+// The hourly outlook for a screen someone is waiting on (the job card): at most SCREEN_WAIT_MS, half the plain budget.
+// The plain read runs on, so NWS stays first for the whole wait and its late answer is cached for the next look. The
+// backup starts only once NWS is slow, and answers only when NWS has not by the end of the wait.
+const SCREEN_WAIT_MS = 2500;
+const SCREEN_BACKUP_AFTER_MS = 1200;
+async function getHourlyRainOutlookForScreen(lat, lng) {
+  const endsAt = Date.now() + SCREEN_WAIT_MS;
+  const full = getHourlyRainOutlook(lat, lng).catch(() => null);
+  const quick = await raceDeadline(full, SCREEN_BACKUP_AFTER_MS);
+  if (quick) return quick;
+  const backup = getOpenMeteoHourlyBackup(lat, lng).catch(() => null);
+  return (await raceDeadline(full, Math.max(0, endsAt - Date.now())))
+    || raceDeadline(backup, Math.max(0, endsAt - Date.now()));
+}
+
 // NWS only, never the paid backup (the 07:05 notice's rain note, owner 2026-11-19 D3: "$0"): a fresh cached NWS answer,
 // else one NWS read (joining a read already running for the same grid key); null when NWS fails. A backup answer another
 // reader cached is not used, and no backup read is made. An NWS answer is cached for the other readers.
@@ -761,6 +776,7 @@ module.exports = {
   getDailyRainOutlook,
   getDailyRainOutlookBounded,
   getHourlyRainOutlook,
+  getHourlyRainOutlookForScreen,
   getNwsHourlyRain,
   getNwsHourlyRainPatient,
   getOpenMeteoHourlyBackup,

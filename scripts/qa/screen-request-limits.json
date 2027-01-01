@@ -1,0 +1,19 @@
+{
+  "/admin/dashboard": {"requests": 10},
+  "/admin/pipeline": {"requests": 5},
+  "/admin/communications": {"requests": 4},
+  "/admin/dispatch": {"requests": 10, "repeats": 1},
+  "/admin/agents": {"requests": 4},
+  "/admin/referrals": {"requests": 6},
+  "/admin/social-media": {"requests": 4},
+  "/admin/tax": {"requests": 5},
+  "/admin/billing-recovery": {"requests": 4},
+  "/admin/inventory": {"requests": 4},
+  "/admin/timetracking": {"requests": 5},
+  "/admin/banking": {"requests": 6},
+  "/admin/pricing-logic": {"requests": 4},
+  "customer visits": {"requests": 9},
+  "customer billing": {"requests": 11, "repeats": 1},
+  "customer plan": {"requests": 15},
+  "customer booking": {"requests": 4}
+}

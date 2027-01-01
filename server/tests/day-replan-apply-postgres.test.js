@@ -303,6 +303,32 @@ maybeDescribe('day re-plan apply (real PostgreSQL, real rebooker and reminders)'
     expect(sentAnything()).toEqual([]);
   });
 
+  // Owner 2027-01-01, "use the same rule": nobody told these customers an hour, so their hour may change inside the day.
+  test("a plan's first visit and a Waves Assessment change their hour like any other visit, and hold when the customer asked for the time", async () => {
+    const [, first, assessment] = visits;
+    const original = await visitRows();
+    await mockConn('scheduled_services').where({ id: first.id }).update({ recurring_parent_id: null });
+    await mockConn('scheduled_services').where({ id: assessment.id })
+      .update({ service_type: 'Waves Assessment', is_recurring: false, recurring_parent_id: null });
+    const asked = { customer_asked_time: true, customer_asked_time_at: new Date('2097-06-01T12:00:00Z') };
+    await mockConn('scheduled_services').whereIn('id', [first.id, assessment.id]).update(asked);
+    await runDayReplanIfEnabled({ now: NOW, conn: mockConn });
+    const held = await visitRows();
+    for (const v of [first, assessment]) expect(startOf(held, v.id)).toBe(startOf(original, v.id));
+
+    for (const row of original) await mockConn('scheduled_services').where({ id: row.id }).update({ window_start: row.window_start, window_end: row.window_end });
+    await mockConn('scheduled_services').whereIn('id', [first.id, assessment.id])
+      .update({ customer_asked_time: null, customer_asked_time_at: null });
+    const out = await runDayReplanIfEnabled({ now: NOW, conn: mockConn });
+    expect(out.apply).toEqual([expect.objectContaining({ status: 'applied', reason: 'applied' })]);
+    const moved = await visitRows();
+    for (const v of [first, assessment]) expect(startOf(moved, v.id)).not.toBe(startOf(original, v.id));
+    const dates = await mockConn('scheduled_services').whereIn('id', [first.id, assessment.id])
+      .select(mockConn.raw('scheduled_date::text AS day'));
+    expect(dates.map((r) => r.day)).toEqual([DAY, DAY]);
+    expect(sentAnything()).toEqual([]);
+  });
+
   test('the retry after a restart leaves a saved day alone, and finishes one caught mid-write in its own row', async () => {
     const first = await runDayReplanIfEnabled({ now: NOW, conn: mockConn });
     const planned = () => mockConn('day_replan_plans').where({ run_id: first.runId });

@@ -419,7 +419,7 @@ describe('tipsForVisit', () => {
 
   test('every service tip names catalog-shaped service keys', () => {
     const withServices = TIPS.filter((tip) => tip.services);
-    expect(withServices).toHaveLength(111);
+    expect(withServices).toHaveLength(115);
     for (const tip of withServices) {
       expect(tip.services.length).toBeGreaterThan(0);
       expect(new Set(tip.services).size).toBe(tip.services.length);
@@ -691,8 +691,9 @@ describe('tips with facts (owner 2026-10-24)', () => {
     [/\bFlorida Department of Health\b/, 'Florida Dept. of Health'],
     [/\bFWC\b/, 'FWC'],
   ];
-  // Figures that are an example of what to write down, not a claim.
-  const INSTRUCTION_FIGURES = new Set(['rt_note_noises', 'ri_listen']);
+  // Figures that are an example of what to write down, or the owner's own
+  // instruction (Topchoice watered in within 24 hours, 2026-10-09), not a claim.
+  const INSTRUCTION_FIGURES = new Set(['rt_note_noises', 'ri_listen', 'fa_water_in']);
 
   test('the first batch is in', () => {
     expect(sourcedTips.length).toBeGreaterThanOrEqual(60);
@@ -1093,5 +1094,53 @@ describe('interesting tips (owner 2026-12-24: 50 approved)', () => {
     for (const serviceKey of ['termite_liquid', 'termite_monitoring', 'termite_inspection']) {
       expect(tipsForVisit({ serviceLine: 'termite', serviceKey, date: '2026-12-24' }).groups.flatMap((group) => group.tips).map((tip) => tip.id).filter((id) => ['tb_few_feed_rest', 'tb_bait_is_slow'].includes(id))).toEqual([]);
     }
+  });
+});
+
+// A cockroach treatment opened on a spider post (owner 2026-12-31).
+describe('a visit sold for one pest starts with its own tips', () => {
+  const visit = (serviceKey) => tipsForVisit({ serviceLine: 'pest', serviceKey, date: '2026-12-31' });
+  test('a roach, flea or bed bug visit says so; a general pest visit and one with no service do not', () => {
+    expect(['german_roach', 'cockroach_control', 'flea_tick', 'bed_bug_treatment'].map((key) => visit(key).ownTipsOnly)).toEqual([true, true, true, true]);
+    expect(['pest_general_quarterly', 'pest_initial_palmetto_knockdown', null].map((key) => visit(key).ownTipsOnly)).toEqual([undefined, undefined, undefined]);
+    expect(tipsForVisit({ serviceLine: 'lawn', date: '2026-12-31' }).ownTipsOnly).toBeUndefined();
+  });
+  test('a German roach tip names the German roach post', () => {
+    const own = visit('german_roach').groups[0];
+    expect(own.id).toBe('for_service');
+    expect(TIPS.filter((tip) => own.tips.some((t) => t.id === tip.id) && tip.blog?.path).map((tip) => tip.blog.path)).toContain('/pest-control/get-rid-of-german-cockroaches/');
+  });
+});
+
+describe('a job that shares another service’s tips leads with them (owner 2026-12-31)', () => {
+  const lead = (serviceLine, serviceKey) => (tipsForVisit({ serviceLine, serviceKey, date: '2027-01-05' }).groups.find((group) => group.id === 'for_service')?.tips || []).map((tip) => tip.id);
+  test('a misting system visit of any kind opens on mosquito and misting tips', () => {
+    for (const key of ['mosquito_misting_system', 'mosquito_misting_install', 'mosquito_misting_refill', 'mosquito_misting_service']) {
+      expect(lead('mosquito', key)).toEqual(expect.arrayContaining(['ms_nozzles_clear', 'ms_mist_times', 'mq_eggs_wait']));
+    }
+    expect(lead('mosquito', 'mosquito_monthly')).not.toContain('ms_nozzles_clear');
+  });
+  test('honey bee removal gets the bee tips, never the wasp ones', () => {
+    expect(lead('pest', 'honey_bee_removal').sort()).toEqual(['bw_dont_seal_active', 'bw_resting_swarm']);
+  });
+  // Both put down Topchoice: no bait, and it has to be watered in.
+  test.each(['fire_ant', 'area_addon_fire_ant_yard'])('%s gets every fire ant tip, and none speaks of bait or of holding the sprinklers', (serviceKey) => {
+    const tips = lead('pest', serviceKey);
+    expect([...tips].sort()).toEqual(['fa_leave_mounds', 'fa_no_store_products', 'fa_queen_eggs', 'fa_shovel_myth', 'fa_spot_a_mound', 'fa_water_in']);
+    const said = TIPS.filter((tip) => tips.includes(tip.id)).map((tip) => `${tip.copy} ${tip.sourcedCopy || ''}`).join(' ');
+    expect(said).not.toMatch(/\bbait\b|skip(?:ping)? (?:the|that|one)/i);
+  });
+  test.each([
+    ['termite', 'termite_slab_pretreat', 'tp_slab_soil'],
+    ['termite', 'termite_bond_1yr', 'tr_inspection_gap'],
+    ['termite', 'termite_bond_5yr', 'tr_inspection_gap'],
+    ['termite', 'termite_bond_10yr', 'tr_inspection_gap'],
+    ['termite', 'termite_renewal', 'tr_inspection_gap'],
+    ['termite', 'powderpost_beetle', 'pb_fresh_powder'],
+    ['termite', 'powderpost_beetle_furniture', 'pb_fresh_powder'],
+    ['rodent', 'rodent_dead_animal_removal', 'rd_smell_back'],
+    ['rodent', 'rodent_dead_animal_sanitation', 'rd_smell_back'],
+  ])('%s: %s opens on its own tip %s (owner 2027-01-01)', (serviceLine, serviceKey, id) => {
+    expect(lead(serviceLine, serviceKey)).toEqual([id]);
   });
 });

@@ -3,8 +3,7 @@
 /**
  * Two lists for the nightly audit email (owner 2026-12-30, "Yes, fix the old pairs"): hours of one technician that hold
  * two or more customers, with who put each visit there, and homes with two visits on days close together. Read-only.
- * A shared hour is information. It is a fault only when a night tool put a visit into a taken hour after the
- * one-customer-an-hour rule (#10902).
+ * A shared hour is information, never a fault (owner 2026-12-31: a night tool may put two nearby customers in one hour).
  */
 const logger = require('../logger');
 const { heldSqlGuard } = require('../visit-hold');
@@ -20,7 +19,6 @@ const {
   CUSTOMER_INITIATORS, NIGHT_PLACERS, customerRequested, ownsSlot, startOf,
 } = require('./eligibility');
 
-const ONE_PER_HOUR_SINCE = new Date('2026-12-24T08:26:00-05:00');
 const SPLIT_HORIZON_DAYS = 45;
 const SPLIT_MAX_DAYS_APART = 14;
 const SPLIT_MAX_LINES = 15;
@@ -104,16 +102,20 @@ const slotChanged = ({ before, after }) => toDateStr(before?.scheduled_date) !==
   || startOf(before?.window_start) !== startOf(after?.window_start) || before?.technician_id !== after?.technician_id;
 const windowText = (slot) => (slot?.window_start ? `${slot.window_start}-${slot.window_end}` : null);
 
-/** Every move of the visits, newest first. A plan move logs only its first visit; the later ones are in series_moves.rows. */
-async function loadMoves(conn, ids) {
+/** Every move of the visits, newest first. A plan move logs only its first visit; the later ones are in series_moves.rows. One
+ * customer's id keeps the read to that customer's plans. */
+async function loadMoves(conn, ids, customerId = null) {
   const logged = await conn('reschedule_log').whereIn('scheduled_service_id', ids).whereNotNull('new_date')
-    .select('scheduled_service_id', 'created_at', 'initiated_by', 'reason_code', 'original_date', 'new_date', 'original_window', 'new_window');
-  const series = await conn('series_moves as m').joinRaw('CROSS JOIN LATERAL jsonb_array_elements(m.rows) AS r(visit)')
+    .select('scheduled_service_id', 'created_at', 'initiated_by', 'reason_code', 'original_date', 'new_date', 'original_window', 'new_window',
+      'occurrence_technician_id', 'occurrence_property_id');
+  const plans = conn('series_moves as m').joinRaw('CROSS JOIN LATERAL jsonb_array_elements(m.rows) AS r(visit)')
     .where('m.status', 'committed').whereIn(conn.raw("r.visit->>'id'"), ids)
     .select('m.created_at', 'm.initiated_by', 'm.reason_code', 'r.visit');
+  if (customerId) plans.where('m.customer_id', customerId);
+  const series = await plans;
   const seriesMoves = series.filter((r) => slotChanged(r.visit)).map(({ visit: { id, before, after }, ...move }) => ({
     ...move, scheduled_service_id: id, original_date: before?.scheduled_date, new_date: after?.scheduled_date,
-    original_window: windowText(before), new_window: windowText(after),
+    original_window: windowText(before), new_window: windowText(after), occurrence_technician_id: before?.technician_id,
   }));
   return [...logged, ...seriesMoves].sort((a, b) => ms(b.created_at) - ms(a.created_at));
 }
@@ -160,22 +162,6 @@ function placedLabel({ placed }) {
 }
 
 const formatSharedHourLine = (h) => `${hourLabel(h)}: ${h.visits.map((v) => `${nameOf(v)}, ${serviceOf(v)} (${placedLabel(v)})`).join('; ')}.`;
-
-// Another customer's visit was already in the hour when the night tool put this one there.
-const nightPutInTakenHour = (visit, visits) => visit.placed?.by === 'night' && visit.placed.at >= ONE_PER_HOUR_SINCE.getTime()
-  && visits.some((o) => String(o.customer_id) !== String(visit.customer_id) && o.placed?.at != null && o.placed.at <= visit.placed.at);
-
-function buildSharedHourIssues(sharedHours) {
-  return (sharedHours || []).flatMap((h) => {
-    const put = h.visits.filter((v) => nightPutInTakenHour(v, h.visits));
-    if (!put.length) return [];
-    const names = (visits) => [...new Set(visits.map(nameOf))].join(' and ');
-    return [{
-      type: 'night_shared_hour', date: h.date, severity: 'high',
-      text: `A night tool put ${names(put)} into an hour that already had another customer: ${formatSharedHourLine(h)}`,
-    }];
-  });
-}
 
 // ------------------------------------------------------------ split-day homes
 
@@ -265,4 +251,4 @@ const pairsTextSection = (data) => pairSections(data).flatMap(({ heading, lines 
 const pairsHtmlSection = (data, esc) => pairSections(data)
   .flatMap(({ heading, lines }) => [`<h3>${esc(heading)}</h3>`, `<ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`]);
 
-module.exports = { loadSharedHours, loadSplitDays, findSplitDays, buildSharedHourIssues, pairsTextSection, pairsHtmlSection };
+module.exports = { loadMoves, loadSharedHours, loadSplitDays, findSplitDays, pairsTextSection, pairsHtmlSection };

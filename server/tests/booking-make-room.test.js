@@ -238,10 +238,10 @@ describe('the rules a moved customer adds', () => {
     expect(inserted[0].fired).toBe(report.passed.length > 0);
   });
 
-  test('unreadable reminder settings count as off', async () => {
+  test('a customer whose reminder settings cannot be read never moves', async () => {
     const { report } = await check({ deps: makeDeps({ prefs: { 'cust-b': { unavailable: true, smsEnabled: true } } }) });
     expect(starts(report)).not.toContain('09:00');
-    expect(report.byReason.reminders_off).toBeGreaterThanOrEqual(1);
+    expect(report.byReason.prefs_unreadable).toBeGreaterThanOrEqual(1);
   });
 
   test.each([

@@ -4,7 +4,7 @@ jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => { Object.assign(req, mockLogin); next(); },
   requireTechOrAdmin: (_req, _res, next) => next(),
 }));
-jest.mock('../services/truck-day', () => ({ truckDay: jest.fn(async () => ({ trucks: [] })) }));
+jest.mock('../services/truck-day', () => ({ truckDay: jest.fn(async () => ({ trucks: [] })), gasByTechnician: jest.fn(async ([id]) => ({ [id]: { percent: 22 } })) }));
 jest.mock('../services/truck-stops', () => ({ canPlan: (date) => date !== '2020-01-01', gasFor: jest.fn(async () => []), addStop: jest.fn(async () => ({ id: 'r' })) }));
 jest.mock('../services/truck-stock', () => ({ recordTruckCount: jest.fn(async () => ({ id: 'm' })) }));
 jest.mock('../services/procurement/siteone-ready', () => ({ waitingOrders: jest.fn(async () => [{}, {}]), keptUntil: jest.fn(async () => '2099-01-05'), pickUp: jest.fn(async ({ number }) => ({ number })) }));
@@ -39,13 +39,16 @@ test('a technician adds a stop only to their own day, the office to the one it n
   mockLogin = { techRole: 'technician', technicianId: own };
   expect(await post('stops', { technicianId: other, date: '2099-01-03', stopKey: 'siteone:9', number: 'M900000001' })).toBe(200);
   expect(addStop).toHaveBeenLastCalledWith(expect.objectContaining({ technicianId: own, date: '2099-01-03', stopKey: 'siteone:9' }));
+  expect(addStop.mock.lastCall[0].preview).toBe(false);
+  expect(await post('stops/preview', { technicianId: other, date: '2099-01-03', stopKey: 'siteone:9', number: 'M900000001' })).toBe(200);
+  expect(addStop.mock.lastCall[0]).toMatchObject({ technicianId: own, preview: true });
   expect(await addStop.mock.lastCall[0].keptUntil('the open transaction')).toBe('2099-01-05');
   expect(keptUntil).toHaveBeenLastCalledWith('siteone:9', { number: 'M900000001', conn: 'the open transaction' });
   expect(await post('gas', { technicianId: other, date: '2099-01-03' })).toBe(200);
-  expect(gasFor).toHaveBeenLastCalledWith({ technicianId: own, date: '2099-01-03' });
+  expect(gasFor).toHaveBeenLastCalledWith({ technicianId: own, date: '2099-01-03', percent: 22 });
   mockLogin = { techRole: 'admin', technicianId: own };
   expect(await post('gas', { technicianId: other, date: '2099-01-03' })).toBe(200);
-  expect(gasFor).toHaveBeenLastCalledWith({ technicianId: other, date: '2099-01-03' });
+  expect(gasFor).toHaveBeenLastCalledWith({ technicianId: other, date: '2099-01-03', percent: 22 });
   gasFor.mockClear();
   expect(await post('gas', { date: '2099-01-03' })).toBe(400);
   expect(await post('gas', { technicianId: other, date: '2020-01-01' })).toBe(400);

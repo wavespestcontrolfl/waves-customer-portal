@@ -116,7 +116,7 @@ describe('writing an accepted plan', () => {
     expect(a).toEqual({
       scheduled_service_id: 'a', customer_id: 'cust-a', original_date: DATE, new_date: DATE, reason_code: 'day_replan', initiated_by: 'day_replan',
       original_window: '08:00:00-09:00:00', new_window: '12:00-13:00',
-      occurrence_service_type: 'Quarterly Pest Control Service', occurrence_service_id: 'svc-1', occurrence_property_id: 'prop-1',
+      occurrence_service_type: 'Quarterly Pest Control Service', occurrence_service_id: 'svc-1', occurrence_property_id: 'prop-1', occurrence_technician_id: TECH,
     });
     expect(logs.every((l) => l.reason_code === 'day_replan' && l.initiated_by === 'day_replan')).toBe(true);
   });

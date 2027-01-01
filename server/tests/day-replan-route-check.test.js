@@ -160,8 +160,8 @@ describe('one tech-day', () => {
     const line = [at('x', '10:00:00', 1, 27.5), at('z', '09:00:00', 2, 27.45), at('y', '11:00:00', 4, 27.6)];
     expect(storedOrderStale(line)).toBe(true);
     expect(ids(line)).toEqual(['z', 'x', 'y']);
-    // The stored order still runs when promised-window order brings the van home after 18:00.
-    const day = [at('near', '14:00:00', 3, 27.41), at('far', '14:30:00', 1, 27.9)];
+    // The stored order still runs when promised-window order brings the van home after 20:00.
+    const day = [at('near', '16:00:00', 3, 27.41), at('far', '16:30:00', 1, 27.9)];
     expect(storedOrderStale(day)).toBe(true);
     expect(ids(day)).toEqual(['far', 'near']);
   });
@@ -246,10 +246,11 @@ describe('one tech-day', () => {
     const RouteOptimizer = require('../services/route-optimizer');
     const far = { lat: 27.9, lng: -82.45 }; // a 97-minute drive home on the conservative model
     const leg = RouteOptimizer.createSchedulingTravel({ maxRequests: 0 }).lookup({ date: MONDAY, from: far, to: HQ, departureMin: 600 }).minutes;
-    // The drive home is longer than the hour between the day's close (17:00) and dispatch's day end (18:00).
-    expect(rc.DISPATCH_DAY_END).toBe(18 * 60);
-    expect(leg).toBeGreaterThan(rc.DISPATCH_DAY_END - open.closeMin);
-    const lastTail = (blocks = []) => rc.measureTechDay({ ...open, rows: [stop('f1', '09:00:00', null, far)], blocks, date: MONDAY })
+    // No home-by-6 (owner 2026-12-31): the van is home by 20:00. This day closes at 19:00, so the drive home is what ends it.
+    expect(rc.DISPATCH_DAY_END).toBe(20 * 60);
+    const closeMin = 19 * 60;
+    expect(leg).toBeGreaterThan(rc.DISPATCH_DAY_END - closeMin);
+    const lastTail = (blocks = []) => rc.measureTechDay({ ...open, closeMin, rows: [stop('f1', '09:00:00', null, far)], blocks, date: MONDAY })
       .openings.filter((o) => o.kind === 'tail').at(-1);
     const tail = lastTail();
     expect(tail.start + tail.min).toBe(rc.DISPATCH_DAY_END - leg);
@@ -258,7 +259,7 @@ describe('one tech-day', () => {
     const blocked = lastTail([{ startMin: blockStart, endMin: blockStart + 20 }]);
     expect(blocked.start + blocked.min).toBe(blockStart - leg);
     // A booked day that ends after the day end is not simulated: dispatch refuses every placement on it.
-    expect(rc.measureTechDay({ ...open, rows: [stop('late', '17:30:00', null)] }).skip).toBe('NO_SIMULATION');
+    expect(rc.measureTechDay({ ...open, rows: [stop('late', '19:30:00', null)] }).skip).toBe('NO_SIMULATION');
   });
 
   test("a block with no valid span leaves the day unmeasured, as dispatch's simulation refuses it (round 33)", () => {

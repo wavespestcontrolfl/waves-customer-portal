@@ -920,3 +920,26 @@ it('swipes to the next day on a phone, whose list loaded ahead, and asks the ser
   forgetLastLists();
   localStorage.removeItem('waves_admin_token');
 });
+
+it.each([
+  ['&line1=100%20Example%20Ct&city=Parrish&zip=34219&lat=27.58&lng=-82.42', {
+    fields: { address: '100 Example Ct', city: 'Parrish', state: 'FL', zip: '34219' },
+    target: { address: '100 Example Ct, Parrish, FL, 34219', lat: 27.58, lng: -82.42 },
+  }],
+  ['&line1=100%20Example%20Ct&city=Parrish', undefined],
+])('opens New appointment on the address the call card sent, only with its point (%s)', async (params, address) => {
+  function CurrentQuery() { return <output>{useLocation().search}</output>; }
+  appointmentModalState.props = null;
+  vi.mocked(adminFetch).mockResolvedValue({ services: [], technicians: [], products: [], types: [] });
+  render(
+    <MemoryRouter initialEntries={[`/admin/dispatch?tab=schedule&book=1&date=2026-09-30&windowStart=09%3A00&service=Rodent%20Exclusion%20Service${params}`]}>
+      <CurrentQuery />
+      <DispatchPageV2 />
+    </MemoryRouter>,
+  );
+  await screen.findByRole('dialog');
+  expect(appointmentModalState.props.defaultAddress).toEqual(address);
+  expect(appointmentModalState.props.defaultWindowStart).toBe('09:00');
+  expect(appointmentModalState.props.defaultServiceName).toBe('Rodent Exclusion Service');
+  expect(screen.queryByText(/line1|lat=|service=/)).toBeNull();
+});

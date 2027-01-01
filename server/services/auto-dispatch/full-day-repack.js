@@ -14,12 +14,12 @@
  *      where all four schedules are solved by day-replan's exact planner (`planDay`),
  *      so Part 2 never takes credit for savings that 4:40 AM day-replan gets for free.
  *   2. Thresholds: >= 10 min net saving on first move, >= 15 min on repeat moves.
- *   3. Shared arrival windows: `maxPerHour` and `returnByMin` (hired tech home by 6)
+ *   3. Shared arrival windows: `maxPerHour` and `returnByMin` (back by 8 PM or the end of set hours)
  *      are gated strictly on `sharedArrivalWindowsMode() === 'true'`.
  *   4. Locks & prefs: obeys unified nightly locks (explicit customer_asked_time,
  *      Waves Assessment, staff locks, 24.25h freeze, 24h reminder sent/off, +0..+2h
  *      told-hour caps, co-visit pairs, customer prefs, mowing days, blackouts,
- *      bounce-guard, tech absences/work-days, south-day-kept, Sunday budget, change cap).
+ *      bounce-guard, tech absences/work-days, Sunday budget, change cap).
  *   5. Spend guard ($0 extra spend):
  *      - `shadow` mode (and `dry_run`): ZERO DB writes, ZERO Google road calls,
  *        ZERO AI proofreader calls. Logs structured watch-only metrics only.
@@ -37,7 +37,6 @@ const { neighborMovesRespectPackageHalfDay } = require('./package-followup-guard
 const { checkHardDateBounds, movedRowsSplitSameHouse } = require('./placement-guards');
 const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
-const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
 const { scoreAppointmentPlacement } = require('./scoring');
 const candidateSlots = require('./candidate-slots');
@@ -169,7 +168,7 @@ function makeCandidatePlannerStop(service, geo, pref) {
     lat: Number(geo.lat),
     lng: Number(geo.lng),
     // Synthetic late baseline so planDay's ctx.dayEndMin never clips legal afternoon
-    // placements; closeMin, closeByWork, and returnByMin (hired-tech home-6) still enforce shift end.
+    // placements; closeMin, closeByWork, and returnByMin (set work hours) still enforce shift end.
     slotStartMin: SYNTHETIC_CANDIDATE_SLOT_MIN,
     slotWidthMin: width,
     openEnd: !service.window_end,
@@ -195,25 +194,14 @@ function makeCandidateSyntheticRow(service, geo, destDate, slotMin) {
   };
 }
 
-async function loadTechRolesMap(conn) {
-  try {
-    const rows = await conn('technicians').select('id', 'role');
-    return new Map((rows || []).map((r) => [String(r.id), r.role || null]));
-  } catch (err) {
-    logger.warn(`[auto-dispatch] full-day repack tech roles unreadable (${err.message})`);
-    return new Map();
-  }
-}
-
 async function loadRepackEnv(conn, run, techIds, sampleCtx = null) {
   const sharedWindowsMode = resolveSharedWindowsMode();
   if (sampleCtx && typeof cs().loadStartPoints === 'function') {
     await cs().loadStartPoints(sampleCtx, techIds);
   }
-  const [techHomes, departureMin, techRoles, shiftOf, unavailableTechDays] = await Promise.all([
+  const [techHomes, departureMin, shiftOf, unavailableTechDays] = await Promise.all([
     techStartPoint.loadTechStartPoints(conn),
     departureTime.dayDepartureMinutes(conn),
-    sharedWindowsMode !== 'off' ? loadTechRolesMap(conn) : Promise.resolve(new Map()),
     techEligibility.loadTechShifts(conn, { technicianIds: techIds, now: run.nowDate }),
     techEligibility.absentTechDays(conn, {
       dateFrom: run.today,
@@ -230,7 +218,6 @@ async function loadRepackEnv(conn, run, techIds, sampleCtx = null) {
     openMin: DAY_OPEN,
     closeMin: DAY_CLOSE,
     sharedWindowsMode,
-    techRoles,
     shiftOf,
     unavailableTechDays,
   };
@@ -242,10 +229,9 @@ function resolveTechDayPolicy(env, techId, dateStr) {
   const openMin = Math.max(env.openMin, shiftOpen);
   const closeMin = shift && Number.isFinite(shift.endMin) ? Math.min(env.closeMin, shift.endMin) : env.closeMin;
   const firstHour = Math.floor(openMin / 60);
-  const techRole = env.techRoles ? (env.techRoles.get(String(techId)) ?? null) : null;
-  const policy = packingPolicyForTech({ role: techRole, shift, sharedWindowsMode: env.sharedWindowsMode });
+  const policy = packingPolicyForTech({ shift });
   const liveMaxPerHour = env.sharedWindowsMode === 'true' ? (policy.maxPerHour || 2) : 1;
-  const returnByMin = env.sharedWindowsMode === 'true' && policy.returnByMin != null ? policy.returnByMin : null;
+  const returnByMin = env.sharedWindowsMode === 'true' ? policy.returnByMin : null;
   return {
     shift,
     openMin,
@@ -726,7 +712,7 @@ async function isRainBlockedDest(run, service, destDate) {
   return rainTerm.isForecastWetDestination(run.rainTerm, service, destDate, run.today || run.nowDate);
 }
 
-async function passesDestDateFilters({ entry, destDate, origDate, southRule, env, run, blackoutCache }) {
+async function passesDestDateFilters({ entry, destDate, origDate, env, run, blackoutCache }) {
   const { service, prefs, ctx } = entry;
   if (destDate === origDate) return false;
   if (!flexTier.flexWindowAdmits(ctx.tierWindow, origDate, destDate)) return false;
@@ -735,7 +721,6 @@ async function passesDestDateFilters({ entry, destDate, origDate, southRule, env
   if (!sundayAllowed(service, destDate, run)) return false;
   if (isBounceBackDate(ctx.recentLeftDates, destDate)) return false;
   if (skipsWeekendDay(service, destDate, prefs)) return false;
-  if (southDayKept.blocks(destDate, southRule, service.technician_id)) return false;
   if (!passesPrefsDestDate(service, prefs, destDate)) return false;
   if (await isRainBlockedDest(run, service, destDate)) return false;
   return !(await checkBlackoutCached(destDate, blackoutCache));
@@ -889,14 +874,13 @@ async function evaluateEntryCandidates(entry, env, run, caches) {
   const { pref, source: candPrefSource } = buildCandidatePref(prefs);
   const serviceWithRamp = withTechRamp(service, run);
   const candStop = makeCandidatePlannerStop(serviceWithRamp, geo, pref);
-  const southRule = await southDayKept.ruleFor(service, ctx);
   const dateFrom = ctx.tierWindow.dateFrom < run.today ? run.today : ctx.tierWindow.dateFrom;
   const dateTo = ctx.tierWindow.dateTo > run.lookaheadEnd ? run.lookaheadEnd : ctx.tierWindow.dateTo;
 
   const found = [];
   for (const destDate of enumerateDates(dateFrom, dateTo)) {
     const allowed = await passesDestDateFilters({
-      entry, destDate, origDate, southRule, env, run, blackoutCache: caches.blackout,
+      entry, destDate, origDate, env, run, blackoutCache: caches.blackout,
     });
     if (!allowed) continue;
     const cand = await evaluateDestOption({

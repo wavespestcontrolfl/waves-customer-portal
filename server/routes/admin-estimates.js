@@ -12,6 +12,7 @@ router.param('id', (req, _res, next, id) => {
   next();
 });
 const db = require('../models/db');
+const { mapInTurns } = require('../utils/yield-to-loop');
 const { DELIVERY_CLAIM_NOT_LIVE_SQL, callSideBlockForEstimateData, callSideBlocksForEstimates, REPRICE_PENDING_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 const smsTemplatesRouter = require('./admin-sms-templates');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
@@ -5100,10 +5101,10 @@ function perApplicationLinesForRow(row, estData) {
 async function perApplicationByEstimateId(estimates, parsedDataById, callBlocks) {
   const out = new Map();
   const candidates = [];
-  for (const e of estimates) {
+  await mapInTurns(estimates, (e) => {
     const lines = perApplicationLinesForRow(e, parsedDataById.get(e.id));
     if (lines) candidates.push({ row: e, lines });
-  }
+  });
   if (!candidates.length) return out;
   let prepaidIds = new Set();
   try {
@@ -5211,7 +5212,7 @@ const noneOnFailedRead = (what) => (err) => {
 // GET /api/admin/estimates — list
 router.get('/', async (req, res, next) => {
   try {
-    const { status, search, source, page = 1, limit = 50, archived: archivedRaw } = req.query;
+    const { status, search, source, page = 1, limit = 50, archived: archivedRaw, list } = req.query;
     const includePricingRisk = ['1', 'true', 'yes'].includes(String(req.query.pricingRisk || '').toLowerCase());
     const sentOnly = ['1', 'true', 'yes'].includes(String(req.query.sentOnly || req.query.sent_only || '').toLowerCase());
     // archived=only → archived-only view. archived=all → include both.
@@ -5224,7 +5225,7 @@ router.get('/', async (req, res, next) => {
 
     let query = estimateListQuery(db, {
       status,
-      sentOnly,
+      sentOnly, quotes: list === 'quotes',
       sources: source ? source.split(',') : null,
       archived,
     });
@@ -5283,7 +5284,7 @@ router.get('/', async (req, res, next) => {
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
         try {
-          const batch = await buildEstimatePricingRiskBatch(estimates);
+          const batch = await buildEstimatePricingRiskBatch(list === 'quotes' ? estimates.filter((e) => !e.archived_at) : estimates); // Quotes shows no risk on an archived win
           for (const [id, risk] of batch.entries()) pricingRiskById.set(id, risk);
         } catch (err) {
           for (const estimate of estimates) {

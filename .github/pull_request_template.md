@@ -8,6 +8,11 @@
      If a step was skipped or impossible (e.g. no dev DATABASE_URL in the
      sandbox), say so explicitly — never imply it happened. -->
 
+## Speed
+
+<!-- Before and after, with a realistic amount of data: seconds, requests, and
+     database lookups (docs/speed-rules.md). "no speed effect" and why otherwise. -->
+
 ## Design choices
 
 <!-- Screen changes only, "n/a" otherwise. At most five numbered choices nobody

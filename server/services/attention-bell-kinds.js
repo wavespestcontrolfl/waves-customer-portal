@@ -13,6 +13,7 @@
  *   raises    false: the bell is raised by the event itself (estimate-event-bells.js); only the close is here.
  *   backlog   records already there on the first run, or a burst of more than five, do not ring by name.
  *   group     the one bell that counts them. Without it another alert already counts them.
+ *   refresh   true: the words of a bell that stands follow the record, and it does not ring again.
  *   dailyLimit { rings, prefixes }: these kinds together ring at most this often in one Eastern day; the rest wait.
  */
 
@@ -28,6 +29,7 @@ const { PAYER_UNCONFIRMED_KIND } = require('./booking-payer');
 const { PAYER_NOT_TOLD_KIND } = require('./payer-visit-notice');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { SITEONE_READY_KIND } = require('./procurement/siteone-ready');
+const { ORDER_LATE_KIND } = require('./procurement/late-orders');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
 const { quoteCustomerLeftSql } = require('./customer-stages');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
@@ -378,6 +380,7 @@ const KINDS = [
   { prefix: 'bank-approval-ended:', category: 'billing', load: loadEndedBankApprovals, done: 'Auto Pay was switched on or off since, or they are no longer a customer' },
   FAILING_CODE_KIND,
   SITEONE_READY_KIND,
+  ORDER_LATE_KIND,
   PAYER_UNCONFIRMED_KIND,
   PAYER_NOT_TOLD_KIND,
   ...DISPATCH_ALERT_KINDS,

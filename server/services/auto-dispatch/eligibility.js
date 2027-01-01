@@ -99,7 +99,8 @@ function isRecurringFirstVisit(service) {
 // Series-position rule (owner 2026-12-15, partially superseding 2026-11-26):
 //   - A plan's FIRST visit (is_recurring=true, recurring_parent_id=null) is
 //     fixed and cannot be auto-dispatched: the customer accepted and was told
-//     that initial slot on signup. Standing conflict alerts still fire for it.
+//     that initial slot on signup. Standing conflict alerts still fire for it. Its
+//     hour may still change inside its day in the 4:40 AM re-plan (owner 2027-01-01).
 //   - A booster-month row (is_recurring=false WITH a recurring_parent_id) is
 //     not part of the series cadence and stays out.
 //   - Recurring child visits (Visit 2+) and un-told one-time visits remain
@@ -212,10 +213,10 @@ async function lapsedPlanKeys(services, db, { strict = false } = {}) {
  *   - staff locked or excluded it ("Keep auto-dispatch off this visit"): MANUALLY_LOCKED;
  *   - the customer asked for this time (customer_asked_time, the office's box or a customer surface), while that intent
  *     still holds for the current slot (time-promise.currentIntent, THE one read rule): CUSTOMER_ASKED_TIME;
- *   - a Waves Assessment (assessment-booking.js isAssessmentBooking): WAVES_ASSESSMENT_FIXED (owner 2026-11-26).
- *   - it shares its clock hour with ANOTHER customer's visit and a person made that pair (sharesOfficeMadeHour): OFFICE_SHARED_HOUR
- *     (owner 2026-12-24: "if two visits are on the same hr, that was recently placed by admin, to leave it alone"). For
- *     as long as both sit there, however far apart, and whether or not GATE_SHARED_ARRIVAL_WINDOWS is on.
+ *   - a Waves Assessment (assessment-booking.js isAssessmentBooking): WAVES_ASSESSMENT_FIXED (owner 2026-11-26). Not
+ *     with opts.sameDay, which the same-day re-timers pass (owner 2027-01-01).
+ *   A pair the office put in one hour is no longer held (owner 2026-12-31, "I'm going to remove the all restrictions";
+ *   it replaced the 2026-12-24 hold).
  *   A customer's own reschedule no longer holds a visit (owner 2026-11-26: "even reservices or reschedules by customers
  *   can be moved, if they are before the 72 hr reminders are sent"; it replaced the CUSTOMER_PICKED hold). Only the
  *   asked box and the staff lock hold; the told lock and the 25-hour freeze still stop every night move.
@@ -361,12 +362,12 @@ async function isNightPlaced(db, service) {
 
 // The other live visits that start in the same clock hour of the same date on the same technician (isOtherStop, the
 // night tool's own overlap rule). An unclaimed estimate hold has no customer and is no visit.
-async function sameHourVisits(db, service, excludeIds) {
+async function sameHourVisits(db, service) {
   const hour = Number((startOf(service.window_start) || '').split(':')[0]);
   const { NOT_A_ROUTE_STOP_STATUSES } = require('../stops-ahead');
   const rows = await require('../visit-hold').excludeHeld(db('scheduled_services')
     .where('scheduled_date', toDateStr(service.scheduled_date))
-    .whereNotIn('id', [service.id, ...excludeIds].map(String))
+    .whereNotIn('id', [String(service.id)])
     .whereNotNull('customer_id')
     .whereNotIn('status', [...NOT_A_ROUTE_STOP_STATUSES, 'completed'])
     .whereRaw('EXTRACT(HOUR FROM window_start) = ?', [hour]), 'scheduled_services')
@@ -377,13 +378,12 @@ async function sameHourVisits(db, service, excludeIds) {
 
 /**
  * Does the visit share its hour with another customer's visit because a PERSON put one of them there? True unless night
- * tools placed every visit in the hour. `excludeIds`: visits moving in the same transaction (a two-way swap). `ownHomes`:
- * one customer's homes in one hour count as a pair too (the far-apart check). Throws on a failed read.
+ * tools placed every visit in the hour. One customer's homes in one hour count as a pair too. Throws on a failed read.
  */
-async function sharesOfficeMadeHour(db, service, { excludeIds = [], ownHomes = false } = {}) {
+async function sharesOfficeMadeHour(db, service) {
   if (!service.window_start || service.customer_id == null) return false;
-  const others = await sameHourVisits(db, service, excludeIds);
-  if (!others.some((o) => ownHomes || String(o.customer_id) !== String(service.customer_id))) return false;
+  const others = await sameHourVisits(db, service);
+  if (!others.length) return false;
   for (const visit of [service, ...others]) {
     if (!(await isNightPlaced(db, visit))) return true;
   }
@@ -401,9 +401,10 @@ async function isPersonPlacedVisit(input, db, opts = {}) {
     if (service.auto_dispatch_locked === true || service.auto_dispatch_excluded === true) {
       return { placed: true, reason_code: 'MANUALLY_LOCKED', reason_description: 'Locked from auto-dispatch by staff' };
     }
-    // A Waves Assessment never moves (owner 2026-11-26: "lock waves assessments, but clear the rest"). The canonical
+    // A Waves Assessment keeps its day (owner 2026-11-26: "lock waves assessments, but clear the rest"). Its hour may
+    // change inside that day like any other visit's (opts.sameDay; owner 2027-01-01, "use the same rule"). The canonical
     // identity read (name, else the catalog row), on the caller's connection: the apply-time refresh reads it on `trx`.
-    if (await require('../assessment-booking').isAssessmentBooking(service, db)) {
+    if (opts.sameDay !== true && await require('../assessment-booking').isAssessmentBooking(service, db)) {
       return { placed: true, reason_code: 'WAVES_ASSESSMENT_FIXED', reason_description: 'A Waves Assessment keeps its booked time' };
     }
     const withIntent = asked(service);
@@ -414,9 +415,6 @@ async function isPersonPlacedVisit(input, db, opts = {}) {
     // Lazy: time-promise requires this module lazily too.
     const intent = withIntent ? require('../time-promise').currentIntent(service, owners[0] || null) : null;
     if (intent === true) return { placed: true, reason_code: 'CUSTOMER_ASKED_TIME', reason_description: 'The customer asked for this time' };
-    if (await sharesOfficeMadeHour(db, { ...service, scheduled_date: dateStr }, opts)) {
-      return { placed: true, reason_code: 'OFFICE_SHARED_HOUR', reason_description: 'The office put two visits in this hour' };
-    }
     return { placed: false };
   } catch (err) {
     return { placed: true, degraded: true, reason_code: 'PERSON_PLACED_UNKNOWN', reason_description: `Could not read the move history: ${err.message}` };

@@ -22,6 +22,7 @@ const RECORDS = [
   ['truck_photo_sets', 'truck photos', ['vehicle_id']],
   ['purchase_receipt_lines', 'a purchase receipt', ['equipment_id']],
   ['item_asks', 'a Buy list line', ['equipment_id']],
+  ['company_documents', 'an insurance card', ['equipment_id']],
   ['equipment_systems', 'a sprayer calibration', SYSTEM_LINKS],
   ['equipment', 'items on it', ['assigned_vehicle_id']],
 ];

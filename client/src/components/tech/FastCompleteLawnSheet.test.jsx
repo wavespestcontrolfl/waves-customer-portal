@@ -289,7 +289,7 @@ describe('May Tetrino scouting', () => {
       : context({ plannedProducts: { source: 'plan', items: PLANNED, tetrinoScout: offer } });
     await openSheet({ request: makeRequest({ ctx }) });
     fireEvent.click(screen.getByRole('button', { name: 'Chinch bugs' }));
-    fireEvent.change(screen.getByPlaceholderText(/Counts at the damaged edge/), { target: { value: '14 counted at the south damaged edge' } });
+    fireEvent.change(screen.getByPlaceholderText(/Bugs you saw at the damaged edge/), { target: { value: '14 counted at the south damaged edge' } });
     fireEvent.click(screen.getByRole('button', { name: 'High' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use this decision in the plan' }));
     await screen.findByRole('tab', { name: 'Insecticide 2' });
@@ -319,7 +319,7 @@ describe('May Tetrino scouting', () => {
 
     test('Arena while the lawn may have it, with no warning about Tetrino; grubs then take its place with Tetrino', async () => {
       await open(chinch(arena));
-      record('Chinch bugs', /Counts at the damaged edge/);
+      record('Chinch bugs', /Bugs you saw at the damaged edge/);
       use();
       await screen.findByRole('tab', { name: 'Insecticide 2' });
       expect(onLawnVisit('Arena 50 WDG')).toBe(true);
@@ -336,7 +336,7 @@ describe('May Tetrino scouting', () => {
 
     test('Tetrino once the lawn has had its Arena', async () => {
       await open(chinch(tetrino, 'Arena yearly limit reached; Tetrino is used in its place.'));
-      record('Chinch bugs', /Counts at the damaged edge/);
+      record('Chinch bugs', /Bugs you saw at the damaged edge/);
       use();
       await screen.findByRole('tab', { name: 'Insecticide 2' });
       expect(onLawnVisit('Tetrino Insecticide')).toBe(true);
@@ -344,7 +344,7 @@ describe('May Tetrino scouting', () => {
 
     test('neither: the lawn\'s own reason, and no product', async () => {
       await open(chinch(null, 'The yearly limit is reached for the chinch bug products on this lawn.'));
-      record('Chinch bugs', /Counts at the damaged edge/);
+      record('Chinch bugs', /Bugs you saw at the damaged edge/);
       use();
       expect((await screen.findByRole('alert')).textContent).toBe('The yearly limit is reached for the chinch bug products on this lawn.');
       expect(onLawnVisit('Tetrino Insecticide')).toBe(false);
@@ -390,7 +390,7 @@ describe('May Tetrino scouting', () => {
       : context({ plannedProducts: { source: 'plan', items: PLANNED, tetrinoScout: offer } });
     await openSheet({ request: makeRequest({ ctx }) });
     fireEvent.click(screen.getByRole('button', { name: 'Chinch bugs' }));
-    fireEvent.change(screen.getByPlaceholderText(/Counts at the damaged edge/), { target: { value: '14 counted at the south damaged edge' } });
+    fireEvent.change(screen.getByPlaceholderText(/Bugs you saw at the damaged edge/), { target: { value: '14 counted at the south damaged edge' } });
     fireEvent.click(screen.getByRole('button', { name: 'High' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use this decision in the plan' }));
     // The plan's Talak, and now Tetrino.
@@ -445,7 +445,7 @@ describe('May Tetrino scouting', () => {
     await openSheet({ request });
     await analyze();
     fireEvent.click(screen.getByRole('button', { name: 'Chinch bugs' }));
-    fireEvent.change(screen.getByPlaceholderText(/Counts at the damaged edge/), { target: { value: '14 counted at the south damaged edge' } });
+    fireEvent.change(screen.getByPlaceholderText(/Bugs you saw at the damaged edge/), { target: { value: '14 counted at the south damaged edge' } });
     fireEvent.click(screen.getByRole('button', { name: 'High' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use this decision in the plan' }));
     await waitFor(() => expect(footerNote() || completeButton().textContent).toMatch(/Wait for the scout decision to save\./));
@@ -460,7 +460,7 @@ describe('May Tetrino scouting', () => {
     const ctx = context({ plannedProducts: { source: 'plan', items: [...PLANNED, plannedTetrino(0.735)], tetrinoScout: high } });
     await openSheet({ request: makeRequest({ ctx }) });
     fireEvent.click(screen.getByRole('button', { name: 'Chinch bugs' }));
-    fireEvent.change(screen.getByPlaceholderText(/Counts at the damaged edge/), { target: { value: '2 counted at the south damaged edge' } });
+    fireEvent.change(screen.getByPlaceholderText(/Bugs you saw at the damaged edge/), { target: { value: '2 counted at the south damaged edge' } });
     fireEvent.click(screen.getByRole('button', { name: 'Ordinary' }));
     fireEvent.click(screen.getByRole('button', { name: 'Use this decision in the plan' }));
     await screen.findByText('Recorded');
@@ -3146,7 +3146,7 @@ describe('suggested from this lawn', () => {
       detail: 'Art Fungicide — mapped large patch', productIds: [P_ART], items: [ADD_ONS[2]], actionLabel: 'I checked. Add it', dismissLabel: 'Nothing found',
     }),
     chinch: (item = ARENA_ITEM, note = null) => card('chinch', {
-      title: 'Insects: check for chinch bugs', finding: 'Photos show moderate insect damage.', check: 'Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). Write the count in the notes.',
+      title: 'Insects: check for chinch bugs', finding: 'Photos show moderate insect damage.', check: 'Check first: at one sunny spot where yellow grass meets green, part the grass and look at the soil. None showing: flood it with plain water from the hose or the truck and watch for 5 minutes. Look for small black bugs with white wings, or orange-red young ones with a white stripe, not big-eyed bugs (wide head, bulging eyes). Write found or not found in the notes.',
       detail: `Chinch bugs at the edge of the damage: ${item.name}, spot treatment, recheck at 5 and 12 days.`, note, productIds: [item.productId], items: [item], actionLabel: 'Found at the edge. Add it', dismissLabel: 'Nothing found',
     }),
     takeAll: () => card('fungus', {

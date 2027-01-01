@@ -37,7 +37,7 @@ function smsLog(rows) {
   return rows;
 }
 let nextId = 0;
-const text = (message_body, minutesAgo, more) => ({ id: `s${nextId += 1}`, person_check: null, customer_id: 'c1', direction: 'inbound', from_phone: PHONE, message_body, created_at: new Date(Date.now() - minutesAgo * 60000), ...more });
+const text = (message_body, minutesAgo, more) => ({ id: `s${nextId += 1}`, person_check: null, customer_id: 'c1', direction: 'inbound', from_phone: PHONE, metadata: { media: [] }, message_body, created_at: new Date(Date.now() - minutesAgo * 60000), ...more });
 
 describe('texts held for a person', () => {
   test.each([
@@ -193,6 +193,24 @@ describe('texts held for a person', () => {
       expect(await mode(null, 'auto_send')).toBe('shadow');
     });
 
+    test('a photo with the text, or sent in the hour before it from any phone, goes to a person', async () => {
+      const photo = { metadata: JSON.stringify({ media: [{ key: 'sms-media/inbound/1.jpg' }] }) };
+      const ask = 'Is this normal?';
+      const answer = async (...rows) => { smsLog(rows); return admit(ask); };
+      expect(await answer(now(ask))).toBe(true);
+      expect(await answer({ ...now(ask), ...photo })).toBe(false);
+      expect(await answer(now(ask), text('', 5, { ...photo, from_phone: '+19415550199' }))).toBe(false);
+      expect(await answer(now(ask), text('', 90, photo))).toBe(true);
+      expect(await answer({ ...now(ask), metadata: null })).toBe(false); // an unreadable record counts as a photo
+    });
+
+    test('a complaint written under a photo still holds the texts after it', async () => {
+      verdict(true);
+      const rows = smsLog([{ ...now('Look at this'), metadata: { media: [{ key: 'sms-media/inbound/1.jpg' }] } }]);
+      expect(await admit('Look at this')).toBe(false);
+      expect(rows[0].person_check).toBe('yes');
+    });
+
     test('moving a visit does not hold the texts after it', async () => {
       smsLog([now('How about 9?'), text('I need to cancel Tuesday, can we do Friday instead?', 10)]);
       expect(await mode('How about 9?')).toBe('suggest');
@@ -286,6 +304,20 @@ describe('texts that need no reply', () => {
     expect(_test.noReplyNeeded(decide('Yes'), sent('Does Tuesday at 9 work?'))).toBe(false);
     expect(_test.noReplyNeeded(decide('Yes'), sent('Please confirm Tuesday.'))).toBe(false);
     expect(_test.noReplyNeeded(decide('Do you spray inside?'), sent('Your visit is done for today.'))).toBe(false);
+  });
+
+  // Owner 2027-01-01: the daily limit is for real questions, so none of these reaches the paid drafter.
+  const notice = sent('Your visit is done for today.');
+  const skipped = (body, thread = notice) => _test.noReplyNeeded(decide(body), thread, body);
+  test.each(['Thank you so much. \u2600\ufe0f', 'Thanks see you soon', 'Thank you very much. I really appreciate it.', 'Have a merry Christmas as well', '\ud83d\udc4d',
+    'Okay \ud83d\udc4d', 'No worries, thank you. Talk to you next year.', 'TEXT', 'Text.', 'text'])('%s costs nothing', (body) => expect(skipped(body)).toBe(true));
+  test.each(['Thanks! When is the next one?', 'Ok but the ants are still here', 'Thank you, please call me', 'Ok, I need to cancel Tuesday', 'Thanks, how much is that?',
+    'Gate code is changed', 'Text me the price', 'Ok. Roaches in the garage too', 'Thanks. Saw a rat in the attic last night', 'Perfect, go ahead and sign me up',
+    'ok book it', 'Thanks I already sent the check', 'Ok tomorrow', 'Thanks for nothing',
+    'Ok. 请改到周五', 'Ok ❓', 'Thanks 🚨', 'Gracias, ok mañana', 'No good', 'Thanks. No good', 'Ok do it again', 'Ok, got you for Sunday', 'TEXT 请改到周五', 'Call ❓', 'Call?'])('%s still gets a draft', (body) => expect(skipped(body)).toBe(false));
+  test('a closer that answers our question still gets a draft; a bare TEXT never does', () => {
+    expect(skipped('Ok see you then', sent('Does Tuesday at 9 work?'))).toBe(false);
+    expect(skipped('TEXT', sent('Would you like to call or text? Reply CALL or TEXT.'))).toBe(true);
   });
 });
 

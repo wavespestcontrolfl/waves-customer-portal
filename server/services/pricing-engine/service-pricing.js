@@ -1725,8 +1725,9 @@ function pricePestControl(property, options = {}) {
     ...poolCageMeta.warnings,
     ...maxFootprintGuard.warnings,
   ]);
+  // The size step reads the garage and covered porches too when the county gave them; everything else stays on the footprint.
   const footprintAdj = pestFootprintAdjustment(
-    footprint,
+    [property.pestGroundSqFt, footprint].find(Boolean),
     effectivePestFootprintBrackets(PEST.footprintBrackets, useLargeHomeBrackets).map(b => [b.sqft, b.adj]),
     options.legacyPestAboveTable === true
   );
@@ -1871,7 +1872,7 @@ function pricePestControl(property, options = {}) {
     margin: Math.round(margin * 1000) / 1000,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
     initialFee: PEST.initialFee,
-    footprintUsed: footprint,
+    footprintUsed: footprint, pestGroundSqFt: property.pestGroundSqFt,
     footprintSource: footprintResolution.source,
     footprintWasDefaulted: footprintResolution.wasDefaulted,
     requiresManualReview,
@@ -5315,9 +5316,9 @@ function mosquitoCostMinutes(sprayedSqFt, gallons) {
   return Math.ceil(minutes / std.roundToMinutes - 1e-9) * std.roundToMinutes;
 }
 
-// The average visit of the planned year: the first visit's mix, then bifenthrin and PolyZone in turn (12 visits are 1, 6 and 5).
+// The average visit of the planned year: the first visit's mix, then bifenthrin (12 visits are 1 and 11).
 function mosquitoPlannedVisit(sprayedSqFt, visits) {
-  const counts = { start: 1, bifenthrin: Math.ceil((visits - 1) / 2), polyzone: Math.floor((visits - 1) / 2) };
+  const counts = { start: 1, bifenthrin: visits - 1 };
   const year = { material: 0, minutes: 0 };
   for (const [mix, count] of Object.entries(counts)) {
     const { sqFtPerGallon, ozPerGallon } = MOSQUITO.productUsage.mixes[mix];
@@ -5539,7 +5540,7 @@ function priceMosquito(property, options = {}) {
       annualAddOns,
     },
     costs: {
-      adulticide: 'Deltamethrin and bifenthrin in turn',
+      adulticide: 'Deltamethrin first, then bifenthrin',
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,

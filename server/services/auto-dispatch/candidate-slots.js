@@ -65,7 +65,6 @@ const {
   PACK_CLOSE_MIN,
   canShareHour,
   isHardConflictRow,
-  allSameCustomer,
   isSamePremiseSameHourPartner,
   coVisitSpillsIntoBlock,
   packingPolicyForTech,
@@ -75,7 +74,6 @@ const dryTime = require('./dry-time');
 const { serviceFamilyTieBreak, combineServiceTypes } = require('./service-category');
 const { loadStoredAddonsForIds, resolveCatalogFamilyLabel, attachStopCatalogFamilies } = require('../scheduling/family-tie-break');
 const mowingDays = require('./mowing-days');
-const southDayKept = require('./south-day-kept');
 const territory = require('../territory');
 const logger = require('../logger');
 
@@ -246,10 +244,14 @@ function serviceToRouteStop(service, geo, startMin, siblings = [], routeOrder = 
   };
 }
 
-function arrivalFollowUpOpts(service) {
+function arrivalVisitOpts(service) {
   return {
     ...(service && service.followup_included === true ? { followupIncluded: true } : {}),
     ...(service && service.notes ? { notes: service.notes } : {}),
+    // The home's measured sizes (and the services inside the visit), attached by loadGroupContext: the save's own route check
+    // plans the visit from them, so a search without them offers hours the save then refuses (a big lawn read as 25 minutes).
+    ...(service && service.property_sizing ? { propertySizing: service.property_sizing } : {}),
+    ...(service && service.is_new_visit === true ? { isNewVisit: true } : {}),
   };
 }
 
@@ -644,9 +646,9 @@ function withRamp(stop, rampExtraMinutes) {
 
 function sharedSlotFit(placement, overlaps, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return null;
-  const { service, geo, cand, dayStopList, home, departureMin, role, shift } = sharedCtx;
+  const { service, geo, cand, dayStopList, home, departureMin, shift } = sharedCtx;
   if (!cand?.technician_id || !geo || service?.visit_id != null) return null;
-  if (!allSameCustomer(overlaps, service.customer_id) || overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
+  if (overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
   const w = placement.windows[0];
   const ramp = sharedCtx.rampExtraMinutes;
   const candidateStop = withRamp({
@@ -661,7 +663,7 @@ function sharedSlotFit(placement, overlaps, sharedCtx) {
     origin: home,
     departureMin,
     blockedIntervals: sharedCtx.blockedIntervals || [],
-    returnByMin: packingPolicyForTech({ role, shift }).returnByMin,
+    returnByMin: packingPolicyForTech({ shift }).returnByMin,
     maxConsecutiveSharedHours: MAX_CONSECUTIVE_SHARED_HOURS,
     targetHour: Math.floor(hhmmToMin(w.start) / 60),
     allowEqualHourPermutations: true,
@@ -677,12 +679,10 @@ function placementEndMin(placement) {
 
 function latePlacementWithinReturnCutoff(placement, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive()) return true;
-  const { service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0 } = sharedCtx;
-  const policy = packingPolicyForTech({ role, shift });
-  if (policy.returnByMin == null) return true;
+  const { service, geo, cand, dayStopList, home, departureMin, shift, rampExtraMinutes = 0 } = sharedCtx;
+  const policy = packingPolicyForTech({ shift });
   const endMin = placementEndMin(placement);
-  const cutoffGateStart = shift ? Math.min(DAY_CLOSE, policy.returnByMin - 60) : DAY_CLOSE;
-  if (endMin <= cutoffGateStart) return true;
+  if (endMin <= Math.min(DAY_CLOSE, policy.returnByMin - 60)) return true;
   if (!cand?.technician_id || !geo || service?.visit_id != null || placement.windows.length !== 1) return false;
   const w = placement.windows[0];
   const candidateStop = withRamp({
@@ -731,7 +731,7 @@ function buildCoVisitRouteOrderIds(verdict, dayStopList, candidateId) {
 function coVisitSameHourFit(placement, overlaps, sharedCtx) {
   if (!isCoVisitCandidateEligible(placement, sharedCtx)) return null;
   const {
-    service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0, blockedIntervals = [],
+    service, geo, cand, dayStopList, home, departureMin, shift, rampExtraMinutes = 0, blockedIntervals = [],
   } = sharedCtx;
   const w = placement.windows[0];
   const candidateStop = withRamp({
@@ -750,7 +750,7 @@ function coVisitSameHourFit(placement, overlaps, sharedCtx) {
     .map((s) => withRamp(s, rampExtraMinutes));
   const byId = new Map(techStops.map((s) => [String(s.id), s]));
   if (!allOverlapsMatchCoVisit(overlaps, byId, candidateStop, cand.technician_id)) return null;
-  const policy = packingPolicyForTech({ role, shift });
+  const policy = packingPolicyForTech({ shift });
   const sharedLive = sharedArrivalWindowsLive();
   const verdict = routeFitsSharedHour({
     stops: [...techStops, candidateStop],
@@ -1057,14 +1057,7 @@ async function loadSharedTechContext(db, techIds, ctx, dates = []) {
   if (!needsShared) return null;
   const unique = [...new Set((techIds || []).filter(Boolean).map(String))];
   const uniqueDates = [...new Set((dates || []).filter(Boolean).map(String))];
-  if (!unique.length) return { roles: new Map(), shiftOf: () => null, blockedFor: () => [] };
-  let roles = new Map();
-  try {
-    const rows = await db('technicians').whereIn('id', unique).select('id', 'role');
-    roles = new Map((rows || []).map((r) => [String(r.id), r.role || null]));
-  } catch {
-    roles = new Map();
-  }
+  if (!unique.length) return { shiftOf: () => null, blockedFor: () => [] };
   let shiftOf = typeof ctx.shiftOf === 'function' ? ctx.shiftOf : null;
   if (!shiftOf) {
     try {
@@ -1076,7 +1069,7 @@ async function loadSharedTechContext(db, techIds, ctx, dates = []) {
     }
   }
   const blockedFor = await loadBlockedIntervalsByTechDate(db, unique, uniqueDates);
-  return { roles, shiftOf, blockedFor };
+  return { shiftOf, blockedFor };
 }
 
 function activeLocatedBlocks(blocks, ctx) {
@@ -1123,7 +1116,6 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
         coVisitPairingEnabled: ctx.coVisitPairingEnabled === true,
         home: homeFor(ctx, cand.technician_id),
         departureMin: Number.isFinite(ctx.departureMinutes) ? ctx.departureMinutes : DAY_OPEN,
-        role: sharedTech.roles.get(String(cand.technician_id)) ?? null,
         shift: sharedTech.shiftOf(cand.technician_id, cand.date),
         rampExtraMinutes: rampFor(ctx, cand.technician_id),
         blockedIntervals: sharedTech.blockedFor(cand.technician_id, cand.date),
@@ -1459,9 +1451,6 @@ async function movingUnitIds(service, ctx) {
 //     Lawn Care Service unit never lands on or next to a mowing day.
 //   wet_day (rain-term.js wetLandingDates, owner 2026-12-21): an outdoor visit never moves onto a
 //     forecast-wet day that is wetter than the day it leaves. A visit in conflict has to move, so it may still.
-//   south_day_kept (GATE_SOUTH_ZONE_DAY_FUNNEL, south-day-kept.js): a visit outside the
-//     funneled far-south zones never moves onto another DATE that holds a far-south stop
-//     (with GATE_MULTI_TECH_CONFIRM, for a single visit: a stop of the slot's technician, or an unassigned one).
 //   other_tech (GATE_AUTO_DISPATCH_KEEP_TECH, ctx.keepTech): a visit that has
 //     a technician stays with that technician. An unassigned visit is not
 //     filtered.
@@ -1483,7 +1472,6 @@ const HARD_FILTERS = [
   ['preferred_time', (slot, h) => violatesPreferredTime(slot.start_time, h.prefs, h.ctx)],
   ['mowing_day', (slot, h) => mowingDays.blocksDay(slot.date, h.mowing)],
   ['wet_day', (slot, h) => !!h.wetDates && h.wetDates.has(slot.date)],
-  ['south_day_kept', (slot, h) => southDayKept.blocks(slot.date, h.south, slotTechId(slot))],
   ['other_tech', (slot, h) => h.ctx.keepTech === true && !!h.service.technician_id && String(slotTechId(slot)) !== String(h.service.technician_id)],
   ['other_territory', (slot, h) => !!h.territoryTechId && !isTerritoryHolder(slotTechId(slot), h)],
 ];
@@ -1712,7 +1700,7 @@ function searchWindow(service, ctx) {
   let dateTo;
   if (ctx.tierWindow) {
     // ROUTE-TIERS (GATE_ROUTE_TIERS on): the orchestrator already intersected
-    // tier radius + drift budget + the >=5-days-out destination floor into one
+    // tier radius + drift budget + the >=4-days-out destination floor into one
     // window (route-tiers.tierMoveWindow); only the lookahead horizon still
     // caps it here. Absent tierWindow (gate off) the legacy math below runs
     // untouched — byte-for-byte the old candidate window.
@@ -1927,8 +1915,6 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
   // The unit's mowing rule (mowing-days.js), or null when no member of the
   // unit is a Lawn Care Service visit.
   const mowing = await unitMowingRule(service, prefs, ctx);
-  // Far-south days stay far-south: null (rule off, a far-south visit, zone unresolved) = no filter.
-  const south = await southDayKept.ruleFor(service, ctx);
 
   const { dateFrom, dateTo } = searchWindow(service, ctx);
   if (dateFrom > dateTo) {
@@ -1972,7 +1958,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
       providerTravel: false,
       ...(service.is_recurring === true ? { isRecurring: true } : {}),
       ...(service.is_callback === true ? { isCallback: true } : {}),
-      ...arrivalFollowUpOpts(service),
+      ...arrivalVisitOpts(service),
     } : {}),
     ...(ctx.arrivalSearch === true && ctx.groupContext && canPlaceInRoute(ctx.groupContext.siblings) ? { arrivalInsert: true } : {}),
     // GATE_AUTO_DISPATCH_DAY_RULES (config.dayRules, carried on ctx by
@@ -2013,7 +1999,6 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
     ...(ctx.keepTech === true ? { other_tech: 0 } : {}),
     ...(territoryTechId ? { other_territory: 0 } : {}),
     ...(mowing ? { mowing_day: 0 } : {}),
-    ...(south ? { south_day_kept: 0 } : {}),
   };
   // The current placement is read first: a visit in overlap also gets every
   // free same-day hour (conflictSameDaySlots), through the same filters.
@@ -2028,7 +2013,7 @@ async function findValidCandidateSlots(service, prefs, baseCtx) {
   ]);
   const admitted = flexRules.admit(slots.concat(sameDayConflictSlots, partnerStartSlots), drops);
   const hard = {
-    service, prefs, ctx, category, siblingDates, drops, territoryTechId, territoryCoverId: ctx.territoryCoverId || null, mowing, south, wetDates,
+    service, prefs, ctx, category, siblingDates, drops, territoryTechId, territoryCoverId: ctx.territoryCoverId || null, mowing, wetDates,
   };
   const candidates = admitted.map((slot) => candidateFromSlot(slot, hard)).filter(Boolean);
 

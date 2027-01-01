@@ -69,12 +69,12 @@ const complete = async () => { fireEvent.click(document.querySelector('.tech-vis
 
 const MOSQUITO = {
   '/mosquito/fast-context': { enabled: true, eligible: true, service: { ...VISIT, serviceKey: 'mosquito_monthly' }, wrapUp: true, typed: false, yardSqft: 6500, products: [
-    { id: 'poly', name: 'Suspend Polyzone', category: 'insecticide' }, { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' }, { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
+    { id: 'poly', name: 'Adjourn SC', category: 'insecticide' }, { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' }, { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
   ] },
 };
 const TERMITE = {
   '/termite-treatment/fast-context': { enabled: true, eligible: true, service: VISIT, bookedWork: 'trench', wrapUp: false, products: [
-    { id: 'sc', name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', formulation: 'SC' },
+    { id: 'sc', name: 'Taurus SC', category: 'termiticide', epa_reg_number: '53883-279', formulation: 'SC' },
     { id: 'bora', name: 'Bora-Care', category: 'termiticide', epa_reg_number: '64405-1', formulation: 'liquid' },
   ] },
 };
@@ -185,7 +185,7 @@ test('termite treatment: the feet, strength and products come back', async () =>
   unmount();
   await open(FastCompleteTermiteTreatmentSheet, request);
   expect(screen.getByLabelText('Feet treated').value).toBe('160');
-  expect(productLine('Termidor SC').textContent).toContain('64 gal · 102 fl oz');
+  expect(productLine('Taurus SC').textContent).toContain('64 gal · 102 fl oz');
 });
 
 test('termite inspection: the note, notice and credit come back', async () => {

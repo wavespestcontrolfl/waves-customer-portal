@@ -6,11 +6,10 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { markEmailAsBid, columnsFor } = require('../services/bid-desk');
 const checklist = require('../services/bid-desk/checklist');
 const { TYPES: SOLICITATION_TYPES } = require('../models/migrations/20261023130000_bid_desk_checklist');
-const { daysLeft } = require('../services/bid-desk/rules');
+const { daysLeft, toInstant } = require('../services/bid-desk/rules');
 const { tradesOf } = require('../services/bid-desk/trades');
 const { listSites } = require('../services/bid-desk/sites');
 const { loadBidPacketReadiness } = require('../services/bid-desk/packet-readiness');
-const { parseETDateTime, validCalendarDate, etParts, etWallClockOccurrences } = require('../utils/datetime-et');
 const { closeDoneAlerts } = require('../services/bid-desk/close-alerts');
 const { errorTag } = require('../services/bid-kit-log');
 const multer = require('multer');
@@ -85,23 +84,6 @@ const DATE_CHANGED = 'The due date changed since you opened this bid. Reload and
 const BID_CHANGED = 'This bid changed since you opened it. Reload and check it again.';
 
 const fromEmailSchema = Joi.object({ email_id: Joi.string().uuid().required() }).unknown(false);
-
-// An operator-typed ET wall time must be exactly one real Eastern clock reading: hours 00-23, minutes 00-59, a
-// real calendar day, not inside the spring-forward gap (parseETDateTime would roll it forward) and not the
-// repeated fall-back hour (two instants; the operator must pick another time).
-function toInstant(value) {
-  if (value === null) return { ok: true, at: null };
-  const [day, clock] = value.split('T');
-  const [hour, minute] = clock.split(':').map(Number);
-  if (!validCalendarDate(day) || !(hour >= 0 && hour <= 23) || !(minute >= 0 && minute <= 59)) return { ok: false };
-  const at = parseETDateTime(value);
-  if (Number.isNaN(at.getTime())) return { ok: false };
-  const p = etParts(at);
-  const pad = (n) => String(n).padStart(2, '0');
-  const roundTrip = `${p.year}-${pad(p.month)}-${pad(p.day)}T${pad(p.hour)}:${pad(p.minute)}`;
-  if (roundTrip !== value || etWallClockOccurrences(at) !== 1) return { ok: false };
-  return { ok: true, at };
-}
 
 // The column changes a PATCH asks for, or the refusal. A date save or confirmation is accepted only against the bid
 // version the operator looked at (`fenced`): an addendum filed since the page loaded moves updated_at and the write
