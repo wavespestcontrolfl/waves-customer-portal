@@ -17,6 +17,9 @@ jest.mock('../models/db', () => {
       whereRaw(...args) { mockWhereCalls.push([table, 'whereRaw', ...args]); return builder; },
       modify(fn) { fn(builder); return builder; },
       join() { return builder; },
+      orderBy() { return builder; },
+      orderByRaw() { return builder; },
+      whereNotNull() { return builder; },
       groupByRaw() { return builder; },
       havingRaw() { return builder; },
       first: async () => (Array.isArray(rows) ? (rows[0] ?? null) : (rows ?? null)),
@@ -34,7 +37,7 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
-const { calculateSourceROI, allocatePooledChannelCost } = require('../services/lead-attribution');
+const { calculateSourceROI, calculateAllSourceROI, allocatePooledChannelCost } = require('../services/lead-attribution');
 
 describe('calculateSourceROI — window- and conversion-bounded revenue', () => {
   const start = new Date('2026-06-01T00:00:00Z');
@@ -479,5 +482,28 @@ describe('allocatePooledChannelCost — Google Ads channel spend is one budget a
     const before = { ...only };
     allocatePooledChannelCost([only]);
     expect(only).toEqual(before);
+  });
+});
+
+describe('calculateAllSourceROI: every source from one read', () => {
+  const start = new Date('2026-06-01T00:00:00Z');
+  const end = new Date('2026-06-30T23:59:59Z');
+
+  test('asks each table once however many sources there are, and gives each source only its own leads and costs', async () => {
+    const sources = Array.from({ length: 12 }, (_, i) => ({ id: `s${i}`, name: `S${i}`, source_type: 'referral', monthly_cost: 0, is_active: true }));
+    mockWhereCalls = [];
+    mockDbConfig = {
+      lead_sources: sources,
+      leads: sources.map((s, i) => ({ id: `L${i}`, lead_source_id: s.id, status: 'won', customer_id: `c${i}`, converted_at: start })),
+      lead_source_costs: sources.map((s, i) => ({ lead_source_id: s.id, month: '2026-06-01', cost_amount: i + 1, cost_category: 'setup' })),
+      invoices: sources.map((s, i) => ({ id: `i${i}`, customer_id: `c${i}`, total: String(100 * (i + 1)), created_at: new Date('2026-06-10T00:00:00Z') })),
+      service_records: [],
+    };
+    const rows = await calculateAllSourceROI(start, end);
+    expect(rows.map((r) => [r.source.id, r.totalLeads, r.totalCost, r.totalRevenue])).toEqual(sources.map((s, i) => [s.id, 1, i + 1, 100 * (i + 1)]));
+    const reads = (table, column) => mockWhereCalls.filter(([t, , c]) => t === table && c === column).length;
+    expect(reads('invoices', 'customer_id')).toBe(1);
+    expect(reads('service_records', 'customer_id')).toBe(1);
+    expect(reads('lead_source_costs', 'lead_source_id')).toBe(1);
   });
 });
