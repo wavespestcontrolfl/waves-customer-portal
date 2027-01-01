@@ -22,6 +22,7 @@ const NET_PAY_DAYS_BEFORE = 3;
 const NET_PAY_DAYS_AFTER_CHECK = 45;
 const NET_PAY_DAYS_AFTER_TRANSFER = 7;
 const TAX_DAYS_AFTER_DUE = 14;
+const TAX_DAYS_FROM_PAID = 5;
 // A one-cent miss is a lead for the owner, never a match.
 const NEAR_MISS_CENTS = 1;
 const SUGGESTION_CAP = 10;
@@ -118,6 +119,11 @@ function taxWindow(filing) {
 const periodOpen = (filing, window, txnDate) => (filing.amount_paid === null || filing.amount_paid === undefined)
   && day(txnDate) <= window.periodEnd;
 
+// The line is from about the day this payment was saved to be paid. Deposits scheduled ahead often have the same amount two
+// months running, and this tells them apart.
+const onItsDay = (filing, date) => Boolean(filing.paid_date)
+  && day(date) >= addDays(filing.paid_date, -TAX_DAYS_FROM_PAID) && day(date) <= addDays(filing.paid_date, TAX_DAYS_FROM_PAID);
+
 // The amount a calendar row stands for: what the owner recorded paying, else what is due.
 function filingCents(filing) {
   const amount = filing.amount_paid !== null && filing.amount_paid !== undefined ? filing.amount_paid : filing.amount_due;
@@ -207,7 +213,7 @@ function planNetPay({ row, checks, peers = [], rejected = [] }) {
 
 /**
  * Plan for one bank line against payroll tax calendar rows (federal deposit, RT-6).
- *   filings  unmatched calendar rows { id, source_key, title, due_date, amount_due, amount_paid }
+ *   filings  unmatched calendar rows { id, source_key, title, due_date, amount_due, amount_paid, paid_date }
  * Returns { action: 'link', filing, tax } | { action: 'suggest', candidates } | { action: 'none' }.
  */
 function planTaxPayment({ row, filings, peers = [], rejected = [] }) {
@@ -215,27 +221,20 @@ function planTaxPayment({ row, filings, peers = [], rejected = [] }) {
   const tax = taxPaymentKind(row.description);
   if (!tax) return { action: 'none' };
   const cents = centsOf(row.amount);
-  const open = [];
-  for (const filing of filings) {
-    if (rejected.includes(filing.id)) continue;
-    const window = taxWindow(filing);
-    const amount = filingCents(filing);
-    if (!window || window.tax !== tax || amount === null || amount <= 0 || !inWindow(row.txn_date, window)) continue;
-    open.push({ filing, window, amount });
-  }
-  const exact = open.filter((o) => o.amount === cents);
-  const near = open.filter((o) => Math.abs(o.amount - cents) === NEAR_MISS_CENTS);
-  if (exact.length === 0) {
-    return near.length ? { action: 'suggest', candidates: near.slice(0, SUGGESTION_CAP).map((o) => filingCandidate(o.filing, row)) } : { action: 'none' };
-  }
-  if (exact.length > 1) return { action: 'suggest', candidates: exact.slice(0, SUGGESTION_CAP).map((o) => filingCandidate(o.filing, row)) };
-  const [only] = exact;
+  const open = filings.filter((filing) => !rejected.includes(filing.id) && filingCents(filing) > 0 && isPlausibleTaxLink(row, filing));
+  const exact = open.filter((filing) => filingCents(filing) === cents);
+  const suggest = (list) => ({ action: 'suggest', candidates: list.slice(0, SUGGESTION_CAP).map((filing) => filingCandidate(filing, row)) });
+  // The rest of `open` are one cent off.
+  if (exact.length === 0) return open.length ? suggest(open) : { action: 'none' };
+  const dated = exact.filter((filing) => onItsDay(filing, row.txn_date));
+  if (exact.length > 1 && dated.length !== 1) return suggest(exact);
+  const [only] = dated.length ? dated : exact;
+  const window = taxWindow(only);
   // Chosen: an exact amount inside a pay period that is still open is a suggestion, not a link.
-  if (periodOpen(only.filing, only.window, row.txn_date)) return { action: 'suggest', candidates: [filingCandidate(only.filing, row)] };
+  if (periodOpen(only, window, row.txn_date)) return suggest([only]);
   const rivals = peers.filter((p) => p.id !== row.id && isBankDebit(p) && centsOf(p.amount) === cents
-    && taxPaymentKind(p.description) === tax && inWindow(p.txn_date, only.window));
-  if (rivals.length > 0) return { action: 'suggest', candidates: [filingCandidate(only.filing, row)] };
-  return { action: 'link', filing: only.filing, tax };
+    && taxPaymentKind(p.description) === tax && inWindow(p.txn_date, window) && (!dated.length || onItsDay(only, p.txn_date)));
+  return rivals.length > 0 ? suggest([only]) : { action: 'link', filing: only, tax };
 }
 
 // Server-side check for the owner's own pick: the same amount (one cent of slack) and window rules.

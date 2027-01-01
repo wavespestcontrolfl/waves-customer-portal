@@ -17,7 +17,7 @@ const logger = require('./logger');
 const calendar = require('./payroll-tax-calendar');
 const { createEfileClient } = require('./tax-efile-client');
 const { readFormFigures } = require('./payroll-form-figures');
-const { saveCredit } = require('./payroll-deposit-plan');
+const { saveCredit, carryCredit } = require('./payroll-deposit-plan');
 const { recordAuditEvent } = require('./audit-log');
 const { fitAction } = require('./admin-alert-names');
 const { payrollBankMatchLive, payrollEfileMode } = require('../config/feature-gates');
@@ -108,6 +108,10 @@ async function depositsSettled(conn, when, today) {
 // ---- Bells (category tax, owner only)
 
 async function ring(filing, event, { action, why, buttons, conn }) {
+  // A bell that takes the notice's place takes its Hold along, so a new notice comes before anything is filed.
+  if (!event.startsWith('notice:')) {
+    await (conn || db)('payroll_efilings').where({ form: filing.form, period: filing.period, mode: filing.mode, status: 'notice' }).update({ noticed_on: null });
+  }
   const spec = {
     area: 'Billing', action: fitAction('Billing', '', [].concat(action).map((words) => () => words)), why, severity: 'needs-you', link: LINK,
     subject: { type: 'check', id: `${KEY}${filing.form}:${filing.period}` }, doneWhen: 'filing_marked_done', who: 'person', ...(buttons ? { buttons } : {}),
@@ -153,7 +157,7 @@ async function notice({ conn, today, filing, digest, summary }) {
   await conn.transaction(async (trx) => {
     const [row] = await trx('payroll_efilings').insert({ ...filing, digest, summary: JSON.stringify(summary), noticed_on: today })
       .onConflict(['form', 'period', 'mode']).merge({
-        digest, summary: JSON.stringify(summary), noticed_on: today, submission_id: null, record_id: null, error_codes: null, updated_at: trx.fn.now(),
+        digest, summary: JSON.stringify(summary), noticed_on: today, submission_id: null, record_id: null, transmitted_on: null, error_codes: null, updated_at: trx.fn.now(),
       }).where('payroll_efilings.status', 'notice').returning('*');
     if (!row) return;
     const sendDay = calendar.rollIrs(addStaffWorkDays(today, 1));
@@ -176,9 +180,10 @@ async function send({ conn, today, filing, client, build }) {
   const now = await client.status(filing.form, held);
   if (now.status.toUpperCase() === 'CREATED') {
     await client.validate(filing.form, held);
+    await patch(conn, filing, { transmitted_on: today }, 'sending'); // the filing date, kept even when no answer comes back
     await client.transmit(filing.form, held);
   }
-  await patch(conn, filing, { status: 'transmitted', transmitted_on: today, error_codes: null }, 'sending');
+  await patch(conn, filing, { status: 'transmitted', error_codes: null }, 'sending');
   await audit(conn, filing, 'payroll.return_sent');
   await quiet(filing, { conn });
 }
@@ -246,14 +251,21 @@ const summaryOf = ({ f941 }) => {
   return { tax: value('12'), deposits: value('13'), credit: value('15') >= DOLLAR ? value('15') : 0 };
 };
 
-// The quarter that just ended: its notice, or its send once the notice is a business day old and the numbers are the same.
-async function advance({ conn, today, mode, client }) {
-  const when = lastQuarter(today);
+// Every quarter that is over, the oldest first: one that was held or not accepted can still be open when the next one ends.
+async function endedQuarters(conn, today) {
+  const last = lastQuarter(today);
+  const rows = await conn('tax_filing_calendar').whereRaw('source_key ~ ?', [`^payroll:${FORM}:[0-9]{4}-Q[1-4]$`]).orderBy('source_key').pluck('source_key');
+  return rows.map((key) => ({ year: Number(key.slice(-7, -3)), quarter: Number(key.slice(-1)) }))
+    .filter((when) => when.year < last.year || (when.year === last.year && when.quarter <= last.quarter));
+}
+
+// One quarter: its notice, or its send once the notice is a business day old and the numbers are the same.
+async function advance({ conn, today, mode, client, when }) {
   const filing = { form: FORM, period: `${when.year}-Q${when.quarter}`, mode };
   const saved = await readFiling(conn, filing);
   if (saved && saved.status !== 'notice') return null;
   const row = await conn('tax_filing_calendar').where({ source_key: calendarKey(filing), status: 'upcoming' }).first('id');
-  if (!row) return saved && quiet(saved, { conn }); // a person filed it or set it aside
+  if (!row) return quiet(filing, { conn }); // a person filed it or set it aside
   if (!await depositsSettled(conn, when, today)) return null;
   const [figures, draftRuns] = await Promise.all([
     readFormFigures({ ...when, conn }),
@@ -297,7 +309,9 @@ async function runDaily({ conn = db, today = etDateString(), client = createEfil
     const filing = await readFiling(conn, key);
     await step({ conn, filing }, () => resume({ conn, today, filing, client }));
   }
-  await advance({ conn, today, mode, client });
+  const moved = await conn.transaction((trx) => carryCredit(trx, { today }));
+  if (moved) await calendar.syncPayrollFilingsSafe({ conn, today });
+  for (const when of await endedQuarters(conn, today)) await advance({ conn, today, mode, client, when });
   return { mode };
 }
 
@@ -309,7 +323,7 @@ const buttonHandler = {
     const filing = await db('payroll_efilings').whereRaw('id::text = ?', [String(item.args?.filingId)]).first();
     if (!filing) return { ok: false, code: 'not_found', message: 'This return is not in the portal.' };
     const hold = item.id === 'hold';
-    const change = hold ? { status: 'held' } : { status: 'notice', noticed_on: null, submission_id: null, record_id: null, error_codes: null };
+    const change = hold ? { status: 'held' } : { status: 'notice', noticed_on: null, submission_id: null, record_id: null, transmitted_on: null, error_codes: null };
     const moved = await db.transaction(async (trx) => {
       if (!await patch(trx, filing, change, hold ? ['notice'] : ['held', 'rejected'])) return false;
       await audit(trx, filing, hold ? 'payroll.return_held' : 'payroll.return_retried', technicianId);

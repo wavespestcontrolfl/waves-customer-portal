@@ -16,7 +16,7 @@ const { randomUUID } = require('node:crypto');
 const logger = require('../services/logger');
 const { runDaily, buttonHandler } = require('../services/payroll-efile');
 const { createEfileClient } = require('../services/tax-efile-client');
-const { depositPlan } = require('../services/payroll-deposit-plan');
+const { depositPlan, saveCredit } = require('../services/payroll-deposit-plan');
 const { syncPayrollFilings } = require('../services/payroll-tax-calendar');
 
 jest.setTimeout(60000);
@@ -195,6 +195,43 @@ postgres('Form 941 the portal files itself', () => {
     expect(april).toMatchObject({ toScheduleCents: 20600, short: false, payments: [] });
   });
 
+  const depositsOf = (month) => trx('tax_filing_calendar').where('source_key', 'like', `payroll:941_deposit:${month}%`).orderBy('source_key')
+    .select('source_key', 'filing_type', 'status', 'amount_due', 'amount_paid', 'title');
+
+  test('credit a month does not need pays the next month, in the plan at once and on the calendar when the month is over', async () => {
+    await payCheck('2027-03-22', '2027-04-02');
+    await payCheck('2027-04-26', '2027-05-07');
+    const may = async (today) => (await depositPlan({ conn: trx, today })).find((month) => month.month === '2027-05')?.toScheduleCents || 0;
+    const before = await may('2027-04-23');
+    await saveCredit(trx, { quarter: '2027-Q1', cents: 200000, today: '2027-04-23' });
+    const after = await may('2027-04-23');
+    expect(before - after).toBeGreaterThan(50000);
+    expect(await depositsOf('2027-05')).toEqual([]);
+
+    await run('2027-05-10');
+    await run('2027-05-11');
+    expect(await depositsOf('2027-04')).toEqual([expect.objectContaining({ filing_type: 'payroll_941_credit', amount_paid: '253.00' })]);
+    expect(await depositsOf('2027-05')).toEqual([expect.objectContaining({ filing_type: 'payroll_941_credit', amount_paid: '1747.00' })]);
+    await run('2027-07-01'); // June had no pay: what is left stays in June, for the quarter's own return
+    await run('2027-08-02');
+    const left = await Promise.all(['2027-04', '2027-05', '2027-06', '2027-07'].map(depositsOf));
+    expect(left.map((rows) => rows.map((row) => row.amount_paid))).toEqual([['253.00'], ['253.00'], ['1494.00'], []]);
+  });
+
+  test('a month already paid in full passes its whole credit on and keeps its own payment', async () => {
+    await payCheck('2027-03-22', '2027-04-02');
+    await saveCredit(trx, { quarter: '2027-Q1', cents: 4700, today: '2027-04-23' });
+    await trx('tax_filing_calendar').insert({
+      filing_type: 'payroll_941_deposit', title: 'Sample', period_label: 'April 2027', due_date: '2027-05-17', status: 'paid', amount_paid: '253.00',
+      paid_date: '2027-05-17', source_key: 'payroll:941_deposit:2027-04:balance:1',
+    });
+    await run('2027-05-03');
+    expect(await depositsOf('2027-04')).toEqual([{
+      source_key: 'payroll:941_deposit:2027-04', filing_type: 'payroll_941_deposit', status: 'paid', amount_due: null, amount_paid: '253.00', title: expect.not.stringMatching(/Sample|credit/),
+    }]);
+    expect(await depositsOf('2027-05')).toEqual([expect.objectContaining({ filing_type: 'payroll_941_credit', amount_paid: '47.00' })]);
+  });
+
   test('a send with no answer is asked about the next day and never sent again', async () => {
     await run(NOTICE);
     service.next.Transmit = { down: true };
@@ -205,6 +242,50 @@ postgres('Form 941 the portal files itself', () => {
     expect((await filing()).status).toBe('transmitted');
     expect(service.sent).toBe(1);
     expect(service.count('Create')).toBe(1);
+    service.next.Status = { RecordStatus: 'Accepted' };
+    await run(LATER);
+    expect(await calendarRow()).toMatchObject({ status: 'filed', filed_on: SEND }); // the day it went, not the day it was seen
+  });
+
+  test('a return released after the next quarter ended is still noticed and filed', async () => {
+    const quarters = () => service.calls.filter((call) => call.action === 'Create').map((call) => call.body.Form941Records[0].ReturnHeader.Qtr);
+    const tapQ1 = async (id) => buttonHandler.run({ item: { id, args: { filingId: (await trx('payroll_efilings').where({ period: '2027-Q1' }).first()).id } }, technicianId: techId });
+    await run(NOTICE);
+    await tapQ1('hold');
+    await run('2027-07-06');
+    await run('2027-07-07');
+    expect(quarters()).toEqual(['Q2']); // the quarter that just ended does not wait for the held one
+    expect(await tapQ1('again')).toMatchObject({ ok: true });
+    await run('2027-07-08');
+    expect((await bells()).map((bell) => bell.title)).toEqual(['Billing — Form 941 for Q1 2027 files Fri, Jul 9 unless held']);
+    await run('2027-07-09');
+    expect(quarters()).toEqual(['Q2', 'Q1']);
+  });
+
+  test('a return still open from last year is noticed too, and a quarter that is not over is not', async () => {
+    await trx('tax_filing_calendar').insert({ filing_type: 'payroll_941', title: 'Sample', period_label: 'Q4 2026', due_date: '2027-02-01', status: 'upcoming', source_key: 'payroll:941:2026-Q4' });
+    await trx('tax_filing_calendar').insert({ filing_type: 'payroll_941', title: 'Sample', period_label: 'Q3 2027', due_date: '2027-11-01', status: 'upcoming', source_key: 'payroll:941:2027-Q3' });
+    await run(NOTICE);
+    expect((await trx('payroll_efilings').orderBy('period')).map((row) => row.period)).toEqual(['2026-Q4', '2027-Q1']);
+  });
+
+  test.each([
+    ['a draft pay run', async () => {
+      const id = randomUUID();
+      await trx('payroll_runs').insert({ id, week_start: '2027-03-01', pay_date: '2027-03-12', status: 'draft' });
+      await run(SEND);
+      await trx('payroll_runs').where({ id }).del();
+    }],
+    ['missing keys', () => run(SEND, { ...ENV, TAXBANDITS_SIGNATURE_PIN: '' })],
+  ])('%s took the notice away, so a new one with Hold comes before it files', async (_what, block) => {
+    await run(NOTICE);
+    await block();
+    expect((await bells()).map((bell) => bell.buttons)).toEqual([undefined]);
+    await run(NEXT);
+    expect(service.calls).toEqual([]);
+    expect((await bells()).map((bell) => bell.buttons.items[0].label)).toEqual(['Hold']);
+    await run(LATER);
+    expect(service.sent).toBe(1);
   });
 
   test('a refusal that comes back from the send itself never says nothing was filed', async () => {
