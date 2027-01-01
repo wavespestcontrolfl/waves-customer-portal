@@ -20,7 +20,7 @@ jest.setTimeout(60000);
 postgres('the night run and jobs the office linked by hand', () => {
   const day = etDateString(addETDays(new Date(), 10));
   const next = etDateString(addETDays(new Date(), 11));
-  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true' };
+  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true', GATE_VISIT_HOLD: 'true' };
   const prior = Object.fromEntries(Object.keys(GATES).map((name) => [name, process.env[name]]));
   let database; let trx; let tech; let here; let there; let customerId;
 
@@ -70,6 +70,8 @@ postgres('the night run and jobs the office linked by hand', () => {
     ['another hour of the same day', async () => {}, () => day],
     ['after Unlink', async () => trx('linked_day_choices').where({ scheduled_service_id: there.id }).update({ unlinked: true }), () => next],
     ['when the other was cancelled', async () => trx('scheduled_services').where({ id: there.id }).update({ status: 'cancelled' }), () => next],
+    ['when the other waits for a new date', async () => trx('scheduled_services').where({ id: there.id }).update({ status: 'rescheduled' }), () => next],
+    ['when the other is on hold', async () => trx('scheduled_services').where({ id: there.id }).update({ held_at: new Date() }), () => next],
     ['when the other is on another day already', async () => trx('scheduled_services').where({ id: there.id }).update({ scheduled_date: next }), () => next],
     ['with the switch off', async () => { process.env.GATE_LINKED_VISITS_TOGETHER = 'false'; }, () => next],
   ])('it may still move: %s', async (_name, change, date) => {

@@ -702,15 +702,16 @@ async function assertDoesNotBreakSourceCoVisit(trx, row, best, receiving, refuse
 // assertDoesNotBreakSourceCoVisit keeps. A failed read throws, so nothing moves.
 async function assertKeepsHandLinkedJobs(trx, row, best, destination, refuse) {
   if (!destination || !require('../../config/feature-gates').linkedVisitsTogetherLive()) return;
-  const { TERMINAL_ROW_STATUSES } = require('../visit-context/statuses');
-  const left = await trx('linked_day_choices as mine')
+  const { RETAINED_HISTORY_STATUSES } = require('../visit-context/statuses');
+  const partner = trx('linked_day_choices as mine')
     .join('linked_day_choices as theirs', 'theirs.visit_group', 'mine.visit_group')
     .join('scheduled_services as me', 'me.id', 'mine.scheduled_service_id')
     .join('scheduled_services as other', 'other.id', 'theirs.scheduled_service_id')
     .where('me.id', row.id).whereNot('other.id', row.id).whereNot('me.scheduled_date', best.date)
     .whereRaw('other.scheduled_date = me.scheduled_date AND other.customer_id = me.customer_id AND mine.unlinked IS NOT TRUE AND theirs.unlinked IS NOT TRUE')
-    .where((q) => q.whereNull('other.status').orWhereNotIn('other.status', TERMINAL_ROW_STATUSES))
-    .first('other.id');
+    .where((q) => q.whereNull('other.status').orWhereNotIn('other.status', RETAINED_HISTORY_STATUSES));
+  require('../visit-hold').excludeHeld(partner, 'other'); // a visit on hold is not that day's work (linked-day-jobs.js dayRows)
+  const left = await partner.first('other.id');
   if (left) throw refuse(row.id, 'is linked by the office with another job that day');
 }
 
