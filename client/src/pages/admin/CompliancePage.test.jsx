@@ -252,7 +252,7 @@ describe('CompliancePage Staff authentication', () => {
     await waitFor(() => expect(downloads).toEqual(['dacs-report-all-dates.csv']));
     expect(exported()[0]).toContain('startDate=2000-01-01&endDate=2999-12-31');
 
-    const year = new Date().getFullYear();
+    const year = Number(etDateString().slice(0, 4)); // the Eastern year, as the screen reads it: the machine's clock is a year ahead on the evening of December 31
     fireEvent.change(screen.getByLabelText('Dates'), { target: { value: 'last_year' } });
     await waitFor(() => expect(urls.some((url) => url.includes(`/applications?startDate=${year - 1}-01-01&endDate=${year - 1}-12-31`))).toBe(true));
     fireEvent.click(screen.getByRole('button', { name: 'Export for DACS' }));
