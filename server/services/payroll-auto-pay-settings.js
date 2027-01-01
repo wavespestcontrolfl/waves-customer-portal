@@ -3,6 +3,7 @@
  * limits, Stop, Hold and Release of the week on its way, and the OK of where each person is paid. payroll-auto-pay.js does
  * the work and payroll-direct-pay.js reads every one of these again as it takes a payment. Nothing here sends money.
  */
+const { createHmac, timingSafeEqual } = require('node:crypto');
 const Joi = require('joi');
 const db = require('../models/db');
 const payrollRuns = require('./payroll-runs');
@@ -16,12 +17,12 @@ const { money } = require('./payroll-auto-pay-alerts');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString } = require('../utils/datetime-et');
 
-const dollars = Joi.number().positive().max(1000000).precision(2).required();
+const SCREEN_WAIT_MS = 2500; // docs/speed-rules.md: no outside call holds a screen longer
+const dollars = Joi.number().positive().max(1000000).precision(2);
 const SCHEMAS = {
-  limits: Joi.object({ check: dollars.label('Most for one paycheck'), week: dollars.label('Most for one week') }),
-  stop: Joi.object({ stopped: Joi.boolean().strict().required() }),
+  settings: Joi.object({ stopped: Joi.boolean().strict().required(), check: dollars.label('Most for one paycheck'), week: dollars.label('Most for one week') }).and('check', 'week'),
   release: Joi.object({ token: Joi.string().max(200).required() }),
-  payee: Joi.object({ recipientId: Joi.string().max(64).required(), mercuryName: Joi.string().allow('').max(200).required() }),
+  payee: Joi.object({ token: Joi.string().max(200).required() }),
 };
 function read(schema, input) {
   const { value, error } = SCHEMAS[schema].validate(input || {}, { errors: { wrap: { label: false } } });
@@ -46,15 +47,28 @@ async function settle(trx, weekStart, pattern) {
 
 // ---- The screen
 
+// Where each paycheck of the run stands: `out`, `unsure` (taken, and Mercury has not said yes), `hand` or `left`.
+async function checksOf(conn, weekStart, run) {
+  const rows = await conn('payroll_payments').where({ week_start: weekStart }).select('technician_id', 'path', 'state', 'claimed_at');
+  const inBank = new Set((await bankPaid(conn, run.checks.map((check) => check.id))).map((row) => row.id));
+  return snapshot(run).map(({ sends, ...check }, i) => {
+    const mine = rows.filter((row) => row.technician_id === check.technicianId);
+    const standing = [
+      ['out', inBank.has(run.checks[i].id) || mine.some((row) => ['approved', 'sent', 'paper'].includes(row.state))],
+      ['unsure', mine.some((row) => row.path === 'direct' && row.claimed_at)],
+      ['hand', !sends || mine.some((row) => row.path !== 'direct')],
+    ].find(([, yes]) => yes);
+    return { ...check, status: standing ? standing[0] : 'left' };
+  });
+}
+
 async function weekView(conn, week, now) {
   if (!week) return null;
   const weekStart = dateOnlyString(week.week_start);
   const open = await openRunOf(conn, weekStart);
   const run = open && await payrollRuns.getRun(open.id, conn);
-  const out = new Set((await conn('payroll_payments').where({ week_start: weekStart }).whereRaw("(path <> 'direct' OR claimed_at IS NOT NULL)").select('technician_id')).map((row) => row.technician_id));
-  const inBank = new Set((await bankPaid(conn, run ? run.checks.map((check) => check.id) : [])).map((row) => row.id));
-  const checks = run ? snapshot(run).map((check, i) => ({ ...check, out: out.has(check.technicianId) || inBank.has(run.checks[i].id) })) : [];
-  const left = checks.some((check) => check.sends && !check.out);
+  const checks = run ? await checksOf(conn, weekStart, run) : [];
+  const left = checks.some((check) => check.status === 'left');
   // Release is offered only when it is all that is missing: any other problem would still stop the pay.
   const waits = (week.held_at || week.problems.length) && week.problems.every(({ key }) => RELEASES.test(key));
   return {
@@ -64,12 +78,12 @@ async function weekView(conn, week, now) {
   };
 }
 
-// W-2 people paid by bank whose payee has no OK, or whose OK the last pass found out of date.
+// W-2 people paid by bank whose payee has no OK, and anyone the last pass stopped at, also after they left: their last pay waits too.
 async function payeesToCheck(conn, problems) {
   const flagged = problems.filter(({ key }) => key.startsWith('payee-')).map(({ key }) => key.slice(6));
   const rows = await conn('technicians as t').leftJoin('payroll_recipient_oks as o', 'o.technician_id', 't.id')
-    .where({ 't.employment_type': 'w2', 't.pay_method': 'bank_transfer', 't.employment_status': 'active' }).whereNotNull('t.mercury_recipient_id')
-    .where((q) => q.whereRaw('o.recipient_id IS DISTINCT FROM t.mercury_recipient_id').orWhereIn('t.id', flagged))
+    .where({ 't.employment_type': 'w2', 't.pay_method': 'bank_transfer' }).whereNotNull('t.mercury_recipient_id')
+    .where((q) => q.whereIn('t.id', flagged).orWhereRaw("(t.employment_status = 'active' AND o.recipient_id IS DISTINCT FROM t.mercury_recipient_id)"))
     .orderBy('t.name').select('t.id', 't.name');
   return rows.map(({ id, name }) => ({ technicianId: id, name }));
 }
@@ -98,28 +112,20 @@ async function overview({ conn = db, now = new Date() } = {}) {
 
 // ---- What the owner sets
 
-async function setLimits(input, actorId, { conn = db, now = new Date() } = {}) {
-  const wanted = read('limits', input);
-  for (const key of ['check', 'week']) {
+/** The switch and the limits, saved together: pay never starts again under the limits that were being replaced. */
+async function saveSettings(input, actorId, { conn = db, now = new Date() } = {}) {
+  const { stopped, ...wanted } = read('settings', input);
+  for (const key of Object.keys(wanted)) {
     const ceiling = Number(process.env[ENV_CEILINGS[key]]);
     if (ceiling > 0 && wanted[key] > ceiling) throw new PayrollError(400, `The server allows ${money(ceiling * 100)} at most for one ${key === 'check' ? 'paycheck' : 'week'}.`);
   }
-  const cents = { max_check_cents: Math.round(wanted.check * 100), max_week_cents: Math.round(wanted.week * 100) };
+  const limits = wanted.check ? { max_check_cents: Math.round(wanted.check * 100), max_week_cents: Math.round(wanted.week * 100) } : {};
   await conn.transaction(async (trx) => {
     await lockPayrollMutations(trx);
-    await settingsRow(trx).update({ ...cents, updated_by: actorId, updated_at: trx.fn.now() });
-    await settle(trx, lastWeek(etDateString(now)), '^(no-limit|over-)');
-    await audit(trx, actorId, 'auto_pay_limits_set', cents);
-  });
-}
-
-async function setStopped(input, actorId, { conn = db, now = new Date() } = {}) {
-  const { stopped } = read('stop', input);
-  await conn.transaction(async (trx) => {
-    await lockPayrollMutations(trx);
-    await settingsRow(trx).update({ stopped_at: stopped ? trx.fn.now() : null, updated_by: actorId, updated_at: trx.fn.now() });
+    await settingsRow(trx).update({ ...limits, stopped_at: stopped ? trx.raw('COALESCE(stopped_at, now())') : null, updated_by: actorId, updated_at: trx.fn.now() });
+    if (wanted.check) await settle(trx, lastWeek(etDateString(now)), '^(no-limit|over-)');
     if (!stopped) await settle(trx, lastWeek(etDateString(now)), '^stopped$');
-    await audit(trx, actorId, stopped ? 'auto_pay_stopped' : 'auto_pay_started', {});
+    await audit(trx, actorId, 'auto_pay_settings_saved', { stopped, ...limits });
   });
 }
 
@@ -151,25 +157,30 @@ async function releaseWeek(weekStart, input, actorId, { conn = db, now = new Dat
 
 // ---- Where pay goes
 
-async function payeeOf(technicianId, client, conn) {
+async function payeeOf(technicianId, client, conn, salt) {
   const tech = await conn('technicians').where({ id: technicianId, employment_type: 'w2' }).first('mercury_recipient_id');
-  if (!tech?.mercury_recipient_id) throw new PayrollError(409, 'Add this person\'s Mercury recipient first.');
-  const found = await client.recipientFingerprint(tech.mercury_recipient_id)
+  const recipientId = tech?.mercury_recipient_id;
+  if (!recipientId) throw new PayrollError(409, 'Add this person\'s Mercury recipient first.');
+  const found = await client.recipientFingerprint(recipientId, salt)
     .catch((err) => { throw new PayrollError(502, err.code === 'no_bank_details' ? 'Mercury has no bank account for this person yet.' : 'Mercury did not answer. Try again.'); });
   if (found.status !== 'active') throw new PayrollError(409, 'Mercury shows this recipient as deleted.');
-  return { recipientId: tech.mercury_recipient_id, mercuryName: found.name, fingerprint: found.fingerprint };
+  // Names exactly these bank details without giving them, or their hash, away: signed with the server's own key.
+  const seal = createHmac('sha256', process.env.JWT_SECRET).update(JSON.stringify(['auto-pay-payee', technicianId, recipientId, found.fingerprint])).digest('hex');
+  return { recipientId, mercuryName: found.name, fingerprint: found.fingerprint, token: `${found.fingerprint.split(':')[0]}:${seal}` };
+}
+const screenClient = () => createClient({ timeoutMs: SCREEN_WAIT_MS });
+
+/** The name Mercury has for where this person is paid, and a token of the bank details behind it. Never a number. */
+async function getPayee(technicianId, { client = screenClient(), conn = db } = {}) {
+  const { mercuryName, token } = await payeeOf(technicianId, client, conn);
+  return { mercuryName, token };
 }
 
-/** The name Mercury has for where this person is paid. Never the hash, and never a number. */
-async function getPayee(technicianId, { client = createClient(), conn = db } = {}) {
-  const { recipientId, mercuryName } = await payeeOf(technicianId, client, conn);
-  return { recipientId, mercuryName };
-}
-
-async function okPayee(technicianId, input, actorId, { client = createClient(), conn = db, now = new Date() } = {}) {
-  const shown = read('payee', input);
-  const { recipientId, mercuryName, fingerprint } = await payeeOf(technicianId, client, conn);
-  if (recipientId !== shown.recipientId || mercuryName !== shown.mercuryName) throw new PayrollError(409, 'This changed in Mercury just now. Look again.');
+/** The owner's OK of the bank details they checked: the token must still name what Mercury has now. */
+async function okPayee(technicianId, input, actorId, { client = screenClient(), conn = db, now = new Date() } = {}) {
+  const shown = Buffer.from(read('payee', input).token);
+  const { recipientId, fingerprint, token } = await payeeOf(technicianId, client, conn, String(shown));
+  if (shown.length !== token.length || !timingSafeEqual(shown, Buffer.from(token))) throw new PayrollError(409, 'This changed in Mercury just now. Check it again.');
   await conn.transaction(async (trx) => {
     await lockPayrollMutations(trx);
     await trx('payroll_recipient_oks').insert({ technician_id: technicianId, recipient_id: recipientId, fingerprint, ok_by: actorId, ok_at: now }).onConflict('technician_id').merge();
@@ -178,4 +189,4 @@ async function okPayee(technicianId, input, actorId, { client = createClient(), 
   });
 }
 
-module.exports = { overview, setLimits, setStopped, holdShown, releaseWeek, getPayee, okPayee };
+module.exports = { overview, saveSettings, holdShown, releaseWeek, getPayee, okPayee };

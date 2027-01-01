@@ -109,12 +109,12 @@
  * POST /checks/:id/paper             (status gate) { checkNumber } paid by paper check instead.
  *
  * Automatic paychecks (GATE_PAYROLL_AUTO_PAY on or `shadow`; off answers 404). Each answers { autoPay } as it is after the change.
- * PUT  /auto-pay/limits              { check, week } the most one paycheck and one week may pay, in dollars.
- * PUT  /auto-pay/stop                { stopped } stops every automatic payment, or starts them again.
+ * PUT  /auto-pay/settings            { stopped, check?, week? } the switch, and the most one paycheck and one week may pay in
+ *                                    dollars; saved together.
  * POST /auto-pay/weeks/:weekStart/hold      stops what has not gone out yet; alreadyOut = payments already sent.
  * POST /auto-pay/weeks/:weekStart/release   { token } lets the numbers on screen go (409 when they changed).
- * GET  /auto-pay/payees/:id          { payee: { recipientId, mercuryName } } read from Mercury. No account number.
- * POST /auto-pay/payees/:id/ok       { recipientId, mercuryName } the owner's OK of that payee (409 when it changed).
+ * GET  /auto-pay/payees/:id          { payee: { mercuryName, token } } read from Mercury. No account number.
+ * POST /auto-pay/payees/:id/ok       { token } the owner's OK of those bank details (409 when they changed).
  *
  * Admin only. Off answers 404 { enabled: false } on every route but /status,
  * before any query. The portal never stores an SSN or a bank account number:
@@ -425,8 +425,7 @@ const autoPayRoute = (what, work) => async (req, res) => {
     res.json({ ...extra, ...(req.method === 'GET' ? {} : { autoPay: await autoPay.overview() }) });
   } catch (err) { fail(res, what, err); }
 };
-router.put('/auto-pay/limits', autoPayRoute('set pay limits', (req) => autoPay.setLimits(req.body, req.technicianId)));
-router.put('/auto-pay/stop', autoPayRoute('stop automatic pay', (req) => autoPay.setStopped(req.body, req.technicianId)));
+router.put('/auto-pay/settings', autoPayRoute('save automatic pay settings', (req) => autoPay.saveSettings(req.body, req.technicianId)));
 router.post('/auto-pay/weeks/:weekStart/hold', autoPayRoute('hold pay', (req) => autoPay.holdShown(req.params.weekStart, req.technicianId)));
 router.post('/auto-pay/weeks/:weekStart/release', autoPayRoute('release pay', (req) => autoPay.releaseWeek(req.params.weekStart, req.body, req.technicianId)));
 router.get('/auto-pay/payees/:id', autoPayRoute('read where pay goes', async (req) => ({ payee: await autoPay.getPayee(req.params.id) })));

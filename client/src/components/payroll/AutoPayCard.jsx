@@ -15,16 +15,18 @@ import { centsToDollars, shortDay } from './payrollFormat';
 const people = count => `${count} ${count === 1 ? 'person' : 'people'}`;
 const sumOf = checks => checks.reduce((sum, check) => sum + check.netCents, 0);
 
+const withStatus = (week, status) => week.checks.filter(check => check.status === status);
+
 // One sentence: what happens to last week's pay.
 export function headline({ mode, stopped, problems, week }) {
   if (stopped) return 'Automatic pay is stopped';
   if (!week) return 'No pay is on its way';
-  const sends = week.checks.filter(check => check.sends);
-  const left = sends.filter(check => !check.out);
+  const [left, out, unsure] = ['left', 'out', 'unsure'].map(status => withStatus(week, status));
   const amount = (list, verb = '') => `${centsToDollars(sumOf(list))} ${verb}to ${people(list.length)}`;
   if (week.held && left.length) return `You are holding ${amount(left)}`;
   if (problems.length) return 'Last week\'s pay needs you';
-  if (!left.length) return sends.length ? `${amount(sends)} is on its way` : 'No pay is on its way';
+  if (unsure.length) return `Mercury did not confirm ${amount(unsure)}`;
+  if (!left.length) return out.length ? `${amount(out)} is on its way` : 'No pay is on its way';
   if (mode === 'shadow') return `Test run: ${amount(left, 'would go ')} ${shortDay(week.sendOn)}`;
   return week.noticed ? `${amount(left, 'goes ')} ${shortDay(week.sendOn)}` : 'Working out last week\'s pay';
 }
@@ -57,9 +59,8 @@ function LimitsDialog({ call, autoPay, onChanged, onClose }) {
   const number = value => value.replace(/[$,\s]/g, '');
   async function save(event) {
     event.preventDefault();
-    if (switched && !await change('/auto-pay/stop', 'PUT', { stopped: !on })) return;
-    if (typed && !await change('/auto-pay/limits', 'PUT', { check: number(check), week: number(week) })) return;
-    onClose();
+    const limits = typed ? { check: number(check), week: number(week) } : {};
+    if (await change('/auto-pay/settings', 'PUT', { stopped: !on, ...limits })) onClose();
   }
   return <Dialog open onClose={onClose} size="sm">
     <form onSubmit={save} className="flex min-h-0 flex-col">
@@ -82,7 +83,7 @@ function LimitsDialog({ call, autoPay, onChanged, onClose }) {
 
 function ReleaseDialog({ call, week, mode, onChanged, onClose }) {
   const { busy, error, change } = useChange(call, onChanged);
-  const left = week.checks.filter(check => check.sends && !check.out);
+  const left = withStatus(week, 'left');
   const release = async () => { if (await change(`/auto-pay/weeks/${week.weekStart}/release`, 'POST', { token: week.token })) onClose(); };
   return <Dialog open onClose={onClose} size="sm">
     <DialogHeader onClose={onClose}><DialogTitle>Release {centsToDollars(sumOf(left))} to {people(left.length)}?</DialogTitle></DialogHeader>
@@ -99,7 +100,7 @@ function ReleaseDialog({ call, week, mode, onChanged, onClose }) {
 
 function PayeeDialog({ call, person, payee, onChanged, onClose }) {
   const { busy, error, change } = useChange(call, onChanged);
-  const ok = async () => { if (await change(`/auto-pay/payees/${person.technicianId}/ok`, 'POST', payee)) onClose(); };
+  const ok = async () => { if (await change(`/auto-pay/payees/${person.technicianId}/ok`, 'POST', { token: payee.token })) onClose(); };
   return <Dialog open onClose={onClose} size="sm">
     <DialogHeader onClose={onClose}><DialogTitle>Pay {person.name} here?</DialogTitle></DialogHeader>
     <DialogBody className="grid grid-cols-[minmax(0,1fr)] gap-4 [overflow-wrap:anywhere]">
@@ -113,13 +114,13 @@ function PayeeDialog({ call, person, payee, onChanged, onClose }) {
   </Dialog>;
 }
 
-const howPaid = check => (check.out ? ', sent' : check.sends ? '' : ', you pay by hand');
+const STATUS = { out: ', sent', unsure: ', not confirmed by Mercury', hand: ', you pay by hand', left: '' };
 
 function Checks({ checks }) {
   if (!checks.length) return null;
   return <ul className="m-0 list-none p-0" aria-label="Last week's pay">
     {checks.map(check => <li key={check.technicianId} className="flex items-center justify-between gap-4 border-b border-hairline border-zinc-200 py-3 last:border-b-0">
-      <span><strong className="font-medium">{check.name}</strong><span className="block text-ui-caption text-ink-secondary">{Number(check.hours)} hours{howPaid(check)}</span></span>
+      <span><strong className="font-medium">{check.name}</strong><span className="block text-ui-caption text-ink-secondary">{Number(check.hours)} hours{STATUS[check.status]}</span></span>
       <span className="shrink-0 font-medium tabular-nums">{centsToDollars(check.netCents)}</span>
     </li>)}
   </ul>;
@@ -128,16 +129,17 @@ function Checks({ checks }) {
 export default function AutoPayCard({ call, autoPay, onChanged }) {
   const [dialog, setDialog] = useState(null);
   const { busy, error, setError, change } = useChange(call, onChanged);
+  const payee = useChange(call, onChanged); // of its own: a slow Mercury never blocks Hold
   if (!autoPay) return null;
   const { week, payees, mode, problems } = autoPay;
   const close = () => setDialog(null);
   const props = { call, onChanged, onClose: close };
   async function hold() {
     const data = await change(`/auto-pay/weeks/${week.weekStart}/hold`, 'POST');
-    if (data?.alreadyOut) setError(`${people(data.alreadyOut)} already got this pay. Nothing more goes out.`);
+    if (data?.alreadyOut) setError(`${people(data.alreadyOut)} may already have this pay. Nothing more goes out.`);
   }
   async function check(person) {
-    const data = await change(`/auto-pay/payees/${person.technicianId}`, 'GET');
+    const data = await payee.change(`/auto-pay/payees/${person.technicianId}`, 'GET');
     if (data) setDialog({ person, payee: data.payee });
   }
   return <Card className="grid grid-cols-[minmax(0,1fr)] gap-4 p-4 [overflow-wrap:anywhere]" aria-label="Automatic pay">
@@ -148,9 +150,10 @@ export default function AutoPayCard({ call, autoPay, onChanged }) {
     {week && <Checks checks={week.checks} />}
     {payees.map(person => <div key={person.technicianId} className="flex items-center justify-between gap-4">
       <span>Where {person.name} is paid</span>
-      <Button className="shrink-0" disabled={busy} aria-label={`Check where ${person.name} is paid`} onClick={() => check(person)}>Check</Button>
+      <Button className="shrink-0" disabled={payee.busy} aria-label={`Check where ${person.name} is paid`} onClick={() => check(person)}>Check</Button>
     </div>)}
     <ErrorLine>{error}</ErrorLine>
+    <ErrorLine>{payee.error}</ErrorLine>
     <div className="flex gap-2 [&>*]:flex-1 sm:[&>*]:flex-none">
       {week?.canHold && <Button disabled={busy} onClick={hold}>Hold</Button>}
       {week?.canRelease && <Button disabled={busy} onClick={() => setDialog({ release: true })}>Release</Button>}

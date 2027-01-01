@@ -26,7 +26,7 @@ const TUE = at('2026-09-22T08:11');
 const WED = at('2026-09-23T08:11');
 const ENV = {
   GATE_PAYROLL: 'true', GATE_PAYROLL_MERCURY_STATUS: 'true', GATE_PAYROLL_MERCURY_PAY: 'true', GATE_PAYROLL_AUTO_PAY: 'true',
-  PAYROLL_AUTO_PAY_MAX_CHECK_DOLLARS: '3000', PAYROLL_AUTO_PAY_MAX_WEEK_DOLLARS: '9000',
+  PAYROLL_AUTO_PAY_MAX_CHECK_DOLLARS: '3000', PAYROLL_AUTO_PAY_MAX_WEEK_DOLLARS: '9000', JWT_SECRET: 'synthetic-test-secret',
 };
 
 postgres('the automatic pay screen', () => {
@@ -40,8 +40,8 @@ postgres('the automatic pay screen', () => {
   const tick = (now) => autoPay.runTick({ now, sendClient: send, readClient: read });
   const look = (now = WED) => screen.overview({ now });
   const week = () => trx('payroll_auto_pay_weeks').where({ week_start: WEEK }).first();
-  const okNow = async () => screen.okPayee(alpha, await screen.getPayee(alpha, { client: read }), ADMIN, { client: read, now: TUE });
-  const ready = async () => { await screen.setLimits({ check: 2000, week: '4000.00' }, ADMIN, { now: TUE }); await okNow(); };
+  const okNow = async () => screen.okPayee(alpha, { token: (await screen.getPayee(alpha, { client: read })).token }, ADMIN, { client: read, now: TUE });
+  const ready = async () => { await screen.saveSettings({ stopped: false, check: 2000, week: '4000.00' }, ADMIN, { now: TUE }); await okNow(); };
   const hoursChange = () => trx('time_weekly_summary').where({ technician_id: alpha }).update({ regular_minutes: '2460.00' });
   const release = async (now = WED) => screen.releaseWeek(WEEK, { token: (await look(now)).week.token }, ADMIN, { now });
 
@@ -79,24 +79,26 @@ postgres('the automatic pay screen', () => {
     expect((await look(TUE)).problems.map((one) => one.key)).toEqual(['server']);
     process.env.PAYROLL_AUTO_PAY_MAX_WEEK_DOLLARS = '9000';
     expect(await tick(TUE)).toEqual([]);
-    expect((await look(TUE)).week).toMatchObject({ weekStart: WEEK, sendOn: '2026-09-23', noticed: true, held: false, canHold: true, canRelease: false, checks: [{ name: 'Sample Alpha', hours: '40.00', sends: true, out: false }] });
+    expect((await look(TUE)).week).toMatchObject({ weekStart: WEEK, sendOn: '2026-09-23', noticed: true, held: false, canHold: true, canRelease: false, checks: [{ name: 'Sample Alpha', hours: '40.00', status: 'left' }] });
     expect(await tick(WED)).toEqual([]);
-    expect((await look()).week).toMatchObject({ canHold: false, canRelease: false, checks: [{ out: true }] });
+    expect((await look()).week).toMatchObject({ canHold: false, canRelease: false, checks: [{ status: 'out' }] });
   });
 
   it('refuses a limit over the server\'s own, and saves neither', async () => {
-    await expect(screen.setLimits({ check: 3000.01, week: 4000 }, ADMIN)).rejects.toMatchObject({ status: 400, message: 'The server allows $3,000.00 at most for one paycheck.' });
-    await expect(screen.setLimits({ check: 2000, week: 9001 }, ADMIN)).rejects.toMatchObject({ status: 400, message: 'The server allows $9,000.00 at most for one week.' });
-    for (const bad of [{}, { check: 0, week: 10 }, { check: 'lots', week: 10 }, { check: -1, week: 10 }]) await expect(screen.setLimits(bad, ADMIN)).rejects.toMatchObject({ status: 400 });
+    await expect(screen.saveSettings({ stopped: false, check: 3000.01, week: 4000 }, ADMIN)).rejects.toMatchObject({ status: 400, message: 'The server allows $3,000.00 at most for one paycheck.' });
+    await expect(screen.saveSettings({ stopped: false, check: 2000, week: 9001 }, ADMIN)).rejects.toMatchObject({ status: 400, message: 'The server allows $9,000.00 at most for one week.' });
+    for (const bad of [{}, { check: 1, week: 1 }, { stopped: false, check: 5 }, ...[0, 'lots', -1].map((check) => ({ stopped: false, check, week: 10 }))]) await expect(screen.saveSettings(bad, ADMIN)).rejects.toMatchObject({ status: 400 });
     expect((await look()).limits).toEqual({ check: null, week: null });
   });
 
   it('Stop stops the send and starting again lets it go', async () => {
     await ready();
     await tick(TUE);
-    await screen.setStopped({ stopped: true }, ADMIN, { now: WED });
+    await screen.saveSettings({ stopped: true }, ADMIN, { now: WED });
     expect((await tick(WED)).map((one) => one.key)).toEqual(['stopped']);
-    await screen.setStopped({ stopped: false }, ADMIN, { now: WED });
+    await expect(screen.saveSettings({ stopped: false, check: 9999, week: 9000 }, ADMIN, { now: WED })).rejects.toMatchObject({ status: 400 });
+    expect(await look()).toMatchObject({ stopped: true, limits: { check: 2000, week: 4000 } });
+    await screen.saveSettings({ stopped: false }, ADMIN, { now: WED });
     expect((await look()).problems).toEqual([]);
     expect(send.sendPayment).not.toHaveBeenCalled();
     await tick(at('2026-09-23T08:26'));
@@ -137,7 +139,7 @@ postgres('the automatic pay screen', () => {
     await ready();
     await tick(TUE);
     await screen.holdShown(WEEK, ADMIN, { now: WED });
-    await screen.setLimits({ check: 100, week: 100 }, ADMIN, { now: WED });
+    await screen.saveSettings({ stopped: false, check: 100, week: 100 }, ADMIN, { now: WED });
     read.recipientFingerprint.mockResolvedValue({ name: 'Sample Alpha', status: 'active', fingerprint: 'salt:two' });
     await release();
     expect((await tick(WED)).map((one) => one.key.slice(0, 5)).sort()).toEqual(['over-', 'over-', 'payee']);
@@ -157,23 +159,60 @@ postgres('the automatic pay screen', () => {
     await trx('bank_transactions').insert({
       account_label: 'qa', account_type: 'bank', txn_date: '2026-09-22', description: 'QA transfer', amount: '1.00', direction: 'debit', row_hash: randomUUID(), matched_payroll_check_id: check.id,
     });
-    expect((await look()).week).toMatchObject({ canHold: false, canRelease: false, checks: [{ out: true }] });
+    expect((await look()).week).toMatchObject({ canHold: false, canRelease: false, checks: [{ status: 'out' }] });
   });
 
-  it('asks for a new OK when the bank details or the recipient change, and the OK is of what Mercury shows now', async () => {
+  it('asks for a new OK when the bank details change, and the OK is only of the details that were checked', async () => {
     await ready();
     await tick(TUE);
     const shown = await screen.getPayee(alpha, { client: read });
-    expect(shown).toEqual({ recipientId: expect.any(String), mercuryName: 'Sample Alpha' });
-    read.recipientFingerprint.mockResolvedValue({ name: 'Someone Else', status: 'active', fingerprint: 'salt:two' });
+    expect(shown).toEqual({ mercuryName: 'Sample Alpha', token: expect.stringMatching(/^salt:[0-9a-f]{64}$/) });
+    read.recipientFingerprint.mockResolvedValue({ name: 'Sample Alpha', status: 'active', fingerprint: 'salt:two' });
     await tick(WED);
     expect((await look()).payees).toEqual([{ technicianId: alpha, name: 'Sample Alpha' }]);
-    await expect(screen.okPayee(alpha, shown, ADMIN, { client: read })).rejects.toMatchObject({ status: 409 });
+    for (const token of [shown.token, 'salt:two', `salt:${'0'.repeat(64)}`]) await expect(screen.okPayee(alpha, { token }, ADMIN, { client: read })).rejects.toMatchObject({ status: 409 });
     expect((await trx('payroll_recipient_oks').where({ technician_id: alpha }).first()).fingerprint).toBe('salt:one');
-    await screen.okPayee(alpha, { ...shown, mercuryName: 'Someone Else' }, ADMIN, { client: read, now: WED });
+    const { token } = await screen.getPayee(alpha, { client: read });
+    await screen.okPayee(alpha, { token }, ADMIN, { client: read, now: WED });
+    expect(read.recipientFingerprint).toHaveBeenLastCalledWith(expect.any(String), token);
     expect((await look()).payees).toEqual([]);
     expect(await tick(at('2026-09-23T08:26'))).toEqual([]);
     expect(send.sendPayment).toHaveBeenCalledTimes(1);
+  });
+
+  it('someone who left still shows while their last pay waits for an OK', async () => {
+    await screen.saveSettings({ stopped: false, check: 2000, week: 4000 }, ADMIN, { now: TUE });
+    await trx('technicians').where({ id: alpha }).update({ employment_status: 'inactive' });
+    expect((await look(TUE)).payees).toEqual([]);
+    expect((await tick(TUE)).map((one) => one.key)).toEqual([`payee-${alpha}`]);
+    expect((await look(TUE)).payees).toEqual([{ technicianId: alpha, name: 'Sample Alpha' }]);
+  });
+
+  it.each([
+    ['failed', () => send.sendPayment.mockRejectedValue(new MercuryError('rejected', { status: 400 }))],
+    ['with no answer', () => send.sendPayment.mockRejectedValue(new MercuryError('unknown'))],
+  ])('a payment that %s is never shown as sent', async (_what, set) => {
+    await ready();
+    await tick(TUE);
+    set();
+    await tick(WED);
+    expect((await look()).week).toMatchObject({ canHold: false, canRelease: false, checks: [{ status: 'unsure' }] });
+  });
+
+  it('asks Mercury for no longer than a screen may wait', async () => {
+    const set = { MERCURY_API_TOKEN: 'synthetic', MERCURY_ACCOUNT_ID: randomUUID() };
+    const before = Object.keys(set).map((key) => [key, process.env[key]]);
+    const timer = jest.spyOn(global, 'setTimeout');
+    const fetchNow = jest.spyOn(global, 'fetch').mockRejectedValue(new Error('no network'));
+    Object.assign(process.env, set);
+    try {
+      await expect(screen.getPayee(alpha)).rejects.toMatchObject({ status: 502 });
+      expect(fetchNow).toHaveBeenCalledTimes(1);
+      expect(timer.mock.calls.map(([, ms]) => ms)).toContain(2500);
+    } finally {
+      timer.mockRestore(); fetchNow.mockRestore();
+      for (const [key, value] of before) { if (value === undefined) delete process.env[key]; else process.env[key] = value; }
+    }
   });
 
   it.each([
@@ -191,9 +230,9 @@ postgres('the automatic pay screen', () => {
     await tick(TUE);
     await screen.holdShown(WEEK, ADMIN, { now: WED });
     await release();
-    await screen.setStopped({ stopped: true }, ADMIN);
+    await screen.saveSettings({ stopped: true }, ADMIN);
     const rows = await trx('audit_log').where({ actor_id: ADMIN }).where('action', 'like', 'payroll.auto_pay_%').select('action', 'metadata');
-    expect(rows.map((row) => row.action).sort()).toEqual(['held', 'limits_set', 'payee_ok', 'released', 'stopped'].map((one) => `payroll.auto_pay_${one}`));
+    expect(rows.map((row) => row.action).sort()).toEqual(['held', 'payee_ok', 'released', 'settings_saved', 'settings_saved'].map((one) => `payroll.auto_pay_${one}`));
     expect(JSON.stringify(rows)).not.toMatch(/salt|Sample/);
     expect((await week()).released_by).toBe(ADMIN);
   });
