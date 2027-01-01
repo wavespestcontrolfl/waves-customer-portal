@@ -9,6 +9,9 @@
  * = a run-level failure, the claim is released and the job exits 1 (the Mac wrapper rings the bell);
  * after SITEONE_MAC_STALE_HOURS the server's watchdog hands the request to the office.
  *
+ * After the orders it reads our orders on the SiteOne account when it is time to, look only (siteone-account-orders.js). That
+ * never fails the run, and it does not wait for the order gates: nothing is bought.
+ *
  * Gates and caps are the production values: the Mac wrapper runs this inside `railway run` for the
  * portal service, so GATE_AUTO_ORDER, GATE_AUTO_ORDER_SITEONE, SITEONE_BOT_DRY_RUN and the
  * AUTO_ORDER_MAX_* caps are the live ones — a gate turned off in Railway stops the Mac too.
@@ -92,10 +95,17 @@ async function priceWaiting({ quotes, registryFor, env }) {
   return priced;
 }
 
+// What follows the orders, whether they worked or not: a technician's tap that waited too long goes to the office, and then the account is read.
+function afterOrders() {
+  const { settleTechBuys } = require('../services/procurement/tech-auto-buy');
+  const { readAccountOrders } = require('../services/procurement/siteone-account-orders');
+  return settleTechBuys().finally(() => readAccountOrders());
+}
+
 // One environment for everything: the runner switch, the caps, the gates AND the adapter's dry-run
 // and approved-account settings all come from process.env (the adapter reads it too), so a caller can
 // never pair a dry-run setting here with a live one inside the adapter.
-async function run({ adapters = null, runExclusive = null, dispatch, quotes, settle = require('../services/procurement/tech-auto-buy').settleTechBuys } = {}) {
+async function run({ adapters = null, runExclusive = null, dispatch, quotes, settle = afterOrders } = {}) {
   const env = process.env;
   const { runVendorOrderDispatch, _internals: { siteoneRunsOnMac } } = require('../services/procurement/order-dispatch');
   const { branchEnvs } = require('../services/procurement/siteone-branches');

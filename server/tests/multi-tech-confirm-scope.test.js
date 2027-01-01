@@ -170,7 +170,7 @@ describe('wiring', () => {
     expect(groups).toContain('...noticeOpts, ...techProbeOpts, expect: primaryExpect');
     expect(groups).toContain('...noticeOpts, ...techProbeOpts, expect: { ...target.expect, ...optOutFence, ...shiftPin }');
     // Tech-out's preview targets the ABSENT technician, so it stays the tech-blind selection gate.
-    expect(read('services/tech-out-auto-move.js')).toContain('previewMoveConflicts(stop.id, date, window, { occupancyTechBlind: true })');
+    expect(read('services/tech-out-auto-move.js')).toContain('previewMoveConflicts(stop.id, date, window, { occupancyTechBlind: true, excludeServiceIds: linked.ids })');
     // Auto-dispatch's all-day candidate read stays tech-blind (explicit null): its commit may be
     // more permissive than the offer, never stricter.
     expect(read('services/auto-dispatch/candidate-slots.js')).toMatch(/windowEnd: FULL_DAY_PROBE_WINDOW\.end,\s*technicianId: null,/);
