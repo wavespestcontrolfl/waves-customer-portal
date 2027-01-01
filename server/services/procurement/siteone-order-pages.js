@@ -43,7 +43,11 @@ function parseOrderList(text, account, onSkipped = () => {}) {
   const lines = linesOf(text);
   if (!lines.some((line) => new RegExp(`^Ship-to ?: ?${account}\\b`).test(line))) throw unreadable('order list (not our account)');
   const starts = lines.flatMap((line, index) => (ORDER.test(line) ? [index] : []));
-  const orders = starts.flatMap((start, index) => listedOrder(lines.slice(start, starts[index + 1])) || onSkipped(unreadable(`row ${lines[start]}`)) || []);
+  const orders = starts.flatMap((start, index) => {
+    const order = listedOrder(lines.slice(start, starts[index + 1]));
+    if (!order) onSkipped(unreadable(`row ${lines[start]}`));
+    return order || [];
+  });
   if (!orders.length) throw unreadable('order list');
   return orders;
 }

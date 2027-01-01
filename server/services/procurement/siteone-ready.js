@@ -151,12 +151,28 @@ function lastPickupDay(readyAt) {
  * part, ended, endedAt, waiting }. `by`: the last day to pick it up. `ended`: why it no longer waits, or null. `waiting`: still there to collect.
  * `requestIds` and `products`: only of ours, and no products where a `part` is ready, since the email does not say which.
  */
-async function readyOrders({ conn = db, now = new Date() } = {}) {
+const readyOrders = async (options) => (await siteOneOrders(options)).ready;
+
+/**
+ * Our orders the account lists as open that SiteOne has not said are ready: { number, placedOn, pickupOn, stopKey, branch, requestIds,
+ * products }, the ones we placed with our own request ids.
+ */
+const openOrders = async (options) => (await siteOneOrders(options)).open;
+
+/** Both of them, from one read: { ready, open }. */
+async function siteOneOrders({ conn = db, now = new Date() } = {}) {
   const since = addETDays(now, -LOOK_BACK_DAYS);
-  const { ready, sent } = await orderEmails(conn, since);
+  const [{ ready, sent }, account] = await Promise.all([orderEmails(conn, since), accountOrders(conn, now)]);
+  const told = new Set(ready.map(({ number }) => number));
+  const open = [...account.values()].filter((order) => order.open && !told.has(order.number));
+  if (!ready.length && !open.length) return { ready: [], open: [] };
+  const placed = await portalOrders(conn, since);
+  return { ready: await readyOnes({ ready, sent, account, placed }, { conn, now, since }), open: openOnes(open, placed) };
+}
+
+async function readyOnes({ ready, sent, account, placed }, { conn, now, since }) {
   if (!ready.length) return [];
-  const account = await accountOrders(conn, now);
-  const ours = matchOurs(ready.map((order) => ({ ...order, text: [order.text, account.get(order.number)?.poNumber].join('\n') })), await portalOrders(conn, since), sent);
+  const ours = matchOurs(ready.map((order) => ({ ...order, text: [order.text, account.get(order.number)?.poNumber].join('\n') })), placed, sent);
   const orders = ready.map(({ number, readyAt, part, text }) => {
     const { branchStoreId, requestIds = [], products = [] } = ours.get(number) || {};
     const { branchStoreId: listed, items = [], canceledAt = null } = account.get(number) || {};
@@ -170,17 +186,9 @@ async function readyOrders({ conn = db, now = new Date() } = {}) {
   });
 }
 
-/**
- * Our orders the account lists as open that SiteOne has not said are ready: { number, stopKey, branch, requestIds, products }, the
- * ones we placed with our own request ids.
- */
-async function openOrders({ conn = db, now = new Date() } = {}) {
-  const open = [...(await accountOrders(conn, now)).values()].filter((order) => order.open);
-  if (!open.length) return [];
-  const since = addETDays(now, -LOOK_BACK_DAYS);
-  const told = new Set((await orderEmails(conn, since)).ready.map(({ number }) => number));
-  const ours = matchOurs(open.map(({ number, poNumber }) => ({ number, text: [number, poNumber].join('\n'), firstAt: 0 })), await portalOrders(conn, since), []);
-  return open.filter(({ number }) => !told.has(number)).map((order) => {
+function openOnes(open, placed) {
+  const ours = matchOurs(open.map(({ number, poNumber }) => ({ number, text: [number, poNumber].join('\n'), firstAt: 0 })), placed, []);
+  return open.map((order) => {
     const { requestIds = [], products = asProducts(order.items) } = ours.get(order.number) || {};
     return { number: order.number, placedOn: order.placedOn, pickupOn: order.pickupOn, ...stopOf(order), requestIds, products };
   });
@@ -199,7 +207,8 @@ async function keptUntil(stopKey, { number, ...options } = {}) {
 // by this request, so every stop there came before it. Else one added since is another trip, and stays.
 async function endStopsAt(trx, { stopKey, tapped = false, now }) {
   const there = (await readyOrders({ conn: trx, now })).filter((order) => order.stopKey === stopKey);
-  const last = Math.max(0, ...there.map(({ endedAt }) => endedAt));
+  // A canceled one is siteone-canceled.js's, which also keeps the stop while another order is still being made there.
+  const last = Math.max(0, ...there.filter(({ ended }) => ended !== CANCELED).map(({ endedAt }) => endedAt));
   if (!last || there.some(({ waiting }) => waiting)) return;
   await endStops(trx, { stopKey, now: new Date(last), addedBy: tapped ? null : new Date(last) });
 }
@@ -264,4 +273,4 @@ async function readySettled(conn, numbers) {
 
 const SITEONE_READY_KIND = { prefix: 'siteone-ready:', category: 'inventory', load: () => loadReady(), settled: readySettled };
 
-module.exports = { readyOrders, openOrders, waitingOrders, keptUntil, pickUp, endCollectedStops, readyLines, loadReady, SITEONE_READY_KIND };
+module.exports = { readyOrders, openOrders, siteOneOrders, waitingOrders, keptUntil, pickUp, endCollectedStops, readyLines, loadReady, SITEONE_READY_KIND };

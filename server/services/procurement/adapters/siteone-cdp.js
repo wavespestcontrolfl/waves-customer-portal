@@ -1158,7 +1158,7 @@ async function defaultConnect(url) {
   return chromium.connectOverCDP(url, { timeout: 10000 });
 }
 
-async function openPageInOwnerChrome(env, connect) {
+async function openPageInOwnerChrome(env, connect = defaultConnect) {
   const url = String(env.SITEONE_CDP_URL).trim();
   if (!isLocalCdpUrl(url)) throw runLevel('siteone cdp: SITEONE_CDP_URL must be a local DevTools address');
   let browser;
