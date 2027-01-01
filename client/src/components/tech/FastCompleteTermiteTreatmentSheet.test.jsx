@@ -27,7 +27,7 @@ const SERVICE = { id: 'svc-t', customerName: 'Pat Sample', serviceType: 'Termite
 const CONTEXT = {
   enabled: true, eligible: true, reason: null, service: VISIT, bookedWork: 'trench', tracedFeet: null, wrapUp: false,
   products: [
-    { id: 'sc', name: 'Taurus SC', category: 'termiticide / insecticide', service_lines: ['termite', 'pest'], epa_reg_number: '53883-279', formulation: 'SC' },
+    { id: 'sc', name: 'Navigator SC', category: 'termiticide / insecticide', service_lines: ['termite', 'pest'], epa_reg_number: '93182-23', formulation: 'SC' },
     { id: 'foam', name: 'Termidor Foam', category: 'termiticide', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%', formulation: 'liquid' },
     { id: 'bora', name: 'Bora-Care', category: 'termiticide', epa_reg_number: '64405-1', formulation: 'liquid' },
     { id: 'new', name: 'Newguard Termiticide', category: 'termiticide', service_lines: ['termite'], formulation: 'SC' },
@@ -53,7 +53,7 @@ async function open(context = {}, props = {}) {
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const note = (value) => fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value } });
-const line = () => productLine('Taurus SC').textContent;
+const line = () => productLine('Navigator SC').textContent;
 const footer = () => document.querySelector('.tech-visit-complete');
 async function addPhoto(label) {
   fireEvent.change(screen.getByLabelText(`${label} photo file`), { target: { files: [new File(['x'], `${label}.jpg`, { type: 'image/jpeg' })] } });
@@ -68,7 +68,7 @@ describe('termite treatment short form', () => {
     for (const gone of [/activity score/i, /foundation/i, /warranty/i, /Evidence observed/i]) expect(screen.queryByText(gone)).toBeNull();
     note('Trenched around the whole house for subterranean termites.');
     // The usual product for a trench is on from the start; the others are one tap away.
-    expect(['Taurus SC', 'Termidor Foam', 'Bora-Care'].map((name) => productLine(name).textContent.includes('Not used'))).toEqual([false, true, true]);
+    expect(['Navigator SC', 'Termidor Foam', 'Bora-Care'].map((name) => productLine(name).textContent.includes('Not used'))).toEqual([false, true, true]);
     // The protocol's own numbers are already in (owner 2026-12-24); the feet are asked only when none are on file.
     expect(['Treatment depth (ft)', 'Trench width (in)', 'Trench depth (in)'].map((label) => screen.getByLabelText(label).value)).toEqual(['1', '6', '6']);
     expect(line()).toContain('How much?');
@@ -121,13 +121,13 @@ describe('termite treatment short form', () => {
     expect(screen.getByRole('button', { name: 'Yes' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByLabelText('Feet treated').value).toBe('160');
     // Tapped off and back on, it keeps the gallons.
-    tapProduct('Taurus SC');
+    tapProduct('Navigator SC');
     expect(screen.getByText('Pick the product you applied.')).toBeTruthy();
-    tapProduct('Taurus SC');
+    tapProduct('Navigator SC');
     // A tap on the amount opens the gallons; typed ones stay when the depth changes.
     tap('Change amount');
     type('Gallons sprayed', '');
-    expect(screen.getByText('Enter the gallons of mix for Taurus SC.')).toBeTruthy();
+    expect(screen.getByText('Enter the gallons of mix for Navigator SC.')).toBeTruthy();
     type('Gallons sprayed', '60');
     type('Treatment depth (ft)', '2');
     expect(line()).toContain('60 gal · 48 fl oz');
@@ -182,15 +182,15 @@ describe('termite treatment short form', () => {
   test('a spot job starts with nothing on and takes its gallons in one tap', async () => {
     const { body } = await open({ bookedWork: 'spot' });
     expect(screen.getByText('Pick the product you applied.')).toBeTruthy();
-    tapProduct('Taurus SC');
-    tapGallons('Taurus SC', '2');
+    tapProduct('Navigator SC');
+    tapGallons('Navigator SC', '2');
     expect(line()).toContain('2 gal · 1.6 fl oz');
     fireEvent.click(footer());
     await screen.findByText('Service complete');
     expect(body().products).toEqual([expect.objectContaining({ productId: 'sc', totalAmount: 1.6, rate: 0.8 })]);
   });
 
-  test('Termidor SC tapped on a trench job takes the place of Taurus SC, at the same gallons', async () => {
+  test('Termidor SC tapped on a trench job takes the place of Navigator SC, at the same gallons', async () => {
     const termidor = { id: 'termidor', name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', formulation: 'SC' };
     await open({ tracedFeet: 160, products: [...CONTEXT.products, termidor] });
     expect(line()).toContain('64 gal · 51.2 fl oz');

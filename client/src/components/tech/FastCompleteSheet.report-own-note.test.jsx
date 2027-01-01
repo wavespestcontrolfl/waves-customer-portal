@@ -18,7 +18,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
 ];
 const VISIT = {
@@ -53,7 +53,7 @@ function makeRequest({ reportNote, complete = () => ({ success: true }) }) {
   const request = vi.fn(async (path, options) => {
     calls.push({ path, body: options?.body ? JSON.parse(options.body) : null });
     if (path.split('?')[0].endsWith('/pest-recap/context')) {
-      return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: VISIT, products: CATALOG };
+      return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, service: VISIT, products: CATALOG };
     }
     if (path.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
     if (path.endsWith('/tech-tips')) return { available: false };
@@ -81,9 +81,9 @@ const SERVICE = {
 
 async function writeReport(request, heading) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-  await screen.findByRole('button', { name: /^Taurus SC/ });
+  await screen.findByRole('button', { name: /^Navigator SC/ });
   sprayBothTanks();
-  expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
+  expect(screen.getByText('¾ gal · 0.6 fl oz')).toBeTruthy();
   fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
@@ -165,9 +165,9 @@ describe('a visit the note step no longer gives this tech', () => {
   ])('%s: no writer call, the sheet says so, and the next write asks again', async (_label, refusal, message) => {
     const request = makeRequest({ reportNote: refusal });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByRole('button', { name: /^Taurus SC/ });
+    await screen.findByRole('button', { name: /^Navigator SC/ });
     sprayBothTanks();
-    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
+    expect(screen.getByText('¾ gal · 0.6 fl oz')).toBeTruthy();
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
     await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false), { timeout: 10000 });
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));

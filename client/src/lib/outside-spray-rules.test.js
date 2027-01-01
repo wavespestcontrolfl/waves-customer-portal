@@ -35,7 +35,7 @@ describe('outside sprays open at the label rate for the feet around the home', (
   });
 
   it.each([
-    ['Gentrol Complete EC3', '89459-119'], ['Dominion 2L 27.5 oz', '53883-229'], ['Permethrin SFR', '53883-90'], ['Navigator SC', '93182-23'],
+    ['Gentrol Complete EC3', '89459-119'], ['Dominion 2L 27.5 oz', '53883-229'], ['Permethrin SFR', '53883-90'],
     ['Tekko Pro IGR', '53883-335'], ['Syngenta Archer Insect Growth Regulator', '100-1111'], ['Avid Insecticide', '100-896'], ['Some New Spray', '1-1'], ['No number', null],
   ])('%s opens blank, not at 4 and not at its catalog band', (name, epa) => {
     const product = spray(name, epa);
@@ -48,8 +48,9 @@ describe('outside sprays open at the label rate for the feet around the home', (
   });
 
   it('leaves the house mix and Termidor SC as they were, and every other kind of work', () => {
-    expect(resolveRatePrefill(spray('Taurus SC', '53883-279'), pest)).toMatchObject({ rate: 0.3, rateUnit: 'oz', usePestSprayDefault: true });
-    expect(resolveRatePrefill(spray('Termidor SC', '7969-210'), pest)).toMatchObject({ rate: 0.3, rateUnit: 'oz' });
+    expect(resolveRatePrefill(spray('Navigator SC', '93182-23'), pest)).toMatchObject({ rate: 0.6, rateUnit: 'oz', usePestSprayDefault: true });
+    expect(resolveRatePrefill(spray('Taurus SC', '53883-279'), pest)).toMatchObject({ rate: 0.6, rateUnit: 'oz', usePestSprayDefault: true });
+    expect(resolveRatePrefill(spray('Termidor SC', '7969-210'), pest)).toMatchObject({ rate: 0.6, rateUnit: 'oz' });
     expect(resolveRatePrefill(spray('LESCO Crosscheck Plus', '10404-120'), pest)).toMatchObject({ rate: 1.25, rateUnit: 'oz' });
     expect(resolveRatePrefill(spray('Navigator SC', '93182-23', { default_rate: '0.4-0.8' }), { applicationMethod: 'spot_treatment', serviceLine: 'termite' })).toMatchObject({ rate: 0.4 });
     expect(resolveRatePrefill(spray('Demand CS', '100-1066'), { applicationMethod: 'spot_treatment', serviceLine: 'pest' })).toMatchObject({ rate: 0.2, rateUnit: 'fl_oz/gal' });

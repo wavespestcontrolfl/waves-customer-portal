@@ -36,7 +36,7 @@ beforeEach(() => { globalThis.indexedDB = new IDBFactory(); vi.spyOn(window, 'sc
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'contrac', name: 'Contrac Blox', category: 'rodenticide', default_unit: 'oz' },
   { id: 'trelona', name: 'Trelona ATBS', category: 'termite bait', default_unit: 'each' },
 ];
@@ -100,7 +100,7 @@ const ALL_THREE = { ...SERVICE, alsoFinish: [{ ...SERVICE.alsoFinish, ...TITLED(
 function makeRequest({ termiteComplete = [{ success: true }], termiteStations = TERMITE_READ, pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ, registry = REGISTRY } = {}) {
   const calls = [];
   const replies = [
-    ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG, ...pestContext })],
+    ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG, ...pestContext })],
     ['svc-bait/pest-recap/context', () => ({
       ok: true, eligible: false, lane: null, typedType: 'rodent_bait_station', service: BAIT, products: CATALOG,
       dosageHints: { stationBait: { productId: 'contrac', name: 'Contrac Blox', perStation: null, unit: 'each' } }, ...baitContext,
@@ -470,7 +470,7 @@ describe('pest and bait stations on one sheet', () => {
     await generate();
     await press('Back');
     openPage('Pest');
-    fireEvent.click(screen.getByRole('button', { name: /^Taurus SC/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Navigator SC/ }));
     openPage('Rodent');
     await waitFor(() => expect(screen.getByText('Select at least one product.')).toBeTruthy());
   });

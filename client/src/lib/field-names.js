@@ -54,6 +54,7 @@ export const FIELD_NAMES = {
   "LESCO Tracker Green Spray Indicator Dye": "Tracker Green Dye",
   "LESCO-Wet Plus Nonionic Wetting Agent": "LESCO-Wet Plus",
   "MGK Crossfire Bed Bug Concentrate": "Crossfire",
+  "Navigator SC": "Navigator",
   "Primo Maxx Plant Growth Regulator for Turf": "Primo Maxx",
   "QP MSM 60DF Turf Herbicide": "MSM 60DF",
   "Quali-Pro Imidacloprid 2F T&O": "Imidacloprid 2F",

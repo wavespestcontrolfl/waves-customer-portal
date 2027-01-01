@@ -20,7 +20,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); lo
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'Atticus Talak 7.9 F', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
 ];
@@ -43,7 +43,7 @@ function makeRequest({ wrapUp = true, seeds = { exteriorMinutes: 30, interiorMin
   const request = vi.fn(async (path, options) => {
     calls.push({ path, body: options?.body ? JSON.parse(options.body) : null });
     const bare = path.split('?')[0];
-    if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, service: VISIT, products: CATALOG, existingRecord: null, ...(wrapUp ? { wrapUp: true } : {}) };
+    if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, service: VISIT, products: CATALOG, existingRecord: null, ...(wrapUp ? { wrapUp: true } : {}) };
     if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, scaleLabels: null };
     if (bare.endsWith('/reentry-defaults')) return seeds;
     if (bare === '/admin/schedule/next-visit') return { nextVisit };
@@ -64,7 +64,7 @@ function makeRequest({ wrapUp = true, seeds = { exteriorMinutes: 30, interiorMin
 
 async function openSheet(request, service = SERVICE, props = {}) {
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} {...props} />);
-  await screen.findByRole('button', { name: /Taurus SC/ });
+  await screen.findByRole('button', { name: /Navigator SC/ });
   sprayBothTanks();
 }
 const tapRequired = () => {

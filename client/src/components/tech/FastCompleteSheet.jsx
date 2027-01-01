@@ -75,7 +75,7 @@ import useLockBodyScroll from '../../hooks/useLockBodyScroll';
 import { shownFeetByStop } from '../../lib/pest-tanks';
 import { atMixedRate, mixFor, perGallonOf, pestBandNote, sprayersFor } from '../../lib/spray-gallons';
 import { isPestDefaultMixVisit, pestDefaultMixSelections } from '../../lib/pest-default-mix';
-import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isHouseTaurusAmount, isTaurusProduct, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
+import { HOUSE_FL_OZ_PER_GAL, applyTaurusYearlyLimit, isFlOzPerGal, isFoundationProduct, isHouseTaurusAmount, productEpaRegNumber, taurusYearlyNote, taurusYearlyOf } from '../../lib/taurus-yearly-limit';
 import { methodsForProduct } from '@application-method';
 import { listChanged } from '../../lib/talk-products';
 import { useNoteProductRead, useTalkSheet } from './useTalkProducts';
@@ -387,12 +387,11 @@ function rowRate(row, sprayMethod) {
   // for a catalog row that names no unit at all.
   const labelRate = !(row.added && (resolved.usePestSprayDefault || !row.labelUnit));
   const rateUnit = labelRate && isSendableRateUnit(resolved.rateUnit) ? resolved.rateUnit : '';
-  // The house mix's Taurus row is mixed at the house concentration (1.6 fl oz in 4 gal = 0.4 fl oz/gal, 0.03%,
-  // owner ruling 2026-11-19): a per-gallon catalog rate (0.8, the 0.06% rate) would record a stronger mix than
-  // went out, and the yearly label count reads the recorded concentration. The 0.4 is inferred from the house
+  // The house mix's Navigator row is mixed at the house concentration (0.8 fl oz/gal, 0.06%, owner ruling
+  // 2027-01-01) whatever its catalog rate says: the yearly label count reads the recorded concentration. It is inferred from the house
   // amount, so it holds only while the amount is still the house amount: an edited amount sends no inferred rate, and
   // the count (and the warning) read the amount.
-  const houseTaurus = !row.added && isTaurusProduct(row.product) && isFlOzPerGal(rateUnit);
+  const houseTaurus = !row.added && isFoundationProduct(row.product) && isFlOzPerGal(rateUnit);
   const seedRate = houseTaurus
     ? (isHouseTaurusAmount(row.totalAmount, row.amountUnit) ? HOUSE_FL_OZ_PER_GAL : 0)
     : Number(resolved.rate);
@@ -1063,7 +1062,7 @@ export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo
     setEditingId(null);
   }, []);
   useVisitPicks(ctx.finished ? null : ctx.visit?.id, pickLineFor(serviceType), ctx.products, rows, addProduct, removeRow);
-  // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.4 fl oz/gal Taurus).
+  // A rate typed for one spray method doesn't carry to another; keep auto-sized tank concentration (0.8 fl oz/gal Navigator).
   const followVisitMethod = useCallback((visitMethod) => {
     setRows((prev) => prev.map((row) => {
       if (!followsVisitMethod(row)) return row;

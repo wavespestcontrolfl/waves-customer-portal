@@ -41,8 +41,8 @@ function makeRequest({ photos = [[]], offer = {}, build = async () => ({ success
   const calls = [];
   const replies = [
     ['svc-pest/pest-recap/context', () => ({
-      ok: true, eligible: true, reportFlow: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
-      products: [{ id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' }],
+      ok: true, eligible: true, reportFlow: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
+      products: [{ id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' }],
       service: { ...STOP, id: 'svc-pest', catalogServiceId: 'cat-1', serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly' },
     })],
     ['/tech-rating-allowed', () => ({ allowed: true, firstVisit: false })],

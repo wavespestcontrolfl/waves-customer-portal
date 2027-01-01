@@ -26,10 +26,10 @@ beforeEach(() => { globalThis.indexedDB = new IDBFactory(); localStorage.clear()
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const STOP = { customerName: 'Pat Sample', customerId: 'cust-1', propertyId: 'prop-1', scheduledDate: '2027-01-01', address: { line1: '100 Sample Street' }, status: 'confirmed' };
-const TAURUS = { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' };
+const TAURUS = { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' };
 const TRELONA = { id: 'trelona', name: 'Trelona ATBS', category: 'termite bait', default_unit: 'each' };
 const TREATMENT_PRODUCTS = [
-  { id: 'sc', name: 'Taurus SC', category: 'termiticide / insecticide', service_lines: ['termite', 'pest'], epa_reg_number: '53883-279', formulation: 'SC' },
+  { id: 'sc', name: 'Navigator SC', category: 'termiticide / insecticide', service_lines: ['termite', 'pest'], epa_reg_number: '93182-23', formulation: 'SC' },
   { id: 'foam', name: 'Termidor Foam', category: 'termiticide', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%', formulation: 'liquid' },
 ];
 const TREATMENT = { id: 'svc-tt', customerName: 'Pat Sample', serviceType: 'Termite Trenching Service', address: '100 Sample Street', typedType: 'termite_treatment' };
@@ -54,7 +54,7 @@ function makeRequest(treatment = {}) {
   const calls = [];
   const live = (id, serviceType, serviceKey) => ({ ...STOP, id, catalogServiceId: `cat-${id}`, serviceType, serviceKey });
   const replies = {
-    'svc-pest/pest-recap/context': { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2027 }, reportFlow: true, service: live('svc-pest', 'Quarterly Pest Control', 'pest_general_quarterly'), products: [TAURUS, TRELONA] },
+    'svc-pest/pest-recap/context': { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2027 }, reportFlow: true, service: live('svc-pest', 'Quarterly Pest Control', 'pest_general_quarterly'), products: [TAURUS, TRELONA] },
     'svc-bait/pest-recap/context': {
       ok: true, eligible: false, lane: null, typedType: 'termite_bait_station', service: live('svc-bait', 'Termite Bait Stations', 'termite_active_bait_quarterly'), products: [TAURUS, TRELONA],
       dosageHints: { stationBait: { productId: 'trelona', name: 'Trelona ATBS', perStation: 2, unit: 'each' } },
@@ -123,7 +123,7 @@ describe('beside a pest visit', () => {
   test('opened and left alone it stays open, though its feet, depth, notice and product fill in by themselves', async () => {
     const request = await besidePest({ treatment: ALL_ON_FILE });
     expect(screen.getByLabelText('Feet treated').value).toBe('182');
-    expect(productLine('Taurus SC').textContent).toContain('72.8 gal');
+    expect(productLine('Navigator SC').textContent).toContain('72.8 gal');
     expect(button('Done').disabled).toBe(false);
     await finish();
     await waitFor(() => expect(request.sent()).toEqual(['svc-pest']), { timeout: 5000 });
@@ -136,7 +136,7 @@ describe('beside a pest visit', () => {
     ['the notice, on the answer it opened with', () => notice('Yes')],
     ['a stronger mix', () => fireEvent.click(button('0.09%'))],
     ['a product added', () => tapProduct('Termidor Foam')],
-    ['a product taken off and put back', () => { tapProduct('Taurus SC'); tapProduct('Taurus SC'); }],
+    ['a product taken off and put back', () => { tapProduct('Navigator SC'); tapProduct('Navigator SC'); }],
   ])('a tap or a number finishes it: %s', async (_, act) => {
     await besidePest({ treatment: ALL_ON_FILE });
     expect(screen.queryByRole('button', { name: /^Leave open/ })).toBeNull();
@@ -171,7 +171,7 @@ describe('beside a pest visit', () => {
     type('Treatment depth (ft)', '');
     await waitsFor('Enter the treatment depth.');
     type('Treatment depth (ft)', '1');
-    tapProduct('Taurus SC');
+    tapProduct('Navigator SC');
     await waitsFor('Pick the product you applied.');
     tapProduct('Termidor Foam');
     await waitsFor('Enter the amount for Termidor Foam.');
