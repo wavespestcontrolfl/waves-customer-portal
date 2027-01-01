@@ -57,6 +57,8 @@ it("finishes with the holes to plug, the log and the 30-day look", () => {
   go("Finish");
   expect(screen.getByText("Plug every hole in rooms people use")).toBeInTheDocument();
   expect(screen.getByText("Fill drywall holes with DAP DryDex spackling")).toBeInTheDocument();
+  expect(screen.getByText("Fill wood holes with DAP Plastic Wood-X")).toBeInTheDocument();
+  expect(screen.queryByText("Paint over the filler once it is dry")).toBeNull();
   expect(section("Log").getByText("8")).toBeInTheDocument();
   expect(section("Log").getByText("499-563")).toBeInTheDocument();
   expect(section("Next visit").getByText("In 30 days")).toBeInTheDocument();
@@ -68,4 +70,13 @@ it("opens how to run the foam kit once it has steps", () => {
   show({ steps: { foam: [{ title: "Fixture step", lines: ["Fixture line"] }] } });
   fireEvent.click(screen.getByRole("button", { name: /Termidor Foam/ }));
   expect(screen.getByText("Fixture line")).toBeInTheDocument();
+});
+
+it("outside, fills wood holes and paints over the filler, with no drywall line", () => {
+  show();
+  go("Outside");
+  go("Finish");
+  expect(section("Holes").getByText("Fill wood holes with DAP Plastic Wood-X")).toBeInTheDocument();
+  expect(section("Holes").getByText("Paint over the filler once it is dry")).toBeInTheDocument();
+  expect(screen.queryByText("Fill drywall holes with DAP DryDex spackling")).toBeNull();
 });

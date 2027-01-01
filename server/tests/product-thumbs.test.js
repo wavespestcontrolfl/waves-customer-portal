@@ -227,6 +227,7 @@ test.each([
   ['Curt Class III 2-inch hitch receiver', 'curt-class-iii-2-inch-hitch-receiver'],
   ['DAP Alex Plus acrylic latex caulk, white (10.1 oz)', 'dap-alex-plus-white'],
   ['DAP DryDex spackling (tub)', 'dap-drydex-spackling'],
+  ['DAP Plastic Wood-X, 5.5 oz (wood filler)', 'dap-plastic-wood-x'],
   ['DAP Concrete sealant, gray (tube)', 'dap-concrete-sealant-gray'],
   ['DIIG bow rake 63 in, 17 tines', 'diig-bow-rake'],
   ['Drain cleaning water bladder (hose attachment)', 'drain-cleaning-water-bladder'],
