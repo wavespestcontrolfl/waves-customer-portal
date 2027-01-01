@@ -117,7 +117,7 @@ function retiredKeySpelledOut(text) {
 function retiredSaleServiceKeys() {
   const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching', ...Object.keys(REMOVED_SERVICES)]);
   if (isRetiredLawnStandard()) keys.add('lawn_care_recurring');
-  if (!require('../../config/feature-gates').bedWeedsLive()) keys.add('area_addon_bed_pre_emergent');
+  if (require('../../config/feature-gates').bedWeedsLive?.() !== true) keys.add('area_addon_bed_pre_emergent');
   return keys;
 }
 
