@@ -138,7 +138,6 @@ import { ProductWarning, isPlanProblem, useProductWarnings, useRateWarning, useQ
 import { bahiaStop, unreadOnly } from "../../lib/quiet-notes";
 import { LawnNitrogen, LawnPlanWarnings } from "../../components/schedule/LawnPlanChecks";
 import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixSheet";
-import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
 import { saveMove, shownSlot, useLinkedEdit, useLinkedJobs } from "../../components/schedule/linkedJobs";
@@ -293,7 +292,8 @@ import { InlineSearchInput } from "../../components/InlineSearchInput";
 import ProjectFindingFieldInput from "../../components/tech/ProjectFindingFieldInput";
 import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal";
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
-import { VisitAddressAsk } from "../../components/schedule/AddressAskBox";
+import { CustomerSection } from "../../components/schedule/edit-appointment/CustomerSection";
+import { LocationSection } from "../../components/schedule/edit-appointment/LocationSection";
 import { seriesScopeSaveNotice, showScheduleSaveNotice } from "../../components/schedule/ScheduleSaveNotice";
 import { useSlotConflicts } from "../../components/schedule/useSlotConflicts";
 import { appointmentHistory as buildAppointmentHistory } from "../../components/schedule/customerAppointments";
@@ -309,9 +309,7 @@ import {
   useSeriesMovePreview,
 } from "../../components/schedule/seriesMove";
 import {
-  describeCardRequestState,
   describeCardRequestResult,
-  canSendCardRequest,
 } from "../../components/schedule/cardLinkStatus";
 import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
@@ -1969,7 +1967,7 @@ const editorAction = {
 };
 
 import { CancelAppointmentButton, EditBottomBar, EditHeader } from "../../components/schedule/edit-appointment/EditFrame";
-import { CardSetupButton, useDiscountEntry, useJobCostRetry, useLeaveEditor } from "../../components/schedule/AppointmentDialogs";
+import { useDiscountEntry, useJobCostRetry, useLeaveEditor } from "../../components/schedule/AppointmentDialogs";
 
 export function EditServiceModal({ service, technicians, onClose, onSaved, onMarkPrepaid, onComplete, onAddressChanged }) {
   // Reactive (rotation-safe) — the module-level snapshot never recomputes.
@@ -2499,7 +2497,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     return () => { cancelled = true; };
   }, [service.customerId, service.customer_id, service.id, service.homesReadAt]);
   const [customerData, setCustomerData] = useState(null);
-  const [customerLoading, setCustomerLoading] = useState(false);
+  const [customerLoading, setCustomerLoading] = useState(Boolean(serviceCustomerId));
   const [payers, setPayers] = useState([]);
   // Inline "New payer" quick-add (admin-only — POST /admin/payers is
   // requireAdmin, and payer routing changes are admin-gated server-side).
@@ -4297,26 +4295,10 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   const appointmentHistory = customerPanelHistory(customerData, service?.id);
   const cards = Array.isArray(customerData?.cards) ? customerData.cards : [];
 
-  const formatHistoryDate = (value, time) => {
-    if (!value) return "";
-    const [year, month, day] = String(value)
-      .split("T")[0]
-      .split("-")
-      .map(Number);
-    const d = new Date(Date.UTC(year, month - 1, day, 12));
-    const dateText = d.toLocaleDateString("en-US", {
-      timeZone: "UTC",
-      weekday: "short",
-      month: "short",
-      day: "numeric",
-      year: "numeric",
-    });
-    const timeMatch = String(time || "").match(/^(\d{1,2}):(\d{2})/);
-    const timeText = timeMatch
-      ? `${parseInt(timeMatch[1], 10) % 12 || 12}:${timeMatch[2]} ${parseInt(timeMatch[1], 10) >= 12 ? "PM" : "AM"}`
-      : "";
-    return [dateText, timeText].filter(Boolean).join(", ");
-  };
+  const customerLoad = customerLoading ? "loading" : serviceCustomerId && !customerData ? "failed" : "ready";
+  const shownAddress = selectedProperty
+    ? { street: [selectedProperty.address_line1, selectedProperty.address_line2].filter(Boolean).join(" "), city: selectedProperty.city || "", state: selectedProperty.state || "" }
+    : { street: service.address || customer.address?.line1 || "", city: service.city || customer.address?.city || "", state: service.state || customer.address?.state || "Florida" };
 
   const labelStyle = {
     fontSize: 14,
@@ -4882,320 +4864,15 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           }}
         >
           {" "}
-          <aside
-            className="order-2 md:order-1 md:sticky md:top-[88px]"
-            style={{
-              ...sectionStyle,
-              alignSelf: "start",
-            }}
-          >
-            {" "}
-            <div
-              style={{
-                fontSize: 14,
-                fontWeight: 500,
-                color: D.muted,
-                marginBottom: 12,
-              }}
-            >
-              Customer
-            </div>{" "}
-            <div
-              style={{
-                fontSize: 22,
-                fontWeight: 500,
-                color: D.heading,
-                marginBottom: 10,
-                overflowWrap: "anywhere",
-              }}
-            >
-              {customerName}
-            </div>{" "}
-            <div
-              style={{
-                display: "grid",
-                gap: 4,
-                marginBottom: 14,
-                fontSize: 14,
-                color: D.muted,
-              }}
-            >
-              {customerPhone && (
-                <a
-                  href={`tel:${customerPhone}`}
-                  style={{ color: D.text, textDecoration: "none" }}
-                >
-                  {customerPhone}
-                </a>
-              )}
-              {customerEmail && (
-                <a
-                  href={`mailto:${customerEmail}`}
-                  style={{
-                    color: D.text,
-                    textDecoration: "none",
-                    wordBreak: "break-word",
-                  }}
-                >
-                  {customerEmail}
-                </a>
-              )}
-              {!customerPhone && !customerEmail && (
-                <span style={{ color: D.muted }}>No contact details</span>
-              )}
-            </div>{" "}
-            {customerDetailsId && (
-              <AdminLink
-                href={`/admin/customers?customerId=${encodeURIComponent(customerDetailsId)}`}
-                style={{
-                  ...editorAction,
-                  display: "flex",
-                  alignItems: "center",
-                  justifyContent: "center",
-                  boxSizing: "border-box",
-                  width: "100%",
-                  textAlign: "center",
-                  textDecoration: "none",
-                  marginBottom: 18,
-                }}
-              >
-                Customer details
-              </AdminLink>
-            )}{" "}
-            <div
-              style={{
-                borderTop: `1px solid ${D.border}`,
-                paddingTop: 16,
-                marginBottom: 16,
-              }}
-            >
-              {customerDetailsId && (
-                <HomeNoteSection request={adminFetch} path={`/admin/customers/${encodeURIComponent(customerDetailsId)}/home-note`} />
-              )}
-              <div className="empty:hidden" style={{ fontSize: 14, color: D.muted, marginTop: 12, whiteSpace: "pre-wrap", overflowWrap: "anywhere" }}>
-                {customer.crmNotes}
-              </div>
-            </div>{" "}
-            <div
-              style={{
-                borderTop: `1px solid ${D.border}`,
-                paddingTop: 16,
-                marginBottom: 16,
-              }}
-            >
-              {" "}
-              <div
-                style={{
-                  display: "flex",
-                  justifyContent: "space-between",
-                  gap: 10,
-                  marginBottom: 10,
-                }}
-              >
-                {" "}
-                <div style={{ fontSize: 15, fontWeight: 500 }}>
-                  Cards on file
-                </div>{" "}
-                {customerDetailsId && (
-                  // The customer enters a card through the Auto Pay link, which lives in Documents.
-                  <AdminLink
-                    href={`/admin/customers?customerId=${encodeURIComponent(customerDetailsId)}&tab=contracts`}
-                    confirmLeave={confirmLeave}
-                    style={{ color: D.teal, fontSize: 14, fontWeight: 500, textDecoration: "none" }}
-                  >
-                    Add card
-                  </AdminLink>
-                )}
-              </div>
-              {cards.length ? (
-                cards.slice(0, 2).map((card, i) => (
-                  <div
-                    key={card.id || i}
-                    style={{ fontSize: 14, color: D.text, marginBottom: 6 }}
-                  >
-                    {card.method_type === "ach" ? "Bank account" : "Card"} ending in {card.last_four || "----"}
-                  </div>
-                ))
-              ) : (
-                <div style={{ fontSize: 14, color: D.muted }}>
-                  No cards on file
-                </div>
-              )}
-              {(() => {
-                const state =
-                  cardLinkNotice || describeCardRequestState(cardRequestInfo);
-                const showSend =
-                  !cardLinkNotice && canSendCardRequest(cardRequestInfo);
-                if (!state && !showSend) return null;
-                const toneColor =
-                  state?.tone === "good"
-                    ? D.green
-                    : state?.tone === "bad"
-                      ? D.red
-                      : D.muted;
-                return (
-                  <div style={{ marginTop: 8 }}>
-                    {state && (
-                      <div style={{ fontSize: 14, color: toneColor }}>
-                        {state.text}
-                      </div>
-                    )}
-                    {showSend && (
-                      <CardSetupButton
-                        key={JSON.stringify([service.id, customerDetailsId])}
-                        customer={customer}
-                        busy={cardLinkSending}
-                        onSend={sendCardRequestLink}
-                      />
-                    )}
-                  </div>
-                );
-              })()}
-            </div>{" "}
-            <div style={{ borderTop: `1px solid ${D.border}`, paddingTop: 16 }}>
-              {" "}
-              <div style={{ fontSize: 15, fontWeight: 500, marginBottom: 10 }}>
-                Appointment history
-              </div>
-              {customerLoading && (
-                <div style={{ fontSize: 14, color: D.muted }}>
-                  Loading history...
-                </div>
-              )}
-              {!customerLoading && appointmentHistory.length === 0 && (
-                <div style={{ fontSize: 14, color: D.muted }}>
-                  No appointment history
-                </div>
-              )}
-              <div style={{ display: "grid", gap: 12 }}>
-                {appointmentHistory.map((item) => (
-                  <div
-                    key={item.id}
-                    style={{
-                      borderLeft: `2px solid ${item.id === service.id ? D.teal : D.border}`,
-                      paddingLeft: 10,
-                    }}
-                  >
-                    {" "}
-                    <div
-                      style={{
-                        fontSize: 14,
-                        fontWeight: 500,
-                        color: D.text,
-                      }}
-                    >
-                      {item.service_type || item.serviceType || "Service"}
-                    </div>{" "}
-                    <div style={{ fontSize: 14, color: D.muted, marginTop: 2 }}>
-                      {formatHistoryDate(
-                        item.scheduled_date,
-                        item.window_start,
-                      )}
-                    </div>
-                    {item.status && (
-                      <div
-                        style={{ fontSize: 14, color: D.green, marginTop: 2 }}
-                      >
-                        {item.status}
-                      </div>
-                    )}
-                  </div>
-                ))}
-              </div>{" "}
-            </div>{" "}
-          </aside>{" "}
+          <CustomerSection customerId={customerDetailsId} customer={customer} name={customerName} phone={customerPhone} email={customerEmail}
+            load={customerLoad} cards={cards} history={appointmentHistory} visitId={service.id} statusLabel={formatEditStatusLabel}
+            cardLink={{ key: JSON.stringify([service.id, customerDetailsId]), info: cardRequestInfo, notice: cardLinkNotice, sending: cardLinkSending, onSend: sendCardRequestLink }}
+            request={adminFetch} confirmLeave={confirmLeave} />
           <div className="order-1 md:order-2 min-w-0 flex flex-col">
             {" "}
-            <section style={{ ...sectionStyle, order: 2 }}>
-              {" "}
-              <h2 data-editor-section="location" tabIndex={-1} style={sectionTitleStyle}>Location</h2><VisitAddressAsk className="mb-3" visitId={service.id} customerId={service.customerId} status={service.status} onChanged={onAddressChanged} homes={addressOptions} onUseHome={setSelectedPropertyId} disabled={saving} />{" "}
-              <label style={labelStyle}>Appointment location</label>{" "}
-              <div
-                style={{
-                  display: "inline-flex",
-                  alignItems: "center",
-                  gap: 8,
-                  height: 36,
-                  padding: "0 12px",
-                  borderRadius: 10,
-                  background: D.ice,
-                  border: `1px solid ${D.iceBorder}`,
-                  color: D.teal,
-                  fontSize: 14,
-                  fontWeight: 500,
-                  marginBottom: 14,
-                }}
-              >
-                Customer location
-              </div>{" "}
-              {addressState === "ready" && addressOptions.length > 0 && (
-                <div style={{ marginBottom: 14 }}>
-                  <label htmlFor="appointment-property" style={{ ...labelStyle, fontSize: 14 }}>Service address</label>
-                  <select id="appointment-property" value={selectedPropertyId}
-                    onChange={(event) => setSelectedPropertyId(event.target.value)}
-                    disabled={saving || newPayerSaving} style={{ ...inputStyle, maxWidth: "100%" }}>
-                    <option value="">Keep current appointment address</option>
-                    {addressOptions.map((property) => (
-                      <option key={property.id} value={property.id}>
-                        {[property.label, property.address_line1, property.address_line2, property.city, property.state, property.zip].filter(Boolean).join(", ")}
-                      </option>
-                    ))}
-                  </select>
-                  {selectedPropertyId && (
-                    <p style={{ fontSize: 14, color: D.muted, margin: "8px 0 0" }}>
-                      {serviceHasSeries
-                        ? "Saving applies this address to this appointment and all upcoming appointments in this plan, including appointments created later."
-                        : "Saving changes this appointment’s address."}
-                      {" Services grouped at the same stop stay together."}
-                    </p>
-                  )}
-                </div>
-              )}
-              {addressState === "loading" && <p style={{ fontSize: 14, color: D.muted }}>Loading saved addresses…</p>}
-              {addressState === "error" && <p role="alert" style={{ fontSize: 14 }}>Saved addresses could not be loaded. Reopen this appointment to try again.</p>}
-              <div style={{ display: "grid", gap: 12 }}>
-                {" "}
-                <div>
-                  {" "}
-                  <label style={labelStyle}>Street address</label>{" "}
-                  <input
-                    value={selectedProperty ? [selectedProperty.address_line1, selectedProperty.address_line2].filter(Boolean).join(" ") : service.address || customer.address?.line1 || ""}
-                    readOnly
-                    className="font-medium"
-                    style={{ ...inputStyle, background: D.subtle }}
-                  />{" "}
-                </div>{" "}
-                <div
-                  style={{
-                    display: "grid",
-                    gridTemplateColumns: "repeat(auto-fit, minmax(180px, 1fr))",
-                    gap: 12,
-                  }}
-                >
-                  {" "}
-                  <div>
-                    {" "}
-                    <label style={labelStyle}>City</label>{" "}
-                    <input
-                      value={selectedProperty ? selectedProperty.city || "" : service.city || customer.address?.city || ""}
-                      readOnly
-                      className="font-medium"
-                      style={{ ...inputStyle, background: D.subtle }}
-                    />{" "}
-                  </div>{" "}
-                  <div>
-                    {" "}
-                    <label style={labelStyle}>State</label>{" "}
-                    <input
-                      value={selectedProperty ? selectedProperty.state || "" : service.state || customer.address?.state || "Florida"}
-                      readOnly
-                      className="font-medium"
-                      style={{ ...inputStyle, background: D.subtle }}
-                    />{" "}
-                  </div>{" "}
-                </div>{" "}
-              </div>{" "}
-            </section>{" "}
+            <LocationSection address={{ ...shownAddress, known: customerLoad === "ready" }} homes={addressOptions} homesLoad={addressState} selectedId={selectedPropertyId}
+              onSelect={setSelectedPropertyId} disabled={saving || newPayerSaving} hasSeries={serviceHasSeries}
+              ask={{ visitId: service.id, customerId: service.customerId, status: service.status, onChanged: onAddressChanged, disabled: saving }} />
             <section style={{ ...sectionStyle, order: 1 }}>
               {" "}
               <h2 data-editor-section="services" tabIndex={-1} style={sectionTitleStyle}>Services and items</h2>{" "}
