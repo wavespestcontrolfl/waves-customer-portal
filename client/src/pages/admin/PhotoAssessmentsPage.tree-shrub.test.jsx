@@ -78,7 +78,8 @@ it("New assessment offers Tree & shrub as a third type", async () => {
 
 it("the Tree & Shrub list filter requests type=tree_shrub", async () => {
   render(<MemoryRouter><PhotoAssessmentsPage /></MemoryRouter>);
-  fireEvent.click(await screen.findByRole("tab", { name: "Tree & Shrub" }));
+  fireEvent.click(await screen.findByRole("button", { name: "Filters" }));
+  fireEvent.change(screen.getByLabelText("Type"), { target: { value: "tree_shrub" } });
   await waitFor(() => {
     expect(adminFetch.mock.calls.some(([path]) => path.startsWith("/admin/photo-assessments?") && path.includes("type=tree_shrub"))).toBe(true);
   });
@@ -187,17 +188,16 @@ it("the list shows a tree & shrub row as Analyzed, not Teaser only", async () =>
     [`/admin/photo-assessments/tree_shrub/${TS_ID}`]: treeShrubDetail,
   });
   const { container } = render(<MemoryRouter><PhotoAssessmentsPage /></MemoryRouter>);
-  const row = (await screen.findByText("75/100 · Disease / Leaf Spot Signals")).closest("tr");
+  const row = (await screen.findByText("75/100 · Disease / Leaf Spot Signals")).closest("li");
   expect(within(row).getByText("Tree & Shrub")).toBeInTheDocument();
   expect(within(row).getByText("Analyzed")).toBeInTheDocument();
   expect(within(row).queryByText("Teaser only")).not.toBeInTheDocument();
 
-  // Waves Admin V2: scrollable tabs on list, detail sheet, and Link dialog, with zero retired secondary buttons
-  expect(container.querySelector(".ui-tab-navigation .ui-tab-strip")).toBeInTheDocument();
-  expect(container.querySelector(".ui-records-table")).toBeInTheDocument();
+  // Waves Admin V2: filters on the list, scrollable tabs on the detail sheet, and Link dialog, with zero retired secondary buttons
+  expect(screen.getByRole("button", { name: "Filters" })).toBeInTheDocument();
   expect(container.querySelector(".ui-btn-secondary")).toBeNull();
 
-  fireEvent.click(row);
+  fireEvent.click(within(row).getByRole("button"));
   const sheet = await screen.findByRole("dialog", { name: "Tree & Shrub Assessment details" });
   expect(await within(sheet).findByRole("tab", { name: "Report" })).toBeInTheDocument();
   expect(sheet.querySelector(".ui-tab-navigation .ui-tab-strip")).toBeInTheDocument();
