@@ -74,8 +74,7 @@ const ROUTE_PRELOAD_KEYS = new Map([
   ['/admin/settings', 'settings'],
 ]);
 
-// The phone tabs, then what a tap on a stop opens (SchedulePage.jsx), which Schedule's first view does without.
-const DAILY_TAB_KEYS = ['schedule', 'messages', 'quotes', 'customers', 'menu', 'stopSheets'];
+const DAILY_TAB_KEYS = ['schedule', 'messages', 'quotes', 'customers', 'menu'];
 
 const preloaded = new Set();
 // Each loaded page's own reader for its first list (`warmTab`), for the phone tabs.
@@ -162,18 +161,27 @@ export function scheduleDailyAdminPrefetch(options = {}) {
     for (const key of DAILY_TAB_KEYS) runLoaders(key, loaders);
     if (win.innerWidth < 768) warmTabLists(routePreloadKeyForPath(win.location?.pathname, { isMobile: true }));
   };
-  if (typeof win.requestIdleCallback === 'function') {
-    const id = win.requestIdleCallback(run, { timeout: timeoutMs });
-    return () => {
-      cancelled = true;
-      win.cancelIdleCallback?.(id);
-    };
-  }
-  const id = win.setTimeout(run, timeoutMs);
+  const stop = whenIdle(run, win, timeoutMs);
   return () => {
     cancelled = true;
-    win.clearTimeout(id);
+    stop();
   };
+}
+
+function whenIdle(run, win, timeoutMs) {
+  if (typeof win.requestIdleCallback === 'function') {
+    const id = win.requestIdleCallback(run, { timeout: timeoutMs });
+    return () => win.cancelIdleCallback?.(id);
+  }
+  const id = win.setTimeout(run, timeoutMs);
+  return () => win.clearTimeout(id);
+}
+
+// What a tap on a stop opens (SchedulePage.jsx). Schedule's first view does without it: the page asks for it once its day
+// is on screen, so the first tap does not wait.
+export function preloadStopSheets({ win = window, nav = navigator, loaders = routeLoaders } = {}) {
+  if (!canIdlePrefetch(nav)) return () => {};
+  return whenIdle(() => runLoaders('stopSheets', loaders), win, 1500);
 }
 
 export function resetAdminRoutePreloadForTests() {

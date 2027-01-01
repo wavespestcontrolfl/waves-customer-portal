@@ -11,7 +11,6 @@ import {
   pestDefaultMixSelections,
 } from "../../lib/pest-default-mix";
 import {
-  PRODUCT_DESCRIPTIONS,
   TRACK_SAFETY_RULES,
   catalogUnitOption,
   allowedTargetLinesForServiceType,
@@ -24,6 +23,7 @@ import {
   MAX_LABEL_TARGET_PREFILL,
   productTargetsNutrition,
 } from "./SchedulePage.jsx";
+import { PRODUCT_DESCRIPTIONS } from "../../lib/protocol-reference-text";
 
 // Every distinct products_catalog.target_pests value in prod on 2026-08-01,
 // UNIONED with every value the seed migrations write — a target can be seeded

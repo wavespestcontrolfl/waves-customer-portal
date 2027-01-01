@@ -56,6 +56,10 @@ describe('what opens a screen', () => {
     expect(files).not.toContain('components/tech/FastCompleteReport.jsx');
   });
 
+  it.each(['components/tech/FastCompleteSheet.jsx', 'pages/admin/ProtocolReferenceTabV2.jsx'])('%s loads without the long completion form', (file) => {
+    expect(loadedAtOnce(file)).not.toContain('pages/admin/SchedulePage.jsx');
+  });
+
   it('nothing but App.jsx, with import(), loads the table of every page', () => {
     for (const file of ['components/AdminLayoutV2.jsx', 'pages/admin/DispatchPageV2.jsx', 'App.jsx']) {
       expect(loadedAtOnce(file)).not.toContain('pages/adminRouteLoaders.js');

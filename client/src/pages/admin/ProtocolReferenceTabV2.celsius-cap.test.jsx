@@ -8,7 +8,7 @@ import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import ProtocolReferenceTabV2 from "./ProtocolReferenceTabV2";
-import { PRODUCT_DESCRIPTIONS, PRODUCT_DESCRIPTIONS_V13, TRACK_SAFETY_RULES } from "./SchedulePage";
+import { PRODUCT_DESCRIPTIONS, PRODUCT_DESCRIPTIONS_V13, TRACK_SAFETY_RULES } from "../../lib/protocol-reference-text";
 
 const MONTH = new Date().toLocaleString("en-US", { month: "short" });
 const catalog = { lawn: { tracks: [{ key: "st_augustine", name: "Synthetic Lawn", visits: 0 }] }, programs: [] };
