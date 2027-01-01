@@ -47,14 +47,17 @@ async function settle(trx, weekStart, pattern) {
 
 // ---- The screen
 
-// Where each paycheck of the run stands: `out`, `unsure` (taken, and Mercury has not said yes), `hand` or `left`.
+// Where each paycheck of the run stands: `none` ($0), `paper` (a written check is on record), `out`, `unsure` (taken, and
+// Mercury has not said yes), `hand` or `left`.
 async function checksOf(conn, weekStart, run) {
   const rows = await conn('payroll_payments').where({ week_start: weekStart }).select('technician_id', 'path', 'state', 'claimed_at');
   const inBank = new Set((await bankPaid(conn, run.checks.map((check) => check.id))).map((row) => row.id));
   return snapshot(run).map(({ sends, ...check }, i) => {
     const mine = rows.filter((row) => row.technician_id === check.technicianId);
     const standing = [
-      ['out', inBank.has(run.checks[i].id) || mine.some((row) => ['approved', 'sent', 'paper'].includes(row.state))],
+      ['none', check.netCents <= 0],
+      ['paper', Boolean(run.checks[i].checkNumber) || mine.some((row) => row.state === 'paper')],
+      ['out', inBank.has(run.checks[i].id) || mine.some((row) => ['approved', 'sent'].includes(row.state))],
       ['unsure', mine.some((row) => row.path === 'direct' && row.claimed_at)],
       ['hand', !sends || mine.some((row) => row.path !== 'direct')],
     ].find(([, yes]) => yes);

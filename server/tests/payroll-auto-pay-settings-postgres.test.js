@@ -165,6 +165,21 @@ postgres('the automatic pay screen', () => {
     expect((await look()).week).toMatchObject({ canHold: false, canRelease: false, checks: [{ status: 'out' }] });
   });
 
+  it('a paper check is his to pay until its number is recorded, and then it is paid', async () => {
+    await ready();
+    await trx('technicians').where({ id: alpha }).update({ pay_method: 'check' });
+    await tick(TUE);
+    const { run_id: runId } = await week();
+    await payrollRuns.finalizeRun(runId, { token: await tokenNow() }, null, trx);
+    const { id } = await trx('payroll_checks').where({ run_id: runId, status: 'finalized' }).first('id');
+    expect((await look()).week.checks).toMatchObject([{ status: 'hand' }]);
+    await payrollRuns.setCheckNumber(id, { checkNumber: '1001' }, null, trx);
+    expect((await look()).week).toMatchObject({ canHold: false, checks: [{ status: 'paper' }] });
+    await trx('payroll_checks').where({ id }).update({ check_number: null });
+    await trx('payroll_payments').insert({ id: randomUUID(), check_id: id, technician_id: alpha, week_start: WEEK, attempt: 1, state: 'paper', path: 'approval', amount_cents: 100, check_number: '1002' });
+    expect((await look()).week.checks).toMatchObject([{ status: 'paper' }]);
+  });
+
   it('asks for a new OK when the bank details change, and the OK is only of the details that were checked', async () => {
     await ready();
     await tick(TUE);

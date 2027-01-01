@@ -116,7 +116,7 @@ function PayeeDialog({ call, person, payee, onChanged, onClose }) {
   </Dialog>;
 }
 
-const STATUS = { out: ', sent', unsure: ', not confirmed by Mercury', hand: ', you pay by hand', left: '' };
+const STATUS = { none: '', paper: ', paid by check', out: ', sent', unsure: ', not confirmed by Mercury', hand: ', you pay by hand', left: '' };
 
 function Checks({ checks }) {
   if (!checks.length) return null;

@@ -128,6 +128,12 @@ describe('automatic pay', () => {
     expect(screen.getByText('42 hours, sent')).toBeVisible();
   });
 
+  it('a written check says so, and is not counted as on its way', () => {
+    render(<Screen start={view({ week: weekOf({ canHold: false, checks: [row({ status: 'out' }), row({ technicianId: 'b', name: 'Sample Beta', status: 'paper' })] }) })} />);
+    expect(screen.getByText('$812.63 to 1 person is on its way')).toBeVisible();
+    expect(screen.getByText('42 hours, paid by check')).toBeVisible();
+  });
+
   it('Hold works while Mercury is slow to answer a Review', async () => {
     render(<Screen start={view({ payees: [{ technicianId: 'a', name: 'Sample Alpha' }] })} />);
     call.mockReturnValueOnce(new Promise(() => {}));
