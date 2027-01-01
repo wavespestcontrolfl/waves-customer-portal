@@ -2,6 +2,7 @@
 // Gas, or a store with an order waiting. The technician chooses whether it becomes a stop (owner 2026-12-24): the server puts it where
 // it adds the least driving and nobody is reached later, a store's on the next day with room. Once added it says when, with Directions
 // and Remove. An order the store said is ready opens on a tap, with its number for the counter and Picked up (owner 2026-12-30).
+// One the store is still making opens too, to show its number and what is in it (owner 2027-01-01).
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { Fuel } from 'lucide-react';
 import { BrandLogo } from '../../../components/admin/BrandLogo';
@@ -159,6 +160,18 @@ function GasAction({ technicianId, plan, step, onAdd }) {
   );
 }
 
+// Two orders at one branch have a card each and go in one stop, so they share one answer until the day is read again.
+const previews = new WeakMap();
+function previewOnce(read, body) {
+  const ask = () => post('/tech/truck-day/stops/preview', body);
+  if (!read) return ask();
+  if (!previews.has(read)) previews.set(read, new Map());
+  const asked = previews.get(read);
+  const key = JSON.stringify(body);
+  if (!asked.has(key)) asked.set(key, ask());
+  return asked.get(key);
+}
+
 // Where a store's stop would go, before it is added, asked again each time the day is read again (`plan.read`). With no answer the card is as it was: Add stop says why it does not fit.
 function StoreTime({ errand, technicianId, plan }) {
   const { stopKey, store } = errand;
@@ -168,7 +181,7 @@ function StoreTime({ errand, technicianId, plan }) {
   useEffect(() => {
     let current = true;
     const answer = (found) => { if (current) setSlot(found); };
-    post('/tech/truck-day/stops/preview', { technicianId, date, stopKey, number }).then(answer, () => answer(null));
+    previewOnce(read, { technicianId, date, stopKey, number }).then(answer, () => answer(null));
     return () => { current = false; };
   }, [technicianId, date, stopKey, number, read]);
   return slot && <div className="mb-2 text-ink-secondary u-nums">{`${addedNote(slot, date)}, adds ${slot.addedMin} min`}</div>;
@@ -188,6 +201,9 @@ function AddAction({ errand, name, technicianId, plan, step }) {
   );
 }
 
+// What the store has or is making for us, when its number is known.
+const orderOf = (store) => store?.ready || store?.order;
+
 function PickupRow({ product }) {
   return <CartRow photoUrl={useProductPhoto(product.productId)} name={product.name} note={product.amountText} />;
 }
@@ -195,7 +211,7 @@ function PickupRow({ product }) {
 // The number the counter asks for, and what to check before leaving. An order placed on the store's own site has its number alone.
 function PickupDialog({ store, onPickedUp, onClose }) {
   const step = useStep();
-  const { number, products } = store.ready;
+  const { number, products } = orderOf(store);
   const pickedUp = () => step.run(async () => {
     await post('/tech/truck-day/picked-up', { number });
     onClose();
@@ -210,7 +226,7 @@ function PickupDialog({ store, onPickedUp, onClose }) {
           {step.error && <div role="alert" className="text-alert-fg">{step.error}</div>}
         </DialogBody>
       )}
-      <DialogFooter><Button variant="primary" loading={step.busy} onClick={pickedUp}>Picked up</Button></DialogFooter>
+      {store.ready && <DialogFooter><Button variant="primary" loading={step.busy} onClick={pickedUp}>Picked up</Button></DialogFooter>}
     </Dialog>
   );
 }
@@ -222,9 +238,9 @@ export default function StopSlide({ errand, technicianId, plan }) {
   const { added, takenBy, stopKey, store } = errand;
   const canAdd = stopKey === 'gas' ? plan.gasPrices : Boolean(stopKey) && !takenBy;
   const picture = stopKey === 'gas' ? <Fuel size={44} aria-hidden="true" /> : <BrandLogo name={store?.name || 'SiteOne'} website={store?.website} size="lg" />;
-  const ready = Boolean(store?.ready);
+  const hasOrder = Boolean(orderOf(store));
   return (
-    <Slide picture={picture} name={ready ? <span className="text-[color:var(--waves-ocean)]">{name}</span> : name} error={step.error} note={noteOf(errand, plan.date)} onOpen={ready ? () => setOpen(true) : undefined}>
+    <Slide picture={picture} name={hasOrder ? <span className="text-[color:var(--waves-ocean)]">{name}</span> : name} error={step.error} note={noteOf(errand, plan.date)} onOpen={hasOrder ? () => setOpen(true) : undefined}>
       {added && <AddedActions added={added} name={name} step={step} onChange={plan.onChange} />}
       {/* Another truck or day starts over, so an answer still on its way for the last one never lands here. */}
       {!added && canAdd && <AddAction key={`${technicianId}|${plan.date}`} errand={errand} name={name} technicianId={technicianId} plan={plan} step={step} />}

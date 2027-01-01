@@ -12,6 +12,8 @@ const { dispatchWithFallback } = require('../llm/call');
 const catalog = require('../../../shared/bid-kit-catalog.cjs');
 const { SERVICE_KEYS, ONE_TIME_FAMILIES } = require('./draft-quote');
 const { toPdf, plainName } = require('./draft-files');
+const { toInstant } = require('./rules');
+const { PROPOSAL_UNITS, roundDecimal } = require('../../../shared/proposal-bid.cjs');
 const { TOPICS, TOPIC_KEYS } = require('./apartment-wording');
 
 const MAX_PAGES = 120; // about $2 for one read at the flagship's price (owner 2026-12-30: "$1 to $2 per bid")
@@ -20,6 +22,8 @@ const READ_BUDGET_MS = 9 * 60 * 1000;
 const FIRST_MODEL_MS = 5.5 * 60 * 1000;
 const MAX_OUTPUT_TOKENS = 16000;
 const MAX_SECTIONS = 40;
+const MAX_PRICE_LINES = 40;
+const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
 const NOT_BOOKED = 'This bid was not read by itself. Tap Draft to read it.';
 
 const KINDS = ['fact', 'document', 'reference', 'price', 'narrative', 'signature', 'tax_id', 'other'];
@@ -54,6 +58,7 @@ const SCHEMA = object({
     type: 'array',
     items: object({ kind: { type: 'string', enum: RULE_KINDS }, label: text, value: text, required: { type: 'boolean' }, ...where }),
   },
+  due: object({ at: text, ...where }),
   packet: object({
     sections: { type: 'array', items: object({ title: text, asks: text, points: text, signed: { type: 'boolean' }, ...where }) },
     separate_price: { type: 'boolean' },
@@ -71,6 +76,7 @@ const SCHEMA = object({
       }),
     },
     one_time: { type: 'array', items: object({ family: { type: 'string', enum: ONE_TIME_FAMILIES }, work: text, site: text }) },
+    price_form: { type: 'array', items: object({ family: { type: 'string', enum: ONE_TIME_FAMILIES }, label: text, unit: { type: 'string', enum: [...Object.keys(PROPOSAL_UNITS), 'none'] }, quantity: number }) },
     other_work: { type: 'array', items: text },
     not_our_work: { type: 'array', items: text },
   }),
@@ -97,6 +103,7 @@ packet: how the documents say the proposal must be put together.
 - signed: true only for a letter or a statement the bidder must sign.
 - separate_price: true only when the documents say prices go in their own file or envelope, or must be kept out of the proposal.
 rules: due date, required or optional site visit, questions deadline, who may be contacted, how to turn it in, how the winner is picked, contract length and renewals, bonds, whether each property needs its own proposal or price, and anything else that gets a bid thrown out. value is short: a date and time exactly as written, or at most 12 words. required is true only when missing it gets the bid rejected.
+due: when the bid is due. at is that date and time as YYYY-MM-DDTHH:MM on a 24-hour clock, such as 2027-01-22T14:00. Use "" when the day, the year or the time is not written, or the time is not Eastern. quote must hold that date and time and no other.
 A later addendum replaces what an earlier document says: list only the rule that now applies, with the addendum's page. When the bidder must acknowledge addenda, list one signature requirement for each addendum you are given, named by its number and date.
 document is the file's number from the list you are given; page is the page's place in that PDF, counting its first page as 1, never the printed page number. quote is the exact words that show it, at most 25 words. Leave out anything you cannot quote.
 
@@ -108,6 +115,7 @@ scope: the work asked for. A number that is not written is null: never estimate 
 - turf_sqft: the lawn area to be treated (1 acre is 43,560 square feet). building_sqft: floor area. lot_sqft: total land.
 - services: only the repeating programs asked for at that site. lawn is fertilizer, weed control and lawn insect treatment. visits_per_year only when stated. A program asked for at two frequencies, such as monthly inside and quarterly outside, is two entries.
 - one_time: pest, termite, rodent, mosquito, lawn or tree treatment done once or for a set number of applications, such as termite pre-treatment for new construction, a mole cricket application, rodent trapping or sealing. work: a short plain name with its amount when written, at most 15 words, such as "Mole cricket treatment, 42 acres". site: the name of the site it is for when there is more than one, or "". Never list it in services.
+- price_form: only when the documents have their own price form for the one_time work. One entry for each price it asks for, in its order and its words, such as product cost and application cost, or one for each site when the form prices sites apart. Leave out subtotals, totals, taxes, discounts, alternates and any price for a repeating program. unit is what one price is for, or "none". quantity is the amount the form or the work gives for that line, or null. Otherwise [].
 - other_work: pest, termite, rodent, lawn or tree treatment asked for that fits neither.
 - not_our_work: mowing, irrigation, mulch, trimming and other landscaping.`;
 
@@ -204,6 +212,44 @@ function merged(first, next) {
   return { ...first, count: Math.max(first.count, next.count), limits: [...limits.values()] };
 }
 
+const two = (value) => String(value).padStart(2, '0');
+
+// Every date in the words, as YYYY-MM-DD: "January 22, 2027", "22 January 2027", "1/22/27".
+function datesIn(words) {
+  const monthOf = (name) => MONTHS.indexOf(name.slice(0, 3).toLowerCase()) + 1;
+  const found = [
+    ...[...words.matchAll(new RegExp(`\\b((?:${MONTHS.join('|')})[a-z]*)\\.?\\s+(\\d{1,2})(?:st|nd|rd|th)?,?\\s+(\\d{4})\\b`, 'gi'))].map(([, m, d, y]) => [y, monthOf(m), d]),
+    ...[...words.matchAll(new RegExp(`\\b(\\d{1,2})(?:st|nd|rd|th)?\\s+((?:${MONTHS.join('|')})[a-z]*)\\.?,?\\s+(\\d{4})\\b`, 'gi'))].map(([, d, m, y]) => [y, monthOf(m), d]),
+    ...[...words.matchAll(/\b(\d{1,2})[/-](\d{1,2})[/-](\d{4}|\d{2})\b/g)].map(([, m, d, y]) => [y.padStart(4, '20'), m, d]),
+  ];
+  return [...new Set(found.map(([y, m, d]) => `${y}-${two(m)}-${two(d)}`))];
+}
+
+// Every time in the words, as HH:MM: "2:00 P.M.", "2 PM", "noon", "14:00", "1400 hours". Midnight names two days, so it is none.
+function timesIn(words) {
+  if (/\bmidnight\b/i.test(words)) return [];
+  const found = [
+    ...[...words.matchAll(/\b(\d{1,2})(?::(\d{2}))?\s*([ap])\.?\s?m\b/gi)].map(([, h, m, half]) => [(Number(h) % 12) + (half.toLowerCase() === 'p' ? 12 : 0), m || '00']),
+    ...[...words.matchAll(/\b(\d{1,2}):(\d{2})\b(?!\s*[ap]\.?\s?m\b)/gi), ...words.matchAll(/\b(\d{2})(\d{2})\s*(?:hours|hrs)\b/gi)].map(([, h, m]) => [h, m]),
+    ...(/\bnoon\b/i.test(words) ? [[12, '00']] : []),
+  ];
+  return [...new Set(found.map(([h, m]) => `${two(h)}:${m}`))];
+}
+
+// When the bid is due, or null unless it is one real Eastern time and its quote names that one date and that one time.
+function dueOf(due, documents) {
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(due?.at || '') || !toInstant(due.at).ok) return null;
+  const place = placeOf(due, documents);
+  const quoted = datesIn(place.quote).flatMap((day) => timesIn(place.quote).map((time) => `${day}T${time}`));
+  return quoted.length === 1 && quoted[0] === due.at ? { at: due.at, ...place } : null;
+}
+
+// One price the agency's form asks for. A price for the whole job is one of it; any other amount not written stays null.
+function priceLine({ family, label, unit, quantity }) {
+  const whole = ['none', 'lump_sum'].includes(unit);
+  return { family, label: clean(label, 120), unit: unit === 'none' ? '' : unit, quantity: quantity > 0 ? roundDecimal(quantity) : (whole ? 1 : null) };
+}
+
 // The work asked for, as the quote step (draft-quote.js) uses it.
 function scopeOf(scope) {
   if (!scope) return null;
@@ -212,6 +258,7 @@ function scopeOf(scope) {
     client_name: clean(scope.client_name, 100),
     sites: scope.sites.map((site) => ({ ...site, name: clean(site.name, 100), address: clean(site.address, 200) })),
     one_time: scope.one_time.map((line) => ({ ...line, work: clean(line.work, 120), site: clean(line.site, 100) })).filter((line) => line.work),
+    price_form: (scope.price_form || []).map(priceLine).filter((line) => line.label).slice(0, MAX_PRICE_LINES),
     other_work: list(scope.other_work), not_our_work: list(scope.not_our_work),
   };
 }
@@ -256,7 +303,7 @@ function normalize(reply, documents) {
   const rules = reply.rules
     .map((entry) => ({ kind: entry.kind, label: clean(entry.label, 120), value: clean(entry.value, 300), required: entry.required, ...placeOf(entry, documents) }))
     .filter((rule) => rule.label && rule.value);
-  return { documents: documents.map(({ name, pages, words, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [], ...(words ? { words } : {}) })), requirements: [...requirements.values()], rules, scope: scopeOf(reply.scope), ...(plan ? { packet: plan } : {}) };
+  return { documents: documents.map(({ name, pages, words, attachment_ids: ids }) => ({ name, pages, attachment_ids: ids || [], ...(words ? { words } : {}) })), requirements: [...requirements.values()], rules, due: dueOf(reply.due, documents), scope: scopeOf(reply.scope), ...(plan ? { packet: plan } : {}) };
 }
 
 function rejectReply({ json }) {
