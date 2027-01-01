@@ -551,10 +551,11 @@ customer's message by this rule.
 | `estimate-declined:` | the decline (at once) | accepted, sent again or archived |
 | `estimate-expiring:` | the day before it expires | accepted, declined, expired, archived or given more time |
 | `estimate-unsent:` | a draft waits 24 hours | sent, or closed any other way |
-| `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out, a visit is booked, the lead closes |
+| `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out (to the lead, or to its customer after they asked), a visit is booked, the lead closes |
 | `invoice-overdue:` | more than 30 days past due, billed to the customer | paid, voided, written off or archived |
 | `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
 | `promo-charge-blocked:` | a saved card was not charged by a grouped-visit closeout, the balance sweep or the failed-card retry, because the bill's promo code could not be applied (at once; `promo-charge-bell.js`) | the code is applied or cancelled, or the bill is paid or closed |
+| `unbilled-completion:` | a visit was completed with nothing billed and nothing covering it (at once; `unbilled-visit-bell.js`) | it has a bill that was sent, it is on the customer's annual prepay, or the office settled it in Billing Recovery |
 | `visit-overdue:` | the visit's day passed and it is still open; one per stop (customer, day, address), however many services | completed, cancelled or moved |
 | `stock-low:` | at its low mark, or short for the booked visits; with two trucks in use, also each truck that is low | restocked |
 | `truck-restock:` | with two trucks in use, stock came in that names no technician | a truck is picked under Movement History, or the restock is undone |
