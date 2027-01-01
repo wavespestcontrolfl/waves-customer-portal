@@ -140,7 +140,6 @@ import HouseholdLinkStrip from "../../components/admin/HouseholdLinkStrip";
 // SMS bundle so texting opens without loading Email, Calls, or Customer 360.
 const EmailPage = lazyPanel(() => import("./EmailPage"));
 const CallLogTabV2 = lazyPanel(() => import("./CallLogTabV2"));
-const TriageInboxTabV2 = lazyPanel(() => import("./TriageInboxTabV2"));
 const PortalInboxTabV2 = lazyPanel(() => import("./PortalInboxTabV2"));
 const OwedTabV2 = lazyPanel(() => import("./OwedTabV2"));
 const EmailTemplatesPanelV2 = lazyPanel(() => import("./EmailTemplatesPanelV2"));
@@ -403,10 +402,11 @@ function useVisitedTabs(initialTab, activeTab) {
   return visited;
 }
 
-// One call log serves Calls and Voicemail (owner 2026-12-21), so the list loads and auto-processes once.
+const CALL_VIEWS = ["calls", "voicemail", "checks"];
+// One call log serves Calls, Voicemail and Check (owner 2026-12-21), so the list loads and auto-processes once.
 function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTarget, onView }) {
-  const view = ["calls", "voicemail"].includes(activeTab) ? activeTab : null;
-  if (!open || !(visitedTabs.has("calls") || visitedTabs.has("voicemail"))) return null;
+  const view = CALL_VIEWS.includes(activeTab) ? activeTab : null;
+  if (!open || !CALL_VIEWS.some((key) => visitedTabs.has(key))) return null;
   return (
     <div hidden={!view}>
       <CallLogTabV2 technician={!isAdmin} active={Boolean(view)} view={view} mobileActionTarget={view ? mobileActionTarget : null} onView={onView} />
@@ -414,12 +414,13 @@ function CallsPanelMount({ open, isAdmin, visitedTabs, activeTab, mobileActionTa
   );
 }
 // One row of direct tabs: the work everyone has, then the admin's email and setup parts.
-// Triage is reached by link only (owner 2026-12-01).
 const TABS = [
   { key: "sms", label: "Texts" },
   { key: "calls", label: "Calls" },
   // A filter inside Calls (owner 2026-12-22); links to it still open it.
   { key: "voicemail", label: "Voicemail", hiddenFromNav: true, within: "calls" },
+  // Calls with an open check, for admins: the card shows on the call (2027-01-01).
+  { key: "checks", label: "Check", hiddenFromNav: true, within: "calls" },
   // What customers asked for inside the customer portal and nobody answered.
   { key: "portal", label: "Portal", hiddenFromNav: true },
   { key: "owed", label: "Promises" },
@@ -431,7 +432,6 @@ const TABS = [
   { key: "call_routing", label: "Routing" },
   // Opened from the top of Quick Links (owner 2026-12-21); a saved link to the tab still opens the same screen.
   { key: "emergency", label: "Emergency", hiddenFromNav: true },
-  { key: "triage", label: "Triage", hiddenFromNav: true },
 ];
 // Everything else is owner-only (2026-08-25, calls 2026-10-02); the server refuses the reads too. A technician whose
 // Can use office messages switch is on (owner 2026-12-22) also gets calls, voicemail and the Portal tab.
@@ -449,7 +449,7 @@ function tabsFor(user) {
 function parseCommunicationsHashTab(hashValue, tabs) {
   const raw = String(hashValue || "").replace(/^#/, "");
   if (!raw) return "sms";
-  const nextTab = new URLSearchParams(raw).get("tab");
+  const nextTab = new URLSearchParams(raw).get("tab")?.replace(/^triage$/, "checks"); // old Triage links open Check
   if (!nextTab) return null;
   return tabs.some((item) => item.key === nextTab) ? nextTab : "sms"; // saved links to the old Queue and Needs you land here too
 }
@@ -4161,7 +4161,6 @@ export default function CommunicationsPageV2() {
         {visitedTabs.has("sms") && <div hidden={activeTab !== "sms"}><SwipeScope open={activeTab === "sms"}><SmsTab key={openedSmsTarget} active={activeTab === "sms"} mobileActionTarget={mobileActionSlot} /></SwipeScope></div>}
         <CallsPanelMount open={usesOfficeMessages(staffUser)} isAdmin={isAdminRole} visitedTabs={visitedTabs} activeTab={activeTab} mobileActionTarget={mobileActionSlot} onView={selectTab} />
         {SimpleTab && <SimpleTab navigation={navigation} />}
-        {activeTab === "triage" && <TriageInboxTabV2 isAdmin={isAdminRole} />}
         {activeTab === "templates" && <SmsTemplatesScreen navigation={navigation} />}
         {activeTab === "email_templates" && <EmailTemplatesPanelV2 navigation={navigation} routeHash={location.hash} />}
         {activeTab === "call_routing" && <CallRoutingSettingsV2 />}
