@@ -503,8 +503,15 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect(seen.filter((sql) => /from "scheduled_services" as "s"/.test(sql) && /"s"\."office_move_approved_for"/.test(sql))).toHaveLength(2); // this test's own read, then the others
   });
 
+  // Ordinary jobs, each with its own price: the ones whose billing takes the most reading.
+  const priced = async () => {
+    await trx('customers').where({ id: customerId }).update({ billing_mode: 'per_application' });
+    await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ estimated_price: 80 });
+  };
+
   test('a third linked job adds no reads to the page', async () => {
     const { customerOffer } = require('../services/linked-visits-customer');
+    await priced();
     await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ customer_asked_time: true });
     const reads = async () => {
       const svc = await require('../routes/reschedule-public')._internals.loadById(lawn.id);
@@ -516,9 +523,25 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     };
     await reads(); // what is read once per process is out of the way
     const two = await reads();
-    await visit('Mosquito', '10:00', { customer_asked_time: true });
+    await visit('Mosquito', '10:00', { customer_asked_time: true, estimated_price: 80 });
     const three = await reads();
     expect(three).toHaveLength(two.length);
+  });
+
+  test.each([
+    ['one visit by the clock', { window_start: '10:00', window_end: '11:00' }, {}],
+    ['hours apart, on one invoice', { window_start: '14:00', window_end: '15:00' }, { linked: true }],
+    ['hours apart, one of them paid ahead', { window_start: '14:00', window_end: '15:00', prepaid_amount: 80 }, { linked: true }],
+    ['hours apart, one of them unlinked', { window_start: '14:00', window_end: '15:00' }, { linked: false, unlinked: true }],
+  ])('who goes along is the same when billing is read only if it can matter: %s', async (_name, change, said) => {
+    const { loadDays } = require('../services/linked-day-jobs');
+    await priced();
+    await trx('scheduled_services').where({ id: pest.id }).update(change);
+    if ('linked' in said) await trx('linked_day_choices').insert([lawn, pest].map(({ id }) => ({ scheduled_service_id: id, service_date: day, ...said })));
+    const visits = async (options) => (await loadDays(trx, [day], customerId, options))[0].visits.map((one) => [...one].sort());
+    const all = await visits();
+    expect(await visits({ visitsOnly: true })).toEqual(all);
+    expect(all).toEqual(said.unlinked || change.prepaid_amount ? [] : [[lawn.id, pest.id].sort()]);
   });
 
   test('who pays, read for all jobs at once, is what the single read says', async () => {

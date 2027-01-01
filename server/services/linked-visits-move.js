@@ -28,7 +28,7 @@ const dispatch = () => require('../routes/admin-dispatch');
 
 // The jobs that are one visit with `id`, and their own rows, in one read.
 async function linkedRows(conn, id) {
-  const linked = await openLinkedJobs(conn, id);
+  const linked = await openLinkedJobs(conn, id, { prices: false });
   return { linked, rows: linked.length ? await conn('scheduled_services').whereIn('id', linked.map((j) => j.id)) : [] };
 }
 
