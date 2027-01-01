@@ -187,7 +187,7 @@ describe('baseline', () => {
     expect(isDunningStopped).toHaveBeenCalledWith('inv-1', heldDatabase);
     expect(isDunningStopped).toHaveBeenCalledWith('inv-legacy', heldDatabase);
     expect(heldDatabase.mock.calls.map(([table]) => table)).toEqual([
-      'customers', 'invoices', 'collections_flags', 'messaging_suppression',
+      'customers', 'invoices', 'payment_plans', 'collections_flags', 'messaging_suppression',
       'collections_contact_ledger', 'call_log', 'invoice_followup_sequences',
       'activity_log', 'collections_contact_ledger',
     ]);
