@@ -52,15 +52,15 @@ function justBefore(row, at) {
   };
 }
 
-// When a move took `gone` off the day of `stayed` and they were one visit then: { at, gap }, `gap` the minutes from `stayed` to
-// `gone`. Or null. That day is put back as it was at that moment, and linked-visit.js says who went together.
-function distance(open, gone, stayed) {
+// When a move took `gone` off the day of `stayed` and they were one visit then: { at, hours }, `hours` where each started, by id.
+// Or null. That day is put back as it was at that moment, and linked-visit.js says who went together.
+function splitOf(open, gone, stayed) {
   const move = gone.moves.find((one) => dateOnlyString(one.original_date) === stayed.day && dateOnlyString(one.new_date) !== stayed.day);
   if (!move) return null;
   const then = open.filter((row) => row.created_at <= move.created_at).map((row) => justBefore(row, move.created_at)).filter((row) => row.scheduled_date === stayed.day);
   const [was, beside] = [gone, stayed].map((one) => then.find((row) => same(row.id, one.id)));
   const visit = was && visitWith({ visits: visitsOf(then, new Set()) }, gone.id);
-  return visit?.has(String(stayed.id)) ? { at: move.created_at, gap: minutes(was.window_start) - minutes(beside.window_start) } : null;
+  return visit?.has(String(stayed.id)) ? { at: move.created_at, hours: { [gone.id]: minutes(was.window_start), [stayed.id]: minutes(beside.window_start) } } : null;
 }
 
 // Hours staff may book, still ahead: the mover refuses any other.
@@ -80,11 +80,10 @@ async function leftBehind(conn, id) {
   if (!here?.property_id || !here.technician_id) return [];
   const found = [];
   for (const job of open.filter((row) => row.day !== here.day && same(row.property_id, here.property_id) && same(row.technician_id, here.technician_id))) {
-    const [went, came] = [distance(open, job, here), distance(open, here, job)];
-    if (!went && !came) continue;
-    // Both have left the other's day at some time: the last time counts.
-    const gap = went && !(came?.at > went.at) ? went.gap : -came.gap;
-    const start = minutes(here.window_start) + gap;
+    // Each may have left the other at some time: the last time counts.
+    const [split] = [splitOf(open, job, here), splitOf(open, here, job)].filter(Boolean).sort((a, b) => b.at - a.at);
+    if (!split) continue;
+    const start = minutes(here.window_start) + split.hours[job.id] - split.hours[here.id];
     const end = start + minutes(job.window_end) - minutes(job.window_start);
     if (!bookable(here.day, start, end)) continue;
     // Linked with another job where it is now: bringing it here would split that visit.
