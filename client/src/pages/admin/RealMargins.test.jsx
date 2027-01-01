@@ -239,6 +239,30 @@ it("has Target, Actual, the shortfall and the visits all of the same visits", as
   expect(await shown([{ ...of(40), planned: null }, other])).toMatch(/^Lawn80%70%.*Shortfall, \$120.*Visits, low volume1240 more without a target9 a year80%70%12 a yearNo target14%$/);
 });
 
+it("has every visit in Actual when the service has no target, for each way it can lose it", async () => {
+  const lawn = fixture.planned.find(({ key }) => key === "lawn_12");
+  const basis = (kept, visits) => ({ ...lawn.made, visits, noProducts: 0, noTime: 0, noGoal: 0, price: 100, labor: 0, drive: 0, products: 100 - kept, other: 0, kept, marginPct: kept });
+  // 40 visits kept 20%. The 4 of them with a lawn size kept 60%.
+  const partly = { ...lawn, should: basis(70, 4), made: basis(20, 40), planned: basis(60, 4) };
+  const unsized = { ...partly, planned: null };
+  const waiting = { ...lawn, key: "lawn_9", name: "9 a year", should: undefined, waiting: "No price for Sample spray", made: basis(40, 10), planned: undefined };
+  const noPlan = { key: "Lawn Care", of: "Recurring lawn", name: "Lawn care", heading: "Recurring", noPlan: true, made: basis(40, 10) };
+  const shown = async (services) => {
+    adminFetch.mockImplementation(() => answer({ ...fixture, planned: services }));
+    show();
+    const row = await rowOf("Recurring", "Lawn");
+    fireEvent.click(row);
+    const text = row.parentElement.textContent;
+    cleanup();
+    return text;
+  };
+  // 40 at 20% and 10 at 40% are 24% of all 50, never 54% of 14.
+  expect(await shown([partly, waiting])).toMatch(/^LawnNo target24%Visits50(?!\d* more)/);
+  expect(await shown([unsized, waiting])).toMatch(/No target24%Visits50(?!\d* more)/);
+  expect(await shown([unsized, noPlan])).toMatch(/^LawnNo target24%Visits50(?!\d* more)/);
+  expect(await shown([unsized])).toMatch(/^LawnNo target20%Visits40(?!\d* more)/);
+});
+
 it("says on the service how many visits Actual leaves out, and once when they are all of one plan", async () => {
   const lawn = fixture.planned.find(({ key }) => key === "lawn_12");
   const nine = { ...lawn, key: "lawn_9", name: "9 a year", made: { ...lawn.made, visits: 12, noGoal: 0 }, planned: undefined };

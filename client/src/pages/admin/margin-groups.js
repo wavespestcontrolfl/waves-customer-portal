@@ -33,11 +33,12 @@ const inOrder = (services) => [...services].sort((a, b) => (a.label || a.name).l
 
 const madeBy = (lines, side) => (lines.length ? { ...average(lines, side), ...Object.fromEntries(COUNTS.map((part) => [part, total(lines, (line) => line[side][part])])) } : null);
 
-/** A line whose Actual is of the visits its Target is for. `outside` counts its other visits. With no visit under the target there is none, and Actual is of them all. */
+/** A line whose Actual is of the visits its Target is for. `outside` counts its other visits. With no visit under the target there is none, and Actual is of them all.
+ * `every` keeps what all its visits made, for a service that ends up with no target. */
 function sameVisits(line) {
   const { should, made, planned = made } = line;
-  if (!should || !made?.visits) return { ...line, planned };
-  return planned?.visits ? { ...line, planned, made: planned, outside: made.visits - planned.visits } : { ...line, should: null };
+  if (!should || !made?.visits) return { ...line, planned, every: made };
+  return planned?.visits ? { ...line, planned, made: planned, every: made, outside: made.visits - planned.visits } : { ...line, should: null, every: made };
 }
 
 /** One row for the lines of a service. With a target, both figures are of the visits that have one: a plan with none keeps its visits on its own line.
@@ -46,7 +47,7 @@ function combined(name, lines) {
   const visited = lines.filter(({ made }) => made?.visits);
   const missing = visited.find(({ waiting }) => waiting);
   const aimed = missing ? [] : visited.filter(({ should }) => should);
-  const shown = aimed.length ? aimed : visited;
+  const made = aimed.length ? madeBy(aimed, "made") : madeBy(visited, "every");
   return {
     key: name.toLowerCase(),
     name,
@@ -54,9 +55,9 @@ function combined(name, lines) {
     lines: [...inOrder(visited), ...lines.filter(({ made }) => !made?.visits)].map((line) => ({ ...line, label: labelOf(line) })),
     waiting: missing && `${missing.name}: ${missing.waiting}`,
     should: aimed.length ? average(aimed, "should", "made") : null,
-    made: madeBy(shown, "made"),
+    made,
     planned: madeBy(aimed, "made"),
-    outside: total(visited, ({ made, outside = 0 }) => made.visits + outside) - total(shown, ({ made }) => made.visits),
+    outside: aimed.length ? total(visited, (line) => line.made.visits + (line.outside || 0)) - made.visits : 0,
   };
 }
 
