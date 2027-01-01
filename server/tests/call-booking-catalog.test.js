@@ -587,6 +587,16 @@ describe('existing-customer revisit → covered re-service row (owner catalog ru
     expect(coarseLawn?.service_key).toBe('lawn_re_service');
   });
 
+  // Owner 2027-01-01: the call is filed under pest, but the lawn plan covers fire ants in the yard.
+  test.each([[['lawn'], 'lawn_re_service'], [['pest', 'lawn'], 'lawn_re_service'], [['pest'], 'pest_re_service'], [[], 'general_appointment']])('a fire ant callback in the yard, plan %j → %s', (reServiceLanes, key) => {
+    const row = resolveCallBookingCatalogService({
+      extracted: { specific_service_name: 'Waves Pest Control Appointment Service', requested_service: 're-service, the fire ants are back in the yard' },
+      services: CATALOG_WITH_GENERIC, reServices: RE_SERVICES, reServiceLanes, coarseServiceLabel: 'General Pest Control',
+      v2Extraction: { service_request: { primary_service_category: 'pest_general', secondary_categories: [] } },
+    });
+    expect(row?.service_key).toBe(key);
+  });
+
   test('re-service rows unavailable → falls through to the pre-override behavior', () => {
     const row = resolveCallBookingCatalogService({
       extracted: { specific_service_name: 'Waves Pest Control Appointment Service', requested_service: 'revisit' },
