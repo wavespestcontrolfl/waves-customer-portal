@@ -231,6 +231,8 @@ postgres('the automatic pay screen', () => {
       const view = await look();
       expect(view.week.checks).toHaveLength(5);
       trx.removeListener('query', listen);
+      // Claude chats may open this screen (claude-read-by-hand.json) because it only looks things up.
+      expect(seen.filter((sql) => !/^\s*(select|with|savepoint|release)\b/i.test(sql) || /for (update|share)|\b(insert into|delete from|nextval)\b/i.test(sql))).toEqual([]);
       return { all: seen.length, payments: seen.filter((sql) => /from "payroll_payments"/.test(sql)).length, w4: seen.filter((sql) => /payroll_w4_elections/.test(sql)).length };
     };
     await tick(TUE);
