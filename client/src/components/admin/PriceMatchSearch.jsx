@@ -28,11 +28,12 @@ function against(lessThanPaid) {
 }
 
 // Why a cheap line is not the best one.
-function caution({ generic, approvedOn, action, seller }) {
+function caution({ generic, approvedOn, action, seller, sellerKnown }) {
   if (generic && !approvedOn) return "Not an approved generic now. Do not buy it.";
   if (action === "not_cheaper") return "Not shown to cost less than its brand. Do not buy it.";
   if (generic && action !== "buy") return "Not ready to buy yet. Ask Mark to match it.";
   if (action !== "buy") return "The listing does not say if it is the brand or a generic. Check it first.";
+  if (sellerKnown) return `Sold by ${seller}.`;
   return seller ? `Sold by ${seller}, not by the store itself. Check it first.` : null;
 }
 

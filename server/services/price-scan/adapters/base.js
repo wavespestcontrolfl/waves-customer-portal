@@ -177,7 +177,7 @@ function collectSnapshot(sel) {
         const size = magentoSizeOf(cfg, pid);
         if (price == null || size == null || !String(size).trim()) return null;
         const salable = salableOf(cfg, pid);
-        return { size: String(size), price: Number(price), availabilityRaw: salable == null ? null : (salable ? 'InStock' : 'OutOfStock') };
+        return { size: String(size), price: Number(price), availabilityRaw: salable == null ? null : (salable ? 'InStock' : 'OutOfStock'), freight: op.freight };
       }).filter(Boolean) : [];
       if (out.length) return out;
     }
@@ -217,7 +217,10 @@ function collectSnapshot(sel) {
   // Insecticide", spec row "Packaging: 1 Gallon , Quali-Pro (Mfg. Number: ...)").
   const sizeHint = squash(sel.sizeHintSelector && document.querySelector(sel.sizeHintSelector)).slice(0, 80);
 
-  return { jsonLd, title, priceTexts, availabilityText, bodyText: body.slice(0, 4000), variants, optionCardTexts, sizeHint };
+  // Where a page states its prices with shipping in them (opt-in via adapter deliveredSelector; solutions.js reads it).
+  const deliveredText = sel.deliveredSelector ? Array.from(document.querySelectorAll(sel.deliveredSelector)).map(squash).join(' | ') : undefined;
+
+  return { jsonLd, title, priceTexts, availabilityText, bodyText: body.slice(0, 4000), variants, optionCardTexts, sizeHint, deliveredText };
 }
 
 // Find the first product link on a search-results page. Returns an absolute URL
@@ -469,6 +472,7 @@ function makeAdapter(config) {
       optionCardSelector: config.optionCardSelector || null, // capture option-card size+price text (DoMyOwn)
       variantRows: config.variantRows, // capture DOM size rows (Forestry Distributing)
       sizeHintSelector: config.sizeHintSelector, // spec-table pack size when the title omits it (DIY Pest)
+      deliveredSelector: config.deliveredSelector, // the page's prices with shipping in them (Solutions)
     };
     const per = basisOf(product);
     const snapshot = applySizeHint(tidySnapshot(await page.evaluate(collectSnapshot, sel)), per);
@@ -508,6 +512,7 @@ function makeAdapter(config) {
       price: offer.price,
       currency: offer.currency || 'USD',
       availability, name, quantity,
+      shipping: offer.shipping, // what the page itself says delivery costs; without it the store's rule applies (compare.js)
       // Several same-size JSON-LD offers, the winner chosen by price: a page-body EPA alone then verifies nothing,
       // as it might belong to another product on the page.
       competing_same_size: !!offer.competingSameSize,
