@@ -6,8 +6,8 @@
 const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
-const { isTechnicianRequest, technicianServicesCustomer, technicianCurrentVisitFilter } = require('./technician-visit-scope');
-const { billingTech, techHandlesBilling, fenceTechRoute, refusePayerInvoice, refuseTechPayment, whileOnRoute, alertTechBilling } = require('./tech-billing');
+const { isTechnicianRequest, technicianCurrentVisitFilter } = require('./technician-visit-scope');
+const { billingTech, techHandlesBilling, onTheirRoute, fenceTechRoute, refusePayerInvoice, refuseTechPayment, whileOnRoute, alertTechBilling } = require('./tech-billing');
 const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceWithdrawnFromCustomer, invoiceAmountDue } = require('./invoice-helpers');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
@@ -61,14 +61,14 @@ async function techInvoiceList(req, res, next) {
     if (!isTechnicianRequest(req)) return next();
     // One id, given once: the customer checked here is the customer the list reads.
     const { customerId, customer_id: alias, ...filters } = req.query;
-    if (alias !== undefined || typeof customerId !== 'string' || !(await technicianServicesCustomer(req, customerId))) return res.status(404).json({ error: 'Not found' });
+    if (alias !== undefined || typeof customerId !== 'string' || !(await onTheirRoute(req, customerId))) return res.status(404).json({ error: 'Not found' });
     req.query = { ...filters, customerId };
     return next();
   } catch (err) { return next(err); }
 }
 
 // The open invoice on that page (?full=1). The visit checkout keeps its own smaller copy.
-const wantsFullInvoice = async (req, invoice) => req.query.full === '1' && techHandlesBilling(req) && technicianServicesCustomer(req, invoice.customer_id);
+const wantsFullInvoice = async (req, invoice) => req.query.full === '1' && techHandlesBilling(req) && onTheirRoute(req, invoice.customer_id);
 
 // Not theirs to act on: a bill somebody else pays, one held for the office, or a customer no longer on their route. Their visit
 // stays read-locked until `trx` ends.

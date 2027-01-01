@@ -5,7 +5,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { MemoryRouter, Route, Routes } from "react-router-dom";
+import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage from "./AdminInvoicesPage";
 import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -205,6 +205,17 @@ describe("invoice row bar", () => {
       await expandInvoice({}, THEIRS);
       await screen.findByText(/Reminders sent:/);
       expect(words().filter((name) => /^(Pause|Resume|Stop|Send next now|Send now)$/.test(name))).toEqual(offers);
+    });
+
+    it("starts over on another customer, with nothing of the last one open", async () => {
+      rows = [baseInvoice];
+      render(<MemoryRouter initialEntries={[THEIRS]}><Link to="/admin/invoices?customerId=someone-else">Next customer</Link><AdminInvoicesPage /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole("button", { name: /Avery Example.*WPC-QA-001/ }));
+      await screen.findByRole("group", { name: "Invoice actions" });
+      const answer = fetch.getMockImplementation();
+      fetch.mockImplementation((url, ...rest) => (/customerId=someone-else/.test(String(url)) ? new Promise(() => {}) : answer(url, ...rest)));
+      fireEvent.click(screen.getByText("Next customer"));
+      await waitFor(() => expect(screen.queryByText(/WPC-QA-001/)).not.toBeInTheDocument());
     });
 
     it("needs a customer: without one it opens Customers", async () => {

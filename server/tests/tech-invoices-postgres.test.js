@@ -172,6 +172,16 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const mine = await bill(me.id);
     await reminders(mine);
     const ours = await file(mine);
+    // Nor one the office archived, at the door or inside a save.
+    const archive = (deletedAt) => db('customers').where({ id: mine.customer_id }).update({ deleted_at: deletedAt });
+    await archive(new Date());
+    expect(await statuses(all, mine, ours)).toEqual(all.map(() => 404));
+    const { fenceTechRoute } = require('../services/tech-billing');
+    const fenced = () => db.transaction((trx) => fenceTechRoute(trx, { technicianId: me.id, techRole: 'technician' }, mine.customer_id));
+    await expect(fenced()).rejects.toThrow('no longer on your route');
+    await archive(null);
+    await fenced();
+    await untouched(mine, ours);
     mockStaff = await person('technician', false);
     await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: mockStaff.id });
     // The single invoice keeps the visit checkout's own rule, which says not found.

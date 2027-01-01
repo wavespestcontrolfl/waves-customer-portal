@@ -1145,7 +1145,8 @@ export default function InvoicesPage() {
   const office = useIsStaffAdmin();
   const [links] = useSearchParams();
   if (!office && !links.get("customerId")) return <Navigate to="/admin/customers" replace />;
-  return <AdminInvoicesPage office={office} sections={office ? INVOICE_SECTIONS : TECHNICIAN_SECTIONS} />;
+  // Another customer starts the page over: nothing of the last one stays open or tappable.
+  return <AdminInvoicesPage key={office ? "office" : links.get("customerId")} office={office} sections={office ? INVOICE_SECTIONS : TECHNICIAN_SECTIONS} />;
 }
 
 function AdminInvoicesPage({ office, sections }) {

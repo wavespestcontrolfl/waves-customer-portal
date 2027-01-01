@@ -26,6 +26,10 @@ const customerOfInvoice = customerIdFrom('invoices', (req) => req.params.id);
 const customerOfVisit = customerIdFrom('scheduled_services', (req) => req.params.id);
 const customerOfVisitQuery = customerIdFrom('scheduled_services', (req) => req.query.scheduledServiceId);
 
+// A customer the office archived is off every technician's route, however recent the visit.
+const isLive = async (conn, customerId) => Boolean(await conn('customers').where({ id: customerId }).whereNull('deleted_at').first('id'));
+const onTheirRoute = async (req, customerId) => await technicianServicesCustomer(req, customerId) && isLive(db, customerId);
+
 // Route guard in place of requireAdmin. `customerOf` names the customer the request is about;
 // a technician off that customer's route gets a 404, so an id seen elsewhere confirms nothing.
 function billingAccess(customerOf) {
@@ -33,7 +37,7 @@ function billingAccess(customerOf) {
     if (!techHandlesBilling(req)) return require('../middleware/admin-auth').requireAdmin(req, res, next);
     try {
       const customerId = await customerOf(req);
-      if (!customerId || !(await technicianServicesCustomer(req, customerId))) {
+      if (!customerId || !(await onTheirRoute(req, customerId))) {
         return res.status(404).json({ error: 'Not found' });
       }
       return next();
@@ -67,7 +71,7 @@ const noteCommitted = (tech, invoice) => { if (tech) tech.committed = invoice; }
 // billingAccess checked the route before the write began. The writers call this last inside their transaction, so a
 // customer moved to another technician in between rolls the whole write back. noWait: it never adds to a deadlock.
 async function fenceTechRoute(trx, tech, customerId, { share = false } = {}) {
-  if (!tech || await lockTechVisit(trx, tech, { customer_id: customerId }, { noWait: true, share })) return;
+  if (!tech || (await isLive(trx, customerId) && await lockTechVisit(trx, tech, { customer_id: customerId }, { noWait: true, share }))) return;
   throw Object.assign(new Error('This customer is no longer on your route.'), { statusCode: 404, isOperational: true });
 }
 
@@ -235,5 +239,5 @@ async function alertTappedPrepay({ id: paymentId, metadata, amount_received: rec
 }
 
 module.exports = {
-  techHandlesBilling, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, refuseTechPayment, fenceTechPayment, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
+  techHandlesBilling, onTheirRoute, billingAccess, lockTechVisit, billingTech, noteCommitted, payerOwnsNow, refusePayerInvoice, refuseTechPayment, fenceTechPayment, fenceTechRoute, whileOnRoute, techPrepayInvoice, alertTechBilling, bellForCommitted, alertTechPrepay, alertTappedPrepay, alertUnsettledRefund, techPaymentHistory, refundablePayment, refundForCaller, invoiceForCaller, money, customerOfProfile, customerOfInvoice, customerOfVisit, customerOfVisitQuery,
 };
