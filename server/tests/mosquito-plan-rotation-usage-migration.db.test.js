@@ -57,6 +57,16 @@ const SKIP = !process.env.DATABASE_URL;
     }
   }));
 
+  test.each([['amount', { usage_amount: 2 }], ['note', { notes: 'Office note' }]])('a plan list with an %s the office changed keeps both its sprays', (_what, edit) => rolledBack(async (trx) => {
+    await shared.up(trx); await split.up(trx); await referenceLot.up(trx);
+    const monthly = (await list(trx, [MOSQUITO_PLAN_LISTS[12]])).find((row) => row.name === 'LESCO Crosscheck Plus');
+    await trx('service_product_usage').where({ id: monthly.id }).update(edit);
+    const before = await list(trx, [MOSQUITO_PLAN_LISTS[12]]);
+    await adjourn.up(trx);
+    expect(await list(trx, [MOSQUITO_PLAN_LISTS[12]])).toEqual(before);
+    expect((await list(trx, [MOSQUITO_PLAN_LISTS[9]])).map((row) => row.name)).toContain('Adjourn SC');
+  }));
+
   test('the shared list is gone afterwards, and running the split again adds nothing', () => rolledBack(async (trx) => {
     await upAll(trx);
     await split.up(trx);

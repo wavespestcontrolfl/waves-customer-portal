@@ -30,13 +30,21 @@ const SITE_WORDS = [
 ];
 
 // Per 1,000 sq ft of LOT with 20% of it sprayed: one Adjourn + Tekko Pro visit (1.1 and 1 fl oz a gallon, a gallon per 1,500 sprayed sq
-// ft), the rest Crosscheck Plus (1 fl oz, a gallon per 1,000). [service type, product now, product after, per 1,000 before, after, main, note]
-const COST_ROWS = [
-  ['Mosquito Treatment - Monthly Plan', POLYZONE, ADJOURN, 0.0747, 0.0122, false, 'Average plan visit: 1 of 12 visits'],
-  ['Mosquito Treatment - Monthly Plan', CROSSCHECK, CROSSCHECK, 0.1, 0.1833, true, 'Average plan visit: 11 of 12 visits'],
-  ['Mosquito Treatment - Seasonal Plan', POLYZONE, ADJOURN, 0.083, 0.0163, false, 'Average plan visit: 1 of 9 visits'],
-  ['Mosquito Treatment - Seasonal Plan', CROSSCHECK, CROSSCHECK, 0.0889, 0.1778, true, 'Average plan visit: 8 of 9 visits'],
-];
+// ft), the rest Crosscheck Plus (1 fl oz, a gallon per 1,000). Each row: [product now, per 1,000 now, visits now, product after, per
+// 1,000 after, visits after, main]
+const COST_LISTS = {
+  'Mosquito Treatment - Monthly Plan': [
+    [POLYZONE, 0.0747, '6 of 12', ADJOURN, 0.0122, '1 of 12', false],
+    [CROSSCHECK, 0.1, '6 of 12', CROSSCHECK, 0.1833, '11 of 12', true],
+  ],
+  'Mosquito Treatment - Seasonal Plan': [
+    [POLYZONE, 0.083, '5 of 9', ADJOURN, 0.0163, '1 of 9', false],
+    [CROSSCHECK, 0.0889, '4 of 9', CROSSCHECK, 0.1778, '8 of 9', true],
+  ],
+};
+// What 20261226110000 and 20261226120000 write for a rate: the amount is for the reference lot, and the note says so.
+const written = (rate, visits) => ({ usage_per_1000sf: rate, usage_amount: Math.round(rate * 10000) / 1000, notes: `Average plan visit: ${visits} visits. ${LOT_NOTE}` });
+const unedited = (row, { notes, ...amounts }) => row?.notes === notes && Object.entries(amounts).every(([key, value]) => Number(row[key]) === value);
 const LOT_NOTE = 'The amount shown is for a 10,000 sq ft lot';
 
 const FIELD_RULES = [
@@ -92,13 +100,14 @@ async function moveServiceLists(knex) {
 
 async function moveCostLists(knex, ids) {
   const rowOf = (type, name) => knex('service_product_usage').where({ service_type: type, product_id: ids[name] }).forUpdate().first();
-  for (const [type, name, nextName, before, after, main, note] of COST_ROWS) {
-    const row = await rowOf(type, name);
-    if (!row || Number(row.usage_per_1000sf) !== before) continue;
-    await change(knex, 'usage', 'service_product_usage', row, {
-      product_id: ids[nextName], usage_per_1000sf: after, usage_amount: row.usage_amount == null ? null : Math.round(after * 10000) / 1000, is_primary: main,
-      notes: row.usage_amount == null ? note : `${note}. ${LOT_NOTE}`,
-    });
+  for (const [type, list] of Object.entries(COST_LISTS)) {
+    const rows = [];
+    for (const [name] of list) rows.push(await rowOf(type, name));
+    // Both rows or neither: half a list would cost a plan nobody sprays.
+    if (!list.every(([, rate, visits], index) => unedited(rows[index], written(rate, visits)))) continue;
+    for (const [index, [, , , nextName, rate, visits, main]] of list.entries()) {
+      await change(knex, 'usage', 'service_product_usage', rows[index], { product_id: ids[nextName], is_primary: main, ...written(rate, visits) });
+    }
   }
   const barrier = await rowOf('Mosquito Treatment - Essential Barrier', POLYZONE);
   if (barrier) await change(knex, 'usage', 'service_product_usage', barrier, { product_id: ids[ADJOURN] });
