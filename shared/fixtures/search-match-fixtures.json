@@ -198,7 +198,7 @@
     {
       "id": "svc-bed-weed",
       "service_key": "area_addon_bed_pre_emergent",
-      "name": "Bed Pre-Emergent Weed Control",
+      "name": "One-Time Bed Weed Control",
       "short_name": "Bed Pre-Emergent",
       "category": "lawn_care",
       "sort_order": 70,

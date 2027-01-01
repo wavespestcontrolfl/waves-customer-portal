@@ -11,6 +11,7 @@
  *   adminPerJob     group      the booking-and-invoicing charge of one job, in dollars
  *   items.<key>     per add-on materialPer1000 ($ per 1,000 sq ft), setupMin, minPer1000 (minutes per 1,000 sq ft),
  *                              tiers (the sq ft bands, ascending; the web sweep has none)
+ *                              ownVisitPrices, addedPrices: set prices, one per tier, that replace the formula (bed weeds only)
  *
  * NOT editable, whatever the row says: maxPerYear, minDaysApart, requiresGrassTrack, limitProduct (label and owner
  * rulings), serviceKey, name, category, areaLabel (identity). The admin PUT refuses a row that names one; the sync
@@ -32,7 +33,9 @@ const BOUNDS = Object.freeze({
   minPer1000: [0, 120],
 });
 const TIER_BOUNDS = Object.freeze({ min: 100, max: 100000, count: 6 });
-const ITEM_FIELDS = ['materialPer1000', 'setupMin', 'minPer1000', 'tiers'];
+const PRICE_FIELDS = ['ownVisitPrices', 'addedPrices'];
+const PRICE_MAX = 5000;
+const ITEM_FIELDS = ['materialPer1000', 'setupMin', 'minPer1000', 'tiers', ...PRICE_FIELDS];
 
 const isPlain = (value) => value !== null && typeof value === 'object' && !Array.isArray(value);
 const isNum = (value) => typeof value === 'number' && Number.isFinite(value);
@@ -46,6 +49,21 @@ function checkTiers(key, tiers, errors) {
   }
 }
 
+const isPriceList = (value, count) => Array.isArray(value) && value.length === count && value.every((price) => isNum(price) && price > 0 && price <= PRICE_MAX);
+
+// A set price is read by the tier it belongs to, so the two lists always have one price for each tier of the same row.
+function checkPrices(key, item, strict, errors) {
+  const defaults = DEFAULTS.items[key];
+  const tiers = Array.isArray(item.tiers) ? item.tiers : defaults.tiers;
+  for (const field of PRICE_FIELDS) {
+    if (!defaults[field]) {
+      if (item[field] !== undefined && strict) errors.push(`items.${key} has no set prices`);
+    } else if (!isPriceList(item[field] === undefined ? defaults[field] : item[field], tiers.length)) {
+      errors.push(`items.${key}.${field} must be ${tiers.length} prices up to ${PRICE_MAX}, one for each size`);
+    }
+  }
+}
+
 function checkItem(key, item, strict, errors) {
   if (!isPlain(item)) { errors.push(`items.${key} must be an object`); return; }
   for (const field of Object.keys(item)) {
@@ -56,6 +74,7 @@ function checkItem(key, item, strict, errors) {
       errors.push(`items.${key}.${field} must be a number from ${BOUNDS[field][0]} to ${BOUNDS[field][1]}`);
     }
   }
+  checkPrices(key, item, strict, errors);
   if (item.tiers === undefined) return;
   if (DEFAULTS.items[key].tiers !== null) checkTiers(key, item.tiers, errors);
   else if (strict) errors.push(`items.${key} has no area tiers`);
@@ -86,12 +105,15 @@ function normalizeAreaAddOnPricingConfig(data, { strict = true } = {}) {
   return { ok: true, value: { targetMargin: data.targetMargin, adminPerJob: data.adminPerJob, items } };
 }
 
+// The set prices of an add-on that has them, as fresh lists; {} for one priced by the formula.
+const setPrices = (item) => (item.ownVisitPrices ? { ownVisitPrices: [...item.ownVisitPrices], addedPrices: [...item.addedPrices] } : {});
+
 // AREA_ADDONS back onto the in-code defaults (in place: every module holds this object).
 function rebaseAreaAddOns(target = AREA_ADDONS) {
   target.targetMargin = DEFAULTS.targetMargin;
   target.adminPerJob = DEFAULTS.adminPerJob;
   for (const [key, defaults] of Object.entries(DEFAULTS.items)) {
-    Object.assign(target.items[key], { materialPer1000: defaults.materialPer1000, setupMin: defaults.setupMin, minPer1000: defaults.minPer1000, tiers: defaults.tiers ? [...defaults.tiers] : null });
+    Object.assign(target.items[key], { materialPer1000: defaults.materialPer1000, setupMin: defaults.setupMin, minPer1000: defaults.minPer1000, tiers: defaults.tiers ? [...defaults.tiers] : null }, setPrices(defaults));
   }
 }
 
@@ -110,8 +132,8 @@ function applyAreaAddOnPricingConfig(row, target = AREA_ADDONS) {
   for (const [key, item] of Object.entries(items)) {
     for (const field of ITEM_FIELDS) {
       if (item[field] === undefined) continue;
-      if (field === 'tiers' && DEFAULTS.items[key].tiers === null) continue;
-      target.items[key][field] = field === 'tiers' ? [...item[field]] : item[field];
+      if (['tiers', ...PRICE_FIELDS].includes(field) && !DEFAULTS.items[key][field]) continue;
+      target.items[key][field] = Array.isArray(item[field]) ? [...item[field]] : item[field];
     }
   }
   return { applied: true };
@@ -144,7 +166,8 @@ function effectiveLiveTiers(addOnKey, liveTiers) {
 
 function areaAddOnKnobsFor(addOnKey, replay = null) {
   const cfg = AREA_ADDONS.items[addOnKey];
-  const stored = replay && isPlain(replay.items) && isPlain(replay.items[addOnKey]) ? replay.items[addOnKey] : {};
+  const storedHere = Boolean(replay && isPlain(replay.items) && isPlain(replay.items[addOnKey]));
+  const stored = storedHere ? replay.items[addOnKey] : {};
   const num = (field, value, live) => (inBounds(field, value) ? value : live);
   const tiers = cfg.tiers && Array.isArray(stored.tiers) && stored.tiers.length && stored.tiers.every((t) => isNum(t) && t > 0)
     ? [...stored.tiers]
@@ -159,6 +182,8 @@ function areaAddOnKnobsFor(addOnKey, replay = null) {
     setupMin: num('setupMin', stored.setupMin, cfg.setupMin),
     minPer1000: num('minPer1000', stored.minPer1000, cfg.minPer1000),
     tiers,
+    // A quote saved before the set prices was priced by the formula, and replays by it.
+    ...setPrices(storedHere ? stored : cfg),
   };
 }
 
@@ -168,7 +193,7 @@ function defaultAreaAddOnPricingData() {
     targetMargin: DEFAULTS.targetMargin,
     adminPerJob: DEFAULTS.adminPerJob,
     items: Object.fromEntries(Object.entries(DEFAULTS.items).map(([key, item]) => [key, {
-      materialPer1000: item.materialPer1000, setupMin: item.setupMin, minPer1000: item.minPer1000, ...(item.tiers ? { tiers: [...item.tiers] } : {}),
+      materialPer1000: item.materialPer1000, setupMin: item.setupMin, minPer1000: item.minPer1000, ...(item.tiers ? { tiers: [...item.tiers] } : {}), ...setPrices(item),
     }])),
   };
 }
