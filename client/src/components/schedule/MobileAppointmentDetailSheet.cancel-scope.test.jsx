@@ -109,10 +109,10 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
     // Quick Move is offered on today's visits only.
     const today = new Date().toLocaleDateString('en-CA', { timeZone: 'America/New_York' });
     render(<MobileAppointmentDetailSheet service={{ ...baseService, scheduledDate: today }} onClose={onClose} onRescheduled={onRescheduled} />);
-    fireEvent.click(screen.getByText('Quick Move Appointment'));
+    fireEvent.click(screen.getByText('Move'));
     fireEvent.click(screen.getByRole('button', { name: 'Dismiss Quick Move' }));
     expect(onClose).not.toHaveBeenCalled();
-    fireEvent.click(screen.getByText('Quick Move Appointment'));
+    fireEvent.click(screen.getByText('Move'));
     fireEvent.click(screen.getByRole('button', { name: 'Move, not texted' }));
     expect(onRescheduled).toHaveBeenCalledTimes(1);
     expect(screen.getByText('Quick Move sheet')).toBeTruthy();
@@ -131,7 +131,7 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
       />,
     );
 
-    fireEvent.click(screen.getByText('Quick Move Appointment'));
+    fireEvent.click(screen.getByText('Move'));
     fireEvent.keyDown(document, { key: 'Escape' });
     expect(onClose).not.toHaveBeenCalled();
     expect(screen.getByText('Quick Move sheet')).toBeTruthy();
@@ -140,11 +140,11 @@ describe('MobileAppointmentDetailSheet cancel scope', () => {
   it('a technician login gets no Edit or Book next (both save through admin-only routes)', () => {
     const { unmount } = render(<MobileAppointmentDetailSheet service={baseService} onClose={() => {}} />);
     expect(screen.getByLabelText('Edit appointment')).toBeTruthy();
-    expect(screen.getByText('Book next appointment')).toBeTruthy();
+    expect(screen.getByText('Book next')).toBeTruthy();
     unmount();
     render(<MobileAppointmentDetailSheet service={baseService} adminActions={false} onClose={() => {}} />);
     expect(screen.queryByLabelText('Edit appointment')).toBeNull();
-    expect(screen.queryByText('Book next appointment')).toBeNull();
+    expect(screen.queryByText('Book next')).toBeNull();
   });
 
   it('offers the three scopes on a recurring visit and defaults to this_only', async () => {

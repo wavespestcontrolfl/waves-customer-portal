@@ -3,35 +3,31 @@
 // It shows no product amount and no rate: amounts live on the Job tab only, under the Job tab's own
 // withhold rules (blocked plan, no rig carrier rate, unverified label, spray-check hold). A protocol line
 // shows its server `description` (the Job tab's line-text rule: no rate, no price), never `raw`.
-import { AlertTriangle, Camera, ClipboardList, Leaf, RefreshCw } from 'lucide-react';
 import { moaText } from '../../lib/moa-text';
-import { Button, Badge, cn } from '../ui';
+import { ActionFeedback, Button, Badge, cn } from '../ui';
 import { isPlanProblem, useProductWarnings } from '../ProductWarnings';
 
 function fmtNumber(value, suffix = '') {
-  if (value == null || value === '') return '—';
+  if (value == null || value === '') return 'Unknown';
   const n = Number(value);
   if (!Number.isFinite(n)) return String(value);
   return `${n.toLocaleString(undefined, { maximumFractionDigits: 3 })}${suffix}`;
 }
 
-function Field({ label, value }) {
+function Field({ label, value, empty = 'Unknown' }) {
   return (
     <div className="min-w-0">
       <div className="text-14 font-medium text-ink-tertiary mb-0.5">{label}</div>
-      <div className="text-14 text-zinc-900 break-words">{value || '—'}</div>
+      <div className="text-14 text-zinc-900 break-words">{value || empty}</div>
     </div>
   );
 }
 
-function PlanCard({ icon: Icon, title, children, right }) {
+function PlanCard({ title, children, right }) {
   return (
     <section className="bg-white border-hairline border-zinc-200 rounded-md">
-      <div className="min-h-11 px-4 border-b-hairline border-zinc-200 flex items-center justify-between gap-3">
-        <div className="flex items-center gap-2 min-w-0">
-          <Icon size={16} strokeWidth={1.75} className="text-zinc-700 flex-shrink-0" />
-          <h3 className="text-14 font-medium text-zinc-900">{title}</h3>
-        </div>
+      <div className="min-h-11 px-4 py-2 border-b-hairline border-zinc-200 flex items-center justify-between gap-3">
+        <h3 className="min-w-0 text-14 font-medium text-zinc-900">{title}</h3>
         {right}
       </div>
       <div className="p-4">{children}</div>
@@ -90,25 +86,24 @@ function LawnFacts({ plan, onRefresh }) {
   return (
     <>
       <PlanCard
-        icon={Leaf}
         title="Lawn facts"
-        right={<Button size="sm" className="gap-2" onClick={onRefresh}><RefreshCw size={14} aria-hidden />Refresh</Button>}
+        right={<Button size="sm" onClick={onRefresh}>Refresh</Button>}
       >
         <div className="grid grid-cols-2 gap-3">
           <Field label="Track" value={gate.trackName || gate.trackKey} />
-          <Field label="Month / Visit" value={`${gate.month || '—'} / ${gate.visit || '—'}`} />
-          <Field label="Lawn Area" value={gate.lawnSqft ? `${Number(gate.lawnSqft).toLocaleString()} sq ft` : '—'} />
+          <Field label="Month" value={[gate.month, gate.visit && `visit ${gate.visit}`].filter(Boolean).join(', ')} />
+          <Field label="Lawn area" value={gate.lawnSqft ? `${Number(gate.lawnSqft).toLocaleString()} sq ft` : ''} />
           <Field label="Municipality" value={gate.municipality || gate.county} />
           <Field label="Ordinance" value={gate.ordinanceStatus} />
           <Field label="Carrier" value={fmtNumber(plan.mixCalculator?.carrierGalPer1000, ' gal/1K')} />
         </div>
       </PlanCard>
-      <PlanCard icon={AlertTriangle} title="Nitrogen budget">
+      <PlanCard title="Nitrogen budget">
         <div className="grid grid-cols-2 gap-3">
           <Field label="Annual N" value={`${fmtNumber(annualN.used)} used / ${fmtNumber(annualN.limit)} limit`} />
-          <Field label="Projected N" value={`${fmtNumber(annualN.projected)} (${annualN.status || '—'})`} />
-          <Field label="N Remaining" value={fmtNumber(annualN.remainingAfterVisit)} />
-          <Field label="N Ledger" value={`${fmtNumber(annualN.ledgerEntries)} entries`} />
+          <Field label="Projected N" value={`${fmtNumber(annualN.projected)}${annualN.status ? ` (${annualN.status})` : ''}`} />
+          <Field label="N remaining" value={fmtNumber(annualN.remainingAfterVisit)} />
+          <Field label="N ledger" value={`${fmtNumber(annualN.ledgerEntries)} entries`} />
         </div>
         <div className="grid grid-cols-3 gap-2 mt-4">
           {[['N / 1K', nutrients.nPer1000], ['P / 1K', nutrients.pPer1000], ['K / 1K', nutrients.kPer1000]].map(([label, value]) => (
@@ -137,7 +132,7 @@ function PlanNotices({ items, ...props }) {
 
 export default function LawnPlanTab({ plan, loading, error, onRefresh, jobTab }) {
   if (error) {
-    return <NoticeList title="Plan unavailable" tone="alert" items={[{ code: 'load_failed', message: error }]} />;
+    return <ActionFeedback error className="mb-4">Could not load the plan.</ActionFeedback>;
   }
   if (!plan) {
     return <div className="p-6 text-14 text-ink-secondary text-center">{loading ? 'Loading plan…' : 'Plan unavailable right now.'}</div>;
@@ -158,7 +153,7 @@ export default function LawnPlanTab({ plan, loading, error, onRefresh, jobTab })
       {/* A NoticeList with no items renders nothing. */}
       <PlanNotices title="Blocks" tone="alert" items={blocks} />
       <PlanNotices title="Warnings" tone="warning" items={warnings} />
-      <PlanCard icon={ClipboardList} title="Protocol lines">
+      <PlanCard title="Protocol lines">
         <div className="text-14 text-ink-secondary leading-snug mb-3">{plan.protocol?.objectiveDescription || 'No protocol objective available.'}</div>
         <div className="space-y-2">
           {[...base, ...conditional].map((item, idx) => (
@@ -167,11 +162,11 @@ export default function LawnPlanTab({ plan, loading, error, onRefresh, jobTab })
         </div>
         {AMOUNTS_NOTE[jobTab] && <div className="text-14 text-ink-secondary mt-3">{AMOUNTS_NOTE[jobTab]}</div>}
       </PlanCard>
-      <PlanCard icon={Camera} title="Closeout">
+      <PlanCard title="Closeout">
         <div className="grid grid-cols-1 gap-3">
-          <Field label="Photos" value={(closeout.requiredPhotos || []).join(', ')} />
-          <Field label="Actual Amounts" value={closeout.captureActualProductAmounts ? 'Required' : 'Not required'} />
-          <Field label="Recap" value={closeout.customerRecapPreview} />
+          <Field label="Photos" empty="None" value={(closeout.requiredPhotos || []).join(', ')} />
+          <Field label="Actual amounts" value={closeout.captureActualProductAmounts ? 'Required' : 'Not required'} />
+          <Field label="Recap" empty="None" value={closeout.customerRecapPreview} />
         </div>
       </PlanCard>
     </div>

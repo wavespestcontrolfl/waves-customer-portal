@@ -1,7 +1,6 @@
 // admin-ui-standard: v1
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useMemo, useRef } from "react";
-import { Phone, MessageSquare } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
@@ -36,7 +35,8 @@ import useOutreachPipeline from "./useOutreachPipeline";
 import { reviewSlides } from "./review-slides";
 import { formatETDateOnly } from "../../lib/timezone";
 import { useCustomerSms } from "../../components/admin/customer360/CustomerSmsPanel";
-import { midSentence, requestReason } from "../../lib/requestReason";
+import { requestReason } from "../../lib/requestReason";
+import { loadFailed } from "./reviewsLoadFailed";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
@@ -52,11 +52,7 @@ function adminFetch(path, options = {}) {
       try {
         data = JSON.parse(text);
       } catch {
-        throw new Error(
-          r.ok
-            ? "Unexpected non-JSON response from server"
-            : requestReason("", r.status, options.method),
-        );
+        throw new Error(requestReason("", r.status, options.method));
       }
     }
     if (!r.ok) throw new Error(requestReason(data.error, r.status, options.method));
@@ -323,21 +319,25 @@ function calcScore(sentiment, daysAgo, revenue, askCount, svcType) {
 // enrollment and every step-runner deferral) rendered the same way the
 // completion panel explains it: reason, planned/next time, owner action.
 const DECISION_LABELS = {
-  smart_window: "Day-0 ask at the smart send window",
-  after_report: "Day-0 ask about 10 minutes after the report text",
-  operator_timing: "Day-0 ask at the time chosen on the completion panel",
-  customer_requested: "Customer asked for the link: next cadence tick",
-  immediate: "First touch sending now",
-  opener_in_flight: "Series final parked until the opener's send settles",
+  smart_window: "First text",
+  after_report: "First text, about 10 minutes after the report text",
+  operator_timing: "First text, at the time staff picked",
+  customer_requested: "Customer asked for the link",
+  immediate: "First text sending now",
+  opener_in_flight: "Last text held until the first one is confirmed",
   follow_up_scheduled: "Follow-up scheduled",
   spacing: "Held: asks in one series go at least 3 days apart",
   ask_unresolved: "Waiting to confirm an earlier review text",
-  ask_lookup_unavailable: "Re-checking earlier review texts",
+  provider_outcome_uncertain: "Waiting to confirm the last text went out",
+  ask_lookup_unavailable: "Checking earlier review texts again",
   send_window: "Held for the 8 AM–8 PM send window",
-  provider_retry: "Provider retry",
+  evening_cutoff: "Held: too late in the evening",
+  results_checkin: "Results check-in scheduled",
+  checkin_reply_hold: "Held: the customer may have answered the check-in",
+  provider_retry: "Could not send yet: trying again",
   customer_lock_held: "Waiting for another review send to finish",
-  send_error_retry: "Send error: retrying",
-  plan_reresolution_unavailable: "Re-checking the visit's cadence plan",
+  send_error_retry: "Send problem: trying again",
+  plan_reresolution_unavailable: "Checking the visit's plan again",
   // Review-ask holds (GATE_REVIEW_ASK_TECH_VOICE, owner rulings 2026-10-01).
   payment_hold: "Held: the customer has an overdue bill or a recent payment reminder",
   ask_dropped_payment_hold: "Ask dropped: payment hold outlasted its 3-day window",
@@ -356,7 +356,7 @@ function holdDetailText(d) {
   const x = d.detail;
   if (!x) return null;
   if (d.reason === "ask_held_repeat") {
-    return `Held text: "${x.heldBody || ""}" repeats step ${Number(x.earlierStep) + 1}: "${x.earlierQuote || ""}"`;
+    return `Held text: "${x.heldBody || ""}" repeats text ${Number(x.earlierStep) + 1}: "${x.earlierQuote || ""}"`;
   }
   if (x.hold) return `Hold: ${HOLD_KIND_TEXT[x.hold] || String(x.hold).replace(/_/g, " ")}${x.heldSince ? ` since ${fmtETWhen(x.heldSince)}` : ""}`;
   return null;
@@ -376,54 +376,41 @@ export function decisionLine(seq, sequencesEnabled) {
   // A stranded claim (null schedule the worker never re-selects) needs a hand
   // whether or not the gate is on — say so first (codex #4140 r6 P2).
   if (seq.stranded)
-    return "Send claim never settled · Owner action: check this cadence";
+    return "It is not known if the last text went out. Check this customer's texts.";
   // The worker skips every run while GATE_REVIEW_SEQUENCES is off — the
   // redemption sweep included — so neither an active row's next tick nor a
   // parked row's re-check is a plan: both are frozen (codex #4140 r5, r13 P2).
   // An UNKNOWN gate state is not a plan either (codex #4140 r15 P2): only a
   // confirmed-on worker earns a "Next" time. Both gates are needed — the
   // cadence cron registers only under the master GATE_CRON_JOBS.
-  // The only action this page offers is the gates: with them on the worker
-  // resumes an active row at its next tick and the sweep redeems (or, after
-  // 24h, clears) a parked one — so say that, not a Stop this page does not
-  // have (codex #4140 r18 P2).
+  // Back on, the worker resumes an active row at its next tick and the sweep redeems
+  // (or, after 24h, clears) a parked one.
   if (sequencesEnabled !== true)
-    return `Paused: cadences are switched off${sequencesEnabled == null ? " or their state could not be read" : ""} · Owner action: switch cadences on${seq.parked ? " (the held last text is then sent or cleared at the next check)" : ""}`;
-  if (seq.sending) return "Sending now · Owner action: none";
+    return `Paused: cadences are switched off${sequencesEnabled == null ? " or their state could not be read" : ""}${seq.parked ? ". Once on, the held last text is sent or cleared" : ""}`;
+  if (seq.sending) return "Sending now";
   // Overdue by more than 7 days: the worker retires the row as stale at its
   // next pickup instead of sending (codex #4140 r24 P2) — no send time exists.
   if (seq.staleRetire)
-    return "Overdue over 7 days: retired as stale at the next tick, nothing sends · Owner action: re-enroll from a completion if a review ask is still wanted";
+    return "More than 7 days late: it will not send. To ask again, ask from a completed visit.";
   // A parked series final (deferred until the opener's send settles) is a
   // durable enrollment the redemption sweep redeems — not "no cadence"
   // (codex #4140 r12 P2). It needs no branch of its own: its stored
   // decision is opener_in_flight with no plannedAt, so it renders below as
-  // "Re-check <tick> · Series final parked… · Owner action: none" — the
-  // tick because the sweep runs on the cadence ticks (nextSendTickAt),
-  // not at the raw park time (codex #4140 r13 P2).
+  // "Checks again <tick> · Last text held…" — the tick because the sweep runs
+  // on the cadence ticks (nextSendTickAt), not at the raw park time (codex #4140 r13 P2).
   const d = seq.decision || {};
-  const label =
-    DECISION_LABELS[d.reason] ||
-    (d.reason ? String(d.reason).replace(/_/g, " ") : "Scheduled");
-  // nextRunAt is when the row becomes ELIGIBLE; the worker runs every 5 minutes
-  // on its offset (:04 ... :59), so the planned send is the next tick the
-  // server computes (nextSendTickAt) — codex #4140 r4.
-  const when =
-    seq.nextSendTickAt || seq.nextRunAt || d.plannedAt || d.nextEvalAt;
-  const whenText = when ? fmtETWhen(when) : null;
-  const owner =
-    d.ownerAction && d.ownerAction !== "none"
-      ? `Owner action: ${d.ownerAction}`
-      : "Owner action: none";
   // A cadence enrolled before the decision column existed has no decision
   // until its next runner update; its next_run_at is a planned send.
   const planned = !!d.plannedAt || !d.reason;
+  // nextRunAt is when the row becomes ELIGIBLE; the worker runs every 5 minutes
+  // on its offset (:04 ... :59), so the planned send is the next tick the
+  // server computes (nextSendTickAt) — codex #4140 r4.
+  const when = [seq.nextSendTickAt, seq.nextRunAt, d.plannedAt, d.nextEvalAt].find(Boolean);
   return [
-    whenText ? `${planned ? "Next" : "Re-check"} ${whenText}` : null,
-    label,
+    when && `${planned ? "Next" : "Checks again"} ${fmtETWhen(when)}`,
+    DECISION_LABELS[d.reason] || (planned ? "Scheduled" : "Waiting"),
     holdDetailText(d),
     capturedRequestText(seq, d),
-    owner,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -568,7 +555,7 @@ const ELIGIBILITY_LABELS = {
   sms_opted_out: "Opted out of review texts",
   sms_suppressed: "Phone on do-not-contact",
   email_preferred: "Customer prefers email (email review requests are turned off)",
-  no_review_channel: "No SMS review channel available",
+  no_review_channel: "Cannot be sent review texts",
   email_disabled: "Email review requests are turned off",
   email_review_requests_disabled: "Email review requests are turned off",
   opted_out: "Opted out of review texts",
@@ -577,12 +564,12 @@ const ELIGIBILITY_LABELS = {
   already_active: "Already in an active cadence",
   already_reviewed: "Already left a review",
   reviewed: "Already left a review",
-  stopped: "Cadence stopped immediately (no reachable contact)",
+  stopped: "Cadence stopped: no way to reach this customer",
   send_in_progress: "Another send to this customer is in progress",
 };
 function eligibilityLabel(reasons = []) {
   if (!reasons.length) return "";
-  return reasons.map((r) => ELIGIBILITY_LABELS[r] || r).join(" · ");
+  return reasons.map((r) => ELIGIBILITY_LABELS[r] || "Cannot be asked").join(" · ");
 }
 
 // ── Shared styles ──
@@ -635,7 +622,7 @@ const searchOutreachCandidates = (text) =>
 
 function PipelineSearchNote({ search, empty }) {
   if (search.error) {
-    return <ActionFeedback error onRetry={search.retry}>Couldn't search all customers: {search.error}</ActionFeedback>;
+    return <ActionFeedback error onRetry={search.retry}>{loadFailed("All customers", search.error)}</ActionFeedback>;
   }
   if (!empty) return null;
   return (
@@ -707,7 +694,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
       })
       .catch((error) => {
         if (request === activityRequest.current) {
-          setActivityError(error?.message || "Activity could not be loaded.");
+          setActivityError(loadFailed("Activity", error?.message));
         }
       });
   }, []);
@@ -722,7 +709,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
       })
       .catch((error) => {
         if (request === analyticsRequest.current) {
-          setAnalyticsError(error?.message || "Analytics could not be loaded.");
+          setAnalyticsError(loadFailed("Scans", error?.message));
         }
       });
   }, []);
@@ -879,15 +866,12 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
           };
         return {
           ok: false,
-          error:
-            ELIGIBILITY_LABELS[r.reason] ||
-            r.reason ||
-            "Could not start cadence",
+          error: ELIGIBILITY_LABELS[r.reason] || "not possible right now",
         };
       } catch (err) {
         return {
           ok: false,
-          error: err?.message || "Could not start cadence",
+          error: err?.message || "not possible right now",
         };
       }
     },
@@ -935,7 +919,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
           showToast(result.message || `Queued for retry: ${c.name}`);
         } else {
           addLog("sms", `Review request sent to ${c.name} (${c.gbpName})`);
-          showToast(`SMS sent to ${c.name}`);
+          showToast(`Text sent to ${c.name}`);
         }
       } else {
         addLog("stage", `Failed to send to ${c.name}: ${result.error}`);
@@ -978,16 +962,12 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
     <div className="text-zinc-900">
       {/* Load banner */}
       {loading && (
-        <Card className="p-[14px] text-ui-body text-zinc-900 mb-[14px]">
-          Loading outreach candidates…
-        </Card>
+        <p className="text-ui-body text-ink-secondary mb-[14px]">Loading…</p>
       )}
       {loadError && (
-        <Card className="p-[14px] text-ui-body text-alert-fg mb-[14px] flex justify-between items-center">
-          {" "}
-          <span>Couldn't load candidates: {loadError}</span>{" "}
-          <Button onClick={loadCandidates}>Retry</Button>{" "}
-        </Card>
+        <ActionFeedback error className="mb-[14px]" onRetry={loadCandidates}>
+          {loadFailed("Customers", loadError)}
+        </ActionFeedback>
       )}
       {/* Pages */}
       {page === "dashboard" && (
@@ -1005,6 +985,7 @@ export default function ReviewVelocityEngine({ view: page = "dashboard", onOpenP
       {page === "pipeline" && (
         <Pipeline
           customers={pipelineList}
+          customersLoaded={!loading && !loadError}
           selectedIds={selectedIds}
           setSelectedIds={setSelectedIds}
           currentFilter={currentFilter}
@@ -1124,16 +1105,9 @@ function Dashboard({
   return (
     <div className="grid gap-[14px]">
       {analyticsError && (
-        <Card
-          role="alert"
-          className="flex flex-wrap items-center justify-between gap-[8px] p-[12px] text-ui-body text-alert-fg"
-        >
-          <span>
-            Scans could not be loaded: {midSentence(analyticsError)}.
-            {analytics ? " Showing the last numbers loaded." : ""}
-          </span>
-          <Button onClick={onRetryAnalytics}>Retry</Button>
-        </Card>
+        <ActionFeedback error onRetry={onRetryAnalytics}>
+          {analyticsError}{analytics ? " Showing the last numbers loaded." : ""}
+        </ActionFeedback>
       )}
       <CompactStatSummary items={[{ label: "To ask", value: queue.length }, ...scanKpis(analytics)]} />
       <ChartsTab path="/admin/reviews/charts" usual="6m" slides={reviewSlides(onSelectLocation)} />
@@ -1152,7 +1126,7 @@ function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
       size="sm"
       className="admin-shell-v2 font-sans"
     >
-      <DialogHeader>
+      <DialogHeader onClose={onCancel} closeDisabled={busy}>
         <DialogTitle>Send review request?</DialogTitle>
       </DialogHeader>
       <DialogBody>
@@ -1180,6 +1154,7 @@ function ConfirmSendSmsDialog({ customer, busy, onCancel, onConfirm }) {
 // ══════════════════════════════════════════════════════════════
 function Pipeline({
   customers,
+  customersLoaded,
   selectedIds,
   setSelectedIds,
   currentFilter,
@@ -1227,7 +1202,7 @@ function Pipeline({
     },
     {
       key: "winback",
-      label: "Win-Back",
+      label: "Win-back",
     },
   ];
   const toggleSel = (id) => {
@@ -1270,7 +1245,7 @@ function Pipeline({
           onChange={(e) => setLocationFilter(e.target.value)}
           className="w-full sm:!w-auto sm:min-w-[160px]"
         >
-          <option value="all">All Locations</option>
+          <option value="all">All locations</option>
           {GBP_LOCATIONS.map((l) => (
             <option key={l.id} value={l.id}>
               {l.name}
@@ -1296,7 +1271,7 @@ function Pipeline({
             {selectedIds.size} selected
           </span>{" "}
           <Button variant="primary" onClick={() => setBatchModal(true)}>
-            Batch Send
+            Batch send
           </Button>{" "}
           <Button variant="ghost" onClick={() => setSelectedIds(new Set())}>Clear</Button>{" "}
         </Card>
@@ -1316,7 +1291,7 @@ function Pipeline({
                 />
               </TH>
               <TH>Customer</TH>
-              <TH>Last Service</TH>
+              <TH>Last service</TH>
               <TH>Asked</TH>
               <TH>Actions</TH>
             </TR>
@@ -1373,7 +1348,7 @@ function Pipeline({
                     )}
                   </TD>
                   <TD className="whitespace-nowrap">
-                    <div className="flex gap-[4px] justify-end">
+                    <div className="flex gap-2 justify-end u-mobile-slider u-action-row">
                       {c.phone && (
                         <Button
                           type="button"
@@ -1403,12 +1378,9 @@ function Pipeline({
                               inform("Call failed: " + err.message);
                             }
                           }}
-                          aria-label="Call via Waves"
-                          title="Call via Waves"
                           variant="row"
-                          className="h-11 w-11 px-0 sm:h-9 sm:w-9"
                         >
-                          <Phone size={12} strokeWidth={1.75} />
+                          Call
                         </Button>
                       )}
                       {c.phone && (
@@ -1421,11 +1393,9 @@ function Pipeline({
                               { layout: "sheet" },
                             );
                           }}
-                          variant="row" aria-label="SMS"
-                          title={`SMS ${c.phoneF || c.phone}`}
-                          className="h-11 w-11 px-0 sm:h-9 sm:w-9"
+                          variant="row"
                         >
-                          <MessageSquare size={12} strokeWidth={1.75} />
+                          Text
                         </Button>
                       )}
                       {/* Send review now — disabled with the reason when the
@@ -1478,7 +1448,7 @@ function Pipeline({
             })}
           </TBody>
         </Table>
-        <PipelineSearchNote search={serverSearch} empty={customers.length === 0} />
+        <PipelineSearchNote search={serverSearch} empty={customersLoaded && customers.length === 0} />
       </div>{" "}
       <ConfirmSendSmsDialog
         customer={confirmSendCust}
@@ -1498,10 +1468,7 @@ function ActivityLogPage({ activityLog, error, onRetry }) {
     <div>
       {" "}
       {error && (
-        <Card className="mb-[14px] flex items-center justify-between gap-3 p-[14px] text-ui-body text-alert-fg">
-          <span>{error}</span>
-          <Button onClick={onRetry}>Retry</Button>
-        </Card>
+        <ActionFeedback error className="mb-[14px]" onRetry={onRetry}>{error}</ActionFeedback>
       )}
       <ActivityList log={activityLog} />{" "}
     </div>
@@ -1598,7 +1565,7 @@ function CustomerDrawer({
     if (c.sequence) {
       showToast(
         c.sequence.parked
-          ? "A cadence is already parked for this customer"
+          ? "A last text is already held for this customer"
           : "Already in an active cadence",
       );
       return;
@@ -1671,7 +1638,7 @@ function CustomerDrawer({
         {/* Send Review Request */}
         <DrawerSection title="Ask">
           {" "}
-          <Card className="p-[12px]">
+          <div>
             {" "}
             <Field label="Template" className="mb-[8px]">
               <Select
@@ -1761,7 +1728,7 @@ function CustomerDrawer({
                 {decisionLine(c.sequence, sequencesEnabled)}
               </div>
             )}
-          </Card>{" "}
+          </div>{" "}
         </DrawerSection>{" "}
       </SheetBody>{" "}
     </Sheet>
@@ -1854,7 +1821,7 @@ function BatchModal({
       size="sm"
       className="admin-shell-v2 font-sans"
     >
-      <DialogHeader>
+      <DialogHeader onClose={onClose} closeDisabled={sending}>
         <DialogTitle>Batch send review requests</DialogTitle>
       </DialogHeader>
       <DialogBody>

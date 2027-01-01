@@ -140,13 +140,13 @@ function renderNew() {
 }
 
 async function lookUp() {
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
   await screen.findByRole("region", { name: "Property lookup results" });
 }
 
 async function generate() {
   const before = calculateBodies().length;
-  fireEvent.click(screen.getByRole("button", { name: /^(Generate Estimate|Regenerate)$/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^(Generate|Regenerate)$/ }));
   await waitFor(() => expect(calculateBodies().length).toBe(before + 1));
   return calculateBodies()[before];
 }
@@ -219,7 +219,7 @@ describe("what the calculate request carries", () => {
     };
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-misting-estimate" /></MemoryRouter>);
     expect(await toggle()).toBeChecked();
-    expect(screen.getByTestId("misting-unavailable")).toHaveTextContent("not enabled on this server");
+    expect(screen.getByTestId("misting-unavailable")).toHaveTextContent("The misting system is switched off for now.");
     expect(screen.getByLabelText("Nozzles")).toHaveValue(24);
     const body = await generate();
     expect(body.selectedServices).toEqual(["PEST", "MOSQUITO_MISTING"]);
@@ -272,7 +272,7 @@ describe("what the calculate request carries", () => {
     renderNew();
     expect(screen.getByText("Select at least one service to see pricing")).toBeInTheDocument();
     fireEvent.click(await toggle());
-    expect(screen.getByText(/1 recurring\/manual \+ 0 one-time selected/)).toBeInTheDocument();
+    expect(screen.getByText(/^1 recurring selected$/)).toBeInTheDocument();
   });
 });
 

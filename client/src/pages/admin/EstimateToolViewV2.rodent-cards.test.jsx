@@ -50,9 +50,9 @@ describe("EstimateToolViewV2 rodent cards", () => {
       </MemoryRouter>,
     );
 
-    const trappingTitle = await screen.findByText("Trapping & Removal");
+    const trappingTitle = await screen.findByText("Trapping & removal");
     const trappingCard = trappingTitle.closest("div.rounded-xs");
-    const exclusionTitle = screen.getByText("Exclusion & Guarantee");
+    const exclusionTitle = screen.getByText("Exclusion & guarantee");
     const exclusionCard = exclusionTitle.closest("div.rounded-xs");
 
     expect(trappingCard).not.toBeNull();

@@ -37,3 +37,11 @@ export function rankingsHeadline({ firstPage, total, up, down }) {
   if (down >= 5 && down >= up * 1.5) return { say: "More searches fell than rose", sub: `Google rankings, ${count(down)} down and ${count(up)} up this week`, bad: true };
   return { say: `${count(firstPage)} of ${count(total)} searches are on page one`, sub: "Google rankings by search" };
 }
+
+// `first` and `last` are the oldest and newest link counts on the line.
+export function linksHeadline({ first, last, since }) {
+  const change = changePct(last, first);
+  const sub = `Links to our site since ${since}`;
+  if (change !== null) return { say: movedWords("Links", change), sub };
+  return { say: first === last ? `Links held at ${count(last)}` : `Links went from ${count(first)} to ${count(last)}`, sub };
+}

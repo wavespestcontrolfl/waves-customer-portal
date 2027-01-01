@@ -89,7 +89,7 @@ it("follows ?status= when the bell link navigates to the already-mounted page (c
   await waitFor(() => expect(listPaths.at(-1)).toContain("status=signed"));
 });
 
-it("a tab click clears the stale ?status= so the SAME bell link works again (codex #4842 r2 P2)", async () => {
+it("picking a status clears the stale ?status= so the SAME bell link works again (codex #4842 r2 P2)", async () => {
   function GoToSigned() {
     const navigate = useNavigate();
     return <button type="button" onClick={() => navigate("/admin/contracts?tab=requests&status=signed")}>open bell link</button>;
@@ -102,7 +102,8 @@ it("a tab click clears the stale ?status= so the SAME bell link works again (cod
   );
   await screen.findByText("Annual agreement");
   expect(listPaths.at(-1)).toContain("status=signed");
-  fireEvent.click(screen.getByRole("button", { name: /^Open/ }));
+  fireEvent.click(screen.getByRole("button", { name: /^Filters/ }));
+  fireEvent.change(screen.getByLabelText("Status"), { target: { value: "open" } });
   await waitFor(() => expect(listPaths.at(-1)).toContain("status=open"));
   fireEvent.click(screen.getByRole("button", { name: "open bell link" }));
   await waitFor(() => expect(listPaths.at(-1)).toContain("status=signed"));
@@ -180,7 +181,10 @@ it("a signed row offers the executed PDF (countersigned or not), fetched with ad
     // Signed but not yet countersigned: the executed copy is offered too.
     const signedPdfBtn = within(rowFor("Annual agreement")).getByRole("button", { name: /signed pdf/i });
     expect(signedPdfBtn).toBeInTheDocument();
-    expect(signedPdfBtn).toHaveClass("ui-btn-primary");
+    // Countersign is the next step on this row, so it is the yellow one.
+    expect(signedPdfBtn).not.toHaveClass("ui-btn-primary");
+    expect(within(rowFor("Annual agreement")).getByRole("button", { name: "Countersign" })).toHaveClass("ui-btn-primary");
+    expect(within(rowFor("Countersigned annual")).getByRole("button", { name: "Signed PDF" })).toHaveClass("ui-btn-primary");
     fireEvent.click(within(rowFor("Countersigned annual")).getByRole("button", { name: /signed pdf/i }));
     await waitFor(() => expect(tab.location.href).toBe("blob:signed-pdf"));
     expect(adminFetch).toHaveBeenCalledWith("/admin/contracts/done/pdf");

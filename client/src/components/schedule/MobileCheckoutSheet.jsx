@@ -30,7 +30,7 @@ import { Button, buttonStyles, Dialog, DialogBody, DialogFooter, DialogHeader, D
 import { createPortal } from 'react-dom';
 import { stackDiscounts, percentageDiscountDollars, stackGroupConflict } from '../../lib/discountStack';
 import { useDiscountStackingState, ensureStackingFresh } from '../../hooks/useDiscountStacking';
-import { X, Tag } from 'lucide-react';
+import { X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import MobileServicePickerSheet from './MobileServicePickerSheet';
 import MobileItemDiscountPickerSheet from './MobileItemDiscountPickerSheet';
@@ -77,11 +77,8 @@ function CheckoutPrimaryServiceRow({ canEdit, onEditServiceLine, service, baseSe
   const content = (
     <>
       <div className="flex-1 min-w-0 pr-2">
-        <div className="flex items-center gap-1.5">
-          <span className={`font-medium break-words ${canEdit && onEditServiceLine ? 'visit-sheet-link' : 'text-inherit'}`} style={{ fontSize: 15 }}>
-            {baseServiceLabel}
-          </span>
-          {canEdit && onEditServiceLine && <Tag size={14} className="visit-sheet-muted shrink-0" strokeWidth={1.5} />}
+        <div className={`font-medium break-words ${canEdit && onEditServiceLine ? 'visit-sheet-link' : 'text-inherit'}`} style={{ fontSize: 15 }}>
+          {baseServiceLabel}
         </div>
         <div className="visit-sheet-muted break-words" style={{ fontSize: 14, marginTop: 2 }}>
           {billingSubtitle}
@@ -1026,11 +1023,8 @@ export default function MobileCheckoutSheet({
               className="flex items-start justify-between gap-3 py-4 border-b border-hairline border-[var(--sheet-border)]"
             >
               <div className="flex-1 min-w-0 pr-2">
-                <div className="flex items-center gap-1.5">
-                  <span className="font-medium visit-sheet-link break-words" style={{ fontSize: 15 }}>
-                    {addon.serviceName || 'Service add-on'}
-                  </span>
-                  <Tag size={14} className="visit-sheet-muted shrink-0" strokeWidth={1.5} />
+                <div className="font-medium visit-sheet-link break-words" style={{ fontSize: 15 }}>
+                  {addon.serviceName || 'Service add-on'}
                 </div>
                 <div className="visit-sheet-muted break-words" style={{ fontSize: 14, marginTop: 2 }}>
                   Included with appointment
@@ -1051,14 +1045,8 @@ export default function MobileCheckoutSheet({
                 className="flex items-center justify-between gap-3 py-4 border-b border-hairline border-[var(--sheet-border)]"
               >
                 <div className="flex-1 min-w-0 pr-2">
-                  <div className="flex items-center gap-1.5">
-                    <span
-                      className="font-medium visit-sheet-link break-words"
-                      style={{ fontSize: 15 }}
-                    >
-                      {e.description}
-                    </span>
-                    <Tag size={14} className="visit-sheet-muted shrink-0" strokeWidth={1.5} />
+                  <div className="font-medium visit-sheet-link break-words" style={{ fontSize: 15 }}>
+                    {e.description}
                   </div>
                 </div>
                 <div className="u-nums text-inherit font-medium shrink-0" style={{ fontSize: 15 }}>
