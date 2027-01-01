@@ -59,7 +59,7 @@ describe('warnings never fold', () => {
     });
     const cancel = card({ action: 'cancel', also: ['The plan may add a make-up visit at the end'], notifies_customer: true });
     expect(cancel).toMatchObject({ title: 'Cancel both for Sam Rivera?', button: 'Cancel both' });
-    expect(said(cancel)).toMatch(/Sam gets a message about both, in one text/);
+    expect(said(cancel)).toMatch(/Sam gets a message about both/);
     expect(said(cancel)).toMatch(/make-up visit/);
   });
 

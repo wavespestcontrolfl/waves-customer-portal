@@ -375,7 +375,7 @@ WORDS.change_linked_visits = ({ preview: card }) => {
   return {
     title: `${cancel ? 'Cancel' : 'Move'} ${all} for ${card.customer_name}?`,
     rows: card.jobs.map((job) => ({ label: job.service, value: where(job) })),
-    lines: [card.texts ? `${first(card.customer_name)} gets a message about ${all}, in one text. A job that texts someone else gets its own.` : `No text goes to ${first(card.customer_name)}.`, !cancel && card.plan && 'Only these visits move. Later visits of the plan stay.'],
+    lines: [card.texts ? `${first(card.customer_name)} gets a message about ${all}. A job that tells someone else gets its own.` : `No text goes to ${first(card.customer_name)}.`, !cancel && card.plan && 'Only these visits move. Later visits of the plan stay.'],
     warnings: (card.overlaps || []).map((text) => `${text}. The move still saves.`),
     button: `${cancel ? 'Cancel' : 'Move'} ${all}`, done: cancel ? 'The visits are canceled.' : 'The visits are moved.',
     not_done: cancel ? 'Nothing was canceled.' : 'Nothing moved.', says: ['contact', (card.overlaps || []).length && 'overlap'],

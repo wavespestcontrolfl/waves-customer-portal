@@ -164,7 +164,7 @@ postgres('cancelling linked jobs together', () => {
       expect([await statuses(lawn, pest), mockTexts]).toEqual([['confirmed', 'confirmed'], []]);
       await trx('invoices').where({ scheduled_service_id: pest.id }).del();
       const card = await run();
-      expect(cardLines(card).map((line) => line.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^Cancels Lawn Care /), expect.stringMatching(/^Cancels Pest Control /), expect.stringMatching(/^One text tells/)]));
+      expect(cardLines(card).map((line) => line.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^Cancels Lawn Care /), expect.stringMatching(/^Cancels Pest Control /), expect.stringMatching(/^One message tells/)]));
       expect(await statuses(lawn, pest)).toEqual(['confirmed', 'confirmed']);
       expect(await run({ confirmed: true, _verified_linked_version: card._version })).toMatchObject({ success: true });
       expect(await statuses(lawn, pest)).toEqual(['cancelled', 'cancelled']);

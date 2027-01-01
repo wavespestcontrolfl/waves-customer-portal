@@ -171,11 +171,12 @@ async function planCancel(input, staff, offer) {
   const texts = input.text_customer !== false;
   const jobs = offer.jobs.map((job) => ({ id: job.id, service: job.service, start: job.start, place: job.place || null }));
   // The bar's own rule for a visit it may cancel without listing anything more (cardCancelRefusals).
-  const notPlain = async (conn) => {
-    for (const job of jobs) if ((await computeCancelAppointmentImpact(job.id, { conn })).card_cancel_refusals.length) return job;
+  const piCache = new Map();
+  const notPlain = async (more) => {
+    for (const job of jobs) if ((await computeCancelAppointmentImpact(job.id, { piCache, ...more })).card_cancel_refusals.length) return job;
     return null;
   };
-  const held = await notPlain(db);
+  const held = await notPlain();
   if (held) return { card: refusal(`${held.service} ${NOT_PLAIN}, so they can't be canceled together here. Nothing was changed. Cancel them on the Schedule: open the visit, Cancel, then the button for ${howMany(jobs)}.`, 'cancel_on_schedule') };
   const rows = await db('scheduled_services').whereIn('id', ids(jobs));
   const mayAdd = rows.some(require('../recurring-series-cancel-reseed').cancelMayReseedPlan);
@@ -185,7 +186,8 @@ async function planCancel(input, staff, offer) {
     run: async () => {
       const { notice } = await require('../linked-visits-cancel').cancelTogether(staff, input.appointment_id, {
         stamp: offer.stamp, notifyCustomer: texts, waiveFeeFor: [], notes: `Cancelled via Intelligence Bar${input.reason ? `: ${input.reason}` : ''}`,
-        stillTrue: async (trx) => !(await notPlain(trx)),
+        // With the jobs locked Stripe is not asked: a bill made since is a change, also when it can't be read.
+        stillTrue: (trx) => notPlain({ conn: trx, piCacheOnly: true }).then((job) => !job, () => false),
       });
       return { warnings: [], ...notice };
     },
@@ -238,7 +240,7 @@ async function executeLinkedVisitsTool(toolName, input = {}, actionContext = {})
 }
 
 const textLine = ({ texts, action }) => (texts
-  ? `One text tells the customer about every job${action === 'cancel' ? ' canceled' : ' moved'}. A job that texts someone else gets its own`
+  ? `One message tells the customer about every job${action === 'cancel' ? ' canceled' : ' moved'}. A job that tells someone else gets its own`
   : 'No text goes to the customer');
 
 /** What the card says will happen (authorization-contract.js OWN_CARD_LINES). */
