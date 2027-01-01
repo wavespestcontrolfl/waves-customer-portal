@@ -742,7 +742,7 @@ async function sendAppointmentReminderEmail(args = {}) {
   return sendReminderVariant({ ...args, dayOnly: false });
 }
 
-async function sendTechEnRouteEmail({ customerId, scheduledServiceId, techName, etaMinutes, trackUrl, idempotencyKey } = {}) {
+async function sendTechEnRouteEmail({ customerId, scheduledServiceId, techName, etaMinutes, trackUrl, idempotencyKey, skipOptedOutHolderFallback } = {}) {
   const eta = Number.parseInt(etaMinutes, 10);
   return sendTemplate({
     customerId,
@@ -757,6 +757,7 @@ async function sendTechEnRouteEmail({ customerId, scheduledServiceId, techName, 
     idempotencyKey: idempotencyKey || `appointment.en_route:${scheduledServiceId || customerId}`,
     categories: ['appointment_en_route'],
     triggerEventId: `appointment.en_route:${scheduledServiceId || customerId}`,
+    skipOptedOutHolderFallback,
     metadata: { scheduled_service_id: scheduledServiceId || null },
   });
 }
@@ -770,7 +771,7 @@ async function sendTechEnRouteEmail({ customerId, scheduledServiceId, techName, 
 // (`<scheduled_service_id>:<date>`): live rescheduling reuses the row, so a
 // key on the id alone would dedupe the next genuine arrival against the
 // previous one's email.
-async function sendTechArrivedEmail({ customerId, scheduledServiceId, techName, occurrence, idempotencyKey } = {}) {
+async function sendTechArrivedEmail({ customerId, scheduledServiceId, techName, occurrence, idempotencyKey, skipOptedOutHolderFallback } = {}) {
   // Same stamped-label override as the confirmation/reminder emails — the
   // template's Property row must name where the tech actually arrived.
   const stampedLabel = await stampedPropertyLabel(scheduledServiceId);
@@ -787,6 +788,7 @@ async function sendTechArrivedEmail({ customerId, scheduledServiceId, techName, 
     idempotencyKey: idempotencyKey || eventId,
     categories: ['appointment_tech_arrived'],
     triggerEventId: eventId,
+    skipOptedOutHolderFallback,
     metadata: { scheduled_service_id: scheduledServiceId || null },
   });
 }
