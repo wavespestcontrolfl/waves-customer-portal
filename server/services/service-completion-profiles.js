@@ -634,6 +634,35 @@ async function resolveCompletionProfileForScheduledService(scheduledService = {}
   const profile = service?.service_key
     ? await profileByServiceKey(service.service_key, knex, { strict })
     : null;
+  return profileOrDefault(profile, service, scheduledService);
+}
+
+/**
+ * `resolveOne` (resolveCompletionProfileForScheduledService) for a whole list, in two lookups: `rows` => (row) => Promise<profile>.
+ * A row with no service_id, or whose service is not in the catalog, goes to `resolveOne`, and so does every row if the
+ * list could not be read.
+ */
+async function completionProfileReader(rows, resolveOne, knex = db) {
+  const ids = [...new Set(rows.map((row) => row.service_id).filter(Boolean))];
+  const ofList = (...columns) => knex('services').whereIn('id', ids).select(columns);
+  let read = [[], []];
+  try {
+    if (ids.length) {
+      read = await Promise.all([
+        ofList('id', ...SERVICE_IDENTITY_COLUMNS),
+        knex('service_completion_profiles').whereIn('service_key', ofList('service_key')).where({ active: true }),
+      ]);
+    }
+  } catch { /* each visit by itself */ }
+  const serviceById = new Map(read[0].map((service) => [String(service.id), service]));
+  const profileByKey = new Map(read[1].map((profile) => [profile.service_key, profile]));
+  return async (row) => {
+    const service = serviceById.get(String(row.service_id));
+    return service ? profileOrDefault(profileByKey.get(service.service_key), service, row) : resolveOne(row);
+  };
+}
+
+function profileOrDefault(profile, service, scheduledService) {
   if (profile) return serializeProfile(profile);
 
   return {
@@ -781,6 +810,7 @@ function resolveCompletionDeliveryPosture({
 
 module.exports = {
   resolveCompletionProfileForScheduledService,
+  completionProfileReader,
   // Rename-bridge candidate expansion (append/strip " Service", paren
   // insert/strip, foam legacy aliases) — the ONE place label→catalog
   // bridging lives; call-booking resolution reuses it (codex #3484 P1).

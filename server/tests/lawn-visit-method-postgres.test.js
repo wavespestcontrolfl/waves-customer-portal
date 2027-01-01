@@ -62,6 +62,53 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await sized(visit('Quarterly Pest Control Service'))).toMatchObject({ groundSqFt: 2150, perimeterFt: 231 });
   });
 
+  const TERMITE = 'Termite Bait Station Service';
+  const station = (customerId, number, extra = {}) => trx('termite_stations').insert({ customer_id: customerId, program: 'termite', station_number: number, geometry_image: '{}',
+    created_at: '2039-01-01T12:00:00Z', ...extra });
+
+  test('a termite check counts the stations on the home map, never the rodent or retired ones', async () => {
+    const { customerId, visit } = await home({ lookup: LOOKUP });
+    for (const number of [1, 2, 3]) await station(customerId, number);
+    await station(customerId, 4, { is_active: false, retired_at: '2039-06-01T12:00:00Z' });
+    await station(customerId, 5, { program: 'rodent' });
+    const row = visit(TERMITE);
+    expect((await sized(row)).termiteStations).toBe(3);
+    expect(plannedWorkMinutes({ ...row, preserveCapacity: true })).toBe(15);
+  });
+
+  test('with no map, a termite check counts one station every 20 feet of wall', async () => {
+    const { visit } = await home({ lookup: LOOKUP });
+    const row = visit(TERMITE);
+    expect((await sized(row)).termiteStations).toBe(13); // (231 + 12) / 20
+    expect(plannedWorkMinutes({ ...row, preserveCapacity: true })).toBe(65);
+  });
+
+  test('with no wall measured, a termite check works the wall out from the ground floor, as the quote does', async () => {
+    const { visit } = await home({ lookup: { ...LOOKUP, record: { ...LOOKUP.record, _countyWalls: undefined } } });
+    expect((await sized(visit(TERMITE))).termiteStations).toBe(13); // 232 ft
+  });
+
+  test('another property of the customer never takes the main home map, and a home with no size stays at 1 hour', async () => {
+    const { customerId, visit } = await home({ property: { is_primary: false } });
+    await station(customerId, 1);
+    const row = visit(TERMITE);
+    expect((await sized(row))?.termiteStations).toBeUndefined();
+    expect(plannedWorkMinutes({ ...row, preserveCapacity: true })).toBe(60);
+  });
+
+  test('the service limits are 15 minutes to 1.5 hours, and a row staff changed is left alone', async () => {
+    const migration = require('../models/migrations/20270101080000_termite_bait_check_limits');
+    const row = () => trx('services').where({ service_key: 'termite_bait' }).first('min_duration_minutes', 'default_duration_minutes', 'max_duration_minutes');
+    expect(await row()).toMatchObject({ min_duration_minutes: 15, max_duration_minutes: 90 });
+    await migration.down(trx);
+    expect(await row()).toMatchObject({ min_duration_minutes: 120, max_duration_minutes: 300 });
+    await migration.up(trx);
+    expect(await row()).toMatchObject({ min_duration_minutes: 15, max_duration_minutes: 90 });
+    await trx('services').where({ service_key: 'termite_bait' }).update({ min_duration_minutes: 20 });
+    await migration.down(trx);
+    expect((await row()).min_duration_minutes).toBe(20);
+  });
+
   test('wall lengths kept for another parcel are not used', async () => {
     const { visit } = await home({ lookup: { ...LOOKUP, record: { ...LOOKUP.record, _countyWalls: { ok: true, parcelId: 'P-2', wallsFt: 999 } } } });
     const sizing = await sized(visit('Quarterly Pest Control Service'));

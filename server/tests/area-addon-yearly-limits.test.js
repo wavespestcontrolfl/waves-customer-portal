@@ -29,6 +29,8 @@ const limits = require('../services/pricing-engine/area-addon-limits');
 const { generateEstimate, areaAddOnCatalog } = require('../services/pricing-engine');
 const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
 const service = require('../services/area-addon-limits');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const CUSTOMER = '11111111-1111-4111-8111-111111111111';
 const PROPERTY = '22222222-2222-4222-8222-222222222222';

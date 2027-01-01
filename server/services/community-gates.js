@@ -342,13 +342,17 @@ async function safeGuidanceBatch(conn, visits, logger) {
 
 async function loadDayGateContext(conn, visits, logger) {
   const neighborhoodAccess = require('./neighborhood-access');
-  let neighborhoodGateByVisit = new Map(); let gateWaypointByVisit = new Map(); let gateActionVisits = new Set();
-  try {
-    neighborhoodGateByVisit = await neighborhoodAccess.neighborhoodGateEntriesForVisits(conn, visits);
-    gateWaypointByVisit = await neighborhoodAccess.neighborhoodGateWaypointsForVisits(conn, visits);
-    gateActionVisits = await neighborhoodAccess.gateActionVisitIds(conn, visits);
-  } catch (err) { logger?.warn?.(`[admin-schedule] neighborhood gate lookup failed (${err.code || err.name || 'error'})`); }
-  const { guidanceByVisit: gateGuidanceByVisit, homes, rejectedIds, retargetedIds } = await safeGuidanceBatch(conn, visits, logger);
+  const orNone = (read, none) => read.catch((err) => {
+    logger?.warn?.(`[admin-schedule] neighborhood gate lookup failed (${err.code || err.name || 'error'})`);
+    return none;
+  });
+  const [neighborhoodGateByVisit, gateWaypointByVisit, gateActionVisits, guidance] = await Promise.all([
+    orNone(neighborhoodAccess.neighborhoodGateEntriesForVisits(conn, visits), new Map()),
+    orNone(neighborhoodAccess.neighborhoodGateWaypointsForVisits(conn, visits), new Map()),
+    orNone(neighborhoodAccess.gateActionVisitIds(conn, visits), new Set()),
+    safeGuidanceBatch(conn, visits, logger),
+  ]);
+  const { guidanceByVisit: gateGuidanceByVisit, homes, rejectedIds, retargetedIds } = guidance;
   for (const id of [...rejectedIds, ...retargetedIds]) {
     gateWaypointByVisit.delete(id); neighborhoodGateByVisit.delete(id); gateActionVisits.delete(id);
   }

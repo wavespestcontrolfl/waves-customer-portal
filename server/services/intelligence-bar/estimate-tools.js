@@ -153,7 +153,7 @@ Use for: every standard residential quote (pest, lawn, mosquito, tree & shrub, t
   {
     name: 'read_pricing_config',
     description: `Read current pricing engine constants from the pricing_config table. Useful for answering "what's the current bedroom multiplier?" or "what does the engine think a quarterly pest visit costs?"
-Use for: explaining where a number came from, or sanity-checking the engine output.`,
+Use for: "what hourly labor rate do our prices use?", explaining where a number came from, or sanity-checking the engine output.`,
     input_schema: {
       type: 'object',
       properties: {

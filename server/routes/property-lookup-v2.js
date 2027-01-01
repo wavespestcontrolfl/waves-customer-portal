@@ -56,6 +56,7 @@ const {
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,
   attachPixelTurfToCachedLookup,
+  getStoredLawnHeight,
   attachPixelTurfDiagToCachedLookup,
   applyVerifiedOverrides,
   getCachedLookup,
@@ -97,6 +98,7 @@ const { hasStructuredCommercialAiSignal } = require('../services/property-lookup
 const { lookupPalmCountIsTrustworthy, structuralFactIsRecordBacked, structuralTrustVerdicts } = require('../services/lookup-confidence');
 const { normalizeRoachType } = require('../services/pricing-engine/service-pricing');
 const { countyPhotos } = require('../services/roof-imagery-geometry');
+const { applyLawnHeightPrice, carryLawnHeight } = require('../services/property-lookup/lawn-height');
 const { addCountyPhotoLawn, suggestedCountyPhotoLawn } = require('../services/property-lookup/county-photo-lawn');
 const { calculatePropertyProfile } = require('../services/pricing-engine/property-calculator');
 
@@ -1247,7 +1249,7 @@ async function performPropertyLookupCore(address, options = {}, attemptId) {
     delete result.satellite._wideB64;
   }
 
-  await applyLiveManateePixelTurf(result, { prefetch: pixelTurfPrefetch }); result.meta.lookupMs = Date.now() - t0;
+  await carryLawnHeight(result, getStoredLawnHeight); await applyLiveManateePixelTurf(result, { prefetch: pixelTurfPrefetch }); result.meta.lookupMs = Date.now() - t0;
 
   // ── STEP 5: Persist ── (fail-open; never caches a failed lookup)
   let saved = false; if (persist) saved = Boolean(await saveLookup(address, result, attemptId)); result.meta.attemptId = attemptId; attachDeferredManateePixelTurf(address, result, pixelTurfPrefetch, { saved, attemptId, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
@@ -1408,6 +1410,7 @@ async function buildResultFromCachedLookup(address, row, verifiedOverrides, t0, 
       cachedAt: row.data_saved_at || row.updated_at || null, attemptId: row.payload_attempt_id,
     },
   };
+  applyLawnHeightPrice(result);
   const pixelReapplied = reapplyStoredManateePixelTurf(result);
   maybeScheduleCacheHitPixelTurfRetry(address, result, { reapplied: pixelReapplied, persist: options.persist, cacheOnly: options.cacheOnly, attemptId: row.payload_attempt_id, dataSavedAt: row.data_saved_at, attachPixelTurf: attachPixelTurfToCachedLookup, attachDiag: attachPixelTurfDiagToCachedLookup });
   return result;

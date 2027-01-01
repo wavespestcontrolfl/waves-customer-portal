@@ -19,6 +19,8 @@ const { turfPricingV2Live, lawnV2FeatureFlags } = require('../config/feature-gat
 const { askedServiceLines } = require('../services/call-estimate-service-match');
 const { serviceKeysFromContext } = require('../services/estimate-ai-context');
 const { classifyServiceIntent } = require('../services/sms-service-intent');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const MEASURED = {
   homeSqFt: 2000,

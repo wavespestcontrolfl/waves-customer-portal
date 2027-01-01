@@ -1770,7 +1770,7 @@ function useStockHold({ ctx, service, rows, products, request }) {
   const checkStock = async () => {
     setCheckingStock(true);
     try {
-      const data = await request('/admin/dispatch/products/catalog');
+      const data = await request('/admin/dispatch/products/catalog?fields=form');
       products.applyStock(new Map((Array.isArray(data?.products) ? data.products : []).map((product) => [String(product.id), product])));
     } catch {
       // The hold stays; the tech can check again.

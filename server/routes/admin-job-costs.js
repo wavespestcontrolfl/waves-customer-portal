@@ -71,7 +71,7 @@ router.get('/margins', async (req, res, next) => {
     const { TARGET_PCT } = require('../services/customer-margins');
     const { besideMade, plannedServices } = require('../services/planned-margins');
     const { byName, ...margins } = await getRealMargins(db, { months });
-    res.json({ ...margins, targetPct: TARGET_PCT, planned: besideMade(await plannedServices(db), byName) });
+    res.json({ ...margins, targetPct: TARGET_PCT, planned: await besideMade(db, await plannedServices(db), byName) });
   } catch (err) { next(err); }
 });
 

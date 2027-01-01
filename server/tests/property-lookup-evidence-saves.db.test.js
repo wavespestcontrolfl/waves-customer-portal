@@ -48,6 +48,24 @@ describeDb('facts saved on a stored lookup', () => {
     expect(logger.warn).not.toHaveBeenCalled();
   });
 
+  it('a lawn size is stored on the lookup it was measured for, and found again by its lot', async () => {
+    const parcel = { parcelId: `T${crypto.randomUUID().slice(0, 12)}`, county: 'Sarasota', polygon: [[[0, 0]]] };
+    const reading = { status: 'ok', version: 'test-1', totalSf: 5400, yearBuilt: 2005 };
+    process.env.GATE_LAWN_HEIGHT_RECORD = 'true';
+    await cache.saveLookup(address, {
+      propertyRecord: { _parcel: parcel, county: 'Sarasota', _lawnHeight: reading }, aiAnalysis: {}, satellite: { lat: 1, lng: 1 },
+      enriched: { estimatedTurfSf: 7000, turfSource: 'vision' }, meta: { timestamp: savedAt.toISOString() },
+    }, crypto.randomUUID());
+    delete process.env.GATE_LAWN_HEIGHT_RECORD;
+    await new Promise((resolve) => { setTimeout(resolve, 300); });
+    const stored = { ...reading, todaySf: 7000, todaySource: 'vision' };
+    expect((await row()).property_record._lawnHeight).toEqual(stored);
+    expect(await cache.getStoredLawnHeight(parcel, 'test-1')).toEqual(stored);
+    expect(await cache.getStoredLawnHeight(parcel, 'test-2')).toBeUndefined();
+    expect(await cache.getStoredLawnHeight({ ...parcel, county: 'Manatee' }, 'test-1')).toBeUndefined();
+    expect(logger.warn).not.toHaveBeenCalled();
+  });
+
   it.each([
     ['_commercialSuiteSize', cache.attachCommercialSuiteSizeToCachedLookup, { value: 1200 }],
     ['_permitBuildingFacts', cache.attachPermitBuildingFactsToCachedLookup, { conditionedSqft: 2314 }],

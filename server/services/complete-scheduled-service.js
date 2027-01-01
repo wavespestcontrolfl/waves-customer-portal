@@ -2881,7 +2881,7 @@ async function notifyOfficeOfLimitFindings({ svc, record, findings }) {
         || (unchecked ? `review ${name} ${tsOrnamental.UNCHECKED_HEADLINE_WORD[finding.limitType]} not checked`
           : over ? `review ${name} over its limit` : 'review product limits not checked');
       const words = finding.limitType === lawnProhibited.LIMIT_TYPE
-        ? stockAlertWords(fullName, (n) => ({ action: `review ${n} label use`, why: FINDING_WHY[lawnProhibited.LIMIT_TYPE](n) }),
+        ? require('../services/procurement/stock-shortfall-alert').stockAlertWords(fullName, (n) => ({ action: `review ${n} label use`, why: FINDING_WHY[lawnProhibited.LIMIT_TYPE](n) }),
           { action: 'review a product label use', why: 'A product was recorded on a home lawn, and its label prohibits residential use.' })
         : { action: fallbackAction, why };
       const doneWhen = finding.limitType === BERMUDA_CONFIG_TYPE
@@ -2944,14 +2944,6 @@ function flaggedAmountDetail(fullName, visitLabel, flagged) {
 }
 
 const STOCK_ALERT_VISIT_LABELS = { pest: 'pest', lawn: 'lawn', tree_shrub: 'tree & shrub' };
-// The alert words with the product named, or plain words when the alert rules refuse the name (a code, a bracket, a
-// second sentence). The headline and the one-sentence why carry a short name; the detail keeps it whole.
-function stockAlertWords(fullName, wordsFor, plain) {
-  const { breaksAlertRules, MAX_WHY_CHARS } = require('../services/admin-alert-compose');
-  const named = wordsFor(require('../services/ops-digest').truncateAtWord(fullName, 24));
-  return breaksAlertRules(named.action) || breaksAlertRules(named.why) || named.why.length > MAX_WHY_CHARS ? plain : named;
-}
-
 // Owner 2026-10-20, "dont block": one office alert for each
 // product this pest, lawn or tree & shrub visit took below zero, raised after the record is saved and never blocking. The key is the product's, and only an OPEN row
 // dedupes (dedupeOpenOnly): a retry, a resume or the next visit that overdraws it again finds the standing alert and
@@ -2969,31 +2961,21 @@ async function notifyOfficeOfStockShortfalls({ svc, record, database = db }) {
   // own reads "service".
   const visitLabel = STOCK_ALERT_VISIT_LABELS[detectServiceLine(svc?.service_type)] || 'service';
   const { raiseAdminAlert } = require('../services/admin-alert-compose');
-  const { stockShortfallKey } = require('../services/inventory-operations');
+  const { stockAlertWords, raiseShortfall } = require('../services/procurement/stock-shortfall-alert');
   let notes = record?.structured_notes || {};
   if (typeof notes === 'string') { try { notes = JSON.parse(notes); } catch { notes = {}; } }
   const lines = Array.isArray(notes.inventoryDeductions) ? notes.inventoryDeductions : [];
   const raise = (words, dedupeKey, spec, opts) => raiseAdminAlert('inventory', {
     area: 'Inventory', action: words.action, why: words.why, severity: 'needs-you', who: 'person', subject: { type: 'check', id: dedupeKey }, ...spec,
   }, { bell: true, dedupeKey, dedupeOpenOnly: true, ...opts, metadata: { ...opts.metadata, dedupeKey } });
-  const sendShortfall = async (deduction) => {
-    const fullName = deduction.productName || 'A product';
-    const words = stockAlertWords(fullName, (n) => ({ action: `restock ${n}`, why: `${n} went below zero in stock after a ${visitLabel} visit.` }),
-      { action: 'restock a product', why: `A product went below zero in stock after a ${visitLabel} visit.` });
-    const unit = String(deduction.inventoryUnit || '').replace(/_/g, ' ');
-    return database.transaction(async (trx) => {
-      const product = await trx('products_catalog').where({ id: deduction.productId }).forUpdate().first('inventory_on_hand');
-      if (!(product?.inventory_on_hand != null && Number(product.inventory_on_hand) < 0)) return 'not_below_zero';
-      return raise(words, stockShortfallKey(deduction.productId), {
-        link: `/admin/inventory?tab=products&search=${encodeURIComponent(fullName)}&productId=${deduction.productId}`,
-        doneWhen: 'stock_restocked',
-      }, {
-        trx,
-        detail: `${fullName} went to ${deduction.stockAfter} ${unit} on hand after a ${visitLabel} visit used ${deduction.deductedAmount} ${unit}. Restock it, or fix the count if the shelf has more.`,
-        metadata: { productId: deduction.productId, scheduledServiceId: svc.id, serviceRecordId: record.id, stockAfter: deduction.stockAfter, inventoryUnit: deduction.inventoryUnit },
-      });
-    });
-  };
+  const comingFrom = require('../services/procurement/late-orders').incomingOrders();
+  const sendShortfall = async ({ productId, productName, stockAfter, deductedAmount, inventoryUnit }) => database.transaction(async (trx) => {
+    const product = await trx('products_catalog').where({ id: productId }).forUpdate().first('inventory_on_hand');
+    if (!(product?.inventory_on_hand != null && Number(product.inventory_on_hand) < 0)) return 'not_below_zero';
+    const about = { productId, productName: productName || 'A product', visitLabel, stockAfter, deductedAmount, inventoryUnit, scheduledServiceId: svc.id, serviceRecordId: record.id };
+    const store = await comingFrom(trx, productId).catch((err) => { logger.warn(`[dispatch] orders on their way not read: ${err.message}`); return null; });
+    return raiseShortfall(trx, about, store);
+  });
   // One alert for each product on the record: it names every flagged group of that product's lines (a host line over the weight
   // ceiling and an add-on line over the volume ceiling are two groups), so staff can correct each.
   const sendAmount = async (deduction) => {
