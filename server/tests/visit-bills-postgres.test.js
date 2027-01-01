@@ -54,6 +54,13 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
   const counted = async (id, opts) => (await calculateJobCost(id, trx, opts)).revenue;
   const stored = async (id) => { const row = await trx('job_costs').where({ scheduled_service_id: id }).first('revenue'); return row ? Number(row.revenue) : null; };
 
+  const FIRST_BILL = { title: 'First application', notes: 'Auto-generated from accepted estimate #1. Customer selected pay per application — first application only.' };
+  const estimate = async () => {
+    const id = randomUUID();
+    await trx('estimates').insert({ id, customer_id, token: randomUUID(), status: 'accepted' });
+    return id;
+  };
+
   test('the bill, not the planned price or an amount recorded before it, and the price again when the bill is void', async () => {
     const id = await visit(LAWN, 80);
     await record(id, LAWN, { revenue: 80 });
@@ -89,13 +96,42 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
   });
 
   test('one first bill for a plan: each service counts its own line, and together they count the bill once', async () => {
-    const source_estimate_id = randomUUID();
-    await trx('estimates').insert({ id: source_estimate_id, customer_id, token: randomUUID(), status: 'accepted' });
+    const source_estimate_id = await estimate();
     const pest = await visit(PEST, 300, { source_estimate_id });
     const others = [await visit(LAWN, null, { source_estimate_id }), await visit('Quarterly Rodent Bait Station Service', null, { source_estimate_id }), await visit('Bi-Monthly Tree & Shrub Care Service', null, { source_estimate_id })];
-    const invoice = await bill(pest, [['Rodent Bait Stations', 60], ['Lawn Care', 90], ['Pest Control (Quarterly)', 100], ['Tree & Shrub', 50]], { title: 'First application', notes: 'Auto-generated from accepted estimate #1. Customer selected pay per application — first application only.' });
+    const invoice = await bill(pest, [['Rodent Bait Stations', 60], ['Lawn Care', 90], ['Pest Control (Quarterly)', 100], ['Tree & Shrub', 50]], FIRST_BILL);
     await trx('scheduled_services').whereIn('id', [pest, ...others]).update({ first_application_invoice_id: invoice });
     expect([await counted(pest), await counted(others[0]), await counted(others[1]), await counted(others[2])]).toEqual([100, 90, 60, 50]);
+  });
+
+  test('a first bill covers the visits stamped with it, never another one of its estimate and day', async () => {
+    const source_estimate_id = await estimate();
+    const [pest, lawn] = [await visit(PEST, 100, { source_estimate_id }), await visit(LAWN, 80, { source_estimate_id })];
+    await bill(pest, [], { ...FIRST_BILL, subtotal: 100, total: 100, line_items: JSON.stringify([{ description: PEST, amount: 100, scheduled_service_id: pest }]) });
+    expect([await counted(pest), await counted(lawn)]).toEqual([100, 80]);
+    // Stamped, they are on it, also when it is cut again.
+    const first = await bill(pest, [['Lawn Care', 90], ['Pest Control (Quarterly)', 100]], { ...FIRST_BILL, status: 'void' });
+    await trx('invoices').where({ scheduled_service_id: pest }).update({ status: 'void' });
+    await trx('scheduled_services').whereIn('id', [pest, lawn]).update({ first_application_invoice_id: first });
+    await bill(pest, [['Lawn Care', 85], ['Pest Control (Quarterly)', 95]], FIRST_BILL);
+    expect([await counted(pest), await counted(lawn)]).toEqual([95, 85]);
+  });
+
+  test('more first bills never mean more reads', async () => {
+    const reads = async () => {
+      let count = 0;
+      const listen = () => { count += 1; };
+      const id = await visit(PEST, 100);
+      trx.on('query', listen);
+      expect(await counted(id)).toBe(100);
+      trx.removeListener('query', listen);
+      return count;
+    };
+    const addFirstBill = async () => bill(await visit(PEST, 100, { source_estimate_id: await estimate(), scheduled_date: '2026-06-01' }), [[PEST, 100]], FIRST_BILL);
+    await addFirstBill();
+    const one = await reads();
+    for (let n = 0; n < 5; n += 1) await addFirstBill();
+    expect(await reads()).toBe(one);
   });
 
   test('one bill for three homes: each home counts its part by its own price', async () => {
@@ -317,6 +353,32 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
       await bill(cents, [[LAWN, 99.5]]); // under the $1 the daily check allows
       await recostNightly({ now: NOW, conn: trx });
       expect([await stored(late), await stored(byHand), await stored(cents)]).toEqual([87, 75, 99.5]);
+    });
+
+    test('a second run writes nothing: a visit counted again is off the list', async () => {
+      const made = async (type, price, fields) => { const id = await visit(type, price, fields); await record(id, type); return id; };
+      const feeOnly = await made(PEST, 90);
+      await bill(feeOnly, [['One-time setup fee', 99]]);
+      const callback = await made(PEST, null, { is_callback: true });
+      await bill(callback, [[PEST, 40]]);
+      const free = await made(LAWN, 80);
+      await settle(free, 'intentionally_free');
+      await bill(free, [['One-time setup fee', 99]]);
+      const late = await made(LAWN, 100);
+      for (const id of [feeOnly, callback, free, late]) await counted(id);
+      await bill(late, [[LAWN, 70]]);
+      const year = await made('Mosquito Service', null);
+      await counted(year);
+      await paidYear(year);
+      const all = [feeOnly, callback, free, late, year];
+      await recostNightly({ now: NOW, conn: trx });
+      const amounts = [];
+      for (const id of all) amounts.push(await stored(id));
+      expect(amounts).toEqual([90, 0, 0, 70, 87]);
+      const writes = [];
+      trx.on('query', ({ sql }) => { if (/^(insert|update|delete)/.test(sql)) writes.push(sql); });
+      expect(await recostNightly({ now: NOW, conn: trx })).toMatchObject({ recosted: 0, failed: 0 });
+      expect(writes).toEqual([]);
     });
 
     test('leaves the visits before January 1, 2027 as they are, also those its GPS drives reach', async () => {

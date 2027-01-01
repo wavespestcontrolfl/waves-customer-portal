@@ -751,15 +751,24 @@ const BILL_FIRST_FROM = '2027-01-01';
 // on a visit a human marked no-cost (null here, so $0). (disposition='billed' keeps the derived value.) Only a live bill outranks
 // it: a visit marked free while it was closed by mistake, then done and paid, still counted $0.
 // 'exact': only a cost changed (a product corrected after the visit), so a written revenue stands as it is, $0 included.
+// asBilled: an older visit too is read by its bill (revenueAsBilled).
 async function revenueSources(db, svc, record, opts) {
   const disposition = await loadDisposition(db, svc);
   let billed; // the free mark and the revenue below share one read of the bills
   const readBilled = () => (billed ??= loadVisitBilled(db, svc, record, disposition));
   if (disposition?.disposition === 'intentionally_free' && !((await readBilled()).total > 0)) return null;
-  const older = visitDateString(svc.scheduled_date) < BILL_FIRST_FROM;
+  const older = !opts.asBilled && visitDateString(svc.scheduled_date) < BILL_FIRST_FROM;
   const counted = older ? await db('job_costs').where({ scheduled_service_id: svc.id }).first('revenue') : null;
   const stands = counted || opts.keepRecordedRevenue === 'exact' ? record?.revenue ?? counted?.revenue : null;
   return stands != null ? { exact: Number(stands) } : loadOwnRevenueSources(db, svc, record, { ...opts, readBilled });
+}
+
+// What a re-cost of a visit that has a paid year or a live bill, or is marked free, would count, by the same rules; null = it has none of them.
+async function revenueAsBilled(db, svc, record) {
+  const ownRevenue = await revenueSources(db, svc, record, { keepRecordedRevenue: true, asBilled: true });
+  if (!ownRevenue) return 0;
+  if (!(ownRevenue.prepayShare > 0) && ownRevenue.invoiceTotal == null) return null;
+  return deriveRevenueFromOwnSources({ serviceRecord: record, scheduledService: svc, keepRecordedRevenue: true, ownRevenue });
 }
 
 const NO_PLAN_RATE = { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
@@ -1797,6 +1806,7 @@ module.exports = {
   backfillServiceRecordFinancials,
   deriveRevenueFromOwnSources,
   loadOwnRevenueSources,
+  revenueAsBilled,
   computeServiceRecordFinancials,
   JOB_COST_STANDARD,
   standardLaborMinutesFor,
