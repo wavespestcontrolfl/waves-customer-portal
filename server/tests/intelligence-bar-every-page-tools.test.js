@@ -18,18 +18,23 @@ const registry = require('../services/intelligence-bar/action-registry');
 const { getToolsForContext } = require('../routes/admin-intelligence-bar');
 const { UI_GATED_WRITE_TOOL_NAMES } = require('../services/intelligence-bar/write-gates');
 
+// change_linked_visits is offered while linked visits go together.
+const togetherBefore = process.env.GATE_LINKED_VISITS_TOGETHER;
+beforeAll(() => { process.env.GATE_LINKED_VISITS_TOGETHER = 'true'; });
+afterAll(() => { if (togetherBefore === undefined) delete process.env.GATE_LINKED_VISITS_TOGETHER; else process.env.GATE_LINKED_VISITS_TOGETHER = togetherBefore; });
+
 const CORE = [
   'add_customer_property', 'set_primary_property', 'update_customer_property', 'remove_customer_property',
   'update_lead_contact', 'update_lead_status',
   'query_stock', 'adjust_stock', 'query_products',
   'get_estimate_detail', 'find_available_slots',
   'offer_choices', 'check_address',
-  'create_appointment', 'reschedule_appointment', 'cancel_appointment',
+  'create_appointment', 'reschedule_appointment', 'cancel_appointment', 'change_linked_visits',
   'update_customer', 'get_call_log',
 ];
 // Property writes run only through the registry (executePropertyTool refuses
-// unless GATE_IB_PLATFORM), so the legacy list cannot offer them.
-const REGISTRY_ONLY = new Set(['add_customer_property', 'set_primary_property', 'update_customer_property', 'remove_customer_property']);
+// unless GATE_IB_PLATFORM), so the legacy list cannot offer them. Nor change_linked_visits: its module is the registry's.
+const REGISTRY_ONLY = new Set(['change_linked_visits', 'add_customer_property', 'set_primary_property', 'update_customer_property', 'remove_customer_property']);
 const LEGACY_CORE = CORE.filter(name => !REGISTRY_ONLY.has(name));
 const names = tools => tools.map(t => t.name);
 

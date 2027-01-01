@@ -35,6 +35,12 @@ const visit = async (h, id) => {
   return { date: ymd(v.scheduled_date), start: String(v.window_start).slice(0, 5), tech: v.technician_id, status: v.status, price: Number(v.estimated_price) };
 };
 const theVisit = (h, s) => visit(h, s.visit.id);
+const linked = async (cast) => {
+  const s = await booked(cast);
+  s.lawn = await cast.visit(s.customer.id, { service_type: 'Lawn Care', scheduled_date: DAY(), window_start: '10:00', window_end: '11:00', property_id: s.home.id, technician_id: s.tech.id });
+  return s;
+};
+const bothVisits = async (h, s) => [await visit(h, s.visit.id), await visit(h, s.lawn.id)];
 
 module.exports = {
   assign_technician: onCustomer('give the next visit to the other tech', {
@@ -106,6 +112,25 @@ module.exports = {
     input: (s) => ({ appointment_id: s.visit.id, reason: 'Customer asked', notify_customer: false }),
     read: theVisit,
     expect: () => ({ status: 'cancelled' }),
+  }),
+  change_linked_visits: onCustomer('move both to one day later', {
+    gates: ['GATE_LINKED_VISITS_TOGETHER', 'GATE_LINKED_JOBS_ONE_INVOICE'], seed: linked,
+    input: (s) => ({ appointment_id: s.visit.id, action: 'move', new_date: LATER() }),
+    read: bothVisits,
+    expect: () => [{ date: LATER(), start: '09:00' }, { date: LATER(), start: '10:00' }],
+  }),
+  'reschedule_appointment (one of two linked visits)': onCustomer('move only the pest visit one day later', {
+    gates: ['GATE_LINKED_VISITS_TOGETHER', 'GATE_LINKED_JOBS_ONE_INVOICE'], seed: linked,
+    input: (s) => ({ appointment_id: s.visit.id, new_date: LATER(), only_this_one: true }),
+    card: [/The linked Lawn Care at 10:00 AM stays where it is/],
+    read: bothVisits,
+    expect: () => [{ date: LATER() }, { date: DAY() }],
+  }),
+  'change_linked_visits (cancel)': onCustomer('cancel both, no text', {
+    gates: ['GATE_LINKED_VISITS_TOGETHER', 'GATE_LINKED_JOBS_ONE_INVOICE', 'GATE_IB_CANCEL_APPOINTMENT'], seed: linked,
+    input: (s) => ({ appointment_id: s.visit.id, action: 'cancel', text_customer: false }),
+    read: bothVisits,
+    expect: () => [{ status: 'cancelled' }, { status: 'cancelled' }],
   }),
   quick_move: onCustomer('it is raining, move today to tomorrow at 1 PM', {
     gates: ['GATE_IB_QUICK_MOVE'],

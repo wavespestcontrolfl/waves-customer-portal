@@ -131,6 +131,80 @@ postgres('moving linked jobs together', () => {
     expect(reminders.map((r) => new Date(r.appointment_time).getTime())).toEqual(['13:00', '14:00'].map((t) => parseETDateTime(`${next}T${t}`).getTime()));
   });
 
+  // Ask Waves (services/intelligence-bar/linked-visits-tools.js): the same move from a card.
+  describe('from Ask Waves', () => {
+    const { executeLinkedVisitsTool, questionFor, linksChanged, cardLines } = require('../services/intelligence-bar/linked-visits-tools');
+    const who = () => ({ isAdmin: true, technicianId: mockStaff.id });
+    const run = (input) => executeLinkedVisitsTool('change_linked_visits', { appointment_id: lawn.id, action: 'move', new_date: next, new_time: '1:00 PM', ...input }, who());
+    const tap = (card, input = {}) => run({ ...input, confirmed: true, _verified_linked_version: card._version });
+
+    test('moving one of two asks first, and the card for one alone names the job that stays', async () => {
+      const about = (input) => questionFor({ name: 'reschedule_appointment', input: { appointment_id: lawn.id, ...input } }, who());
+      const { ask } = await about();
+      expect(ask).toMatchObject({ code: 'linked_choice_needed', error: expect.stringContaining('Pest Control at 9:00 AM'), linked_jobs: [{ appointment_id: pest.id }] });
+      const { linked } = await about({ only_this_one: true });
+      expect(linked.card).toEqual({ linked_stays: ['The linked Pest Control at 9:00 AM stays where it is'] });
+      expect((await about({ appointment_id: lawn.id.toUpperCase() })).ask).toMatchObject({ code: 'invalid_visit_id' });
+      expect(await questionFor({ name: 'assign_technician', input: { appointment_id: lawn.id } }, who())).toEqual({ linked: { card: {} } });
+      // The tap of that card, and of one made while the visit went alone.
+      const tapped = (pin) => linksChanged('reschedule_appointment', { appointment_id: lawn.id, _linked_jobs: pin });
+      expect(await tapped(linked.pin)).toBeNull();
+      expect(await tapped([])).toMatchObject({ preview_changed: true });
+      // Still linked when they can't move together: it says so and asks about this one only.
+      await trx('scheduled_services').where({ id: pest.id }).update({ window_end: null });
+      expect((await about()).ask).toMatchObject({ code: 'linked_choice_needed', error: expect.stringContaining("can't move together now") });
+      await trx('scheduled_services').where({ id: pest.id }).update({ status: 'completed' });
+      expect(await about()).toMatchObject({ ask: undefined, linked: { pin: [], card: {} } });
+      expect(await run({})).toMatchObject({ code: 'not_linked' });
+    });
+
+    test('the card names both and changes nothing; the tap moves both and texts nobody', async () => {
+      const before = [await slot(lawn), await slot(pest)];
+      const card = await run({});
+      const lines = cardLines(card).map((line) => line.text);
+      expect(lines).toEqual(expect.arrayContaining([`Moves Lawn Care from ${day} at 8:00 AM to ${next} at 1:00 PM`, `Moves Pest Control from ${day} at 9:00 AM to ${next} at 2:00 PM`, 'No text goes to the customer']));
+      expect([await slot(lawn), await slot(pest)]).toEqual(before);
+      expect(await tap(card)).toMatchObject({ success: true, appointment_ids: [lawn.id, pest.id] });
+      expect([await slot(lawn), await slot(pest)]).toEqual([`${next} 13:00-14:00`, `${next} 14:00-15:00`]);
+      expect(mockTexts).toHaveLength(0);
+    });
+
+    test('asked to text: one text names both', async () => {
+      const card = await run({ text_customer: true });
+      expect(card.notifies_customer).toBe(true);
+      await tap(card, { text_customer: true });
+      expect(mockTexts.map((text) => text.body)).toEqual([expect.stringMatching(/lawn care and pest control/i)]);
+    });
+
+    test('a phone number changed after the card refuses a tap that would text it', async () => {
+      const card = await run({ text_customer: true });
+      await trx('customers').where({ id: lawn.customer_id }).update({ phone: '+19415550188' });
+      expect(await tap(card, { text_customer: true })).toMatchObject({ preview_changed: true });
+      expect(mockTexts).toHaveLength(0);
+    });
+
+    test('no time that fits, no time given and a card out of date change nothing', async () => {
+      const before = await slot(lawn);
+      expect(await run({ new_time: '11:00 PM' })).toMatchObject({ code: 'no_fit' });
+      expect(await run({ new_date: undefined, new_time: undefined })).toMatchObject({ code: 'time_required' });
+      const card = await run({});
+      await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '10:00', window_end: '11:00' });
+      expect(await tap(card)).toMatchObject({ preview_changed: true });
+      expect(await slot(lawn)).toBe(before);
+    });
+
+    test('the card says which other visit a job would overlap', async () => {
+      const clear = await run({});
+      await visit('Mosquito', '14:00', { technician_id: lawn.technician_id, scheduled_date: next });
+      const card = await run({});
+      expect(card.overlaps).toEqual([expect.stringMatching(/^Pest Control: This time overlaps another appointment, 2:00 PM.*mosquito/)]);
+      const before = await slot(lawn);
+      expect(await tap(clear)).toMatchObject({ preview_changed: true });
+      expect(await slot(lawn)).toBe(before);
+      expect(await tap(card)).toMatchObject({ success: true });
+    });
+  });
+
   test('opened from the later job, the earlier one keeps its hour before it', async () => {
     expect((await moveBoth({}, pest)).status).toBe(200);
     expect([await slot(lawn), await slot(pest)]).toEqual([`${next} 12:00-13:00`, `${next} 13:00-14:00`]);

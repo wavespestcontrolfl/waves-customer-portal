@@ -39,6 +39,7 @@ const { TRUCK_KIT_TOOLS, executeTruckKitTool } = require('../services/intelligen
 const { REVENUE_TOOLS, executeRevenueTool } = require('../services/intelligence-bar/revenue-tools');
 const { TECH_TOOLS, executeTechTool } = require('../services/intelligence-bar/tech-tools');
 const { spokenLookups, lookupNote } = require('../services/glasses-answers');
+const LinkedVisits = require('../services/intelligence-bar/linked-visits-tools');
 const { TECH_ACTION_TOOLS, techActionsFor, executeTechActionTool } = require('../services/intelligence-bar/tech-action-tools');
 const { REVIEW_TOOLS, executeReviewTool } = require('../services/intelligence-bar/review-tools');
 const { COMMS_TOOLS, COMMS_READ_TOOLS = [], executeCommsTool, resolveCustomer: resolveCommsCustomer, sendSmsProposalRefusal } = require('../services/intelligence-bar/comms-tools');
@@ -973,6 +974,8 @@ const PINNED_DISPLAY_BUILDERS = {
   quick_move: (_params, preview) => (preview?.preview === true && preview.quick_move === true
     ? { customer: [preview.customer_name, preview.address].filter(Boolean).join(', ') }
     : null),
+  // change_linked_visits: who. Every job and effect is one of its own lines (linked-visits-tools.js cardLines).
+  change_linked_visits: (_params, preview) => (preview?.linked_visits === true ? { customer: preview.customer_name } : null),
   // The card names the invoice, what the receipt states, whether this is a
   // re-send, and who it reaches — never just the raw invoice id the model sent.
   resend_receipt: (params, preview) => (preview?.preview === true
@@ -1365,6 +1368,8 @@ const VERIFIED_VERSION_PARAMS = {
   // quick_move binds the visit's slot and technician, the target, every overlap, the later plan visits and the text
   // the card showed (quick-move-tools.js _version).
   quick_move: '_verified_quick_move_version',
+  // change_linked_visits binds the linked jobs, where each lands and what goes with them (linked-visits-tools.js _version).
+  change_linked_visits: '_verified_linked_version',
   // create_customer_link binds the customer, kind and the phone (last ten)
   // the card showed; a number changed since is refused at commit
   // (customer-link-tools.js pinnedVersionRefusal).
@@ -1659,7 +1664,14 @@ async function packageChildMoveRefusal(appointmentId) {
  * response's pendingActions array. Model-supplied confirmed/confirm booleans
  * are stripped before anything is stored or previewed.
  */
-async function proposePendingWrite({ toolUse, req, context, selectedLeadId = null, task = null, taskContext = null, ownerDirectVerdict = null, requestStartedAt = null, reproposal = null, siblingCardIds = null }) {
+// Every proposal. A visit linked with other jobs is changed alone only when the person said so (linked-visits-tools.js); its
+// card then names the jobs that stay.
+async function proposeWrite(request) {
+  const { ask, linked } = await LinkedVisits.questionFor(request.toolUse, { technicianId: getAdminActorId(request.req) });
+  return ask ? { failed: true, modelResult: ask } : proposePendingWrite({ ...request, linked });
+}
+
+async function proposePendingWrite({ linked, toolUse, req, context, selectedLeadId = null, task = null, taskContext = null, ownerDirectVerdict = null, requestStartedAt = null, reproposal = null, siblingCardIds = null }) {
   const params = { ...(toolUse.input || {}) };
   delete params.confirmed;
   delete params.confirm;
@@ -2161,8 +2173,8 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
         }
         if (verdict.frozen) return { failed: true, modelResult: frozenMoveRefusal(verdict.reason) };
       }
-      params._appointment_fingerprint = appointmentPinFingerprint(pin);
-      preview = { ...preview, pinned_appointment: pin, ...(seriesMove ? { series_move: seriesMove } : {}) };
+      Object.assign(params, { _appointment_fingerprint: appointmentPinFingerprint(pin), _linked_jobs: linked.pin });
+      preview = { ...preview, ...linked.card, pinned_appointment: pin, ...(seriesMove ? { series_move: seriesMove } : {}) };
     }
     if (toolUse.name === 'trigger_review_request' || toolUse.name === 'reply_via_sms') {
       // Same recipient pin send_sms has (codex P1 on #3648): resolve the
@@ -2351,8 +2363,8 @@ async function proposePendingWrite({ toolUse, req, context, selectedLeadId = nul
         return { failed: true, modelResult: { error: CARD_CANCEL_REFUSED_MESSAGE, code: 'cancel_with_effects_unsupported' } };
       }
       if (withEffects) params.notify_customer = params.notify_customer !== false;
-      params._frozen_cancellation_impact = impact;
-      preview = { ...preview, cancellation: impact };
+      Object.assign(params, { _frozen_cancellation_impact: impact, _linked_jobs: linked.pin });
+      preview = { ...preview, ...linked.card, cancellation: impact };
     }
     if (toolUse.name === 'approve_price' && params.approval_id) {
       // The card must show WHAT price is being authorized (product, vendor,
@@ -2835,7 +2847,7 @@ async function prepareChosenProduct(req, row, productId) {
   // A task's picker hands its step to the new card: the task keeps waiting
   // for that card's outcome instead of reading the picker as the result.
   const task = row.task_id ? { id: row.task_id, runner_token: null, inherited: true } : null;
-  return proposePendingWrite({
+  return proposeWrite({
     toolUse: { name: 'adjust_stock', input: { ...input, product_id: productId } },
     req, context: row.context || null, requestStartedAt: new Date(),
     task, taskContext: task ? taskScopeFromProof(row.params?._ib_task_context) : null,
@@ -3014,7 +3026,7 @@ async function prepareShownAgain(req, row, input, spoken = null) {
   const ownerDirect = VoiceWaiting.fromClaude(spoken) && ibFullAccess(req) && spoken.target?.ownerDirect === true;
   const taskContext = spoken ? { ...spoken.target, ownerDirect, ...taskScopeFromProof(stored._ib_task_context) } : null;
   const productId = row.tool_name === 'update_restock_request' ? await VoiceWaiting.restockProduct(input.request_id) : stored.product_id;
-  return proposePendingWrite({ ...base, toolUse: { name: row.tool_name, input }, taskContext,
+  return proposeWrite({ ...base, toolUse: { name: row.tool_name, input }, taskContext,
     reproposal: { groundedTarget: { productId: productId || null }, answeredPrice: stored._booking_read_back || null, sourcePin } });
 }
 
@@ -3865,7 +3877,9 @@ function executeToolByName(toolName, input, techContext, actionContext = {}) {
 
 // Only claimed, hash-verified approval parameters enter here. Model arguments
 // go directly to executeToolByName and must pass the registry schema unchanged.
-function executeApprovedTool(toolName, params, techContext, actionContext) {
+async function executeApprovedTool(toolName, params, techContext, actionContext) {
+  const relinked = await LinkedVisits.linksChanged(toolName, params);
+  if (relinked) return relinked;
   const input = {}, executionPins = {};
   for (const [key, value] of Object.entries(params)) {
     if (key.startsWith('_')) executionPins[key] = value;
@@ -4058,7 +4072,7 @@ function canReadOwnerAlerts(req, context) {
 // a card (services/glasses-late-words.js). The short path makes only other changes, so it takes no such words.
 async function proposeForModel(request) {
   const tooLate = LateWords.refusal(request.req.spokenEarlier, request.toolUse);
-  return tooLate ? { failed: true, modelResult: tooLate } : proposePendingWrite(request);
+  return tooLate ? { failed: true, modelResult: tooLate } : proposeWrite(request);
 }
 
 // Words from the microphone, as one new request: never a resumed task, a photo, pasted text or a picked customer.
@@ -4084,7 +4098,7 @@ async function answerOnShortPath({ req, res, context, activeTask, taskContext, r
     const toolUse = { type: 'tool_use', id: `toolu_voice_${activeTask.id.replace(/-/g, '')}`, ...result.toolUse };
     const refused = ActionRegistry.validateInput(toolUse.name, toolUse.input, { role: req.techRole, context, fullAccess: ibFullAccess(req) });
     const proposed = refused ? { failed: true, modelResult: refused }
-      : await proposePendingWrite({ toolUse, req, context, task: activeTask, taskContext, requestStartedAt })
+      : await proposeWrite({ toolUse, req, context, task: activeTask, taskContext, requestStartedAt })
         .catch((err) => ({ failed: true, modelResult: { code: err.code || 'proposal_error' } }));
     if (!proposed.failed && proposed.clientPayload) {
       reply = { response: VoiceFast.readBack(toolUse, proposed.modelResult, proposed.clientPayload), pendingActions: [proposed.clientPayload],
@@ -4127,7 +4141,7 @@ async function proposeForClaude(req, { tool, input, why, context, dueAt = null, 
   const taskContext = TaskContext.ownerDirectContext({});
   const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude', asked: publicCardInput(input), ...(dueAt ? { due_at: dueAt } : {}), ...(direct ? { direct } : {}) }, pageContext: {} });
   if (error) return { failed: true, modelResult: { error } };
-  const proposed = await proposePendingWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
+  const proposed = await proposeWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
     ownerDirectVerdict: direct ? () => ({ direct: true }) : null,
     toolUse: { type: 'tool_use', id: `toolu_claude_${task.id.replace(/-/g, '')}`, name: tool, input } })
     .catch((err) => {
