@@ -77,7 +77,7 @@ postgres('planned margins (live Postgres)', () => {
         total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
     }
   };
-  const lines = async () => besideMade(trx, await plannedServices(trx, { now: NOW }), (await getRealMargins(trx, { now: NOW })).byName, await offeredServices(trx));
+  const lines = async () => besideMade(trx, await plannedServices(trx, { now: NOW }), await getRealMargins(trx, { now: NOW }), await offeredServices(trx));
   const row = async (key) => (await lines()).find((service) => service.key === key);
 
   it('takes every goal from the price, the target minutes, the planned drive and the plan, never from a visit', async () => {
@@ -101,7 +101,7 @@ postgres('planned margins (live Postgres)', () => {
     await visits(1, 69, LAWN);
     await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
     const sample = await plan('lawn_12');
-    expect(await row('lawn_12')).toMatchObject({ should: sample.should, made: { visits: 3, noGoal: 3 } }); // no lawn size on file yet
+    expect(await row('lawn_12')).toMatchObject({ should: sample.should, planned: null, made: { visits: 3, noGoal: 3 } }); // no lawn size on file yet
     expect(await row('lawn_12')).not.toHaveProperty('forOwnLawns');
     const [small, large] = await trx('job_costs').pluck('customer_id');
     const turf = (customer_id, lawn_sqft) => trx('customer_turf_profiles').insert({ customer_id, lawn_sqft, active: true, grass_type: 'st_augustine' });
@@ -110,6 +110,22 @@ postgres('planned margins (live Postgres)', () => {
     const own = await row('lawn_12');
     expect(own.should).toMatchObject({ price: sample.should.price, minutes: december.minutes, products: december.products });
     expect(own.made).toMatchObject({ visits: 3, noGoal: 2 });
+    // The shortfall is of that one visit: what the two others kept, and a return one of them caused, are not in it.
+    const { planned } = own;
+    expect(planned).toMatchObject({ visits: 1, returns: 0 });
+    await trx('job_costs').whereNot({ customer_id: small }).update({ revenue: 10 });
+    const comeBack = async (customer_id) => {
+      const { scheduled_service_id } = await trx('job_costs').where({ customer_id }).first('scheduled_service_id');
+      const id = randomUUID();
+      await trx('scheduled_services').insert({ id, customer_id, service_type: 'Lawn Care Re-Service', status: 'completed', scheduled_date: '2026-12-20', is_callback: true, corrects_visit_id: scheduled_service_id, corrects_visit_set_by: 'office' });
+      await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_date: '2026-12-20', service_type: 'Lawn Care Re-Service', revenue: 0, labor_cost: 0, drive_cost: 14, products_cost: 9,
+        total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
+    };
+    await comeBack(large);
+    expect(await row('lawn_12')).toMatchObject({ planned, made: { visits: 3, returns: 1 } });
+    await comeBack(small);
+    expect((await row('lawn_12')).planned).toMatchObject({ visits: 1, returns: 1, price: planned.price });
+    await trx('job_costs').where({ service_type: 'Lawn Care Re-Service' }).del();
     await turf(large, 17090); // twice the lawn: the whole-lawn products double, the spot spray does not
     const both = await row('lawn_12');
     const spot = december.items.at(-1).cost;
