@@ -54,7 +54,7 @@ const lawnQuote = (visits, tier) => ({ lawnFreq: visits, services: { lawn: { tra
 
 const oneTimeLawn = (treatment) => ({
   booked: lawnTreatmentName(treatment), services: { oneTimeLawn: { treatmentType: treatment } },
-  ...(WHOLE_LAWN[treatment] && { products: ({ catalog }) => named(catalog, WHOLE_LAWN[treatment].map(([name, rate, unit]) => [name, round((rate * HOME.lawn) / 1000, 4), unit])) }),
+  ...(WHOLE_LAWN[treatment] && { products: ({ catalog }) => named(catalog, WHOLE_LAWN[treatment].map(([name, rate, unit]) => [name, round((rate * HOME.lawn) / 1000), unit])) }),
 });
 
 /**
