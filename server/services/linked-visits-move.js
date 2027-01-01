@@ -42,15 +42,13 @@ async function movableJobs(conn, req, id, seen) {
   const { rowIsHeld } = require('./visit-hold');
   if (rows.some((row) => row.visit_id || !row.window_start || !row.window_end || rowIsHeld(row))) return [];
   // Whether the customer asked for the time it has now: a choice made for an older slot no longer holds.
-  const { memberIntentState } = require('./time-promise');
+  const intents = await require('./time-promise').loadCurrentIntents(conn, rows);
   const logged = await conn('reschedule_log').whereIn('scheduled_service_id', rows.map((r) => r.id)).groupBy('scheduled_service_id').select('scheduled_service_id').count({ n: '*' });
-  const jobs = [];
-  for (const { id: one, restorations } of linked) {
+  return linked.map(({ id: one, restorations }) => {
     const row = rows.find((r) => same(r.id, one));
     const moves = Number(logged.find((l) => same(l.scheduled_service_id, one))?.n) || 0;
-    jobs.push({ ...row, customer_asked_time: (await memberIntentState(conn, row)).intent === true, moves, restorations });
-  }
-  return jobs;
+    return { ...row, customer_asked_time: intents.get(String(one)) === true, moves, restorations };
+  });
 }
 
 /** For the move windows: { stamp, day, jobs: [{ id, service, start, plan }] } in time order, or null when only this one can move. */

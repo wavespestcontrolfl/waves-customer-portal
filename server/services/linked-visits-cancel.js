@@ -52,13 +52,11 @@ async function openLinkedJobs(conn, id) {
   // The tracker can say on the way or arrived before the status does.
   const jobs = rows.filter((j) => !UNDER_WAY.includes(j.track_state));
   if (jobs.length < 2 || !jobs.some((j) => same(j.id, id))) return [];
-  const { countRestorations } = require('./cancel-generation-fence');
-  const found = [];
-  for (const job of jobs) {
-    const full = { ...job, ...onDay.get(String(job.id)), restorations: await countRestorations(conn, job.id) };
-    found.push({ ...full, home: homeOf(day, full) });
-  }
-  return found;
+  const restorations = await require('./cancel-generation-fence').restorationCounts(conn, jobs.map((job) => job.id));
+  return jobs.map((job) => {
+    const full = { ...job, ...onDay.get(String(job.id)), restorations: restorations.get(String(job.id)) };
+    return { ...full, home: homeOf(day, full) };
+  });
 }
 
 // A technician cancels their own jobs only: one job of somebody else's and there is no "both".
