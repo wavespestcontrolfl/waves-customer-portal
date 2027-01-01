@@ -95,4 +95,12 @@ postgres('home bait blocks and the roach list (live Postgres)', () => {
     await keepEdits.up(trx);
     expect(await listOf('Rodent Bait')).toEqual([[TOMCAT, 5, 'blocks']]);
   });
+
+  test('a list whose product was swapped after it was replaced stays', async () => {
+    await store('Rodent Bait', [edited(OLD_BAIT, 3, 50)]);
+    await replace.up(trx);
+    await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).update({ product_id: ids.get(ANTAPEX) });
+    await keepEdits.up(trx);
+    expect(await listOf('Rodent Bait')).toEqual([[ANTAPEX, 4, 'blocks']]);
+  });
 });
