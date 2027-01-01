@@ -27747,7 +27747,7 @@
       "module": "TaxPage.jsx",
       "ui": {
         "file": "client/src/pages/admin/TaxPage.jsx",
-        "line": 1325,
+        "line": 1112,
         "handler": "FilingCalendarTab"
       },
       "operation": {
@@ -27756,9 +27756,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "i5MXoGyPEn28rpvazeT8JlAKY1oXGCGCK1FAE2olBps",
+      "reviewedFingerprint": "FuE5Zd1ULJkUzFMuPnuPDg6K8V-MCACJHLQWlRrmYYc",
       "exception": {
-        "review": "2026-12-29: the same read through useTaxRows, which keeps the last rows of the tab. Endpoint and method are unchanged.",
+        "review": "2027-01-01: the same read through useKeptRead, which also keeps the IRS deposits it now answers with. Endpoint and method are unchanged.",
         "reason": "Read-only load of one Tax tab. No Intelligence Bar capability is claimed for it."
       },
       "tools": [],

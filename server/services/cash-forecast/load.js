@@ -344,6 +344,10 @@ async function readPayroll(database, { from, to }) {
       (pc.gross_cents + COALESCE(pc.employer_social_security_cents, 0) + COALESCE(pc.employer_medicare_cents, 0)
         + COALESCE(pc.futa_cents, 0) + COALESCE(pc.fl_reemployment_cents, 0) + COALESCE(pc.simple_employer_cents, 0)
         + COALESCE(pc.hsa_employer_cents, 0)) AS full_cents,
+      -- the part of full_cents that the month's IRS deposit pays
+      (COALESCE(pc.federal_income_tax_cents, 0) + COALESCE(pc.social_security_cents, 0) + COALESCE(pc.medicare_cents, 0)
+        + COALESCE(pc.additional_medicare_cents, 0) + COALESCE(pc.employer_social_security_cents, 0)
+        + COALESCE(pc.employer_medicare_cents, 0)) AS deposit_cents,
       -- already out of the bank: sent or paid by paper check on the portal's record, or a matched bank line
       (EXISTS (SELECT 1 FROM payroll_payments pp WHERE pp.check_id = pc.id AND pp.state IN ('sent', 'paper'))
         OR EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.matched_payroll_check_id = pc.id)) AS paid_out
@@ -368,7 +372,8 @@ async function readOverduePaychecks(database, { today }) {
       AND NOT EXISTS (SELECT 1 FROM bank_transactions bt WHERE bt.matched_payroll_check_id = pc.id)`, [today]).then((r) => r.rows);
 }
 
-// Weekly pay after each employee's last finalized check, at the average full cost of their last 4 checks.
+// Weekly pay after each employee's last finalized check, at the average full cost of their last 4 checks. depositUsd: the
+// part of it that the month's IRS deposit pays (countedTaxes).
 function projectPayroll(rows, { today, to }) {
   const byEmployee = new Map();
   for (const r of rows) {
@@ -381,9 +386,10 @@ function projectPayroll(rows, { today, to }) {
   for (const list of byEmployee.values()) {
     const last = list[list.length - 1];
     const recent = list.slice(-4);
-    const avgUsd = recent.reduce((s, r) => s + usd(r.full_cents), 0) / recent.length / 100;
+    const average = (field) => Math.round(recent.reduce((s, r) => s + usd(r[field]), 0) / recent.length) / 100;
+    const [cashCostUsd, depositUsd] = [average('full_cents'), average('deposit_cents')];
     for (let d = engine.addDays(last.pay_day, 7); d <= to; d = engine.addDays(d, 7)) {
-      if (d >= today) out.push({ payDay: d, cashCostUsd: Math.round(avgUsd * 100) / 100 });
+      if (d >= today) out.push({ payDay: d, cashCostUsd, depositUsd });
     }
   }
   return out;
@@ -394,17 +400,31 @@ function projectPayroll(rows, { today, to }) {
 // the monthly deposits already paid, so it is left out.
 // Unpaid ones already past due stay owed, as the tax page keeps them (admin-tax.js), so the read reaches
 // back 400 days and the caller counts them today. An IRS deposit scheduled ahead (payroll-deposit-plan.js) is
-// marked paid but has not left the bank: it counts on the day it will.
+// marked paid but has not left the bank: it counts on the day it will, less the tax already in the month's projected
+// paychecks (countedTaxes).
 const OVERDUE_TAX_LOOKBACK_DAYS = 400;
 async function readTaxRows(database, { today, to }) {
   return database.raw(`
-    SELECT ${DAY('due_date')} AS due_day, filing_type, amount_due, amount_paid FROM tax_filing_calendar
+    SELECT ${DAY('due_date')} AS due_day, filing_type, amount_due, amount_paid, NULL AS scheduled_month FROM tax_filing_calendar
     WHERE due_date BETWEEN ?::date AND ?::date AND COALESCE(status, '') NOT IN ('paid', 'filed', 'skipped')
       AND filing_type <> 'payroll_941'
     UNION ALL
-    SELECT ${DAY('paid_date')}, filing_type, amount_paid, NULL FROM tax_filing_calendar
+    SELECT ${DAY('paid_date')}, filing_type, amount_paid, NULL, split_part(source_key, ':', 3) FROM tax_filing_calendar
     WHERE filing_type = 'payroll_941_deposit' AND status = 'paid' AND paid_date > ?::date AND paid_date <= ?::date`,
   [engine.addDays(today, -OVERDUE_TAX_LOOKBACK_DAYS), to, today, to]).then((r) => r.rows);
+}
+
+// What each tax row still takes from the bank, and when. A deposit scheduled ahead for a month with paychecks still to come
+// covers their tax too, and the projection already counts that at full cost: it comes off the deposit once.
+function countedTaxes(rows, projected, today) {
+  const counted = new Map();
+  for (const pay of projected) counted.set(pay.payDay.slice(0, 7), (counted.get(pay.payDay.slice(0, 7)) || 0) + pay.depositUsd);
+  return rows.filter((t) => t.amount_due !== null && t.amount_due !== undefined).map((t) => {
+    const owed = Math.max(0, usd(t.amount_due) - usd(t.amount_paid));
+    const already = Math.min(owed, counted.get(t.scheduled_month) || 0);
+    if (already) counted.set(t.scheduled_month, counted.get(t.scheduled_month) - already);
+    return { dueDay: t.due_day < today ? today : t.due_day, amountUsd: Math.round((owed - already) * 100) / 100 };
+  });
 }
 
 async function readCash(readCashBalances) {
@@ -565,6 +585,7 @@ async function loadForecastInput({
   const visitInvoices = await readVisitInvoices(database, visits.cohort.map((v) => v.id));
   const parts = groupBy(await readPartPayments(database, [...visitInvoices, ...sent].map((i) => i.id)), 'invoice_id');
   const { visitCohort, unbilled } = cohortFrom(visits.cohort, visitInvoices, parts, d.today);
+  const projected = projectPayroll(payroll, { today: d.today, to: d.windowEnd });
   const gap = engine.dayDiff;
   return {
     today: d.today,
@@ -593,10 +614,9 @@ async function loadForecastInput({
       ...overduePay.map((p) => ({ payDay: d.today, cashCostUsd: usd(p.net_cents) / 100 })),
       // a check due today or later that already went out is in the opening balance
       ...payroll.filter((p) => p.pay_day >= d.today && !p.paid_out).map((p) => ({ payDay: p.pay_day, cashCostUsd: usd(p.net_cents) / 100 })),
-      ...projectPayroll(payroll, { today: d.today, to: d.windowEnd }),
+      ...projected.map(({ payDay, cashCostUsd }) => ({ payDay, cashCostUsd })),
     ],
-    taxRows: taxRows.filter((t) => t.amount_due !== null && t.amount_due !== undefined)
-      .map((t) => ({ dueDay: t.due_day < d.today ? d.today : t.due_day, amountUsd: Math.max(0, usd(t.amount_due) - usd(t.amount_paid)) })),
+    taxRows: countedTaxes(taxRows, projected, d.today),
     items,
     settings,
     marks,

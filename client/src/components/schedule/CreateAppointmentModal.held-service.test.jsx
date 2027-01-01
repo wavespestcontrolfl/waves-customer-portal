@@ -22,18 +22,18 @@ const QUOTE = {
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function open({ catalog = [ROACH], estimates = [], serviceName = 'cockroach treatment service', customer = CUSTOMER } = {}) {
+function open({ catalog = [ROACH], estimates = [], serviceName = 'cockroach treatment service', customer = CUSTOMER, picked, minutes } = {}) {
   const searches = [];
   vi.stubGlobal('fetch', vi.fn(async (raw) => {
     const url = String(raw);
     const isSearch = url.includes('/admin/services?');
     if (isSearch) searches.push(new URL(url, 'http://x').searchParams);
-    const body = isSearch ? { services: catalog } : url.includes('/schedule-estimates') ? { estimates } : url.includes('/properties') ? { properties: [] } : {};
+    const body = url.includes('/services/minutes?') ? await minutes : isSearch ? { services: catalog } : url.includes('/schedule-estimates') ? { estimates } : url.includes('/properties') ? { properties: [] } : {};
     return { ok: true, status: 200, json: async () => body };
   }));
   render(
     <MemoryRouter>
-      <CreateAppointmentModal defaultCustomer={customer} defaultDate={etDateString()} defaultWindowStart="16:00" defaultServiceName={serviceName} onClose={vi.fn()} onCreated={vi.fn()} />
+      <CreateAppointmentModal defaultCustomer={customer} defaultDate={etDateString()} defaultWindowStart="16:00" defaultService={{ name: serviceName, picked }} onClose={vi.fn()} onCreated={vi.fn()} />
     </MemoryRouter>,
   );
   return searches;
@@ -73,6 +73,26 @@ it('an accepted quote keeps its own services', async () => {
   expect(screen.queryByText('Cockroach Treatment Service')).toBeNull();
 });
 
+it('a service picked on the call card comes before a quote for something else', async () => {
+  open({ estimates: [QUOTE], picked: true });
+  expect(await screen.findAllByText('Cockroach Treatment Service')).toHaveLength(1);
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  expect(screen.queryByText('Quarterly Pest Control')).toBeNull();
+});
+
+it('a quote for the picked service fills in with its own price', async () => {
+  const searches = open({ estimates: [{ ...QUOTE, lines: [{ ...QUOTE.lines[0], name: ROACH.name, price: 275, cadence: 'one_time' }] }], picked: true });
+  expect(await screen.findByDisplayValue('275')).toBeInTheDocument();
+  await new Promise((resolve) => { setTimeout(resolve, 50); });
+  expect(searches).toHaveLength(0);
+});
+
+it('of two open quotes, the one for the picked service fills in', async () => {
+  const sent = { ...QUOTE, status: 'sent', bookable: true, sentAt: new Date(Date.now() - 86400000).toISOString() };
+  open({ estimates: [sent, { ...sent, id: 'est-2', lines: [{ ...QUOTE.lines[0], name: ROACH.name, price: 275, cadence: 'one_time' }] }], picked: true });
+  expect(await screen.findByDisplayValue('275')).toBeInTheDocument();
+});
+
 it('booster months are sliders that stay open while months are picked', async () => {
   open({ estimates: [QUOTE] });
   const months = await screen.findByRole('button', { name: 'Booster months' });
@@ -85,4 +105,22 @@ it('booster months are sliders that stay open while months are picked', async ()
   fireEvent.click(screen.getByRole('switch', { name: 'Booster month 6' }));
   expect(months).toHaveTextContent('Mar');
   expect(months).not.toHaveTextContent('Jun');
+});
+
+it('a termite check cannot be booked until the length for this home is in, then books that length', async () => {
+  const CHECK = { id: 'svc-t', service_key: 'termite_bait', name: 'Termite Bait Station Service', category: 'termite', billing_type: 'one_time', base_price: 99, default_duration_minutes: 60 };
+  let answer;
+  const minutes = new Promise((resolve) => { answer = () => resolve({ minutes: { 'svc-t': 80 } }); });
+  open({ catalog: [CHECK], serviceName: CHECK.name, minutes });
+  expect(await screen.findAllByText(CHECK.name)).toHaveLength(1);
+  const book = () => screen.getByRole('button', { name: 'Schedule appointment' });
+  await waitFor(() => expect(fetch.mock.calls.some(([url]) => String(url).includes('/admin/services/minutes?ids=svc-t&customerId=cust-1'))).toBe(true));
+  await new Promise((resolve) => { setTimeout(resolve, 100); });
+  expect(book()).toBeDisabled();
+  answer();
+  await waitFor(() => expect(book()).toBeEnabled());
+  fireEvent.click(book());
+  const posted = () => fetch.mock.calls.find(([url, options]) => /\/admin\/schedule$/.test(String(url)) && options?.method === 'POST');
+  await waitFor(() => expect(posted()).toBeTruthy());
+  expect(JSON.parse(posted()[1].body)).toMatchObject({ estimatedDuration: 80, windowStart: '16:00', windowEnd: '17:20' });
 });

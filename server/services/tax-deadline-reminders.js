@@ -255,18 +255,20 @@ const UNSEEN_PREFIX = 'tax-unseen:';
 const UNSEEN_LOOKBACK_DAYS = 45;
 
 // Federal deposits whose money should have left the bank two business days ago, with no bank line matched to them.
+// Ones older than the lookback ring no new bell, and keep the one they have.
 const unseenDeposits = (conn, today) => conn('tax_filing_calendar as f')
   .leftJoin('bank_transactions as bt', 'bt.matched_tax_filing_id', 'f.id')
   .where({ 'f.filing_type': 'payroll_941_deposit', 'f.status': 'paid' }).where('f.amount_paid', '>', 0).whereNull('bt.id')
   .where('f.paid_date', '<=', payrollCalendar.previousBusinessDayIrs(payrollCalendar.previousBusinessDayIrs(today)))
-  .where('f.paid_date', '>=', etDateString(addETDays(new Date(`${today}T12:00:00Z`), -UNSEEN_LOOKBACK_DAYS)))
   .select('f.id', 'f.amount_paid', 'f.paid_date');
 
 // A scheduled deposit counts as paid on its day, so this is what catches one the IRS never took. One bell for each payment,
 // closed once the bank shows it. Off with the bank match, which is what would see it.
 async function ringUnseenDeposits({ today, raise, episodes, conn = db }) {
   if (!payrollBankMatchLive()) return 0;
-  const rows = await unseenDeposits(conn, today);
+  const unseen = await unseenDeposits(conn, today);
+  const since = etDateString(addETDays(new Date(`${today}T12:00:00Z`), -UNSEEN_LOOKBACK_DAYS));
+  const rows = unseen.filter((row) => dateOnlyString(row.paid_date) >= since);
   for (const row of rows) {
     const amount = moneyOf({ amount_due: row.amount_paid }).replace(' for ', '');
     await raise(CATEGORY, {
@@ -275,7 +277,7 @@ async function ringUnseenDeposits({ today, raise, episodes, conn = db }) {
       severity: 'needs-you', link: LINK, subject: { type: 'check', id: `tax-unseen:${row.id}` }, doneWhen: 'filing_marked_done', who: 'person',
     }, { dedupeKey: `${UNSEEN_PREFIX}${row.id}`, bellDefault: true, metadata: { filingId: row.id, reminder: 'tax_deadline', ownerOnly: true } });
   }
-  const over = (await episodes.openAdminAlertKeys(conn, UNSEEN_PREFIX)).filter((key) => !rows.some((row) => key === `${UNSEEN_PREFIX}${row.id}`));
+  const over = (await episodes.openAdminAlertKeys(conn, UNSEEN_PREFIX)).filter((key) => !unseen.some((row) => key === `${UNSEEN_PREFIX}${row.id}`));
   if (over.length) await episodes.closeAdminAlertKeys(conn, over, 'tax_deposit_seen', { resolution: 'The payment showed in the bank, or its record changed' });
   return rows.length;
 }

@@ -134,7 +134,7 @@ describePg('screen-pop calls (PostgreSQL)', () => {
   test('a picked service is given its own length, and never less than the one-hour window', async () => {
     const [long, short] = ['77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888'];
     await db.schema.createTable('services', (t) => {
-      t.uuid('id'); t.string('service_key'); t.jsonb('scheduling_duration_policy');
+      t.uuid('id'); t.string('name'); t.string('service_key'); t.jsonb('scheduling_duration_policy');
       for (const column of ['default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes']) t.integer(column);
     });
     await db('services').insert([{ id: long, default_duration_minutes: 270 }, { id: short, default_duration_minutes: 30 }]);
