@@ -198,7 +198,7 @@ async function main() {
     const label = `${width}-${theme}`;
     const view = (name) => page.getByRole('navigation', { name: 'Template views' }).getByRole('button', { name, exact: true });
     const retry = page.getByRole('button', { name: 'Retry', exact: true });
-    const error = page.getByText('Synthetic service unavailable', { exact: true });
+    const error = page.getByText(/could not load\. Synthetic service unavailable/);
     await page.goto(`${server.baseUrl}/admin/communications#tab=email_templates`);
     await view('Issues').waitFor();
     assert.equal(await page.evaluate(() => document.documentElement.dataset.adminTheme || 'light'), theme);
@@ -227,7 +227,7 @@ async function main() {
     assert.equal(await phone.getAttribute('href'), 'tel:+19415550100');
     await shot(page, `suppressions-${label}`);
     // The form shares the tablet viewport with the admin sidebar.
-    const fields = [page.getByPlaceholder('customer@example.com'), page.getByRole('combobox').filter({ hasText: 'Global suppression' })];
+    const fields = [page.getByPlaceholder('Email', { exact: true }), page.getByRole('combobox').filter({ hasText: 'Global' }).first()];
     for (const field of fields) {
       const fit = await field.evaluate((node) => {
         const style = getComputedStyle(node);

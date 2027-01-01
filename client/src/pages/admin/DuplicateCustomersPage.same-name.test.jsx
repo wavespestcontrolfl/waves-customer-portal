@@ -61,7 +61,7 @@ function mockApi({ list, mergeResult = { ok: true, journalId: "j1", propertyLink
 
 const renderPage = () => render(<MemoryRouter><DuplicateCustomersPage /></MemoryRouter>);
 const posts = () => rawAdminFetch.mock.calls.filter(([, options]) => options?.method === "POST");
-const loserCard = async () => (await screen.findAllByRole("link", { name: "Robin Sampleton" }))[1].closest("div.rounded-sm");
+const loserCard = async () => (await screen.findAllByRole("link", { name: "Robin Sampleton" }))[1].closest("li");
 
 // Taps a button on the card, answers the confirm window, and returns what the window said.
 async function tapAndAnswer(card, name, yes = true) {
@@ -221,7 +221,7 @@ it("Not a duplicate on a same-name pair uses the existing dismiss endpoint with 
 it("an ordinary phone-group merge is unchanged: no kind in the body", async () => {
   mockApi({ list: withSameName, mergeResult: { ok: true, journalId: "j2" } });
   renderPage();
-  const card = (await screen.findByText("Phone Loser")).closest("div.rounded-sm");
+  const card = (await screen.findByText("Phone Loser")).closest("li");
   await tapAndAnswer(card, "Merge into kept");
   await waitFor(() => expect(posts()).toHaveLength(1));
   expect(JSON.parse(posts()[0][1].body)).toEqual({ winnerId: "p-winner", loserId: "p-loser" });

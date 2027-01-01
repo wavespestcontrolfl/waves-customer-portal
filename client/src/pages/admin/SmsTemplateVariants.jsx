@@ -1,4 +1,6 @@
 // admin-ui-standard: v1
+import { notDone } from "../../lib/requestReason";
+import { categoryLabel } from "./SmsTemplateList";
 import { ActionFeedback, Badge, Button, Input, Select, Switch, Textarea } from "../../components/ui";
 
 export function variantDraftId(templateKey, variantKey) {
@@ -15,7 +17,7 @@ function VariantForm({ draft, savedKey, saving, onField, onSave, onCancel }) {
           value={savedKey || draft.variantKey}
           disabled={Boolean(savedKey)}
           onChange={(e) => onField("variantKey", e.target.value)}
-          placeholder="variant_key"
+          placeholder="Key"
         />
         <Input aria-label="Variant name" value={draft.name} onChange={(e) => onField("name", e.target.value)} placeholder="Name" />
         <Input aria-label="Variant weight" type="number" min="0" step="0.1" value={draft.weight} onChange={(e) => onField("weight", e.target.value)} />
@@ -31,7 +33,7 @@ function VariantForm({ draft, savedKey, saving, onField, onSave, onCancel }) {
         value={draft.body}
         onChange={(e) => onField("body", e.target.value)}
         rows={3}
-        placeholder="Variant body"
+        placeholder="Text"
       />
       <div className="mt-2 flex flex-wrap items-center justify-between gap-3">
         <label className="flex min-h-11 items-center gap-2 text-14 text-ink-secondary">
@@ -39,7 +41,7 @@ function VariantForm({ draft, savedKey, saving, onField, onSave, onCancel }) {
           Control
         </label>
         <div className="flex items-center gap-2">
-          <Button variant="primary" size="sm" onClick={onSave}>Save Variant</Button>
+          <Button variant="primary" size="sm" onClick={onSave}>Save variant</Button>
           <Button variant="ghost" size="sm" onClick={onCancel}>Cancel</Button>
         </div>
       </div>
@@ -54,13 +56,13 @@ function VariantSummary({ variant, saving, onEdit, onDelete }) {
       <div className="min-w-[220px] flex-1">
         <div className="flex flex-wrap items-center gap-2">
           <span className="text-14 font-medium text-ink-primary">{name}</span>
-          <Badge tone={variant.status === "active" ? "strong" : "neutral"}>{variant.status || "draft"}</Badge>
+          <Badge tone={variant.status === "active" ? "strong" : "neutral"}>{categoryLabel(variant.status || "draft")}</Badge>
           {variant.is_control ? <Badge tone="neutral">Control</Badge> : null}
         </div>
         <div className="mt-1 whitespace-pre-wrap text-14 text-ink-secondary">{variant.body}</div>
       </div>
       <div className="flex shrink-0 items-center gap-2">
-        <div className="font-mono text-14 u-nums text-ink-tertiary">w{variant.weight ?? 1}</div>
+        <div className="text-14 u-nums text-ink-tertiary">Weight {variant.weight ?? 1}</div>
         <Button size="sm" onClick={onEdit}>Edit</Button>
         <Button variant="ghost" size="sm" aria-label={`Delete ${name}`} onClick={onDelete} disabled={saving}>Delete</Button>
       </div>
@@ -71,15 +73,14 @@ function VariantSummary({ variant, saving, onEdit, onDelete }) {
 // `state` and `actions` live in the templates tab, so a variant draft outlives its closed editor.
 export function SmsTemplateVariants({ templateKey, state, actions }) {
   const saving = Boolean(state.saving);
-  const loaded = state.byKey[templateKey];
-  const variants = loaded || [];
+  const variants = state.byKey[templateKey] || [];
   const loadError = state.loadErrors[templateKey];
 
   const row = (variant) => {
     const savedKey = variant?.variant_key;
     const id = variantDraftId(templateKey, savedKey);
     return (
-      <div key={variant?.id || id} className="flex flex-wrap items-start justify-between gap-3 rounded-xs border-hairline border-zinc-200 bg-white p-2">
+      <div key={variant?.id || id} className="flex flex-wrap items-start justify-between gap-3 py-3 first:pt-0 last:pb-0">
         {state.editing[id] ? (
           <VariantForm
             draft={state.drafts[id]}
@@ -103,21 +104,21 @@ export function SmsTemplateVariants({ templateKey, state, actions }) {
   };
 
   return (
-    <div className="flex flex-col gap-2 rounded-xs border-hairline border-zinc-200 bg-zinc-50 p-3">
+    <div className="flex flex-col gap-3 border-t border-hairline border-zinc-200 pt-4">
       <div className="flex items-center justify-between gap-3">
         <div className="text-14 font-medium text-ink-primary">Variants</div>
         <div className="flex items-center gap-2">
           {state.loadingKey === templateKey ? <div className="text-14 text-ink-tertiary">Loading…</div> : null}
-          <Button size="sm" onClick={() => actions.add(templateKey)}>Add Variant</Button>
+          <Button size="sm" onClick={() => actions.add(templateKey)}>Add variant</Button>
         </div>
       </div>
-      {state.editing[variantDraftId(templateKey)] ? row(null) : null}
       {loadError ? (
-        <ActionFeedback error onRetry={() => actions.load(templateKey)}>Variants could not load: {loadError}</ActionFeedback>
-      ) : variants.map(row)}
-      {!loadError && loaded && !variants.length ? (
-        <div className="text-14 text-ink-tertiary">No active SMS variants configured for this template.</div>
+        <ActionFeedback error onRetry={() => actions.load(templateKey)}>{notDone("Variants could not load", loadError)}</ActionFeedback>
       ) : null}
+      <div className="divide-x-0 divide-y divide-solid divide-zinc-200 empty:hidden">
+        {state.editing[variantDraftId(templateKey)] ? row(null) : null}
+        {loadError ? null : variants.map(row)}
+      </div>
     </div>
   );
 }
