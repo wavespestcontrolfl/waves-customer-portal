@@ -10,6 +10,8 @@
  *   unknown    list the account's requests for the recipient created since the attempt: one carrying our note is
  *              linked and takes its state; a same-amount one without our note stays unknown and rings "probably
  *              ours"; none stays unknown. Unknown for 30 minutes rings.
+ *   A direct payment (payroll-auto-pay.js) has no request. `queued` and never claimed: removed, it was never sent. `unknown`
+ *              looks for our note in the account's transactions; none for 24 hours -> failed, so a paper check can pay it.
  *   sent       read again once a day for 60 days; a failed, reversed or refunded transaction -> returned. After 60
  *              days it stops being read, and the row stays listed.
  *   a 401 or 403 from Mercury rings one bell (the key was deleted or lowered to read-only) and ends the run.
@@ -28,6 +30,7 @@ const MINUTE_MS = 60 * 1000;
 const DAY_MS = 24 * 60 * MINUTE_MS;
 const QUEUED_STALE_MS = 5 * MINUTE_MS;
 const UNKNOWN_BELL_MS = 30 * MINUTE_MS;
+const DIRECT_NEVER_ARRIVED_MS = DAY_MS;
 const SENT_WINDOW_MS = 60 * DAY_MS;
 const SENT_REREAD_MS = 23 * 60 * MINUTE_MS;
 const LOOKBACK_MS = 5 * MINUTE_MS;
@@ -70,7 +73,7 @@ function transactionFor(row, transactions) {
     if (linked) return linked;
   }
   const outbound = (t) => t.isOutbound !== false;
-  const mine = transactions.find((t) => outbound(t) && t.requestId === row.mercury_request_id && t.amountCents === Number(row.amount_cents));
+  const mine = row.mercury_request_id && transactions.find((t) => outbound(t) && t.requestId === row.mercury_request_id && t.amountCents === Number(row.amount_cents));
   if (mine) return mine;
   // Fallback when Mercury does not tie the request id: our note, this amount, this recipient.
   return transactions.find((t) => outbound(t) && t.note === row.note && t.amountCents === Number(row.amount_cents) && t.counterpartyId === row.recipient_id) || null;
@@ -160,7 +163,10 @@ async function stepQueued(row, ctx) {
   // Judged on updated_at, which a send touches right before it asks Mercury (dispatch claims the row the same way), so a
   // row being sent now is never taken, and a row taken here is never sent afterwards.
   const cutoff = new Date(ctx.now.getTime() - QUEUED_STALE_MS);
-  const changed = await ctx.conn('payroll_payments').where({ id: row.id, state: 'queued' }).where('updated_at', '<', cutoff).update({
+  const stale = () => ctx.conn('payroll_payments').where({ id: row.id, state: 'queued' }).where('updated_at', '<', cutoff);
+  // A direct row nobody claimed was never sent (Hold, Stop or a crash came first): it goes, so it blocks nothing.
+  if (row.path === 'direct' && await stale().where({ path: 'direct' }).whereNull('claimed_at').del()) return true;
+  const changed = await stale().whereRaw("(path <> 'direct' OR claimed_at IS NOT NULL)").update({
     state: 'unknown', updated_at: ctx.now, last_polled_at: ctx.now,
     error: 'The server stopped before Mercury answered. The request may or may not have reached it.',
   });
@@ -207,7 +213,29 @@ async function stepSent(row, ctx) {
   return changed;
 }
 
+// A direct payment whose answer was lost: a transaction of this payee and amount with our note is it. One with no note
+// may be it, so a person looks. Nothing like it for a day: it never reached Mercury.
+async function stepUnknownDirect(row, ctx) {
+  const since = new Date(row.created_at).getTime() - LOOKBACK_MS;
+  const near = (await ctx.client.listTransactions({ start: etDateString(new Date(since)) })).filter((t) => t.isOutbound !== false
+    && t.counterpartyId === row.recipient_id && t.amountCents === Number(row.amount_cents) && new Date(t.createdAt).getTime() >= since
+    && (!t.note || t.note === row.note));
+  const ours = near.find((t) => t.note === row.note);
+  const age = ctx.now.getTime() - new Date(row.claimed_at).getTime();
+  let result = { patch: {}, bell: age >= UNKNOWN_BELL_MS ? 'unknown' : null };
+  if (ours) {
+    const found = patchForTransaction(row, ours);
+    result = { ...found, patch: { state: 'approved', mercury_transaction_id: ours.id, error: null, ...found.patch } };
+  } else if (!near.length && age >= DIRECT_NEVER_ARRIVED_MS) {
+    result = { patch: { state: 'failed', error: 'Mercury never showed this payment.', resolved_at: 'now', resolution: 'Not in Mercury after a day' }, bell: 'failed' };
+  }
+  const changed = await applyPatch(ctx.conn, row, result.patch, ctx.now);
+  if (changed) await afterChange(row, result, resolveNow(result.patch, ctx.now), ctx.conn);
+  return changed;
+}
+
 async function stepUnknown(row, ctx) {
+  if (row.path === 'direct') return stepUnknownDirect(row, ctx);
   const match = matchUnknown(row, await ctx.client.listRequests());
   let changed = false;
   if (match.kind === 'ours') {
