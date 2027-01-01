@@ -949,7 +949,8 @@ const STOCK_RULES = new Map([
   ['generics', `EXISTS (SELECT 1 ${GENERIC_PAIRS_SQL})`],
 ]);
 // The Products list and its counts leave out a switched-off product with no stock (owner 2026-12-29). A search still finds it.
-// An archived product is switched off with no stock too, and Archived must still list it.
+// An archived product is switched off with no stock too, and Archived must still list it. So must Generics a generic switched off for
+// its price.
 const LISTED_SQL = '(active IS NOT FALSE OR archived_at IS NOT NULL OR COALESCE(inventory_on_hand, 0) <> 0)';
 
 // In Stock and Low Stock once there are two trucks: a technician's are about their own truck, and the office's Low Stock has
@@ -980,7 +981,7 @@ function buildInventoryListQuery(params, isAdminRequest) {
   if (!isAdminRequest) query = query.where('tech_selectable', true).whereNull('archived_at');
   const words = String(search || '').split(/\s+/).filter(Boolean);
   for (const word of words) query = query.where(productMatchesWord(word, isAdminRequest));
-  if (params.listed === '1' && !words.length) query = query.whereRaw(`(${LISTED_SQL} OR id = ?::uuid)`, [linkedId]);
+  if (params.listed === '1' && !words.length && stock !== 'generics') query = query.whereRaw(`(${LISTED_SQL} OR id = ?::uuid)`, [linkedId]);
   if (category) query = query.where('category', category);
   // "Priced" is the card's rule (GET /stats): a reviewed price. A product
   // flagged for a price review lists under Needs Price, even while an older
@@ -2798,12 +2799,12 @@ router.get('/stats', async (req, res, next) => {
       db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('in')}) as in_stock`),
       db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('low')}) as low_stock`),
       db.raw(`COUNT(*) FILTER (WHERE ${MISSING_DOCUMENTS_SQL}) as missing_documents`),
-      db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('generics')}) as generics`),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
       db.raw('(SELECT COUNT(*) FROM products_catalog WHERE archived_at IS NOT NULL AND merged_into_id IS NULL) as archived'),
     );
 
     const stock = { inStock: await stockCount('in', req, productStats.in_stock), lowStock: await stockCount('low', req, productStats.low_stock) };
+    const [generics] = await buildInventoryListQuery({ stock: 'generics' }, req.techRole === 'admin').clearOrder().count('* as count');
 
     // A count that cannot be read is null, and the page shows it as unknown:
     // a zero would read as "nothing waiting" (metrics audit 2026-11-01).
@@ -2848,7 +2849,7 @@ router.get('/stats', async (req, res, next) => {
           needsPrice: null,
           ...stock,
           missingDocuments: parseInt(productStats.missing_documents),
-          generics: parseInt(productStats.generics),
+          generics: parseInt(generics.count),
           avgPrice: null,
         },
         approvals: null,
@@ -2862,7 +2863,7 @@ router.get('/stats', async (req, res, next) => {
         needsPrice: parseInt(productStats.needs_price),
         ...stock,
         missingDocuments: parseInt(productStats.missing_documents),
-        generics: parseInt(productStats.generics),
+        generics: parseInt(generics.count),
         archived: parseInt(productStats.archived || 0),
         avgPrice: productStats.avg_price,
       },

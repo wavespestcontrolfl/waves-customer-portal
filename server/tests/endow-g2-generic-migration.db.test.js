@@ -73,7 +73,13 @@ jest.mock('../models/db', () => new Proxy((...args) => mockConnection(...args), 
     expect((await call('/stats')).products.generics).toBe(before + 1);
     await trx('approved_product_generics').where({ generic_name: 'Zqgeneric' }).update({ product_id: null, product_name: 'Zqbrand' });
     expect(await generics('Zqgeneric')).toEqual([['Zqgeneric', [{ brand: 'Zqbrand', on: true }]]]);
-    await trx('approved_product_generics').where({ generic_name: 'Zqgeneric' }).update({ active: false });
+    // Switched off for its price, with no stock: gone from All, still a generic to check.
+    await trx('approved_product_generics').where({ generic_name: 'Zqgeneric' }).update({ active: false, off_for_price: true });
+    await trx('products_catalog').where({ name: 'Zqgeneric' }).update({ active: false });
+    const listed = (await call('/', { stock: 'generics', photos: '1', listed: '1', limit: 200 })).products;
+    expect(listed.find((p) => p.name === 'Zqgeneric')).toMatchObject({ genericFor: [{ brand: 'Zqbrand', on: false }] });
+    expect((await call('/stats')).products.generics).toBe(before + 1);
+    await trx('approved_product_generics').where({ generic_name: 'Zqgeneric' }).update({ active: false, off_for_price: false });
     expect(await generics('Zqgeneric')).toEqual([]);
     expect((await call('/stats')).products.generics).toBe(before);
   });
