@@ -2,17 +2,18 @@
 //
 // CompletionPanel-level coverage for Taurus SC's yearly label limit (owner
 // 2026-11-19): /default-products carries the server's answer (whether another
-// 0.03% application fits); when none fits the pest house mix seeds without Taurus, a manual Taurus warns (never
+// 0.06% application fits); when none fits the pest house mix seeds without Taurus, a manual Taurus warns (never
 // blocks), and an unknown count (failed request, or no key) leaves Taurus out too and says so.
 import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CompletionPanel } from './SchedulePage';
 
-const FULL = { high: 0, low: 4, count: 4, eligible: false, year: 2026 };
-const ROOM = { high: 0, low: 3, count: 3, eligible: true, year: 2026 };
-const UNKNOWN_LINE = 'Skip Taurus: yearly count unavailable.';
+const FULL = { high: 2, low: 0, count: 2, eligible: false, eligibleHigh: false, year: 2026 };
+const ROOM = { high: 1, low: 0, count: 1, eligible: true, eligibleHigh: true, year: 2026 };
+const UNKNOWN_LINE = 'Skip Navigator and Taurus: yearly count unavailable.';
 
 const pestCatalog = [
+  { id: 'p0', name: 'Navigator SC', category: 'Insecticide' },
   { id: 'p1', name: 'Taurus SC', category: 'Insecticide' },
   { id: 'p2', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'p3', name: 'LESCO 90/10 Nonionic Surfactant', category: 'Adjuvant' },
@@ -67,7 +68,7 @@ afterEach(() => {
 });
 
 // Owner 2026-12-28: the Job tab not opened, the full form still starts on this home's own tanks, not a 240 ft home's.
-it.each([[150, '0.1', '0.781', false], [null, '0.3', '1.25', true]])('starts the outside tanks on the home\'s feet (%s)', async (feet, taurus, crosscheck, warns) => {
+it.each([[150, '0.2', '0.781', false], [null, '0.6', '1.25', true]])('starts the outside tanks on the home\'s feet (%s)', async (feet, taurus, crosscheck, warns) => {
   const pestBand = { status: 'target', galPer1000: 1.5, crosscheckPerGal: 0.625 };
   await openPanel({ taurusYearly: ROOM, pestBand, pestSizing: { linearFtPerimeter: feet, linearFtSource: feet && 'property' } });
   await screen.findByText('LESCO Crosscheck Plus');
@@ -76,35 +77,36 @@ it.each([[150, '0.1', '0.781', false], [null, '0.3', '1.25', true]])('starts the
   expect(Boolean(screen.queryByText('Linear feet missing. Amounts are for 240 ft.'))).toBe(warns);
 });
 
-it('no application fits: seeds the mix without Taurus, keeps Crosscheck and the surfactant, and says why', async () => {
+it('no application fits: seeds the mix without Navigator, keeps Crosscheck and the surfactant, and says why', async () => {
   await openPanel({ taurusYearly: FULL });
   await screen.findByText('LESCO Crosscheck Plus');
   expect(screen.getByText('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
-  expect(screen.queryByText('Taurus SC')).toBeNull();
-  expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
+  expect(screen.queryByText('Navigator SC')).toBeNull();
+  expect(screen.getByText("Skip Navigator and Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
 });
 
 it('phone layout: shows the same left-out line beside the products', async () => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
   await openPanel({ taurusYearly: FULL });
   await screen.findByText('LESCO Crosscheck Plus');
-  expect(screen.queryByText('Taurus SC')).toBeNull();
-  expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
+  expect(screen.queryByText('Navigator SC')).toBeNull();
+  expect(screen.getByText("Skip Navigator and Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
 });
 
 it('room under the label: seeds the whole mix and says nothing', async () => {
   await openPanel({ taurusYearly: ROOM });
-  await screen.findByText('Taurus SC');
+  await screen.findByText('Navigator SC');
+  expect(screen.queryByText('Taurus SC')).toBeNull();
   expect(screen.getByText('LESCO Crosscheck Plus')).toBeTruthy();
-  expect(screen.queryByText(/yearly (Taurus )?limit/)).toBeNull();
+  expect(screen.queryByText(/yearly (Navigator )?limit/)).toBeNull();
 });
 
-it('unknown count (no key, null, or a failed request): seeds the mix without Taurus and says the count is unavailable', async () => {
+it('unknown count (no key, null, or a failed request): seeds the mix without Navigator and says the count is unavailable', async () => {
   for (const defaults of [{}, { taurusYearly: null }, 'fail']) {
     await openPanel(defaults);
     await screen.findByText('LESCO Crosscheck Plus');
     expect(screen.getByText('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
-    expect(screen.queryByText('Taurus SC')).toBeNull();
+    expect(screen.queryByText('Navigator SC')).toBeNull();
     expect(screen.getByText(UNKNOWN_LINE)).toBeTruthy();
     cleanup();
   }
@@ -115,8 +117,8 @@ it('adding Taurus back by hand when none fits warns (the left-out line gives way
   await screen.findByText('LESCO Crosscheck Plus');
   fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Taurus' } });
   fireEvent.click(await screen.findByText('Taurus SC'));
-  await waitFor(() => expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy());
-  expect(screen.queryByText(/Skip Taurus/)).toBeNull();
+  await waitFor(() => expect(screen.getByText("Over the label's yearly Navigator limit at this home. Navigator, Taurus and Termidor SC share one yearly count.")).toBeTruthy());
+  expect(screen.queryByText(/Skip Navigator/)).toBeNull();
 });
 
 it('adding Taurus back by hand when the count is unknown keeps a warn-only unknown-history notice', async () => {
@@ -124,7 +126,7 @@ it('adding Taurus back by hand when the count is unknown keeps a warn-only unkno
   await screen.findByText('LESCO Crosscheck Plus');
   fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Taurus' } });
   fireEvent.click(await screen.findByText('Taurus SC'));
-  await waitFor(() => expect(screen.getByText("This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.")).toBeTruthy());
+  await waitFor(() => expect(screen.getByText("This year's Navigator count is unavailable. Confirm this home is still within the label's yearly limit before applying. Navigator, Taurus and Termidor SC share one yearly count.")).toBeTruthy());
 });
 
 it('termite treatment visit does not show perimeter-pest Taurus warnings when Taurus SC is selected', async () => {
@@ -139,8 +141,8 @@ it('termite treatment visit does not show perimeter-pest Taurus warnings when Ta
   });
   fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Taurus' } });
   fireEvent.click(await screen.findByText('Taurus SC'));
-  expect(screen.queryByText(/yearly Taurus limit/i)).toBeNull();
-  expect(screen.queryByText(/Taurus count is unavailable/i)).toBeNull();
+  expect(screen.queryByText(/yearly Navigator limit/i)).toBeNull();
+  expect(screen.queryByText(/Navigator count is unavailable/i)).toBeNull();
 });
 
 // serviceType, serviceKey, the method the row starts with
