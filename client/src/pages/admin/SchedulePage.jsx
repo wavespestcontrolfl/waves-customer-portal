@@ -11175,8 +11175,7 @@ export function StationMarkingStep({
             setSelectedKey(null);
             setMoveHint("");
           }}
-          className="station-add"
-          style={chipStyle(addMode, accent)}
+          className="station-add" style={chipStyle(addMode, accent)}
         >
           {addMode ? "Done adding" : stations.length >= maxStations ? `Station cap (${maxStations})` : `+ ${programUi.noun[0].toUpperCase()}${programUi.noun.slice(1)}`}
         </button>
