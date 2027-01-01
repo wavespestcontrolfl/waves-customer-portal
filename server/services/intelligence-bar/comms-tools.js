@@ -166,7 +166,7 @@ customer_id and customer_name only find calls linked to that customer. A caller 
       type: 'object',
       properties: {
         offset: { type: 'integer', minimum: 0, description: 'Continue from next_offset' },
-        call_id: { type: 'string', format: 'uuid', description: 'Read one known call; ignores days_back. Returns a transcript page.' },
+        call_id: { type: 'string', format: 'uuid', description: 'Read one known call; ignores days_back. Returns a transcript page and review_cards, the open Needs Review cards on that call.' },
         customer_id: { type: 'string', format: 'uuid', description: 'Filter calls to this customer' },
         transcript_offset: { type: 'integer', minimum: 0, description: 'Continue a call transcript from transcript_next_offset' },
         direction: { type: 'string', enum: ['inbound', 'outbound', 'all'] },
@@ -1376,6 +1376,15 @@ function applyCallLogFilters(query, { direction, customerId, hasRecording, hasTr
   return q;
 }
 
+// The open Needs Review cards on one call: what each is about, and the version a later dismiss must carry.
+function openReviewCards(callId) {
+  return db('triage_items')
+    .where({ call_log_id: callId })
+    .whereIn('status', ['open', 'in_progress'])
+    .orderBy('created_at', 'asc')
+    .select('id', 'category', 'severity', 'reason_code', 'status', 'summary', 'updated_at');
+}
+
 async function getCallLog(input) {
   const { direction, has_recording, has_transcript, customer_name, days_back = 7, limit: rawLimit } = input;
   let searchTerm = null;
@@ -1433,6 +1442,7 @@ async function getCallLog(input) {
       .offset(offset);
   }
   const calls = fetched.slice(0, limit).filter(c => !isAdminPhone(c.from_phone) || !isAdminPhone(c.to_phone));
+  const reviewCards = input.call_id && calls.length ? await openReviewCards(input.call_id) : null;
 
   return {
     has_more: fetched.length > limit,
@@ -1456,6 +1466,7 @@ async function getCallLog(input) {
       ...(input.call_id ? {
         transcript: c.transcription ? c.transcription.slice(Math.max(0, input.transcript_offset || 0), Math.max(0, input.transcript_offset || 0) + 12000) : null,
         transcript_next_offset: c.transcription?.length > Math.max(0, input.transcript_offset || 0) + 12000 ? Math.max(0, input.transcript_offset || 0) + 12000 : null,
+        review_cards: reviewCards,
       } : { transcript_coverage: 'First 200 characters only; use call_id to read the transcript' }),
       sentiment: c.sentiment,
       time: c.created_at,
