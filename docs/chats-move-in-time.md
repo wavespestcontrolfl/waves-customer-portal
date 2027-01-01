@@ -15,7 +15,7 @@ How full it is: `get_session` with no id shows `context_usage`. `max_tokens` is 
 
 1. **Push.** Commit and push every branch. What is only on this machine is lost.
 2. **Save the note** (`save_note`, [how](claude-portal-access.md)). Besides what is done and next, write:
-   - each thing Adam approved, in his own words, with the time and this chat's id, and what still waits for him
+   - each thing Adam approved, in his own words, with the time and this chat's id, and what still waits for him (the note's `asks`, [how](questions-for-adam.md))
    - each open pull request and where it stands
    - each promised check with its id and time
 3. **Open one fresh chat** with `create_session`: this repository, the `waves-portal-and-astro` environment, and the same title with (2). Its brief names the goal, the note, the branches and this chat's id. It tells the new chat to:
