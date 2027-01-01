@@ -52,6 +52,9 @@ const moveText = (percent) => [
   'You are told this once. If your last message asked Adam something, ask it again in full at the end of your reply. Do not mention this check.',
 ].join('\n');
 
+/** How often this chat was condensed. Being told counts only until the next time, even when it filled up again within one turn. */
+const timesCondensed = ({ transcript_path: file }) => String(fs.readFileSync(file, 'utf8').split('\n').filter((line) => /"isCompactSummary":\s*true/.test(line)).length);
+
 function decision(input, toldFile) {
   const percent = percentFull(input);
   if (percent < MOVE_AT) {
@@ -59,8 +62,10 @@ function decision(input, toldFile) {
     return '';
   }
   const helpers = (input.background_tasks || []).some(({ type }) => HELPER.test(type));
-  if (input.stop_hook_active || helpers || fs.existsSync(toldFile)) return '';
-  fs.writeFileSync(toldFile, '');
+  const condensed = timesCondensed(input);
+  const told = fs.existsSync(toldFile) && fs.readFileSync(toldFile, 'utf8') === condensed;
+  if (input.stop_hook_active || helpers || told) return '';
+  fs.writeFileSync(toldFile, condensed);
   return JSON.stringify({ hookSpecificOutput: { hookEventName: 'Stop', additionalContext: moveText(percent) } });
 }
 

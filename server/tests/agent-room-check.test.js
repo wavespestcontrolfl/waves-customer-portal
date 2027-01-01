@@ -48,6 +48,13 @@ test('after it was condensed it can be told again', () => {
   expect(endTurn([answer(360000), condensed, answer(284000)])).toContain('71% full');
 });
 
+test('a chat condensed and filled up again within one turn is told again, once', () => {
+  const condensed = { type: 'user', isCompactSummary: true, message: { content: 'Summary' } };
+  expect(endTurn([answer(300000)])).toContain('75% full');
+  expect(endTurn([answer(300000), condensed, answer(284000)])).toContain('71% full');
+  expect(endTurn([answer(300000), condensed, answer(284000), answer(290000)])).toBe('');
+});
+
 test('it waits while helper agents run, and a test run does not hold it back', () => {
   expect(endTurn([answer(300000)], { background_tasks: [{ type: 'subagent', status: 'running' }] })).toBe('');
   expect(endTurn([answer(300000)], { background_tasks: [{ type: 'shell', status: 'running' }] })).toContain('75% full');
