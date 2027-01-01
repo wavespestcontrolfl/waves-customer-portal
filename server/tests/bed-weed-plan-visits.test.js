@@ -72,36 +72,50 @@ test('the spray is recorded as a spot treatment, never a leaf spray', () => {
   expect(methodsByName).toEqual({ [SPRAY.toLowerCase()]: 'spot_treatment' });
 });
 
-test('the Complete sheet gets the card\'s rate, label ceiling and pounds for the beds; other programs are untouched', async () => {
+describe('the Complete sheet on a plan visit', () => {
   const { withBedDoses } = require('../services/tree-shrub-dose-plan');
-  const none = () => ({ where: () => ({ first: async () => null }) });
-  const products = [{ id: 1, name: SPRAY }, { id: 2, name: STONEWALL }, { id: 3, name: SNAPSHOT }];
-  const { products: out } = await withBedDoses({ programKey: 'bed_weeds', products }, null, none);
-  expect(out.map((row) => row.bedDose || null)).toEqual([null, { ratePer1000: 4, maxPer1000: 8.01, areaSqFt: null, lb: null }, { ratePer1000: 3.4, maxPer1000: 4.6, areaSqFt: null, lb: null }]);
-  const shrubs = { programKey: 'tree_shrub', products };
-  expect(await withBedDoses(shrubs, null, none)).toBe(shrubs);
-});
-
-test('a granule the card says to skip is not on the Complete sheet either', async () => {
+  const HOME = { id: 'home', customer_id: 'c1', active: true };
   const visit = { id: 'v1', customer_id: 'c1', property_id: 'home', scheduled_date: '2027-05-04', service_type: 'Bed Weed Control' };
-  const firstOf = { customer_properties: { id: 'home', customer_id: 'c1', active: true } };
-  const history = [{ application_date: '2027-04-01', ledger_property_id: 'home', catalog_name: SNAPSHOT }];
-  const conn = (table) => new Proxy({}, { get: (_, key) => {
-    if (key === 'then') return (ok, no) => Promise.resolve(/history|ledger|application/.test(String(table)) ? history : []).then(ok, no);
-    if (key === 'first') return async () => firstOf[String(table)] || null;
-    return () => conn(table);
-  } });
-  let withBedDoses;
-  jest.isolateModules(() => {
-    jest.doMock('../services/property-service-areas', () => ({ ...jest.requireActual('../services/property-service-areas'), resolveVisitPropertyId: async () => 'home' }));
-    ({ withBedDoses } = require('../services/tree-shrub-dose-plan'));
+  const products = [{ id: 1, name: SPRAY }, { id: 2, name: STONEWALL }, { id: 3, name: SNAPSHOT }];
+  const bed = { programKey: 'bed_weeds', products };
+  const put = (name, date) => ({ application_date: date, ledger_property_id: 'home', catalog_name: name });
+  // Just enough database: the customer's properties and the application history.
+  function database({ properties = [HOME], history = [] } = {}) {
+    const reads = [];
+    const query = (rows) => new Proxy({}, { get: (_, key) => {
+      if (key === 'then') return (ok, no) => Promise.resolve(rows).then(ok, no);
+      if (key === 'first') return async () => rows[0] || null;
+      return () => query(rows);
+    } });
+    const conn = (table) => {
+      reads.push(table);
+      return query(table === 'customer_properties' ? properties : /^property_application_history/.test(table) ? history : []);
+    };
+    return { conn, reads };
+  }
+  const names = ({ products: rows }) => rows.map((row) => row.name);
+
+  test('gets the card\'s rate, label ceiling and pounds for the beds, from one read of the property; other programs are untouched', async () => {
+    const { conn, reads } = database();
+    const { products: out } = await withBedDoses(bed, visit, conn);
+    expect(out.map((row) => row.bedDose || null)).toEqual([null, { ratePer1000: 4, maxPer1000: 8.01, areaSqFt: null, lb: null }, { ratePer1000: 3.4, maxPer1000: 4.6, areaSqFt: null, lb: null }]);
+    expect(reads.filter((table) => table === 'scheduled_services')).toEqual([]);
+    expect(reads.filter((table) => table === 'customer_properties')).toHaveLength(1);
+    const shrubs = { programKey: 'tree_shrub', products };
+    expect(await withBedDoses(shrubs, visit, conn)).toBe(shrubs);
   });
-  const out = await withBedDoses({ programKey: 'bed_weeds', products: [{ id: 1, name: SPRAY }, { id: 3, name: SNAPSHOT }] }, visit, conn);
-  expect(out.products.map((row) => row.name)).toEqual([SPRAY]);
-  expect((await withBedDoses({ programKey: 'bed_weeds', products: [{ id: 2, name: STONEWALL }] }, visit, conn)).products).toHaveLength(1);
-  history.push({ application_date: '2027-03-01', ledger_property_id: 'home', catalog_name: STONEWALL });
-  expect(await withBedDoses({ programKey: 'bed_weeds', products: [{ id: 2, name: STONEWALL }] }, visit, conn)).toMatchObject({ products: [], holds: [{ name: STONEWALL }] });
-  expect(out.holds).toEqual([{ name: SNAPSHOT, reason: expect.stringMatching(/\S/) }]);
+
+  test('leaves off a granule the card says to skip', async () => {
+    const out = await withBedDoses(bed, visit, database({ history: [put(SNAPSHOT, '2027-04-01')] }).conn);
+    expect([names(out), out.holds]).toEqual([[SPRAY, STONEWALL], [{ name: SNAPSHOT, reason: expect.stringMatching(/60 days/) }]]);
+    expect(names(await withBedDoses(bed, visit, database({ history: [put(STONEWALL, '2027-03-01')] }).conn))).toEqual([SPRAY, SNAPSHOT]);
+  });
+
+  test('offers only the spray when it is not clear which home the visit is at', async () => {
+    const two = database({ properties: [HOME, { ...HOME, id: 'rental' }] });
+    const out = await withBedDoses(bed, { ...visit, property_id: null }, two.conn);
+    expect([names(out), out.holds.map((hold) => hold.name)]).toEqual([[SPRAY], [STONEWALL, SNAPSHOT]]);
+  });
 });
 
 test('Stonewall waits 112 days, goes down twice a year, and stays under the label\'s yearly pounds', () => {

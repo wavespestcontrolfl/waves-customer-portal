@@ -48,9 +48,9 @@ function resolveVisit(row) {
   return { identity, visitId, visitDate: date ? etCalendarDayOf(date) : null, conflict, invalidLink };
 }
 
-/** Explicit property ids may be inactive: a historical visit keeps its lawn. */
-async function visitEligibility({ customerId, propertyId, allowPrimary = true }, knex = defaultDb()) {
-  const properties = await knex('customer_properties').where({ customer_id: customerId }).select('*');
+/** Explicit property ids may be inactive: a historical visit keeps its lawn. `rows`: the customer's properties, when the caller has read them. */
+async function visitEligibility({ customerId, propertyId, allowPrimary = true, rows }, knex = defaultDb()) {
+  const properties = rows || await knex('customer_properties').where({ customer_id: customerId }).select('*');
   const active = properties.filter((property) => property.active);
   const sole = active.length === 1 ? active[0] : null;
   const selected = propertyId ? properties.find((property) => property.id === propertyId)
@@ -86,11 +86,11 @@ function isEligible(row, scope) {
   return !!(row.history_visit_property_id || (row.property_id && row.confirmed_by_tech) || scope.includeUnlinked);
 }
 
-async function scopeForAssessment(row, knex = defaultDb()) {
+async function scopeForAssessment(row, knex = defaultDb(), rows = null) {
   const scope = await visitEligibility({
     customerId: row.customer_id,
     propertyId: row.property_id || row.history_visit_property_id || null,
-    allowPrimary: false,
+    allowPrimary: false, rows,
   }, knex);
   return isEligible(row, scope) ? scope : {
     ...scope, propertyId: null, includeUnlinked: false,
