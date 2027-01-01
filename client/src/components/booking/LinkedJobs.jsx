@@ -1,7 +1,7 @@
 /**
  * Linked jobs on the reschedule page (owner 2026-12-30): a job that is one visit with others that day moves with them or alone.
  * The page names them all and asks. Two equal buttons, nothing chosen for the customer. `linked` is the page's `linkedJobs`:
- * { stamp, together, jobs: [{ service, start, opened }] }; `nameOf` is the page's own service label.
+ * { stamp, together, otherOnPlan, jobs: [{ service, start, opened }] }; `nameOf` is the page's own service label.
  */
 import { useState } from 'react';
 import { formatArrivalWindow2h } from '../../lib/arrivalWindowDisplay';
@@ -43,8 +43,8 @@ function JobTimes({ jobs, nameOf }) {
   );
 }
 
-/** Under the page's heading: the other jobs of this visit. */
-export function LinkedJobsNote({ linked, nameOf, color }) {
+/** Under the page's heading: the other jobs of this visit. `onPlan`: the opened visit is on a plan, and the page's own note says what its later visits do. */
+export function LinkedJobsNote({ linked, onPlan, nameOf, color }) {
   if (!linked) return null;
   const others = linked.jobs.filter((job) => !job.opened);
   const names = listed(others.map((job) => nameOf(job.service)));
@@ -53,7 +53,7 @@ export function LinkedJobsNote({ linked, nameOf, color }) {
       {linked.together
         ? <>We&apos;re also doing your <strong>{names}</strong> that day. Pick a time, then choose whether {both(linked.jobs)} move.</>
         : <>We&apos;re also doing your <strong>{names}</strong> that day. {others.length > 1 ? 'They stay' : 'It stays'} where {others.length > 1 ? 'they are' : 'it is'} if you move this one here. To move {others.length > 1 ? 'them' : 'it'} too, text or call us.</>}
-    </div>
+    {linked.otherOnPlan && !onPlan ? ' Only this day moves. Later visits stay as they are.' : ''}</div>
   );
 }
 

@@ -119,9 +119,15 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
   test('the page names both jobs by service and time only', async () => {
     const { body } = await call(lawn);
     expect(body.linkedJobs).toEqual({
-      stamp: expect.stringMatching(/^[0-9a-f]{64}$/), together: true,
+      stamp: expect.stringMatching(/^[0-9a-f]{64}$/), together: true, otherOnPlan: false,
       jobs: [{ service: 'Lawn Care', start: '09:00', opened: true }, { service: 'Pest Control', start: '10:00', opened: false }],
     });
+  });
+
+  test('the page hears when another job belongs to a plan, and only then', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ is_recurring: true });
+    expect((await call(lawn)).body.linkedJobs.otherOnPlan).toBe(true);
+    expect((await call(pest)).body.linkedJobs.otherOnPlan).toBe(false);
   });
 
   test('"Move both": both land with their distance kept, one text names both, the office gets one line', async () => {
@@ -176,6 +182,49 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ estimated_duration_minutes: 120 });
     expect(await both(lawn, '10:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
     expect(await places()).toEqual([STAYED[0], STAYED[0]]);
+  });
+
+  test('the second job keeps its own start rule: an attic treatment late on a summer morning moves neither', async () => {
+    const policy = require('../services/scheduling/service-booking-policy');
+    const real = policy.evaluateBookingSlotPolicy;
+    const summer = `${Number(next.slice(0, 4)) + 1}-07-15`;
+    await trx('scheduled_services').where({ id: pest.id }).update({ service_type: 'Bora-Care Wood Treatment Service' });
+    const spy = jest.spyOn(policy, 'evaluateBookingSlotPolicy').mockImplementation((args) => real({ ...args, date: summer }));
+    try {
+      expect(await both(lawn, '13:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+      expect(await places()).toEqual(STAYED);
+    } finally { spy.mockRestore(); }
+    expect((await both(lawn, '13:00')).status).toBe(200);
+  });
+
+  test('hours kept free of outdoor work for rain hold for the second job too', async () => {
+    process.env.GATE_RAINOUT_BATCH_MOVER = 'true';
+    try {
+      await trx('scheduled_services').where({ id: lawn.id }).update({ service_type: 'Rodent Trapping Service' });
+      await require('../services/scheduling/rain-outdoor-hold').saveOutdoorHold({ date: next, startMin: 14 * 60, endMin: 15 * 60 });
+      expect(await both(lawn, '13:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+      expect(await places()).toEqual(STAYED);
+    } finally { delete process.env.GATE_RAINOUT_BATCH_MOVER; }
+    expect((await both(lawn, '13:00')).status).toBe(200);
+  });
+
+  test('two homes need the same gap between them as any two stops', async () => {
+    process.env.GATE_SLOT_TRAVEL_GAP = 'true';
+    try {
+      const far = { lat: 27.5900, lng: -82.4200 };
+      const [{ id: home }] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '90 Test Pine Rd', city: 'Parrish', state: 'FL', zip: '34219', active: true, latitude: far.lat, longitude: far.lng }).returning('id');
+      await trx('linked_day_choices').insert([lawn, pest].map(({ id }) => ({ scheduled_service_id: id, service_date: day, visit_group: customerId })));
+      await neighbor('15:00');
+      const drive = Math.ceil(require('../services/auto-dispatch/geo').driveMin({ lat: 27.4700, lng: -82.5000 }, far));
+      const lasting = (minutes) => trx('scheduled_services').where({ id: pest.id }).update({ property_id: home, ...far, window_end: '10:15', estimated_duration_minutes: minutes });
+      // Noon to 3 PM: an hour's work, the drive and its 15 minutes, the second job, the drive back and its 15 minutes.
+      const most = 180 - 60 - 2 * (drive + 15);
+      await lasting(most + 10);
+      expect(await both(lawn, '12:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+      expect(await places()).toEqual(STAYED);
+      await lasting(most - 5);
+      expect((await both(lawn, '12:00')).status).toBe(200);
+    } finally { delete process.env.GATE_SLOT_TRAVEL_GAP; }
   });
 
   test('two jobs at one hour need room for both', async () => {

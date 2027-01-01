@@ -1089,7 +1089,7 @@ function RescheduleHero({ data, selectedSlot }) {
             </>
           )}
         </div>
-        <LinkedJobsNote linked={data.linkedJobs} nameOf={weatherMoveServiceLabel} color={S.body} />
+        <LinkedJobsNote linked={data.linkedJobs} onPlan={data.isRecurring} nameOf={weatherMoveServiceLabel} color={S.body} />
         {data.isRecurring ? (
           <div data-testid="plan-note" style={{ marginTop: 14, color: S.body, fontSize: 16, lineHeight: 1.55 }}>
             {laterVisitsCopy(data.linkedJobs, recurringNoteCopy(data, selectedSlot), data.futurePlacementDays)}

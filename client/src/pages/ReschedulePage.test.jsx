@@ -1589,6 +1589,11 @@ describe('ReschedulePage linked jobs', () => {
     expect(screen.getByTestId('plan-note')).toHaveTextContent('Move both and your later visits stay as they are. Move only this one to a different day and your later visits follow the new date.');
   });
 
+  it('a visit outside any plan says the later visits stay when the other job is on one', async () => {
+    await pickTime({ payload: { linkedJobs: { ...linkedJobs, otherOnPlan: true } } });
+    expect(screen.getByTestId('linked-note')).toHaveTextContent('Only this day moves. Later visits stay as they are.');
+  });
+
   it('a plan visit placed within 3 days keeps that disclosure for "only this one"', async () => {
     await pickTime({ payload: { isRecurring: true, collectiveAnchor: true, futurePlacementDays: 3 } });
     expect(screen.getByTestId('plan-note')).toHaveTextContent('Move both and your later visits stay as they are. Move only this one to a different day and your later visits will follow the new schedule, with each day and time arranged within 3 days of its due date. Existing appointment commitments will be reviewed separately.');
