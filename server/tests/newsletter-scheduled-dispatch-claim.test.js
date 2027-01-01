@@ -47,7 +47,7 @@ const APPROVED_AT = new Date('2026-10-06T13:55:00Z');
 const SEND = {
   id: 'send-pi-1', status: 'scheduled', newsletter_type: 'pest-insider-monthly', subject: 'Pest Insider — October',
   html_body: '<p>Body</p>', text_body: 'Body', event_ids: [],
-  // A Waves Pest Insider issue goes out only with a planned audience.
+  // A Waves Insider issue goes out only with a planned audience.
   segment_filter: {
     subscriber_ids: [1], holdout: 'pest-insider',
     address_keys: { 1: require('../services/pest-insider/audience').addressKey('a@example.com') },
@@ -118,7 +118,7 @@ test('the scheduler binds the claim to the version it validated, and an empty cl
   // The row was NOT flipped to failed: the only newsletter_sends writes are the claim attempt.
 });
 
-test('the scheduler returns a Waves Pest Insider issue with no plan to draft with one alert, and never marks it failed', async () => {
+test('the scheduler returns a Waves Insider issue with no plan to draft with one alert, and never marks it failed', async () => {
   const unplannedHand = { ...SEND, segment_filter: null, proof_approved_at: null, proof_approval_email_id: null };
   const revert = chain();
   wire({
@@ -137,7 +137,7 @@ test('the scheduler returns a Waves Pest Insider issue with no plan to draft wit
   expect(mockTrigger).toHaveBeenCalledTimes(1);
   expect(mockTrigger).toHaveBeenCalledWith('newsletter_proof_blocked', expect.objectContaining({
     sendId: 'send-pi-1',
-    errors: ['Stopped at send time: a Waves Pest Insider issue goes only to its planned readers, and this one has no plan'],
+    errors: ['Stopped at send time: a Waves Insider issue goes only to its planned readers, and this one has no plan'],
   }));
   expect(require('../services/sendgrid-mail').sendBroadcast).not.toHaveBeenCalled();
 });
@@ -217,7 +217,7 @@ test.each([
   expect(claim.update).not.toHaveBeenCalled();
 });
 
-describe('a planned Waves Pest Insider issue the switch queued (GATE_PEST_INSIDER_AUTO_SEND)', () => {
+describe('a planned Waves Insider issue the switch queued (GATE_PEST_INSIDER_AUTO_SEND)', () => {
   // Thursday, December 3, 2026: its 7:00 AM EST send time, and the 10:00 AM end of its window.
   const ISSUE_SEND_AT = new Date('2026-12-03T12:00:00Z');
   const WINDOW_END = new Date('2026-12-03T15:00:00Z');

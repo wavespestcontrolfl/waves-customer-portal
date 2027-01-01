@@ -20,7 +20,7 @@
  */
 
 const mockSendBroadcast = jest.fn(async () => ({ messageId: 'sg-batch-1', recipientCount: 1 }));
-// A planned Waves Pest Insider issue that reached no reader raises one alert.
+// A planned Waves Insider issue that reached no reader raises one alert.
 const mockTrigger = jest.fn(async () => ({ bellWritten: true }));
 
 jest.mock('../models/db', () => jest.fn());
@@ -46,14 +46,14 @@ db.transaction = jest.fn(async (cb) => cb({ raw: db.raw }));
 const { recordTouchpoint } = require('../services/conversations');
 const RETRYABLE_DELIVERY_STATUSES_FOR_TEST = ['queued', 'failed', 'sending'];
 // Synthetic customer ids (no real customers), pinned in pest-insider-audience.test.js: the first
-// is in the Waves Pest Insider holdout, the second is not.
+// is in the Waves Insider holdout, the second is not.
 const HELD_CUSTOMER = 'a9f7e979-65d6-cf79-9a52-9102a973b8b9';
 const KEPT_CUSTOMER = 'b0fce403-c178-fa57-404c-1cc4176547a8';
 const { sendCampaign, prepareResumeCampaign, resumeCampaign, hasOutstandingDeliveries } = require('../services/newsletter-sender');
 const { addressKey } = require('../services/pest-insider/audience');
 // The plan's key for each reader's qualifying address (services/pest-insider/audience.js).
 const PLANNED_KEYS = { 1: addressKey('a@example.com'), 2: addressKey('b@example.com') };
-// A Waves Pest Insider issue goes out only with a planned audience (audienceRefusal in the sender).
+// A Waves Insider issue goes out only with a planned audience (audienceRefusal in the sender).
 const PLANNED_PI = { subscriber_ids: [1, 2], holdout: 'pest-insider', address_keys: PLANNED_KEYS };
 
 // Tiny knex-shaped chain helper. Mirrors the pattern used in
@@ -145,7 +145,7 @@ function buildDb({ send, deliveries = [], subscribers = [], eligibleAtDispatch =
       ...(deadlineReached ? [] : [chain({ updated: (eligibleAtDispatch || subscribers).length })]),
       chain({ count: retryableLeft }),                      // final retryable ledger count
     ],
-    // A planned Waves Pest Insider issue's row (moveIssueForSend).
+    // A planned Waves Insider issue's row (moveIssueForSend).
     pest_insider_issues: [chain({ updated: 1, onUpdate: onIssueUpdate, onWhereIn: onIssueWhereIn })],
     // Calendar lifecycle: sendCampaign advances the linked calendar row to
     // 'sent' on a successful send. (markEventsFeatured only touches events_raw
@@ -541,7 +541,7 @@ describe('sendCampaign — per-recipient idempotency (I5 layer 2)', () => {
   test.each([
     ['no segment filter', null],
     ['a filter with no holdout', { subscriber_ids: [1, 2] }],
-  ])('a Waves Pest Insider issue with %s stops a first send before any claim work', async (_label, segmentFilter) => {
+  ])('a Waves Insider issue with %s stops a first send before any claim work', async (_label, segmentFilter) => {
     const queues = {
       newsletter_sends: [chain({ first: {
         id: 'send-1', status: 'draft', newsletter_type: 'pest-insider-monthly', html_body: '<p>Body</p>', text_body: 'Body',
@@ -1830,7 +1830,7 @@ describe('resumeCampaign — preconditions', () => {
 
   test.each([
     ['names a holdout this server does not know', { segment_filter: { subscriber_ids: [1, 2], holdout: 'pest-insider-v2' } }, 'UNKNOWN_HOLDOUT'],
-    ['is a Waves Pest Insider issue with no plan', { newsletter_type: 'pest-insider-monthly', segment_filter: null }, 'UNPLANNED_AUDIENCE'],
+    ['is a Waves Insider issue with no plan', { newsletter_type: 'pest-insider-monthly', segment_filter: null }, 'UNPLANNED_AUDIENCE'],
     ['has a plan with no address keys', { segment_filter: { subscriber_ids: [1, 2], holdout: 'pest-insider' } }, 'INCOMPLETE_PLAN'],
     ['has a plan with an empty reader list', { segment_filter: { subscriber_ids: [], holdout: 'pest-insider', address_keys: PLANNED_KEYS } }, 'INCOMPLETE_PLAN'],
     ['has a plan with no reader list', { segment_filter: { holdout: 'pest-insider', address_keys: PLANNED_KEYS } }, 'INCOMPLETE_PLAN'],

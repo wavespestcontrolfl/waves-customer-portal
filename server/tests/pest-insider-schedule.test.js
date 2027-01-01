@@ -1,5 +1,5 @@
 /**
- * Waves Pest Insider issue dates (services/pest-insider/schedule.js): the 1st and 3rd Thursday.
+ * Waves Insider issue dates (services/pest-insider/schedule.js): the 1st and 3rd Thursday.
  * The table's CHECKs are in pest-insider-issues-migration-postgres.test.js (CI).
  */
 const { issueDatesInMonth, isIssueDate } = require('../services/pest-insider/schedule');

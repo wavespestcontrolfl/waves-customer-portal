@@ -13,6 +13,7 @@ db.transaction = jest.fn(async (work) => work(Object.assign((table) => db(table)
 describe('extractCodes (conservative keyword+digits only)', () => {
   test('pulls explicit gate/lockbox/garage codes', () => {
     expect(extractCodes('The front gate code is 4545, use the main entrance')).toMatchObject({ property_gate_code: '4545' });
+    expect(extractCodes('Yard gate code: 4545')).toMatchObject({ property_gate_code: '4545', neighborhood_gate_code: null });
     expect(extractCodes('lockbox code: 6214 on the door')).toMatchObject({ lockbox_code: '6214' });
     expect(extractCodes('garage is 88991')).toMatchObject({ garage_code: '88991' });
     expect(extractCodes('community entrance code is 1234')).toMatchObject({ neighborhood_gate_code: '1234' });
@@ -22,13 +23,23 @@ describe('extractCodes (conservative keyword+digits only)', () => {
     const line = 'Gate code: 4545 | Community gate code: 1234 | Garage code: 8899 | Lockbox code: 6214 | Access: tenant John';
     const { buildExtractionPrompt } = require('../services/prompts/call-extraction-v1');
     const prompt = buildExtractionPrompt('Agent: hi', '+19415550100', '2026-12-22', {});
-    for (const label of ['Gate code: 4545', 'Community gate code: 1234', 'Garage code: 8899', 'Lockbox code: 6214']) {
+    for (const label of ['Yard gate code: 4545', 'Community gate code: 1234', 'Garage code: 8899', 'Lockbox code: 6214']) {
       expect(prompt).toContain(`"${label}"`);
     }
     expect(extractCodes(line)).toEqual({
       property_gate_code: '4545', neighborhood_gate_code: '1234', garage_code: '8899', lockbox_code: '6214',
     });
     expect(extractCodes('Community gate code: 1234').property_gate_code).toBeNull();
+  });
+
+  test('a gate with no other word is the neighborhood\'s gate, never the yard\'s', () => {
+    expect(extractCodes('Access: TJ on site | Gate code: 5566')).toMatchObject({ property_gate_code: null, neighborhood_gate_code: '5566' });
+    expect(extractCodes('the gate is 5566')).toMatchObject({ property_gate_code: null, neighborhood_gate_code: '5566' });
+    for (const own of ['Home', 'House', 'Private', 'Fence', 'Side', 'Driveway']) {
+      expect(extractCodes(`${own} gate code: 4545`)).toMatchObject({ property_gate_code: '4545', neighborhood_gate_code: null });
+    }
+    // Beside a different community code, the plain gate is the home's own, in either order.
+    expect(extractCodes('Community gate code: 1234 | Gate code: 4545')).toMatchObject({ property_gate_code: '4545', neighborhood_gate_code: '1234' });
   });
 
   test('never invents codes from bare numbers', () => {

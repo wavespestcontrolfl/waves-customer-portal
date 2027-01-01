@@ -1,5 +1,5 @@
 /**
- * Waves Pest Insider "Your home" facts against real Postgres (services/pest-insider/home.js loadHomeFacts), by
+ * Waves Insider "Your home" facts against real Postgres (services/pest-insider/home.js loadHomeFacts), by
  * subscriber id. The last visit is the latest service_records day that is 'completed' (a NULL status counts, as
  * in the Waves app's own history) and not after today (Eastern); "since" is customers.member_since. A reader
  * gets an entry only when its link is unambiguous: the customer is live and active, has the reader's address,

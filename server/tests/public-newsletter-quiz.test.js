@@ -98,8 +98,8 @@ describe('public newsletter quiz landing copy (per-quiz)', () => {
 
   test.each([
     ['Waves Newsletter', 'nl-poll-weekend-v1', 'out-to-eat', 'Out to eat', 'Where will you be this weekend?', 'Your vote is in. See you in the next Waves Newsletter.'],
-    ['Waves Pest Insider', 'pi-poll-lizards-v1', 'what-lizards', 'What lizards?', 'Lizards on the lanai: friend or foe?', "Your vote is in. We'll share the top answer in the Waves Pest Insider."],
-    ['Waves Pest Insider', 'pi-poll-worst-guest-v1', 'ants', 'Ants', 'Which pest is the worst house guest?', "Your vote is in. We'll share the top answer in the Waves Pest Insider."],
+    ['Waves Insider', 'pi-poll-lizards-v1', 'what-lizards', 'What lizards?', 'Lizards on the lanai: friend or foe?', "Your vote is in. We'll share the top answer in Waves Insider."],
+    ['Waves Insider', 'pi-poll-worst-guest-v1', 'ants', 'Ants', 'Which pest is the worst house guest?', "Your vote is in. We'll share the top answer in Waves Insider."],
   ])('a %s poll vote reads like a poll, writes nothing on the GET, and thanks the reader with no booking pitch (%s)', async (_newsletter, quizId, answer, label, question, thanks) => {
     await withServer(async (baseUrl) => {
       const url = `${baseUrl}/api/public/newsletter/quiz/${TOKEN}/${quizId}/${answer}`;

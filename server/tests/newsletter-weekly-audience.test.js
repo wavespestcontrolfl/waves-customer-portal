@@ -150,7 +150,7 @@ describe('ensureFlagshipAudience', () => {
   test.each([
     ['a draft that already has a phase', draft({ audience_phase: 'all' })],
     ['a send that is not a draft', draft({ status: 'scheduled' })],
-    ['a Waves Pest Insider send', draft({ newsletter_type: 'pest-insider-monthly' })],
+    ['a Waves Insider send', draft({ newsletter_type: 'pest-insider-monthly' })],
     ['a send with no type and no calendar link', draft({ newsletter_type: null })],
   ])('leaves %s as it is', async (_label, send) => {
     const knex = fakeKnex({ sentWarm: '0' });

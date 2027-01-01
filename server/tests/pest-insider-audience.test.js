@@ -1,5 +1,5 @@
 /**
- * Waves Pest Insider audience (services/pest-insider/audience.js): the fixed customer holdout
+ * Waves Insider audience (services/pest-insider/audience.js): the fixed customer holdout
  * and the address key the sender checks before it mails a reader.
  */
 const crypto = require('crypto');

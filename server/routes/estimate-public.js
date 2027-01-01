@@ -10414,7 +10414,22 @@ async function handleEstimateView(req, res, next) {
 }
 
 // GET /api/estimates/:token — customer views estimate (no auth) — server-rendered HTML
-router.get('/:token', handleEstimateView);
+// A replaced estimate's link opens the estimate that replaced it (owner
+// 2026-12-31). Staff previews and anything else fall through unchanged.
+async function openReplacementEstimate(req, res, next) {
+  try {
+    const old = req.query.adminPreview ? null : await db('estimates')
+      .where({ token: req.params.token }).whereNotNull('archived_at').first('id', 'customer_id', 'archived_at', 'estimate_data');
+    const replacement = old && await require('../services/estimate-replace-on-send').replacementFor(db, old);
+    if (!replacement || !isEstimateCustomerViewable(replacement)) return next();
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.redirect(302, `/estimate/${encodeURIComponent(replacement.token)}`);
+  } catch (err) {
+    logger.warn(`[estimate-public] replaced-estimate lookup failed: ${err.message}`);
+    return next();
+  }
+}
+router.get('/:token', openReplacementEstimate, handleEstimateView);
 
 // Auto-priced commercial lawn/tree estimates are approval-only: the canonical
 // classifier (estimate_data.commercialEstimatedPricing marker, estimated-pricing
@@ -34490,6 +34505,7 @@ module.exports.consumeEstimateAskBudget = consumeEstimateAskBudget;
 module.exports.estimateAskIpHash = estimateAskIpHash;
 module.exports.reserveAtomicEstimateAskBudget = reserveAtomicEstimateAskBudget;
 module.exports.handleEstimateView = handleEstimateView;
+module.exports.openReplacementEstimate = openReplacementEstimate;
 module.exports.verifyEstimateAskToken = verifyEstimateAskToken;
 module.exports.buildPricingBundle = buildPricingBundle;
 module.exports.pricingBundleHasLawnTierLadder = pricingBundleHasLawnTierLadder;

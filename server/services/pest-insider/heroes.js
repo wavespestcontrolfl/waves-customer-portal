@@ -53,7 +53,7 @@ const HERO_BASE_URL = 'https://portal.wavespestcontrol.com/pest-insider/heroes/'
 const HERO_DIR = 'client/public/pest-insider/heroes';
 const ART_DIR = 'ops/agents/pest-insider-art';
 /** The fixed line over the title: no fact in it. */
-const HERO_KICKER = 'Waves Pest Insider';
+const HERO_KICKER = 'Waves Insider';
 /**
  * The logo in the bottom-right corner: the repo file, the first 16 hex of its
  * sha256 (a test checks the file, and the hash names every picture), and its

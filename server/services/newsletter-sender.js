@@ -683,7 +683,7 @@ function audienceRefusal(send, { flagship = false, legacyPartial = false } = {})
     return refused('UNKNOWN_HOLDOUT', 'the segment filter names a holdout this server does not know');
   }
   if (send.newsletter_type === PEST_INSIDER_TYPE && filter?.holdout !== 'pest-insider') {
-    return refused('UNPLANNED_AUDIENCE', 'a Waves Pest Insider issue goes only to its planned readers, and this one has no plan');
+    return refused('UNPLANNED_AUDIENCE', 'a Waves Insider issue goes only to its planned readers, and this one has no plan');
   }
   const weeklyRefusal = weeklyAudienceRefusal(send, refused, flagship, legacyPartial);
   if (weeklyRefusal) return weeklyRefusal;
@@ -2020,7 +2020,7 @@ const HOLD_ON_RECORD = 'a HOLD reply to its FYI copy is in the mailbox';
  */
 async function pestInsiderDispatchStop(row, now = new Date()) {
   const context = await issueContextForSend(row, { now });
-  if (!context) return 'no planned Waves Pest Insider issue is linked to this send';
+  if (!context) return 'no planned Waves Insider issue is linked to this send';
   if (context.issue.status !== 'scheduled') return `its planned issue is ${context.issue.status}, not scheduled`;
   const target = context.scheduledFor.getTime();
   if (!row.scheduled_for || new Date(row.scheduled_for).getTime() !== target) {
@@ -2077,7 +2077,7 @@ async function processScheduledSends() {
       // it cannot hold a due-queue slot forever even when the proof gate is off.
       if (row.proof_approved_at && pestInsider && !autoQueued) {
         logger.warn(`[newsletter-scheduler] send ${row.id} is a reply-approved Pest Insider issue — returning to draft`);
-        await revertBlockedScheduledSend(row, 'an APPROVED reply does not dispatch a Waves Pest Insider issue; it goes out only through the planned schedule');
+        await revertBlockedScheduledSend(row, 'an APPROVED reply does not dispatch a Waves Insider issue; it goes out only through the planned schedule');
         continue;
       }
       // Proof-approved rows remain governed by the proof kill switch even

@@ -82,7 +82,7 @@ const [WEEK, AT] = ['2039-01-06', new Date('2039-01-06T12:00:00Z')];
     expect(await week(send)).toEqual({ status });
   });
 
-  test('a planned Waves Pest Insider issue is held with it', async () => {
+  test('a planned Waves Insider issue is held with it', async () => {
     const send = await put({ newsletter_type: PEST_INSIDER_TYPE });
     await mockTrx('pest_insider_issues').insert({ issue_date: WEEK, status: 'scheduled', send_id: send.id });
     const card = await run();

@@ -4,7 +4,7 @@
  * queued stays queued while GATE_NEWSLETTER_AUTO_SEND is off. Both checks sit
  * before any per-row work in processScheduledSends, so the lineup validator
  * being called is the signal that a row was allowed through.
- * A planned Waves Pest Insider issue the switch queued follows
+ * A planned Waves Insider issue the switch queued follows
  * GATE_PEST_INSIDER_AUTO_SEND instead, and goes out only from its planned
  * issue row, at its own Thursday 7:00 AM ET, inside the 7:00-10:00 AM window.
  */
@@ -98,7 +98,7 @@ describe('processScheduledSends: reply-approved Pest Insider guard', () => {
     });
     expect(mockTrigger).toHaveBeenCalledWith('newsletter_proof_blocked', expect.objectContaining({
       sendId: 'send-pi-1',
-      errors: ['Stopped at send time: an APPROVED reply does not dispatch a Waves Pest Insider issue; it goes out only through the planned schedule'],
+      errors: ['Stopped at send time: an APPROVED reply does not dispatch a Waves Insider issue; it goes out only through the planned schedule'],
     }));
   });
 
@@ -202,7 +202,7 @@ describe('processScheduledSends: auto-send kill switch (owner 2026-10-30, option
   });
 });
 
-describe('processScheduledSends: a planned Waves Pest Insider issue (GATE_PEST_INSIDER_AUTO_SEND)', () => {
+describe('processScheduledSends: a planned Waves Insider issue (GATE_PEST_INSIDER_AUTO_SEND)', () => {
   // Thursday, December 3, 2026 at 7:00 AM EST.
   const ISSUE_SEND_AT = new Date('2026-12-03T12:00:00Z');
   const AUTO_QUEUED_INSIDER = {
@@ -278,7 +278,7 @@ describe('processScheduledSends: a planned Waves Pest Insider issue (GATE_PEST_I
   });
 
   test.each([
-    ['no planned issue is linked', { issue: null }, null, 'no planned Waves Pest Insider issue is linked to this send'],
+    ['no planned issue is linked', { issue: null }, null, 'no planned Waves Insider issue is linked to this send'],
     ['its planned issue is not scheduled', { issue: { ...PLANNED, status: 'drafted' } }, null, 'its planned issue is drafted, not scheduled'],
     ['the send time was moved off its issue Thursday 7:00 AM', {}, new Date('2026-12-03T13:00:00Z'), 'scheduled_for is not its issue Thursday (2026-12-03) at 7:00 AM ET'],
   ])('%s: stopped for good, the issue row fails, and one notice says why', async (_label, wiring, scheduledFor, reason) => {

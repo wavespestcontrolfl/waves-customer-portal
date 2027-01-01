@@ -76,7 +76,7 @@ const NEWSLETTER_TYPES = {
 
   'pest-insider-monthly': {
     key: 'pest-insider-monthly',
-    label: 'Pest Insider (Monthly)',
+    label: 'Waves Insider (twice a month)',
     flagship: false,
     // Twice a month: the 1st and 3rd Thursday at 7:00 AM ET, until its
     // planner was retired 2026-12-15.

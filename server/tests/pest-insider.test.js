@@ -1,6 +1,6 @@
 /**
  * The 'pest-insider-monthly' newsletter type at the send gates: the claim
- * rules every send of the type passes through. The Waves Pest Insider itself is
+ * rules every send of the type passes through. The Waves Insider itself is
  * built by services/pest-insider (pest-insider-*.test.js); the old
  * model-written monthly format was removed.
  */
