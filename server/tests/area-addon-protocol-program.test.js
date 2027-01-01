@@ -49,7 +49,7 @@ describe('the area_addon program', () => {
 
   test('the label facts are exactly the numbers the owner rulings fixed', () => {
     const facts = Object.fromEntries(program.visits.map((v) => [Object.values(v.lineMeta)[0].catalogProductHints[0], v.labelFacts]));
-    expect(facts['Snapshot 2.5TG']).toMatchObject({ rate: expect.stringContaining('3.4 lb per 1,000 sq ft of bed'), limit: expect.stringMatching(/600 lb per acre.*12 months.*60 days/) });
+    expect(facts['FreeHand 1.75G']).toMatchObject({ rate: expect.stringContaining('3.4 lb per 1,000 sq ft of bed'), limit: expect.stringMatching(/400 lb per acre.*12 months.*112 days/) });
     expect(facts['Arena 50 WDG']).toMatchObject({ rate: expect.stringContaining('6.2 g per 1,000 sq ft'), limit: expect.stringMatching(/^Once a year.*8\.3 g per 1,000 sq ft/), safety: expect.stringContaining('blooming plants'), requiresGrass: 'st_augustine' });
     expect(facts['Arena 50 WDG'].rate).toContain('4 gal of water per 1,000 sq ft');
     expect(facts['Topchoice Granular Insecticide']).toMatchObject({ rate: expect.stringContaining('2 lb per 1,000 sq ft'), limit: 'Once per 12 months.', safety: expect.stringMatching(/Restricted-use/) });
@@ -91,7 +91,7 @@ describe('consumers of protocols.json', () => {
 
 describe('the job card resolves the program through the existing matcher', () => {
   const catalog = [
-    { id: 'p1', name: 'Snapshot 2.5TG' }, { id: 'p2', name: 'Arena 50 WDG' }, { id: 'p3', name: 'Topchoice Granular Insecticide' },
+    { id: 'p1', name: 'FreeHand 1.75G' }, { id: 'p2', name: 'Arena 50 WDG' }, { id: 'p3', name: 'Topchoice Granular Insecticide' },
     { id: 'p4', name: 'Acelepryn Insecticide' }, { id: 'p5', name: 'Roundup QuikPro SC' },
   ];
 
@@ -110,7 +110,7 @@ describe('the governed rate as numbers (Codex round 8): one place, pinned to the
   const constantsSource = require('fs').readFileSync(require('path').join(__dirname, '..', 'services', 'pricing-engine', 'constants.js'), 'utf8');
   // The rate and unit cost each AREA_ADDONS comment states for the material assumption (materialPer1000).
   const STATED = {
-    area_addon_bed_pre_emergent: { text: '3.45 lb/1,000 ($2.99/lb)', unitCost: 2.99, pricedAt: 3.45 },
+    area_addon_bed_pre_emergent: { text: '3.4 lb/1,000 (150 lb/acre, $133.90 a 50 lb bag)', unitCost: 133.9 / 50 },
     area_addon_lawn_insect_spot: { text: '(0.2203 oz) per 1,000 (9.6 oz/acre, $7.42/oz)', unitCost: 7.42, said: '6.2 g' },
     area_addon_fire_ant_yard: { text: '2 lb/1,000 ($1.83/lb)', unitCost: 1.83 },
     area_addon_lawn_insect_preventive: { text: '0.184 fl oz/1,000 ($14.14/fl oz)', unitCost: 14.14 },
@@ -130,16 +130,14 @@ describe('the governed rate as numbers (Codex round 8): one place, pinned to the
     expect(['lb', 'oz', 'fl_oz']).toContain(governed.rateUnit);
     // ... and in the pricer's own comment, whose unit cost times the rate is the material cost of the tier.
     expect(constantsSource).toContain(STATED[serviceKey].text);
-    // Snapshot is put down at 3.4 lb at the price set for 3.45 lb (owner 2026-12-28).
-    const priced = STATED[serviceKey].pricedAt || governed.ratePer1000;
-    expect(priced * STATED[serviceKey].unitCost).toBeCloseTo(cfg.materialPer1000, 1);
-    expect(Math.abs(priced * STATED[serviceKey].unitCost - cfg.materialPer1000)).toBeLessThan(0.01);
+    expect(governed.ratePer1000 * STATED[serviceKey].unitCost).toBeCloseTo(cfg.materialPer1000, 1);
+    expect(Math.abs(governed.ratePer1000 * STATED[serviceKey].unitCost - cfg.materialPer1000)).toBeLessThan(0.01);
     expect(governed.productName).toBe(cfg.limitProduct);
   });
 
-  test('four bed pre-emergent rounds stay within the label\'s 600 lb an acre in 12 months', () => {
+  test('a year of bed rounds stays within the label\'s 400 lb an acre', () => {
     const cfg = CHEMICAL.find((item) => item.serviceKey === 'area_addon_bed_pre_emergent');
-    expect(cfg.maxPerYear * governedRateFor(cfg.serviceKey).ratePer1000 * 43.56).toBeLessThanOrEqual(600);
+    expect(cfg.maxPerYear * governedRateFor(cfg.serviceKey).ratePer1000 * 43.56).toBeLessThanOrEqual(400);
   });
 
   test('the web sweep and an unknown key have no governed rate', () => {
@@ -179,10 +177,10 @@ describe('Codex round 8: "Once a year (April)" was declared but never enforced -
 
   test('the technician-instruction lines are worded as instructions, not as limits the system claims to enforce', () => {
     const byProduct = Object.fromEntries(program.visits.map((v) => [Object.values(v.lineMeta)[0].catalogProductHints[0], v]));
-    expect(byProduct['Snapshot 2.5TG'].labelFacts.safety).toMatch(/^Technician instruction: clear existing weeds/);
+    expect(byProduct['FreeHand 1.75G'].labelFacts.safety).toMatch(/^Technician instruction: clear existing weeds/);
     expect(byProduct['Arena 50 WDG'].labelFacts.safety).toBe('Keep it off blooming plants. Children and pets off until the spray has dried.');
     expect(byProduct['Roundup QuikPro SC'].labelFacts.safety).toContain('Technician instruction: apply to hard surfaces and bare ground only');
     expect(byProduct['Roundup QuikPro SC'].notes).toMatch(/^Technician instruction: apply to hard surfaces/);
-    expect(byProduct['Snapshot 2.5TG'].notes).toMatch(/^Technician instruction:/);
+    expect(byProduct['FreeHand 1.75G'].notes).toMatch(/^Technician instruction:/);
   });
 });

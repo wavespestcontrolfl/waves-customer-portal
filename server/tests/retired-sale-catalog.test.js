@@ -20,7 +20,7 @@ const constants = require('../services/pricing-engine/constants');
 
 // Taken off the list by the owner, 2026-12-27 and 2026-12-28.
 const REMOVED = [
-  'lawn_care_one_time', 'area_addon_bed_pre_emergent', 'area_addon_lawn_insect_spot', 'area_addon_lawn_insect_preventive',
+  'lawn_care_one_time', 'area_addon_lawn_insect_spot', 'area_addon_lawn_insect_preventive',
   'area_addon_hardscape_weed', 'area_addon_fire_ant_yard', 'fire_ant', 'tick_control',
   'honey_bee_removal', 'termite_monitoring', 'vehicle_roach_addon', 'new_customer_inspection',
   'pest_inspection', 'pest_initial_cleanout', 'rodent_general_one_time', 'area_addon_web_sweep',

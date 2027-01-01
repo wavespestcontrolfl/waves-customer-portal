@@ -34,7 +34,7 @@ describe('the governed rate, one place', () => {
   test('each chemical add-on resolves its numeric rate by catalog key', () => {
     expect(governed.governedRateFor(ARENA)).toEqual({ ratePer1000: 0.2203, highest: 0.294, rateUnit: 'oz', productName: 'Arena 50 WDG' });
     expect(governed.governedRateFor(ACEL)).toEqual({ ratePer1000: 0.184, highest: 0.184, rateUnit: 'fl_oz', productName: 'Acelepryn Insecticide' });
-    expect(governed.governedRateFor(SNAP)).toEqual({ ratePer1000: 3.4, highest: 3.4, rateUnit: 'lb', productName: 'Snapshot 2.5TG' });
+    expect(governed.governedRateFor(SNAP)).toEqual({ ratePer1000: 3.4, highest: 3.4, rateUnit: 'lb', productName: 'FreeHand 1.75G' });
     expect(governed.governedRateFor('area_addon_fire_ant_yard')).toEqual({ ratePer1000: 2, highest: 2, rateUnit: 'lb', productName: 'Topchoice Granular Insecticide' });
     expect(governed.governedRateFor('area_addon_hardscape_weed')).toEqual({ ratePer1000: 16, highest: 16, rateUnit: 'fl_oz', productName: 'Roundup QuikPro SC' });
     expect(governed.governedRateFor(SWEEP)).toBeNull();
@@ -52,7 +52,7 @@ describe('the governed rate, one place', () => {
     expect(governed.feedRate(ARENA, { grassType: 'bahia', resolution: arena }).withheld).toBe('The rate is for St. Augustine only and the grass on the estimate is not.');
     expect(governed.feedRate(ARENA, { grassType: null, resolution: arena }).withheld).toMatch(/St\. Augustine only/);
     expect(governed.feedRate(ACEL, { resolution: acel }).withheld).toBeNull();
-    expect(governed.feedRate(SNAP, { resolution: active('p-snap', 'Snapshot 2.5TG', null) })).toMatchObject({ productId: 'p-snap', withheld: 'The label rate is not verified yet.' });
+    expect(governed.feedRate(SNAP, { resolution: active('p-snap', 'FreeHand 1.75G', null) })).toMatchObject({ productId: 'p-snap', withheld: 'The label rate is not verified yet.' });
     // The read failing (null) holds every rate back and names no product.
     expect(governed.feedRate(ACEL, { resolution: null })).toMatchObject({
       productId: null, productStatus: 'unknown', productNote: 'The product for this add-on could not be confirmed right now. Reload the visit or ask the office.', withheld: 'The label rate is not verified yet.',
@@ -67,8 +67,8 @@ describe('the governed rate, one place', () => {
     expect(governed.feedRate(SNAP, { resolution })).toMatchObject({
       productId: null,
       productStatus: status,
-      productNote: 'Snapshot 2.5TG is not an active product in the Service Library, so no product can be chosen for this add-on. Ask the office.',
-      withheld: 'Snapshot 2.5TG is not an active product in the Service Library, so no product can be chosen for this add-on. Ask the office.',
+      productNote: 'FreeHand 1.75G is not an active product in the Service Library, so no product can be chosen for this add-on. Ask the office.',
+      withheld: 'FreeHand 1.75G is not an active product in the Service Library, so no product can be chosen for this add-on. Ask the office.',
     });
   });
 
@@ -76,15 +76,15 @@ describe('the governed rate, one place', () => {
     const row = (id, name, extra = {}) => ({ id, name, active: true, aliases: [], ...extra });
 
     test('a product renamed in the Service Library, its old name kept as an alias, is the same product', () => {
-      const renamed = row('p-snap', 'Snapshot Pro Granular', { aliases: ['Snapshot 2.5TG'], label_verified_at: '2026-08-01' });
-      expect(governed.resolveProductIn('Snapshot 2.5TG', [row('p-other', 'Demand CS'), renamed])).toMatchObject({ status: 'active', ids: ['p-snap'], product: { id: 'p-snap' } });
+      const renamed = row('p-snap', 'Snapshot Pro Granular', { aliases: ['FreeHand 1.75G'], label_verified_at: '2026-08-01' });
+      expect(governed.resolveProductIn('FreeHand 1.75G', [row('p-other', 'Demand CS'), renamed])).toMatchObject({ status: 'active', ids: ['p-snap'], product: { id: 'p-snap' } });
     });
 
     test('duplicate-named active and inactive rows: the active one is selected, history counts both ids', () => {
-      const inactive = row('p-old', 'Snapshot 2.5TG', { active: false });
-      const live = row('p-new', 'Snapshot 2.5TG');
+      const inactive = row('p-old', 'FreeHand 1.75G', { active: false });
+      const live = row('p-new', 'FreeHand 1.75G');
       for (const catalog of [[inactive, live], [live, inactive]]) {
-        const out = governed.resolveProductIn('Snapshot 2.5TG', catalog);
+        const out = governed.resolveProductIn('FreeHand 1.75G', catalog);
         expect(out.status).toBe('active');
         expect(out.product.id).toBe('p-new');
         expect([...out.ids].sort()).toEqual(['p-new', 'p-old']);
@@ -93,10 +93,10 @@ describe('the governed rate, one place', () => {
 
     // Codex round 25: the legacy row was left inactive under the protocol name; the renamed row is active and keeps the name as an alias.
     test('an inactive legacy row and the renamed active row that aliases its name are one product: the active one is selected, both ids count', () => {
-      const legacy = row('p-old', 'Snapshot 2.5TG', { active: false });
-      const renamed = row('p-new', 'Snapshot Pro Granular', { aliases: ['Snapshot 2.5TG'] });
+      const legacy = row('p-old', 'FreeHand 1.75G', { active: false });
+      const renamed = row('p-new', 'Snapshot Pro Granular', { aliases: ['FreeHand 1.75G'] });
       for (const catalog of [[legacy, renamed, row('p-other', 'Demand CS')], [renamed, legacy]]) {
-        const out = governed.resolveProductIn('Snapshot 2.5TG', catalog);
+        const out = governed.resolveProductIn('FreeHand 1.75G', catalog);
         expect(out.status).toBe('active');
         expect(out.product.id).toBe('p-new');
         expect([...out.ids].sort()).toEqual(['p-new', 'p-old']);
@@ -104,15 +104,15 @@ describe('the governed rate, one place', () => {
     });
 
     test('only inactive rows: nothing to select, history still counts them; no row at all: unresolved', () => {
-      expect(governed.resolveProductIn('Snapshot 2.5TG', [row('p-old', 'Snapshot 2.5TG', { active: false })])).toEqual({ status: 'inactive', product: null, ids: ['p-old'] });
-      expect(governed.resolveProductIn('Snapshot 2.5TG', [row('p-x', 'Demand CS')])).toEqual({ status: 'unresolved', product: null, ids: [] });
+      expect(governed.resolveProductIn('FreeHand 1.75G', [row('p-old', 'FreeHand 1.75G', { active: false })])).toEqual({ status: 'inactive', product: null, ids: ['p-old'] });
+      expect(governed.resolveProductIn('FreeHand 1.75G', [row('p-x', 'Demand CS')])).toEqual({ status: 'unresolved', product: null, ids: [] });
       // A null `active` is active (the catalog's own rule), like the job card's.
-      expect(governed.resolveProductIn('Snapshot 2.5TG', [row('p-n', 'Snapshot 2.5TG', { active: null })]).status).toBe('active');
+      expect(governed.resolveProductIn('FreeHand 1.75G', [row('p-n', 'FreeHand 1.75G', { active: null })]).status).toBe('active');
     });
 
     test('resolveGovernedProducts reads the catalog and its aliases once, for every governed key, and skips the sweep', async () => {
       const calls = [];
-      const knex = (table) => { calls.push(table); return fakeKnex({ products_catalog: [{ id: 'p-snap', name: 'Snapshot Pro Granular', active: true }, { id: 'p-arena', name: 'Arena 50 WDG', active: false }], product_aliases: [{ product_id: 'p-snap', alias_name: 'Snapshot 2.5TG' }] })(table); };
+      const knex = (table) => { calls.push(table); return fakeKnex({ products_catalog: [{ id: 'p-snap', name: 'Snapshot Pro Granular', active: true }, { id: 'p-arena', name: 'Arena 50 WDG', active: false }], product_aliases: [{ product_id: 'p-snap', alias_name: 'FreeHand 1.75G' }] })(table); };
       const out = await governed.resolveGovernedProducts(knex, [SNAP, ARENA, SNAP, SWEEP]);
       expect(calls).toEqual(['products_catalog', 'product_aliases']);
       expect([...out.keys()]).toEqual([SNAP, ARENA]);
@@ -398,7 +398,7 @@ describe('a row tagged to a chemical add-on must carry its application actuals',
 
   test('the host\'s untagged row of the same product is not an add-on row', async () => {
     const host = { productId: 'p-snap', rate: '', areaValue: '' };
-    const addOn = { productId: 'p-snap', areaAddOnKey: SNAP, name: 'Snapshot 2.5TG', rate: 3.45, rateUnit: 'lb', areaValue: 1000, areaUnit: 'sqft' };
+    const addOn = { productId: 'p-snap', areaAddOnKey: SNAP, name: 'FreeHand 1.75G', rate: 3.45, rateUnit: 'lb', areaValue: 1000, areaUnit: 'sqft' };
     expect(await governed.requireAddOnActuals(names, [host, addOn], tagOf(addOn, SNAP))).toBeUndefined();
     expect(host.totalAmount).toBeUndefined();
     expect(addOn.totalAmount).toBe(3.45);
@@ -461,7 +461,7 @@ describe('a row recorded above the governed rate is flagged, never blocked', () 
     expect(governed.rateFindings([row({ ...acel, application_rate: 0.002, rate_unit: 'gal' })])).toEqual([expect.objectContaining({ limitType: 'area_addon_governed_rate' })]);
     expect(governed.rateFindings([row({ ...acel, application_rate: 0.001, rate_unit: 'gal' })])).toEqual([]);
     // Snapshot is governed in lb: 60 oz = 3.75 lb is over 3.4, 50 oz = 3.125 lb is under.
-    const snap = { product_name: 'Snapshot 2.5TG', area_addon_key: SNAP };
+    const snap = { product_name: 'FreeHand 1.75G', area_addon_key: SNAP };
     expect(governed.rateFindings([row({ ...snap, application_rate: 60, rate_unit: 'oz' })])).toHaveLength(1);
     expect(governed.rateFindings([row({ ...snap, application_rate: 50, rate_unit: 'oz' })])).toEqual([]);
     // The same rate written per 1,000 sq ft ('lb/1000sf') or per acre ('lb/acre': 160 lb per acre = 3.67 lb per 1,000 sq ft, over).
@@ -492,7 +492,7 @@ describe('a row recorded above the governed rate is flagged, never blocked', () 
       message: 'Recorded. The office will review: Arena 50 WDG was recorded with no unit, and the governed add-on rate is in oz.',
     })]);
     // Weight against volume is not a conversion either (a gallon of Snapshot is not a pound).
-    expect(governed.rateFindings([row({ product_name: 'Snapshot 2.5TG', area_addon_key: SNAP, rate_unit: 'gal' })])[0]).toMatchObject({ reason: 'unit_not_comparable' });
+    expect(governed.rateFindings([row({ product_name: 'FreeHand 1.75G', area_addon_key: SNAP, rate_unit: 'gal' })])[0]).toMatchObject({ reason: 'unit_not_comparable' });
     // An untagged row, or a tag with no governed rate (the sweep), is not an add-on row at all.
     expect(governed.rateFindings([row({ area_addon_key: SWEEP }), row({ area_addon_key: 'pest_general_quarterly' })])).toEqual([]);
   });

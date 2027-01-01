@@ -21,11 +21,12 @@ const visitOf = (serviceKey) => program.visits.find((v) => v.visit === migration
 
 // 20261226110000 moves the Arena row the seed wrote: 6.2 g (0.2203 oz), once a year.
 const arenaOnce = require('../models/migrations/20261226110000_arena_once_a_year');
-// 20261228090000 moves the Snapshot row to 3.4 lb.
+// 20261228090000 moves the Snapshot row to 3.4 lb, and 20270101130000 makes it FreeHand, twice a year.
 const snapshotRate = require('../models/migrations/20261228090000_snapshot_addon_rate');
+const bedWeeds = require('../models/migrations/20270101130000_bed_weeds_freehand');
 const MOVED = {
   [arenaOnce.SERVICE_KEY]: { ratePer1000: arenaOnce.NEW.rate, maxPerYear: 1, minDaysApart: null },
-  [snapshotRate.SERVICE_KEY]: { ratePer1000: snapshotRate.NEW_RATE },
+  [snapshotRate.SERVICE_KEY]: { product: bedWeeds.PRODUCT.name, ratePer1000: snapshotRate.NEW_RATE, maxPerYear: bedWeeds.LIMIT.maxApplications, minDaysApart: bedWeeds.LIMIT.minDaysApart },
 };
 const ROWS = migration.ADDONS.map((a) => ({ ...a, ...MOVED[a.serviceKey] }));
 

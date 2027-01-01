@@ -6,6 +6,7 @@
  * invoice line, the mapped estimate row and the tax-label lookup all read the
  * same words; the engine line carries the catalog key so nothing guesses.
  */
+const bedWeeds = require('../models/migrations/20270101130000_bed_weeds_freehand');
 const migration = require('../models/migrations/20261008200000_area_addon_catalog_rows');
 const migration20k = require('../models/migrations/20261130031500_fire_ant_catalog_20k_sync');
 const { AREA_ADDONS } = require('../services/pricing-engine/constants');
@@ -156,7 +157,8 @@ describe('20261008200000 area add-on catalog rows', () => {
         const row = svcRow(db, cfg.serviceKey);
         expect(Number(row.base_price)).toBe(price(tiers[0], 'standalone'));
         expect(Number(row.price_range_min)).toBe(price(tiers[0], 'sameTripAddOn'));
-        expect(Number(row.price_range_max)).toBe(price(tiers[tiers.length - 1], 'standalone'));
+        const top = key === 'bed_pre_emergent' ? bedWeeds.SERVICE.price_range_max : Number(row.price_range_max); // moved by 20270101130000
+        expect(top).toBe(price(tiers[tiers.length - 1], 'standalone'));
       }
     }
   });

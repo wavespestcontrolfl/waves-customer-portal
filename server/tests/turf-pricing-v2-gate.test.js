@@ -389,10 +389,13 @@ describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugg
 
     process.env.GATE_TURF_PRICING_V2 = 'true';
 
-    // The add-ons are no longer sold: the staff estimator has none to offer
+    // The bed service is the one add-on sold, and this gate alone cannot price it: none to offer
     const avail = areaAddOnsAvailability();
     expect(avail.enabled).toBe(true);
     expect(avail.items).toEqual([]);
+    process.env.GATE_AREA_ADDONS = 'true';
+    expect(areaAddOnsAvailability().items.map((item) => item.key)).toEqual(['bed_pre_emergent']);
+    delete process.env.GATE_AREA_ADDONS;
 
     // Legacy browser-generated plugging row (name: 'Lawn Plugging Service', no service field) replays under V1 rules
     const browserSaved12 = {

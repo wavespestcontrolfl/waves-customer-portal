@@ -1762,22 +1762,21 @@ const AREA_ADDONS = {
   targetMargin: 0.60,
   adminPerJob: 8,             // booking + invoicing of ONE job (the whole add-on group), charged once
   items: {
-    // Snapshot 2.5TG at 3.45 lb/1,000 ($2.99/lb). Label: 600 lb/acre = 13.8 lb per
-    // 1,000 sq ft in 12 months, at least 60 days apart (owner ruling 2026-10-08). It goes down at 3.4 lb (owner
-    // 2026-12-28, "same price"), so the material cost below stays as priced.
+    // FreeHand 1.75G at 3.4 lb/1,000 (150 lb/acre, $133.90 a 50 lb bag), two rounds a year (owner 2027-01-01).
     bed_pre_emergent: {
       name: 'Bed Pre-Emergent Weed Control',
       serviceKey: 'area_addon_bed_pre_emergent',
       category: 'lawn_care',
       areaLabel: 'bed',
-      materialPer1000: 10.32,
+      materialPer1000: 9.11,
       setupMin: 6,
       minPer1000: 8,
       tiers: [1000, 2000, 3500],
-      // 4 x 3.4 lb = 13.6 lb, under the label's 600 lb/acre (13.77 lb per 1,000 sq ft) in 12 months, program applications counted.
-      maxPerYear: 4,
-      minDaysApart: 60,
-      limitProduct: 'Snapshot 2.5TG',
+      // 2 x 3.4 lb = 6.8 lb, under the label's 400 lb/acre (9.18 lb per 1,000 sq ft) a season. 16 weeks apart: what the label
+      // asks of its most sensitive plants (viburnum, loropetalum, hydrangea, magnolia, canna).
+      maxPerYear: 2,
+      minDaysApart: 112,
+      limitProduct: 'FreeHand 1.75G',
     },
     // Arena 50 WDG at 6.2 g (0.2203 oz) per 1,000 (9.6 oz/acre, $7.42/oz), once a year (owner 2026-12-26): a second one
     // would pass the label's 12.8 oz/acre a year. St. Augustine only. Area is the TREATED area (damage plus the green

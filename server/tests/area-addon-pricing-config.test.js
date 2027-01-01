@@ -19,6 +19,7 @@ const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-map
 const { areaAddOnKnobSignalForReplay } = require('../services/estimate-area-addon-knob-replay');
 const migration = require('../models/migrations/20261010110000_area_addon_pricing_config');
 const arenaMove = require('../models/migrations/20261120201500_arena_spot_material_per_1000');
+const bedWeeds = require('../models/migrations/20270101130000_bed_weeds_freehand');
 const arenaOnce = require('../models/migrations/20261226110000_arena_once_a_year');
 const fireAntTiers = require('../models/migrations/20261130030000_fire_ant_area_addon_tiers_20k');
 
@@ -50,13 +51,14 @@ afterEach(() => { config.rebaseAreaAddOns(); });
 
 describe('the seed row is the code table, and the code table is the default', () => {
   test('the migration seeds exactly the in-code values (rate, setup, minutes, tiers, margin, admin) and no label-bound field', () => {
-    // The seed is frozen; 20261120201500 and 20261226110000 moved Arena material, and 20261130030000 extended Fire Ant tiers to 20k. Seed + the moves = the code table.
+    // The seed is frozen; 20261120201500 and 20261226110000 moved Arena material, 20270101130000 the bed material, and 20261130030000 extended Fire Ant tiers to 20k. Seed + the moves = the code table.
     expect(migration.SEED.items.lawn_insect_spot.materialPer1000).toBe(arenaMove.OLD_MATERIAL);
     expect(migration.SEED.items.fire_ant_yard.tiers).toEqual(fireAntTiers.OLD_TIERS);
     expect({
       ...migration.SEED,
       items: {
         ...migration.SEED.items,
+        bed_pre_emergent: { ...migration.SEED.items.bed_pre_emergent, materialPer1000: bedWeeds.NEW_MATERIAL },
         lawn_insect_spot: { ...migration.SEED.items.lawn_insect_spot, materialPer1000: arenaOnce.NEW.material },
         fire_ant_yard: { ...migration.SEED.items.fire_ant_yard, tiers: fireAntTiers.NEW_TIERS },
       },
@@ -68,7 +70,7 @@ describe('the seed row is the code table, and the code table is the default', ()
 
   test('the frozen defaults are the table as written, not a view of the live one', () => {
     const defaults = constants.areaAddOnPricingDefaults();
-    expect(defaults.items.bed_pre_emergent).toEqual({ materialPer1000: 10.32, setupMin: 6, minPer1000: 8, tiers: [1000, 2000, 3500] });
+    expect(defaults.items.bed_pre_emergent).toEqual({ materialPer1000: 9.11, setupMin: 6, minPer1000: 8, tiers: [1000, 2000, 3500] });
     expect(Object.isFrozen(defaults)).toBe(true);
     // exported through a function, never as an object: db-bridge snapshots and restores every object export in place
     expect(typeof constants.areaAddOnPricingDefaults).toBe('function');
@@ -230,7 +232,7 @@ describe('replay: a sent estimate keeps the knobs it was priced with', () => {
   test('the priced line carries the knobs it used, and so does the mapped row; the public boundary strips them', () => {
     const { engineResult, result } = quote();
     const line = engineResult.lineItems.find((l) => l.addOnKey === 'bed_pre_emergent');
-    expect(line.pricingKnobs).toEqual({ targetMargin: 0.6, adminPerJob: 8, laborRate: constants.GLOBAL.LABOR_RATE, driveMinutes: constants.GLOBAL.DRIVE_TIME, materialPer1000: 10.32, setupMin: 6, minPer1000: 8, tiers: [1000, 2000, 3500] });
+    expect(line.pricingKnobs).toEqual({ targetMargin: 0.6, adminPerJob: 8, laborRate: constants.GLOBAL.LABOR_RATE, driveMinutes: constants.GLOBAL.DRIVE_TIME, materialPer1000: 9.11, setupMin: 6, minPer1000: 8, tiers: [1000, 2000, 3500] });
     expect(result.oneTime.items.find((i) => i.addOnKey === 'bed_pre_emergent').pricingKnobs).toEqual(line.pricingKnobs);
     const route = fs.readFileSync(path.join(__dirname, '..', 'routes', 'estimate-public.js'), 'utf8');
     expect(route).toMatch(/ONE_TIME_ITEM_REVIEW_FIELDS = \[[^\]]*'pricingKnobs'\]/);
@@ -313,17 +315,19 @@ describe('replay: a sent estimate keeps the knobs it was priced with', () => {
     });
 
     test('a stored row with no stamp replays the values current at replay, and a damaged stamp falls back to them', () => {
-      const { result } = quote(list);
+      // Arena and the bed service moved off the seed's material cost, so neither can show this.
+      const unmoved = [{ key: 'fire_ant_yard', areaSqFt: 5000 }, { key: 'hardscape_weed', areaSqFt: 1000 }];
+      const { result } = quote(unmoved);
       const unstamped = JSON.parse(JSON.stringify(result));
       for (const item of unstamped.oneTime.items) delete item.pricingKnobs;
       const signal = areaAddOnKnobSignalForReplay({ result: unstamped });
       expect(signal.laborRate).toBeUndefined();
       expect(signal.driveMinutes).toBeUndefined();
       constants.GLOBAL.LABOR_RATE = savedGlobals.rate * 2;
-      const live = prices(quote(list).engineResult);
-      expect(prices(generateEstimate({ ...HOME, services: { areaAddOns: list }, areaAddOnPricingKnobs: signal }))).toEqual(live);
+      const live = prices(quote(unmoved).engineResult);
+      expect(prices(generateEstimate({ ...HOME, services: { areaAddOns: unmoved }, areaAddOnPricingKnobs: signal }))).toEqual(live);
       for (const bad of [{ laborRate: -5 }, { laborRate: 0 }, { laborRate: '35' }, { laborRate: null }, { driveMinutes: -1 }, { driveMinutes: 'x' }]) {
-        expect(prices(generateEstimate({ ...HOME, services: { areaAddOns: list }, areaAddOnPricingKnobs: { ...signal, ...bad } }))).toEqual(live);
+        expect(prices(generateEstimate({ ...HOME, services: { areaAddOns: unmoved }, areaAddOnPricingKnobs: { ...signal, ...bad } }))).toEqual(live);
       }
     });
 

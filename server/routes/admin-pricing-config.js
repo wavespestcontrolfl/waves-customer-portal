@@ -1436,7 +1436,9 @@ function areaAddOnsAvailability() {
     // The values of the ONE group-level options.areaAddOnVisit (the visit is
     // chosen once for all selected add-ons, never per add-on).
     visitContexts: ['standalone', 'sameTripAddOn'],
-    items: require('../services/pricing-engine/service-pricing').areaAddOnCatalog().filter((item) => !removed.has(`area_addon_${item.key}`)),
+    // The turf gate alone never prices the bed service, so it does not list it.
+    items: require('../services/pricing-engine/service-pricing').areaAddOnCatalog()
+      .filter((item) => !removed.has(`area_addon_${item.key}`) && (full || item.key !== 'bed_pre_emergent')),
   };
 }
 

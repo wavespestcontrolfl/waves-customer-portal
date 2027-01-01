@@ -27,10 +27,11 @@ function fakeKnex(services, settings = []) {
 }
 
 describe('the corrected notes state the enforced rules', () => {
-  test('the new text matches AREA_ADDONS (4 in 12 months, 60 days apart; once in 12 months, any month)', () => {
+  test('the new text matches AREA_ADDONS (the bed note moved on 2027-01-01; once in 12 months, any month)', () => {
     const snap = migration.NOTES.find((n) => n.serviceKey === 'area_addon_bed_pre_emergent');
     const acel = migration.NOTES.find((n) => n.serviceKey === 'area_addon_lawn_insect_preventive');
-    expect(AREA_ADDONS.items.bed_pre_emergent).toMatchObject({ maxPerYear: 4, minDaysApart: 60 });
+    const { maxPerYear, minDaysApart } = AREA_ADDONS.items.bed_pre_emergent;
+    expect(require('../models/migrations/20270101130000_bed_weeds_freehand').SERVICE.internal_notes).toContain(`${maxPerYear} applications in 12 months, at least ${minDaysApart} days apart`);
     expect(snap.after).toContain('4 applications');
     expect(snap.after).toContain('at least 60 days apart');
     expect(snap.after).not.toMatch(/two applications/);

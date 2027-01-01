@@ -67,7 +67,6 @@ function isRetiredLawnStandard() {
 // whole name, with or without "Service", so work that only mentions one is not taken for it.
 const REMOVED_SERVICES = {
   lawn_care_one_time: 'One-Time Lawn Care',
-  area_addon_bed_pre_emergent: 'Bed Pre-Emergent Weed Control',
   area_addon_lawn_insect_spot: 'Lawn Insect Spot Treatment',
   area_addon_lawn_insect_preventive: 'Yearly Lawn Insect Preventive',
   area_addon_hardscape_weed: 'Shell, Rock & Paver Weed Control',
@@ -99,7 +98,7 @@ const REMOVED_SERVICES = {
   termite_liquid: 'Termite Liquid Treatment',
 };
 // The catalog's short names for them: a booking that types one still has its catalog row checked.
-const REMOVED_SHORT_NAMES = new Set(['lawn one-time', 'bed pre-emergent', 'lawn insect spot', 'lawn insect preventive', 'hardscape weed', 'fire ant yard', 'fire ants',
+const REMOVED_SHORT_NAMES = new Set(['lawn one-time', 'lawn insect spot', 'lawn insect preventive', 'hardscape weed', 'fire ant yard', 'fire ants',
   'honey bees', 'termite monitor', 'vehicle add-on', 'new cust insp', 'pest cleanout', 'rodent one-time', 'trap std', 'trap plus', 'trap monthly',
   'rodent monitor', 'wire mesh', 'bird box', 'trap + excl', 'trap + sanitize', 'full rodent bundle', 'wildlife trap', 'termite liquid', 'pre-treat', 'sanitize light', 'sanitize heavy']);
 const removedServiceKey = (text) => {
