@@ -58,9 +58,9 @@ import { useTabReady } from "../../hooks/useMobileTabTiming";
 //   messages. This is the untrusted-input boundary — flag any
 //   missing signature verification or path that creates customers
 //   from arbitrary inbound numbers without rate-limiting.
+import SuggestedReply, { agentDraftSendsAsIs } from "./SuggestedReply";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
 import AiDraftMetaPanel, {
-  AgentDraftRichExtras,
   AiDraftError,
   buildCustomerLinkRequestBody,
   dispatchSuggestedAction,
@@ -481,42 +481,6 @@ export function warmTab() {
   });
 }
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
-
-// Short reviewer-facing labels for an Agent Review draft's intended_actions
-// (Codex r3 P1) — the promise a reviewer must see BEFORE sending copy that
-// commits to it. "none" carries no promise and is never shown; an unknown
-// type (a future action the drafter added) falls back to its raw string
-// rather than disappearing silently.
-const INTENDED_ACTION_LABELS = {
-  escalate: "escalate to staff",
-  book_appointment: "book appointment",
-  send_payment_link: "send payment link",
-  send_portal_link: "send portal link",
-  send_estimate_link: "send estimate link",
-};
-// An escalation's note names the actual work the outgoing copy promises, so
-// the reviewer sees it (Codex r7): known notes get their own instruction,
-// any other note is shown as written.
-const INTENDED_ACTION_NOTE_LABELS = {
-  send_reservice_link: "text their free re-service booking link",
-  cancel_request: "process the cancellation request",
-  followup_promised: "own the promised follow-up",
-};
-const draftActions = (draft) => (draft?.intendedActions || []).filter((a) => a?.type && a.type !== "none");
-
-/** Whether the suggested reply may go out in one tap: nothing to check or do first, and nothing of the writer's own to lose. */
-function agentDraftSendsAsIs(draft, { msgBody, attachments, loadedMessageDraft, sendTiming }) {
-  if (!draft?.suggestedMessage || draft.lintFailures?.length || draftActions(draft).length) return false;
-  return !loadedMessageDraft && !attachments.length && sendTiming === "now" && (!msgBody.trim() || msgBody === draft.suggestedMessage);
-}
-
-function intendedActionLabel(action) {
-  const type = typeof action === "string" ? action : action?.type;
-  const note = typeof action === "string" ? "" : String(action?.note || "").trim();
-  const base = INTENDED_ACTION_LABELS[type] || type;
-  if (!note) return base;
-  return `${base}: ${INTENDED_ACTION_NOTE_LABELS[note] || note}`;
-}
 
 // ── V2 helpers ────────────────────────────────────────────────
 
@@ -1068,7 +1032,7 @@ function SpamTagButton({ thread, contactPhone, canNotSpam, canMarkSpam, onMarkSp
 
 function ConversationViewV2({
   thread, messages, highlightMessageId, onReply, onBack, onOpenProfile, compact, olderHistory, shortcuts, active,
-  onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged,
+  onMarkSpam, onNotSpam, onLiked, onTriageThread, triageDisabled, triageBusy, isAdmin, onHouseholdChanged, suggestedReply,
 }) {
   // "Call" rides the call bridge: a technician without office messages gets no button.
   const canCall = useCanAccessCalls();
@@ -1217,6 +1181,7 @@ function ConversationViewV2({
           );
         })}
       </div>{" "}
+      {suggestedReply}
       {callDialog}{likeView.olderHistory}
     </div>
   );
@@ -2520,6 +2485,10 @@ export function SmsTab({
     setMsgBody(agentDraft.suggestedMessage);
     setSelectedAgentDraft(agentDraft);
   };
+  const editAgentDraft = () => {
+    useAgentDraft();
+    smsComposerRef.current?.focus();
+  };
   // Send on the card fills the composer and sends from there on the next render, so every check on a typed text runs on it too.
   useEffect(() => {
     if (!draftToSend) return;
@@ -3546,6 +3515,14 @@ export function SmsTab({
 
   // An open chat comes first and its reply box sits under it, as in a messaging app.
   const chatOpen = !customer && smsView === "conversation" && !!activeThread;
+  // Under the customer's text, but only in that person's own chat: the To field can name someone else.
+  const replyInChat = chatOpen && smsThreadKey(activeThread.contactPhone) === smsThreadKey(toNumber);
+  const suggestedReply = agentDraft && (
+    <SuggestedReply draft={agentDraft} className={replyInChat ? "mt-3" : "mb-3"} question={!activeThread && agentDraft.inboundMessage}
+      problem={replyInChat && msgBody === agentDraft.suggestedMessage && sendResult?.ok === false && sendResult.text}
+      sendsAsIs={draftSendsAsIs} sending={sending} sendBusy={sendBusy} linkBusy={linkBusy} onEdit={editAgentDraft}
+      onSend={() => { useAgentDraft(); setDraftToSend(agentDraft); }} onRunAction={runSuggestedAction} />
+  );
   const listControls = (
     <SmsListControls view={smsView} filter={statusFilter} onPile={choosePile} loadError={smsLoadError}
       messageTechnician={<MessageTechnicianButton chat={staffChat} />} onRetry={() => loadData(smsSearchRef.current, { refresh: true })}
@@ -3574,6 +3551,7 @@ export function SmsTab({
             onMarkSpam={smsIsAdminRole ? handleTagSpam : undefined} onNotSpam={smsIsAdminRole ? handleNotSpam : undefined}
             onLiked={handleLiked} onTriageThread={handleTriageThread} triageDisabled={isOwnRouteTechnician(staff)}
             triageBusy={triageBusyKey === smsThreadKey(activeThread.contactPhone)}
+            suggestedReply={replyInChat && suggestedReply}
             isAdmin={smsIsAdminRole} onHouseholdChanged={(refreshed) => applyRefreshedHouseholdMessages(refreshed, setMessages, loadData, smsSearchRef)}
           />{" "}
         </Card>
@@ -3753,53 +3731,7 @@ export function SmsTab({
             )}
           </div>
         )}
-        {agentDraft && (
-          <div className="mb-3 px-3 py-2.5 bg-white border-hairline border-zinc-300 rounded-[14px]" data-testid="agent-draft">
-            <div className="flex items-center justify-between gap-3 mb-2">
-              <div className="min-w-0 text-ui-body font-medium text-zinc-900">Suggested reply</div>
-              {agentDraft.suggestedMessage && (
-                <div className="flex shrink-0 gap-2">
-                  <Button size="sm" variant={draftSendsAsIs ? "ghost" : "primary"} disabled={sending} onClick={useAgentDraft}>Edit</Button>
-                  {draftSendsAsIs && (
-                    <Button size="sm" aria-label="Send suggested reply" disabled={sendBusy} onClick={() => { useAgentDraft(); setDraftToSend(agentDraft); }}>Send</Button>
-                  )}
-                </div>
-              )}
-            </div>
-            {/* an open chat already shows the text this answers */}
-            {!activeThread && agentDraft.inboundMessage && (
-              <div className="mb-2 text-ui-body text-ink-secondary line-clamp-2 [overflow-wrap:anywhere]">
-                “{agentDraft.inboundMessage}”
-              </div>
-            )}
-            <div className="text-16 md:text-ui-body text-zinc-900 leading-normal whitespace-pre-wrap [overflow-wrap:anywhere]">
-              {agentDraft.suggestedMessage}
-            </div>
-            {agentDraft.lintFailures?.length > 0 && (
-              <div className="mt-2 text-ui-body text-alert-fg">
-                <div className="font-medium">Check before sending</div>
-                {agentDraft.lintFailures.map((f) => (
-                  <div key={f.rule}>{f.reason}</div>
-                ))}
-              </div>
-            )}
-            {draftActions(agentDraft).length > 0 && (
-              <div className="mt-2 pt-2 border-t border-hairline border-zinc-200 text-ui-label md:text-ui-caption">
-                <span className="font-medium text-zinc-900">Actions: </span>
-                <span className="text-ink-secondary">
-                  {draftActions(agentDraft)
-                    .map(intendedActionLabel)
-                    .join(", ")}
-                </span>
-              </div>
-            )}
-            <AgentDraftRichExtras
-              draft={agentDraft}
-              busy={linkBusy}
-              onRunAction={runSuggestedAction}
-            />
-          </div>
-        )}
+        {!replyInChat && suggestedReply}
         <AiDraftMetaPanel
           meta={aiDraftMeta}
           msgBody={msgBody}
