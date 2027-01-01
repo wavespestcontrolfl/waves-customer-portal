@@ -7188,8 +7188,6 @@ router.post('/:id/annual-prepay', billingAccess(customerOfProfile), techAnnualPr
       });
       if (!term) throw new Error('Annual prepay term could not be activated');
 
-      // A check waits for its bank deposit, as any bill paid by check does.
-      const checkDepositId = await require('../services/check-deposit-auto').recordAutomaticCheck(trx, { method, invoice: updatedInvoice, amount: updatedInvoice.total, reference, recordedByTechnicianId: req.technicianId || null });
       const [payment] = await trx('payments').insert({
         customer_id: customer.id,
         amount: Number(updatedInvoice.total),
@@ -7200,9 +7198,8 @@ router.post('/:id/annual-prepay', billingAccess(customerOfProfile), techAnnualPr
           invoice_id: updatedInvoice.id,
           annual_prepay_term_id: term.id,
           source: 'customer360_annual_prepay',
-          method,
-          check_deposit_id: checkDepositId,
-          reference: reference || null,
+          method, reference: reference || null,
+          check_deposit_id: await require('../services/check-deposit-auto').recordAutomaticCheck(trx, { method, invoice: updatedInvoice, amount: updatedInvoice.total, reference, recordedByTechnicianId: req.technicianId }),
           term_start: termStart,
           term_end: termEnd,
           coverage_service_type: coverageServiceType,

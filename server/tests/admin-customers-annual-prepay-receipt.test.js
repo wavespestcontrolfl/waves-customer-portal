@@ -133,6 +133,8 @@ beforeEach(() => {
   commitError = null;
   events = [];
   committed = {
+    check_deposits: [],
+    check_deposit_invoices: [],
     customers: [{ id: 'customer-1', monthly_rate: null, deleted_at: null }],
     // Sign-before-pay overlap check (termite annual-plan restructure):
     // lockAndAssertNoAnnualPrepayOverlap now also queries estimates for an
