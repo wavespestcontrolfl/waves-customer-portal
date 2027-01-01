@@ -12246,3 +12246,4 @@ Learned prices on AI drafts (`GATE_ESTIMATE_LEARNED_PRICES`, owner 2026-12-30, d
 **Practice mode for misheard addresses on calls (owner 2026-12-31, `GATE_CALL_SECOND_LISTEN_ADDRESS`, off by default): staff routes only, no public route, token, body or status code changes.** `GET /api/admin/call-recordings/address-reads` (admin only) adds `practice` to each read and takes `?practice=1` for only the calls that have one.
 
 **Automatic paychecks (owner 2027-01-01, `GATE_PAYROLL_AUTO_PAY`, off by default): no public route, token, body or status code changes.** A scheduled job on the server pays staff; no route is added, and no public page reads the gate.
+`GATE_PAYROLL_EFILE` (2027-01-01, `payrollEfileMode()` in `feature-gates.js`): payroll returns the portal files itself. No public route reads it; no public contract changes.

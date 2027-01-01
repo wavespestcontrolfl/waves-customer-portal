@@ -1480,6 +1480,7 @@ async function loadPayrollMatchContext(conn = db) {
     .leftJoin('bank_transactions as bt', 'bt.matched_tax_filing_id', 'f.id')
     .where(function payrollRows() { this.where('f.source_key', 'like', 'payroll:941_deposit:%').orWhere('f.source_key', 'like', 'payroll:rt6:%'); })
     .whereRaw("COALESCE(f.status, '') <> 'skipped'")
+    .where('f.filing_type', '<>', 'payroll_941_credit') // an overpayment carried over: no money leaves the bank
     .whereNull('bt.id')
     .whereRaw('coalesce(f.amount_paid, f.amount_due) is not null')
     // a deposit scheduled for a later day has not left the bank, so no line can be it
