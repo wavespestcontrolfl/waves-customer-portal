@@ -2133,7 +2133,7 @@ it('round 19 P2 (:3737): preview permanently down on an undiscounted visit with 
   render(<Harness service={undiscountedVisitWithInvoice} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(screen.getByText(/Could not confirm the totals/)).toBeInTheDocument());
-  fireEvent.change(labeledControl('Appointment notes'), { target: { value: 'Rescheduled per customer request' } });
+  fireEvent.change(screen.getByLabelText('Appointment notes'), { target: { value: 'Rescheduled per customer request' } });
   // Nothing money-bearing changed (notes isn't part of moneyEditKey, and
   // createInvoice is untouched from its mount-time seed) — Save must be
   // enabled despite the permanently-failed preview.
@@ -2157,7 +2157,7 @@ it('round 24 P1 (:3794): preview permanently down on an untouched undiscounted v
   render(<Harness service={undiscountedVisit} onSaved={onSaved} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(screen.getByText(/Could not confirm the totals/)).toBeInTheDocument());
-  fireEvent.change(labeledControl('Appointment notes'), { target: { value: 'Gate code 4321' } });
+  fireEvent.change(screen.getByLabelText('Appointment notes'), { target: { value: 'Gate code 4321' } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeEnabled());
   const takePayment = screen.getByRole('button', { name: 'Save & take payment' });
   expect(takePayment).toBeDisabled();

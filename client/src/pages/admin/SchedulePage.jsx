@@ -31,8 +31,8 @@ import {
 } from "../../components/StationMarkingControls";
 import BigJobDurationWarning from "../../components/schedule/BigJobDurationWarning";
 import LateProducts from "../../components/schedule/LateProducts";
-import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from "../../components/schedule/ScheduleAppointmentNoteField";
-import OnSiteContactFields, { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload, savedServiceContactsOf } from "../../components/schedule/OnSiteContactFields";
+import { initialEditableServiceNotes } from "../../components/schedule/ScheduleAppointmentNoteField";
+import { changedOnSitePatch, normalizeOnSiteDraft, onSiteContactPayload } from "../../components/schedule/OnSiteContactFields";
 import PropertyServiceAreas from "../../components/tech/PropertyServiceAreas";
 import { useAdminPortalShellClass, useFieldPortalClass } from "../../components/tech/fieldPortal";
 import { Visit1TrappingExclusionPrompt } from "../../components/tech/FastCompleteWrapUp";
@@ -142,12 +142,12 @@ import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
 import { saveMove, shownSlot, useLinkedEdit, useLinkedJobs } from "../../components/schedule/linkedJobs";
-import SameDayJobs from "../../components/schedule/SameDayJobs";
+import { NotesSection } from "../../components/schedule/edit-appointment/NotesSection";
+import { TimeSection } from "../../components/schedule/edit-appointment/TimeSection";
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
-import { InvoiceOnCompletion, MoveStopChoice, RepeatSwitch } from "../../components/schedule/VisitEditChoices";
-import AutoDispatchLockSwitch, { lockMoveFields, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
+import { lockMoveFields, lockSaveFields, lockSeed } from "../../components/schedule/AutoDispatchLockSwitch";
 import { onSiteMinutesOf, elapsedSince, onSiteTimeOf, timeOnSiteText } from "../../lib/on-site-time";
 import {
   MAX_REVIEW_DELAY_MS,
@@ -278,7 +278,7 @@ import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.js
 import completionMarkerGrammar from "../../../../shared/completion-marker-grammar.json";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { ToldBadgeLegacy } from "../../components/schedule/DayOnlyPromiseLegacy";
-import MoveNotificationSection, {
+import {
   moveTimePromiseBlocked,
   editMoneyPreviewBlocked,
   editTakePaymentBlocked,
@@ -295,14 +295,12 @@ import TechTreatmentZoneModal from "../../components/tech/TechTreatmentZoneModal
 import EstimateProvenanceCard from "../../components/schedule/EstimateProvenanceCard";
 import { VisitAddressAsk } from "../../components/schedule/AddressAskBox";
 import { seriesScopeSaveNotice, showScheduleSaveNotice } from "../../components/schedule/ScheduleSaveNotice";
-import SlotConflictNotice from "../../components/schedule/SlotConflictNotice";
 import { useSlotConflicts } from "../../components/schedule/useSlotConflicts";
 import { appointmentHistory as buildAppointmentHistory } from "../../components/schedule/customerAppointments";
 
-import AvailabilityStrip, { stripCoversRouteWarning } from "../../components/schedule/AvailabilityStrip";
+import { stripCoversRouteWarning } from "../../components/schedule/AvailabilityStrip";
 import IntelligenceBarShell from "../../components/admin/IntelligenceBarShell";
 import { useBestTimes } from "../../components/schedule/useBestTimes";
-import SeriesMoveNotice from "../../components/schedule/SeriesMoveNotice";
 import {
   SERIES_ACK_REQUIRED,
   isCollectivePreview,
@@ -329,7 +327,7 @@ import { directionsHref } from "../../lib/directionsHref";
 import { remapRestoredActionLabels } from "../../lib/protocol-action-renames";
 import { tankCoverageLines, tankFillLines } from "./protocolTankOptions";
 import { midSentence, requestReason } from "../../lib/requestReason";
-import { useVisitCorrections, VisitCorrectionFields } from "../../components/schedule/VisitCorrections";
+import { useVisitCorrections } from "../../components/schedule/VisitCorrections";
 import { onceDrySide, reentryMoved, reentryProductsOf, reentryShown } from "../../lib/fast-complete-wrap-up";
 // Round 14 P2 (:2494): sentinel <option> value for the row's own stored appointment discount.
 const STORED_APPOINTMENT_DISCOUNT_OPTION = "__stored_appointment_discount";
@@ -1705,23 +1703,6 @@ function editFrequenciesFor(storedPattern) {
   const customAt = EDIT_FREQUENCIES.findIndex((f) => f.value === "custom");
   return [...EDIT_FREQUENCIES.slice(0, customAt), LAWN_ROUNDS_FREQUENCY, ...EDIT_FREQUENCIES.slice(customAt)];
 }
-const EDIT_NTH_OPTIONS = [
-  { value: 1, label: "1st" },
-  { value: 2, label: "2nd" },
-  { value: 3, label: "3rd" },
-  { value: 4, label: "4th" },
-  { value: 5, label: "5th / last" },
-];
-const EDIT_WEEKDAY_OPTIONS = [
-  { value: 0, label: "Sunday" },
-  { value: 1, label: "Monday" },
-  { value: 2, label: "Tuesday" },
-  { value: 3, label: "Wednesday" },
-  { value: 4, label: "Thursday" },
-  { value: 5, label: "Friday" },
-  { value: 6, label: "Saturday" },
-];
-
 function editNthWeekdayOfMonth(year, month, nth, weekday) {
   const d = new Date(year, month, 1, 12, 0, 0);
   const firstW = d.getDay();
@@ -3237,11 +3218,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
       return "This plan has no visits left. Type a number to schedule more.";
     }
     const delta = recurringCount - seriesSummary.upcomingCount;
-    if (delta === 0) {
-      // Nothing is sent unless the number is changed, so an untouched field
-      // is genuinely a no-op rather than a value being re-submitted.
-      return `${seriesSummary.upcomingCount} visit${seriesSummary.upcomingCount === 1 ? "" : "s"} scheduled, no change to the plan length.`;
-    }
+    if (delta === 0) return null;
     if (delta > 0) {
       return `Adds ${delta} visit${delta === 1 ? "" : "s"} after the last one booked.`;
     }
@@ -4387,6 +4364,27 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     setSkipWeekends(true);
     setWeekendShift(value === "back" ? "back" : "forward");
   };
+
+  // Choosing "After count" is choosing a plan length: the number shown becomes
+  // the operator's, or the save would fix the plan at whatever the live count is.
+  const chooseOngoing = (ongoing) => {
+    if (!ongoing) recurringCountTouched.current = true;
+    recurringOngoingTouched.current = true;
+    setRecurringOngoing(ongoing);
+  };
+  const chooseCount = (count) => {
+    recurringCountTouched.current = true;
+    setRecurringCount(count);
+  };
+  // An unassigned visit takes the technician the hour was scored for. The open-times
+  // row names its technician: taking it books that person (owner 2026-10-25).
+  const takeOpenTime = (slot) => setForm((f) => ({
+    ...f,
+    scheduledDate: slot.date,
+    windowStart: slot.start,
+    windowEnd: slot.end,
+    technicianId: (slot.pickTech || !f.technicianId) && slot.technicianId ? slot.technicianId : f.technicianId,
+  }));
 
   // Renders one service line (the primary service or an additional add-on).
   // `pickerId` keys this line's service picker; `onField(key, value)` writes
@@ -5648,624 +5646,59 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   </strong>{" "}
                 </div>{" "}
               </div>{" "}
-            </section>{" "}<LateProducts service={service} place="window" boxStyle={{ ...sectionStyle, order: 1 }} titleStyle={sectionTitleStyle} />
-            <section style={{ ...sectionStyle, order: 3 }}>
-              {" "}
-              <h2 data-editor-section="time" tabIndex={-1} style={sectionTitleStyle}>Date and time</h2>{" "}
-              <div
-                style={{
-                  display: "grid",
-                  // Phones (owner 2026-08-29): Date alone on the first row, both
-                  // times side by side beneath it, all three the same width —
-                  // auto-fit used to wrap End time alone onto a second row.
-                  gridTemplateColumns: isMobile
-                    ? "minmax(0, 1fr) minmax(0, 1fr)"
-                    : "repeat(auto-fit, minmax(150px, 1fr))",
-                  gap: 12,
-                  marginBottom: 14,
-                }}
-              >
-                <div>
-                  <label style={labelStyle}>Date</label>
-                  <input
-                    type="date"
-                    value={form.scheduledDate}
-                    onChange={(e) => update("scheduledDate", e.target.value)}
-                    className="font-medium"
-                    style={inputStyle}
-                  />
-                </div>
-                <div style={isMobile ? { gridColumn: 1 } : undefined}>
-                  <label style={labelStyle}>Time</label>
-                  <input
-                    type="time"
-                    value={form.windowStart}
-                    onChange={(e) => updateWindowStart(e.target.value)}
-                    className="font-medium"
-                    style={inputStyle}
-                  />
-                </div>
-                <div>
-                  <label style={labelStyle}>End time</label>
-                  <input
-                    type="time"
-                    value={form.windowEnd}
-                    onChange={(e) => update("windowEnd", e.target.value)}
-                    className="font-medium"
-                    style={inputStyle}
-                  />
-                </div>
-              </div>
-              {comboSlotChanged && (
-                <div
-                  role="group"
-                  aria-label="How to move this stop"
-                  data-testid="combo-move-choice"
-                  style={{ marginTop: -2, marginBottom: 14, padding: "10px 12px", borderRadius: 10, background: D.subtle, border: `1px solid ${D.border}`, color: D.text, fontSize: 14, lineHeight: 1.5 }}
-                >
-                  <div style={{ fontWeight: 600 }}>
-                    This stop has {comboCount} services
-                    {Array.isArray(comboVisit.serviceTypes) && comboVisit.serviceTypes.length === comboCount ? ` (${comboVisit.serviceTypes.join(", ")})` : ""}.
-                  </div>
-                  <MoveStopChoice value={comboMove} disabled={saving} onChange={setComboMove} />
-                  {comboTogether && (service.isRecurring ?? service.is_recurring) ? (
-                    <div data-testid="combo-move-scope" style={{ color: D.muted }}>
-                      Only this visit moves{comboTechChanged ? " and changes technician" : ""}. Later visits in the plan stay where they are{comboTechChanged ? ", with their technician" : ""}.
-                    </div>
-                  ) : null}
-                </div>
-              )}
-              {!comboTogether && (
-                <SeriesMoveNotice
-                  preview={seriesPreview.preview} lead={linkedEdit.lead}
-                  loading={seriesPreview.loading}
-                  stale={seriesStale}
-                  style={{ marginTop: -2, marginBottom: 14 }}
-                />
-              )}{" "}
-              <SlotConflictNotice
-                // The open-times box covers the route warning; the
-                // double-booking notice (no `warning`) always stays.
-                conflicts={stripCoversRouteWarning(availability)
-                  ? slotConflicts.filter((conflict) => !conflict.warning)
-                  : slotConflicts}
-                shiftWarning={slotShiftWarning}
-                style={{ marginTop: -2, marginBottom: 14 }}
-              />{" "}
-              {!isTerminalVisit && !showOpenTimes ? (
-                <div style={{ marginTop: -2, marginBottom: 14 }}>
-                  <button
-                    type="button"
-                    data-testid="find-open-times-btn"
-                    onClick={() => setOpenTimesRequested(true)}
-                    style={{
-                      ...editorAction,
-                      width: "100%",
-                    }}
-                  >
-                    Find open times
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {!isTerminalVisit && openTimesRequested && !slotEdited && (
-                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8, marginBottom: 8 }}>
-                      <strong style={{ fontSize: 16, fontWeight: 700, color: D.heading }}>Open times</strong>
-                      <button
-                        type="button"
-                        onClick={() => setOpenTimesRequested(false)}
-                        style={{
-                          minHeight: 44,
-                          padding: "0 12px",
-                          borderRadius: 'var(--corner-control, 4px)',
-                          border: "none",
-                          background: "transparent",
-                          color: D.muted,
-                          fontSize: 14,
-                          fontWeight: 700,
-                          cursor: "pointer",
-                        }}
-                      >
-                        Hide
-                      </button>
-                    </div>
-                  )}
-                  <AvailabilityStrip
-                    techPick visit={service}
-                    availability={availability}
-                    currentDate={form.scheduledDate}
-                    currentStart={form.windowStart}
-                    currentTechnicianId={form.technicianId}
-                    onPick={(slot) =>
-                      // Same adoption rule as the create modal's chips: an
-                      // unassigned visit takes the technician the hour was
-                      // scored for; an assigned visit's technician never changes.
-                      // The open-times box's row names its technician (tech
-                      // pick, owner 2026-10-25): taking it books that person.
-                      setForm((f) => ({
-                        ...f,
-                        scheduledDate: slot.date,
-                        windowStart: slot.start,
-                        windowEnd: slot.end,
-                        technicianId: (slot.pickTech || !f.technicianId) && slot.technicianId
-                          ? slot.technicianId
-                          : f.technicianId,
-                      }))
-                    }
-                    style={{ marginTop: -2, marginBottom: 14 }}
-                  />
-                </>
-              )}{" "}
-              <div className="hidden sm:block" style={{ marginBottom: 14 }}><SameDayJobs visitId={service.id} onChanged={linkedEdit.recheck} /></div>
-              <VisitCorrectionFields corrections={corrections} office />
-              {moveNotifyOffered ? (
-                <MoveNotificationSection
-                  service={service}
-                  notificationType={notificationType}
-                  setNotificationType={setNotificationType}
-                  locked={locked}
-                  setLocked={setLocked}
-                  disabled={saving}
-                  picked={timePromisePicked}
-                  onPicked={() => setTimePromisePicked(true)}
-                />
-              ) : (
-                <AutoDispatchLockSwitch service={service} checked={locked} onChange={setLocked} disabled={saving} />
-              )}
-              <div style={{ marginBottom: recurringControlsActive ? 14 : 0 }}>
-                <RepeatSwitch on={recurringControlsActive} disabled={serviceHasSeries} onChange={setIsRecurring} />
-              </div>
-              {recurringControlsActive && (
-                <div
-                  style={{
-                    border: `1px solid ${D.border}`,
-                    borderRadius: 6,
-                    padding: 14,
-                    background: D.subtle,
-                  }}
-                >
-                  {" "}
-                  <div
-                    style={{
-                      display: "grid",
-                      gridTemplateColumns:
-                        "repeat(auto-fit, minmax(150px, 1fr))",
-                      gap: 10,
-                      marginBottom: 10,
-                    }}
-                  >
-                    {" "}
-                    <div>
-                      {" "}
-                      <label style={labelStyle}>Repeats</label>{" "}
-                      <select
-                        value={recurringFreq}
-                        onChange={(e) => setRecurringFreq(e.target.value)}
-                        className="font-medium"
-                        style={inputStyle}
-                      >
-                        {editFrequenciesFor(
-                          service.recurringPattern || service.recurring_pattern,
-                        ).map((f) => (
-                          <option key={f.value} value={f.value}>
-                            {f.label}
-                          </option>
-                        ))}
-                      </select>{" "}
-                    </div>{" "}
-                    {planLengthControlsAvailable && (
-                    <div>
-                      {" "}
-                      <label style={labelStyle}>End repeating</label>{" "}
-                      <select
-                        value={recurringOngoing ? "never" : "count"}
-                        onChange={(e) => {
-                          const never = e.target.value === "never";
-                          // Choosing "After count" IS choosing a plan length —
-                          // the displayed number becomes the operator's intent
-                          // even if they never touch the input (Codex #3337 r4
-                          // P1). Without this the save flipped the plan to
-                          // fixed and sent no length, freezing it at whatever
-                          // the live count happened to be.
-                          if (!never) recurringCountTouched.current = true;
-                          recurringOngoingTouched.current = true;
-                          setRecurringOngoing(never);
-                        }}
-                        className="font-medium"
-                        style={inputStyle}
-                      >
-                        {" "}
-                        <option value="never">Never</option>{" "}
-                        <option value="count">After count</option>{" "}
-                      </select>{" "}
-                    </div>
-                    )}
-                    {planLengthControlsAvailable && !recurringOngoing && (
-                      <div>
-                        {" "}
-                        <label style={labelStyle}>
-                          {serviceIsRecurringTemplate
-                            ? "Visits left (this one included)"
-                            : "Count"}
-                        </label>{" "}
-                        <input
-                          type="number"
-                          min={serviceIsRecurringTemplate ? 1 : 2}
-                          max={24}
-                          value={recurringCount}
-                          disabled={countFieldLoading}
-                          onChange={(e) => {
-                            recurringCountTouched.current = true;
-                            setRecurringCount(parseInt(e.target.value) || 4);
-                          }}
-                          className="font-medium"
-                          style={{
-                            ...inputStyle,
-                            ...(countFieldLoading
-                              ? { opacity: 0.6, cursor: "wait" }
-                              : {}),
-                          }}
-                        />{" "}
-                        {countHint && (
-                          <div
-                            style={{
-                              fontSize: 14,
-                              color: D.muted,
-                              marginTop: 5,
-                            }}
-                          >
-                            {countHint}
-                          </div>
-                        )}
-                      </div>
-                    )}
-                  </div>
-                  {recurringFreq === "monthly_nth_weekday" && (
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns:
-                          "repeat(auto-fit, minmax(150px, 1fr))",
-                        gap: 10,
-                        marginBottom: 10,
-                      }}
-                    >
-                      {" "}
-                      <div>
-                        {" "}
-                        <label style={labelStyle}>Nth</label>{" "}
-                        <select
-                          value={recurringNth}
-                          onChange={(e) =>
-                            setRecurringNth(parseInt(e.target.value))
-                          }
-                          className="font-medium"
-                          style={inputStyle}
-                        >
-                          {EDIT_NTH_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>{" "}
-                      </div>{" "}
-                      <div>
-                        {" "}
-                        <label style={labelStyle}>Weekday</label>{" "}
-                        <select
-                          value={recurringWeekday}
-                          onChange={(e) =>
-                            setRecurringWeekday(parseInt(e.target.value))
-                          }
-                          className="font-medium"
-                          style={inputStyle}
-                        >
-                          {EDIT_WEEKDAY_OPTIONS.map((o) => (
-                            <option key={o.value} value={o.value}>
-                              {o.label}
-                            </option>
-                          ))}
-                        </select>{" "}
-                      </div>{" "}
-                    </div>
-                  )}
-                  {recurringFreq === "custom" && (
-                    <div
-                      style={{
-                        display: "grid",
-                        gridTemplateColumns:
-                          "repeat(auto-fit, minmax(150px, 1fr))",
-                        gap: 10,
-                        marginBottom: 10,
-                      }}
-                    >
-                      {" "}
-                      <div>
-                        <label style={labelStyle}>Days between visits</label>{" "}
-                        <input
-                          type="number"
-                          min={1}
-                          max={365}
-                          value={recurringIntervalDays}
-                          onChange={(e) =>
-                            setRecurringIntervalDays(
-                              parseInt(e.target.value) || 30,
-                            )
-                          }
-                          className="font-medium"
-                          style={inputStyle}
-                        />{" "}
-                      </div>
-                      <div>
-                        <label style={labelStyle}>Weekend rule</label>{" "}
-                        <select
-                          value={weekendRuleValue}
-                          onChange={(e) => updateWeekendRule(e.target.value)}
-                          className="font-medium"
-                          style={inputStyle}
-                        >
-                          <option value="allow">Allow weekends</option>
-                          <option value="forward">
-                            Move Sat/Sun to Monday
-                          </option>
-                          <option value="back">Move Sat/Sun to Friday</option>
-                        </select>
-                      </div>
-                    </div>
-                  )}
-                  {recurringFreq !== "custom" && (
-                    <div style={{ marginBottom: 10 }}>
-                      <label style={labelStyle}>Weekend rule</label>{" "}
-                      <select
-                        value={weekendRuleValue}
-                        onChange={(e) => updateWeekendRule(e.target.value)}
-                        className="font-medium"
-                        style={inputStyle}
-                      >
-                        <option value="allow">Allow weekends</option>
-                        <option value="forward">Move Sat/Sun to Monday</option>
-                        <option value="back">Move Sat/Sun to Friday</option>
-                      </select>
-                    </div>
-                  )}
-                  {recurringPreview() && (
-                    <div
-                      style={{
-                        fontSize: 14,
-                        color: D.muted,
-                        display: "flex",
-                        flexWrap: "wrap",
-                        gap: 5,
-                      }}
-                    >
-                      {recurringPreview().map((d, i) => (
-                        <span
-                          key={i}
-                          style={{
-                            padding: "3px 7px",
-                            background: D.ice,
-                            border: `1px solid ${D.iceBorder}`,
-                            borderRadius: 8,
-                            color: D.teal,
-                            fontSize: 14,
-                            fontWeight: 500,
-                          }}
-                        >
-                          {d}
-                        </span>
-                      ))}
-                      {recurringOngoing ? (
-                        <span style={{ padding: "3px 7px" }}>
-                          then auto-extends
-                        </span>
-                      ) : recurringCount > 6 ? (
-                        <span style={{ padding: "3px 7px" }}>
-                          +{recurringCount - 6} more
-                        </span>
-                      ) : (
-                        // A finite plan ends — say so, rather than leaving the
-                        // chips looking like the front of an open cadence.
-                        <span style={{ padding: "3px 7px" }}>
-                          then the plan ends
-                        </span>
-                      )}
-                    </div>
-                  )}
-                </div>
-              )}
-            </section>{" "}
-            <section style={{ ...sectionStyle, order: 4 }}>
-              {" "}
-              <h2 data-editor-section="notes" tabIndex={-1} style={sectionTitleStyle}>Notes</h2>{" "}
-              <label style={labelStyle}>Appointment notes</label>{" "}
-              <ScheduleAppointmentNoteField value={form.notes} service={service} disabled={saving} onChange={(v) => update("notes", v)} rows={5} className="font-medium" style={{ ...inputStyle, resize: "vertical" }} hintClassName="" hintStyle={{ fontSize: 14, color: D.muted, marginTop: 4 }} />{" "}
-              <div style={{ marginTop: 14 }}><OnSiteContactFields value={onSiteContact} onChange={setOnSiteContact} savedContacts={savedServiceContactsOf(customer)} autoTextsEnabled={Boolean(service.onsiteContactAutoTextsEnabled)} mode="edit" disabled={saving} idPrefix="edit-appt-onsite" /></div>
-              <div style={{ marginTop: 14, padding: "0 12px", background: D.subtle, border: `1px solid ${D.border}`, borderRadius: 10 }}><InvoiceOnCompletion on={createInvoice} onChange={setCreateInvoice} /></div>
-              <div style={{ marginTop: 14 }}>
-                <label style={labelStyle}>Bill to (third-party payer)</label>
-                <select
-                  value={form.selfPayOverride ? "__self__" : form.payerId}
-                  onChange={(e) => handleBillToChange(e.target.value)}
-                  className="font-medium"
-                  style={inputStyle}
-                >
-                  <option value="">
-                    {(() => {
-                      const def = customer.payerId
-                        ? payers.find(
-                            (p) => String(p.id) === String(customer.payerId),
-                          )
-                        : null;
-                      return def
-                        ? `Use account default: ${def.display_name}`
-                        : "Customer pays (self)";
-                    })()}
-                  </option>
-                  {customer.payerId && (
-                    <option value="__self__">
-                      Customer pays (self), not the default payer
-                    </option>
-                  )}
-                  {payers.map((p) => (
-                    <option key={p.id} value={String(p.id)}>
-                      {p.display_name}
-                      {p.company_name && p.company_name !== p.display_name
-                        ? ` (${p.company_name})`
-                        : ""}
-                    </option>
-                  ))}
-                  {isAdminUser && <option value="__new__">＋ New payer…</option>}
-                </select>
-                {showNewPayer && (
-                  <div
-                    style={{
-                      marginTop: 10,
-                      padding: 12,
-                      background: D.subtle,
-                      border: `1px solid ${D.border}`,
-                      borderRadius: 'var(--corner-control, 4px)',
-                    }}
-                  >
-                    <div style={{ fontSize: 14, color: D.heading, fontWeight: 600, marginBottom: 8 }}>
-                      New payer
-                    </div>
-                    <label style={labelStyle}>Payer name *</label>
-                    <input
-                      type="text"
-                      value={newPayer.displayName}
-                      onChange={(e) => setNewPayer((p) => ({ ...p, displayName: e.target.value }))}
-                      placeholder="e.g. tenant, builder, or property manager name"
-                      className="font-medium"
-                      style={inputStyle}
-                    />
-                    <div style={{ marginTop: 8 }}>
-                      <label style={labelStyle}>Company (optional)</label>
-                      <input
-                        type="text"
-                        value={newPayer.companyName}
-                        onChange={(e) => setNewPayer((p) => ({ ...p, companyName: e.target.value }))}
-                        className="font-medium"
-                        style={inputStyle}
-                      />
-                    </div>
-                    <div style={{ marginTop: 8 }}>
-                      <label style={labelStyle}>Invoice email (AP)</label>
-                      <input
-                        type="email"
-                        value={newPayer.apEmail}
-                        onChange={(e) => setNewPayer((p) => ({ ...p, apEmail: e.target.value }))}
-                        placeholder="Where this payer's invoices are emailed"
-                        className="font-medium"
-                        style={inputStyle}
-                      />
-                      <div style={{ fontSize: 14, color: D.muted, marginTop: 4 }}>
-                        Without an email, invoices to this payer can’t be
-                        delivered until one is added in Finance &rarr; Payers.
-                      </div>
-                    </div>
-                    <div style={{ marginTop: 8 }}>
-                      <label style={labelStyle}>Phone (optional)</label>
-                      <input
-                        type="tel"
-                        value={newPayer.apPhone}
-                        onChange={(e) => setNewPayer((p) => ({ ...p, apPhone: e.target.value }))}
-                        className="font-medium"
-                        style={inputStyle}
-                      />
-                    </div>
-                    {newPayerError && (
-                      <div style={{ fontSize: 14, color: D.red, marginTop: 8 }}>
-                        {newPayerError}
-                      </div>
-                    )}
-                    <div style={{ display: "flex", gap: 8, marginTop: 10 }}>
-                      <button
-                        type="button"
-                        onClick={saveNewPayer}
-                        disabled={newPayerSaving || !newPayer.displayName.trim()}
-                        style={{
-                          ...editorAction,
-                          cursor: newPayerSaving ? "default" : "pointer",
-                          opacity: newPayerSaving || !newPayer.displayName.trim() ? 0.6 : 1,
-                        }}
-                      >
-                        {newPayerSaving ? "Saving…" : "Create & select"}
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setShowNewPayer(false);
-                          setNewPayerError("");
-                        }}
-                        style={{
-                          padding: "8px 14px",
-                          background: "transparent",
-                          color: D.muted,
-                          border: "none",
-                          borderRadius: 'var(--corner-control, 4px)',
-                          fontSize: 14,
-                          cursor: "pointer",
-                          minHeight: 44,
-                        }}
-                      >
-                        Cancel
-                      </button>
-                    </div>
-                  </div>
-                )}
-                {newPayerNotice && (
-                  <div style={{ fontSize: 14, color: D.teal, marginTop: 6 }}>
-                    {newPayerNotice}
-                  </div>
-                )}
-                <div style={{ fontSize: 14, color: D.muted, marginTop: 6 }}>
-                  {form.selfPayOverride
-                    ? "Pinned to customer pays (self) for this visit. The account default payer is ignored."
-                    : customer.payerId
-                    ? "Blank inherits this customer’s default payer; pick a payer to override for just this visit."
-                    : "Routes this visit’s invoice to a builder / property manager instead of the customer."}{" "}
-                  Manage payers in Finance &rarr; Payers.
-                </div>
-                {(form.payerId || (customer.payerId && !form.selfPayOverride)) && (() => {
-                  // PO applies to the EFFECTIVE payer — the per-job override if
-                  // set, otherwise the customer's inherited default (unless the
-                  // visit is pinned to self-pay) — so a default-payer job can
-                  // still capture a PO.
-                  const effectivePayerId = form.payerId || customer.payerId;
-                  const selectedPayer = payers.find(
-                    (p) => String(p.id) === String(effectivePayerId),
-                  );
-                  const needsPo =
-                    selectedPayer?.requires_po &&
-                    !String(form.poNumber || "").trim();
-                  return (
-                    <div style={{ marginTop: 10 }}>
-                      <label style={labelStyle}>PO number (optional)</label>
-                      <input
-                        type="text"
-                        value={form.poNumber}
-                        onChange={(e) => update("poNumber", e.target.value)}
-                        placeholder="Purchase order #"
-                        className="font-medium"
-                        style={inputStyle}
-                      />
-                      {needsPo && (
-                        <div style={{ fontSize: 14, color: D.amber, marginTop: 6 }}>
-                          This payer usually requires a PO. Consider adding one
-                          before billing.
-                        </div>
-                      )}
-                    </div>
-                  );
-                })()}
-              </div>
-              {service.createdAt && (
-                <div style={{ fontSize: 14, color: D.muted, marginTop: 14 }}>
-                  Booked on {new Date(service.createdAt).toLocaleString()}
-                </div>
-              )}
-              {isMobile && canCancelAppointment && <div className="mt-5"><CancelAppointmentButton className="w-full" onCancel={() => setCancelOpen(true)} saving={saving} /></div>}
-            </section>{" "}
+            </section>{" "}<LateProducts service={service} place="window" />
+            <TimeSection
+              service={service} saving={saving} form={form} onField={update} onStart={updateWindowStart}
+              stop={comboSlotChanged ? {
+                count: comboCount, names: comboVisit.serviceTypes, value: comboMove, onChange: setComboMove,
+                planStays: comboTogether && Boolean(service.isRecurring ?? service.is_recurring), techChanged: comboTechChanged,
+              } : null}
+              seriesNotice={comboTogether ? null : {
+                preview: seriesPreview.preview, lead: linkedEdit.lead, loading: seriesPreview.loading, stale: seriesStale,
+              }}
+              // The open-times box covers the route warning; the
+              // double-booking notice (no `warning`) always stays.
+              conflicts={stripCoversRouteWarning(availability)
+                ? slotConflicts.filter((conflict) => !conflict.warning)
+                : slotConflicts}
+              shiftWarning={slotShiftWarning}
+              openTimes={{
+                offered: !isTerminalVisit, shown: showOpenTimes, closable: openTimesRequested && !slotEdited,
+                setRequested: setOpenTimesRequested, availability, onPick: takeOpenTime,
+              }}
+              onLinkedChange={linkedEdit.recheck}
+              corrections={corrections}
+              move={moveNotifyOffered ? {
+                notificationType, setNotificationType, picked: timePromisePicked, onPicked: () => setTimePromisePicked(true),
+              } : null}
+              locked={locked} setLocked={setLocked}
+              repeat={{
+                on: recurringControlsActive, locked: serviceHasSeries, setOn: setIsRecurring,
+                frequencies: editFrequenciesFor(service.recurringPattern || service.recurring_pattern),
+                frequency: recurringFreq, setFrequency: setRecurringFreq,
+                lengthShown: planLengthControlsAvailable, ongoing: recurringOngoing, setOngoing: chooseOngoing,
+                count: recurringCount, setCount: chooseCount, existing: serviceIsRecurringTemplate,
+                countLoading: countFieldLoading, countHint,
+                nth: recurringNth, setNth: setRecurringNth, weekday: recurringWeekday, setWeekday: setRecurringWeekday,
+                intervalDays: recurringIntervalDays, setIntervalDays: setRecurringIntervalDays,
+                weekendRule: weekendRuleValue, setWeekendRule: updateWeekendRule, dates: recurringPreview(),
+              }}
+            />
+            <NotesSection
+              service={service} customer={customer} saving={saving}
+              notes={form.notes} onNotes={(v) => update("notes", v)}
+              onSiteContact={onSiteContact} setOnSiteContact={setOnSiteContact}
+              createInvoice={createInvoice} setCreateInvoice={setCreateInvoice}
+              billTo={{
+                payers, form, onChoose: handleBillToChange, onPo: (v) => update("poNumber", v), canAdd: isAdminUser, notice: newPayerNotice,
+                newPayer: showNewPayer && {
+                  draft: newPayer, setDraft: setNewPayer, saving: newPayerSaving, error: newPayerError, onSave: saveNewPayer,
+                  onCancel: () => { setShowNewPayer(false); setNewPayerError(""); },
+                },
+              }}
+            >
+              {isMobile && canCancelAppointment && <CancelAppointmentButton className="w-full" onCancel={() => setCancelOpen(true)} saving={saving} />}
+            </NotesSection>
           </div>{" "}
         </div>{" "}
         {isMobile && <EditBottomBar actions={editActions} />}

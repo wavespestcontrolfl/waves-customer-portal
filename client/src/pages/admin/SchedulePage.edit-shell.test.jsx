@@ -537,6 +537,9 @@ it('open times: collapsed behind Find open times on open ($0 until tapped), and 
   fireEvent.click(screen.getByTestId('find-open-times-btn'));
   expect(bestTimesState.args).toMatchObject({ enabled: true, techPick: true });
   expect(screen.getByTestId('open-times-box')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Close open times' }));
+  expect(screen.queryByTestId('open-times-box')).not.toBeInTheDocument();
+  fireEvent.click(screen.getByTestId('find-open-times-btn'));
   fireEvent.change(screen.getByRole('dialog', { name: 'Edit appointment' }).querySelector('input[type="date"]'), { target: { value: '2035-01-03' } });
   expect(screen.getByRole('button', { name: 'Save' })).toBeInTheDocument();
   expect(screen.queryByRole('button', { name: /anyway/ })).not.toBeInTheDocument();

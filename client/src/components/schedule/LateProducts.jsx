@@ -30,11 +30,11 @@ function useLateProducts(visitId) {
   return { ...state, read, setView: (view) => setState({ view, failed: false }) };
 }
 
-// The look of each place it stands in; the Edit window passes its own sections' style.
+// The look of each place it stands in. The Edit window's is the card of its sections (EditSection), among the services.
 const LOOKS = {
   sheet: { box: 'mt-4 rounded-[14px] border border-[var(--border-default)] bg-[var(--surface-primary)] p-4', title: 'text-zinc-900 font-bold', titleStyle: { fontSize: 20 }, size: 16 },
   panel: { box: 'py-5 border-b border-hairline border-zinc-200', title: 'text-16 font-medium text-zinc-900', size: 14 },
-  window: { box: '', title: '', size: 14 },
+  window: { box: 'ui-card order-1 mb-4 min-w-0 rounded-md border-hairline border-zinc-200 bg-white p-4', title: 'text-18 font-medium text-ink-primary', size: 14 },
 };
 
 function Lines({ products, size }) {
@@ -46,7 +46,7 @@ function Lines({ products, size }) {
   ));
 }
 
-function Card({ visitId, likely, place, boxStyle, titleStyle }) {
+function Card({ visitId, likely, place }) {
   const id = useId();
   const { view, failed, read, setView } = useLateProducts(visitId);
   const [open, setOpen] = useState(false);
@@ -54,9 +54,9 @@ function Card({ visitId, likely, place, boxStyle, titleStyle }) {
   const look = LOOKS[place];
   const products = view?.products || [];
   return (
-    <section aria-labelledby={id} className={look.box} style={boxStyle}>
+    <section aria-labelledby={id} className={look.box}>
       <div className="flex items-center justify-between gap-3">
-        <h2 id={id} className={`m-0 ${look.title}`} style={{ ...look.titleStyle, ...titleStyle, margin: 0 }}>Products</h2>
+        <h2 id={id} className={`m-0 ${look.title}`} style={look.titleStyle}>Products</h2>
         <Button density="touch" style={{ minWidth: 88 }} disabled={!view} aria-label={products.length ? 'Edit products' : undefined} onClick={() => setOpen(true)}>
           {products.length ? 'Edit' : <><Plus size={18} aria-hidden="true" className="mr-1" />Product</>}
         </Button>
@@ -72,8 +72,8 @@ function Card({ visitId, likely, place, boxStyle, titleStyle }) {
   );
 }
 
-/** `place`: 'sheet' (a phone), 'panel' (the side panel) or 'window' (Edit appointment, with its sections' `boxStyle` and `titleStyle`). */
-export default function LateProducts({ service, place = 'sheet', ...look }) {
+/** `place`: 'sheet' (a phone), 'panel' (the side panel) or 'window' (Edit appointment). */
+export default function LateProducts({ service, place = 'sheet' }) {
   if (service?.status !== 'completed') return null;
-  return <Card key={service.id} visitId={service.id} likely={mayHaveProducts(service)} place={place} {...look} />;
+  return <Card key={service.id} visitId={service.id} likely={mayHaveProducts(service)} place={place} />;
 }
