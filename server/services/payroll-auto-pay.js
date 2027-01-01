@@ -161,8 +161,8 @@ function settingProblems({ settings, week, limits, checks }) {
 }
 
 const PAYEE_WHY = {
-  recipient_not_ok: 'You have not said OK to where this pay goes, or it changed in the portal since.',
-  recipient_changed: 'The bank details in Mercury changed since you said OK.',
+  recipient_not_ok: 'You have not approved this bank account, or it changed in the portal since.',
+  recipient_changed: 'The bank details in Mercury changed since you approved them.',
   recipient_unread: 'Mercury did not show where this pay goes, so it waits.',
 };
 
@@ -355,7 +355,7 @@ async function runTick({ now = new Date(), conn = db, ...clients } = {}) {
     logger.error(`[payroll-auto-pay] pass failed (${(err && (err.code || err.name)) || 'error'})`);
     problems = [problem('error', 'tell Claude automatic pay failed', 'The pay job hit an error, so check that last week is paid.')];
   }
-  await conn('payroll_auto_pay_weeks').where({ week_start: weekStart }).update({ problems: JSON.stringify(problems.map(({ key, why }) => ({ key, why }))), updated_at: now });
+  await conn('payroll_auto_pay_weeks').where({ week_start: weekStart }).update({ problems: JSON.stringify(problems.map(({ key, name, why }) => ({ key, name, why }))), updated_at: now });
   await bells.syncProblems({ weekStart, today, problems, before: ctx.week.problems, conn });
   return problems;
 }
@@ -404,4 +404,4 @@ const buttonHandler = {
   },
 };
 
-module.exports = { calendarFor, openQuestionOf, runTick, runWatchdog, holdWeek, unpaidNames, buttonHandler };
+module.exports = { calendarFor, lastWeek, snapshot, openQuestionOf, runTick, runWatchdog, holdWeek, unpaidNames, buttonHandler };
