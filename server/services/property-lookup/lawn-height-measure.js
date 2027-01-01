@@ -18,8 +18,12 @@ const CORNER_DEGREES = 35;
 const EPS_FT = 0.01;
 const WATER_RETURNS = 0.3; // Water sends almost no laser pulse back.
 
-// About 8 in 10 outlined lawns fell inside these shares of the size, each measured by a model that never saw that home.
-const RANGE = Object.freeze({ sure: [0.8, 1.25], doubt: [0.6, 1.4] });
+// Limits for a size a quote may use, set on 67 outlined Manatee and Charlotte homes and then checked on 39 others.
+const MAX_UNSURE = 1; // Half-sure ground, as a share of the lawn found.
+const MIN_GRASS_SHARE = 0.25; // A small lawn on a big lot is mostly edges and shade, where the size is least exact.
+
+// About 9 in 10 outlined lawns with no doubts fell inside these shares of the size, and about 8 in 10 with one.
+const RANGE = Object.freeze({ sure: [0.8, 1.25], doubt: [0.6, 1.6] });
 
 async function readHeight(tiles, frame) {
   const points = { x: [], y: [], z: [], kind: [], strength: [] };
@@ -145,22 +149,20 @@ function buildingOutside(building, inside, w, h) {
   return within[main] ? 1 - within[main] / sizes[main] : 0;
 }
 
-function doubts({ size, chance, layers, inside, frame, height, returns, yearBuilt }) {
+function doubts({ size, inLot, chance, layers, inside, frame, height, returns, yearBuilt }) {
   const { w, h } = frame;
-  const nearBuilding = extreme(height.building, w, h, 5, 1);
   const lotCells = inside.reduce((a, b) => a + b, 0);
   const share = (test) => inside.reduce((sum, v, i) => sum + (v && test(i) ? 1 : 0), 0) / lotCells;
-  const unclear = share((i) => chance[i] > 0.25 && chance[i] < 0.75) * lotCells;
+  // A cell counts fully when grass is as likely as not, and not at all when the photo settles it.
+  const unsure = chance.reduce((sum, p, i) => sum + (inside[i] ? 4 * p * (1 - p) : 0), 0);
   const bare = (i) => layers[LAYER.bright][i] > 150 && layers[LAYER.redOverBlue][i] > 0.02 && height.top[i] < 2;
-  const newer = yearBuilt > SURVEY_YEAR;
-  const outside = newer ? 0 : buildingOutside(height.building, inside, w, h);
+  const outside = yearBuilt > SURVEY_YEAR ? 0 : buildingOutside(height.building, inside, w, h);
   const found = {
-    newer_than_heights: newer,
-    heavy_tree_cover: share((i) => height.top[i] >= 7 && !nearBuilding[i]) > 0.35,
     water_or_sand: share((i) => returns[i] < WATER_RETURNS) > 0.05 || share(bare) > 0.3,
     // More than half outside is a building that is not this home's.
     lot_line_off: outside >= 0.05 && outside < 0.5,
-    hard_to_read: unclear / Math.max(size, 500) >= 0.9,
+    hard_to_read: unsure / Math.max(size, 500) > MAX_UNSURE,
+    little_grass: inLot / lotCells < MIN_GRASS_SHARE,
     little_lawn: size < 800,
   };
   return Object.keys(found).filter((reason) => found[reason]);
@@ -180,7 +182,7 @@ async function measureLawn({ county, rgb, tiles, lots, frame, yearBuilt }) {
   const inLot = chance.reduce((sum, v, i) => sum + (inside[i] ? v : 0), 0);
   const strip = streetStrip({ county, chance, layers, inside, lots, frame, returns, useHeight });
   const size = inLot + strip;
-  const reasons = doubts({ size, chance, layers, inside, frame, height, returns, yearBuilt });
+  const reasons = doubts({ size, inLot, chance, layers, inside, frame, height, returns, yearBuilt });
   const [low, high] = reasons.length ? RANGE.doubt : RANGE.sure;
   return {
     status: 'ok', version: model.version, inLotSf: Math.round(inLot), stripSf: strip, totalSf: Math.round(size),
