@@ -1724,7 +1724,8 @@ assignable technician every response is unchanged.
 
 Linked jobs on `/api/public/reschedule/:token` (owner 2026-12-30; `GATE_LINKED_VISITS_TOGETHER`, rules in
 `services/linked-visits-customer.js`): when the visit is one visit with others that day, `GET` adds `linkedJobs: { stamp,
-together, jobs: [{ service, start, opened }] }`. `start` is `HH:MM`, `opened` marks the token's own visit, and `stamp` is a
+together, otherOnPlan, jobs: [{ service, start, opened }] }`. `otherOnPlan`: one of the others belongs to a plan, so the page says its
+later visits stay. `start` is `HH:MM`, `opened` marks the token's own visit, and `stamp` is a
 hash: no ids, address, price or technician of another job leave. The token alone does not prove who holds it: a reschedule link
 never expires and may be in the hands of a tenant who left. So the others are named and moved only for a request (`GET` and
 `POST`) that carries `?day=`, the signed key of the account holder's own day reminder (`appointment-link.js` `dayListKey`,
@@ -1732,7 +1733,8 @@ never expires and may be in the hands of a tenant who left. So the others are na
 contact or payer. Both are read again with the jobs locked, and for a repeated request against the day the move left. Key
 `linkedJobs` omitted: no such proof, the gate is off, the visit goes alone, one of the jobs is a grouped stop or a booking the
 office has not reviewed, or the list cannot be read. A link without the proof moves its one visit as before and is asked
-nothing. `together: false` with `stamp: null`: the others are named and stay (on hold, no end time, missed, under a customer limit, or not a
+nothing. A visit on hold is not one of them and is not named. Visits at one home count as one visit only while
+`GATE_LINKED_JOBS_ONE_INVOICE` is on too. `together: false` with `stamp: null`: the others are named and stay (no end time, missed, under a customer limit, or not a
 whole number of hours away). The commit takes `linked_choice: 'both' | 'one'` and, for `both`, `linked_stamp`. `both` moves every
 job or none, these visits only, the token's visit to the picked time and the others at their distance, and answers `{ success,
 originalDate, newDate, window, seriesShifted: false, futurePlacementDays: null, occurrencesRescheduled, linkedJobs: [{ service,
