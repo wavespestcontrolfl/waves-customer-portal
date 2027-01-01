@@ -39,7 +39,7 @@ async function dosePlan(facts, cards, dbh) {
   const beds = await bedSizeOf(property, dbh).catch(() => ({ sqft: null, confirmed: false }));
   const palms = savedPalmSizes(property);
   const scheduled = { ...visit, property_id: propertyId };
-  const { holds } = await filterTreeShrubDefaults({ db: dbh, scheduled, entries: keyed, zone: inferTreeShrubOrdinanceZone(property) })
+  const { holds } = await filterTreeShrubDefaults({ db: dbh, scheduled, entries: keyed, bedBarrier: facts.bedBarrier, zone: inferTreeShrubOrdinanceZone(property) })
     .catch(() => ({ holds: keyed.map(({ name }) => ({ name, reason: 'Application history is unavailable; check before applying.' })) }));
   return {
     beds,

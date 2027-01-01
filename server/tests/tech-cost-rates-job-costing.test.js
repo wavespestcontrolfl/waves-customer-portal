@@ -97,6 +97,8 @@ function fakeDb({
       },
       whereNot: () => chain,
       whereNotNull: () => chain,
+      whereRaw: () => chain,
+      orderByRaw: () => chain,
       whereBetween: () => chain,
       // The pay rate step read (payroll-rate-steps.js): no table here, so select() answers no steps.
       whereIn: () => chain,
@@ -121,7 +123,7 @@ function fakeDb({
         if (table === 'scheduled_services') return Promise.resolve(svc);
         if (table === 'service_records') return Promise.resolve(record);
         if (table === 'company_financials') return Promise.resolve(FIN);
-        if (table === 'job_costs') return Promise.resolve(null);
+        if (table === 'job_costs as jc') return Promise.resolve(null);
         if (stores[table]) {
           if (table === 'visit_gps_legs') writes.legQueries += 1;
           const rows = stores[table].filter((r) => predicates.every((p) => p(r)));
@@ -292,31 +294,31 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
       expect(a.costRates).toMatchObject({ driveMinutes: 0, driveMiles: 0, driveSource: 'none' });
     });
 
-    test('the table exists but has no row for the visit: 24 minutes and 11 miles', async () => {
+    test('the table exists but has no row for the visit: 12 minutes and 2.3 miles', async () => {
       const res = await calculateJobCost('svc-1', fakeDb({ legs: [] }));
-      expect(jobCosting.DEFAULT_DRIVE_MINUTES_PER_STOP).toBe(24);
-      expect(jobCosting.DEFAULT_DRIVE_MILES_PER_STOP).toBe(11);
+      expect(jobCosting.DEFAULT_DRIVE_MINUTES_PER_STOP).toBe(12);
+      expect(jobCosting.DEFAULT_DRIVE_MILES_PER_STOP).toBe(2.3);
       // 60 + 24 = 84 min = 1.4 h.
-      expect(res.labor_cost).toBe(38.15); // 27.25 x 1.4
-      expect(res.drive_cost).toBe(9.92); // 0.23 x 11 = 2.53, plus 5.28 x 1.4 = 7.392
-      expect(res.costRates).toMatchObject({ driveMinutes: 24, driveMiles: 11, driveSource: 'default' });
+      expect(res.labor_cost).toBe(32.7); // 27.25 x 1.2
+      expect(res.drive_cost).toBe(6.87); // 0.23 x 2.3 = 0.529, plus 5.28 x 1.2 = 6.336
+      expect(res.costRates).toMatchObject({ driveMinutes: 12, driveMiles: 2.3, driveSource: 'default' });
     });
 
     test.each(['no_vehicle', 'no_destination', 'no_stop', 'ambiguous'])('a leg with status %s is not used: defaults', async (status) => {
       const res = await calculateJobCost('svc-1', fakeDb({
         legs: [{ scheduled_service_id: 'svc-1', status, drive_minutes: '5.00', drive_miles: '1.00' }],
       }));
-      expect(res.labor_cost).toBe(38.15);
-      expect(res.drive_cost).toBe(9.92);
+      expect(res.labor_cost).toBe(32.7);
+      expect(res.drive_cost).toBe(6.87);
     });
 
     test('the table does not exist (trip link not merged): defaults, no leg query, checked once and remembered when missing', async () => {
       const db = fakeDb({ legs: null });
       const first = await calculateJobCost('svc-1', db);
       const second = await calculateJobCost('svc-1', db);
-      expect(first.labor_cost).toBe(38.15);
-      expect(first.drive_cost).toBe(9.92);
-      expect(second.drive_cost).toBe(9.92);
+      expect(first.labor_cost).toBe(32.7);
+      expect(first.drive_cost).toBe(6.87);
+      expect(second.drive_cost).toBe(6.87);
       expect(db.writes.legQueries).toBe(0);
       expect(db.writes.hasTableCalls).toBe(1); // the second visit reads the cached answer
     });
@@ -333,8 +335,8 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
       const res = await calculateJobCost('svc-1', fakeDb({
         legs: [{ scheduled_service_id: 'svc-1', status: 'matched', drive_minutes: '20.00', drive_miles: null }],
       }));
-      expect(res.costRates).toMatchObject({ driveMinutes: 20, driveMiles: 11, driveSource: 'gps_leg' });
-      expect(res.drive_cost).toBe(9.57); // 0.23 x 11 = 2.53, plus 5.28 x 1.3333 = 7.04
+      expect(res.costRates).toMatchObject({ driveMinutes: 20, driveMiles: 2.3, driveSource: 'gps_leg' });
+      expect(res.drive_cost).toBe(7.57); // 0.23 x 2.3 = 0.529, plus 5.28 x 1.3333 = 7.04
     });
 
     test('no vehicle on the card: per mile and fixed are 0, labor still uses the card', async () => {
@@ -342,13 +344,13 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
         technicianCards: [{ ...W2_CARD, vehicle_equipment_id: null }], legs: [],
       }));
       expect(res.drive_cost).toBe(0);
-      expect(res.labor_cost).toBe(38.15);
+      expect(res.labor_cost).toBe(32.7);
     });
 
     test('a vehicle with no vehicle card yet counts as no vehicle', async () => {
       const res = await calculateJobCost('svc-1', fakeDb({ vehicleCards: [], legs: [] }));
       expect(res.drive_cost).toBe(0);
-      expect(res.labor_cost).toBe(38.15);
+      expect(res.labor_cost).toBe(32.7);
     });
 
     test('a visit not completed yet has driven nowhere: no drive minutes, no miles', async () => {
@@ -361,7 +363,7 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
       const res = await calculateJobCost('svc-1', fakeDb({
         technicianCards: [imputedCard('imp', '2026-01-01', '30.00')], legs: [],
       }));
-      expect(res.labor_cost).toBe(42); // 30.00 x 1.4
+      expect(res.labor_cost).toBe(36); // 30.00 x 1.2
       expect(res.drive_cost).toBe(0);
     });
   });
@@ -373,13 +375,13 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
     // Two visits at one stop: 36 and 24 allocated on-site minutes (60 in all), one 24-minute,
     // 11-mile drive. The marked drive-cost owner carries the drive minutes and miles; each
     // member carries labor and vehicle fixed cost for its own allocated minutes, so the stop
-    // adds up to the stop's real 84 minutes (1.4 h) and nothing is counted twice.
+    // adds up to the stop's real 72 minutes (1.4 h) and nothing is counted twice.
     test('the marked owner carries the drive; its own minutes carry labor and fixed cost', async () => {
       const db = fakeDb({ svc: { ...SVC, id: 'svc-owner' }, record: marked('svc-owner', 36), legs });
       const res = await calculateJobCost('svc-owner', db);
-      expect(res.costRates).toMatchObject({ onJobMinutes: 36, driveMinutes: 24, driveMiles: 11 });
-      expect(res.labor_cost).toBe(27.25); // 27.25 x (36 + 24) / 60
-      expect(res.drive_cost).toBe(7.81); // 0.23 x 11 = 2.53, plus 5.28 x 1 h
+      expect(res.costRates).toMatchObject({ onJobMinutes: 36, driveMinutes: 12, driveMiles: 2.3 });
+      expect(res.labor_cost).toBe(21.8); // 27.25 x (36 + 12) / 60
+      expect(res.drive_cost).toBe(4.75); // 0.23 x 2.3 = 0.529, plus 5.28 x 0.8 h
     });
 
     test('the other member has no drive: labor and fixed cost for its own minutes only', async () => {
@@ -391,16 +393,16 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
       expect(db.writes.legQueries).toBe(0);
     });
 
-    test('together the two members cost the stop once: 84 minutes of labor, vehicle and drive once', async () => {
+    test('together the two members cost the stop once: 72 minutes of labor, vehicle and drive once', async () => {
       const owner = await calculateJobCost('svc-owner', fakeDb({ svc: { ...SVC, id: 'svc-owner' }, record: marked('svc-owner', 36), legs }));
       const other = await calculateJobCost('svc-other', fakeDb({ svc: { ...SVC, id: 'svc-other' }, record: marked('svc-owner', 24), legs }));
-      expect(Math.round((owner.labor_cost + other.labor_cost) * 100) / 100).toBe(38.15); // one visit of 84 minutes
-      expect(Math.round((owner.drive_cost + other.drive_cost) * 100) / 100).toBe(9.92); // 2.53 + 7.392
+      expect(Math.round((owner.labor_cost + other.labor_cost) * 100) / 100).toBe(32.7); // one visit of 72 minutes
+      expect(Math.round((owner.drive_cost + other.drive_cost) * 100) / 100).toBe(6.86); // 0.529 + 6.336, in two rounded parts
     });
 
     test('a record with no marker keeps the legacy rule: every visit is charged its own drive', async () => {
       const res = await calculateJobCost('svc-1', fakeDb({ legs }));
-      expect(res.costRates).toMatchObject({ driveMinutes: 24, driveMiles: 11 });
+      expect(res.costRates).toMatchObject({ driveMinutes: 12, driveMiles: 2.3 });
     });
 
     test('gate off, the same two members get today\'s answer: owner one stop cost, other zero', async () => {
@@ -417,10 +419,10 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
     const cards = [imputedCard('a', '2026-01-01', '30.00'), imputedCard('b', '2026-09-01', '40.00')];
 
     test.each([
-      ['2026-01-01', 42], // card a on its own first day: 30.00 x 1.4
-      ['2026-08-31', 42],
-      ['2026-09-01', 56], // card b from its effective date: 40.00 x 1.4
-      ['2026-10-26', 56],
+      ['2026-01-01', 36], // card a on its own first day: 30.00 x 1.2
+      ['2026-08-31', 36],
+      ['2026-09-01', 48], // card b from its effective date: 40.00 x 1.2
+      ['2026-10-26', 48],
     ])('visit on %s costs labor %p', async (date, labor) => {
       const res = await calculateJobCost('svc-1', fakeDb({ svc: { ...SVC, scheduled_date: date }, technicianCards: cards, legs: [] }));
       expect(res.labor_cost).toBe(labor);
@@ -434,7 +436,7 @@ describe('calculateJobCost with technician cost cards (GATE_TECH_COST_RATES)', (
 
     test('a Date from the database reads as its calendar day (local midnight)', async () => {
       const res = await calculateJobCost('svc-1', fakeDb({ svc: { ...SVC, scheduled_date: new Date(2026, 7, 31) }, technicianCards: cards, legs: [] }));
-      expect(res.labor_cost).toBe(42);
+      expect(res.labor_cost).toBe(36);
     });
   });
 

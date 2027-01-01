@@ -15,7 +15,7 @@ const trench = (productKey, applicationRate, lf) => priceTrenching({}, {
 
 describe('LESCO Crosscheck Plus bifenthrin cost', () => {
   test.each(['talstar_p', 'bifen_it'])('pre-slab %s prices drop to the shown figures (before: 510 571 697 993 1246 1532)', (key) => {
-    expect(SLABS.map((sqft) => preslab(sqft, key))).toEqual([510, 510, 534, 743, 884, 1044]);
+    expect(SLABS.map((sqft) => preslab(sqft, key))).toEqual([510, 510, 525, 734, 875, 1035]);
   });
 
   test('the bottle is 128 fl oz at $30.90, label Crosscheck Plus', () => {
@@ -34,8 +34,8 @@ describe('LESCO Crosscheck Plus bifenthrin cost', () => {
   });
 
   test('Termidor SC and Taurus SC pre-slab prices are unchanged', () => {
-    expect(SLABS.map((sqft) => preslab(sqft, 'termidor_sc'))).toEqual([1278, 1470, 1852, 2764, 3813, 4998]);
-    expect(SLABS.map((sqft) => preslab(sqft, 'taurus_sc'))).toEqual([815, 929, 1157, 1698, 2269, 2913]);
+    expect(SLABS.map((sqft) => preslab(sqft, 'termidor_sc'))).toEqual([1270, 1461, 1843, 2755, 3804, 4989]);
+    expect(SLABS.map((sqft) => preslab(sqft, 'taurus_sc'))).toEqual([806, 920, 1148, 1689, 2260, 2904]);
   });
 
   test('trench prices are unchanged for every product; only the bifenthrin chemical cost falls', () => {

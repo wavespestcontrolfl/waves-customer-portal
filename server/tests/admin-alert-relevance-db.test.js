@@ -25,7 +25,7 @@ const DAY = 24 * 60 * 60 * 1000;
 maybeDescribe('alert relevance re-arm (live Postgres)', () => {
   let db;
   let relevance;
-  const made = { notifications: [], message_drafts: [], sms_log: [], call_log: [], emails: [], scheduled_services: [], invoices: [], estimates: [], leads: [], customers: [] };
+  const made = { notifications: [], message_drafts: [], sms_log: [], call_log: [], emails: [], reschedule_log: [], scheduled_services: [], invoices: [], estimates: [], leads: [], customers: [] };
 
   beforeAll(() => {
     db = require('../models/db');
@@ -33,7 +33,7 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
   });
   afterAll(async () => {
     if (made.notifications.length) await db('audit_log').where({ resource_type: 'notification' }).whereIn('resource_id', made.notifications).del();
-    for (const table of ['notifications', 'message_drafts', 'sms_log', 'call_log', 'emails', 'scheduled_services', 'invoices', 'leads', 'estimates', 'customers']) {
+    for (const table of ['notifications', 'message_drafts', 'sms_log', 'call_log', 'emails', 'reschedule_log', 'scheduled_services', 'invoices', 'leads', 'estimates', 'customers']) {
       if (made[table].length) await db(table).whereIn('id', made[table]).del();
     }
     await db.destroy();
@@ -1530,10 +1530,17 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
       let invoiceN = 0;
       const BOOKED = 'A visit was booked';
       const PAID = 'A payment was recorded';
+      const MOVED = 'The visit was moved';
       const visitRow = (customer, over = {}) => insert('scheduled_services', { customer_id: customer.id, scheduled_date: etDateString(new Date()),
         service_type: 'Lawn Care Re-Service', status: 'pending', source_action: 'admin_manual', is_callback: true, ...over });
       const invoiceRow = (customer, over = {}) => insert('invoices', { token: `f1-${Date.now()}-${invoiceN}`, invoice_number: `F1-${Date.now()}-${invoiceN += 1}`, customer_id: customer.id,
         status: 'paid', total: 108, payment_method: 'zelle', ...over });
+      // The office moved a visit that was already booked; `log` changes what the move's own record says.
+      const moved = async (customer, t0, { at = 10, status = 'pending', ...log } = {}) => {
+        const visit = await visitRow(customer, { created_at: mins(t0, -60 * 24 * 30), status });
+        return insert('reschedule_log', { scheduled_service_id: visit.id, customer_id: customer.id, original_date: '2026-12-20', new_date: '2026-12-22',
+          reason_code: 'admin', initiated_by: 'admin', created_at: mins(t0, at), ...log });
+      };
       // One customer with a text 6 hours ago; `act(customer, t0)` adds the staff action under test.
       const scenario = async (act) => {
         const t0 = mins(new Date(), -360);
@@ -1546,6 +1553,14 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         booked: await scenario((c, t0) => visitRow(c, { created_at: mins(t0, 10) })),
         ibBooked: await scenario((c, t0) => visitRow(c, { created_at: mins(t0, 10), source_action: 'admin_ib' })),
         paid: await scenario((c, t0) => invoiceRow(c, { payment_recorded_by: 'Office Person', payment_recorded_at: mins(t0, 4) })),
+        moved: await scenario((c, t0) => moved(c, t0)),
+        seriesMoved: await scenario((c, t0) => moved(c, t0, { reason_code: 'admin_series' })),
+        movedBefore: await scenario((c, t0) => moved(c, t0, { at: -5 })),
+        movedLate: await scenario((c, t0) => moved(c, t0, { at: 25 * 60 })),
+        movedThenCancelled: await scenario((c, t0) => moved(c, t0, { status: 'cancelled' })),
+        retimed: await scenario((c, t0) => moved(c, t0, { new_date: '2026-12-20' })),
+        rainedOut: await scenario((c, t0) => moved(c, t0, { reason_code: 'weather_rain' })),
+        autoMoved: await scenario((c, t0) => moved(c, t0, { initiated_by: 'auto_dispatch', reason_code: 'auto_dispatch' })),
         child: await scenario(async (c, t0) => {
           const parent = await visitRow(c, { created_at: mins(t0, -60 * 24 * 30) });
           await visitRow(c, { created_at: mins(t0, 10), recurring_parent_id: parent.id });
@@ -1566,8 +1581,8 @@ maybeDescribe('alert relevance re-arm (live Postgres)', () => {
         paidLate: await scenario((c, t0) => invoiceRow(c, { payment_recorded_by: 'Office Person', payment_recorded_at: mins(t0, 25 * 60) })),
         none: await scenario(null),
       });
-      const stays = ['child', 'before', 'late', 'cancelled', 'automatic', 'otherCustomer', 'cardPaid', 'reconciler', 'paidBefore', 'paidLate', 'none'];
-      const closes = { booked: BOOKED, ibBooked: BOOKED, paid: PAID };
+      const stays = ['movedBefore', 'movedLate', 'movedThenCancelled', 'retimed', 'rainedOut', 'autoMoved', 'child', 'before', 'late', 'cancelled', 'automatic', 'otherCustomer', 'cardPaid', 'reconciler', 'paidBefore', 'paidLate', 'none'];
+      const closes = { booked: BOOKED, ibBooked: BOOKED, paid: PAID, moved: MOVED, seriesMoved: MOVED };
 
       test('the zelle reconciler constant is the one the module excludes', () => {
         expect(require('../services/sms-staff-action-answers').SYSTEM_PAYMENT_RECORDERS).toContain(require('../services/zelle-notice-reconciler').RECORDED_BY);

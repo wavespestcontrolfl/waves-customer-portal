@@ -12,7 +12,7 @@ import { adminFetch } from "../../utils/admin-fetch";
 import { AllDone, planned, promiseItem, RowList, useAgentChecks, when } from "./agents/AgentChecks";
 import CardEdit from "./agents/CardEdit";
 import { SomethingDifferent } from "./agents/OwnerWords";
-import { AnswerCard, auditItem, fixItem, questionItem, useAgentBoard } from "./agents/AgentBoard";
+import { AnswerCard, auditItem, callItem, fixItem, questionItem, useAgentBoard } from "./agents/AgentBoard";
 
 const FACT = { due: "font-medium text-alert-fg", late: "text-alert-fg" };
 function Row({ item, children }) {
@@ -108,8 +108,8 @@ function listsOf({ requests, checks, board }) {
   const asked = from(requests, requests.value?.waiting || []);
   const ended = from(requests, (requests.value?.finished || []).map(endedItem));
   return {
-    // A deadline first, then his answers to chats, fixes and questions.
-    decide: [...asked.filter(({ note }) => !note), ...promises.filter(({ late }) => !late), ...ofBoard("fixes", fixItem), ...ofBoard("questions", questionItem)],
+    // A deadline first, then calls, his answers to chats, fixes and questions.
+    decide: [...asked.filter(({ note }) => !note), ...ofBoard("calls", callItem), ...promises.filter(({ late }) => !late), ...ofBoard("fixes", fixItem), ...ofBoard("questions", questionItem)],
     read: [...promises.filter(({ late }) => late), ...ofBoard("audits", auditItem)],
     working: [...asked.filter(({ note }) => note).map(notedItem(starts)), ...(told.ownerAnswered || []).map(saidItem(starts)), ...(told.waiting || []).map(comingUp)],
     kept: from(checks, (told.savedAnswers || []).map(keptItem)),

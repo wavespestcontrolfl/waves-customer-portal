@@ -507,7 +507,9 @@ async function armLinkedVisitComms({ visit, sendConfirmation = true }) {
   );
   if (!registered) return { remindersArmed: false, confirmationSent: false };
   if (!sendConfirmation) return { remindersArmed: true, confirmationSent: false };
-  return { remindersArmed: true, confirmationSent: (await AppointmentReminders.sendConfirmation(visit.id)) === true };
+  const confirmationSent = (await AppointmentReminders.sendConfirmation(visit.id)) === true;
+  await require('../call-booking-prep').sendCallBookingPrep({ scheduledServiceId: visit.id });
+  return { remindersArmed: true, confirmationSent };
 }
 
 module.exports = {

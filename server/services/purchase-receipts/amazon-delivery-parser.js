@@ -195,6 +195,7 @@ function parseOrderEmail(email) {
 
 module.exports = {
   extractText,
+  parseAmazonOrder: parseOrderEmail, // any email about an order: its number and items
   parseAmazonDeliveredEmail,
   parseAmazonShippedEmail,
   isAmazonDeliveredEmail,

@@ -24642,7 +24642,7 @@ const CallRecordingProcessor = {
                     await require('./notification-service').notifyAdmin(
                       'schedule',
                       bookingAlertVariant.title,
-                      `Phone-booked ${svc.service_type || 'visit'} on ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`,
+                      [await require('./admin-alert-names').lookupCustomerName(db, svc.customer_id), `${svc.service_type || 'visit'} booked by phone for ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`].filter(Boolean).join(': '),
                       {
                         link: '/admin/dispatch', bell: bookingAlertVariant.bell,
                         metadata: {
@@ -25519,12 +25519,12 @@ const CallRecordingProcessor = {
               appointmentResult = { smsSent: false, smsSkippedReason: 'duplicate', scheduledServiceId, service: serviceType, dateTime: extracted.preferred_date_time };
             }
           }
+          await require('./call-booking-prep').sendPrepForCallPass({
+            scheduledServiceId, holds: [disputeHeldReuse, pendingOfficeReview, isMarinTranscriptOnlyCall, v2EmailBlocked],
+            textHolds: [v2SmsBlocked, holdImpliedSmsLeg], emailHeld: emailReviewHeldThisRun, smsRecipient, stillOwnsClaim,
+          });
           if (followUpCreated) {
-            appointmentResult = {
-              ...(appointmentResult || {}),
-              followUpScheduledServiceId: followUpCreated.id,
-              followUpDate: followUpCreated.scheduled_date,
-            };
+            appointmentResult = { ...(appointmentResult || {}), followUpScheduledServiceId: followUpCreated.id, followUpDate: followUpCreated.scheduled_date };
           }
         }
         }

@@ -114,7 +114,7 @@ function errandsOf({ stops, pickups, gas, addedStops = [], technicianId }) {
   const mine = addedStops.filter((stop) => stop.technicianId === technicianId);
   const theirs = addedStops.filter((stop) => stop.technicianId !== technicianId && stop.stopKey !== 'gas');
   const due = [...(stops.length && gas?.percent <= LOW_GAS_PERCENT ? [{ key: 'gas', stopKey: 'gas', gas: gas.percent }] : []),
-    ...(pickups || []).filter((store) => stops.length || store.ready).map((store) => ({ key: store.ready?.number || store.stopKey || store.name, stopKey: store.stopKey || null, store }))];
+    ...(pickups || []).filter((store) => stops.length || store.ready).map((store) => ({ key: (store.ready || store.order)?.number || store.stopKey || store.name, stopKey: store.stopKey || null, store }))];
   const more = mine.filter((stop) => !due.some((errand) => errand.stopKey === stop.stopKey)).map((stop) => ({ key: stop.stopKey, stopKey: stop.stopKey, title: stop.title }));
   const find = (list, errand, status) => list.find((stop) => stop.stopKey === errand.stopKey && stop.status === status);
   return [...due, ...more]

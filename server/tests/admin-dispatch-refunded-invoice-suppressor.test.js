@@ -433,7 +433,7 @@ describe('completion route: terminal invoice → no mint, no pay link, manual-bi
     expect(block).toContain('&& !alreadyPaid && !prepaidCovered && !autopayCoversVisit && !preMintedInvoice && !existingCompletionInvoice');
     expect(block).toContain("require('../services/notification-service').notifyAdmin(");
     expect(block).toContain("'billing',");
-    expect(block).toContain('Completed visit needs manual billing — prior invoice was ${terminalCompletionInvoice.status}');
+    expect(block).toContain("billByHandTitle(svc, 'visit')");
     expect(block).toContain('bell: true');
     expect(block).toMatch(/whereRaw\("metadata->>'dedupeKey' = \?", \[dedupeKey\]\)/);
     // Same mechanism as the dues-covered alert (not a parallel one).

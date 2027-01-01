@@ -8,7 +8,7 @@ jest.mock('../config/feature-gates', () => ({
   techOpenTimeLive: jest.fn(),
   techCostRatesLive: jest.fn(),
 }));
-jest.mock('../services/job-costing', () => ({ calculateJobCost: jest.fn(), resolveServiceRecord: jest.fn() }));
+jest.mock('../services/job-costing', () => ({ BILL_FIRST_FROM: '2027-01-01', calculateJobCost: jest.fn(), resolveServiceRecord: jest.fn() }));
 jest.mock('../services/tech-cost-rates', () => ({
   loadVisitRates: jest.fn(),
   dateString: (v) => (typeof v === 'string' ? v.slice(0, 10) : null),
@@ -33,16 +33,16 @@ const VISITS = {
   'svc-boom': { id: 'svc-boom', status: 'completed', technician_id: 'tech-1', scheduled_date: '2026-10-26' },
 };
 
-function fakeConn({ legIds = [] } = {}) {
+function fakeConn({ legIds = [], olderIds = [] } = {}) {
   const queries = [];
   const conn = (table) => {
     queries.push(table);
     const chain = {
-      where: (cond) => { chain.cond = cond; return chain; },
+      where: (...cond) => { [chain.cond] = cond; if (cond.length > 1) queries.push(cond); return chain; },
       first: () => Promise.resolve(VISITS[chain.cond && chain.cond.id]),
       whereIn: (col, values) => { queries.push([col, values]); return chain; },
-      orWhere: (...cond) => { queries.push(cond); return chain; },
-      pluck: () => Promise.resolve(legIds),
+      whereNotIn: (col, values) => { queries.push(['not', col, values]); chain.older = true; return chain; },
+      pluck: () => Promise.resolve(chain.older ? olderIds : legIds),
       columnInfo: () => Promise.resolve({ scheduled_service_id: {}, revenue: {} }),
     };
     return chain;
@@ -146,9 +146,18 @@ describe('recostNightly', () => {
     const conn = fakeConn({ legIds: ['svc-ok', 'svc-ok2', 'svc-nocard'] });
     const result = await recostNightly({ conn, now });
     expect(tripLink.nightlyDays).toHaveBeenCalledWith(now);
-    expect(conn.queries.slice(0, 3)).toEqual(['visit_gps_legs', ['service_date', ['2026-10-26', '2026-10-25']], ['computed_at', '>=', new Date('2026-10-27T04:00:00Z')]]);
+    expect(conn.queries.slice(0, 5)).toEqual(['visit_gps_legs', ['service_date', ['2026-10-26', '2026-10-25']],
+      'visit_gps_legs', ['not', 'service_date', ['2026-10-26', '2026-10-25']], ['computed_at', '>=', new Date('2026-10-27T04:00:00Z')]]);
     expect(calculateJobCost.mock.calls.map((c) => c[0])).toEqual(['svc-ok', 'svc-ok2']);
     expect(result).toMatchObject({ days: ['2026-10-26', '2026-10-25'], recosted: 2, skipped: 1, failed: 0 });
+  });
+
+  test('a visit of an older day gets its new drive and keeps its written revenue, $0 included', async () => {
+    const conn = fakeConn({ legIds: ['svc-ok'], olderIds: ['svc-ok2'] });
+    expect(await recostNightly({ conn })).toMatchObject({ recosted: 2, failed: 0 });
+    expect(calculateJobCost.mock.calls.map((c) => [c[0], c[2]])).toEqual([
+      ['svc-ok', { keepRecordedRevenue: true }], ['svc-ok2', { keepRecordedRevenue: 'exact' }],
+    ]);
   });
 
   test('a failure is thrown after the whole loop has run, so the job health reads red', async () => {

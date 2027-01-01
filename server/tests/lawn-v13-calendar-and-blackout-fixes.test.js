@@ -48,7 +48,7 @@ describe('v13 calendar & blackout fixes (owner 2026-12-07)', () => {
     expect(byMonth.Jun.primary).not.toMatch(/Dimension/i);
     expect(byMonth.Mar.primary).toContain(DIM2);
     expect(byMonth.Oct.primary).toContain('LESCO Stonewall 0.37% 18-0-10');
-    expect(byMonth.Apr.cadenceVariants['9'].primary).toContain('LESCO Dimension 0.21% 18-0-10');
+    expect(byMonth.Apr.cadenceVariants['9'].primary).toContain('LESCO Stonewall 0.37% 18-0-10');
   });
 
   test.each(TRACKS)('%s: Nutra-TECH is 6 fl oz across Jan/Mar/Jun/Aug/Sep/Nov/Dec, K-Acetate and Dec potash are gone', (track) => {

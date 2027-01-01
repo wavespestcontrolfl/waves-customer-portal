@@ -245,7 +245,7 @@ postgres('truck day', () => {
 
     test('emails that cannot be read leave the store as it was', async () => {
       await bought(hours(-5));
-      const read = jest.spyOn(require('../services/procurement/siteone-ready'), 'readyOrders').mockRejectedValue(new Error('no emails'));
+      const read = jest.spyOn(require('../services/procurement/siteone-ready'), 'siteOneOrders').mockRejectedValue(new Error('no emails'));
       expect(await pickups()).toEqual([plain]);
       read.mockRestore();
     });

@@ -90,12 +90,13 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
     database = require('knex')({ client: 'pg', connection, pool: { min: 0, max: 1 } });
     mockPg = await database.transaction();
     await mockPg.raw(`
-      -- the unanswered-text read always checks staff actions (a visit a person booked, a payment a person recorded)
+      -- the unanswered-text read always checks staff actions (a visit a person booked or moved, a payment a person recorded)
       CREATE TEMP TABLE scheduled_services (
         id uuid PRIMARY KEY, customer_id uuid, created_at timestamptz NOT NULL DEFAULT now(),
         recurring_parent_id uuid, source_action varchar(60), source varchar(60), service_type text, status varchar(30)
       );
       CREATE TEMP TABLE invoices (id uuid PRIMARY KEY, customer_id uuid, payment_recorded_at timestamptz, payment_recorded_by text);
+      CREATE TEMP TABLE reschedule_log (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), customer_id uuid, scheduled_service_id uuid, original_date date, new_date date, initiated_by text, reason_code text, created_at timestamptz NOT NULL DEFAULT now());
       CREATE TEMP TABLE customers (id uuid PRIMARY KEY, phone text, first_name text, last_name text, company_name text, pipeline_stage text, deleted_at timestamptz, updated_at timestamptz DEFAULT now(),
         secondary_phone text, secondary_contact_name text, service_contacts_consent_at timestamptz, service_preferences jsonb,
         service_contact_name text, service_contact_phone text, service_contact_email text, service_contact_role text,
@@ -440,6 +441,30 @@ postgres('GET /log unlinked-sender customer fallback — NANP vs international i
     expect(uk.customerId).toBeNull();
     expect(us.customerId).toBe(usCustomerId);
     expect(us.customerName).toBe('Dana Ordway');
+  });
+
+  test('the customers behind a whole page of unlinked numbers are read together; a shared number names nobody', async () => {
+    const [one, twinA, twinB] = [randomUUID(), randomUUID(), randomUUID()];
+    await mockPg('customers').insert([
+      { id: one, phone: '(941) 555-3301', first_name: 'Synthetic', last_name: 'One' },
+      { id: twinA, phone: '+19415553302', first_name: 'Synthetic', last_name: 'TwinA' },
+      { id: twinB, phone: '9415553302', first_name: 'Synthetic', last_name: 'TwinB' },
+      { id: randomUUID(), phone: '+19415553303', first_name: 'Synthetic', last_name: 'Gone', deleted_at: new Date() },
+    ]);
+    const numbers = ['+19415553301', '+19415553302', '+19415553303', '+19415553304', '+19415553305', '+19415553306'];
+    for (const contactPhone of numbers) await insertThread({ contactPhone });
+
+    const reads = [];
+    const note = (query) => { if (/from "customers" where "deleted_at" is null and regexp_replace/.test(query.sql)) reads.push(query.sql); };
+    mockPg.on('query', note);
+    const { status, body } = await getLog();
+    mockPg.removeListener('query', note);
+
+    expect(status).toBe(200);
+    expect(Object.fromEntries(body.messages.map((m) => [m.from, m.customerId]))).toEqual({
+      '+19415553301': one, '+19415553302': null, '+19415553303': null, '+19415553304': null, '+19415553305': null, '+19415553306': null,
+    });
+    expect(reads).toHaveLength(1);
   });
 
   test('malformed draft metadata stays a normal log row instead of raising an invalid UUID error', async () => {

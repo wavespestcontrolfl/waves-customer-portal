@@ -67,6 +67,8 @@ describe('the v13 watering rules', () => {
     const octoberRule = labelPass.FILL.find((item) => item.name === octoberStonewall.NEW_NAME);
     expect(JSON.parse(octoberStonewall.CATALOG_ROW.post_application_watering)).toEqual(octoberRule.rule);
     covered.add(octoberRule.name);
+    // February's and April's 24-0-10 (20270101080000): 20261027190000 stored its rule in production; the same rule comes with its catalog row.
+    covered.add(require('../models/migrations/20270101080000_lawn_v13_cheaper_spring_products').NEW_FEED);
     expect([...names].filter((name) => !covered.has(name))).toEqual([]);
   });
 

@@ -1,4 +1,7 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { adminFetch } from '../../lib/adminFetch';
+import ServiceSearchResults from '../schedule/ServiceSearchResults';
 import useCallScreenPop from '../../hooks/useCallScreenPop';
 import useCallerAddress from '../../hooks/useCallerAddress';
 import { formatPhone } from '../../lib/formatPhone';
@@ -6,7 +9,7 @@ import { confirmLeaveIfGuarded } from '../../lib/navigation-guard';
 import { useTechNavigationLock } from '../tech/TechNavigationLock';
 import { CalendarCheck, HelpCircle, MapPin, Phone, User, X } from 'lucide-react';
 import AddressAutocomplete from '../AddressAutocomplete';
-import { ActionFeedback, Button, Card, Field, cn, inputStyles } from '../ui';
+import { ActionFeedback, Button, Card, Field, SearchInput, cn, inputStyles } from '../ui';
 import { MapsMark, sourceMark } from './brandMarks';
 import { StatusItem, StatusTicker } from '../schedule/ScheduleStatusTicker';
 import './callScreenPop.css';
@@ -42,15 +45,16 @@ function setAddress(p, address) {
   for (const key of ['line1', 'city', 'state', 'zip', 'lat', 'lng']) if (address?.[key] != null && address[key] !== '') p.set(key, address[key]);
 }
 
-function buildSlotUrl(slot, customerId, propertyId = null, address = null) {
+function buildSlotUrl(slot, customerId, propertyId = null, { picked, service } = {}) {
   const p = new URLSearchParams({ tab: 'schedule', book: '1' });
   if (customerId) p.set('customer', customerId);
   if (propertyId) p.set('propertyId', propertyId);
   if (slot.date) p.set('date', slot.date);
   if (slot.window_start) p.set('windowStart', slot.window_start);
-  // With no customer, no service is known yet either, so the time never pins a technician who may not do it.
-  if (slot.technician_id && customerId) p.set('techId', slot.technician_id);
-  setAddress(p, address);
+  // With no customer, or for a picked service, the time never pins a technician who may not do the job.
+  if (slot.technician_id && customerId && !service) p.set('techId', slot.technician_id);
+  setAddress(p, picked);
+  if (service) { p.set('service', service.name); p.set('servicePicked', '1'); }
   return `/admin/dispatch?${p.toString()}`;
 }
 function buildQuoteUrl(detail, addressText) {
@@ -180,6 +184,41 @@ function CallerAddress({ caller }) {
   );
 }
 
+// Optional: the job sets how long a visit the times must fit, and New Appointment opens with it added.
+function CallerService({ caller }) {
+  const [text, setText] = useState('');
+  const [found, setFound] = useState({ loading: false, rows: [] });
+  const query = text.trim();
+  useEffect(() => {
+    if (!query) return undefined;
+    let live = true;
+    setFound({ loading: true, rows: [] });
+    const timer = setTimeout(async () => {
+      const rows = await adminFetch(`/admin/services?${new URLSearchParams({ search: query, is_active: 'true', picker: '1', sellable: 'true', limit: '50' })}`)
+        .then(async (res) => (res.ok ? (await res.json()).services || [] : null)).catch(() => null);
+      if (live) setFound({ loading: false, rows });
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [query]);
+  if (caller.service) {
+    return (
+      <div className="ui-field">
+        <span className="ui-label">Service</span>
+        <Card className="call-card"><div className="call-row !py-1 !pr-1">
+          <div className="call-row__text"><strong>{caller.service.name}</strong></div>
+          <Button density="comfortable" variant="ghost" aria-label="Remove service" onClick={() => caller.setService(null)} className="call-x"><X size={20} aria-hidden="true" /></Button>
+        </div></Card>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <Field label="Service"><SearchInput aria-label="Service" value={text} onChange={(e) => setText(e.target.value)} /></Field>
+      {query && <ServiceSearchResults query={query} results={found.rows} loading={found.loading} onSelect={(svc) => { setText(''); caller.setService(svc); }} />}
+    </div>
+  );
+}
+
 function Questions({ questions }) {
   if (!questions.length) return null;
   return (
@@ -243,7 +282,7 @@ function CallActions({ detail, caller, onNavigate }) {
   const secondaryPath = cid ? `/admin/customers?customerId=${encodeURIComponent(cid)}` : buildQuoteUrl(detail || {}, caller.text);
   return (
     <div className="call-actions">
-      <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(buildSlotUrl({}, cid, pid, caller.picked))}>Book</Button>
+      <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(buildSlotUrl({}, cid, pid, caller))}>Book</Button>
       <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(secondaryPath)}>{cid ? 'Customer' : 'Quote'}</Button>
     </div>
   );
@@ -269,7 +308,9 @@ function CallHead({ activeCall, elapsedSec, callerName, callerType, source, addr
   );
 }
 
-function CustomerTimes({ detail, onBook }) {
+// The card's own times are for a one-hour job. A picked service has its own, once the home has a place on the map.
+function CustomerTimes({ detail, caller, onBook }) {
+  if (caller.service && detail.place) return <CallerTimes caller={caller} onBook={onBook} />;
   const slots = detail.best_slots || [];
   if (slots.length) return <OpenTimes slots={slots} onBook={onBook} />;
   return <Button density="comfortable" className="w-full" onClick={() => onBook({})}>Enter address to see 5 best slots</Button>;
@@ -277,11 +318,13 @@ function CustomerTimes({ detail, onBook }) {
 
 function CallBody({ detail, caller, onNavigate }) {
   const customerId = detail.customer?.id || null;
-  const onBook = (slot) => onNavigate(buildSlotUrl(slot, customerId, detail.selected_property_id || null, caller.picked));
+  const onBook = (slot) => onNavigate(buildSlotUrl(slot, customerId, detail.selected_property_id || null, caller));
   return (
     <>
       <Visits visits={detail.open_visits || []} onNavigate={onNavigate} />
-      {customerId ? <CustomerTimes detail={detail} onBook={onBook} /> : <><CallerAddress caller={caller} /><CallerTimes caller={caller} onBook={onBook} /></>}
+      {!customerId && <CallerAddress caller={caller} />}
+      <CallerService caller={caller} />
+      {customerId ? <CustomerTimes detail={detail} caller={caller} onBook={onBook} /> : <CallerTimes caller={caller} onBook={onBook} />}
       <Questions questions={detail.open_questions || []} />
       <History ctx={detail.previous_context || {}} onNavigate={onNavigate} />
     </>

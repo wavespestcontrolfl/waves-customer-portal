@@ -453,7 +453,12 @@ async function loadInvoiceStatusByVisitIds(visitRows) {
     logger.warn(`[command-center] stale-visit invoice badge lookup failed: ${err.message}`);
     return { ok: false, byVisit };
   }
-  const combinedCandidates = visitRows.filter((r) => r.source_estimate_id && !byVisit.has(String(r.id)));
+  const fromQuotes = visitRows.filter((r) => r.source_estimate_id && !byVisit.has(String(r.id)));
+  const mayHaveOne = fromQuotes.length
+    ? await require('../services/estimate-first-application-invoice')
+      .visitsWithFirstApplicationCandidate(fromQuotes.map((r) => r.id), db).catch(() => null)
+    : null;
+  const combinedCandidates = mayHaveOne ? fromQuotes.filter((r) => mayHaveOne.has(String(r.id))) : fromQuotes;
   if (combinedCandidates.length) {
     const { siblingInvoiceCoverageVerdict } = require('../services/billing-lane');
     const verdicts = await Promise.all(combinedCandidates.map((r) => siblingInvoiceCoverageVerdict(r, db)));

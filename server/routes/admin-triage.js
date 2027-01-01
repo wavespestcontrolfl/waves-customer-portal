@@ -426,7 +426,42 @@ async function upsertFeedback({ callLogId, triageItemId, verdict, wrongFields, n
   });
 }
 
-// GET /api/admin/triage?status=open  → list items + per-status counts
+// A street-level address hold's read-back dialog must show the visit's LIVE service address and slot (corrections and
+// moves after booking change them), not only what the card captured. One batched read, admin-only like the card's confirm.
+async function stampHoldVisits(items) {
+  const holds = items.filter((i) => i.reason_code === 'outbound_booking_review')
+    .map((item) => ({ item, payload: parsePayload(item.payload) }))
+    .filter((h) => h.payload?.street_level_address && h.payload.scheduled_service_id);
+  if (!holds.length) return;
+  try {
+    const rows = await db('scheduled_services')
+      .whereIn('id', [...new Set(holds.map((h) => String(h.payload.scheduled_service_id)))])
+      .select('id', 'scheduled_date', 'window_start', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_state', 'service_address_zip');
+    const byId = new Map(rows.map((r) => [String(r.id), r]));
+    for (const { item, payload } of holds) stampHoldVisit(item, payload, byId.get(String(payload.scheduled_service_id)));
+  } catch (addrErr) {
+    logger.warn(`[admin-triage] hold visit address read failed: ${addrErr.code || addrErr.name || 'error'}`);
+  }
+}
+
+function stampHoldVisit(item, payload, r) {
+  if (!r) return;
+  const { visitServiceAddressLine, visitWhenLine, streetLevelVisitLink } = require('../services/street-level-hold');
+  const line = visitServiceAddressLine(r);
+  if (line) item.visit_address = line;
+  // An admin can move the hold while its card stays open: the card's visit_when is the booking-time slot, the confirm
+  // activates the CURRENT one. Refresh it, and the "Open visit" link, which carries the schedule day.
+  const when = visitWhenLine(r);
+  if (when) item.payload = { ...payload, visit_when: when, visit_link: streetLevelVisitLink(r.id, visitWhenLine({ scheduled_date: r.scheduled_date })) };
+}
+
+// ?call_log_id= reads one call's cards; ?no_call=1 the ones no call holds, such as a property named in a text.
+function whereCallScope(q, query) {
+  if (query.call_log_id) q.where('triage_items.call_log_id', String(query.call_log_id));
+  if (query.no_call === '1') q.whereNull('triage_items.call_log_id');
+}
+
+// GET /api/admin/triage?status=open  → list items
 router.get('/', async (req, res) => {
   try {
     // 'active' = every still-owed card (open OR in_progress — a claimed
@@ -440,14 +475,10 @@ router.get('/', async (req, res) => {
     // so the property panel can say the address is still being confirmed.
     // A malformed id is a 400, never a silent fall-through to EVERY
     // customer's cards (pre-push codex P1).
-    const rawCustomerId = req.query.customer_id == null ? '' : String(req.query.customer_id);
-    if (rawCustomerId && !UUID_RE.test(rawCustomerId)) {
-      return res.status(400).json({ error: 'customer_id must be a UUID' });
-    }
-    const customerId = rawCustomerId || null;
-    // ?source=auto narrows terminal tabs to cards the nightly sweep closed
-    // (resolution_source stamped 'auto') so its decisions can be audited.
-    const source = req.query.source === 'auto' ? 'auto' : null;
+    // call_log_id: one call's cards, shown on the call itself.
+    const badId = ['customer_id', 'call_log_id'].find((key) => req.query[key] && !UUID_RE.test(String(req.query[key])));
+    if (badId) return res.status(400).json({ error: `${badId} must be a UUID` });
+    const customerId = req.query.customer_id ? String(req.query.customer_id) : null;
 
     const items = await db('triage_items')
       .leftJoin('call_log', 'triage_items.call_log_id', 'call_log.id')
@@ -456,6 +487,7 @@ router.get('/', async (req, res) => {
       .leftJoin('route_feedback', 'triage_items.call_log_id', 'route_feedback.call_log_id')
       .whereIn('triage_items.status', status)
       .modify((q) => { if (customerId) q.where('customers.id', customerId); })
+      .modify(whereCallScope, req.query)
       // A customer-scoped read joins through the call's CURRENT customer:
       // after a relink, a conflict card filed against another account must
       // not surface on the new customer's estimate / booking notices (nor
@@ -475,7 +507,6 @@ router.get('/', async (req, res) => {
           q.whereIn('triage_items.reason_code', ADDRESS_CONFIRMATION_REASONS);
         }
       })
-      .modify((q) => { if (source) q.where('triage_items.resolution_source', source); })
       // property_role_confirm payloads embed the customer's OTHER property
       // addresses — the same data admin-customers gates behind requireAdmin —
       // and only an admin can apply them; hide the cards from tech users.
@@ -517,56 +548,7 @@ router.get('/', async (req, res) => {
         'route_feedback.wrong_fields as feedback_wrong_fields',
       );
 
-    const countRows = await db('triage_items')
-      .select('status')
-      .count('* as n')
-      .modify((q) => {
-        if (req.techRole !== 'admin') q.whereNotIn('reason_code', ADMIN_ONLY_REASONS);
-      })
-      .groupBy('status');
-    const counts = { open: 0, in_progress: 0, resolved: 0, dismissed: 0 };
-    for (const r of countRows) {
-      if (counts[r.status] !== undefined) counts[r.status] = parseInt(r.n, 10);
-    }
-
-    // A street-level address hold's read-back dialog must show the visit's LIVE service address and
-    // slot (corrections and moves after booking change them), not only what the card captured. One batched
-    // read for the hold cards on this page, admin-only like the card's confirm action.
-    if (req.techRole === 'admin') {
-      const parse = (v) => { if (v && typeof v === 'object') return v; try { return JSON.parse(v); } catch { return null; } };
-      const holds = items.filter((i) => i.reason_code === 'outbound_booking_review')
-        .map((i) => ({ item: i, payload: parse(i.payload) }))
-        .filter((h) => h.payload?.street_level_address && h.payload.scheduled_service_id);
-      if (holds.length) {
-        try {
-          const rows = await db('scheduled_services')
-            .whereIn('id', [...new Set(holds.map((h) => String(h.payload.scheduled_service_id)))])
-            .select('id', 'scheduled_date', 'window_start', 'service_address_line1', 'service_address_line2', 'service_address_city', 'service_address_state', 'service_address_zip');
-          const byId = new Map(rows.map((r) => [String(r.id), r]));
-          const { visitServiceAddressLine, visitWhenLine, streetLevelVisitLink } = require('../services/street-level-hold');
-          for (const { item, payload } of holds) {
-            const r = byId.get(String(payload.scheduled_service_id));
-            if (!r) continue;
-            const line = visitServiceAddressLine(r);
-            if (line) item.visit_address = line;
-            // SmartRebooker / an admin can move the hold while its card stays open: the card's captured
-            // visit_when is the booking-time slot, the confirm activates the CURRENT one. Refresh it in the
-            // payload the card and the read-back dialog both read, and rebuild the "Open visit" link on the
-            // same live date (the link carries the schedule day, so the booking-time one opens the wrong day).
-            const when = visitWhenLine(r);
-            if (when) {
-              item.payload = {
-                ...payload,
-                visit_when: when,
-                visit_link: streetLevelVisitLink(r.id, visitWhenLine({ scheduled_date: r.scheduled_date })),
-              };
-            }
-          }
-        } catch (addrErr) {
-          logger.warn(`[admin-triage] hold visit address read failed: ${addrErr.code || addrErr.name || 'error'}`);
-        }
-      }
-    }
+    if (req.techRole === 'admin') await stampHoldVisits(items);
 
     flagTypedEmailConfirm(items, req.techRole);
 
@@ -591,7 +573,7 @@ router.get('/', async (req, res) => {
     await stampCallPrepayActions(items, req.techRole === 'admin');
     stampCallPhoneYesActions(items, req.techRole === 'admin');
 
-    res.json({ items, counts, ...await addressNoticeAnswer(db, req.query, items) });
+    res.json({ items, ...await addressNoticeAnswer(db, req.query, items) });
   } catch (err) {
     logger.error(`[admin-triage] list failed: ${err.message}`);
     res.status(500).json({ error: 'Failed to load triage items' });
@@ -1926,32 +1908,12 @@ function stampFamilyCardActions(items, isAdmin = false) {
   }
 }
 
-// GATE_CALL_PREPAY_CHOICE: what the one-tap "Accept as annual prepay" on a call_prepay_choice card can do RIGHT NOW, read live (the
-// estimate may have been accepted, or the visit moved, since the card was filed): { can_accept, amount, message }. The server decides, so
-// the screen holds no second copy of the eligibility rule. A failed read offers nothing.
+// GATE_CALL_PREPAY_CHOICE: what the one-tap "Accept as annual prepay" on a call_prepay_choice card can do right now (call-prepay-choice.js tapStateOf).
 async function stampCallPrepayActions(items, isAdmin = false) {
   if (!isAdmin || !require('../config/feature-gates').callPrepayChoiceLive()) return;
-  const cards = items.filter((i) => i.reason_code === 'call_prepay_choice' && OPEN_STATES.includes(i.status));
-  if (!cards.length) return;
-  const { evaluateCallPrepay, previewTokenOf } = require('../services/call-prepay-choice');
-  for (const item of cards) {
-    try {
-      const payload = parseCardPayload(item) || {};
-      const ev = await evaluateCallPrepay({ callLogId: item.call_log_id, customerId: payload.customer_id || item.customer_id, estimateId: payload.estimate_id || null });
-      item.call_prepay = ev.ok
-        ? {
-          can_accept: true, amount: ev.amount, preview_token: previewTokenOf(ev), message: null,
-          // The plan the token covers, from the same read: the card shows these, not the facts it was filed with.
-          plan: {
-            service_type: ev.coverage.coverageServiceType, cadence: ev.coverage.coverageCadence,
-            covered_visits: ev.coverage.coverageVisitCount, first_visit_date: ev.termStart,
-          },
-        }
-        : { can_accept: false, amount: payload.invoice_total ?? null, message: ev.message };
-    } catch (err) {
-      logger.warn(`[admin-triage] call prepay read failed for card ${item.id}: ${err.code || err.name || 'error'}`);
-      item.call_prepay = { can_accept: false, amount: null, message: 'The estimate could not be read just now. Reload and try again.' };
-    }
+  const { tapStateOf } = require('../services/call-prepay-choice');
+  for (const item of items) {
+    if (item.reason_code === 'call_prepay_choice' && OPEN_STATES.includes(item.status)) item.call_prepay = await tapStateOf(item);
   }
 }
 

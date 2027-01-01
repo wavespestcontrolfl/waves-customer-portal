@@ -207,11 +207,37 @@ describe('rodent bait', () => {
     expect(placedVisitMinutes({ ...lawn, property_sizing: { turfSqFt: 5000 } }, 90, { preserveCapacity: true })).toBeNull();
   });
 
-  test('commercial bait and termite bait keep their own time', () => {
+  test('commercial bait and a termite check never read the rodent stations', () => {
     const sizing = { property_sizing: { baitStations: 8 } };
     expect(plannedWorkMinutes(bait('Commercial Rodent Bait Stations', sizing))).toBe(20);
     expect(standardLaborMinutesFor(bait('Commercial Rodent Bait Stations', sizing))).toBe(20);
-    expect(plannedWorkMinutes(bait('Termite Bait Station Service', sizing))).toBe(30);
+    expect(plannedWorkMinutes(bait('Termite Bait Station Service', sizing))).toBe(60);
+  });
+});
+
+describe('termite station checks (owner 2027-01-01)', () => {
+  const check = (service_type, termiteStations, extra = {}) => ({ service_type, is_recurring: true, estimated_duration_minutes: 60,
+    ...(termiteStations ? { property_sizing: { termiteStations } } : {}), ...extra });
+  const NAMES = ['Termite Bait Station Service', 'Annual Termite Active Bait Station Service', 'Quarterly Termite Active Bait Station Service', 'Termite Monitoring Service'];
+
+  test.each(NAMES)('%s is 5 minutes a station, and 1 hour with no count', (name) => {
+    for (const minutes of [plannedWorkMinutes, standardLaborMinutesFor]) {
+      expect([9, 11, 14, 16].map((stations) => minutes(check(name, stations)))).toEqual([45, 55, 70, 80]);
+      expect(minutes(check(name))).toBe(60);
+      expect(minutes(check(name, 1))).toBe(15);
+    }
+  });
+
+  test('installs, first visits and a cartridge change keep the time they had', () => {
+    expect(plannedWorkMinutes(check('Termite Installation Setup Service', 14, { estimated_duration_minutes: 90 }))).toBeNull();
+    for (const minutes of [plannedWorkMinutes, standardLaborMinutesFor]) {
+      expect(minutes(check('Termite Bait Station Service', 14, { is_new_visit: true }))).toBe(30);
+    }
+    expect(plannedWorkMinutes(check('Termite Bait Station Cartridge Replacement Service', 14))).toBe(30);
+  });
+
+  test('a longer time stored on the visit still stands', () => {
+    expect(plannedWorkMinutes(check('Termite Bait Station Service', 9, { estimated_duration_minutes: 120 }))).toBe(120);
   });
 });
 

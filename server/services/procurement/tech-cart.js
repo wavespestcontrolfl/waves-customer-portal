@@ -19,7 +19,7 @@ const { techCartOrdersLive, officeCartOrdersLive } = require('../../config/featu
 const { etWeekStart } = require('../../utils/datetime-et');
 const { restockMeta } = require('../inventory-restock-queue');
 const { SOURCE_CART_ORDER, CART_APPROVAL_MS, canAutoOrder, cartAdapters, isMaybePlaced, orderStillLiveSql, weeklyCapRefusal } = require('./order-dispatch');
-const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts } = require('./live-restock-request');
+const { LIVE_RESTOCK_STATUSES, SOURCE_TECH_CART, exceptDrafts, exceptSplitRest } = require('./live-restock-request');
 const { readCartLines, siteLink, officeOpen } = require('./order-cart');
 const { siteoneBranches, branchName, usualBranch } = require('./siteone-branches');
 const { newOrder, shareOut, isTestRun, limitRefusal } = require('./cart-order-dispatch');
@@ -129,7 +129,8 @@ async function lockShown(trx, { lines, scope }) {
 async function comingFrom(conn, lines, { decidedOnly = false } = {}) {
   const query = conn('product_restock_requests').whereIn('product_id', lines.map((line) => line.productId)).whereIn('status', LIVE_RESTOCK_STATUSES);
   if (decidedOnly) query.whereRaw('source IS DISTINCT FROM ?', [SOURCE_TECH_CART]);
-  return new Set((await exceptDrafts(query).whereNotIn('id', lines.map((line) => line.requestId)).pluck('product_id')).map(String));
+  const ids = lines.map((line) => line.requestId);
+  return new Set((await exceptSplitRest(exceptDrafts(query), ids).whereNotIn('id', ids).pluck('product_id')).map(String));
 }
 // Two people sending the same product are judged one at a time. Taken after the request rows, the order a count change and
 // the dispatcher take them in, so none of these ever waits on another in a circle.

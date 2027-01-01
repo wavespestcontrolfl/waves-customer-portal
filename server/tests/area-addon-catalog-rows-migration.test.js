@@ -13,6 +13,8 @@ const { classifyCatalogRow } = require('../config/completion-lane-registry');
 const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
 const { priceAreaAddOn, generateEstimate } = require('../services/pricing-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const STATE_KEY = migration.STATE_KEY;
 const ADDONS = Object.entries(AREA_ADDONS.items);

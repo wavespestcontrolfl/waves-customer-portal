@@ -25,7 +25,7 @@ it("allows cancellation while loading and aborts the request on close", () => {
   const onClose = vi.fn();
   const view = render(<Panel onClose={onClose} />);
   const [path, { signal }] = adminFetch.mock.calls[0];
-  expect(path).toBe("/admin/dispatch/products/catalog");
+  expect(path).toBe("/admin/dispatch/products/catalog?fields=form");
   fireEvent.click(screen.getByRole("button", { name: "Cancel" }));
   expect(onClose).toHaveBeenCalledOnce();
   view.unmount();
