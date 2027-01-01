@@ -156,6 +156,13 @@ export const formatStockText = (p) => {
   return `${amount} ${unitText(p.inventoryUnit || (amount === 0 && sizeUnit(p.containerSize)))}`.trim();
 };
 
+// "Generic for Heritage G": the brands it stands in for now, or the ones it is kept for while it does not cost less.
+function genericText(pairs) {
+  const used = pairs.filter((pair) => pair.on);
+  const brands = [...new Set((used.length ? used : pairs).map((pair) => inventoryRowName({ name: pair.brand }).title))];
+  return `Generic for ${brands.join(", ")}${used.length ? "" : ", not in use"}`;
+}
+
 export function ProductNameButton({ product, expanded, children }) {
   const { title, brand } = inventoryRowName(product);
   const label = brand ? `${title}, ${brand}` : title;
@@ -168,6 +175,7 @@ export function ProductNameButton({ product, expanded, children }) {
           {title}
           {product.active === false && !product.archivedAt && <span className="inv-row-inactive"> · Inactive</span>}
           {brand && <span className="inv-row-brand">{brand}</span>}
+          {product.genericFor?.length > 0 && <span className="inv-row-brand">{genericText(product.genericFor)}</span>}
           {product.missingDocuments?.length > 0 && <span className="block text-alert-fg">{product.missingDocuments.join(", ")}</span>}
           {children}
         </span>
@@ -196,6 +204,7 @@ function productFilters(products, canAuthor) {
     { key: "in_stock", label: "In Stock", value: products.inStock },
     { key: "low_stock", label: "Low Stock", value: products.lowStock, alert: products.lowStock > 0 },
     { key: "missing_documents", label: "Missing Documents", value: products.missingDocuments, alert: products.missingDocuments > 0 },
+    { key: "generics", label: "Generics", value: products.generics },
     ...(canAuthor ? [
       { key: "priced", label: "Priced", value: products.priced },
       { key: "needs_price", label: "Needs Price", value: products.needsPrice },
@@ -246,7 +255,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
   useLayoutEffect(() => {
     start.current?.scrollIntoView?.({ block: "nearest", behavior: "instant" });
   }, [search, filter]);
-  const [all, inStock, low, documents, ...pricing] = productFilters(stats?.products || {}, canAuthor);
+  const [all, inStock, low, documents, generics, ...pricing] = productFilters(stats?.products || {}, canAuthor);
   const hasActiveFilter = filter !== "all" || Boolean(search);
   const renderTab = ({ key, label, value, alert }) => (
     <CountTab key={key} label={label} value={value} showCount={Boolean(stats)} active={filter === key}
@@ -274,6 +283,7 @@ export function ProductsSearchToolbar({ search, onSearchChange, filter, onFilter
           {renderTab(inStock)}
           {renderTab(low)}
           {renderTab(documents)}
+          {renderTab(generics)}
           {stats && queueShortcuts(stats, canAuthor).map(({ tab, label, value }) => (
             <button key={tab} type="button" onClick={() => onSelectTab?.(tab)} className="inv-tab-btn inv-tab-shortcut u-focus-ring">
               <span className="u-nums font-semibold">{formatStatCount(value)}</span> {label}
