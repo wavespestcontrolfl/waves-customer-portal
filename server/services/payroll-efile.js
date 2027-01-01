@@ -31,6 +31,8 @@ const LINK = '/admin/tax?tab=filings';
 const DOLLAR = 100; // no payment is due and no credit is carried under $1 (Instructions for Form 941, lines 14 and 15)
 const ANSWER_DAYS = 3;
 const DONE = ['filed', 'paid'];
+const SENT = ['sending', 'transmitted', 'accepted'];
+const STOPPED = ['held', 'rejected']; // only its own button moves it on
 const money = (cents) => `$${(cents / 100).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const periodName = (period) => `${period.slice(5)} ${period.slice(0, 4)}`;
 const calendarKey = (filing) => `payroll:${filing.form}:${filing.period}`;
@@ -49,11 +51,13 @@ const monthsOf = ({ year, quarter }) => [1, 2, 3].map((n) => `${year}-${String((
 const SCHEDULES = { none: 'MINTAXLIABILITY', monthly: 'MONTHLY' };
 
 // Form 941 as the service takes it, from the lines of the Forms page (payroll-form-figures.js). Pure; cents in, dollars out.
-function form941Return({ year, quarter, f941 }) {
+// `late`: the next quarter is over too, so its own return may be in already; an overpayment then comes back as a check.
+function form941Return({ year, quarter, f941 }, { late }) {
   const line = (n) => f941.rows.find((row) => row.line === n) || {};
   const value = (n) => (line(n).value || 0) / 100;
   const tax = (n) => line(n).value2 / 100;
   const over = line('15').value >= DOLLAR;
+  const recovery = late ? 'REFUND' : 'APPLYTORETURN';
   const monthly = f941.schedule === 'monthly';
   return {
     header: { TaxYr: String(year), Qtr: `Q${quarter}` },
@@ -68,7 +72,7 @@ function form941Return({ year, quarter, f941 }) {
         CurrentQtrFractionsCentsAmt: value('7'), CurrentQuarterSickPaymentAmt: 0, CurrQtrTipGrpTermLifeInsAdjAmt: 0,
         TotalTaxAfterAdjustmentAmt: value('10'), PayrollTaxCreditAmt: 0, IsPayrollTaxCredit: false,
         TotTaxAfterAdjustmentAndNonRfdCr: value('12'), TotTaxDepositAmt: value('13'), BalanceDueAmt: value('14'),
-        OverpaidAmt: value('15'), OverPaymentRecoveryType: over ? 'APPLYTORETURN' : null,
+        OverpaidAmt: value('15'), OverPaymentRecoveryType: over ? recovery : null,
       },
       IRSPaymentType: 'EFTPS',
       DepositScheduleType: {
@@ -164,7 +168,7 @@ async function notice({ conn, today, filing, digest, summary }) {
     const result = await ring(row, `notice:${digest.slice(0, 12)}`, {
       conn: trx, buttons: button(row, 'hold', 'Hold'),
       action: [`${name(row)} files ${dayLabel(sendDay)} unless held`, `check ${name(row)} before it is filed`],
-      why: `Tax ${money(summary.tax)}, deposits ${money(summary.deposits)}${summary.credit ? `, ${money(summary.credit)} goes to the next quarter` : ''}${row.mode === 'test' ? '; a test, nothing goes to the IRS' : ''}.`,
+      why: `Tax ${money(summary.tax)}, deposits ${money(summary.deposits)}${summary.credit ? `, ${money(summary.credit)} goes to the next quarter` : ''}${summary.refund ? `, ${money(summary.refund)} comes back from the IRS` : ''}${row.mode === 'test' ? '; a test, nothing goes to the IRS' : ''}.`,
     });
     if (!result?.id) throw new Error('The notice was not written.');
   });
@@ -246,9 +250,10 @@ async function failed({ conn, filing, error }) {
 }
 
 const digestOf = (record) => crypto.createHash('sha256').update(JSON.stringify(record)).digest('hex');
-const summaryOf = ({ f941 }) => {
+const summaryOf = ({ f941 }, { late }) => {
   const value = (n) => f941.rows.find((row) => row.line === n).value;
-  return { tax: value('12'), deposits: value('13'), credit: value('15') >= DOLLAR ? value('15') : 0 };
+  const over = value('15') >= DOLLAR ? value('15') : 0;
+  return { tax: value('12'), deposits: value('13'), credit: late ? 0 : over, refund: late ? over : 0 };
 };
 
 // Every quarter that is over, the oldest first: one that was held or not accepted can still be open when the next one ends.
@@ -261,11 +266,12 @@ async function endedQuarters(conn, today) {
 
 // One quarter: its notice, or its send once the notice is a business day old and the numbers are the same.
 async function advance({ conn, today, mode, client, when }) {
-  const filing = { form: FORM, period: `${when.year}-Q${when.quarter}`, mode };
+  const filing = filingOf(when, mode);
   const saved = await readFiling(conn, filing);
-  if (saved && saved.status !== 'notice') return null;
+  if (SENT.includes(saved?.status)) return null;
   const row = await conn('tax_filing_calendar').where({ source_key: calendarKey(filing), status: 'upcoming' }).first('id');
   if (!row) return quiet(filing, { conn }); // a person filed it or set it aside
+  if (STOPPED.includes(saved?.status)) return null;
   if (!await depositsSettled(conn, when, today)) return null;
   const [figures, draftRuns] = await Promise.all([
     readFormFigures({ ...when, conn }),
@@ -273,13 +279,15 @@ async function advance({ conn, today, mode, client, when }) {
   ]);
   const why = problemOf({ ...figures, draftRuns });
   if (why) return ring(filing, 'problem', { conn, action: [`check ${name(filing)}, it is not filed`], why });
-  const record = form941Return(figures);
+  const late = filing.period !== filingOf(lastQuarter(today), mode).period;
+  const record = form941Return(figures, { late });
   const digest = digestOf(record);
-  if (!saved?.noticed_on || saved.digest !== digest) return notice({ conn, today, filing, digest, summary: summaryOf(figures) });
+  if (!saved?.noticed_on || saved.digest !== digest) return notice({ conn, today, filing, digest, summary: summaryOf(figures, { late }) });
   if (saved.noticed_on >= today || !isBusinessDay(today) || !await claim(conn, saved)) return null;
   return step({ conn, filing: { ...saved, status: 'sending' } }, (claimed) => send({ conn, today, filing: claimed, client, build: () => record }));
 }
 
+const filingOf = ({ year, quarter }, mode) => ({ form: FORM, period: `${year}-Q${quarter}`, mode });
 const readFiling = (conn, { form, period, mode }) => conn('payroll_efilings').where({ form, period, mode })
   .first('*', conn.raw("to_char(noticed_on, 'YYYY-MM-DD') as noticed_on"), conn.raw("to_char(transmitted_on, 'YYYY-MM-DD') as transmitted_on"));
 
@@ -296,12 +304,22 @@ async function resume({ conn, today, filing, client }) {
   });
 }
 
+// Settings that are missing ring for each return still to file, never over the bell of one that waits for a person's button.
+async function notConfigured({ conn, today, mode }) {
+  for (const when of await endedQuarters(conn, today)) {
+    const filing = filingOf(when, mode);
+    const saved = await readFiling(conn, filing);
+    const open = await conn('tax_filing_calendar').where({ source_key: calendarKey(filing) }).whereIn('status', ['upcoming', 'prepared']).first('id');
+    if (!open || saved?.status === 'accepted' || STOPPED.includes(saved?.status)) continue;
+    await failed({ conn, filing, error: { name: 'EfileError', kind: 'not_configured', message: 'not configured' } });
+  }
+}
+
 async function runDaily({ conn = db, today = etDateString(), client = createEfileClient() } = {}) {
   const mode = payrollEfileMode();
   if (mode === 'off') return { skipped: 'gate_off' };
   if (!client.configured || client.test !== (mode === 'test')) {
-    const { year, quarter } = lastQuarter(today);
-    await failed({ conn, filing: { form: FORM, period: `${year}-Q${quarter}`, mode }, error: { name: 'EfileError', kind: 'not_configured', message: 'not configured' } });
+    await notConfigured({ conn, today, mode });
     return { skipped: 'not_configured' };
   }
   const open = await conn('payroll_efilings').where({ mode }).whereIn('status', ['sending', 'transmitted']).orderBy('period').select('form', 'period', 'mode');
@@ -311,7 +329,11 @@ async function runDaily({ conn = db, today = etDateString(), client = createEfil
   }
   const moved = mode === 'live' && await conn.transaction((trx) => carryCredit(trx, { today }));
   if (moved) await calendar.syncPayrollFilingsSafe({ conn, today });
-  for (const when of await endedQuarters(conn, today)) await advance({ conn, today, mode, client, when });
+  // A quarter waits while the one before it is at the IRS with a credit for it.
+  const credit = await conn('payroll_efilings').where({ mode }).whereIn('status', ['sending', 'transmitted'])
+    .whereRaw("(summary->>'credit')::bigint > 0").orderBy('period').first('period');
+  const ready = (await endedQuarters(conn, today)).filter((when) => !credit || filingOf(when, mode).period <= credit.period);
+  for (const when of ready) await advance({ conn, today, mode, client, when });
   return { mode };
 }
 

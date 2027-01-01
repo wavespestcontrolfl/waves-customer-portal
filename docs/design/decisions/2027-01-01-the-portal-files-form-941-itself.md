@@ -1,6 +1,6 @@
 # January 1, 2027: the portal files Form 941 itself
 
-**Decision:** When a quarter is over and its deposits are settled, the owner gets one notice with the totals and Hold. The next business day the portal files the return through an e-file service and asks each day until the IRS accepts. Nothing is filed without the notice, and a held return waits for Release.
+**Decision:** When a quarter is over and its deposits are settled, the owner gets one notice with the totals and Hold. The next business day the portal files the return through an e-file service and asks each day until the IRS accepts. Nothing is filed without the notice, and a held return waits for Release. An overpayment goes to the next quarter; on a return so late that the next quarter is over too, it comes back as a refund check.
 
 **Context:** Owner: "I like it to be fully autonomous, so if we need to do automations for filing payroll taxes, move money into Mercury, I want it fully autonomous." Then "Keep in the portal." and, to building the filing, "yes, go ahead."
 

@@ -262,6 +262,49 @@ postgres('Form 941 the portal files itself', () => {
     expect(quarters()).toEqual(['Q2', 'Q1']);
   });
 
+  test('an overpayment on a return filed after the next quarter is over comes back as a refund, and no credit is saved', async () => {
+    await payDeposit(30000);
+    await run(NOTICE);
+    await tap('hold');
+    await trx('tax_filing_calendar').where({ source_key: 'payroll:941:2027-Q2' }).update({ status: 'filed' });
+    await tap('again');
+    await run('2027-08-03');
+    expect((await bells())[0].body).toBe('Tax $253.00, deposits $300.00, $47.00 comes back from the IRS.');
+    await run('2027-08-04');
+    expect(service.calls[0].body.Form941Records[0].ReturnData.Form941).toMatchObject({ OverpaidAmt: 47, OverPaymentRecoveryType: 'REFUND' });
+    service.next.Status = { RecordStatus: 'Accepted' };
+    await run('2027-08-05');
+    expect((await calendarRow()).status).toBe('filed');
+    expect(await trx('tax_filing_calendar').where({ filing_type: 'payroll_941_credit' })).toEqual([]);
+  });
+
+  test('the next quarter waits while a return with a credit for it is at the IRS', async () => {
+    await payDeposit(30000);
+    await run('2027-06-29');
+    await run('2027-06-30');
+    await run('2027-07-06');
+    expect((await trx('payroll_efilings')).map((row) => row.period)).toEqual(['2027-Q1']);
+    service.next.Status = { RecordStatus: 'Accepted' };
+    await run('2027-07-07');
+    await run('2027-07-09'); // two business days later, as for any deposit
+    expect((await trx('payroll_efilings').orderBy('period')).map((row) => [row.period, row.status])).toEqual([['2027-Q1', 'accepted'], ['2027-Q2', 'notice']]);
+  });
+
+  test('missing settings leave the Release button of a held return alone, and ring for nothing already filed', async () => {
+    const gone = { ...ENV, TAXBANDITS_SIGNATURE_PIN: '' };
+    await run(NOTICE);
+    await tap('hold');
+    await run(SEND, gone);
+    expect((await bells()).map((bell) => bell.buttons?.items[0].label)).toEqual(['Release']);
+    await trx('tax_filing_calendar').where({ source_key: 'payroll:941:2027-Q1' }).update({ status: 'filed' });
+    await run(NEXT);
+    await run(LATER, gone);
+    expect(await bells()).toEqual([]); // a person filed it while it was held
+    await trx('payroll_efilings').del();
+    await run(LATER, gone);
+    expect(await bells()).toEqual([]); // filed by hand from the start
+  });
+
   test('a return still open from last year is noticed too, and a quarter that is not over is not', async () => {
     await trx('tax_filing_calendar').insert({ filing_type: 'payroll_941', title: 'Sample', period_label: 'Q4 2026', due_date: '2027-02-01', status: 'upcoming', source_key: 'payroll:941:2026-Q4' });
     await trx('tax_filing_calendar').insert({ filing_type: 'payroll_941', title: 'Sample', period_label: 'Q3 2027', due_date: '2027-11-01', status: 'upcoming', source_key: 'payroll:941:2027-Q3' });
