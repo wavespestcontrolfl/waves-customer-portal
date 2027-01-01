@@ -729,6 +729,23 @@ describe('the stop’s tree and shrub visit has its own page', () => {
     await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait']), { timeout: 5000 });
   });
 
+  test('an insect answer alone finishes it: nobody has to tap a product again', async () => {
+    const request = withTree({
+      pestCheck: { insectTypes: [] },
+      products: [{ id: 'merit', name: 'Merit 2F', category: 'insecticide', service_lines: ['tree_shrub'], tsFlags: { insectFamily: true } }],
+      monthProducts: [{ productId: 'merit', method: 'foliar_spray', lastAmount: { totalAmount: 1, amountUnit: 'fl_oz', serviceDate: '2026-11-01' } }],
+    });
+    await toReport(request, { service: WITH_TREE });
+    setAmount(CONTRAC);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
+    openPage('Tree & shrub');
+    await screen.findByText('Live insects found?', {}, { timeout: 5000 });
+    fireEvent.click(within(treePage()).getByRole('button', { name: 'No' }));
+    await finish();
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait', 'svc-ts']), { timeout: 5000 });
+  });
+
   test('one that cannot be finished here says why and holds nothing', async () => {
     const request = withTree({ eligible: false, reason: 'already_completed' });
     await toReport(request, { service: WITH_TREE });
