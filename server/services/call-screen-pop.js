@@ -253,7 +253,7 @@ async function serviceMinutes(serviceId, conn = defaultDb) {
   return Math.max(DEFAULT_JOB_MINUTES, Number(service?.default_duration_minutes) || 0);
 }
 
-async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn, durationMinutes = DEFAULT_JOB_MINUTES }) {
+async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn, durationMinutes }) {
   const lat = Number(target?.latitude ?? target?.lat);
   const lng = Number(target?.longitude ?? target?.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return [];
@@ -280,7 +280,7 @@ async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn, durat
  * The best times at an open lead's address. The point comes from the property look-up already saved for that address,
  * so nothing is bought; with none saved, `address` is null and staff pick it on the card.
  */
-async function findLeadTimes(leadId, { conn = defaultDb, now = new Date(), findSlotsFn, guardSlotsFn, durationMinutes } = {}) {
+async function findLeadTimes(leadId, { conn = defaultDb, now = new Date(), findSlotsFn, guardSlotsFn, durationMinutes = DEFAULT_JOB_MINUTES } = {}) {
   const none = { address: null, best_slots: [] };
   const lead = await conn('leads').where({ id: leadId }).whereNull('deleted_at').first('address', 'city', 'zip');
   const place = lead && leadPlace(lead);
@@ -357,7 +357,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
     safeRead('prefs', () => conn('property_preferences')
       .where({ customer_id: customer.id })
       .first('pets_secured_plan', 'chemical_sensitivities', 'chemical_sensitivity_details', 'special_instructions'), null),
-    findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, guardSlotsFn }),
+    findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, guardSlotsFn, durationMinutes: DEFAULT_JOB_MINUTES }),
   ]);
 
   const draftById = await loadSmsDraftMap(smsRows, conn);
