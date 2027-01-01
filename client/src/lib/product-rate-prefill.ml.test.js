@@ -110,7 +110,7 @@ describe('resolveRatePrefill for every other product', () => {
     for (const applicationMethod of ['spot_treatment', 'crack_crevice']) {
       expect(resolveRatePrefill(termidor, { applicationMethod, serviceLine: 'pest' })).toMatchObject({ rate: 0.8, rateUnit: 'fl_oz/gal' });
     }
-    expect(resolveRatePrefill({ name: 'Gharda fipronil', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate).toBe(0.3);
+    expect(resolveRatePrefill({ name: 'Gharda fipronil', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate).toBe(0.6);
   });
 
   it('starts fipronil termite work at 0.06%, up to 0.125% on soil only, and a pest + bait visit at the foundation band', () => {

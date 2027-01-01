@@ -57,7 +57,7 @@ function makeRequest({ reportFlow = false, asks = { enabled: true, lane: 'pest',
     calls.push({ path, body: options?.body ? JSON.parse(options.body) : null });
     const bare = path.split('?')[0];
     if (bare.endsWith('/pest-recap/context')) {
-      return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, ...(reportFlow ? { reportFlow: true } : {}), service: VISIT, products: CATALOG, existingRecord: null };
+      return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, ...(reportFlow ? { reportFlow: true } : {}), service: VISIT, products: CATALOG, existingRecord: null };
     }
     if (bare.endsWith('/reservice-asks')) {
       askReads += 1;
@@ -180,7 +180,7 @@ describe('the report flow', () => {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} onCompleted={() => {}} />);
     await screen.findByRole('button', { name: /^Taurus SC/ });
     sprayBothTanks();
-    expect(screen.getByText('¾ gal · 0.3 fl oz')).toBeTruthy();
+    expect(screen.getByText('¾ gal · 0.6 fl oz')).toBeTruthy();
   }
   async function generate() {
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Ghost ants on the counter, light. Baited the counter edge.' } });

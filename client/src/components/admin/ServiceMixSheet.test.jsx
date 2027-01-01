@@ -129,7 +129,9 @@ describe("a pest re-service where the customer mentioned ants", () => {
   const ROOM = { high: 0, low: 1, count: 1, eligible: true, eligibleHigh: true };
   const plan = protocols.pest.visits.find(({ visit }) => visit === 8);
   const showAnts = ({ text = "Ants in the kitchen", taurusYearly = ROOM, visitId = null } = {}) => {
-    const mixRates = plan.mixRates.map((row) => ({ ...row, productId: idOf(row.product) }));
+    // As the visit card sends it once Navigator is in stock (server pest-tank-sizing.js).
+    const named = plan.mixRates.map((row) => (row.product === "Taurus SC" ? { ...row, product: "Navigator SC" } : row));
+    const mixRates = named.map((row) => ({ ...row, productId: idOf(row.product) }));
     const products = [...new Set(mixRates.map(({ product }) => product))].map((name) => ({ id: idOf(name), name, verdict: "ok" }));
     render(<VisitRatesContext.Provider value={visitId}><ServiceMixSheet colors={{}} card={{ serviceLine: "pest", products, pestSizing: { taurusYearly }, notes: { customerRequest: { text } }, protocol: { procedure: { mixRates, forPest: "ants" }, addons: [] } }} /></VisitRatesContext.Provider>);
   };

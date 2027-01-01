@@ -23,7 +23,7 @@ const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enla
 // A tap on the picture shows it large, except on a row that itself opens something.
 const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={<Picture url={url} name={row.onOpen ? undefined : name} />} />;
 
-const pictureKey = ({ product }) => (/taurus/i.test(product) ? "taurus" : /crosscheck/i.test(product) ? "crosscheck" : "surfactant");
+const pictureKey = ({ product }) => (/navigator|taurus/i.test(product) ? "taurus" : /crosscheck/i.test(product) ? "crosscheck" : "surfactant");
 const once = (amounts) => (new Set(amounts).size > 1 ? amounts.join(", then ") : amounts[0] + (amounts.length > 1 ? " each fill" : ""));
 
 function waterText(gallons) {
@@ -50,7 +50,7 @@ const totalOf = (row, gallons) => gallons && formatFlOzRange(flOzIn(row.perGallo
 function Bring({ card, plan, layer, labels }) {
   const { pictures } = card;
   const [opens, page] = useEquipmentSteps(card.steps, layer);
-  const nameOf = ({ product, generic }) => (generic && /taurus/i.test(product) ? `${generic} or ${product}` : SHORT[product]);
+  const nameOf = ({ product, generic }) => (generic && /taurus/i.test(product) ? `${generic} or ${product}` : SHORT[product] || product);
   return <>
     <RowCard title="Spray">
       <Item url={pictures.flowzone} name="FlowZone #2 or #3" note="Outside" onOpen={opens("flowzone", "FlowZone #2 or #3")} />

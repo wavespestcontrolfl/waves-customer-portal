@@ -66,7 +66,7 @@ beforeEach(() => {
   vi.stubGlobal('fetch', vi.fn(async (url) => ({
     ok: true,
     json: async () => (String(url).includes('/default-products')
-      ? { source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } }
+      ? { source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 } }
       : { customer: {}, actions: [], available: false }),
   })));
 });
@@ -470,7 +470,7 @@ describe('restoring a saved draft on a regular pest visit', () => {
     fetch.mockImplementation(async (url) => ({
       ok: true,
       json: async () => {
-        if (String(url).includes('/default-products')) return { source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } };
+        if (String(url).includes('/default-products')) return { source: 'none', products: [], unresolved: [], taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 } };
         if (String(url).includes('/completion-actions')) {
           return { visit: { visit: 4, month }, actions: [{ id: 'cockroach_4_8', kind: 'protocol', label: NEW, note: NEW, raw: NEW, role: 'primary', scope: 'interior', treatmentApplied: false, product: null }] };
         }

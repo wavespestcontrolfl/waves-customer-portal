@@ -13,7 +13,8 @@ import PestMixSheet, { usePickedHomeFeet } from "./PestMixSheet";
 afterEach(() => { cleanup(); pickedFeetByStop.clear(); shownFeetByStop.clear(); });
 
 const rowsOf = (visit) => protocols.pest.visits.find((v) => v.visit === visit).mixRates.map((row) => ({ ...row, productId: row.product }));
-const HOUSE = rowsOf(1);
+// As the visit card sends it once Navigator is in stock (server pest-tank-sizing.js).
+const HOUSE = rowsOf(1).map((row) => (row.product === "Taurus SC" ? { ...row, product: "Navigator SC", productId: "Navigator SC" } : row));
 const cardWith = ({ mixRates = HOUSE, addons = [], products = [], ...extra } = {}) => ({
   enabled: true, serviceLine: "pest", serviceId: "visit-1",
   products: [...mixRates.map((row) => ({ id: row.product, name: row.product, verdict: "ok" })), ...products],
@@ -202,7 +203,7 @@ describe("the pest mix sheet", () => {
   });
 
   it("shows a tank product's warning beside its amount", () => {
-    show(cardWith({ mixRates: HOUSE.map((row) => (row.product === "Taurus SC" ? { ...row, labelWarning: "Label rate not yet verified" } : row)) }));
+    show(cardWith({ mixRates: HOUSE.map((row) => (row.product === "Navigator SC" ? { ...row, labelWarning: "Label rate not yet verified" } : row)) }));
     expect(section(TAURUS).getByRole("alert")).toHaveTextContent("Label rate not yet verified");
   });
 
@@ -247,7 +248,7 @@ describe("the pest mix sheet", () => {
     expect(asked()).toMatchObject({
       sized_from: "Home 2,350 sq ft · 220 ft around",
       steps: [
-        { tank: "Foundation", rinse_or_switch_tanks_first: false, gallons: 0.5, fills_gal: [0.5], mix: [{ product: "Taurus SC", amount_each_fill: ["0.4 fl oz"] }] },
+        { tank: "Foundation", rinse_or_switch_tanks_first: false, gallons: 0.5, fills_gal: [0.5], mix: [{ product: "Navigator SC", amount_each_fill: ["0.4 fl oz"] }] },
         { tank: "Crosscheck", rinse_or_switch_tanks_first: true, gallons: 1.75, mix: [{ product: "LESCO Crosscheck Plus" }, {}] },
       ],
     });
@@ -257,9 +258,9 @@ describe("the pest mix sheet", () => {
     expect(asked().sized_from).toBe("Home 2,350 sq ft · 220 ft around");
   });
 
-  it("tells Waves AI when Taurus is skipped, and sends no tank on another card", () => {
+  it("tells Waves AI when the foundation is skipped, and sends no tank on another card", () => {
     const { outside_tanks: tanks } = visitProtocolForAsk(cardWith({ pestSizing: { homeSqft: 3000, taurusYearly: { eligible: true, eligibleHigh: false, count: 2 } } }));
-    expect(tanks).toMatchObject({ steps: [{ tank: "Crosscheck", rinse_or_switch_tanks_first: false }], skip_today: [{ name: "Taurus SC" }] });
+    expect(tanks).toMatchObject({ steps: [{ tank: "Crosscheck", rinse_or_switch_tanks_first: false }], skip_today: [{ name: "Navigator SC" }] });
     expect(visitProtocolForAsk(cardWith({ mixRates: rowsOf(3) })).outside_tanks).toBeUndefined();
   });
 });

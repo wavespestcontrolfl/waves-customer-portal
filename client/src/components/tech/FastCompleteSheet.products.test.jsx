@@ -78,7 +78,7 @@ const COMMON = [
 ];
 
 // This home's Taurus count so far this year (room under the yearly label limit, so the house mix keeps Taurus).
-const HOUSE_COUNT = { count: 0, high: 0, low: 0, eligible: true, year: 2026 };
+const HOUSE_COUNT = { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 };
 const CONTEXT_SERVICE = {
   id: 'svc-1', customerName: 'Pat Jones', customerId: 'cust-1', propertyId: 'prop-1',
   serviceType: 'Pest Control Re-Service', scheduledDate: '2026-09-26', address: { line1: '123 Main St' },
@@ -225,7 +225,7 @@ describe('FastCompleteSheet products bar', () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     expect(screen.queryByText(/shows 0 in stock/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
     // Only the sheet's first read asks for the most-used aggregate; the stock
     // re-read (and the recap modal, which shares the endpoint) never does.
     const contextReads = request.calls.map((c) => c.path).filter((p) => p.includes('/pest-recap/context'));
@@ -235,7 +235,7 @@ describe('FastCompleteSheet products bar', () => {
     ]);
 
     const body = await completeBody(request);
-    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', targets: ['Ants'] });
+    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.6, amountUnit: 'fl_oz', targets: ['Ants'] });
   });
 
   // Owner 2026-10-20, "dont block": /complete takes the stock below zero instead.
@@ -246,7 +246,7 @@ describe('FastCompleteSheet products bar', () => {
     expect(screen.queryByText(/in stock/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
     const body = await completeBody(request);
-    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz' });
+    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.6, amountUnit: 'fl_oz' });
   });
 
   test('a stock the amount can\'t be counted against never holds Complete', async () => {
@@ -311,14 +311,14 @@ describe('FastCompleteSheet added product amounts', () => {
   });
 
   test('the house mix keeps its own units: a usual unit never relabels a house total', async () => {
-    // Taurus usually logged in gal: its house 0.3 fl oz must not open as 0.3 gal.
+    // Taurus usually logged in gal: its house 0.6 fl oz must not open as 0.6 gal.
     const request = await openSheet(makeRequest({ commonProducts: [{ productId: 'taurus', visits: 120, usualUnit: 'gal', usualAmount: 1 }] }));
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2 gal · 0.13 fl oz' })).toBeTruthy();
 
     fillVisit();
     const body = await completeBody(request);
-    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz' });
+    expect(productIn(body, 'taurus')).toMatchObject({ totalAmount: 0.6, amountUnit: 'fl_oz' });
     expect(productIn(body, 'lesco')).toMatchObject({ totalAmount: 0.125, amountUnit: 'fl_oz' });
   });
 
@@ -363,15 +363,15 @@ describe('FastCompleteSheet added product amounts', () => {
     const body = await completeBody(request);
     expectNoRate(productIn(body, 'gentrol'));
     expectNoRate(productIn(body, 'advion'));
-    expect(productIn(body, 'taurus')).toMatchObject({ rate: 0.4, rateUnit: 'fl_oz/gal' });
+    expect(productIn(body, 'taurus')).toMatchObject({ rate: 0.8, rateUnit: 'fl_oz/gal' });
   });
 
   test('a label rate kept in mL is never shown: the tank keeps its own', async () => {
     const products = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, default_rate: '6-24', default_unit: 'ml/gal' } : p));
     const request = await openSheet(makeRequest({ products }));
-    expect(within(productLine('Taurus SC')).getByText('0.4 fl oz per gallon')).toBeTruthy();
+    expect(within(productLine('Taurus SC')).getByText('0.8 fl oz per gallon')).toBeTruthy();
     fillVisit();
-    expect(productIn(await completeBody(request), 'taurus')).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', rate: 0.4, rateUnit: 'fl_oz/gal' });
+    expect(productIn(await completeBody(request), 'taurus')).toMatchObject({ totalAmount: 0.6, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal' });
   });
 
   test('a tap takes an added product off the record, another puts it back with its amount', async () => {
@@ -414,7 +414,7 @@ describe('gallons sprayed from the two pest tanks', () => {
     tapGallons('Taurus SC', '2');
     const body = await completeBody(request);
     expect(body.products.map((p) => p.productId)).toEqual(['taurus']);
-    expect(body.products[0]).toMatchObject({ sprayedGallons: 2, totalAmount: 0.8, amountUnit: 'fl_oz', rate: 0.4, rateUnit: 'fl_oz/gal' });
+    expect(body.products[0]).toMatchObject({ sprayedGallons: 2, totalAmount: 1.6, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal' });
   });
 
   test('a tap on the product takes it off the record and another puts it back; the surfactant goes with Crosscheck', async () => {
@@ -436,7 +436,7 @@ describe('gallons sprayed from the two pest tanks', () => {
     const body = await completeBody(request);
     expect(productIn(body, 'crosscheck')).toMatchObject({ sprayedGallons: 4, totalAmount: 2.5, rate: 0.625, rateUnit: 'fl_oz/gal' });
     expect(productIn(body, 'lesco')).toMatchObject({ sprayedGallons: 4, totalAmount: 0.25 });
-    expect(productIn(body, 'taurus')).toMatchObject({ sprayedGallons: 0.75, totalAmount: 0.3 });
+    expect(productIn(body, 'taurus')).toMatchObject({ sprayedGallons: 0.75, totalAmount: 0.6 });
   });
 
   test('more Crosscheck than its label allows at this home warns', async () => {

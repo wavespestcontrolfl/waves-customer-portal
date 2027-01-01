@@ -1841,7 +1841,7 @@
       "These cards are the service SOPs. Product quantities come from Inventory service-product usage.",
       "Callback with live activity after the control window: rotate the active ingredient class.",
       "Do not spray repellents on active ant or German roach trails when baiting.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Surf-AC 910 (or LESCO 90/10 Nonionic Surfactant), Atticus Antapex WSG (formerly Alpine WSG).",
+      "Cheaper generics first, the brand as the backup (log under the brand name, except Navigator, logged as Navigator): Navigator SC (or Taurus SC), Surf-AC 910 (or LESCO 90/10 Nonionic Surfactant), Atticus Antapex WSG (formerly Alpine WSG).",
       "Equipment and stop order: knock, walk outside, deweb and sweep eaves/windows/doors/lanai (webs and inactive nests only — live nests follow the Bee & Wasp protocol), check the job card's yearly Navigator count and apply Navigator SC (or Taurus SC) on a 1 ft up x 1 ft out foundation band with FlowZone backpack twice a calendar year (skip it on the other visits), then LESCO Crosscheck Plus 6 ft band with FlowZone (two tanks or rinse between; NEVER spray Crosscheck over or around Trelona termite bait stations). On general pest stops, B&G 1-gal sprayer and Atticus Antapex WSG are for interior crack-and-crevice and exterior mud daubers only (never as an exterior perimeter spray; overhead yellowjacket voids follow the Bee & Wasp protocol), and skip broadcast granules on a normal recurring stop (landscape-bed WDG or granular bait is targeted non-routine baiting only).",
       "Access judgment: inside vs outside order follows the customer's preference. If nobody is home, complete the exterior and log it (no automatic return trip). On a locked gate or loose dog, treat accessible areas, note it on the stop, and move on.",
       "Navigator SC and Taurus SC yearly limit: 0.06% (3.2 fl oz per 4-gal FlowZone), 2 applications per calendar year at a home, both products counted together. Follow the job card's count: once it is used up, skip the foundation band and apply Crosscheck perimeter band only (except at homes with Trelona termite bait stations: NEVER spray Crosscheck over or around bait stations).",
@@ -4581,7 +4581,7 @@
       "Equipment: vented bee suit and veil, bee gloves, tape for boots, unvented goggles, respirator, B&G sprayer, FlowZone, pole scraper, contractor bags, 6 ft step ladder; comb-out adds pry bar, saw, insulation, sealant.",
       "Crosscheck (bifenthrin) with surfactant treats every wasp, hornet, yellowjacket and honey bee nest. Go in the evening or in the day; the label says late evening, when insects are at rest.",
       "Tell the customer: stay inside with pets during treatment and clear of the nest area for 48 hours; returning wasps hover for 1–2 days; never seal the hole; call if steady traffic remains after 48 hours (1 free re-treat within 14 days for ground or void nests). For honey bee colonies, confirm the 48 h+ comb-removal return.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC), Atticus Antapex WSG (formerly Alpine WSG)."
+      "Cheaper generics first, the brand as the backup (log under the brand name, except Navigator, logged as Navigator): Navigator SC (or Taurus SC), Atticus Antapex WSG (formerly Alpine WSG)."
     ],
     "safety_rules": [
       "No technician with a known sting allergy performs yellowjacket, bald-faced hornet, or honey bee work.",
@@ -4893,7 +4893,7 @@
       "Compliance-sensitive. The card sets workflow and product; the application follows the label, the graph and state documentation rules.",
       "Keep bait, liquid, foam and wood scopes separate: cost, warranty and follow-up differ.",
       "Inventory service-product usage shows COGS; do not tie live estimate prices to inventory quantity.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC (or Taurus SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
+      "Cheaper generics first, the brand as the backup (log under the brand name, except Navigator, logged as Navigator): Navigator SC (or Taurus SC); Dominion 2L (or Imidacloprid 2F Select T/I — structural label; do not use T&O-only LESCO Bandit 2F on termite jobs).",
       "Inspection boundary: a real-estate WDO inspection (FDACS-13645) is a paid inspection and is never free for WaveGuard members; members get a separate free annual termite inspection. Never promise a free attic or free WDO inspection.",
       "Guarantee boundary: never verbally promise a termite guarantee or damage warranty in the field. Only the written terms of a customer's signed agreement or purchased bond apply, and all termite quotes go through office review.",
       "Bait vs liquid: Waves-owned Trelona ATBS stations are primary for prevention (annual monitoring = 1 standalone full annual inspection plus 1 quick check on a bundled pest visit; active feeding gets 60-90 day rechecks (our rule)). Liquid trenching is for active subterranean infestations."

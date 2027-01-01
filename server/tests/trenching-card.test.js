@@ -23,8 +23,8 @@ const sold = (...items) => ({ result: { oneTime: { items } } });
 test('the feet, depth and product come from the estimate', async () => {
   const card = await visit(sold(line()));
   expect(card).toMatchObject({ soilFeet: 120, concreteFeet: 40, depthFt: 1 });
-  expect(names(card)).toEqual(['Taurus SC']);
-  expect(card.products[0].labelUrl).toBe('https://example.com/taurus.pdf');
+  expect(names(card)).toEqual(['Navigator SC', 'Taurus SC']); // Navigator takes the place of Taurus on a job sold with it
+  expect(card.products[1].labelUrl).toBe('https://example.com/taurus.pdf');
   expect(card.notReady).toBeUndefined();
 });
 
@@ -46,7 +46,7 @@ test('no estimate, or lines that disagree: no feet, and the technician picks the
   const none = { soilFeet: null, concreteFeet: null, depthFt: null };
   const card = await visit(undefined);
   expect(card).toMatchObject(none);
-  expect(names(card)).toEqual(['Taurus SC', 'Termidor SC']);
+  expect(names(card)).toEqual(['Navigator SC', 'Taurus SC', 'Termidor SC']);
   expect(await visit(sold(line(), line({ dirtLF: 60, concreteLF: 10, trenchDepthFt: 2 })))).toMatchObject(none);
 });
 
@@ -62,7 +62,7 @@ test('a strength typed on the quote counts, whatever the rate says', async () =>
   };
   expect(await quote({ customProductOzPerFinishedGallon: 1.6 })).toMatchObject({ products: [], notReady: 'Taurus SC at 0.125%' });
   expect(await quote({ customProductOzPerFinishedGallon: 1.2 })).toMatchObject({ products: [], notReady: 'Taurus SC at 1.2 fl oz a gallon' });
-  expect(names(await quote({}))).toEqual(['Taurus SC']);
+  expect(names(await quote({}))).toEqual(['Navigator SC', 'Taurus SC']);
   // One of two lines is enough.
   expect(await visit(sold(line(), line({ productKey: 'termidor_sc', applicationRate: 'high' })))).toMatchObject({ products: [], notReady: 'Termidor SC at 0.125%' });
 });
@@ -75,7 +75,7 @@ test('a line of only soil and a line of only concrete never become one job', asy
 test('an authored proposal gives the sizes and leaves the product to the technician', async () => {
   const card = await visit({ ...sold(line()), proposal: { enabled: true } });
   expect(card.soilFeet).toBe(120);
-  expect(names(card)).toHaveLength(2);
+  expect(names(card)).toHaveLength(3);
 });
 
 test('every piece has its picture', async () => {

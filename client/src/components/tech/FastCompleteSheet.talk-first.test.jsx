@@ -36,7 +36,7 @@ function makeRequest({ products = [], unclear = [], context = {}, visit = VISIT,
   const request = vi.fn(async (path, options) => {
     calls.push({ path, body: typeof options?.body === 'string' ? JSON.parse(options.body) : null });
     const bare = path.split('?')[0];
-    if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, oneTap: true, service: visit, products: CATALOG, ...context };
+    if (bare.endsWith('/pest-recap/context')) return { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, oneTap: true, service: visit, products: CATALOG, ...context };
     if (bare.endsWith('/tech-rating-allowed')) return { allowed: true, firstVisit: false, scaleLabels: null };
     if (bare.endsWith('/tech-tips')) return { available: false };
     if (bare.endsWith('/blog-posts')) return { available: false, posts: [] };
@@ -73,7 +73,7 @@ test('opens on the usual mix, sized for the home, with nothing to tap and nothin
   const request = makeRequest();
   await open(request);
   expect(mixOn()).toEqual(MIX_NAMES);
-  expect(line('Taurus SC').textContent).toContain('¾ gal · 0.3 fl oz');
+  expect(line('Taurus SC').textContent).toContain('¾ gal · 0.6 fl oz');
   expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
   expect(screen.queryByText('Select at least one product.')).toBeNull();
   expect(request.reads()).toHaveLength(0);
@@ -119,7 +119,7 @@ test('the words bring products sized for the home, with no tap to confirm each',
   const box = await open(request);
   say(box, 'Sprayed the Taurus and Crosscheck by linear feet, 5 grams of the Advion gel for a spot treatment.');
   await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
-  expect(line('Taurus SC').textContent).toContain('¾ gal · 0.3 fl oz');
+  expect(line('Taurus SC').textContent).toContain('¾ gal · 0.6 fl oz');
   expect(line('LESCO Crosscheck Plus')).toBeTruthy();
   expect(line('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
   expect(line('Advion Ant Bait Gel').textContent).toContain('5 g');
@@ -181,7 +181,7 @@ test('Taurus at its yearly limit is not on the mix it opens with, nor brought by
   const request = makeRequest({ context: limit });
   const box = await open(request);
   expect(mixOn()).toEqual(MIX_NAMES.slice(1));
-  expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
+  expect(screen.getByText("Skip Navigator and Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
   say(box, 'Did the usual outside.');
   await waitFor(() => expect(request.reads()).toHaveLength(1));
   expect(mixOn()).toEqual(MIX_NAMES.slice(1));
@@ -230,7 +230,7 @@ test('what was said is what is saved', async () => {
   await waitFor(() => expect(request.calls.some((c) => c.path.endsWith('/complete'))).toBe(true), { timeout: 4000 });
   const sent = request.calls.find((c) => c.path.endsWith('/complete')).body.products;
   expect(sent.map((p) => [p.productId, Number(p.totalAmount), p.amountUnit])).toEqual([
-    ['taurus', 0.3, 'fl_oz'], ['cross', 1.25, 'fl_oz'], ['surf', 0.125, 'fl_oz'], ['gel', 5, 'g'],
+    ['taurus', 0.6, 'fl_oz'], ['cross', 1.25, 'fl_oz'], ['surf', 0.125, 'fl_oz'], ['gel', 5, 'g'],
   ]);
 });
 

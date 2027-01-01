@@ -44,6 +44,16 @@ it("walks this home's own amounts from Bring to Finish", () => {
   expect(part("Tell the customer").getByText("Keep people and pets off until it is dry")).toBeInTheDocument();
 });
 
+it("names Navigator alone on the foundation once the stop's rows carry it, at the same strength", () => {
+  show({ mixRates: mixRates.map((row) => (row.productId === "taurus" ? { ...row, product: "Navigator SC", generic: undefined, productId: "navigator" } : row)) });
+  expect(part("Products").getByText("Navigator SC")).toBeInTheDocument();
+  expect(part("Products").getByText("0.6 fl oz")).toBeInTheDocument();
+  expect(part("Products").queryByText(/Taurus/)).toBeNull();
+  step("Outside");
+  expect(part("2. Foundation").getByText("Navigator SC")).toBeInTheDocument();
+  expect(part("4. Band").queryByText("Navigator SC")).toBeNull();
+});
+
 it("follows the feet picked on the visit's mix sheet", () => {
   pickedFeetByStop.set("v1", 400);
   show();

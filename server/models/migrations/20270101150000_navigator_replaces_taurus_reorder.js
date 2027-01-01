@@ -2,7 +2,8 @@
  * Navigator SC is bought from now on, not Taurus SC (owner 2027-01-01,
  * docs/design/decisions/2027-01-01-navigator-at-full-strength-twice-a-year.md).
  *
- * Taurus SC stops reordering itself; what is left stays in stock and is used up. Navigator SC takes over its automatic reorder: the
+ * Taurus SC stops reordering itself; what is left stays in stock and is used up, and an open request to
+ * buy more is withdrawn. Navigator SC takes over its automatic reorder: the
  * same store, and one 78 fl oz jug when 82 fl oz or less is left. It was never counted, and a blank count never reorders, so it
  * starts at 0. A count already on file stays. Nothing is ordered here: the next reorder run asks for the first jug as for any other
  * product. No customer price reads any of this.
@@ -15,6 +16,14 @@ const [TAURUS, NAVIGATOR] = ['Taurus SC', 'Navigator SC'];
 const SETTINGS = { low_stock_threshold: 82, reorder_quantity: 78 };
 const FIELDS = ['id', 'name', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold', 'reorder_quantity', 'auto_reorder_enabled', 'auto_reorder_vendor_id'];
 
+// An open request keeps asking the office to buy Taurus after the switch is off. One the store already has stays as it is.
+async function withdrawTaurusRequest(knex, taurus) {
+  const orders = require('../../services/procurement/order-dispatch');
+  if (await orders.findLiveAutoOrder(knex, taurus.id)) return;
+  const open = await knex('product_restock_requests').where({ product_id: taurus.id, source: 'auto_reorder', status: 'open' }).forUpdate().select('id', 'metadata');
+  for (const request of open) await orders.cancelAtClaim(knex, { request, product: taurus, m: request.metadata || {}, ineligible: 'auto_reorder_disabled' });
+}
+
 exports.up = async function up(knex) {
   if (!(await knex.schema.hasColumn('products_catalog', 'auto_reorder_enabled'))) return;
   const rows = await knex('products_catalog').whereIn('name', [TAURUS, NAVIGATOR]).where({ active: true }).orderBy('id').forUpdate().select(FIELDS);
@@ -25,6 +34,7 @@ exports.up = async function up(knex) {
     return;
   }
   await knex('products_catalog').where({ id: taurus.id }).update({ auto_reorder_enabled: false, updated_at: knex.fn.now() });
+  await withdrawTaurusRequest(knex, taurus);
   await knex('products_catalog').where({ id: navigator.id }).update({
     ...SETTINGS,
     auto_reorder_enabled: true,

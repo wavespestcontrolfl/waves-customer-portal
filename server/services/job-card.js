@@ -1877,7 +1877,7 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
   const program = programKey ? protocols?.[programKey] : match?.program;
   if (!program) return { visit: null, lines: [] };
   const ruleVisit = match && (!programKey || match.programKey === programKey) ? match.matchedVisit : null;
-  const visit = seasonalVisit(program, scheduledDate) || ruleVisit || program.visits?.[0];
+  const visit = require('./pest-tank-sizing').withNavigatorInStock(seasonalVisit(program, scheduledDate) || ruleVisit || program.visits?.[0], catalog);
   if (!visit) return { visit: null, lines: [] };
   const lines = protocolVisitLines(visit, catalog);
   // An area add-on visit (protocols.json area_addon) states the label facts the card

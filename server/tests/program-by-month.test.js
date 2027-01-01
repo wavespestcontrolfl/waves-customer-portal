@@ -59,9 +59,8 @@ test('a plant dose by size keeps its own words, and an area dose shows its range
 });
 
 test('pest and mosquito amounts and limits are the protocol\'s own', () => {
-  expect(rows('pest', 'Regular', 'Per gallon').map(({ value }) => value)).toEqual(['0.625 fl oz', '0.4 fl oz', '0.0625 fl oz', '10 g', '1 fl oz']);
-  // A choice stays with its rule: cut in two it would read as a rule of its own.
-  expect(rows('pest', 'Regular', 'Per gallon')[1].limits[0]).toMatch(/^Per calendar year: 4 .*; or 2 .*; or 2 at 0\.8$/);
+  expect(rows('pest', 'Regular', 'Per gallon').map(({ value }) => value)).toEqual(['0.625 fl oz', '0.8 fl oz', '0.0625 fl oz', '10 g', '1 fl oz']);
+  expect(rows('pest', 'Regular', 'Per gallon')[1].limits[0]).toBe('Twice a calendar year, Navigator and Taurus counted together');
   expect(rows('pest', 'Fire ants', 'Nothing')[0]).toMatchObject({ value: '2 lb per 1,000 sq ft', how: expect.arrayContaining(['Certified applicator only (RUP)']) });
   expect(rows('mosquito', 'Barrier', 'Then, per gallon').map(({ name, value }) => [name, value])).toEqual([['LESCO Crosscheck Plus', '1 fl oz'], ['Adjourn SC', '0.75 fl oz']]);
 });

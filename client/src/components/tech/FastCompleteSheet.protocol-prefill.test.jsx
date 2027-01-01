@@ -42,7 +42,7 @@ function mockSheetRequest({
         service,
         products: PRODUCTS,
         dosageHints,
-        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
+        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
       };
     }
     if (clean.endsWith('/default-products')) return defaultProducts;

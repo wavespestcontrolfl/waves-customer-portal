@@ -83,7 +83,7 @@ const ALL_THREE = { ...SERVICE, alsoFinish: [{ ...SERVICE.alsoFinish, ...TITLED(
 function makeRequest({ termiteComplete = [{ success: true }], termiteStations = TERMITE_READ, pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ, registry = REGISTRY } = {}) {
   const calls = [];
   const replies = [
-    ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG, ...pestContext })],
+    ['svc-pest/pest-recap/context', () => ({ ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, service: PEST, products: CATALOG, ...pestContext })],
     ['svc-bait/pest-recap/context', () => ({
       ok: true, eligible: false, lane: null, typedType: 'rodent_bait_station', service: BAIT, products: CATALOG,
       dosageHints: { stationBait: { productId: 'contrac', name: 'Contrac Blox', perStation: null, unit: 'each' } }, ...baitContext,

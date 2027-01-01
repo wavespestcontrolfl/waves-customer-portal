@@ -30,7 +30,7 @@ beforeEach(() => {
     if (path.endsWith('/late-products')) return view;
     if (path.includes('/pest-recap/context')) {
       return {
-        ok: true, eligible: true, reportFlow: true, products: CATALOG, commonProducts: [], existingRecord: null, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
+        ok: true, eligible: true, reportFlow: true, products: CATALOG, commonProducts: [], existingRecord: null, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
         service: { id: 'v1', customerName: 'Pat Jones', customerId: 'c1', serviceType: VISIT.serviceType, serviceKey: 'pest_general_quarterly', status: 'completed', scheduledDate: '2026-12-21' },
       };
     }

@@ -78,8 +78,8 @@ describe('protocol card mix rates', () => {
     const row = (program, num, product) => protocols[program].visits.find((v) => v.visit === num).mixRates.find((r) => r.product === product);
     // Crosscheck Plus: no more than 1 fl oz per 1,000 sq ft; the band goes out at 1.5625 gal per 1,000 sq ft.
     expect(row('pest', 1, 'LESCO Crosscheck Plus').perGallon.amount * 1.5625).toBeLessThanOrEqual(1);
-    // Taurus SC at 0.03% (0.4 fl oz per gal) is the four-a-year schedule; 0.8 is two a year.
-    expect(row('pest', 1, 'Taurus SC').perGallon.amount).toBe(0.4);
+    // The foundation at 0.06% (0.8 fl oz per gal) is two a year (owner 2027-01-01).
+    expect(row('pest', 1, 'Taurus SC').perGallon.amount).toBe(0.8);
     // Termite trenching is never weaker than 0.06% (0.8 fl oz per gal).
     expect(row('termite', 3, 'Termidor SC').perGallon.amount).toBe(0.8);
     expect(row('termite', 3, 'Taurus SC').perGallon.amount).toBe(0.8);

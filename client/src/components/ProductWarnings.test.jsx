@@ -58,7 +58,7 @@ it.each([
   ["an amount note on the lawn mix", lawn(micros({ amountNote: "Off the plan this month." })), "Off the plan this month.", "Micros"],
   ["how the label says to use it stays", lawn(micros({ grassNote: "Not for Bahia." }, { required: ["Water in today."] })), "Not for Bahia.", "Water in today."],
   ["why a lawn product is skipped", lawn(micros({ planned: null }, { skip: "An application limit is reached." })), "An application limit is reached.", "Micros"],
-  ["over the label on the pest mix", pest({ eligible: true, count: 1 }), "Over the label rate", "Taurus"],
+  ["over the label on the pest mix", pest({ eligible: true, eligibleHigh: true, count: 1 }), "Over the label rate", "Taurus"],
   ["Taurus left out for its yearly limit", pest({ eligible: false, count: 4 }), "yearly label limit reached", "Taurus"],
   ["palm spacing", shrub, "less than three months ago", "LESCO 8-0-12"],
   ["a yearly limit reached", <YearUse yearUse={{ text: "2 of 2 used", alert: "Yearly limit reached.", details: [] }} />, "Yearly limit reached.", "2 of 2 used"],
@@ -205,7 +205,7 @@ it("a check that did not run is still said wherever its warning would stand", ()
   const screens = [
     [<TopchoiceLimitNotice note="TopChoice auto-fill skipped: 12-month history is unavailable." />, "12-month history is unavailable"],
     [<TreeShrubMixSheet colors={{}} card={{ serviceId: "v", products: [{ id: "palm", name: "LESCO 8-0-12", verdict: "ok" }], protocol: { procedure: { fieldGuide: { products: {}, mixRates: [] } }, addons: [] }, treeShrubPlan: palms }}><p /></TreeShrubMixSheet>, skip],
-    [pest(null), "Skip Taurus: yearly count unavailable."],
+    [pest(null), "Skip Navigator and Taurus: yearly count unavailable."],
   ];
   for (const [screen, unread] of screens) expect(textWith(false, screen)).toContain(unread);
   expect(["Merit 2F: bed area needed to check the yearly limit.", "Merit 2F: enter the amount in fl oz so the yearly limit can be checked.", "IRAC 4A rotation check unavailable — verify before applying", "Merit 2F left this year: 3 fl oz of 10 (2 earlier applications not counted)"].every(isUnread)).toBe(true);

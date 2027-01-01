@@ -74,7 +74,7 @@ function mockRequest({ undoSend, lane = null, stagedResponse = null, wrapUp = fa
         ok: true,
         eligible: true,
         reportFlow: true,
-        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
+        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
         ...(lane ? { lane } : {}),
         service: lane ? { ...REGULAR, serviceType: 'Monthly Mosquito Control Service', serviceKey: 'mosquito_control' } : REGULAR,
         products: CATALOG,

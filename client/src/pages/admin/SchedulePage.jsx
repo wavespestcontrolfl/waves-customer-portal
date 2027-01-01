@@ -13247,7 +13247,7 @@ export function CompletionPanel({
   }, [isRegularPestVisit, areasServiced, selectedProducts]);
   // Default pest tank mix (owner ruling 2026-09-26, supersedes 2026-08-29):
   // recurring general-pest, one-time pest, and pest re-service completions
-  // open with Taurus SC + LESCO Crosscheck Plus + the LESCO 90/10 Nonionic
+  // open with Navigator SC + LESCO Crosscheck Plus + the LESCO 90/10 Nonionic
   // Surfactant already on the Products list, totals prefilled
   // (4 oz / 4 oz / 0.25 oz, marked manual so a rate/area edit can't
   // recompute them). Seeds ONCE per panel open, only into an empty list —
@@ -13256,7 +13256,7 @@ export function CompletionPanel({
   // ignore the untouched seed (merely opening the panel must not mint a
   // restore-prompt draft). "Completed" only, and each row is flagged
   // pestDefaultMixProduct (Codex r3 P1, PR #5049) — picking inspection_only
-  // / customer_declined after this seeds must not leave Taurus/Crosscheck/LESCO
+  // / customer_declined after this seeds must not leave Navigator/Crosscheck/LESCO
   // selected: the outcome-driven clearing effect below removes rows this
   // flag names and re-arms the seed for a return to "completed", exactly
   // like protocolDefaultProduct's own clearing.
@@ -13274,9 +13274,9 @@ export function CompletionPanel({
   // outcome goes declined → completed).
   const [protocolCompletionDefaultsRemovedIds, setProtocolCompletionDefaultsRemovedIds] = useState([]);
   // The server's protocol/default-products answer, read once per visit. It also
-  // carries Taurus SC's yearly label answer for this home: the pest
+  // carries the foundation spray's yearly label answer for this home: the pest
   // mix seed waits for the answer to settle (a failure settles it too, with the
-  // count unknown, so Taurus stays off the mix; nothing blocks the close-out).
+  // count unknown, so the foundation spray stays off the mix; nothing blocks the close-out).
   const [protocolCompletionDefaults, setProtocolCompletionDefaults] = useState(null);
   // A confirmed no-card visit (owner pick D18): the actions read's noProtocol or the defaults read's no_protocol, whichever
   // answers. It is inspection only: the note in place of the action picker, no house mix, no card action at submit. One
@@ -18874,7 +18874,7 @@ export function CompletionPanel({
         onReload={() => setLawnPlanReloadKey(key => key + 1)} />
         : null
   );
-  // Taurus SC's yearly label limit at this home, shown in both layouts. Warns only, never blocks the save.
+  // The yearly Navigator and Taurus limit at this home, shown in both layouts. Warns only, never blocks the save.
   // Subterranean termite visits are governed by the separate termite label section, not the exterior perimeter pest cap.
   const mixNotes = [quietLimit(taurusYearlyNote(taurusYearly, selectedProducts, {
     mixVisit: isRegularPestVisit && protocolCompletionDefaultsSettled,

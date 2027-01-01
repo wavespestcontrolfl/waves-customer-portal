@@ -4346,6 +4346,14 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     expect(taurusCalc).toMatchObject({ rateSource: 'protocol', amount: 3.2, amountMax: null, unit: 'fl_oz' });
     expect(taurusCalc.warnings.join(' ')).toContain('2 qt per 160 linear ft');
 
+    // Navigator takes its place on the visit once it is in stock (owner 2027-01-01), at the same dose.
+    const navigator = { ...taurus, id: 'navigator', name: 'Navigator SC', epa_reg_number: '93182-23', inventory_on_hand: 78, inventory_unit: 'fl_oz' };
+    const pestFacts = { serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly', serviceCategory: 'pest_control', scheduledDate: '2028-03-10' };
+    const foundation = (stock) => jobCard.resolveVisitLines({ facts: pestFacts, protocols: require('../config/protocols.json'), catalog: [taurus, { ...navigator, inventory_on_hand: stock }], dbh: pestDb, deps: {} })
+      .then(({ procedure }) => procedure.mixRates.filter(({ productId }) => productId).map(({ productId, perGallon }) => [productId, perGallon.amount]));
+    expect(await foundation(78)).toEqual([['navigator', 0.8]]);
+    expect(await foundation(0)).toEqual([['taurus', 0.8]]);
+
     // Multi-use products keep spray-volume limits scoped to each use: DiPel's shrub-and-bed 50 gal/acre minimum does not warn on its foliar tree dilution,
     // and TriStar's three labeled uses render separately so only Whitefly/soft scale enforces the 3.5 gal/1,000 max.
     const dipel = { id: 'dipel', name: 'DiPel PRO DF', epa_reg_number: '73049-39', default_rate: '0.08-0.16', default_unit: 'oz/gal', label_verified_at: '2027-12-01', active: true };
@@ -4754,7 +4762,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     });
     const taurusConflict100 = await jobCard.mixForProduct('taurus', 100, { serviceId: 'svc27', dbh: taurusConflictDb, deps: { buildPlan: jest.fn() }, now: new Date('2028-03-10T15:00:00Z') });
     expect(taurusConflict100.serviceAmounts).toEqual([
-      expect.objectContaining({ service: 'Quarterly Pest Control', amount: 40, ratePerGallon: { lo: 0.4, hi: 0.4, unit: 'fl_oz' } }),
+      expect.objectContaining({ service: 'Quarterly Pest Control', amount: 80, ratePerGallon: { lo: 0.8, hi: 0.8, unit: 'fl_oz' } }),
       expect.objectContaining({ service: 'Termite Liquid Trench & Rod', amount: 78, basis: 'tank_table', tankTableOverride: true, ratePerGallon: null }),
     ]);
     expect(taurusConflict100.warnings.join(' ')).toContain('Termite Liquid Trench & Rod: Label tank table: 78 fl oz for a 100 gal tank');

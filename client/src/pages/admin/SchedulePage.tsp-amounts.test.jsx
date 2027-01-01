@@ -95,7 +95,7 @@ beforeEach(() => {
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 1024 });
   vi.stubGlobal('scrollTo', vi.fn());
   vi.stubGlobal('alert', vi.fn());
-  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ customer: {}, actions: [], available: false, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 } }) })));
+  vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ customer: {}, actions: [], available: false, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 } }) })));
 });
 
 afterEach(() => {
@@ -170,7 +170,7 @@ describe('tsp on the pest house seed', () => {
 
     // A bare oz may be a dry weight, so 4 oz does not become 24 tsp: the
     // seed is withdrawn for the tech to enter, never kept as "4 tsp".
-    expect(row('Taurus SC').total.value).toBe('0.3');
+    expect(row('Taurus SC').total.value).toBe('0.6');
     set(row('Taurus SC').amountUnit, 'tsp');
     expect(row('Taurus SC').total.value).toBe('');
     set(row('Taurus SC').amountUnit, 'oz');
@@ -192,7 +192,7 @@ describe('the pest house seed after the Job tab', () => {
     try {
       await mount(PEST_VISIT, HOUSE_MIX);
       await waitFor(() => expect(document.querySelectorAll('input[placeholder="Total"]')).toHaveLength(3));
-      expect(HOUSE_MIX.map((product) => row(product.name).total.value)).toEqual(['0.5', '2.187', '0.218']);
+      expect(HOUSE_MIX.map((product) => row(product.name).total.value)).toEqual(['1', '2.187', '0.218']);
     } finally { shownFeetByStop.clear(); }
   });
 });

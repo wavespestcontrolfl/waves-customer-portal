@@ -85,15 +85,16 @@ test('a planned amount is cut and never rounded up, and nothing is said in mL', 
 });
 
 test.each([
-  ['the yearly limit is used up', { eligible: false, count: 4 }, 'Skip today. This home has had its yearly limit'],
-  ['the yearly count could not be read', null, 'Skip today. The yearly count for this home could not be read'],
-])('Taurus has no amount when %s', async (_case, taurusYearly, text) => {
+  ['the yearly limit is used up', 'Navigator SC', { eligible: false, eligibleHigh: false, count: 2 }, 'Skip today. This home has had its yearly limit'],
+  ['only a weaker application would fit', 'Taurus SC', { eligible: true, eligibleHigh: false, count: 3 }, 'Skip today. This home has had its yearly limit'],
+  ['the yearly count could not be read', 'Navigator SC', null, 'Skip today. The yearly count for this home could not be read'],
+])('the foundation spray has no amount when %s', async (_case, name, taurusYearly, text) => {
   const sheet = await sheetOf(card({
-    pestSizing: { taurusYearly }, products: [{ id: 't', name: 'Taurus SC' }],
-    protocol: { procedure: { mixRates: [row('t', { perGallon: { amount: 0.4, unit: 'fl oz' } })] }, addons: [] },
+    pestSizing: { taurusYearly }, products: [{ id: 't', name }],
+    protocol: { procedure: { mixRates: [row('t', { perGallon: { amount: 0.8, unit: 'fl oz' } })] }, addons: [] },
   }));
   expect(sheet.products[0].amounts).toEqual([text]);
-  expect(JSON.stringify(sheet)).not.toContain('0.4');
+  expect(JSON.stringify(sheet)).not.toContain('0.8');
 });
 
 test('every line a protocol row has comes along, tied to its place when a product has several', async () => {

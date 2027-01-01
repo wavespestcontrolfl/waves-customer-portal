@@ -4298,7 +4298,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     // /complete takes a pest visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a pest visit.
     const stockAdvisory = isPestStockAdvisoryCompletion({ service_type: ctx.service?.serviceType });
-    // Taurus SC's yearly label limit at this home (from the compliance ledger): whether another 0.03% application fits, so the house mix can leave it out.
+    // The yearly Navigator and Taurus limit at this home (from the compliance ledger): whether another 0.06% application fits, so the house mix can leave it out.
     // Unknown (no key) leaves Taurus off the house mix; the count never blocks the sheet.
     const taurusYearly = await require('../services/taurus-yearly-count').taurusYearlyCount({
       id: ctx.service?.id, customer_id: ctx.service?.customerId, property_id: ctx.service?.propertyId,

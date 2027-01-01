@@ -102,7 +102,7 @@ const PEST_PRODUCTS = [
 ];
 const PEST_VISIT = { ...VISIT, serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly', isRecurring: true };
 const PEST = {
-  '/pest-recap/context': { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, reportFlow: true, service: PEST_VISIT, products: PEST_PRODUCTS },
+  '/pest-recap/context': { ok: true, eligible: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, reportFlow: true, service: PEST_VISIT, products: PEST_PRODUCTS },
   '/tech-rating-allowed': { allowed: true, firstVisit: false, scaleLabels: null }, '/tech-tips': { available: false }, '/blog-posts': { available: false, posts: [] },
   '/treatment-zone': { enabled: true, treatmentZone: null },
   '/generate-report': { report: "WHAT WE FOUND\nAnts.\n\nWHAT WE DID AND WHY\nWe treated.\n\nWHAT TO EXPECT\nFewer.\n\nWHAT'S NEXT\nWipe." },

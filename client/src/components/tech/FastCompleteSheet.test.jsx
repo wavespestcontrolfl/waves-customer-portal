@@ -43,7 +43,7 @@ function makeRequest({ rating = { allowed: true, scaleLabels: null }, service = 
         products,
         existingRecord: null,
         // Room under the yearly Taurus label limit, so the house mix keeps Taurus.
-        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 },
+        taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 },
       };
     }
     if (path.endsWith('/tech-rating-allowed')) return rating;
@@ -65,7 +65,7 @@ describe('FastCompleteSheet', () => {
 
     await screen.findByRole('button', { name: 'Taurus SC — How much?' });
     sprayBothTanks();
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.3 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 2 gal · 1.25 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2 gal · 0.13 fl oz' })).toBeTruthy();
   });
@@ -134,7 +134,7 @@ describe('FastCompleteSheet', () => {
     const body = JSON.parse(request.calls.find((c) => c.path.endsWith('/complete')).options.body);
     const taurus = body.products.find((p) => p.productId === 'taurus');
     expect(taurus).toMatchObject({ applicationMethod: 'perimeter_spray', areaValue: 140, areaUnit: 'linear_ft', applicationArea: 'Outside' });
-    expect(taurus).toMatchObject({ rate: 0.4, rateUnit: 'fl_oz/gal', amountUnit: 'fl_oz' });
+    expect(taurus).toMatchObject({ rate: 0.8, rateUnit: 'fl_oz/gal', amountUnit: 'fl_oz' });
     expect(taurus.targets).toEqual(['Ants', 'Palmetto bugs']);
     expect(body.products.map((p) => p.productId).sort()).toEqual(['surfactant', 'talstar', 'taurus']);
   }, 15000);
@@ -178,11 +178,11 @@ describe('FastCompleteSheet', () => {
     const taurus = body.products.find((p) => p.productId === 'taurus');
     // The unit follows the method, as the full form's resolver seeds it: at
     // spot treatment Taurus's per-basis label (fl oz/gal) records fl oz.
-    expect(taurus).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
+    expect(taurus).toMatchObject({ totalAmount: 0.6, amountUnit: 'fl_oz', applicationMethod: 'spot_treatment' });
     // The rate is resolved at the method actually sent, in the label's own
-    // unit; the house Taurus row is the house mix's concentration (1.6 fl oz
-    // in 4 gal = 0.4 fl oz/gal), not the label band's low end.
-    expect(taurus).toMatchObject({ rate: 0.4, rateUnit: 'fl_oz/gal' });
+    // unit; the house Taurus row is the house mix's concentration
+    // (0.8 fl oz/gal), not the label band's low end.
+    expect(taurus).toMatchObject({ rate: 0.8, rateUnit: 'fl_oz/gal' });
     expect(body.expectedVisit).toEqual({
       customerId: 'cust-1', propertyId: 'prop-1', catalogServiceId: 'cat-1',
       serviceType: 'Pest Control Re-Service', scheduledDate: '2026-09-26', address: { line1: '123 Main St' },
