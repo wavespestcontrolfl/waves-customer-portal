@@ -12,6 +12,7 @@ const { neutralizeHomeTokens, hasHomeToken } = require('../services/pest-insider
 const { SPECIES } = require('../services/pest-insider/plan');
 const { cardFor } = require('../services/pest-insider/cards');
 const { POSTS, POST_URLS, postUrl } = require('../services/pest-insider/posts');
+const { checkFor, offerFor, shareHref } = require('../services/pest-insider/actions');
 const { heroFor } = require('../services/pest-insider/heroes');
 const { partPictureForFact } = require('../services/pest-insider/parts');
 const { factById } = require('../services/pest-insider/facts');
@@ -42,6 +43,9 @@ const leadFor = (factId) => ({ ...BASE.lead, postUrl: postUrl(factId), factId })
 // The same, under the fact's own title as the headline, as buildIssue sends it.
 const titledLead = (factId) => ({ ...leadFor(factId), headline: factById(factId).title });
 
+// One Waves badge before "What's this?", and one before each optional section the fact has.
+const dividersFor = (id) => [DIVIDER, checkFor(id) && DIVIDER, offerFor(factById(id).service) && DIVIDER].filter(Boolean);
+
 describe('renderIssue', () => {
   test('lead and identifier blocks render with absolute site links', () => {
     const r = renderIssue(BASE);
@@ -53,17 +57,21 @@ describe('renderIssue', () => {
     expect(r.html_body).toContain('>The CDC says eggs survive 8 months.</p>');
     expect(r.html_body).toContain('>They stick to container walls.</p>');
     expect(r.html_body).toContain('href="https://www.wavespestcontrol.com/pest-identifier/aedes-mosquito/"');
-    expect(r.html_body).toContain('href="https://www.wavespestcontrol.com/pest-identifier/"');
+    expect(r.html_body).toContain('href="mailto:contact@wavespestcontrol.com?subject=What%20is%20this%3F"');
     expect(r.text_body).toContain('https://www.wavespestcontrol.com/pest-identifier/aedes-mosquito/');
     // the lead links its reviewed post, after the lead sentences
     expect(r.html_body).toContain(`>${POST_LINK_TEXT}</a>`);
     expect(r.text_body).toContain(`container walls.\n\n${POST_LINK_TEXT}: ${POST}\n`);
     // A forwarded copy would carry the subscriber's own unsubscribe link (pre-push round 11).
     for (const part of [r.html_body, r.text_body]) expect(part).not.toMatch(/forward/i);
-    // Links: the post (its text link) and the identifier pages, nothing else.
+    // Links: the post (its text link), its share link, the photo reply and the species page, nothing else.
     const hrefs = [...r.html_body.matchAll(/href="([^"]+)"/g)].map((m) => m[1]);
     expect(hrefs.filter((h) => h === POST)).toHaveLength(1);
-    hrefs.filter((h) => h !== POST).forEach((h) => expect(h).toMatch(/^https:\/\/www\.wavespestcontrol\.com\/pest-identifier\//));
+    expect(hrefs.filter((h) => h !== POST)).toEqual([
+      escapeHtml(shareHref(BASE.lead.headline, POST)),
+      'https://www.wavespestcontrol.com/pest-identifier/aedes-mosquito/',
+      'mailto:contact@wavespestcontrol.com?subject=What%20is%20this%3F',
+    ]);
     // Pictures: with no lead fact, only the Waves badge (no top picture, no card).
     expect(imgSrcs(r.html_body)).toEqual([DIVIDER]);
     // With the lead fact: its top picture, linked to the post too, then its
@@ -72,7 +80,7 @@ describe('renderIssue', () => {
     for (const id of Object.keys(POSTS)) {
       const [hero, card] = [heroFor(id), cardFor(id)];
       const issue = renderIssue({ ...BASE, lead: titledLead(id) });
-      expect([id, imgSrcs(issue.html_body)]).toEqual([id, [hero.url, hero.gifUrl, card.url, card.gifUrl, partPictureForFact(id)?.url, DIVIDER].filter(Boolean)]);
+      expect([id, imgSrcs(issue.html_body)]).toEqual([id, [hero.url, hero.gifUrl, card.url, card.gifUrl, partPictureForFact(id)?.url, ...dividersFor(id)].filter(Boolean)]);
       expect([id, [...issue.html_body.matchAll(/href="([^"]+)"/g)].filter((m) => m[1] === postUrl(id)).length]).toEqual([id, 2]);
     }
   });
@@ -121,10 +129,10 @@ describe('renderIssue', () => {
       expect([id, [...r.html_body.matchAll(/<source [^>]*>/g)].map((m) => m[0])])
         .toEqual([id, [hero, card].filter((p) => p.gifUrl).map((p) => `<source srcset="${p.url}" media="(prefers-reduced-motion: reduce)" />`)]);
       // a mail app that reads no Outlook comment shows the GIFs
-      expect([id, imgSrcs(r.html_body.replace(/<!--[\s\S]*?-->/g, ''))]).toEqual([id, [hero.gifUrl || hero.url, card.gifUrl || card.url, partPictureForFact(id)?.url, DIVIDER].filter(Boolean)]);
+      expect([id, imgSrcs(r.html_body.replace(/<!--[\s\S]*?-->/g, ''))]).toEqual([id, [hero.gifUrl || hero.url, card.gifUrl || card.url, partPictureForFact(id)?.url, ...dividersFor(id)].filter(Boolean)]);
       // classic Outlook shows what [if mso] holds and skips what [if !mso] holds: the stills
       const outlook = r.html_body.replace(/<!--\[if mso\]>([\s\S]*?)<!\[endif\]-->/g, '$1').replace(/<!--\[if !mso\]><!-->[\s\S]*?<!--<!\[endif\]-->/g, '');
-      expect([id, imgSrcs(outlook)]).toEqual([id, [hero.url, card.url, partPictureForFact(id)?.url, DIVIDER].filter(Boolean)]);
+      expect([id, imgSrcs(outlook)]).toEqual([id, [hero.url, card.url, partPictureForFact(id)?.url, ...dividersFor(id)].filter(Boolean)]);
     }
   });
 
@@ -417,7 +425,7 @@ describe('renderIssue', () => {
   test('a species slug that is not a plain slug gets no page link', () => {
     const r = renderIssue({ ...BASE, idItem: { ...BASE.idItem, species: { slug: '../admin', name: 'X' } } });
     expect(r.html_body).not.toContain('/admin');
-    expect(r.html_body).toContain('href="https://www.wavespestcontrol.com/pest-identifier/"');
+    expect(r.html_body).not.toContain('/pest-identifier/');
   });
 
   test('the body is dark-mode aware like the other newsletter bodies', () => {
