@@ -33,7 +33,8 @@ function provenDelivered(variants, { min, max }) {
 function withShipping(snapshot) {
   const { variants = [], deliveredText } = snapshot;
   const range = rangeOf(deliveredText);
-  const isWhole = range && variants.every(({ freight, availabilityRaw }) => ['0', '1'].includes(freight) && availabilityRaw === 'InStock');
+  // Every size of the page (`of` is how many it has) must be read and in stock: one left out could be the lowest or the highest.
+  const isWhole = range && variants.length > 0 && variants.every(({ freight, availabilityRaw, of }) => ['0', '1'].includes(freight) && availabilityRaw === 'InStock' && of === variants.length);
   const delivered = isWhole ? provenDelivered(variants, range) : new Map();
   const dearest = [...variants].sort((a, b) => b.price - a.price)[0];
   const guess = isWhole && dearest.freight === '0' && range.max >= dearest.price ? { amount: cents(range.max - dearest.price), basis: 'estimated', note: "the store's shipping for its dearest size" } : undefined;

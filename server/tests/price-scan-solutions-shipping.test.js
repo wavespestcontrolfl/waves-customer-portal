@@ -5,7 +5,7 @@ const { rankCandidates } = require('../services/price-scan/compare');
 const { knownIn } = require('../services/price-scan/google-sellers');
 
 const size = (label, price, freight, more = {}) => ({ size: label, price, freight, availabilityRaw: 'InStock', ...more });
-const page = (min, max, ...variants) => ({ title: 'Zorvex', deliveredText: `$98.00 | Min : ${min} - Max : ${max}`, variants });
+const page = (min, max, ...variants) => ({ title: 'Zorvex', deliveredText: `$98.00 | Min : ${min} - Max : ${max}`, variants: variants.map((one) => ({ of: variants.length, ...one })) });
 const shipping = (...args) => withShipping(page(...args)).variants.map((one) => one.shipping && [one.shipping.amount, one.shipping.basis]);
 const DEMAND = [size('0.8 Ounce', 5.56, '0'), size('32 Ounce', 96.56, '0'), size('8 Ounce', 33.63, '0')];
 
@@ -27,6 +27,10 @@ describe('shipping on a Solutions page', () => {
     expect(withShipping({ variants: [size('1 Pound', 8.41, '0')] }).variants[0].shipping).toBeUndefined();
     expect(shipping('9', '9', size('1 Pound', 8.41, undefined))).toEqual([undefined]);
     expect(withShipping({ title: 'x' }).variants).toEqual([]);
+  });
+  test('a range with no size read, or not every size, proves nothing and the page is still read', () => {
+    expect(withShipping(page('9.18', '103.56')).variants).toEqual([]);
+    expect(shipping('9.18', '103.56', { ...DEMAND[0], of: 3 }, { ...DEMAND[2], of: 3 })).toEqual([undefined, undefined]);
   });
   test('reaches the delivered price that is compared, for our size and the others', () => {
     const snapshot = withShipping(page('9.18', '103.56', ...DEMAND));

@@ -177,7 +177,7 @@ function collectSnapshot(sel) {
         const size = magentoSizeOf(cfg, pid);
         if (price == null || size == null || !String(size).trim()) return null;
         const salable = salableOf(cfg, pid);
-        return { size: String(size), price: Number(price), availabilityRaw: salable == null ? null : (salable ? 'InStock' : 'OutOfStock'), freight: op.freight };
+        return { size: String(size), price: Number(price), availabilityRaw: salable == null ? null : (salable ? 'InStock' : 'OutOfStock'), freight: op.freight, of: Object.keys(cfg.optionPrices).length };
       }).filter(Boolean) : [];
       if (out.length) return out;
     }
