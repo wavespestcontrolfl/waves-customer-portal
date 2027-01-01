@@ -134,6 +134,35 @@ postgres('a technician is out, and two of the jobs are linked', () => {
     expect(await takers(pest)).toEqual([taker === first ? second : first]);
   });
 
+  test('unlinked while the move was being worked out: the job is not put on top of the other', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '08:00', window_end: '09:00' });
+    const rebooker = require('../services/rebooker');
+    const move = rebooker.reschedule.bind(rebooker);
+    let moves = 0;
+    const spy = jest.spyOn(rebooker, 'reschedule').mockImplementation(async (...args) => {
+      moves += 1;
+      if (moves === 2) await trx('linked_day_choices').insert({ scheduled_service_id: lawn.id, service_date: day, linked: false, unlinked: true });
+      return move(...args);
+    });
+    expect((await run()).moved).toHaveLength(1);
+    spy.mockRestore();
+    const [a, b] = await takers(lawn, pest);
+    expect([a, b].filter((id) => id === out)).toHaveLength(1);
+    await require('../services/tech-out-auto-move').autoAssignTechDay({ technicianId: out, date: day, actorId: null });
+    expect(new Set(await takers(lawn, pest))).toEqual(new Set([first, second]));
+  });
+
+  test('two hours apart: the other still goes to the technician who took the first', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '10:00', window_end: '11:00', status: 'pending' });
+    const block = await visit('Mosquito', '08:00', first, await customer());
+    await run();
+    expect(await takers(lawn)).toEqual([second]);
+    await trx('scheduled_services').where({ id: block.id }).del();
+    await trx('scheduled_services').where({ id: pest.id }).update({ status: 'confirmed' });
+    await require('../services/tech-out-auto-move').autoAssignTechDay({ technicianId: out, date: day, actorId: null });
+    expect(await takers(pest)).toEqual([second]);
+  });
+
   test('a linked job does not read the crew again', async () => {
     const reads = [];
     const note = ({ sql }) => { if (/^select "technicians"."id", "technicians"."name" from "technicians"/.test(sql)) reads.push(sql); };

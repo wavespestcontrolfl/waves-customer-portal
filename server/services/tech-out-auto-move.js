@@ -72,23 +72,24 @@ const MAX_MOVE_ATTEMPTS = 3;
  * technician. `taker`: who has one already, from its card (a first move ends the link by technician) or from the office's Link.
  * A failed read places the stop on its own, as before.
  */
-async function goesWith(stop, absentTechId, linkedWith) {
+async function goesWith(stop, absentTechId, conn = db) {
+  const { linkedWith } = stop;
   // The jobs its card remembers, while they are still one visit with it: on the technician who took them, at the same home
   // within two hours, and nobody unlinked one since. Linked by hand, openLinkedJobs finds them itself.
   const remembered = async () => {
     if (!linkedWith) return [];
-    const rows = await db('scheduled_services as job').leftJoin('linked_day_choices as said', 'said.scheduled_service_id', 'job.id')
+    const rows = await conn('scheduled_services as job').leftJoin('linked_day_choices as said', 'said.scheduled_service_id', 'job.id')
       .whereIn('job.id', [stop.id, ...linkedWith.job_ids]).where({ 'job.customer_id': stop.customer_id, 'job.scheduled_date': stop.scheduled_date })
       .whereNotIn('job.status', FIT_EXCLUDE_STATUSES).whereRaw('said.unlinked IS NOT TRUE')
       .select('job.id', 'job.technician_id', 'job.property_id', 'job.window_start');
     const own = rows.find((job) => job.id === stop.id);
     return rows.filter((job) => own?.property_id && job.property_id === own.property_id && job.technician_id === linkedWith.technician_id
-      && Math.abs(timeToMinutes(job.window_start) - timeToMinutes(own.window_start)) < 120);
+      && Math.abs(timeToMinutes(job.window_start) - timeToMinutes(own.window_start)) <= 120);
   };
   const alone = { ids: [], waiting: [], taker: null };
   if (!linkedVisitsTogetherLive()) return alone;
   try {
-    const mates = (await require('./linked-visits-cancel').openLinkedJobs(db, stop.id)).filter((job) => String(job.id) !== String(stop.id));
+    const mates = (await require('./linked-visits-cancel').openLinkedJobs(conn, stop.id)).filter((job) => String(job.id) !== String(stop.id));
     const waiting = mates.filter((job) => String(job.technician_id) === String(absentTechId)).map((job) => job.id);
     const taken = [...mates.filter((job) => job.technician_id && !waiting.includes(job.id)), ...await remembered()];
     return { ids: [...new Set([...mates, ...taken].map((job) => job.id))], waiting, taker: taken[0]?.technician_id || null };
@@ -345,6 +346,7 @@ async function annotateAttempt(alertId, reason, stillParked = null) {
 }
 
 const NO_FIT = 'TECH_OUT_AUTO_MOVE_NO_FIT';
+const LINKS_CHANGED = 'TECH_OUT_LINKED_JOBS_CHANGED';
 
 /**
  * The receiving technician, re-checked inside the mover's own transaction
@@ -394,8 +396,15 @@ const COMPLETION_IN_FLIGHT = 'TECH_OUT_COMPLETION_IN_FLIGHT';
  * only other lock is the ABSENT tech-day fence, which the mover does not
  * take), so the wait cannot cycle.
  */
-function makeStillParkedGuard({ alertId, absentTechId, date, stopId, toTechId, actorId, linkedIds = [] }) {
+function makeStillParkedGuard({ alertId, absentTechId, date, stop, toTechId, actorId }) {
+  const { id: stopId, linkedIds = [] } = stop;
   return async (trx) => {
+    // The linked jobs are left out of every clash check below, so each must still be linked now: one unlinked or moved since
+    // it was read counts again. Changed after this read is the same as changed after the move.
+    if (linkedIds.length) {
+      const { ids } = await goesWith(stop, absentTechId, trx);
+      if (!linkedIds.every((id) => ids.includes(id))) throw Object.assign(new Error('The linked jobs changed'), { statusCode: 409, code: LINKS_CHANGED });
+    }
     // A completion already claimed this visit (the claim touches none of the
     // expect-pinned fields, and the single-row mover has no claim guard):
     // reassigning it now would let the completion finish under the old tech.
@@ -663,7 +672,7 @@ async function attemptMoves({ alertId, actorId, stop, date, absentTechId, window
           },
           moveGuard: makeMoveGuard(stop, date),
           beforeMove: makeStillParkedGuard({
-            alertId, absentTechId, date, stopId: stop.id, toTechId: candidate.tech.id, actorId, linkedIds: stop.linkedIds,
+            alertId, absentTechId, date, stop, toTechId: candidate.tech.id, actorId,
           }),
         },
       );
@@ -675,7 +684,7 @@ async function attemptMoves({ alertId, actorId, stop, date, absentTechId, window
       // it and closes a now-stale card (a racing manual reassignment).
       if (err && (err.statusCode === 409 || err.status === 409) && !err.code) break;
       // Same answer for every candidate: stop and let the next run re-read.
-      if (err && (err.code === 'VISIT_MEMBERSHIP_CHANGED' || err.code === COMPLETION_IN_FLIGHT)) break;
+      if (['VISIT_MEMBERSHIP_CHANGED', COMPLETION_IN_FLIGHT, LINKS_CHANGED].includes(err?.code)) break;
       continue;
     }
     // Committed (stop + alert). The board broadcast is best-effort.
@@ -716,8 +725,8 @@ async function autoAssignParkedAlert({ alertId, actorId, qualityDates = null } =
   const loaded = await loadMovableStop(alertId);
   if (loaded.done) return loaded.done;
   const { date, absentTechId } = loaded;
-  const linked = await goesWith(loaded.stop, absentTechId, loaded.linkedWith);
-  const stop = { ...loaded.stop, linkedIds: linked.ids };
+  const linked = await goesWith({ ...loaded.stop, linkedWith: loaded.linkedWith }, absentTechId);
+  const stop = { ...loaded.stop, linkedWith: loaded.linkedWith, linkedIds: linked.ids };
 
   // The mover's commit probe, read-only and with the SAME options the move
   // passes below: selection never certifies a move the commit would refuse.
