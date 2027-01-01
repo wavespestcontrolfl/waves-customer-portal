@@ -89,7 +89,7 @@ const SERVICES = [
   // A check resets the traps that are there. The pea of bait on each is not on file as an amount.
   { key: 'rodent_trap_check', plan: 'Extra check', booked: 'Rodent Trap Check - Additional', services: { rodentTrapping: {} }, priceOf: ([line]) => line.additionalCheckPrice, products: () => [] },
   // The quote has its bleach, gloves and odor treatment as one sum.
-  { key: 'dead_rodent', size: 'easy to reach', booked: 'Dead Rodent Removal', services: { deadAnimalRemoval: { tier: 'reachable' } }, products: () => [], supplies: ({ costs }) => costs.material },
+  { key: 'dead_rodent', size: 'easy to reach', booked: 'Dead Rodent Removal', services: { deadAnimalRemoval: { tier: 'reachable' } }, products: () => [], supplies: ({ costs }) => costs.material, minutesOn: (line) => [line.durationMin] },
   { key: 'bed_bug', size: '1 room, 2 visits', booked: 'Bed Bug Treatment Service', services: { bedBug: { method: 'CHEMICAL', rooms: 1, severity: 'light', prepStatus: 'ready', occupancyType: 'singleFamily' } },
     list: 'Bed Bug Treatment', trips: 2, minutesOn: (line) => [line.estimatedOnSiteMinutes, 30] },
   { key: 'termite_foam', size: 'up to 5 holes', booked: 'Termite Foam Service', services: { foam: { points: 5 } }, products: foamProducts, minutesOn: (line) => [line.estimatedOnSiteMinutes] },

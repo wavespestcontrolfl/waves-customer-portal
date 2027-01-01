@@ -407,6 +407,9 @@ postgres('planned margins (live Postgres)', () => {
 
   it('plans a dead rodent within reach with the supplies of the quote, and nothing while it is not sold', async () => {
     expect(await plan('dead_rodent')).toMatchObject({ items: [], should: { price: 199, minutes: 45, products: 12 } });
+    await withSetting(RODENT.deadAnimalRemoval.reachable, 'durationMin', 90, async () => { // the office's own minutes, as the quote has them
+      expect((await plan('dead_rodent')).should).toMatchObject({ price: 199, minutes: 90 });
+    });
     process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false'; // the quote refuses it then
     const without = await plan('dead_rodent');
     expect(without).toMatchObject({ waiting: 'No price' });
