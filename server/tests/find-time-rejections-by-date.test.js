@@ -292,3 +292,25 @@ test('the picker road check off: no Google, no re-check', async () => {
     spy.mockRestore();
   }
 });
+
+// A read per day waits on the database; four weeks of them one after another took seconds. The first goes alone,
+// since it may geocode the visit's address for the rest.
+test.each([['arrival', ''], ['capacity', 'true']])('the %s finder reads the first route alone, then up to four at once', async (_name, gate) => {
+  const { loadArrivalRouteContext } = require('../services/scheduling/arrival-route');
+  process.env.GATE_SCHEDULING_CAPACITY = gate;
+  enumerateArrivalPlacements.mockReturnValue({ placements: [], evaluated: 0, rejections: {} });
+  evaluateArrivalPlacement.mockReturnValue({ feasible: false, reason: 'arrival_window' });
+  let open = 0;
+  const openAtStart = [];
+  loadArrivalRouteContext.mockImplementation(async ({ date }) => {
+    openAtStart.push(open);
+    open += 1;
+    await new Promise((resolve) => { setImmediate(resolve); });
+    open -= 1;
+    return { date, target: { id: 'candidate' }, rows: [] };
+  });
+  await findAvailableSlots({ ...BASE, dateFrom: ymd(30), dateTo: ymd(39) });
+  expect(openAtStart).toHaveLength(10);
+  expect(openAtStart.slice(0, 2)).toEqual([0, 0]);
+  expect(Math.max(...openAtStart)).toBe(3);
+});
