@@ -7457,6 +7457,41 @@ async function loadBatchCheckoutInvoices(serviceIds) {
   }
   return map;
 }
+// Customer-sent visit-prep photos chip (customer-visit-photos scope doc
+// §5.4 item 2, PR 3b) — dark unless visitPrepPhotosLive() (gate off
+// keeps the payload byte-identical: the field is omitted below, not
+// sent false). Codex r1 P2 on this PR: the day-view `services` array is
+// ALREADY filtered to live statuses (`.whereNotIn(... 'cancelled',
+// 'rescheduled')`), so grouping off it alone misses a HIDDEN member of
+// a frozen visit (e.g. a cancelled row a regroup left behind) that
+// still carries photos — that member's own stop would read false. This
+// resolves membership with its OWN batched query straight off
+// scheduled_services (every status), one extra query, never per-row:
+// for a row with a visit_id, its members are every scheduled_services
+// row sharing that visit_id with the SAME technician_id (null-safe —
+// two nulls match) AND the SAME calendar date (`dateOnlyString`, since
+// pg returns a DATE column as a JS Date), in ANY status, plus the row
+// itself. This is deliberately the SAME technician+date restriction PR
+// 3a's Visit Brief section uses (its own techStopMemberIds, Codex r1
+// P1 there) — a frozen visit can keep visit_id on a member dispatch
+// reassigned or moved to another day, and that member's photos belong
+// to someone ELSE's stop now; the chip and the brief must always agree
+// on who owns a photo. The ONE photo query then runs over the UNION of
+// every candidate id this membership query found (not just today's
+// `services` ids), so a hidden member's own photos are found too.
+async function loadCustomerSentPhotos(services) {
+  if (!services.length) return new Map();
+  const visitIds = [...new Set(services.map((s) => s.visit_id).filter(Boolean))];
+  const members = visitIds.length
+    ? await db('scheduled_services').whereIn('visit_id', visitIds).select('id', 'visit_id', 'technician_id', 'scheduled_date')
+    : [];
+  const ids = [...new Set([...services, ...members].map((row) => row.id))];
+  const withPhotos = new Set(await db('visit_prep_photos').whereIn('scheduled_service_id', ids).distinct('scheduled_service_id').pluck('scheduled_service_id'));
+  const stopOf = (row) => [row.visit_id, row.technician_id || '', dateOnlyString(row.scheduled_date)].join('|');
+  const stopsWithPhotos = new Set(members.filter((row) => withPhotos.has(row.id)).map(stopOf));
+  return new Map(services.map((s) => [s.id, withPhotos.has(s.id) || (Boolean(s.visit_id) && stopsWithPhotos.has(stopOf(s)))]));
+}
+
 // Requested-date rain chance (office point) + per-zone chances for the
 // zones actually on this day's board. Office and every zone resolve in
 // ONE parallel bounded wave — total added wait is capped by the bounded
@@ -7569,11 +7604,12 @@ router.get('/', async (req, res, next) => {
     const weatherReading = readDayWeather(date, [...new Set(forecastZoneById.values())].filter((z) => ZONE_COORDS[z]), rainOutlookPromise);
     // None of these reads needs another's answer, so they are made together: one after another they were most of the wait.
     const toldReading = readOfficeToldFields(req, services);
+    const prepPhotosLive = visitPrepPhotosLive();
     const [
       addonsByServiceId, lawnNameOf, projectCompletionContextByServiceId,
       // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
       { neighborhoodGateByVisit, gateWaypointByVisit, gateGuidanceByVisit, gateActionVisits },
-      deferredPrepayCustomerIds, gpsOnSite, activeHomesByCustomer,
+      deferredPrepayCustomerIds, gpsOnSite, activeHomesByCustomer, customerSentPhotosByServiceId,
     ] = await Promise.all([
       loadAddonsByServiceId(services.map((s) => s.id)), oneTimeLawnNamer(services), loadProjectCompletionContextByServiceId(services),
       require('../services/community-gates').loadDayGateContext(db, services, logger),
@@ -7586,6 +7622,7 @@ router.get('/', async (req, res, next) => {
       // access-code-capture.js#listForVisit: only active (non-completed/terminal)
       // visits in [yesterday..tomorrow] ET at the matching home receive them.
       loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id)),
+      prepPhotosLive ? loadCustomerSentPhotos(services) : null,
       require('../services/email-bounce-notice').markBouncedEmails(services),
       require('../services/property-sizing-sync').attachPropertySizing(db, services),
     ]);
@@ -7656,62 +7693,6 @@ router.get('/', async (req, res, next) => {
             .catch(() => { dayPointerLookupFailed = true; return []; });
           dayPointerByKey = new Map(profileRows.map((r) => [r.service_key, r.project_type]));
         }
-      }
-    }
-
-    // Customer-sent visit-prep photos chip (customer-visit-photos scope doc
-    // §5.4 item 2, PR 3b) — dark unless visitPrepPhotosLive() (gate off
-    // keeps the payload byte-identical: the field is omitted below, not
-    // sent false). Codex r1 P2 on this PR: the day-view `services` array is
-    // ALREADY filtered to live statuses (`.whereNotIn(... 'cancelled',
-    // 'rescheduled')`), so grouping off it alone misses a HIDDEN member of
-    // a frozen visit (e.g. a cancelled row a regroup left behind) that
-    // still carries photos — that member's own stop would read false. This
-    // resolves membership with its OWN batched query straight off
-    // scheduled_services (every status), one extra query, never per-row:
-    // for a row with a visit_id, its members are every scheduled_services
-    // row sharing that visit_id with the SAME technician_id (null-safe —
-    // two nulls match) AND the SAME calendar date (`dateOnlyString`, since
-    // pg returns a DATE column as a JS Date), in ANY status, plus the row
-    // itself. This is deliberately the SAME technician+date restriction PR
-    // 3a's Visit Brief section uses (its own techStopMemberIds, Codex r1
-    // P1 there) — a frozen visit can keep visit_id on a member dispatch
-    // reassigned or moved to another day, and that member's photos belong
-    // to someone ELSE's stop now; the chip and the brief must always agree
-    // on who owns a photo. The ONE photo query then runs over the UNION of
-    // every candidate id this membership query found (not just today's
-    // `services` ids), so a hidden member's own photos are found too.
-    const prepPhotosLive = visitPrepPhotosLive();
-    const customerSentPhotosByServiceId = new Map();
-    if (prepPhotosLive) {
-      const visitIds = [...new Set(services.map((s) => s.visit_id).filter(Boolean))];
-      const visitMemberRows = visitIds.length
-        ? await db('scheduled_services').whereIn('visit_id', visitIds)
-          .select('id', 'visit_id', 'technician_id', 'scheduled_date')
-        : [];
-      const candidatesByVisitId = new Map();
-      for (const row of visitMemberRows) {
-        if (!candidatesByVisitId.has(row.visit_id)) candidatesByVisitId.set(row.visit_id, []);
-        candidatesByVisitId.get(row.visit_id).push(row);
-      }
-      const allCandidateIds = new Set(services.map((s) => s.id));
-      for (const row of visitMemberRows) allCandidateIds.add(row.id);
-      const photoRows = allCandidateIds.size
-        ? await db('visit_prep_photos').whereIn('scheduled_service_id', [...allCandidateIds]).distinct('scheduled_service_id')
-        : [];
-      const serviceIdsWithPhotos = new Set(photoRows.map((r) => r.scheduled_service_id));
-      for (const s of services) {
-        let memberIds;
-        if (s.visit_id) {
-          const sDate = dateOnlyString(s.scheduled_date);
-          memberIds = (candidatesByVisitId.get(s.visit_id) || [])
-            .filter((c) => (c.technician_id || null) === (s.technician_id || null) && dateOnlyString(c.scheduled_date) === sDate)
-            .map((c) => c.id);
-          if (!memberIds.includes(s.id)) memberIds.push(s.id);
-        } else {
-          memberIds = [s.id];
-        }
-        customerSentPhotosByServiceId.set(s.id, memberIds.some((id) => serviceIdsWithPhotos.has(id)));
       }
     }
 
