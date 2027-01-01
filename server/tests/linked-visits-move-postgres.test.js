@@ -1042,8 +1042,9 @@ postgres('moving linked jobs together', () => {
       });
 
       test('it lands after the other jobs there, else before this one, else it is not offered', async () => {
-        await visit('Mosquito Control', '09:00', { technician_id: pest.technician_id, scheduled_date: day });
+        const between = await visit('Mosquito Control', '09:00', { technician_id: pest.technician_id, scheduled_date: day });
         expect((await behind(lawn))[0].bring).toMatchObject({ start: '10:00', end: '11:00' });
+        await update(between, { status: 'cancelled' });
         await update(lawn, { window_start: '12:00', window_end: '15:00' });
         expect((await behind(lawn))[0].bring).toMatchObject({ start: '11:00', end: '12:00' });
         await update(pest, { window_end: '12:00' });
