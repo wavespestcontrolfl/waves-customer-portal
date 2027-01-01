@@ -817,32 +817,45 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // What the pop-up shows: the balance their Billing tab already reads.
     expect((await call('GET', `/customers/${mine.customer_id}/credits`)).body.balance).toBe(200);
     const pay = (invoice, body = {}) => call('POST', `/invoices/${invoice.id}/apply-credit`, { amountDue: 120, ...body });
-    // Moved after the first look, just before the credit is taken.
+    // Moved just before the credit is taken.
     const Invoices = require('../services/invoice');
     const lock = Invoices.lockInvoiceOwnershipRows;
-    const moved = jest.spyOn(Invoices, 'lockInvoiceOwnershipRows').mockImplementationOnce((...args) => lock(...args)).mockImplementationOnce(async (...args) => { await giveAway(mine); return lock(...args); });
+    const moved = jest.spyOn(Invoices, 'lockInvoiceOwnershipRows').mockImplementationOnce(async (...args) => { await giveAway(mine); return lock(...args); });
     expect(await pay(mine)).toMatchObject({ status: 409 });
-    expect(moved).toHaveBeenCalledTimes(2);
+    expect(moved).toHaveBeenCalledTimes(1);
     moved.mockRestore();
     expect([await creditOf(mine), (await row('invoices', mine.id)).status]).toEqual([200, 'sent']);
     await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
     // The bill is not what their box showed.
     for (const amountDue of [100, undefined]) expect((await pay(mine, { amountDue })).status).toBe(409);
-    // With a card payment open, a refused tap leaves it open; one that cannot be ended names no Stripe id.
+    // The customer's open card payment is never ended by a technician's tap, and no answer names a Stripe id.
+    const openCard = { status: 409, body: { error: 'The customer has a card payment open on this invoice. Ask the office.' } };
+    const retire = jest.spyOn(require('../services/invoice-manual-payment'), 'retireOpenPaymentIntentBeforeSettlement');
     await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
-    expect((await pay(mine, { amountDue: 100 })).body.error).toMatch(/amount due changed/);
-    expect(await pay(mine)).toEqual({ status: 409, body: { error: 'A card payment is open on this invoice. Ask the office.' } });
+    expect(await pay(mine)).toEqual(openCard);
+    expect(retire).not.toHaveBeenCalled();
+    retire.mockRestore();
     await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
+    const [orphan] = await db('stripe_orphan_charges').insert({ invoice_id: mine.id, customer_id: mine.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 120, original_db_error: 'x' }).returning('id');
+    expect(await pay(mine)).toEqual(openCard);
+    await db('stripe_orphan_charges').where({ id: orphan.id }).del();
     // Waiving a setup fee is the office's.
     expect(await pay(mine, { note: 'Asked for it', waiveSetupFee: true })).toEqual({ status: 200, body: { ok: true, applied: 120, fully_covered: true, balance: 80 } });
     expect([await creditOf(mine), await row('invoices', mine.id)]).toMatchObject([80, { status: 'prepaid', setup_fee_waived: false }]);
     expect((await pay(mine)).status).toBe(409);
     expect(await creditOf(mine)).toBe(80);
+    // Two taps at once: one pays, the other is told so, and neither waits for the other.
+    const twice = await bill(me.id, {}, { account_credits: 300 });
+    const both = (await Promise.all([pay(twice), pay(twice)])).map(({ status }) => status).sort();
+    expect(both[0]).toBe(200);
+    expect(both[1]).toBeGreaterThanOrEqual(400);
+    expect(both[1]).toBeLessThan(500);
+    expect(await creditOf(twice)).toBe(180);
     // Not enough of it: nothing is taken.
     const short = await bill(me.id, {}, { account_credits: 50 });
     expect((await pay(short)).status).toBe(400);
     expect(await creditOf(short)).toBe(50);
-    expect(await bells(1)).toEqual([expect.stringMatching(/\$120\.00 account credit/)]);
+    expect(await bells(2)).toEqual([expect.stringMatching(/\$120\.00 account credit/), expect.stringMatching(/\$120\.00 account credit/)]);
     expect(sent).toEqual([]);
   });
 
@@ -856,6 +869,13 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect([await plansOf(mine), sent]).toEqual([[], []]);
     await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
     expect((await make({ totalBalance: 100 })).status).toBe(409);
+    expect((await make({ paymentAmount: 0.001 })).status).toBe(400);
+    // A reminder already going out asks for the whole bill.
+    const claimed = (at) => db('invoice_followup_sequences').where({ invoice_id: mine.id }).update({ touch_claimed_at: at });
+    await claimed(new Date());
+    expect((await make()).body.error).toMatch(/reminder for this invoice is going out/);
+    await claimed(null);
+    expect(await plansOf(mine)).toEqual([]);
     // A saved card is not theirs to name.
     const made = await make({ paymentMethodId: randomUUID(), notes: 'Paid monthly' });
     expect(made).toEqual({ status: 201, body: { ok: true, email: expect.objectContaining({ ok: true }) } });
@@ -877,6 +897,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('scheduled_services').where({ customer_id: mine.customer_id }).update({ technician_id: me.id });
     expect(await cancel({ paymentPlanId: saved.id, reason: 'x' })).toEqual({ status: 200, body: { ok: true } });
     expect((await plansOf(mine))[0].status).toBe('cancelled');
+    // Sent again: nothing more is saved, so nobody is told again.
+    expect((await cancel({ paymentPlanId: saved.id })).status).toBe(200);
     expect(await open()).toMatchObject({ can_edit: false, active_payment_plan: null });
     expect(await bells(2)).toHaveLength(2);
     expect(sent).toEqual(['email']);

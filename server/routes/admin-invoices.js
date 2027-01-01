@@ -25,7 +25,7 @@ const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
 const { techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
-const { techInvoiceAction } = require('../services/tech-credit-plans');
+const { techInvoiceAction, saved, retireForCaller } = require('../services/tech-credit-plans');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -3094,14 +3094,14 @@ router.post('/:id/send-receipt', billingAccess(customerOfInvoice), async (req, r
 const VALID_PAYMENT_PLAN_FREQUENCIES = ['weekly', 'biweekly', 'monthly'];
 
 function parsePositiveMoney(value, field) {
-  const amount = Number(value);
+  const amount = Math.round(Number(value) * 100) / 100;
   if (!Number.isFinite(amount) || amount <= 0) {
     const err = new Error(`${field} must be a positive amount`);
     err.statusCode = 400;
     err.isOperational = true;
     throw err;
   }
-  return Math.round(amount * 100) / 100;
+  return amount;
 }
 
 function parseDateOnly(value, field) {
@@ -3475,13 +3475,13 @@ router.post('/:id/apply-credit', billingAccess(customerOfInvoice), mayActOnInvoi
     // openPiId is re-checked under the row lock below (a PI stamped between
     // this triage and the lock means a concurrent /setup won the seam).
     const openPiId = invoice.stripe_payment_intent_id || null;
-    const openPi = await retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'applying credit' });
+    const openPi = await retireForCaller(req, invoice, { action: 'applying credit' });
     if (openPi) return res.status(openPi.status).json({ error: openPi.error });
 
     // ── Atomic credit draw-down + prepaid transition ──
     let outcome;
     try {
-      outcome = await db.transaction(async (trx) => {
+      outcome = saved(req, await db.transaction(async (trx) => {
         await heldForTech(req, trx, id);
         // Codex pre-push P2 (round 2 of the owner's audit): lock the
         // customer row before the invoice row — postCreditMovement below
@@ -3614,7 +3614,7 @@ router.post('/:id/apply-credit', billingAccess(customerOfInvoice), mayActOnInvoi
         // as income (owner decision 2026-06-17).
 
         return { invoice: locked, cover: lockedDue, balanceAfter };
-      });
+      }));
     } catch (err) {
       if (err.statusCode) return res.status(err.statusCode).json({ error: err.message });
       throw err;
@@ -4002,7 +4002,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     let paymentPlan;
     try {
       const adminId = req.user?.id || req.technicianId || null;
-      paymentPlan = await db.transaction(async (trx) => {
+      paymentPlan = saved(req, await db.transaction(async (trx) => {
         await heldForTech(req, trx, id);
         // Re-read the invoice under a row lock so a concurrent seam auto-apply can't
         // lower amount due between the earlier read and this insert and leave a plan
@@ -4076,7 +4076,7 @@ const paymentPlanCreateHandler = async (req, res, next) => {
         });
 
         return createdPlan;
-      });
+      }));
     } catch (err) {
       if (err?.code === '23505' && String(err.constraint || '').includes('payment_plans_one_active_per_invoice')) {
         return res.status(409).json({ error: 'Invoice already has an active payment plan' });
@@ -4177,7 +4177,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
     const cancelledBy = req.technician?.name || req.technician?.email || req.technicianId || 'admin';
     let outcome;
     try {
-      outcome = await db.transaction(async (trx) => {
+      outcome = saved(req, await db.transaction(async (trx) => {
         await heldForTech(req, trx, id);
         const invoice = await trx('invoices').where({ id }).forUpdate().first();
         if (!invoice) {
@@ -4245,7 +4245,7 @@ const paymentPlanCancelHandler = async (req, res, next) => {
           const e = new Error('Payment plan changed before it could be cancelled'); e.statusCode = 409; throw e;
         }
         return { invoice, plan: cancelled, rearm: await rearmFollowupsForCancelledPlan(trx, id, cancelled.id) };
-      });
+      }));
     } catch (err) {
       if (err?.statusCode === 404 || err?.statusCode === 409) {
         return res.status(err.statusCode).json({ error: err.message, ...(err.previewChanged ? { code: 'PREVIEW_CHANGED' } : {}) });

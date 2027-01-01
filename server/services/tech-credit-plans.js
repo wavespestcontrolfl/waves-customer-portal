@@ -4,52 +4,74 @@
  * `req.techHold` is what each handler asks first inside its own transaction, on locks it keeps, so a customer, a payer or a hold
  * that changed meanwhile refuses the whole change.
  */
-const db = require('../models/db');
 const { billingTech, fenceTechRoute, alertTechBilling, money } = require('./tech-billing');
 const { lockedInvoiceCheck, ring } = require('./tech-invoices');
 const { invoiceAmountDue } = require('./invoice-helpers');
 const { AUTO_CLEARABLE_REASON } = require('./billing-pause');
 
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
+const OPEN_CARD = 'The customer has a card payment open on this invoice. Ask the office.';
 const refused = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
 
+// A reminder already being sent asks for the whole bill, whatever plan is saved meanwhile.
+async function refuseReminderGoingOut(trx, id) {
+  const reminder = await trx('invoice_followup_sequences').where({ invoice_id: id }).forUpdate().first('touch_claimed_at');
+  if (reminder?.touch_claimed_at) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
+}
+
 // act: what a refusal says they cannot do. body: the form's fields. seen: the one holding the amount due it showed. answer: what
-// they are told of the result. bell: what the admins are told of one that was done, or nothing.
+// they are told of the result. also: what else the locked invoice is asked. bell: what the admins are told of what was saved, or
+// nothing.
 const ACTIONS = {
   credit: {
     act: 'apply credit to', body: ['note', 'amountDue'], seen: 'amountDue', answer: ['ok', 'applied', 'fully_covered', 'balance'],
-    bell: ({ applied }) => ({ what: `${money(applied)} account credit`, did: 'paid with the customer\'s credit' }),
+    bell: ({ cover }) => (cover ? { what: `${money(cover)} account credit`, did: 'paid with the customer\'s credit' } : null),
   },
   plan: {
-    act: 'set up a payment plan for', body: ['totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'],
+    act: 'set up a payment plan for', body: ['totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'], also: refuseReminderGoingOut,
     bell: () => ({ what: 'payment plan', did: 'set up a payment plan' }),
   },
   cancelPlan: {
     act: 'cancel the payment plan of', body: ['paymentPlanId'], answer: ['ok', 'alreadyCancelled', 'completedInsteadOfCancelled', 'message'],
-    bell: ({ completedInsteadOfCancelled: paid }) => (paid ? null : { what: 'payment plan', did: 'cancelled the payment plan' }),
+    bell: ({ completedInsteadOfCancelled, alreadyCancelled }) => (completedInsteadOfCancelled || alreadyCancelled ? null : { what: 'payment plan', did: 'cancelled the payment plan' }),
   },
 };
 
-const techInvoiceAction = (name) => async (req, res, next) => {
+const techInvoiceAction = (name) => (req, res, next) => {
   if (!billingTech(req)) return next();
-  const { act, body, seen, answer, bell } = ACTIONS[name];
+  const { act, body, seen, answer, also, bell } = ACTIONS[name];
   req.body = pick(req.body, body);
   const theirs = lockedInvoiceCheck(req, act);
   req.techHold = async (trx, id) => {
+    // All of it at once: the save changes the customer too, and two taps that each shared the row would wait for one another.
+    await trx('customers').where({ id: (await trx('invoices').where({ id }).first('customer_id')).customer_id }).forUpdate().first('id');
     await theirs(trx, id);
     if (seen && Number(req.body[seen]) !== invoiceAmountDue(await trx('invoices').where({ id }).first())) throw refused('The amount due changed. Open the invoice again.');
+    await also?.(trx, id);
   };
-  // Paying with credit first ends the customer's open card payment, so that one is asked before the handler too.
-  try { if (name === 'credit') await db.transaction((trx) => req.techHold(trx, req.params.id)); } catch (err) { return next(err); }
+  // Once for what was saved: not for a repeat, and still when a step after the save failed.
+  req.techDone = (saved) => {
+    const done = bell(saved);
+    if (done) void ring(req, { invoiceId: req.params.id, ...done });
+  };
   const send = res.json.bind(res);
   res.json = (result) => {
-    const done = res.statusCode < 300 && bell(result);
-    if (done) void ring(req, { invoiceId: req.params.id, ...done });
-    if (/\bpi_/.test(result.error)) result.error = 'A card payment is open on this invoice. Ask the office.';
+    if (/\bpi_/.test(result.error)) result.error = OPEN_CARD;
     return send({ ...pick(result, [...answer, 'error', 'code']), ...(result.email ? { email: pick(result.email, ['ok', 'skipped', 'error']) } : {}) });
   };
   return next();
 };
+
+// What the handler saved, past its transaction.
+function saved(req, outcome) {
+  req.techDone?.(outcome);
+  return outcome;
+}
+
+// A settlement first ends the customer's open card payment. A technician's never does: it could still be refused afterwards.
+const retireForCaller = (req, invoice, options) => (req.techHold && invoice.stripe_payment_intent_id
+  ? { status: 409, error: OPEN_CARD }
+  : require('./invoice-manual-payment').retireOpenPaymentIntentBeforeSettlement(invoice, options));
 
 // Only the pause Auto Pay put on by itself. One a person set is the office's to lift.
 function techPauseClear(req, res, next) {
@@ -69,4 +91,4 @@ function techPauseClear(req, res, next) {
   return next();
 }
 
-module.exports = { techInvoiceAction, techPauseClear };
+module.exports = { techInvoiceAction, techPauseClear, saved, retireForCaller };

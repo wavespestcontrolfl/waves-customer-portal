@@ -4688,7 +4688,7 @@ function PaymentPlanModal({
   const amount = Number(paymentAmount);
   const validAmount =
     Number.isFinite(amount) &&
-    amount > 0 &&
+    Math.round(amount * 100) > 0 &&
     Math.round(amount * 100) <= Math.round(owed * 100);
   const dateProblem = planDateProblem({ today: startDate, planStartDate, nextPaymentDate });
   const createDisabled =
