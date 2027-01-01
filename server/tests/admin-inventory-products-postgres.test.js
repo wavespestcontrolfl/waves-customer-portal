@@ -144,6 +144,21 @@ postgres('Inventory products (live Postgres)', () => {
     expect(await count()).toBe(before - 1);
   });
 
+  test('a search finds a product by the short name, the maker and the seller its row shows', async () => {
+    const base = { category: 'supplies', active: true, tech_selectable: true };
+    await trx('products_catalog').insert([
+      { ...base, name: 'Zqmaker spray', epa_reg_number: '101563-999999' },
+      { ...base, name: 'Zqseller spray', epa_reg_number: '5481-999999-101563' },
+      { ...base, name: 'Zqother spray', epa_reg_number: '100-999999' },
+      { ...base, name: 'Zqsaved spray', manufacturer: 'Envu' },
+    ]);
+    const names = async (search) => (await call('get', '/', { query: { search }, techRole: 'technician' })).body.products.map((p) => p.name);
+    expect(await names('envu zq')).toEqual(['Zqmaker spray', 'Zqsaved spray', 'Zqseller spray']);
+    const polo = 'Waves uniform polo shirt, long sleeve, Red, L, with logo (Port Authority K540LS)';
+    if (!await trx('products_catalog').where({ name: polo }).first('id')) await trx('products_catalog').insert({ ...base, name: polo });
+    expect(await names('long-sleeve polo, red, L')).toContain(polo);
+  });
+
   describe('archive and restore', () => {
     const post = async (action, product) => {
       const layer = router.stack.find((l) => l.route?.path === `/:id/${action}`);

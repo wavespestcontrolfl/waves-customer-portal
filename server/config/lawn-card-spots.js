@@ -5,7 +5,7 @@
 // rate and the water of that line. A product is named as the program names it; the card shows its cheaper generic first, and so do the words here. `line`: the words of its use in that line. The rest says those lines, or the label, in a few words.
 const NO_WATER = 'No watering for 24 hours';
 const PATCH = 'Only the patches on file or found today';
-const EDGE = 'Count first, at the edge of the damage';
+const EDGE = 'Look first, at the edge of the damage';
 const TETRINO_PACK = 'FlowZone #2 or #3';
 const TETRINO_STOP = ['Within 25 ft of water', 'Anything in bloom'];
 

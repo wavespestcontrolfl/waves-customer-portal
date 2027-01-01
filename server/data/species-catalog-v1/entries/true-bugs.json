@@ -12,7 +12,7 @@
     "review": {
       "status": "owner_approved",
       "notes": "",
-      "approval_hash": "e8c3cc70d2fe1ea7e4959b8a2dad912169662d24dd22a01e1ac5f394a89df894"
+      "approval_hash": "160f79c88114008ef574d095e27abee36ffbb17f2763069e387339c6c4ca2ff7"
     },
     "slug": "chinch-bug",
     "common_name": "Southern Chinch Bug",
@@ -97,7 +97,7 @@
       "fact": "The #1 killer of St. Augustine lawns in Florida. The tell: drought stress recovers with water, chinch damage doesn't.",
       "blurb": "Southern chinch bugs kill St. Augustine grass in expanding yellow-to-brown patches, usually starting in the sunniest, driest spots."
     },
-    "tech_notes": "Float test at patch margin (not center) — insert a topless can, fill with water 5 min, bugs float up. Distinguish drought stress first; treat margins outward per label.",
+    "tech_notes": "Check one spot at patch margin (not center): part the grass, then flood it with plain water and watch 5 min. Distinguish drought stress first; treat margins outward per label.",
     "sources": [
       "https://ask.ifas.ufl.edu/publication/IN383"
     ],

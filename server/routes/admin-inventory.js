@@ -105,6 +105,7 @@ const labelExtractLimiter = require('express-rate-limit')({
 const { ledgerCall, ledgerCallRejected } = require('../services/llm-dispatch-metrics');
 const { rateGateOn } = require('../services/product-label-rates');
 const { validEpaRegNumber } = require('../services/epa-reg-number');
+const ROW_NAMES = require('../../shared/inventory-row-names.json');
 router.get('/label-pipeline', (req, res) => res.json({ enabled: gateEnvValue('GATE_LABEL_PIPELINE'), rates: rateGateOn() }));
 // One handler set per kind of label evidence; the service holds the shared
 // flow. Paths stay literal below so the staff route census can read them.
@@ -899,11 +900,18 @@ function hidePlaceholderPrices() {
 
 // One search word matches any of these. SKU and vendor are the owner's
 // (stripOwnerPricing hides both), so they never decide what a technician finds.
-const PRODUCT_SEARCH_COLUMNS = ['name', 'display_name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number'];
+const PRODUCT_SEARCH_COLUMNS = ['name', 'display_name', 'active_ingredient', 'category', 'subcategory', 'formulation', 'moa_group', 'epa_reg_number', 'manufacturer'];
+// The short name and brand the list shows (client/src/lib/inventory-row-names.js) find the product too.
+const rowNamesWith = (word) => Object.entries(ROW_NAMES.names)
+  .filter(([, shown]) => shown.join(' ').toLowerCase().includes(word.toLowerCase())).map(([name]) => name);
+const epaCompaniesWith = (word) => Object.entries(ROW_NAMES.epaCompanies)
+  .filter(([, company]) => company.toLowerCase().includes(word.toLowerCase())).map(([number]) => number);
+const EPA_COMPANY_SQL = "COALESCE(NULLIF(split_part(epa_reg_number, '-', 3), ''), split_part(epa_reg_number, '-', 1))";
 function productMatchesWord(word, isAdminRequest) {
   const like = `%${word}%`;
   return function matchesWord() {
     for (const column of PRODUCT_SEARCH_COLUMNS) this.orWhereILike(column, like);
+    this.orWhereIn('name', rowNamesWith(word)).orWhereIn(db.raw(EPA_COMPANY_SQL), epaCompaniesWith(word));
     // The name of a duplicate merged into this product still finds it.
     this.orWhereExists(function mergedName() {
       this.select(db.raw('1')).from('products_catalog as merged')

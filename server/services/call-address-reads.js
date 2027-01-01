@@ -70,17 +70,20 @@ async function readOne(conn, call) {
     visit_status: extraction.scheduling?.status || null,
     flags: extraction.triage_flags || [],
     google: { status: google.status || null, address: google.normalized || null },
+    // What the second listen would have done (address-validation/second-listen.js). Practice only.
+    practice: google.second_listen_practice || null,
     first_listen: wordsAround(call.transcription, streets),
     second_listen: wordsAround(call.transcript_structured?.contact_pass_transcript, streets),
     ...file,
   };
 }
 
-async function listCallAddressReads(conn, { offset = 0 } = {}) {
+async function listCallAddressReads(conn, { offset = 0, practiceOnly = false } = {}) {
   const calls = await conn('call_log')
     .where({ v2_extraction_status: 'valid' })
     .whereRaw("ai_extraction_enriched #>> '{property,service_address,street_line_1}' ~ '^\\s*[0-9]'")
     .modify((query) => whereNotSandboxCall(query))
+    .modify((query) => { if (practiceOnly) query.whereRaw("ai_address_validation -> 'second_listen_practice' IS NOT NULL"); })
     .orderBy('created_at', 'desc').orderBy('id').offset(offset).limit(PAGE_SIZE)
     .select('id', 'created_at', 'customer_id', 'ai_extraction_enriched', 'ai_address_validation', 'transcription', 'transcript_structured');
   const reads = [];

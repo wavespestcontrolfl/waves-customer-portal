@@ -100,6 +100,25 @@ const home = (line1, created, updated, over = {}) => ({
     });
   });
 
+  test('practice mode adds its answer beside Google\'s, only for the pass that owns the call, and lists on request', async () => {
+    const { practiceSecondListenOnCall } = require('../services/address-validation/second-listen');
+    process.env.GATE_CALL_SECOND_LISTEN_ADDRESS = 'shadow';
+    const practice = (procToken) => practiceSecondListenOnCall({
+      conn: db, call: { id: cutOff }, procToken, verdict: { status: 'missing_component' },
+      serviceAddress: { street_line_1: '26 Twin Pelican Bay Lane', street_line_2: '1D' }, secondTranscript: '2610 Pelican Bay Lane, 1D',
+      findKnownCaller: async () => null, validate: async () => ({ status: 'validated_accept' }),
+    });
+    const listed = async () => (await (await fetch(`${base}?practice=1`)).json()).reads.map((row) => [row.call_id, row.google.status, row.practice?.outcome]);
+    const [mine, another] = [randomUUID(), randomUUID()];
+    try {
+      await db('call_log').where({ id: cutOff }).update({ processing_token: mine });
+      await practice(another);
+      expect(await listed()).toEqual([]);
+      await practice(mine);
+      expect(await listed()).toEqual([[cutOff, 'missing_component', 'would_use']]);
+    } finally { delete process.env.GATE_CALL_SECOND_LISTEN_ADDRESS; }
+  });
+
   test('a technician login is refused', async () => {
     mockRole = 'technician';
     expect((await fetch(base)).status).toBe(403);

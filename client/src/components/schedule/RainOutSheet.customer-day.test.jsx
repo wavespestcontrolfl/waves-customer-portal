@@ -169,7 +169,7 @@ describe('RainOutSheet: all of this customer\'s stops', () => {
     await open();
     fireEvent.click(theirStops());
     fireEvent.click(screen.getByRole('button', { name: 'Move 2 stops' }));
-    expect(await screen.findByText('These stops changed. Close Quick Move and open it again.')).toBeInTheDocument();
+    expect(await screen.findByText('These stops changed, so none of them moved. Close Quick Move and open it again.')).toBeInTheDocument();
   });
 
   it('a text that went out without the note keeps the sheet open to say so', async () => {
