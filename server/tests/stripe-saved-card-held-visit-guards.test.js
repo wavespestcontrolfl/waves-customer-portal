@@ -296,7 +296,11 @@ describe('chargeInvoiceWithSavedCard — held-visit and signed-agreement guards'
     ])('no charge asks for the plan check by name: %s on the locked invoice', async (_label, activePlan, by, refuses) => {
       const { StripeService, stripeClient } = load({ visit: visitToday(), contract: null, activePlan });
       const charge = StripeService.chargeInvoiceWithSavedCard('inv-1', 'pm-1', { ...guards, ...by });
-      if (refuses) await expect(charge).rejects.toMatchObject({ code: 'ACTIVE_PAYMENT_PLAN' });
+      if (refuses) {
+        const err = await charge.catch((e) => e);
+        expect(err).toMatchObject({ code: 'ACTIVE_PAYMENT_PLAN' });
+        expect(StripeService.savedCardChargeSuppressesAlternateCollection(err)).toBe(true); // No pay link for the whole amount instead.
+      }
       else await expect(charge).rejects.not.toMatchObject({ code: 'ACTIVE_PAYMENT_PLAN' });
       expect(stripeClient.paymentIntents.create).toHaveBeenCalledTimes(refuses ? 0 : 1);
     });

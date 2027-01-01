@@ -964,6 +964,11 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('invoice_followup_sequences').where({ invoice_id: mine.id }).del();
     const { loadEligibleInvoices } = require('../services/collections/contact-policy');
     expect(await loadEligibleInvoices(mine.customer_id)).toEqual([]);
+    // Nor the lead bill of a combined reminder, nor a link for the whole amount as its visit is finished.
+    const { resolveDunnableSet } = require('../services/customer-dunning/balance-set');
+    const { payLinkUnlessOnPlan } = require('../services/collections/collection-hold');
+    expect(await resolveDunnableSet(mine.customer_id)).toMatchObject({ kind: 'empty', reason: 'all_excluded', excluded: { stopped: [mine.id] } });
+    expect(await payLinkUnlessOnPlan(mine, 'link')).toBe(null);
     const planVisit = await visitOf(mine);
     await db('scheduled_services').where({ id: planVisit }).update({ is_recurring: true });
     await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: planVisit, due_date: days(-30) });
@@ -972,6 +977,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('payment_plans').where({ invoice_id: mine.id, status: 'active' }).update({ status: 'cancelled' });
     expect((await overdueRecurringInvoices(mine.customer_id)).map(({ id }) => id)).toEqual([mine.id]);
     expect((await loadEligibleInvoices(mine.customer_id)).map(({ id }) => id)).toEqual([mine.id]);
+    expect(await payLinkUnlessOnPlan(mine, 'link')).toBe('link');
+    expect((await resolveDunnableSet(mine.customer_id)).anchor.id).toBe(mine.id);
     await db('payment_plans').where({ invoice_id: mine.id }).update({ status: 'active' });
     await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
     // A bill on a plan is not set to go out, or edited.
