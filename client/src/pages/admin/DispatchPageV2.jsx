@@ -122,7 +122,6 @@ import { formatPhone } from "../../lib/formatPhone";
 import { acquireVisitStepReloadHold } from "../../components/tech/TechNavigationLock";
 import useIsMobile from "../../hooks/useIsMobile";
 import { useOfflineStatus } from "../../lib/adminOfflineCore";
-import { preloadStopSheets } from "../../lib/adminRoutePreload";
 import { ActionFeedback, Button, cn, useConfirmDialog } from "../../components/ui";
 import {
   etDateString,
@@ -855,7 +854,6 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
   // When the day on screen is the copy this phone saved: the time it was saved.
   const offlineSnapshotAt = data?.savedAt || null;
   const [loading, setLoading] = useState(true);
-  useEffect(() => (loading ? undefined : preloadStopSheets()), [loading]);
   const [error, setError] = useState(null);
   const [completingService, setCompletingService] = useState(null);
   // Tree & Shrub Fast Complete: the one-screen sheet
