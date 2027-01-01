@@ -1,9 +1,9 @@
 import { Button, Field, Input, Select, Textarea, Card, UiSurface, ActionFeedback, useConfirmDialog, Table, THead, TBody, TR, TH, TD } from "../../components/ui";
 import { Suspense, useState, useEffect, useRef } from "react";
-import useIsMobile from "../../hooks/useIsMobile";
 import { useOutletContext, useSearchParams, useNavigate } from "react-router-dom";
 import { Plus, Wrench } from "lucide-react";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
+import { MoneySectionCard, MoneySummaryGrid } from "../../components/admin/MoneyLayout";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import useRenderedTabBeacon from "../../hooks/useRenderedTabBeacon";
 import EquipmentMaintenancePage from "./EquipmentMaintenancePage";
@@ -77,13 +77,10 @@ function normalizeJobCostSummary(summary) {
     }) => [serviceType, stats]))
   };
 }
-const EQ = {
-  ink: "var(--text-primary)",
-  strong: "var(--text-primary)",
-  secondary: "var(--text-secondary)",
-  muted: "var(--text-tertiary)",
-  border: "var(--border-default)",
-  red: "var(--waves-ring-alert)"
+// "tree_shrub" reads "Tree shrub". Jobs with no service type come back under the key "null".
+const serviceName = key => {
+  const words = String(key ?? "").replace(/_/g, " ").trim();
+  return !words || words === "null" ? "No service type" : words.charAt(0).toUpperCase() + words.slice(1);
 };
 const EQUIPMENT_SECTIONS = [{
   key: "assets",
@@ -501,7 +498,6 @@ function TankMixTab({
   const actionRef = useRef(false);
   const [actionError, setActionError] = useState("");
   const [pendingAction, setPendingAction] = useState("");
-  const isMobile = useIsMobile(640);
   const { rows: mixes, loading, known, answered, failed: loadError, reread: loadMixes } = useEquipmentRead("equipment:mixes", readTankMixes);
   const mounted = useRef(false);
   useEffect(() => {
@@ -530,241 +526,91 @@ function TankMixTab({
     }
   };
   if (!answered) return <PhoneListLoading>Loading tank mixes…</PhoneListLoading>;
-  return <div>
+  return <div className="money-page">
       {actionError && <ActionFeedback error className="mb-4">
           {actionError}
         </ActionFeedback>}
-      {loadError && <Card role="alert" style={{
-      color: EQ.red,
-      fontSize: 14
-    }} className="p-4 mb-3">
+      {loadError && <ActionFeedback error onRetry={pendingAction ? undefined : loadMixes} className="mb-3">
           Could not load tank mixes.
           {mixes.length > 0 && (canEdit ? " Showing previously loaded mixes; costs may be out of date." : " Showing previously loaded mixes.")}
-          <Button onClick={loadMixes} aria-label="Retry tank mixes" style={{
-        marginLeft: 12
-      }} type="button" variant="primary" className="min-w-11" disabled={!!pendingAction}>
-            Retry
-          </Button>
-        </Card>}
+        </ActionFeedback>}
       <HoldUntilFresh held={!known || loading}>
-      {mixes.length === 0 ? !loadError && <Card style={{
-      textAlign: "center",
-      padding: 40,
-      color: EQ.muted
-    }} className="p-4 mb-3">
-              No tank mixes configured yet. Add your standard mixes to track
-              costs per application.
-            </Card> : mixes.map(m => {
-      const products = typeof m.products === "string" ? JSON.parse(m.products) : m.products || [];
-      return <Card key={m.id} className="p-4 mb-3">
-                {" "}
-                <div style={{
-          display: "flex",
-          justifyContent: "space-between",
-          alignItems: "center",
-          marginBottom: 12
-        }}>
-                  {" "}
-                  <div>
-                    {" "}
-                    <div style={{
-              fontSize: 16,
-              fontWeight: 500,
-              color: EQ.ink
-            }}>
-                      {m.name}
-                    </div>{" "}
-                    <div style={{
-              fontSize: 14,
-              color: EQ.muted
-            }}>
-                      {m.service_type} · {m.tank_size_gal}gal tank · covers{" "}
-                      {(m.coverage_sqft || 0).toLocaleString()} sqft
-                    </div>{" "}
-                  </div>{" "}
-                  <div style={{
-            display: "flex",
-            gap: 8,
-            alignItems: "center"
-          }}>
-                    {" "}
-                    {canEdit && <div style={{
-              textAlign: "right"
-            }}>
-                      {" "}
-                      <div style={{
-                fontSize: 18,
-                fontWeight: 500,
-                color: m.cost_incomplete ? EQ.secondary : EQ.strong
-              }} className="u-nums">
-                        {fmt(m.cost_per_tank)}/tank
-                      </div>{" "}
-                      <div style={{
-                fontSize: 14,
-                color: EQ.muted
-              }} className="u-nums">
-                        {fmt(m.cost_per_1000sf)}/1000sf
-                      </div>{" "}
-                      {m.cost_incomplete && <div style={{
-                fontSize: 14,
-                color: EQ.secondary
-              }}>
-                          incomplete — unpriced component excluded
-                        </div>}{" "}
-                    </div>}{" "}
-                    {canEdit && <Button onClick={() => recalculate(m.id)} type="button" className="min-w-11" disabled={!!pendingAction} loading={pendingAction === m.id}>
-                      Recalc
-                    </Button>}{" "}
-                  </div>{" "}
-                </div>{" "}
-                <div style={{
-          overflowX: "auto",
-          WebkitOverflowScrolling: "touch"
-        }}>
-                  {" "}
-                  <Table style={{
-            minWidth: isMobile ? 400 : undefined
-          }}>
-                    <THead>
-                      <TR>
-                        {["Product", "Rate/1000sf", "Oz/Tank", ...(canEdit ? ["Cost"] : [])].map(h => <TH key={h} style={{
-                  color: EQ.muted,
-                  textAlign: "left"
-                }}>
-                              {h}
-                            </TH>)}
-                      </TR>
-                    </THead>
-                    <TBody>
-                      {products.map((p, i) => <TR key={i}>
-                          <TD style={{
-                  color: EQ.ink
-                }}>
-                            {p.product_name}
-                          </TD>
-                          <TD nums>
-                            {p.rate_per_1000sf} {p.rate_unit}
-                          </TD>
-                          <TD nums>{p.oz_per_tank}</TD>
-                          {canEdit && <TD style={{
-                  color: EQ.strong
-                }} nums>
-                            {fmt(p.cost)}
-                          </TD>}
-                        </TR>)}
-                    </TBody>
-                  </Table>{" "}
-                </div>{" "}
-              </Card>;
-    })}
+      {mixes.length === 0 && !loadError && <Card className="p-4 text-ink-secondary">No tank mixes configured</Card>}
+      {mixes.map(m => <TankMixCard key={m.id} mix={m} canEdit={canEdit} pendingAction={pendingAction} onRecalculate={recalculate} />)}
       </HoldUntilFresh>
     </div>;
 }
 
+// One mix: its facts and costs, then each product in it. Costs are the office's only.
+function TankMixCard({ mix: m, canEdit, pendingAction, onRecalculate }) {
+  const products = typeof m.products === "string" ? JSON.parse(m.products) : m.products || [];
+  const facts = [
+    m.service_type && serviceName(m.service_type),
+    m.tank_size_gal && `${m.tank_size_gal} gal tank`,
+    `covers ${(m.coverage_sqft || 0).toLocaleString()} sq ft`,
+  ].filter(Boolean);
+  return <MoneySectionCard title={m.name} right={canEdit && <Button onClick={() => onRecalculate(m.id)} type="button" className="min-w-[88px]" disabled={!!pendingAction} loading={pendingAction === m.id}>
+        Recalc
+      </Button>}>
+      <div className="money-row">
+        <div className="money-row-main">
+          <div className="money-subline u-nums flex flex-wrap gap-x-3">{facts.map(fact => <span key={fact}>{fact}</span>)}</div>
+          {canEdit && m.cost_incomplete && <div className="money-subline">incomplete — unpriced component excluded</div>}
+        </div>
+        {canEdit && <div className="text-right u-nums">
+            <div className="money-row-value">{fmt(m.cost_per_tank)}/tank</div>
+            <div className="money-subline">{fmt(m.cost_per_1000sf)}/1000sf</div>
+          </div>}
+      </div>
+      {products.length > 0 && <Table layout="records" className="border-t border-zinc-200">
+          <THead>
+            <TR>
+              <TH>Product</TH>
+              <TH>Rate/1000sf</TH>
+              <TH>Oz/Tank</TH>
+              {canEdit && <TH>Cost</TH>}
+            </TR>
+          </THead>
+          <TBody>
+            {products.map((p, i) => <TR key={i}>
+                <TD className="font-medium">{p.product_name}</TD>
+                <TD data-label="Rate/1000sf" nums>{p.rate_per_1000sf} {p.rate_unit}</TD>
+                <TD data-label="Oz/Tank" nums>{p.oz_per_tank}</TD>
+                {canEdit && <TD data-label="Cost" nums>{fmt(p.cost)}</TD>}
+              </TR>)}
+          </TBody>
+        </Table>}
+    </MoneySectionCard>;
+}
+
 // ── Job Cost Tab ──
+const fmtMargin = margin => margin != null ? `${margin.toFixed(1)}%` : "—";
+const jobCount = n => `${n} ${Number(n) === 1 ? "job" : "jobs"}`;
 function JobCostTotals({ summary }) {
-  const isMobile = useIsMobile(640);
-  return <div style={{
-      display: "flex",
-      gap: 10,
-      marginBottom: 20,
-      flexWrap: "wrap"
-    }}>
-          {[{
-        label: "Avg Margin",
-        value: summary.avgMargin != null ? `${summary.avgMargin.toFixed(1)}%` : "—",
-        color: summary.avgMargin == null || summary.avgMargin >= 50 ? EQ.strong : EQ.secondary
-      }, {
-        label: "Avg Revenue/Job",
-        value: fmt(summary.avgRevenue),
-        color: EQ.strong
-      }, {
-        label: "Avg Cost/Job",
-        value: fmt(summary.avgCost),
-        color: EQ.secondary
-      }, {
-        label: "Total Jobs Costed",
-        value: summary.totalJobs || 0,
-        color: EQ.ink
-      }].map(s => <Card key={s.label} style={{
-        flex: isMobile ? "1 1 calc(50% - 6px)" : "1 1 140px",
-        minWidth: isMobile ? 0 : 140,
-        marginBottom: 0,
-        textAlign: "center"
-      }} className="p-4 mb-3">
-              {" "}
-              <div style={{
-          fontSize: isMobile ? 18 : 22,
-          fontWeight: 500,
-          color: s.color
-        }} className="u-nums">
-                {s.value}
-              </div>{" "}
-              <div style={{
-          fontSize: 14,
-          color: EQ.muted,
-          marginTop: 2
-        }}>
-                {s.label}
-              </div>{" "}
-            </Card>)}
-        </div>;
+  return <MoneySummaryGrid items={[
+    { label: "Avg Margin", value: fmtMargin(summary.avgMargin) },
+    { label: "Avg Revenue/Job", value: fmt(summary.avgRevenue) },
+    { label: "Avg Cost/Job", value: fmt(summary.avgCost) },
+    { label: "Total Jobs Costed", value: String(summary.totalJobs || 0) },
+  ]} />;
 }
 
 function ServiceMargins({ services }) {
-  return <Card className="p-4 mb-3">
-          {" "}
-          <div style={{
-        fontSize: 16,
-        fontWeight: 500,
-        color: EQ.ink,
-        marginBottom: 12
-      }}>
-            Margins by Service Type
+  const rows = Object.entries(services);
+  if (rows.length === 0) return null;
+  return <MoneySectionCard title="Margins by Service Type">
+      {rows.map(([service, stats]) => <div key={service} className="money-row">
+          <div className="money-row-main">
+            <div className="money-row-label">{serviceName(service)}</div>
+            <div className="money-subline u-nums flex flex-wrap gap-x-3">
+              <span>{jobCount(stats.count)}</span>
+              <span>Avg revenue {fmt(stats.avgRevenue)}</span>
+              <span>Avg cost {fmt(stats.avgCost)}</span>
+            </div>
           </div>
-          {Object.entries(services).map(([svc, stats]) => <div key={svc} style={{
-        display: "flex",
-        justifyContent: "space-between",
-        padding: "8px 0",
-        borderBottom: `1px solid ${EQ.border}`,
-        fontSize: 14
-      }}>
-              {" "}
-              <span style={{
-          color: EQ.ink,
-          fontWeight: 500
-        }}>
-                {svc}
-              </span>{" "}
-              <div style={{
-          display: "flex",
-          gap: 16
-        }}>
-                {" "}
-                <span style={{
-            color: EQ.muted
-          }} className="u-nums">
-                  {stats.count} jobs
-                </span>{" "}
-                <span style={{
-            color: EQ.strong
-          }} className="u-nums">
-                  Rev: {fmt(stats.avgRevenue)}
-                </span>{" "}
-                <span style={{
-            color: EQ.secondary
-          }} className="u-nums">
-                  Cost: {fmt(stats.avgCost)}
-                </span>{" "}
-                <span style={{
-            color: stats.avgMargin == null || stats.avgMargin >= 50 ? EQ.strong : EQ.secondary,
-            fontWeight: 500
-          }} className="u-nums">
-                  {stats.avgMargin != null ? `${stats.avgMargin.toFixed(1)}%` : "—"}
-                </span>{" "}
-              </div>{" "}
-            </div>)}
-        </Card>;
+          <strong className="money-row-value u-nums">{fmtMargin(stats.avgMargin)}</strong>
+        </div>)}
+    </MoneySectionCard>;
 }
 
 function JobCostTab() {
@@ -778,7 +624,7 @@ function JobCostTab() {
         Could not load job costs: {readError}
       </ActionFeedback>;
   if (!summaryRead.answered || !listRead.answered) return <PhoneListLoading>Loading job costs…</PhoneListLoading>;
-  return <div>
+  return <div className="money-page">
       {readError && <ActionFeedback error onRetry={retry} className="mb-3">
           Could not refresh job cost summary: {midSentence(readError)}. Showing previously loaded figures.
         </ActionFeedback>}
@@ -790,12 +636,6 @@ function JobCostTab() {
       {listError && <ActionFeedback error onRetry={retry} className="mb-3">
           Could not load recent job costs: {listError}
         </ActionFeedback>}
-      {!listError && listRead.value?.length === 0 && <Card style={{
-      textAlign: "center",
-      padding: 40,
-      color: EQ.muted
-    }} className="p-4 mb-3">
-          No job costs recorded yet
-        </Card>}
+      {!listError && listRead.value?.length === 0 && <Card className="p-4 text-ink-secondary">No job costs recorded yet</Card>}
     </div>;
 }

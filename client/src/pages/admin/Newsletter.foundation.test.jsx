@@ -57,9 +57,12 @@ it('renders no Compose, Calendar, New Campaign, Draft, Edit or Correct copy cont
  expect(view.container).not.toHaveTextContent(/Open composer|Compose manually/i);
  expect(removedRequests()).toEqual([]);
 });
-it('says there are no campaigns yet, without naming the retired Wednesday autopilot',async()=>{
+it('an empty history leaves its card out, with no sentence and no failure line',async()=>{
  render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage/></MemoryRouter>);
- expect(await screen.findByText('No campaigns yet.')).toBeInTheDocument();
+ await screen.findByText('Loading…');
+ await waitFor(()=>expect(screen.queryByText('Loading…')).not.toBeInTheDocument());
+ expect(document.querySelectorAll('.ui-card:not(:empty)')).toHaveLength(0);
+ expect(screen.queryByText(/No campaigns|could not be/)).not.toBeInTheDocument();
 });
 // One row of four sections (owner 2026-12-19 audit): no group over them, no
 // second row, and no count in a label. The page no longer reads the

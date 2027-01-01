@@ -226,6 +226,8 @@ test.each([
   ['Craftsman tin snips', 'craftsman-tin-snips'],
   ['Curt Class III 2-inch hitch receiver', 'curt-class-iii-2-inch-hitch-receiver'],
   ['DAP Alex Plus acrylic latex caulk, white (10.1 oz)', 'dap-alex-plus-white'],
+  ['DAP DryDex spackling (tub)', 'dap-drydex-spackling'],
+  ['DAP Plastic Wood-X, 5.5 oz (wood filler)', 'dap-plastic-wood-x'],
   ['DAP Concrete sealant, gray (tube)', 'dap-concrete-sealant-gray'],
   ['DIIG bow rake 63 in, 17 tines', 'diig-bow-rake'],
   ['Drain cleaning water bladder (hose attachment)', 'drain-cleaning-water-bladder'],
@@ -434,13 +436,14 @@ test.each([
   ['Salmut hardware cloth, 1/4 in mesh', 'salmut-hardware-cloth-1-4-in-mesh'],
   ['YAGJIA copper mesh for rodent exclusion', 'yagjia-copper-mesh-for-rodent-exclusion'],
   ['Self-tapping screw assortment', 'self-tapping-screw-assortment'], ['Rhodes American steel wool, grade #2', 'rhodes-american-steel-wool-grade-2'],
-  ['Rubber-backed sealing washers', 'rubber-backed-sealing-washers'],
+  ['Rubber-backed sealing washers', 'rubber-backed-sealing-washers'], ['Fender washers, 1-1/4 in', 'fender-washers-1-1-4-in'],
+  ['Galvanized steel, 24 gauge, 12 x 16 in', 'galvanized-steel-24-gauge-12-x-16-in'],
   ['Milwaukee INKZALL marker, black, fine point', 'milwaukee-inkzall-marker-black-fine-point'],
   ['Ferroxx Slug & Snail Bait', 'ferroxx-slug-snail-bait'], ['Avenue South Broadleaf Herbicide', 'avenue-south-broadleaf-herbicide'],
  
 ])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
-// The last blanks (owner 2027-01-01: "let's work on the pictures"). The patches, the iron-on print and the pants wait for a photo of ours.
+// The last blanks (owner 2027-01-01: "let's work on the pictures").
 test.each([
   ['AzProp G Select', 'azprop-g-select'], ['DominAnt 1% Liquid Ant Bait', 'dominant-1-liquid-ant-bait'], ['Empero Herbicide', 'empero'],
   ['Hexamite 1AQ Select', 'hexamite-1aq-select'], ['Quali-Pro Chlorothalonil 720 SFT', 'quali-pro-chlorothalonil-720-sft'],
@@ -453,6 +456,9 @@ test.each([
   ['Waves uniform polo shirt, long sleeve, Rich Red, L, with logo (Port Authority K110LS)', 'waves-polo-port-authority-k110ls-rich-red'],
   ['Waves uniform polo shirt, long sleeve, Red, L, with logo (Port Authority K540LS)', 'waves-polo-port-authority-k540ls-red'],
   ['Waves blank hat, Foremost 6526 perforated snapback', 'waves-blank-hat-foremost-6526'],
+  ['Waves mascot hat patch 2.25 in (PVC rubber)', 'waves-mascot-hat-patch'],
+  ['Waves shirt patch 2.5 in (full color)', 'waves-full-logo-print'], ['Waves iron-on print (DTF transfer)', 'waves-full-logo-print'],
+  ['Waves uniform pants, black, 36 x 34 (Modern Ambition 5-Pocket)', 'waves-uniform-pants-modern-ambition'],
 ])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 test.each(['Acelepryn G', 'Dismiss South', 'Termidor HE', '', null])('%s has no picture', (name) => {

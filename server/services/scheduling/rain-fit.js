@@ -159,6 +159,7 @@ const LAWN_24H_EXCLUDED_KEYS = new Set([
   'plugging',
   'area_addon_fire_ant_yard',
   'area_addon_bed_pre_emergent',
+  'bed_weed_control',
 ]);
 
 const LAWN_24H_KEYS = new Set([

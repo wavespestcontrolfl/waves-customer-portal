@@ -24,8 +24,8 @@ export function pestBandNote(rows, ctx) {
 }
 
 /**
- * How strong this visit mixes a product it adds: the visit card's own rate (Taurus is 0.4 fl oz a gallon around a home, 0.8 for
- * carpenter bees), else the pest house mix, else undefined for the catalog's. '' when two booked cards mix it differently.
+ * How strong this visit mixes a product it adds: the visit card's own rate (Crosscheck is 0.625 fl oz a gallon around a
+ * home, 1 for mosquitoes), else the pest house mix, else undefined for the catalog's. '' when two booked cards mix it differently.
  */
 export function mixRateFor(product, ctx) {
   const { cardDefaults, houseMix } = ctx;

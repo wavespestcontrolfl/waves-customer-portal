@@ -68,10 +68,10 @@ function amountsOf(product, rows, bedOrPalmDose) {
   return written.length ? written : [spotAmount(product)].filter(Boolean);
 }
 
-// Taurus has a yearly limit at each home. A count that is used up, or that could not be read, leaves it out, as on the Job tab.
+// Navigator and Taurus have a yearly limit at each home: two at 0.06%. A count that is used up, or that could not be read, leaves it out, as on the Job tab.
 function taurusSkip(card, product) {
-  const eligible = card.pestSizing?.taurusYearly?.eligible;
-  if (card.serviceLine !== 'pest' || !/^taurus\s*sc\b/i.test(product.name) || eligible === true) return null;
+  const eligible = card.pestSizing?.taurusYearly?.eligibleHigh;
+  if (card.serviceLine !== 'pest' || !/^(?:navigator|taurus)\s*sc\b/i.test(product.name) || eligible === true) return null;
   return eligible === false ? 'this home has had its yearly limit' : 'the yearly count for this home could not be read';
 }
 

@@ -11822,10 +11822,10 @@ function priceRodentExclusionV2(options = {}) {
     stdPts * standardPointRate +
     advPts * advancedPointRate;
 
-  const birdBoxSubtotal =
-    stdBoxes * cfg.birdBoxes.standard +
-    tileBoxes * cfg.birdBoxes.tileHighAccess +
-    custBoxes * cfg.birdBoxes.customOversized;
+  const boxRates = require('./bird-box-prices').birdBoxRates({ legacy: options.legacyBirdBoxPrices });
+  const birdBoxSubtotal = stdBoxes * boxRates.standard +
+    tileBoxes * boxRates.tileHighAccess +
+    custBoxes * boxRates.customOversized;
 
   const linearMeshSubtotal =
     softLF * cfg.linearMesh.softRatePerLF +
@@ -11979,9 +11979,9 @@ function priceRodentExclusionV2(options = {}) {
   if (birdBoxSubtotal > 0) {
     pushComponent('bird_boxes', 'Rodent Exclusion — Bird Boxes', birdBoxSubtotal,
       unitParts([
-        [stdBoxes, `standard @ $${cfg.birdBoxes.standard}`],
-        [tileBoxes, `tile/high @ $${cfg.birdBoxes.tileHighAccess}`],
-        [custBoxes, `custom @ $${cfg.birdBoxes.customOversized}+`],
+        [stdBoxes, `standard @ $${boxRates.standard}`],
+        [tileBoxes, `tile/high @ $${boxRates.tileHighAccess}`],
+        [custBoxes, `custom @ $${boxRates.customOversized}+`],
       ]));
   }
   if (linearMeshSubtotal > 0) {

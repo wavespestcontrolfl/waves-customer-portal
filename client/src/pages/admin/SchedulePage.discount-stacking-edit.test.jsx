@@ -406,7 +406,7 @@ it('gate on: Remove on an ALREADY-STAMPED line restores its true gross and posts
   const priceInputs = screen.getAllByPlaceholderText('0.00');
   const mosquitoPriceBefore = priceInputs.find((i) => Number(i.value) === 55);
   expect(mosquitoPriceBefore).toBeTruthy();
-  const removeButtons = screen.getAllByRole('button', { name: 'Remove line discount' });
+  const removeButtons = screen.getAllByRole('button', { name: /^Remove line discount/ });
   fireEvent.click(removeButtons[0]); // mosquito is the first (and, before this click, only) chosen display
   expect(screen.queryByText('Military Discount', { selector: 'div' })).not.toBeInTheDocument();
   // Price snapped to the true gross ($60), not left at the discounted net.
@@ -452,7 +452,7 @@ it('gate on: Remove clears a fresh line pick back to the picker and drops its ro
   await waitFor(() => expect(screen.getAllByText('WaveGuard Silver').length).toBeGreaterThan(0));
   // Both the fresh Silver pick AND the mosquito line's own frozen Military
   // stamp render a Remove control; the fert line (added second) is last.
-  const removeButtons = screen.getAllByRole('button', { name: 'Remove line discount' });
+  const removeButtons = screen.getAllByRole('button', { name: /^Remove line discount/ });
   fireEvent.click(removeButtons[removeButtons.length - 1]);
   // Only the appointment select's own option text may still say "WaveGuard
   // Silver" (the catalog row itself is untouched) — the per-line display box
@@ -697,10 +697,10 @@ it('P1 (:3689) + P2 (:3730): line-discount amounts use neutral (not alert-red) c
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(screen.getAllByText('Military Discount').length).toBeGreaterThan(0));
   const detailEls = screen.getAllByText((_, el) => el?.textContent?.includes('$5.00') && el.tagName === 'DIV');
-  for (const el of detailEls) expect(el.style.color).not.toBe('#B42318');
+  for (const el of detailEls) expect(el).not.toHaveClass('text-alert-fg');
   // Guidance note under an unpicked line's select meets the 14px floor.
   const guidance = screen.getByText(/Picking one treats the Price above/);
-  expect(guidance.style.fontSize).toBe('14px');
+  expect(guidance).toHaveClass('text-14');
 });
 
 it('P1 (:2186, partial): a line-scoped catalog preset only appears on a matching line, not an unrelated one', async () => {
@@ -820,7 +820,7 @@ it('P1 (:2380) — a gate flip after SWAPPING an already-stamped line\'s discoun
   render(<Harness />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   // Swap the mosquito line's stamped Military credit for a fresh Silver pick.
-  const removeButtons = await screen.findAllByRole('button', { name: 'Remove line discount' });
+  const removeButtons = await screen.findAllByRole('button', { name: /^Remove line discount/ });
   fireEvent.click(removeButtons[0]);
   const mosquitoPicker = screen.getByRole('combobox', { name: 'Line discount for Monthly Mosquito' });
   fireEvent.change(mosquitoPicker, { target: { value: 'disc-silver' } });
@@ -1477,7 +1477,7 @@ it('round 10 P2 (:2328): a price edited AFTER the discount snap ($55 -> snapped 
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(screen.getAllByText('Military Discount').length).toBeGreaterThan(0));
   // First touch on the already-stamped mosquito line (Remove) snaps its seeded $55 net to the $60 gross.
-  fireEvent.click(screen.getAllByRole('button', { name: 'Remove line discount' })[0]);
+  fireEvent.click(screen.getAllByRole('button', { name: /^Remove line discount/ })[0]);
   const snapped = await waitFor(() => {
     const input = screen.getAllByPlaceholderText('0.00').find((i) => i.value === '60');
     expect(input).toBeTruthy();
@@ -1613,7 +1613,7 @@ it('P0 (:2349): a legacy add-on with an unknown gross (base_price never recorded
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   const notice = await screen.findByText(/Discount can't be changed on this legacy line/);
   // 14px readability floor (AGENTS.md / CLAUDE.md).
-  expect(notice.style.fontSize).toBe('14px');
+  expect(notice).toHaveClass('text-14');
   // No picker at all — nothing in this modal can post a replacement pick
   // for this line.
   expect(screen.queryByRole('combobox', { name: 'Line discount for Monthly Mosquito' })).not.toBeInTheDocument();
@@ -1728,8 +1728,8 @@ it('round 13 P2 (:4888): gate ON, a legacy visit with NULL primary gross and a s
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(apptDiscountSelect()).toBeDisabled());
   const notice = screen.getByText(/Discounts can't be changed on this legacy visit/);
-  expect(notice.style.fontSize).toBe('14px');
-  expect(screen.getByRole('button', { name: 'Add discount' })).toBeDisabled();
+  expect(notice).toHaveClass('text-14');
+  expect(screen.getByRole('button', { name: '+ Discount' })).toBeDisabled();
 });
 
 it('round 13 P0 (:10660): gate ON, a legacy visit with NULL primary gross and a stored ADD-ON discount (no parent discount) locks the appointment picker AND the add-on line picker', async () => {
@@ -1875,7 +1875,7 @@ it('round 14 P2 (:2494): the stored appointment discount renders as the selected
   const select = apptDiscountSelect();
   expect(select.options[select.selectedIndex].textContent).toMatch(/\(current\)/);
   fireEvent.change(select, { target: { value: '' } });
-  expect(screen.getByText(/The stored discount will be removed when you save/).style.fontSize).toBe('14px');
+  expect(screen.getByText(/The stored discount will be removed when you save/)).toHaveClass('text-14');
   await waitForMoneyReady();
   // The preview asked for the cleared shape too.
   const previewBodies = fetch.mock.calls.filter(([u]) => u.includes('/update-details/preview')).map(([, o]) => JSON.parse(o.body));
@@ -2133,7 +2133,7 @@ it('round 19 P2 (:3737): preview permanently down on an undiscounted visit with 
   render(<Harness service={undiscountedVisitWithInvoice} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(screen.getByText(/Could not confirm the totals/)).toBeInTheDocument());
-  fireEvent.change(labeledControl('Appointment notes'), { target: { value: 'Rescheduled per customer request' } });
+  fireEvent.change(screen.getByLabelText('Appointment notes'), { target: { value: 'Rescheduled per customer request' } });
   // Nothing money-bearing changed (notes isn't part of moneyEditKey, and
   // createInvoice is untouched from its mount-time seed) — Save must be
   // enabled despite the permanently-failed preview.
@@ -2157,7 +2157,7 @@ it('round 24 P1 (:3794): preview permanently down on an untouched undiscounted v
   render(<Harness service={undiscountedVisit} onSaved={onSaved} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(screen.getByText(/Could not confirm the totals/)).toBeInTheDocument());
-  fireEvent.change(labeledControl('Appointment notes'), { target: { value: 'Gate code 4321' } });
+  fireEvent.change(screen.getByLabelText('Appointment notes'), { target: { value: 'Gate code 4321' } });
   await waitFor(() => expect(screen.getByRole('button', { name: 'Save', exact: true })).toBeEnabled());
   const takePayment = screen.getByRole('button', { name: 'Save & take payment' });
   expect(takePayment).toBeDisabled();
@@ -2282,7 +2282,7 @@ it('round 19 P2 (:3768): a legacy visit with NO recorded gross and a stored disc
   await waitForMoneyReady();
   expect(screen.getByText('Subtotal').nextElementSibling.textContent).toBe('—');
   const note = screen.getByText('Original price not recorded');
-  expect(note.style.fontSize).toBe('14px');
+  expect(note).toHaveClass('text-14');
   expect(screen.getByText('Custom Discount').nextElementSibling.textContent).toBe('($10.00)');
   expect(screen.getByText('Total').nextElementSibling.textContent).toBe('$90.00');
 });
@@ -2387,7 +2387,7 @@ it('round 23 (:4994): gate ON, the legacy visit lock also disables Remove on an 
   render(<Harness service={legacyAddonDiscountVisit} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(apptDiscountSelect()).toBeDisabled());
-  const remove = screen.getByRole('button', { name: 'Remove' });
+  const remove = screen.getByRole('button', { name: /^Remove (?!line discount)/ });
   expect(remove).toBeDisabled();
   expect(remove).toHaveAttribute('title', expect.stringContaining('legacy discount'));
   fireEvent.click(remove);
@@ -2413,14 +2413,14 @@ it('round 26 P2 (:5095): under the legacy visit lock Remove is disabled on EVERY
   render(<Harness service={lockedWithPlainAddon} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(apptDiscountSelect()).toBeDisabled());
-  const removes = screen.getAllByRole('button', { name: 'Remove' });
+  const removes = screen.getAllByRole('button', { name: /^Remove (?!line discount)/ });
   expect(removes).toHaveLength(2);
   expect(removes[0]).toBeDisabled();
   expect(removes[1]).toBeDisabled();
   expect(removes[1]).toHaveAttribute('title', expect.stringContaining('original price was never recorded'));
   fireEvent.click(removes[1]);
   // Both rows are still there — nothing could queue a refused removal.
-  expect(screen.getAllByRole('button', { name: 'Remove' })).toHaveLength(2);
+  expect(screen.getAllByRole('button', { name: /^Remove (?!line discount)/ })).toHaveLength(2);
 });
 
 it('round 23 (:4994) gate-off parity: Remove stays enabled on the discounted legacy add-on', async () => {
@@ -2428,7 +2428,7 @@ it('round 23 (:4994) gate-off parity: Remove stays enabled on the discounted leg
   render(<Harness service={legacyAddonDiscountVisit} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitForMoneyReady();
-  expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /^Remove (?!line discount)/ })).toBeEnabled();
 });
 
 // ---------------------------------------------------------------------
@@ -2461,10 +2461,10 @@ it('round 26 P1 (:3942): gate ON, a MARKED add-on-only visit (null primary, stor
   // The stamped line's control is WIRED (its "Remove line discount" button
   // renders only when onLineDiscount is supplied) — under the legacy lock
   // it is replaced by the "can't be changed" notice instead.
-  expect(screen.getByRole('button', { name: 'Remove line discount' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^Remove line discount/ })).toBeInTheDocument();
   expect(screen.queryByText(/Discounts can't be changed on this legacy visit/)).not.toBeInTheDocument();
   expect(screen.queryByText(/Discount can't be changed on this legacy line/)).not.toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Remove' })).toBeEnabled();
+  expect(screen.getByRole('button', { name: /^Remove (?!line discount)/ })).toBeEnabled();
 });
 
 it('round 26 P1 (:3942): the marker is read through the shared reader — a JSON-string pricingProvenance (text column / serialized payload) still counts as marked', async () => {
@@ -2473,7 +2473,7 @@ it('round 26 P1 (:3942): the marker is read through the shared reader — a JSON
   render(<Harness service={stringMarked} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(apptDiscountSelect()).toBeEnabled());
-  expect(screen.getByRole('button', { name: 'Remove line discount' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: /^Remove line discount/ })).toBeInTheDocument();
   expect(screen.queryByText(/Discount can't be changed on this legacy line/)).not.toBeInTheDocument();
 });
 
@@ -2483,9 +2483,9 @@ it('round 26 P1 (:3942) control: the SAME shape with caps-only provenance (no re
   render(<Harness service={capsOnly} />);
   fireEvent.click(screen.getByRole('button', { name: 'Edit visit' }));
   await waitFor(() => expect(apptDiscountSelect()).toBeDisabled());
-  expect(screen.queryByRole('button', { name: 'Remove line discount' })).not.toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: /^Remove line discount/ })).not.toBeInTheDocument();
   expect(screen.getByText(/Discount can't be changed on this legacy line/)).toBeInTheDocument();
-  expect(screen.getByRole('button', { name: 'Remove' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: /^Remove (?!line discount)/ })).toBeDisabled();
 });
 
 // ---------------------------------------------------------------------

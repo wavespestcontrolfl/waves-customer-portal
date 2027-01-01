@@ -215,18 +215,18 @@ it('the contact boxes are closed until asked for, and one line says who the esti
   fireEvent.click(await screen.findByRole('button', { name: /Dana Sample.*Lead/ }));
   expect(screen.getByTestId('estimate-contact-summary')).toHaveTextContent('Estimate goes to: Dana Sample · dana.sample@example.com');
   expect(fields).not.toBeVisible();
-  fireEvent.click(screen.getByRole('button', { name: 'Edit contact details' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit contact' }));
   expect(fields).toBeVisible();
   expect(screen.getByLabelText('Customer name')).toHaveValue('Dana Sample');
-  fireEvent.click(screen.getByRole('button', { name: 'Hide contact details' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
   expect(fields).not.toBeVisible();
 });
 
 it('a person who is in no list can still be entered by hand', async () => {
   mount();
-  fireEvent.click(screen.getByRole('button', { name: 'Add a person by hand' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add person' }));
   fireEvent.change(screen.getByLabelText('Customer name'), { target: { value: 'Pat Example' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Hide contact details' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Hide' }));
   expect(screen.getByTestId('estimate-contact-summary')).toHaveTextContent('Estimate goes to: Pat Example');
 });
 

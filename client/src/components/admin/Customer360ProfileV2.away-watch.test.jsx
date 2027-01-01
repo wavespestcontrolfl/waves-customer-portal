@@ -76,8 +76,8 @@ describe('Customer 360 Away Watch dates', () => {
     stubFetch(detail({ enabled: false }), () => response({}));
     await openEditor();
     expect(screen.queryByText('Away Watch')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
-    await screen.findByText('Blackout Start');
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
+    await screen.findByText('Blackout start');
     expect(screen.queryByText('Away Watch: leaves')).toBeNull();
   });
 
@@ -92,7 +92,7 @@ describe('Customer 360 Away Watch dates', () => {
     const puts = [];
     stubFetch(detail({ enabled: true }), (body) => { puts.push(body); return response({ success: true, saved: true, preferences: { ...PREFS, away_watch_from: body.awayWatchFrom, away_watch_until: body.awayWatchUntil } }); });
     await openEditor();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
     const from = (await screen.findByText('Away Watch: leaves')).closest('label').querySelector('input');
     fireEvent.change(from, { target: { value: '2026-06-01' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -104,7 +104,7 @@ describe('Customer 360 Away Watch dates', () => {
   it('gate on: a refusal from the server shows under the dates', async () => {
     stubFetch(detail({ enabled: true }), () => response({ success: true, saved: true, preferences: PREFS, rejected: [{ field: 'awayWatchUntil', message: 'Away dates must be set or cleared together.' }] }));
     await openEditor();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
     const from = (await screen.findByText('Away Watch: leaves')).closest('label').querySelector('input');
     fireEvent.change(from, { target: { value: '2026-06-01' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));

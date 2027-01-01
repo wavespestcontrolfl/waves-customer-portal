@@ -94,7 +94,7 @@ afterEach(() => {
 
 const change = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const selectService = (name) => fireEvent.click(screen.getByRole('switch', { name, exact: true }));
-const lookUp = () => fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+const lookUp = () => fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
 const callsTo = (suffix) => fetchMock.mock.calls.filter(([url]) => String(url).endsWith(suffix));
 const lastBody = (suffix) => JSON.parse(callsTo(suffix).at(-1)[1].body);
 
@@ -103,7 +103,7 @@ function renderEditor(props = {}) {
 }
 
 async function generateAndSave() {
-  fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Generate', exact: true }));
   const save = await screen.findByRole('button', { name: 'Save', exact: true });
   fireEvent.click(save);
   await waitFor(() => expect(callsTo('/api/admin/estimates')).toHaveLength(1));
@@ -118,18 +118,18 @@ describe('estimate property input ownership', () => {
     selectService('Pest Control');
     selectService('Tree & Shrub');
     lookUp();
-    change('Home Sq Ft', '2222');
+    change('Home sq ft', '2222');
     change('Stories', '2');
-    change('Bed Area (sq ft)', '375');
+    change('Bed area (sq ft)', '375');
     change('Palms on property', '3');
     change('Palms on property', '');
     await act(async () => pending.resolve(jsonResponse({ enriched: structuredClone(ENRICHED), errors: [] })));
 
-    expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(2222);
+    expect(screen.getByLabelText('Home sq ft')).toHaveValue(2222);
     expect(screen.getByLabelText('Stories')).toHaveValue(2);
-    expect(screen.getByLabelText('Bed Area (sq ft)')).toHaveValue(375);
+    expect(screen.getByLabelText('Bed area (sq ft)')).toHaveValue(375);
     expect(screen.getByLabelText('Palms on property')).toHaveValue(null);
-    expect(screen.getByLabelText('Lot Sq Ft')).toHaveValue(9000);
+    expect(screen.getByLabelText('Lot sq ft')).toHaveValue(9000);
     const saved = await generateAndSave();
     const calculated = lastBody('/calculate-estimate');
     expect(calculated.profile).toMatchObject({ homeSqFt: 2222, lotSqFt: 9000, stories: 2, estimatedBedAreaSf: 375, bedAreaSource: 'manual' });
@@ -155,9 +155,9 @@ describe('estimate property input ownership', () => {
       const view = renderEditor(props);
       selectService('Pest Control');
       selectService('Tree & Shrub');
-      change('Home Sq Ft', '2222');
+      change('Home sq ft', '2222');
       change('Stories', '2');
-      change('Bed Area (sq ft)', '375');
+      change('Bed area (sq ft)', '375');
       change('Palms on property', '3');
       if (replacement === 'customer selection') {
         fireEvent.change(screen.getByRole('searchbox', { name: /Search customers/ }), { target: { value: 'QA Contact' } });
@@ -178,13 +178,13 @@ describe('estimate property input ownership', () => {
       }
 
       expect(screen.getByLabelText('Service address')).toHaveValue(ADDRESS_B);
-      expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(null);
+      expect(screen.getByLabelText('Home sq ft')).toHaveValue(null);
       expect(screen.getByLabelText('Stories')).toHaveValue(1);
-      expect(screen.getByLabelText('Bed Area (sq ft)')).toHaveValue(null);
+      expect(screen.getByLabelText('Bed area (sq ft)')).toHaveValue(null);
       expect(screen.getByLabelText('Palms on property')).toHaveValue(null);
       lookUp();
-      await waitFor(() => expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(4200));
-      expect(screen.getByLabelText('Bed Area (sq ft)')).toHaveValue(900);
+      await waitFor(() => expect(screen.getByLabelText('Home sq ft')).toHaveValue(4200));
+      expect(screen.getByLabelText('Bed area (sq ft)')).toHaveValue(900);
       expect(screen.getByLabelText('Palms on property')).toHaveValue(12);
       const saved = await generateAndSave();
       expect(saved).toMatchObject({ address: ADDRESS_B, propertyId: replacement === 'saved property' ? PROPERTY_B.id : null });
@@ -205,10 +205,10 @@ describe('estimate property input ownership', () => {
     const oldSignal = callsTo('/estimator/property-lookup')[0][1].signal;
     change('Service address', ADDRESS_B);
     lookUp();
-    await waitFor(() => expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(4200));
+    await waitFor(() => expect(screen.getByLabelText('Home sq ft')).toHaveValue(4200));
     await act(async () => pending.resolve(jsonResponse({ enriched: { homeSqFt: 1111, lotSqFt: 3000 }, errors: [] })));
     expect(oldSignal.aborted).toBe(true);
-    expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(4200);
+    expect(screen.getByLabelText('Home sq ft')).toHaveValue(4200);
     const saved = await generateAndSave();
     expect(saved.address).toBe(ADDRESS_B);
     expect(saved.estimateData.engineRequest.profile.homeSqFt).toBe(4200);
@@ -227,9 +227,9 @@ it('starts a sibling from a reopened draft, clears parent edit identity, and sav
   expect(started).toHaveBeenCalledTimes(1);
   expect(screen.getByLabelText('Customer name')).toHaveValue('QA Contact');
   expect(screen.getByLabelText('Service address')).toHaveValue('');
-  expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(null);
+  expect(screen.getByLabelText('Home sq ft')).toHaveValue(null);
   change('Service address', ADDRESS_B);
-  change('Home Sq Ft', '2400');
+  change('Home sq ft', '2400');
   selectService('Pest Control');
   const saved = await generateAndSave();
   expect(saved).toMatchObject({
@@ -253,7 +253,7 @@ it('clears the previous property and customer identity when starting the next es
   expect(screen.getByLabelText('Service address')).toHaveValue('');
   change('Customer name', 'QA Next lead');
   // Save before an address edit can independently clear the old property.
-  change('Home Sq Ft', '2400');
+  change('Home sq ft', '2400');
   const saved = await generateAndSave();
   expect(saved).toMatchObject({ customerId: null, propertyId: null, leadId: null, customerName: 'QA Next lead', address: '' });
   expect(saved.clientDraftId).not.toBe(SOURCE.id);
@@ -282,7 +282,7 @@ it('starts the next customer with no prior-customer notes or discounts while ret
   expect(screen.getByLabelText('Internal reason')).toHaveValue('');
   expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
   change('Customer name', 'QA Next customer');
-  change('Home Sq Ft', '2000');
+  change('Home sq ft', '2000');
   const saved = await generateAndSave();
   expect(saved.notes).toBe('');
   expect(saved.estimateData.inputs.serviceSpecificDiscountKeys).toEqual([]);
@@ -297,7 +297,7 @@ describe('one builder per quote', () => {
   };
   const priceAndSave = () => {
     selectService('Pest Control');
-    change('Home Sq Ft', '2400');
+    change('Home sq ft', '2400');
     return generateAndSave();
   };
 
@@ -347,7 +347,7 @@ describe('one builder per quote', () => {
     expect(shownFromTop).toEqual(['Create estimate']);
     expect(screen.queryByText('Unsaved changes')).toBeNull();
     change('Customer name', 'QA Next customer');
-    change('Home Sq Ft', '2400');
+    change('Home sq ft', '2400');
     const saved = await generateAndSave();
     expect(saved).toMatchObject({ billByInvoice: false, showOneTimeOption: false });
     expect(saved.estimateData.inputs).toMatchObject({
@@ -370,8 +370,8 @@ describe('one builder per quote', () => {
     expect(screen.getByLabelText('Service address')).toHaveValue('300 Example Court, Venice, FL 34285');
     expect(screen.getByText('400 Example Court, Venice, FL 34285')).toBeInTheDocument();
     selectService('Pest Control');
-    change('Home Sq Ft', '1800');
-    fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
+    change('Home sq ft', '1800');
+    fireEvent.click(screen.getByRole('button', { name: 'Generate', exact: true }));
     fireEvent.click(await screen.findByRole('button', { name: 'Save', exact: true }));
     await waitFor(() => expect(sent('POST').filter((body) => body.clientDraftId)).toHaveLength(2));
     expect(sent('POST').filter((body) => body.clientDraftId)[1]).toMatchObject({ groupWithEstimateId: first.clientDraftId, leadId: null, customerName: 'QA Contact' });
@@ -434,7 +434,7 @@ describe('tree & shrub large palms', () => {
     await treeShrubWithLookup();
     change('Palms on property', '2');
     change('How many of those are large?', '3');
-    fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
+    fireEvent.click(screen.getByRole('button', { name: 'Generate', exact: true }));
     expect(await screen.findByText('Large palms must be a whole number no greater than the palm count.')).toBeInTheDocument();
     expect(callsTo('/calculate-estimate')).toHaveLength(0);
   });

@@ -46,7 +46,7 @@ it('clears History loading when a queued poll supersedes History re-entry', asyn
 });
 
 // Audit 2026-10-30 NEWS-03 / NEWS-08: History kept its mount-time rows while
-// the page refreshed /sends, and a failed read looked like "No campaigns yet".
+// the page refreshed /sends, and a failed read looked like an empty history.
 const historySend = (overrides = {}) => ({
   id: 'send-1',
   subject: 'Synthetic weekly issue',
@@ -94,7 +94,6 @@ it('History shows a failed read with retry instead of an empty list', async () =
   }));
   render(<MemoryRouter initialEntries={['/admin/newsletter?tab=history']}><NewsletterPage /></MemoryRouter>);
   expect(await screen.findByText('Campaigns could not be loaded.')).toBeInTheDocument();
-  expect(screen.queryByText(/No campaigns yet/)).not.toBeInTheDocument();
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
   expect(await screen.findByText('Synthetic weekly issue')).toBeInTheDocument();
   expect(screen.queryByText('Campaigns could not be loaded.')).not.toBeInTheDocument();
@@ -164,7 +163,6 @@ it('History re-reads campaigns when it opens, so a draft saved since the last re
   saved = true; // e.g. a draft saved after the page's last read
   fireEvent.click(screen.getByRole('button', { name: 'History' }));
   expect(await screen.findByText('Synthetic saved draft')).toBeInTheDocument();
-  expect(screen.queryByText(/No campaigns yet/)).not.toBeInTheDocument();
 });
 
 it('opens History, without the three figures that sat above it', async () => {

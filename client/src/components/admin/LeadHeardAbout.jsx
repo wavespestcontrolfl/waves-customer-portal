@@ -17,7 +17,7 @@ const HEARD_ABOUT_LABELS = {
   other: "Other",
 };
 
-export function HeardAboutSelect({ value, onChange, disabled, error, help = "What the customer told you.", className }) {
+export function HeardAboutSelect({ value, onChange, disabled, error, help, className }) {
   return (
     <Field label="How did you find us?" help={help} error={error} className={className}>
       <Select value={value || ""} disabled={disabled} onChange={(event) => onChange(event.target.value)}>

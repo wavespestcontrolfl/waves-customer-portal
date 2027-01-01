@@ -12,8 +12,8 @@
 // never assumed: Complete waits until the note says them. The notice is a tap that opens on Yes.
 // No product section: an inspection applies nothing.
 import React from 'react';
-import { TERMITE_INSPECTION_TYPE, inspectionFindings, readInspectionNote } from '../../lib/termite-short-form';
-import { ChoiceChips, TermiteSheet, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
+import { TERMITE_INSPECTION_TYPE, inspectionFindings, readInspectionNote, readStopInspectionNote } from '../../lib/termite-short-form';
+import { ChoiceChips, TermiteSheet, TermiteStopPage, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { InspectionCreditToggle } from './FastCompleteReport';
 import { useDraftState } from '../../hooks/useSheetDraft';
 
@@ -41,16 +41,22 @@ const reminderFor = ({ refused }) => (refused
   ? `The report can’t say “${refused}”, so that line is left off. Reword it if the customer should see it.` : '');
 
 export default function FastCompleteTermiteInspectionSheet(props) {
-  return <TermiteSheet {...props} contextPath="termite-inspection" form={InspectionForm} />;
+  return <TermiteSheet {...props} kind="termite_inspection" contextPath="termite-inspection" form={InspectionForm} />;
 }
+
+/** The same form as a page of a stop's sheet. */
+export const InspectionStopPage = (props) => <TermiteStopPage {...props} contextPath="termite-inspection" form={InspectionForm} />;
 
 function InspectionForm(props) {
   const { service, locked } = props;
-  const state = useTermiteForm({ service, initial: NO_ANSWERS, readNote: readInspectionNote });
+  const state = useTermiteForm({ stop: props.stop, service, initial: NO_ANSWERS, readNote: props.stop || service?.alsoFinish ? readStopInspectionNote : readInspectionNote });
   const { form, setField, heard } = state;
   // Shown where the full form shows it (offersInspectionCredit), and on until the tech turns it off.
   const creditShown = service?.inspectionCredit === true;
   const [offerCredit, setOfferCredit] = useDraftState('credit', true);
+  // On a stop's sheet an answer tapped here finishes the visit, also one that says what it opened on.
+  const [answered, setAnswered] = useDraftState(props.stop ? 'answered' : null, false);
+  const touched = answered || form.notice !== NO_ANSWERS.notice || !offerCredit;
   const record = () => ({
     products: [],
     // `quoted`: the app copied these from the note, so the server screens them as customer copy.
@@ -65,13 +71,14 @@ function InspectionForm(props) {
       slots={PHOTO_SLOTS}
       capture="termite_inspection"
       state={state}
+      touched={touched}
       missing={missingAnswer(form, heard)}
       reminder={reminderFor(heard)}
       record={record}
       summary="Termite inspection"
     >
-      <ChoiceChips title="Notice posted?" choices={YES_NO} value={form.notice} locked={locked} onPick={(value) => setField('notice', value)} />
-      {creditShown && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={setOfferCredit} />}
+      <ChoiceChips title="Notice posted?" choices={YES_NO} value={form.notice} locked={locked} onPick={(value) => { setAnswered(true); setField('notice', value); }} />
+      {creditShown && <InspectionCreditToggle checked={offerCredit} locked={locked} onChange={(value) => { setAnswered(true); setOfferCredit(value); }} />}
     </TermiteVisitForm>
   );
 }

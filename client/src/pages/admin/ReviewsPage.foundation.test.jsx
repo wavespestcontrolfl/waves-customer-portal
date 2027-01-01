@@ -118,7 +118,7 @@ describe("Reviews workspace foundation", () => {
 
     fireEvent.change(searchBox, { target: { value: "Ta" } });
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "Could not refresh reviews: Synthetic refresh failure",
+      "Reviews could not be loaded: Synthetic refresh failure. Showing the last ones loaded.",
     );
     expect(screen.getByText("Synthetic review evidence")).toBeInTheDocument();
     expect(screen.getByPlaceholderText("Write your reply...")).toHaveValue("Thanks, Taylor!");
@@ -289,12 +289,12 @@ describe("Reviews workspace foundation", () => {
 
     failRead = true;
     await act(async () => refresh.callback());
-    expect(screen.getByText("Synthetic incentive read failure")).toBeInTheDocument();
+    expect(screen.getByText("Incentives could not be loaded: Synthetic incentive read failure.")).toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
     failRead = false;
     await act(async () => refresh.callback());
-    expect(screen.queryByText("Synthetic incentive read failure")).toBeNull();
+    expect(screen.queryByText("Incentives could not be loaded: Synthetic incentive read failure.")).toBeNull();
     expect(screen.queryByRole("button", { name: "Retry" })).toBeNull();
     expect(screen.getByText("Synthetic candidate failure")).toBeInTheDocument();
   });
@@ -626,7 +626,7 @@ describe("Reviews workspace foundation", () => {
     render(<ReviewsPage />);
     await screen.findByText("0 reviews");
     fireEvent.click(screen.getByRole("button", { name: "Incentives" }));
-    fireEvent.click(await screen.findByRole("button", { name: /Mark Pending Paid/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /Mark pending paid/ }));
     expect(posts).toEqual([]);
     const dialog = await screen.findByRole("dialog", { name: "Mark pending payouts as paid?" });
     expect(dialog).toHaveTextContent("1 pending payout totaling $15");
@@ -773,7 +773,7 @@ describe("Reviews workspace foundation", () => {
     expect(screen.queryByText("Tech 55")).toBeNull();
 
     // Opening confirmation before expanding still states all 55 pending payouts ($825).
-    fireEvent.click(screen.getByRole("button", { name: /Mark Pending Paid/ }));
+    fireEvent.click(screen.getByRole("button", { name: /Mark pending paid/ }));
     const dialog = await screen.findByRole("dialog", { name: "Mark pending payouts as paid?" });
     expect(dialog).toHaveTextContent("55 pending payouts totaling $825");
     expect(dialog).toHaveTextContent("including rows past the first 50");
@@ -822,7 +822,7 @@ describe("Reviews workspace foundation", () => {
     render(<ReviewsPage />);
     const card = (await screen.findByText("Quinn Removed")).closest('[id="review-rev-gone"]');
     expect(within(card).getByText("Removed from Google")).toBeInTheDocument();
-    for (const name of ["Reply", "AI Reply", "Dismiss"]) expect(within(card).queryByRole("button", { name })).toBeNull();
+    for (const name of ["Reply", "AI reply", "Dismiss"]) expect(within(card).queryByRole("button", { name })).toBeNull();
     // Nothing is in the reply block, so its rule line and gap do not draw.
     const replyBlock = card.querySelector(".border-t");
     expect(replyBlock).toBeEmptyDOMElement();
@@ -838,7 +838,7 @@ describe("Reviews workspace foundation", () => {
     })))));
     window.history.pushState({}, "", "/admin/reviews");
     const { container } = render(<ReviewsPage />);
-    const button = await screen.findByRole("button", { name: "AI Reply" });
+    const button = await screen.findByRole("button", { name: "AI reply" });
     const held = () => container.querySelector("[data-swipe-hold]") !== null;
     expect(held()).toBe(false);
     fireEvent.click(button);
@@ -870,7 +870,7 @@ describe("Reviews workspace foundation", () => {
     expect(screen.queryByText("Avery Waiting")).toBeNull();
   });
 
-  it("a dismissed review leaves the count of reviews still waiting on a reply", async () => {
+  it("a dismissed review leaves the list, and the page carries no review totals", async () => {
     vi.stubGlobal("fetch", vi.fn(async (url, options = {}) => (options.method === "POST"
       ? response({ success: true })
       : response({
@@ -883,16 +883,12 @@ describe("Reviews workspace foundation", () => {
       }))));
     render(<ReviewsPage />);
     const card = within((await screen.findByText("Riley Open")).closest('[id="review-rev-a"]'));
-    const waiting = () => screen.getByText("No reply").nextElementSibling;
-    expect(waiting()).toHaveTextContent(/^2$/);
-    // Every review total shows when the tab opens: nothing sits behind a closed section.
-    expect(screen.getByText("New This Month")).toBeVisible();
-    expect(screen.getByText("0 replied")).toBeVisible();
+    for (const total of ["Total Reviews", "No reply", "New This Month"]) expect(screen.queryByText(total)).toBeNull();
     expect(document.querySelector("details")).toBeNull();
     fireEvent.click(card.getByRole("button", { name: "Dismiss" }));
     fireEvent.click(within(await screen.findByRole("dialog", { name: "Dismiss this review?" })).getByRole("button", { name: "Dismiss" }));
     await waitFor(() => expect(screen.queryByText("Riley Open")).toBeNull());
-    expect(waiting()).toHaveTextContent(/^1$/);
+    expect(screen.getByText("Sam Open")).toBeVisible();
   });
 
   it("Dismiss requires confirmation and displays 409 error inline instead of rejecting", async () => {
@@ -928,7 +924,7 @@ describe("Reviews workspace foundation", () => {
     expect(posts).toEqual(["/api/admin/reviews/rev-dismiss/dismiss"]);
   });
 
-  it("unpins ?review deep-link on filter change, trims search, updates reply stats, handles Copy feedback, and preserves unsaved manual edits across refresh", async () => {
+  it("unpins ?review deep-link on filter change, trims search, drops a replied review from Open, handles Copy feedback, and preserves unsaved manual edits across refresh", async () => {
     window.history.pushState({}, "", "/admin/reviews?review=rev-pin");
     let draftVersion = "Initial draft v1";
     const urls = [];
@@ -988,9 +984,9 @@ describe("Reviews workspace foundation", () => {
       fireEvent.click(screen.getByRole("button", { name: /Cop/ }));
       expect(await screen.findByRole("alert")).toHaveTextContent("Could not copy to clipboard");
 
-      // Submitting reply updates stats: unresponded 1 -> 0, responded 0 -> 1.
+      // A review with its reply posted leaves the Open list.
       fireEvent.click(screen.getByRole("button", { name: "Reply" }));
-      await waitFor(() => expect(screen.getByText("1 replied")).toBeVisible());
+      await waitFor(() => expect(screen.queryByText("Avery Pinned")).toBeNull());
     } finally {
       window.history.replaceState({}, "", "/");
     }
@@ -1043,7 +1039,7 @@ describe("Reviews workspace foundation", () => {
 
       // Editor keeps the unsaved text AND submits the original seeded conflict tokens.
       expect(screen.getByPlaceholderText("Write your reply...")).toHaveValue("Operator manual reply");
-      fireEvent.click(screen.getByRole("button", { name: "Update Reply" }));
+      fireEvent.click(screen.getByRole("button", { name: "Update reply" }));
       await waitFor(() => expect(replyBodies).toHaveLength(1));
       expect(replyBodies[0]).toMatchObject({
         replyText: "Operator manual reply",

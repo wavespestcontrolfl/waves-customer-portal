@@ -122,7 +122,7 @@ export function TeamRoster({ techs, loading, held, loadFailed, view, actions }) 
           <div className="inv-tabs-row u-scroll-strip" role="group" aria-label="Staff view">
             {ROSTER_FILTERS.map(([key, label, match]) => {
               const count = techs.filter(match).length;
-              return <CountTab key={key} label={label} value={count} showCount={!loading} alert={key === "attention" && count > 0} active={filter === key} onClick={() => setFilter(key)} />;
+              return <CountTab key={key} label={label} value={count} showCount={!loading && count > 0} alert={key === "attention" && count > 0} active={filter === key} onClick={() => setFilter(key)} />;
             })}
           </div>
         )}

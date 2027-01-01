@@ -21,7 +21,7 @@ const spoons = ({ n, unit }) => {
 };
 
 const MEASURES = [
-  [/\bcross\s*check\b|\btaurus\b|\btekko pro\b|\bgentrol igr\b/i, bottle("Tip-to-pour bottle")],
+  [/\bcross\s*check\b|\bnavigator\b|\btaurus\b|\btekko pro\b|\bgentrol igr\b/i, bottle("Tip-to-pour bottle")],
   [/\bdemand\b|\bfastcap\b|\bpolyzone\b|\bdipel\b|\bsafari\b/i, bottle("The measure it comes with")],
   [/^celsius\b/i, celsius],
   [/^certainty\b/i, () => "Certainty measure"],

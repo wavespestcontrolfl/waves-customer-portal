@@ -265,7 +265,7 @@ describe('route proposal (source guard): the plan pin is route-owned and the swi
     expect(decide).toBeGreaterThan(drop);
     expect(plan).toBeGreaterThan(decide);
     expect(pinIt).toBeGreaterThan(plan);
-    expect(block).toContain("preview = { ...preview, pinned_appointment: pin, ...(seriesMove ? { series_move: seriesMove } : {}) };");
+    expect(block).toContain("preview = { ...preview, ...linked.card, pinned_appointment: pin, ...(seriesMove ? { series_move: seriesMove } : {}) };");
   });
 
   test('switch off: the proposal refuses exactly as before', () => {

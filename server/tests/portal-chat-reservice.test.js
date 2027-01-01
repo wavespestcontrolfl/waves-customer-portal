@@ -20,12 +20,16 @@ jest.mock('../config/feature-gates', () => ({ isEnabled: (name) => mockGates[nam
 // The real classifier of the customer's words; only the switch is stubbed.
 const mockSelfServe = jest.fn(() => true);
 const mockOpen = jest.fn();
+const mockCoverage = jest.fn();
 jest.mock('../services/reservice-scheduler', () => {
   const actual = jest.requireActual('../services/reservice-scheduler');
   return {
     reportedReserviceLanes: actual.reportedReserviceLanes,
     reportedReserviceExcludedSpecialty: actual.reportedReserviceExcludedSpecialty,
     isActivePestReport: actual.isActivePestReport,
+    RESERVICE_FIRE_ANT_RE: actual.RESERVICE_FIRE_ANT_RE,
+    laneForFireAntReport: actual.laneForFireAntReport,
+    loadReserviceLaneAvailability: (...a) => mockCoverage(...a),
     RESERVICE_LAWN_SERVICE_WORDS: actual.RESERVICE_LAWN_SERVICE_WORDS,
     reserviceSelfServeEnabled: (...a) => mockSelfServe(...a),
     openReserviceCallbacks: (...a) => mockOpen(...a),
@@ -66,6 +70,7 @@ beforeEach(() => {
   mockPage.pageLaneState.mockResolvedValue(pageState({ pest: null, lawn: null }));
   mockPage.reserviceLocationReviewRequired.mockResolvedValue(false);
   mockOpen.mockResolvedValue({});
+  mockCoverage.mockResolvedValue({ eligible: [], open: {} });
   reschedulePage.loadById.mockResolvedValue({ id: 'svc-callback-1' });
   reschedulePage.pageEligibility.mockResolvedValue({ ok: true });
 });
@@ -461,5 +466,39 @@ describe('lawn re-service in portal chat: the model judges a current lawn proble
       .then((r) => ({ result: r }));
 
     expect(result.offered).toBe(false);
+  });
+});
+
+// Owner 2027-01-01: the lawn plan covers fire ants. The customer's words and the live plan pick the line, not the model.
+describe('fire ants in the yard', () => {
+  const FIRE_ANTS = 'Fire ants are back in the yard';
+  const ask = (line, plan, customerMessage = FIRE_ANTS) => {
+    mockCoverage.mockResolvedValue({ eligible: plan, open: {} });
+    mockPage.pageLaneState.mockResolvedValue(pageState(Object.fromEntries(plan.map((lane) => [lane, null]))));
+    return offer(line, { ...PRIMARY, customerMessage });
+  };
+
+  test.each([['pest', ['lawn']], ['lawn', ['lawn']], ['pest', ['pest', 'lawn']]])('picked %s, plan %j: the lawn re-service button', async (line, plan) => {
+    const { result, actions } = await ask(line, plan);
+    expect(result.offered).toBe(true);
+    expect(result.instruction).toMatch(/lawn care/);
+    expect(actions).toHaveLength(1);
+  });
+
+  test.each([['pest', ['pest']], ['lawn', ['pest']], ['pest', []]])('picked %s, plan %j: a person decides', async (line, plan) => {
+    const { result, actions } = await ask(line, plan);
+    expect(result.offered).toBe(false);
+    expect(actions).toEqual([]);
+  });
+
+  test('a question is not a report, and a failed plan read offers nothing', async () => {
+    expect((await ask('pest', ['lawn'], 'Do you cover fire ants in the yard?')).actions).toEqual([]);
+    mockCoverage.mockRejectedValue(new Error('db down'));
+    expect((await offer('pest', { ...PRIMARY, customerMessage: FIRE_ANTS })).actions).toEqual([]);
+  });
+
+  test('the plan is not read for any other report', async () => {
+    await offer('pest');
+    expect(mockCoverage).not.toHaveBeenCalled();
   });
 });

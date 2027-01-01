@@ -208,7 +208,7 @@ describe('protocol_template ext_gp_perim v2 migration', () => {
 describe('approved generic names on protocol cards (brand names unchanged)', () => {
   test('protocols.json adds generic labels on mixRates without renaming product keys', () => {
     const pestV1 = protocols.pest.visits.find((v) => v.visit === 1);
-    expect(pestV1.mixRates.find((r) => r.product === 'Taurus SC').generic).toBe('Navigator SC');
+    expect(pestV1.mixRates.find((r) => r.product === 'Navigator SC').generic).toBeUndefined(); // the plan names it itself (owner 2027-01-01)
     expect(pestV1.mixRates.find((r) => r.product === 'LESCO 90/10 Nonionic Surfactant').generic).toBe('Surf-AC 910');
     expect(pestV1.mixRates.find((r) => r.product === 'Atticus Antapex WSG').generic).toBe('formerly Alpine WSG');
 

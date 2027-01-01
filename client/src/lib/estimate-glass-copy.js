@@ -273,6 +273,20 @@ const GLASS_PACKS = {
       'What about my pool area?',
     ],
   },
+  // Bed Weed Control, the plan (owner 2027-01-01). The words say what the protocol does: spray every visit, granules on three.
+  bed_weed_control: {
+    heroH1: 'Hello {first}, your bed weed control plan is ready!',
+    heroSub: 'We treat the weeds in your landscape beds 6 times a year.',
+    eyebrow: 'Your bed weed control plan',
+    aiTitle: 'Priced from the size of your beds',
+    aiBody: 'Your price is set by the size of your landscape beds.',
+    askChips: [
+      'What precautions should I follow for pets and children?',
+      'How often do you come out?',
+      'When am I charged?',
+    ],
+    ctaMicro: NO_GUARANTEE_CTA_MICRO,
+  },
   tree_shrub: {
     heroH1: 'Hello {first}, your landscape protection plan is ready!',
     heroSub: 'Professional care for the palms, trees, and shrubs you’ve invested in — insects, mites, disease, and nutrition handled before problems cost you a plant.',
@@ -604,6 +618,7 @@ const TERMITE_SLUG_BY_SCOPE = Object.freeze({
 // system" / "misting service plan" in a label. Bare "mosquito misting" is the barrier program's own wording and never matches.
 const MISTING_SYSTEM_SLUG_PATTERN = /^\s*mosquito_misting(?:_[a-z0-9_]+)?\s*$|\bmisting[\s_-]+(?:systems?|service[\s_-]+plans?)\b/;
 const PRIMARY_GLASS_SLUGS = Object.freeze([
+  ['bed_weed_control', /^bed[\s_-]*weed[\s_-]*control\b/],
   ['pest_control', /pest/],
   ['lawn_care', /lawn/],
   ['mosquito', /mosquito/],
@@ -701,6 +716,12 @@ const GLASS_SERVICE_INCLUSIONS = {
     'Every third visit, we clean every nozzle and replace the filter.',
     'Only Waves technicians refill the tank, and the cabinet stays locked.',
     '90-day money-back guarantee — if we can’t solve a covered problem, we refund your last service payment',
+    'No contract, no cancellation fee — cancel online anytime',
+  ],
+  bed_weed_control: [
+    'Every visit, we spray the weeds that are up. They stay standing while they die.',
+    'On 3 of the 6 visits, we also put down granules that stop new weeds',
+    'Each treatment is in your service report',
     'No contract, no cancellation fee — cancel online anytime',
   ],
   tree_shrub: [
@@ -818,6 +839,7 @@ const GLASS_SERVICE_DAY_LINES = {
   lawn_care: 'That’s about {amount}/day — a fraction of what re-sodding costs, for turf that’s handled all year.',
   mosquito: 'That’s about {amount}/day — less than a can of repellent, for a backyard you actually get to use.',
   tree_shrub: 'That’s about {amount}/day — less than replacing one dead shrub, to keep the whole landscape thriving.',
+  bed_weed_control: 'That’s about {amount}/day for this plan.',
   termite_bait: 'That’s about {amount}/day — pennies next to what termite damage costs to repair, for protection that never clocks out.',
   palm_injection: 'That’s about {amount}/day — less than one replacement palm, to keep the ones you have healthy.',
   rodent_bait: 'That’s about {amount}/day for round-the-clock rodent monitoring.',

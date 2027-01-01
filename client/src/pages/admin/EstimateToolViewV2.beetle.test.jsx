@@ -66,8 +66,8 @@ describe("the beetle fields", () => {
     expect(review()).toBeChecked();
     type("beetleAreaSqFt", "600");
     expect(review()).not.toBeChecked();
-    fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home Sq Ft")[0], { target: { value: "1400" } });
-    fireEvent.click(screen.getAllByRole("button", { name: "Generate Estimate" })[0]);
+    fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home sq ft")[0], { target: { value: "1400" } });
+    fireEvent.click(screen.getAllByRole("button", { name: "Generate" })[0]);
     await waitFor(() => expect(calculated).toHaveLength(1));
     expect(calculated[0].selectedServices).toEqual(["POWDERPOST_BEETLE"]);
     expect(calculated[0].options).toMatchObject({ beetleItem: "finished_floor", beetleFloorBase: "raised", beetleAreaSqFt: "600", beetlePriceReviewed: false });
@@ -88,8 +88,8 @@ it("shows the replace advice on furniture only, and sends the replacement cost",
   open();
   type("beetleItem", "furniture");
   type("beetleReplacementCost", "500");
-  fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home Sq Ft")[0], { target: { value: "1400" } });
-  fireEvent.click(screen.getAllByRole("button", { name: "Generate Estimate" })[0]);
+  fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home sq ft")[0], { target: { value: "1400" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Generate" })[0]);
   expect(await screen.findByText(/^Recommend replacing it/)).toBeInTheDocument();
   expect(calculated[0].options).toMatchObject({ beetleReplacementCost: "500" });
   type("beetleItem", "finished_trim");
@@ -99,8 +99,8 @@ it("shows the replace advice on furniture only, and sends the replacement cost",
 it("shows the three bed bug prices side by side after pricing", async () => {
   open();
   fireEvent.click(screen.getByRole("switch", { name: "Bed Bug Treatment Service" }));
-  fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home Sq Ft")[0], { target: { value: "1400" } });
-  fireEvent.click(screen.getAllByRole("button", { name: "Generate Estimate" })[0]);
+  fireEvent.change(field("homeSqFt") || screen.getAllByLabelText("Home sq ft")[0], { target: { value: "1400" } });
+  fireEvent.click(screen.getAllByRole("button", { name: "Generate" })[0]);
   expect(await screen.findByText("Chemical $449 · Heat $1,150 · Hybrid by quote")).toBeInTheDocument();
 });
 

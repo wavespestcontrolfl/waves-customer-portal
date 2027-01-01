@@ -44,6 +44,8 @@ describe('CalendarRemindersStrip', () => {
 
     expect(await screen.findByText('Check oak tree perimeter')).toBeTruthy();
     expect(screen.getByText('2:30 PM')).toBeTruthy();
+    expect(screen.getByText('Needs approval')).toBeTruthy();
+    expect(screen.queryByText(/30 minutes each|1 pending|1 active/)).toBeNull();
     const mapLink = screen.getByRole('link', { name: /Open Maps/i });
     expect(mapLink.getAttribute('href')).toContain('123%20Palm%20Ave');
 
@@ -457,7 +459,7 @@ describe('CalendarRemindersStrip', () => {
 
     expect(screen.queryByLabelText(/For teammate/i)).toBeNull();
     fireEvent.change(screen.getByLabelText(/Duration/i), { target: { value: '45' } });
-    fireEvent.click(screen.getByRole('button', { name: /Save Changes/i }));
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }));
 
     await waitFor(() => {
       expect(request).toHaveBeenCalledWith(
@@ -507,7 +509,7 @@ describe('CalendarRemindersStrip', () => {
       <EditReminderModal reminder={reminder} isAdmin={false} currentUserId="t1" technicians={[{ id: 't1', name: 'Adam' }]} request={vi.fn()} onSaved={vi.fn()} onClose={onClose} />,
     );
 
-    const dialog = screen.getByRole('dialog', { name: 'Edit Reminder' });
+    const dialog = screen.getByRole('dialog', { name: 'Edit reminder' });
     expect(dialog.parentElement).toBe(document.body);
     expect(container.contains(dialog)).toBe(false);
     expect(dialog.style.zIndex).toBe('120');

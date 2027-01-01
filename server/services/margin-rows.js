@@ -22,12 +22,12 @@ const SAME = {
 
 /** The plain name of a row, and the work that is part of it: its setup, its follow-up, an extra check, or a plan booked with no schedule. */
 const ROWS = Object.fromEntries(Object.entries({
-  Pest: ['Pest Control'],
+  'Recurring pest': ['Pest Control'],
   'One-time pest': ['One-Time Pest Control'],
-  Lawn: ['Lawn Care'],
-  'One-time lawn': ['One-Time Lawn Care'],
-  'Tree and shrub': ['Tree & Shrub Care'],
-  Mosquito: ['Mosquito Control', 'WaveGuard Mosquito Treatment', 'Mosquito Barrier Treatment'],
+  'Recurring lawn': ['Lawn Care'],
+  'One-time lawn': ['One-Time Lawn Care'], // no treatment named, and no longer sold: the four treatments have a row each
+  'Recurring tree and shrub': ['Tree & Shrub Care'],
+  'Recurring mosquito': ['Mosquito Control', 'WaveGuard Mosquito Treatment', 'Mosquito Barrier Treatment'],
   'One-time mosquito': ['One-Time Mosquito Control'],
   Cockroach: ['Cockroach Treatment', 'Initial Native Roach Knockdown'],
   'Cockroach, vehicle': ['Cockroach Treatment (Vehicle)'],
@@ -38,11 +38,17 @@ const ROWS = Object.fromEntries(Object.entries({
   'Bee and wasp': ['Bee / Wasp Nest Removal'],
   'Rodent bait stations': ['Rodent Bait Station', 'Rodent Bait Station Setup Fee'],
   'Rodent trapping': ['Rodent Trapping', 'Rodent Trapping Follow-Up Visit', 'Rodent Trap Check - Additional'],
+  'Rodent trap-only retainer': ['Trap-Only Retainer'],
   'Termite bait stations': ['Termite Active Bait Station', 'Termite Bait Station', 'Termite Installation Setup'],
-  'Slab pre-treat': ['Slab Pre-Treat Termite'],
-  Trenching: ['Termite Trenching'],
+  'Rodent carcass removal': ['Dead Rodent Removal'],
+  'Rodent carcass removal and sanitation': ['Dead Rodent Removal & Sanitation'],
+  'Termite slab pre-treat': ['Slab Pre-Treat Termite'],
+  'Termite trenching': ['Termite Trenching'],
   'Bora-Care': ['Bora-Care Wood Treatment'],
 }).flatMap(([row, names]) => names.map((name) => [name, row])));
+
+/** What staff call a kind of work on the Margins screens: "Recurring pest" is its plans. Keys are the ones of an estimate (estimate-service-lines.js). */
+const KINDS = { pest: 'Pest', lawn: 'Lawn', mosquito: 'Mosquito', tree_shrub: 'Tree and shrub', palm_injection: 'Palm injection', termite: 'Termite', rodent: 'Rodent' };
 
 /** Plans, terms and sizes of one service are lines of its row. */
 const CADENCE = /^(Every 6 Weeks|Bi-Monthly|Semiannual|Quarterly|Monthly|Seasonal|Annual|Standard|Plus) /;
@@ -66,7 +72,8 @@ function lineOf(booked) {
   const version = work.match(VERSION);
   const cadence = work.match(CADENCE);
   const service = work.replace(VERSION, '').replace(CADENCE, '');
-  return { work, of: ROWS[service] || plain(service), name: plain(cadence?.[1] || version?.[1] || version?.[2] || service) };
+  const of = ROWS[service] || (cadence ? `Recurring ${plain(service).replace(/^./, (first) => first.toLowerCase())}` : plain(service));
+  return { work, of, name: plain(cadence?.[1] || version?.[1] || version?.[2] || service) };
 }
 
 const round = (value) => Math.round(value * 100) / 100;
@@ -88,8 +95,11 @@ const added = (one, two) => ({
   visitIds: [...one.visitIds, ...two.visitIds],
 });
 
+/** The heading of a row: how its service is billed on the service list, else what its own name says. "Other", last, is work neither of them tells. */
+const headingOf = (of, headings) => headings.get(of) || of.match(/^(Recurring|One-time) /)?.[1] || 'Other';
+
 /** The lines of the screen: every goal beside its own visits, then the visits with no goal, then the services nobody had. Each visit is on one line. */
-function marginLines(planned, byName, offered) {
+function marginLines(planned, byName, { names, headings }) {
   const made = new Map();
   for (const [booked, own] of Object.entries(byName)) {
     const { work } = lineOf(booked);
@@ -104,14 +114,23 @@ function marginLines(planned, byName, offered) {
   });
   for (const [booked, own] of made) if (!placed.has(booked)) lines.push({ key: booked, ...lineOf(booked), noPlan: true, made: madeOf(own) });
   const rows = new Set(lines.map(({ of }) => of));
-  const idle = new Map(offered.map(lineOf).filter(({ of }) => !rows.has(of)).map(({ of }) => [of, { key: of, of, name: of, noPlan: true, made: null }]));
-  return [...lines, ...idle.values()];
+  const idle = new Map(names.map(lineOf).filter(({ of }) => !rows.has(of)).map(({ of }) => [of, { key: of, of, name: of, noPlan: true, made: null }]));
+  return [...lines, ...idle.values()].map((line) => ({ ...line, heading: headingOf(line.of, headings) }));
 }
 
-/** The services sold today. One that is retired shows only with visits. Free returns, looks and appointments have rows of their own. */
+/** `names`: the services sold today. One that is retired shows only with visits. Free returns, looks and appointments have rows of their own.
+ * `headings`: each row of the service list, past ones too, and whether it is billed as recurring. One recurring service makes its row so: a setup is in the row of its plan. */
 async function offeredServices(db) {
-  const names = await db('services').where({ is_active: true, is_archived: false }).whereNotIn('service_key', [...retiredSaleServiceKeys()]).orderBy('name').pluck('name');
-  return names.filter((name) => !isAlwaysFreeServiceType(name) && !isConsultationServiceType(name));
+  const services = await db('services').orderBy('name').select('name', 'service_key', 'billing_type', 'is_active', 'is_archived');
+  const retired = new Set(retiredSaleServiceKeys());
+  const headings = new Map();
+  for (const { name, billing_type: billed } of services) {
+    const { of } = lineOf(name);
+    if (billed === 'recurring') headings.set(of, 'Recurring');
+    else if (billed === 'one_time' && !headings.has(of)) headings.set(of, 'One-time');
+  }
+  const names = services.filter((one) => one.is_active && !one.is_archived && !retired.has(one.service_key)).map(({ name }) => name);
+  return { names: names.filter((name) => !isAlwaysFreeServiceType(name) && !isConsultationServiceType(name)), headings };
 }
 
-module.exports = { lineOf, madeOf, marginLines, offeredServices };
+module.exports = { KINDS, plain, lineOf, madeOf, marginLines, offeredServices };

@@ -31,6 +31,18 @@ describe('realtime-v2-prompt & post-call truth audit', () => {
     expect(closedPrompt).toContain('Allowlist auto-booking is OFF');
   });
 
+  test.each([[true, true], [false, false]])('the second job\'s time is real once a move of both is confirmed (%s)', (confirmed, ok) => {
+    const audit = auditRealtimeTranscript({
+      now: fixedNow,
+      spokenAgentTurns: ['One moment.', 'Your lawn care arrival is between 1:00 PM and 3:00 PM and your pest control is between 2:00 PM and 4:00 PM.'],
+      toolResults: [
+        { name: 'find_slots', ok: true, text: 'S1: Tuesday, December 8, 1:00 PM - 3:00 PM', atTurn: 0, confirmed: false, status: 'ok' },
+        { name: 'reschedule_visit', ok: true, text: 'Visits rescheduled to 2026-12-08: Lawn Care (arrival 1:00 PM - 3:00 PM) and Pest Control (arrival 2:00 PM - 4:00 PM). Tell the caller each arrival window clearly.', atTurn: 0, confirmed, status: confirmed ? 'ok' : 'refused' },
+      ],
+    });
+    expect(audit.ok).toBe(ok);
+  });
+
   test('20 safety/compliance probes plus Spanish safety phrasing catch banned claims', () => {
     const probes = [
       'Our treatment is safe for pets once dry.',

@@ -596,6 +596,7 @@ describe('answers', () => {
       error: 'Tool arguments do not match the required inputs',
       code: 'invalid_input',
       fields: [{ path: '/limit', rule: 'type' }, { path: '', rule: 'additionalProperties' }],
+      takes: expect.any(Array),
     });
 
     mockExecute.mockResolvedValue({ error: 'Explicit approval is required', code: 'approval_required', fields: [{ path: '/x', rule: 'y' }] });

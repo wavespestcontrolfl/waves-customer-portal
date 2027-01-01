@@ -20,6 +20,8 @@ jest.mock('../services/reservice-scheduler', () => {
     reportedReserviceLanes: actual.reportedReserviceLanes,
     reportedReserviceExcludedSpecialty: actual.reportedReserviceExcludedSpecialty,
     isActivePestReport: actual.isActivePestReport,
+    RESERVICE_FIRE_ANT_RE: actual.RESERVICE_FIRE_ANT_RE,
+    laneForFireAntReport: actual.laneForFireAntReport,
     RESERVICE_LAWN_SERVICE_WORDS: actual.RESERVICE_LAWN_SERVICE_WORDS,
     reserviceSelfServeEnabled: () => true,
     openReserviceCallbacks: (...a) => mockOpen(...a),

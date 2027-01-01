@@ -5,10 +5,10 @@ import { UiSurface } from "../ui";
 import { visitProductRates } from "../../lib/visit-product-rates";
 import { Instructions, MUTED, RED, RateSlider, Row, Section, SoldRow, TankPicker, colorsFrom } from "./MixParts";
 import { fieldName } from "../../lib/field-names";
-import { taurusForSheet } from "../../lib/taurus-yearly-limit";
+import { foundationSkipLine } from "../../lib/taurus-yearly-limit";
 import ProductName from "./ProductName";
 import { NotToday, SeenList, conditionOf, sentences } from "./SeenProducts";
-import { ProductWarning, useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
+import { useRateWarning, useStepNote, useWarned } from "../ProductWarnings";
 
 // Any other spray service (cockroaches, fleas, bed bugs, mosquitoes, wasps) as orders: what goes in the tank on one slider, then
 // what is used only if needed. `children` are the cards of a stop with nothing to mix.
@@ -68,20 +68,19 @@ function Mix({ title, aside, mix, card }) {
   // A rate picked in Diagnose, open over this sheet, is for one kind: this sheet turns to it, so both show the strength the finish records.
   useEffect(() => watchVisitRates(() => setKind((now) => visitRate(visitId, product.id)?.kind || now)), [visitId, product.id]);
   const pick = (set) => (value) => { set(value); setMoved(true); };
-  const { skip, lowOnly } = taurusForSheet(card, product);
+  const skip = foundationSkipLine(card, product);
   if (skip) return <Section title={title} aside={aside}><Row><ProductName product={product} /><NotToday why={skip} /></Row></Section>;
   return (
     <Section title={title} aside={aside} above={<>
       {tanks.length > 1 && <TankPicker tanks={tanks} gallons={gallons} onPick={pick(setGallons)} label={ownAmounts ? `${title} tank size` : undefined} />}
       {kinds.length > 1 && <TankPicker tanks={kinds} gallons={kind} onPick={pick(setKind)} label="Which kind" unit="" />}
     </>}>
-      <Tank key={ownAmounts ? `${gallons}|${kind}` : "mix"} mix={mix} protocol={card.protocol} gallons={gallons} kind={kind} lowOnly={lowOnly} chosen={ownAmounts && moved} />
+      <Tank key={ownAmounts ? `${gallons}|${kind}` : "mix"} mix={mix} protocol={card.protocol} gallons={gallons} kind={kind} chosen={ownAmounts && moved} />
     </Section>
   );
 }
 
-// `lowOnly`: why this home has no High this year; its rows come from the server without one.
-function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
+function Tank({ mix, protocol, gallons, kind, chosen }) {
   const rows = mix.map(({ product }) => ({ product, rate: visitProductRates(protocol, product, gallons).find((rate) => rate.kind === kind) }));
   const slides = rows.filter(({ rate }) => rate.steps);
   // A product with a house rate sets where the slider starts; a plain range starts low.
@@ -99,7 +98,6 @@ function Tank({ mix, protocol, gallons, kind, lowOnly, chosen }) {
         <div style={MUTED}>{rows[0].rate.use || coversLine(mix, gallons)}</div>
         {slides.length > 0 && <RateSlider steps={slides[0].rate.steps} step={step} onStep={setStep} name={slides.map(({ product }) => product.name).join(" and ")} />}
         {caution && <div role="alert" style={RED}>{caution}</div>}
-        {lowOnly && <ProductWarning><div role="status">{lowOnly}</div></ProductWarning>}
       </Row>
       {rows.map(({ product, rate }, i) => (
         <Row key={product.rowId || product.id}>

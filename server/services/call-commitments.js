@@ -1511,14 +1511,19 @@ const ANCHOR_HANDOFF_SQL = `(SELECT ${isoInstantSql("a.estimate_data #>> '{deliv
 // witness time — not sent_at — is when the promise was kept: an estimate
 // sent BEFORE the call and accepted after it kept the promise at
 // acceptance (pre-push hook P1 on 3b5b2cb27).
+// The row's own columns the witnesses read, under the table's name, so the same expressions run on them. Each read of a
+// part unpacks the whole of estimate_data and a row is read about nine times: it is unpacked once here (the concatenation
+// leaves an unpacked copy, and OFFSET 0 keeps the planner from folding the reads back onto the column).
+const WITNESS_ROW_SQL = `(SELECT estimates.archived_at, estimates.status, estimates.price_locked_at, jsonb_build_object(
+    'deliveryState', whole.data -> 'deliveryState', 'groupPublishedByEstimateId', whole.data -> 'groupPublishedByEstimateId') AS estimate_data
+  FROM (SELECT estimates.estimate_data || '{}'::jsonb AS data OFFSET 0) AS whole OFFSET 0) AS estimates`;
 const handedOffWithin = (qb, after, until = null) => qb.where(function handoffWitness() {
   const within = (expr) => `(${expr} > ?${until ? ` AND ${expr} <= ?` : ''})`;
   const bind = until ? [after, until] : [after];
-  this.whereRaw(within(OWN_HANDOFF_SQL), bind)
-    .orWhereRaw(within(FIRST_HANDOFF_SQL), bind)
-    .orWhereRaw(`${historyInstants(` AND h.t > ?${until ? ' AND h.t <= ?' : ''}`)} IS NOT NULL`, bind)
-    .orWhereRaw(within(ANCHOR_HANDOFF_SQL), bind)
-    .orWhereRaw(within(ACCEPT_WITNESS_SQL), bind);
+  const history = `${historyInstants(` AND h.t > ?${until ? ' AND h.t <= ?' : ''}`)} IS NOT NULL`;
+  this.whereRaw(within(ACCEPT_WITNESS_SQL), bind)
+    .orWhereRaw(`(SELECT ${[within(OWN_HANDOFF_SQL), within(FIRST_HANDOFF_SQL), history, within(ANCHOR_HANDOFF_SQL)].join(' OR ')} FROM ${WITNESS_ROW_SQL})`,
+      [...bind, ...bind, ...bind, ...bind]);
 });
 // Ordering by the QUALIFYING witness, not the earliest one on the row: a
 // row admitted for a post-call handoff may also carry a pre-call handoff

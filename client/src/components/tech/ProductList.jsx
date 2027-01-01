@@ -103,7 +103,7 @@ function ProductLine({ row, look, id, open, locked, detail, notice, suggested, e
       />
       {(active || suggested) && notice}
       {open && (
-        <div id={id} className="tech-product-line-editor">
+        <div id={id} className="tech-product-line-editor" data-page-swipe>
           {editor}
           {showMore && more}
           {(onRemove || (more && !showMore)) && (

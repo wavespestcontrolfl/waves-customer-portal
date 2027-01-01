@@ -533,7 +533,7 @@ async function loadRecorded(serviceId, knex) {
   return { existingRecord, existingRecordLoadFailed, existingProducts, productsLoadFailed };
 }
 
-async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false } = {}) {
+async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false, productColumns } = {}) {
   const { ok, reason, svc, profile, eligible } = await resolveEligibility(serviceId, knex);
   if (!ok) return { ok: false, reason };
 
@@ -548,7 +548,7 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
       .orderBy('transitioned_at', 'asc')
       .select('from_status', 'to_status', 'transitioned_at')
       .catch(() => []),
-    () => loadRecapCatalogProducts(knex).catch(() => {
+    () => loadRecapCatalogProducts(knex, { extraColumns: productColumns }).catch(() => {
       catalogLoadFailed = true;
       return [];
     }),

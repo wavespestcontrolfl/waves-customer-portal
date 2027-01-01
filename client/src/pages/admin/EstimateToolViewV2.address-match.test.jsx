@@ -73,10 +73,10 @@ function renderTool() {
 }
 
 async function lookUp() {
-  fireEvent.change(screen.getByPlaceholderText("Start typing an address..."), {
+  fireEvent.change(screen.getByLabelText("Service address"), {
     target: { value: ADDRESS },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup" }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup" }));
   await waitFor(() =>
     expect(screen.getByText(/This address matches/)).toBeInTheDocument(),
   );
@@ -122,7 +122,7 @@ describe("address match is a suggestion, never a silent link", () => {
     await waitFor(() =>
       expect(spendRequests().some((u) => u.includes("/customer-spend/cust-wife"))).toBe(true),
     );
-    expect(screen.getByPlaceholderText("Start typing an address...").value).toBe(ADDRESS);
+    expect(screen.getByLabelText("Service address").value).toBe(ADDRESS);
     expect(screen.queryByText(/This address matches/)).not.toBeInTheDocument();
   });
 
@@ -188,7 +188,7 @@ describe("address match is a suggestion, never a silent link", () => {
     renderTool();
     await lookUp();
 
-    const addressInput = screen.getByPlaceholderText("Start typing an address...");
+    const addressInput = screen.getByLabelText("Service address");
     fireEvent.change(addressInput, { target: { value: "456 Other Rd, Venice, FL 34285" } });
     expect(screen.queryByText(/This address matches/)).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Link" })).not.toBeInTheDocument();
@@ -206,10 +206,10 @@ describe("address match is a suggestion, never a silent link", () => {
     );
     expect(screen.getByText(/Linked customer:/)).toBeInTheDocument();
 
-    fireEvent.change(screen.getByPlaceholderText("Start typing an address..."), {
+    fireEvent.change(screen.getByLabelText("Service address"), {
       target: { value: ADDRESS },
     });
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup" }));
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/estimator/property-lookup"))).toBe(true),
     );
@@ -234,7 +234,7 @@ describe("address match is a suggestion, never a silent link", () => {
     fireEvent.click(row);
     await waitFor(() => expect(screen.getByText(/Existing customer:/)).toBeInTheDocument());
 
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup" }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup" }));
     await waitFor(() =>
       expect(fetchMock.mock.calls.some(([u]) => String(u).includes("/estimator/property-lookup"))).toBe(true),
     );
