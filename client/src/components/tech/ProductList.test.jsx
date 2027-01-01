@@ -73,7 +73,7 @@ describe('ProductList', () => {
     expect(screen.queryByText('Over the yearly limit')).toBeNull();
   });
 
-  test('Different mix opens the exact amount, and is shut again with the line', () => {
+  test('Change amount opens the exact amount, and is shut again with the line', () => {
     render(<Sheet start={[A]} more={vi.fn(() => <span>exact amount</span>)} />);
     openLine('Alpha SC');
     expect(screen.queryByText('exact amount')).toBeNull();

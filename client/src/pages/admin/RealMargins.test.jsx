@@ -15,18 +15,118 @@ import { monthProduct, plannedProduct, shortProduct } from "./margin-heads";
 const answer = (body, ok = true) => Promise.resolve({ ok, status: ok ? 200 : 500, json: () => Promise.resolve(body) });
 const show = (lastPriceRequest = { current: Promise.resolve() }) => render(<MemoryRouter><RealMargins lastPriceRequest={lastPriceRequest} /></MemoryRouter>);
 
+/** Opens the service, then finds the plan inside it. */
+const plan = async (service, name) => {
+  fireEvent.click(await screen.findByRole("button", { name: new RegExp(`^${service}`) }));
+  return screen.getByRole("button", { name });
+};
+
 afterEach(cleanup);
 beforeEach(() => { adminFetch.mockReset(); adminFetch.mockImplementation(() => answer(fixture)); });
 
-it("shows what each service should keep beside what it made, red under the target", async () => {
+it("has one row for every service, the largest shortfall first, then the jobs with no goal, then those with no visits", async () => {
   show();
   const list = within(await screen.findByRole("group", { name: "Margin before office" }));
-  expect(list.getByRole("button", { name: /^Quarterly pest/ })).toHaveTextContent("Quarterly pest$110, 30 min78%63%");
-  expect(list.getByRole("button", { name: /^12-visit lawn/ })).toHaveTextContent("12-visit lawn$90, 36 min49%25%");
-  expect(list.getByText("25%")).toHaveClass("text-alert-fg");
+  // Pest: 50 of its 53 visits have a goal. $4,118.50 of $5,300 should stay, and $2,601.80 of $4,500 did.
+  expect(list.getAllByRole("button").map((button) => button.textContent)).toEqual([
+    "Pest53 visits, $1,517 short78%58%", "Lawn20 visits, $600 short49%25%Few visits", "Rodent trapping8 visits, $265 short81%72%Few visits",
+    "Mosquito3 visits, $183 short1 of 3 without products75%25%Few visits", "One-time pest12 visits, $176 short89%87%Few visits", "Rodent bait stations4 visits, $68 short78%67%Few visits",
+    "Slab pre-treat2 visits, $420 keptNo goal70%Few visits", "No visits3 services"]);
+  expect(list.getAllByText("25%")[0]).toHaveClass("text-alert-fg");
   expect(list.getByText("49%")).not.toHaveClass("text-alert-fg");
-  expect(list.getByRole("button", { name: /^Monthly mosquito/ })).toHaveTextContent("75%Few visits");
-  expect(list.getByRole("button", { name: /^Flea/ })).toHaveTextContent("81%No visits");
+});
+
+it("opens No visits to the services nobody had, with the goal of each that has one", async () => {
+  show();
+  const idle = await screen.findByRole("button", { name: /^No visits/ });
+  expect(screen.queryByText("Trenching")).not.toBeInTheDocument();
+  fireEvent.click(idle);
+  expect(idle.parentElement).toHaveTextContent("No visitsBee and waspNo product listNo goalFlea81%TrenchingNo goal");
+  expect(screen.getByText("No product list")).toHaveClass("text-alert-fg");
+  expect(screen.queryByRole("button", { name: /Trenching|Bee and wasp/ })).not.toBeInTheDocument();
+});
+
+it("puts a service that met its goal before one with no goal, whatever they kept", async () => {
+  withPlans(({ key, should, made }) => key === "rodent_bait" && { made: { ...made, kept: should.kept, marginPct: 78 } });
+  show();
+  const names = within(await screen.findByRole("group", { name: "Margin before office" })).getAllByRole("button").map((button) => button.textContent);
+  expect(names.slice(-3)).toEqual(["Rodent bait stations4 visits78%78%Few visits", "Slab pre-treat2 visits, $420 keptNo goal70%Few visits", "No visits3 services"]);
+});
+
+it("shows a goal by itself as soon as the server has one", async () => {
+  withPlans(({ key }) => key.startsWith("Slab") && { should: fixture.planned[0].should });
+  show();
+  expect((await screen.findByRole("button", { name: /^Slab pre-treat/ })).textContent).toBe("Slab pre-treat2 visits78%70%Few visits");
+});
+
+it("opens Pest to where its shortfall comes from, then its plans with their own, and no one-time job", async () => {
+  show();
+  const pest = await screen.findByRole("button", { name: /^Pest/ });
+  fireEvent.click(pest);
+  // 40 visits at $23 and 10 at $59.67 under the goal. The parts add up to it. The 3 with no plan named are in neither.
+  expect(pest.parentElement).toHaveTextContent("Pest78%58%Bills are $800 under the goalWhat makes up the $1,517Price$800Driving$409Products$300Other costs$20Time on site-$12Quarterly$110, 40 visits, $920 short78%63%Bi-monthly$90, 10 visits, $597 short77%19%Few visitsPest control3 visits, $201 keptNo goal67%Few visits");
+  expect(pest.parentElement).not.toHaveTextContent("One-time");
+});
+
+it("shows a shortfall of a dollar made of parts worth less, with no reason", async () => {
+  const should = { price: 100, minutes: 2, labor: 1, driveMinutes: 2, drive: 1, products: 1, kept: 97, marginPct: 97 };
+  const made = { visits: 10, unbilled: 0, noProducts: 0, noTime: 0, other: 0, price: 99.98, minutes: 2, labor: 1.02, driveMinutes: 2, drive: 1.02, products: 1, kept: 96.94, marginPct: 96.96 };
+  withPlans(({ key }) => ({ pest_quarterly: { should, made }, pest_bimonthly: { made: null }, "Pest Control Service": { made: null } })[key]);
+  show();
+  const pest = await screen.findByRole("button", { name: /^Pest/ });
+  expect(pest).toHaveTextContent("Pest10 visits, $1 short97%97%");
+  fireEvent.click(pest);
+  expect(screen.queryByText(/What makes up/)).not.toBeInTheDocument();
+});
+
+it("shows what was made however few the visits, and says under 30 that they are few", async () => {
+  for (const [visits, says] of [[1, "63%Few visits"], [29, "63%Few visits"], [30, "63%"]]) {
+    withPlans(({ key, made }) => ({ pest_quarterly: { made: { ...made, visits, noProducts: 0, noTime: 0 } }, pest_bimonthly: { made: null }, "Pest Control Service": { made: null } })[key]);
+    const { unmount } = show();
+    expect((await screen.findByRole("button", { name: /^Pest/ })).textContent).toBe(`Pest${visits} visit${visits > 1 ? "s" : ""}, $${visits * 23} short78%${says}`);
+    unmount();
+  }
+});
+
+it("shows no margin, and no shortfall, where a cost is on none of the visits", async () => {
+  for (const [part, says] of [["noProducts", "No products"], ["noTime", "No time"]]) {
+    withPlans(({ key, made }) => key === "rodent_trapping" && { made: { ...made, [part]: 8 } });
+    const { unmount } = show();
+    const row = await screen.findByRole("button", { name: /^Rodent trapping/ });
+    expect(row.textContent).toBe(`Rodent trapping8 visits81%${says}Few visits`);
+    expect(within(row).getByText(says)).toHaveClass("text-alert-fg");
+    unmount();
+  }
+});
+
+it("lets no service with few visits lead the chart", async () => {
+  withPlans(({ key, made }) => key === "pest_quarterly" && { made: { ...made, visits: 15, noProducts: 0, noTime: 0 } });
+  show();
+  await screen.findByRole("button", { name: /^Pest/ });
+  expect(screen.queryByText(/and should keep/)).not.toBeInTheDocument();
+});
+
+it("gives a service with one line no second tap", async () => {
+  show();
+  const mosquito = await screen.findByRole("button", { name: /^Mosquito/ });
+  fireEvent.click(mosquito);
+  expect(mosquito.parentElement).toHaveTextContent("Price$108.00");
+  expect(screen.queryByRole("region")).not.toBeInTheDocument();
+});
+
+const one = (service) => [service, { ...fixture.planned[1], made: null }]; // a row opens to lines only when it has two
+const withPlans = (change) => adminFetch.mockImplementation(() => answer({ ...fixture, planned: fixture.planned.map((service) => ({ ...service, ...change(service) })) }));
+
+it("says which plan has no goal when its visits are in the total", async () => {
+  withPlans(({ key }) => key === "pest_bimonthly" && { should: undefined, waiting: "No product list" });
+  show();
+  expect((await screen.findByRole("button", { name: /^Pest/ })).textContent).toBe("Pest53 visits, $2,803 keptBi-monthly: No product listNo goal58%");
+});
+
+it("leaves a plan with no visits and no goal out of the total", async () => {
+  withPlans(({ key }) => key === "pest_bimonthly" && { should: undefined, waiting: "No product list", made: null });
+  show();
+  expect((await screen.findByRole("button", { name: /^Pest/ })).textContent).toBe("Pest43 visits, $920 short78%63%");
 });
 
 it("ranks no service that a third of its visits have no products or time for", async () => {
@@ -34,33 +134,26 @@ it("ranks no service that a third of its visits have no products or time for", a
   for (const [part, what] of [["noProducts", "products"], ["noTime", "time"]]) {
     adminFetch.mockImplementation(() => answer({ ...fixture, planned: lose(part) }));
     const { unmount } = show();
-    fireEvent.click(await screen.findByRole("button", { name: /^12-visit lawn/ }));
+    fireEvent.click(await screen.findByRole("button", { name: /^Lawn/ }));
     expect(screen.getByText(`7 of 20 without ${what}`)).toHaveClass("text-alert-fg");
-    expect(screen.getByText("Quarterly pest keeps 63% and should keep 78%")).toBeInTheDocument();
+    expect(screen.getByText("Pest keeps 58% and should keep 78%")).toBeInTheDocument();
     unmount();
   }
 });
 
 it("shows a two-visit job by the job, and opens it by the visit", async () => {
   const [pest] = fixture.planned;
-  adminFetch.mockImplementation(() => answer({ ...fixture, planned: [{ ...pest, trips: 2 }] }));
+  adminFetch.mockImplementation(() => answer({ ...fixture, planned: one({ ...pest, trips: 2, size: "2 visits" }) }));
   show();
-  const row = await screen.findByRole("button", { name: /^Quarterly pest/ });
-  expect(row).toHaveTextContent("$220, 60 min");
+  const row = await plan("Pest", /^Quarterly/);
   fireEvent.click(row);
-  expect(row.parentElement).toHaveTextContent("Price a visit$110.00$100.00");
+  expect(row.parentElement).toHaveTextContent("Goal: $220, 2 visitsPrice a visit$110.00$100.00");
   expect(screen.getByText("5 of 40 visits billed $0")).not.toHaveClass("text-alert-fg");
-});
-
-it("names the missing fact of a service with no figure, which does not open", async () => {
-  show();
-  expect(await screen.findByText("No product list")).toHaveClass("text-alert-fg");
-  expect(screen.queryByRole("button", { name: /Bee and wasp/ })).not.toBeInTheDocument();
 });
 
 it("opens a service to both costs, its free visits and what its records miss", async () => {
   show();
-  const pest = await screen.findByRole("button", { name: /^Quarterly pest/ });
+  const pest = await plan("Pest", /^Quarterly/);
   fireEvent.click(pest);
   expect(pest.parentElement).toHaveTextContent("Price$110.00$100.005 of 40 visits billed $0Time on site30 min28 min31 of 40 estimated2 of 40 without timeLabor cost$17.50$16.33Drive time10 min24 minDrive cost$5.83$14.00Products$1.00$7.006 of 40 without productsKept$85.67$62.67Visits40Sample spray1.25 fl oz$1.00");
   expect(screen.getByText("5 of 40 visits billed $0")).toHaveClass("text-alert-fg");
@@ -68,26 +161,49 @@ it("opens a service to both costs, its free visits and what its records miss", a
   expect(screen.getByText("6 of 40 without products")).not.toHaveClass("text-alert-fg");
 });
 
+it("counts a shortfall over the lawn visits that have a goal, and no others", async () => {
+  const lawn = fixture.planned.find(({ key }) => key === "lawn_12");
+  const basis = (kept) => ({ ...lawn.made, price: 100, labor: 0, drive: 0, products: 100 - kept, kept, marginPct: kept });
+  const of = (kept) => ({ ...lawn, should: basis(50), made: { ...basis(14), visits: 40, noGoal: 36 }, planned: { ...basis(kept), visits: 4 } });
+  const other = { ...lawn, key: "lawn_9", name: "9 visits", should: basis(80), made: { ...basis(70), visits: 12 }, planned: { ...basis(70), visits: 12 } };
+  const shown = async (services) => {
+    adminFetch.mockImplementation(() => answer({ ...fixture, planned: services }));
+    show();
+    const text = (await screen.findByRole("button", { name: /^Lawn/ })).textContent;
+    cleanup();
+    return text;
+  };
+  expect(await shown([of(50)])).toContain("40 visits50%14%");
+  expect(await shown([of(40)])).toContain("40 visits, $40 short50%14%");
+  // With its other plan: 4 visits at 50 and 12 at 80 should keep 73%, and fell $40 and $120 short.
+  expect(await shown([of(40), other])).toContain("52 visits, $160 short73%27%");
+  expect(await shown([{ ...of(40), planned: null }, other])).toContain("52 visits, $120 short80%27%");
+});
+
+it("says in the headline what the row says, with visits that have no goal among them", async () => {
+  const lawn = fixture.planned.find(({ key }) => key === "lawn_12");
+  const basis = (kept) => ({ ...lawn.made, price: 100, labor: 0, drive: 0, products: 100 - kept, kept, marginPct: kept });
+  const services = [{ ...lawn, should: basis(53), made: { ...basis(31), visits: 55, noGoal: 15 }, planned: { ...basis(33), visits: 40 } }];
+  adminFetch.mockImplementation(() => answer({ ...fixture, planned: services }));
+  show();
+  expect((await screen.findByRole("button", { name: /^Lawn/ })).textContent).toContain("55 visits, $800 short53%31%");
+  const slide = screen.getByText("Lawn keeps 31% and should keep 53%").closest("section, figure, article, div");
+  expect(screen.getByText("Margin points under plan")).toBeInTheDocument();
+  expect(slide.parentElement.textContent).toMatch(/Lawn22/);
+});
+
 it("shows the free returns a service caused, with their cost a visit", async () => {
   const [pest] = fixture.planned;
   adminFetch.mockImplementation(() => answer({ ...fixture, planned: [{ ...pest, made: { ...pest.made, returns: 3, returnsCost: 1.35 } }] }));
   show();
-  const row = await screen.findByRole("button", { name: /^Quarterly pest/ });
+  const row = await screen.findByRole("button", { name: /^Pest/ });
   fireEvent.click(row);
   expect(row.parentElement).toHaveTextContent("3 free returns$1.35Kept");
 });
 
-it("makes no average of a few visits", async () => {
-  show();
-  const mosquito = await screen.findByRole("button", { name: /^Monthly mosquito/ });
-  fireEvent.click(mosquito);
-  expect(mosquito.parentElement).toHaveTextContent("Price$108.001 of 3 visits billed $0Time on site30 minLabor cost");
-  expect(mosquito.parentElement).toHaveTextContent("Visits3");
-});
-
 it("opens a lawn plan to its months, the lowest in the headline", async () => {
   show();
-  const lawn = await screen.findByRole("button", { name: /^12-visit lawn/ });
+  const lawn = await screen.findByRole("button", { name: /^Lawn/ });
   fireEvent.click(lawn);
   expect(screen.getByText("October should keep the least, 37%")).toBeInTheDocument();
   expect(screen.getByText("Planned margin by month, 8,545 sq ft lawn")).toBeInTheDocument();
@@ -144,25 +260,25 @@ it("opens a month of the free visits to its own costs and products", async () =>
 
 it("says No bill, not Few visits, where enough visits billed nothing", async () => {
   const [pest] = fixture.planned;
-  adminFetch.mockImplementation(() => answer({ ...fixture, planned: [{ ...pest, items: [{ ...pest.items[0], unit: null }], made: { ...pest.made, price: 0, unbilled: 40, marginPct: null } }] }));
+  adminFetch.mockImplementation(() => answer({ ...fixture, planned: one({ ...pest, items: [{ ...pest.items[0], unit: null }], made: { ...pest.made, price: 0, unbilled: 40, marginPct: null } }) }));
   show();
-  const row = await screen.findByRole("button", { name: /^Quarterly pest/ });
+  const row = await plan("Pest", /^Quarterly/);
   expect(row).toHaveTextContent("No bill");
   fireEvent.click(row);
   expect(screen.getByText("1.25")).toBeInTheDocument();
 });
 
-it("reads twelve months, and three when asked", async () => {
+it("reads three months, and twelve when asked", async () => {
   show();
   await screen.findByRole("group", { name: "Margin before office" });
-  expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=12");
-  fireEvent.change(screen.getByLabelText("Time"), { target: { value: "3" } });
-  await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=3"));
+  expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=3");
+  fireEvent.change(screen.getByLabelText("Time"), { target: { value: "12" } });
+  await waitFor(() => expect(adminFetch).toHaveBeenLastCalledWith("/admin/job-costs/margins?months=12"));
 });
 
 it("names the largest gap under plan and takes the office bills off one month", async () => {
   show();
-  expect(await screen.findByText("12-visit lawn keeps 25% and should keep 49%")).toBeInTheDocument();
+  expect(await screen.findByText("Pest keeps 58% and should keep 78%")).toBeInTheDocument();
   expect(screen.getByText("November kept $1,600 after office bills")).toBeInTheDocument();
   expect(screen.queryByRole("alert")).not.toBeInTheDocument();
 });
@@ -214,7 +330,7 @@ it("says how many finished visits it leaves out, and nothing when there are none
   unmount();
   adminFetch.mockImplementation(() => answer({ ...fixture, leftOut: 0 }));
   show();
-  await screen.findByRole("button", { name: /^12-visit lawn/ });
+  await screen.findByRole("button", { name: /^Lawn/ });
   expect(screen.queryByText(/not counted here/)).toBeNull();
 });
 

@@ -535,7 +535,7 @@ async function limitWarnings({ knex, svc, products, rows }) {
   const list = [...new Map(products.map((product) => [String(product.id), product])).values()];
   if (!list.length) return {};
   const lines = list.map((product) => ({ selected: true, product }));
-  const { capped } = await require('./waveguard-plan-engine').v13VisitLimits(knex, svc, lines, rows, {});
+  const { capped } = await require('./waveguard-plan-engine').v13VisitLimits(knex, svc, lines, rows, {}, { readWidth: 3 });
   const words = {};
   for (const [id, blocks] of capped) {
     const block = (blocks || []).find(refusesAtPlace);

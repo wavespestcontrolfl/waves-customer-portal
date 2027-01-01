@@ -108,3 +108,16 @@ describe("the card", () => {
     expect(card("Complete service").getByText("15")).toBeInTheDocument();
   });
 });
+
+it("lays nothing down in an attic, and asks for a drop cloth only in a crawlspace", () => {
+  const view = show();
+  expect(screen.queryByText(/drop cloth|plastic/i)).toBeNull();
+  tab("Check");
+  expect(screen.queryByText(/drop cloth|plastic|ducts/i)).toBeNull();
+  view.unmount();
+  show();
+  tab("Crawlspace");
+  expect(card("Site").getByText("Drop cloth")).toBeInTheDocument();
+  tab("Check");
+  expect(card("Set up").getByText("Spraying wood above you? Put a drop cloth under it")).toBeInTheDocument();
+});
