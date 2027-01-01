@@ -76,8 +76,8 @@ export default function TruckPage({ renderHubHeader, onPickedUp }) {
   const isAdmin = role === 'admin';
   const wide = !useIsMobile(1024);
   const [params, setParams] = useSearchParams();
-  const { rows, day, later, gasPrices, pickDay, error, reload, recheck } = useTruckDay();
-  const plan = { date: day, gasPrices, onChange: reload, onPickedUp: () => Promise.all([reload(), onPickedUp?.()]) };
+  const { rows, day, later, gasPrices, read, pickDay, error, reload, recheck } = useTruckDay();
+  const plan = { date: day, gasPrices, read, onChange: reload, onPickedUp: () => Promise.all([reload(), onPickedUp?.()]) };
   const change = (changes) => setParams((had) => withParams(had, changes), { replace: true });
   const [saved, setSaved] = useState('');
   const openCheck = (check) => { setSaved(''); change({ check }); };

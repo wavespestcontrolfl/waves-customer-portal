@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../../utils/admin-fetch';
 import StopSlide from './StopSlide';
@@ -29,6 +29,29 @@ it('a store says when its stop would go, is added in one tap, and a refusal is s
   await waitFor(() => expect(plan.onChange).toHaveBeenCalled());
   const body = { technicianId: 't1', date: '2099-01-02', stopKey: 'siteone:9' };
   expect([sent()[0], sent()[2]]).toEqual([['POST', '/tech/truck-day/stops/preview', body], ['POST', '/tech/truck-day/stops', body]]);
+});
+
+const card = (errand, technicianId, plan = {}) => <ul><StopSlide errand={errand} technicianId={technicianId} plan={{ date: '2099-01-04', gasPrices: true, onChange: vi.fn(), ...plan }} /></ul>;
+
+it('a store\'s time is asked again when the day is read again, and goes once it no longer fits', async () => {
+  adminFetch.mockResolvedValueOnce({ date: '2099-01-04', time: '09:40', addedMin: 6 }).mockResolvedValueOnce({ date: '2099-01-04', time: '13:00', addedMin: 2 }).mockRejectedValueOnce(new Error('No.'));
+  const { rerender } = render(card(store, 't1', { read: {} }));
+  expect(await screen.findByText('9:40 AM, adds 6 min')).toBeTruthy();
+  rerender(card(store, 't1', { read: {} }));
+  expect(await screen.findByText('1:00 PM, adds 2 min')).toBeTruthy();
+  rerender(card(store, 't1', { read: {} }));
+  await waitFor(() => expect(screen.queryByText(/adds 2 min/)).toBeNull());
+});
+
+it('a slow gas answer for the last truck never lands on the one now open', async () => {
+  let late;
+  adminFetch.mockReturnValueOnce(new Promise((resolve) => { late = resolve; })).mockResolvedValueOnce({ gallons: 20, stations: [station(2)] });
+  const { rerender } = render(card(gas, 'slow'));
+  rerender(card(gas, 'next'));
+  expect(await screen.findByText('Sample Gas 2')).toBeTruthy();
+  await act(async () => late({ gallons: 3, stations: [station(1)] }));
+  expect(screen.queryByText('Sample Gas 1')).toBeNull();
+  expect(screen.getByText('About 20 gal, $58')).toBeTruthy();
 });
 
 const station = (n, over = {}) => ({ placeId: `p-${n}`, name: `Sample Gas ${n}`, price: 2.89, pricedAt: new Date().toISOString(), addedMin: 9, lat: 27.4, lng: -82.4, ...over });

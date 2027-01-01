@@ -151,18 +151,18 @@ function GasAction({ technicianId, plan, step, onAdd }) {
   );
 }
 
-// Where a store's stop would go, before it is added. With no answer the card is as it was: Add stop says why it does not fit.
+// Where a store's stop would go, before it is added, asked again each time the day is read again (`plan.read`). With no answer the card is as it was: Add stop says why it does not fit.
 function StoreTime({ errand, technicianId, plan }) {
   const { stopKey, store } = errand;
-  const { date } = plan;
+  const { date, read } = plan;
   const number = store?.ready?.number;
   const [slot, setSlot] = useState(null);
   useEffect(() => {
     let current = true;
-    setSlot(null);
-    post('/tech/truck-day/stops/preview', { technicianId, date, stopKey, number }).then((found) => { if (current) setSlot(found); }, () => {});
+    const answer = (found) => { if (current) setSlot(found); };
+    post('/tech/truck-day/stops/preview', { technicianId, date, stopKey, number }).then(answer, () => answer(null));
     return () => { current = false; };
-  }, [technicianId, date, stopKey, number]);
+  }, [technicianId, date, stopKey, number, read]);
   return slot && <div className="mb-2 text-ink-secondary u-nums">{`${addedNote(slot, date)}, adds ${slot.addedMin} min`}</div>;
 }
 
@@ -218,7 +218,8 @@ export default function StopSlide({ errand, technicianId, plan }) {
   return (
     <Slide picture={picture} name={ready ? <span className="text-[color:var(--waves-ocean)]">{name}</span> : name} error={step.error} note={noteOf(errand, plan.date)} onOpen={ready ? () => setOpen(true) : undefined}>
       {added && <AddedActions added={added} name={name} step={step} onChange={plan.onChange} />}
-      {!added && canAdd && <AddAction errand={errand} name={name} technicianId={technicianId} plan={plan} step={step} />}
+      {/* Another truck or day starts over, so an answer still on its way for the last one never lands here. */}
+      {!added && canAdd && <AddAction key={`${technicianId}|${plan.date}`} errand={errand} name={name} technicianId={technicianId} plan={plan} step={step} />}
       {open && <PickupDialog store={store} onPickedUp={plan.onPickedUp} onClose={() => setOpen(false)} />}
     </Slide>
   );
