@@ -14,6 +14,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const mileageWriter = require('./bouncie-mileage');
 const tokenStore = require('./bouncie-token-store');
+const { straightLineEta } = require('./customer-tracking-eta');
 const { parseETDateTime } = require('../utils/datetime-et');
 
 const API_BASE = config.bouncie.apiBase || 'https://api.bouncie.dev/v1';
@@ -381,14 +382,8 @@ class BouncieService {
       } catch { /* fall through to haversine */ }
     }
 
-    const R = 3959;
-    const dLat = (customerLat - fromLat) * Math.PI / 180;
-    const dLng = (customerLng - fromLng) * Math.PI / 180;
-    const a = Math.sin(dLat / 2) ** 2 + Math.cos(fromLat * Math.PI / 180) * Math.cos(customerLat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
-    const dist = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-    const roadDist = dist * 1.4;
-    const etaMin = Math.round((roadDist / 30) * 60);
-    return { etaMinutes: Math.max(1, etaMin), distanceMiles: Math.round(roadDist * 10) / 10, source: 'haversine' };
+    const estimate = straightLineEta(fromLat, fromLng, customerLat, customerLng);
+    return estimate && { etaMinutes: estimate.minutes, distanceMiles: estimate.distanceMiles, source: estimate.source };
   }
 
   /**
@@ -413,14 +408,8 @@ class BouncieService {
 
     // Fallback: haversine distance → ETA at 30mph avg
     if (customerLat && customerLng) {
-      const R = 3959; // Earth radius in miles
-      const dLat = (customerLat - loc.lat) * Math.PI / 180;
-      const dLng = (customerLng - loc.lng) * Math.PI / 180;
-      const a = Math.sin(dLat / 2) ** 2 + Math.cos(loc.lat * Math.PI / 180) * Math.cos(customerLat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
-      const dist = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
-      const roadDist = dist * 1.4; // road factor
-      const etaMin = Math.round((roadDist / 30) * 60); // 30 mph avg
-      return { etaMinutes: Math.max(5, etaMin), distanceMiles: Math.round(roadDist * 10) / 10, source: 'haversine', vehicleName: loc.vehicleName };
+      const estimate = straightLineEta(loc.lat, loc.lng, customerLat, customerLng);
+      if (estimate) return { etaMinutes: Math.max(5, estimate.minutes), distanceMiles: estimate.distanceMiles, source: estimate.source, vehicleName: loc.vehicleName };
     }
 
     return { etaMinutes: 15, distanceMiles: null, source: 'default' };
