@@ -195,6 +195,7 @@ describe('the sheet opened from a visit applies the plan\'s application limits (
       excludeScheduledServiceId: VISIT,
       propertyId: 'prop-A',
       service: visit,
+      lawnReads: expect.any(Map),
     });
   });
 

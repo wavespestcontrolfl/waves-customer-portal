@@ -6,7 +6,7 @@
 | --- | --- |
 | Chinch bugs | Arena 50 WDG, 0.22 oz per 1,000 sq ft. Backup: Dylox 420 SL |
 | Caterpillars | Asenra (Acelepryn is the brand). No Crosscheck |
-| Grubs | Arena first. Dylox 420 SL for large ones |
+| Grubs | Arena first, 0.29 oz per 1,000 sq ft. Dylox 420 SL for large ones |
 | Mole crickets | Crosscheck Plus in June and July, on small ones |
 | Fire ant mounds | Crosscheck Plus drench, 1 fl oz in 1 gal per mound up to 12 in across, 2 gal above ([the re-service rule](2026-12-27-fire-ant-and-wasp-on-the-pest-lines.md)) |
 
@@ -14,11 +14,16 @@ Off the lawn plan: Tetrino, Suprado, Topchoice, Advion Insect Granule and Dylox 
 
 **Context** The owner wants to move off granules where a liquid works as well. He was shown the full list, with Crosscheck in place of Taurus on fire ant mounds, and asked if it was right: "Fine, cross-checks is fine."
 
+Shown Arena at 0.29 oz per 1,000 sq ft for grubs and the old and new customer lines: "Yeah, reading is fine. Wording is fine. Whatever you want." ("reading" is dictation for the rate.)
+
 **Limits**
 
 - Dylox 420 SL: 6.9 fl oz per 1,000 sq ft in 2 gal, watered in the same day, 25 ft from water, 7 days apart. Our rule is two a year (the label allows three), and one a year on chinch bugs (the label's yearly total for surface feeders). Never through a hose-end sprayer.
 - All bifenthrin on a lawn adds up to 1.0 fl oz of Crosscheck per 1,000 sq ft a year. Mounds count, over the whole lawn. The app warns and does not block.
+- The Complete sheet asks how many mounds were drenched and records 1 fl oz for each, whatever water it took.
 - Mole crickets start at 0.5 fl oz per 1,000 sq ft, so June and July together stay inside that total.
+
+**Customer wording** The outline and the report no longer speak of mole cricket bait, granules for grubs, or a grub flight or hatch. Insects are treated only where we find them.
 
 **Not changed** The one-time fire ant services, which stay as they are, and every price. Taurus SC is on no lawn line: its label lists no lawn use.
 

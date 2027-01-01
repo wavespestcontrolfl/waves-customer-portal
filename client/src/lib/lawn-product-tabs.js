@@ -126,8 +126,11 @@ function waterOf(row) {
   return Number(sites.find((site) => site?.serviceLines?.includes('lawn') && site.carrierGalPer1000 > 0)?.carrierGalPer1000) || null;
 }
 
-// A fire ant mound takes its own tank, and its gallons go on mounds: they never say how much lawn was treated.
-const isMoundDrench = (row) => !!row.plannedFlOzPerGal && normalizeApplicationMethod(row.method) === 'spot_treatment';
+/** Whether a spot product has a fire ant mound dose, asked by the number of mounds. */
+export const takesMounds = (row) => !!row.plannedFlOzPerMound && normalizeApplicationMethod(row.method) === 'spot_treatment';
+
+/** A row entered by its mounds, or one with no other use this month. Its ounces go by the mound: they never say gallons or square feet, and it shares no tank. */
+export const isMoundDrench = (row) => takesMounds(row) && (!row.plannedRatePer1000 || Number(row.mounds) > 0);
 
 // What feeds or conditions the lawn goes in one tank, and a dye goes in with the weed killers.
 const TANKS = { Dyes: 'Herbicide', Micros: 'Fertilizer', Soil: 'Fertilizer' };

@@ -527,6 +527,19 @@ async function lawnOf(database, customerId, propertyId) {
   }
 }
 
+// The same, read once for a visit: `reads` is the Map its caller keeps for all of the visit's products.
+function lawnOnce(database, customerId, { propertyId, lawnReads: reads = new Map() }) {
+  const key = propertyId || null;
+  if (!reads.has(key)) reads.set(key, lawnOf(database, customerId, propertyId));
+  return reads.get(key);
+}
+
+// Whether a family's history holds an amount with no size of its own, which is spread over the lawn. Only then is the lawn's size read.
+const needsLawn = (rows, family) => !!family.spreadOverLawn && rows.some((row) => {
+  const member = matchMember(family, row);
+  return !!member && !sizeRowForMember(row, member);
+});
+
 // A row's recorded amount in ounces, or null. The visit's own product row is read first: a corrected amount is written there.
 function recordedOunces(row) {
   for (const [amount, unit] of [[row.sp_total_amount, row.sp_amount_unit], [row.quantity_applied, row.quantity_unit]]) {
@@ -645,7 +658,7 @@ async function yearlyChemicalSumWarnings({
   const endDay = judgedDay(opts, proposedDate);
   const { startDay, lastDay } = historyDays(family, endDay, shiftDay);
 
-  const lawn = family.basis === 'lawnAmount' ? await lawnOf(database, customerId, opts.propertyId) : null;
+  const lawn = family.basis === 'lawnAmount' ? await lawnOnce(database, customerId, opts) : null;
   if (family.basis === 'lawnAmount' && !lawn) return [];
   const rows = await loadFamilyHistory({
     family, customerId, startDay, endDay: lastDay, database, scopeHistoryToTreatment, opts: lawn ? { ...opts, propertyId: lawn.propertyId } : opts,
@@ -656,7 +669,7 @@ async function yearlyChemicalSumWarnings({
   }
   const { used, unsized, estimated } = family.closeoutOnly
     ? tallyForRecord(rows, family, opts.propertyId, { recordId: opts.closeout.recordId, day: endDay }, shiftDay)
-    : tallyShares(rows, family, opts.propertyId, await lawnOf(database, customerId, opts.propertyId));
+    : tallyShares(rows, family, opts.propertyId, needsLawn(rows, family) ? await lawnOnce(database, customerId, opts) : null);
   const adds = proposedShareFor(member, opts);
   return [buildSumWarning({ family, product, used, adds, unsized, estimated, sizingNote })].filter(Boolean);
 }

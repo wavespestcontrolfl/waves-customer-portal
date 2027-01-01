@@ -559,11 +559,8 @@ function programRateFor(item, programRows) {
   const row = programRows.get(String(item.product.id));
   const water = carrierFor(item, row);
   if (!row || item.mix?.ratePer1000 != null) return water;
-  const { flOzPerGal, concentration } = row.gates || {};
-  // A mound drench has no rate per 1,000 sq ft: its strength is the row's own.
-  if (flOzPerGal) return { flOzPerGal };
-  if (concentration) {
-    const concentrationPct = parseConcentrationPct(concentration);
+  if (row.gates?.concentration) {
+    const concentrationPct = parseConcentrationPct(row.gates.concentration);
     if (concentrationPct == null) return water;
     // Nobody's rate: the usual water, which says nothing of how far the gallons went (`carrierAssumed`).
     if (!(Number(row.carrierGalPer1000) > 0)) return { concentrationPct, carrierGalPer1000: 2, carrierAssumed: true };
@@ -573,6 +570,12 @@ function programRateFor(item, programRows) {
   const rate = Number(item.spot?.ratePer1000 || row.ratePer1000);
   if (!(rate > 0) || !row.rateUnit) return water;
   return { ratePer1000: rate, rateUnit: row.rateUnit, ...water };
+}
+
+// A fire ant mound takes its own ounces, whatever water they go in.
+function moundDoseOf(item, programRows) {
+  const { flOzPerMound } = programRows?.get(String(item.product.id))?.gates || {};
+  return flOzPerMound ? { flOzPerMound } : {};
 }
 
 // The water a spray's rate goes down in (owner 2026-12-26: every spray reads per gallon, amount = gallons / carrier x rate):
@@ -969,6 +972,7 @@ async function sheetPlanned({ plan, items, addOns }, knex) {
       ratePer1000: item.mix?.ratePer1000 ?? null,
       rateUnit: item.mix?.rateUnit ?? null,
       ...programRateFor(item, programRows),
+      ...moundDoseOf(item, programRows),
       ...nitrogenNoteOf(item),
       approvedForReport: entry.approvedForReport,
       wateringRule: entry.rule,

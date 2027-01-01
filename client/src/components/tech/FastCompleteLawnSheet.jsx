@@ -149,7 +149,7 @@ import { newSodOf, sodLineOf, sodRowNote, sodWords, splitHeldPlanned } from '../
 import { grassWarningsForProduct } from '../../lib/lawn-product-grass-warnings';
 import { surfactantSpotPlan, tankWarningsForRow } from '../../lib/lawn-tank-warnings';
 import { MAX_GALLONS, convertAmount, gallonsDose, gallonsOf, isGallonSpot, withLawnGallons, perGallonOf } from '../../lib/lawn-weed-gallons';
-import { inSharedWater, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
+import { inSharedWater, isMoundDrench, surfactantOf, takesSurfactant, tankKeyOf, withSurfactantMethod } from '../../lib/lawn-product-tabs';
 import { entryRecord, fromDraft, heirOf, mixOff, mixOn, pastLawn, recordedSqft, sizeKept, sqftBox, stampEntries, tankGallons, withEntries, withGallonsArea } from '../../lib/lawn-spray-entry';
 import LawnProductTabs from './LawnProductTabs';
 import { areaRateOf, tankRateOf } from '../../lib/spray-gallons';
@@ -833,6 +833,7 @@ function tankOf(row) {
 
 // What turns a row's amount into gallons and square feet, in the row's own unit (withEntries); null with no rate on file.
 function strengthOf(row) {
+  if (isMoundDrench(row)) return null;
   const mixed = row.dimension === 'liquid' && surfactantSpotPlan(row);
   const own = (amount, unit) => convertAmount(amount, unit, row.amountUnit, row.dimension);
   if (!row.spotRule && requirementOf(row)?.unit !== 'sqft') return null;
@@ -1005,17 +1006,17 @@ const sameId = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLow
 const positiveNumber = (value) => (Number(value) > 0 ? Number(value) : null);
 const plannedSurfactantFields = (planned, mixed) => ({
   plannedConcentrationPct: positiveNumber(planned?.concentrationPct),
-  plannedFlOzPerGal: positiveNumber(planned?.flOzPerGal),
+  plannedFlOzPerMound: positiveNumber(planned?.flOzPerMound),
   // The water its rate goes down in: this visit's own mix sheet, else the program's.
   plannedCarrierGalPer1000: positiveNumber(mixed?.carrier) || positiveNumber(planned?.carrierGalPer1000),
   carrierAssumed: !positiveNumber(mixed?.carrier) && !!planned?.carrierAssumed,
 });
 
 // What goes in each gallon of a spot spray: its rate per 1,000 sq ft over the water it goes down in, else the strength it is kept at
-// per gallon (the program's fire ant mound drench, this visit's mix sheet, or the catalog). Null for a granule, or when no water rate is on file: never a guessed one. The
+// per gallon (this visit's mix sheet, or the catalog). Null for a granule, a mound drench, or when no water rate is on file: never a guessed one. The
 // rate per 1,000 sq ft goes on the record, for the annual-limit checks.
 function gallonRateOf(row) {
-  if (row.plannedFlOzPerGal) return { amount: row.plannedFlOzPerGal, unit: 'fl_oz', rate: null };
+  if (isMoundDrench(row)) return null;
   const figured = figuringRate(row);
   const unit = figured && measureUnit(figured.base, row.dimension);
   if (unit === 'lb') return null;
@@ -1040,7 +1041,7 @@ function withSpotRules(row, { spotRules, weedMix, lawnSqft }) {
     spotExempt: !!weedMix?.noAreaProductIds?.some((id) => sameId(id, row.productId)),
   };
   const measured = { ...spot, gallonRate: gallonRateOf(spot) };
-  const wholeLawn = row.added && !row.amountEntered && !row.tankEntry && !isGallonSpot(measured);
+  const wholeLawn = row.added && !isMoundDrench(row) && !row.amountEntered && !row.tankEntry && !isGallonSpot(measured);
   // The square feet typed for it is the area treated, whatever its amount came from. Worked-out feet are never a spot's area.
   return { ...measured, spotArea: (!row.areaWorked && treatedSqftOf(row)) || (wholeLawn ? positiveNumber(lawnSqft) : null) };
 }
@@ -1179,7 +1180,7 @@ export function useProductRows(ctx, catalog, initialDraft = null) {
         // rate no longer describes the row.
         ...('totalAmount' in patch || 'amountUnit' in patch ? { fromPlan: false, rateChanged: true, amountByHand: true } : {}),
         // The tech typed (or dictated) this row's amount: the one amount a spot-rule row keeps.
-        ...('totalAmount' in patch ? { amountFilled: '', tankSize: null, amountCarried: !!patch.amountCarried, amountEntered: patch.totalAmount !== '' && patch.totalAmount != null } : {}),
+        ...('totalAmount' in patch ? { amountFilled: '', tankSize: null, amountCarried: !!patch.amountCarried, amountEntered: !['', null, undefined].includes(patch.totalAmount), mounds: patch.mounds } : {}),
       };
     }));
   }, [setRows, spotRules]);
@@ -2204,10 +2205,11 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
 // ── products ────────────────────────────────────────────────────────────────
 
 // The technician says how a product they added went down: spots or the whole lawn. A program spot spray stays one, and the plan says for the rest.
-const asksHow = (row) => (row.added || !row.method) && !(row.fromProtocol && isGallonSpot(row));
+const asksHow = (row) => (row.added || !row.method) && !(row.fromProtocol && (isGallonSpot(row) || isMoundDrench(row)));
 
 // What a row's square feet box shows (sqftBox). A planned spot's size is a guess, so it is not shown. Null: it is not measured in square feet.
 function sqftBoxOf(row, lawnSqft) {
+  if (isMoundDrench(row)) return null;
   if (!row.spotRule && requirementOf(row)?.unit !== 'sqft') return null;
   const usual = row.spotRule ? row.added && lawnSqft : areaOf(row, lawnSqft);
   return sqftBox(row, usual, lawnSqft);
@@ -2300,6 +2302,11 @@ export function ProductsSection({ ctx, request, newSod = null, weedMix, gov, row
   const onGallons = (entry, patch) => enter(entry, { gallonsOther: !!entry.row.gallonsOther, ...patch, amountPicked: true, entering: 'gallons' });
   const onArea = (entry, treatedSqft) => enter(entry, { treatedSqft, areaCarried: false, amountPicked: true, entering: 'sqft' });
   const onAmount = (entry, patch) => enter(entry, { amountUnit: entry.shown.amountUnit, amountPicked: true, entering: 'amount', ...patch });
+  // Each mound takes its own ounces, whatever water they went in. With none, the row is back to its other use.
+  const onMounds = ({ row }, mounds) => updateRow(row.productId, {
+    mounds, totalAmount: mounds > 0 ? mounds * row.plannedFlOzPerMound : '', amountUnit: 'fl_oz', amountPicked: mounds > 0,
+    treatedSqft: '', sprayedGallons: '', gallonsOther: false, ownMix: false, entered: '', ...(mounds > 0 && { entering: 'amount' }),
+  });
   // Every product in the tank, one that is not entered in gallons too.
   const onOwnMix = (first, on) => mixOf(first)
     // Back to one answer: the amount typed last is the last one put back, so it is the one that stands.
@@ -2317,7 +2324,7 @@ export function ProductsSection({ ctx, request, newSod = null, weedMix, gov, row
       )}
       {newSod?.noWholeLawn && <p className="tech-visit-muted" role="status">{newSod.noWholeLawn}</p>}
       {propertyAreasSlot}
-      <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} heldIds={[...gov.held, ...gov.takeAll]} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onArea={onArea} onGallons={onGallons} onAmount={onAmount} onOwnMix={onOwnMix} lawnSqft={lawnSqft} lawnSize={<LawnSizeField {...lawnSize} locked={locked} />} onChange={onRow} notesOf={notesOf} stopOf={stopOf} />
+      <LawnProductTabs request={request} catalog={listed} monthIds={monthIds} heldIds={[...gov.held, ...gov.takeAll]} entries={entries} surfactant={surfactant} locked={locked} onToggle={taps.toggle} onSurfactant={taps.toggleSurfactant} onArea={onArea} onGallons={onGallons} onAmount={onAmount} onMounds={onMounds} onOwnMix={onOwnMix} lawnSqft={lawnSqft} lawnSize={<LawnSizeField {...lawnSize} locked={locked} />} onChange={onRow} notesOf={notesOf} stopOf={stopOf} />
       <TreatmentGuide newSod={newSod} guide={guide} checks={guideChecks} onCheck={onGuideCheck} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       <HeldLines items={splitHeldPlanned(uniquePlanned(ctx.planned), newSod).held} newSod={newSod} rows={rows} catalog={catalog} locked={locked} onAdd={addProduct} />
       {!inlineSearch && <OtherProductButton {...other} popover={popover} />}

@@ -1,11 +1,17 @@
-// The lawn bug list (migration 20270101090000, owner 2027-01-01) on the migrated database, each test inside a transaction that is rolled
+// The lawn bug list (migrations 20270101090000 and 20270101150000, owner 2027-01-01) on the migrated database, each test inside a transaction that is rolled
 // back. Skips without DATABASE_URL; CI runs it.
 const SKIP = !process.env.DATABASE_URL;
-const migration = require('../models/migrations/20270101090000_lawn_v13_liquid_bug_list');
+const bugList = require('../models/migrations/20270101090000_lawn_v13_liquid_bug_list');
+const mounds = require('../models/migrations/20270101150000_lawn_v13_mounds_counted');
 const { V13_VERSION } = require('../models/migrations/20261005120000_lawn_protocol_v13_staged');
 const v13 = require('../config/lawn-protocol-v13.json');
 
-const { ACTION, DYLOX, CROSSCHECK, ARENA, OFF_THE_PLAN } = migration;
+const { ACTION, DYLOX, CROSSCHECK, ARENA, OFF_THE_PLAN } = bugList;
+// Both, in the order a database runs them.
+const migration = {
+  up: async (knex) => { await bugList.up(knex); await mounds.up(knex); },
+  down: async (knex) => { await mounds.down(knex); await bugList.down(knex); },
+};
 const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
 
 (SKIP ? describe.skip : describe)('the liquid bug list', () => {
@@ -59,7 +65,7 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     for (const row of all) {
       const crickets = [6, 7].includes(row.month);
       expect([row.month, row.gates.trigger, row.rate_per_1000 && Number(row.rate_per_1000)]).toEqual([row.month, crickets ? 'small_mole_crickets_or_fire_ant_mounds' : 'fire_ant_mounds', crickets ? 0.5 : null]);
-      expect(row.gates.flOzPerGal).toBe(crickets ? undefined : 1);
+      expect([row.gates.flOzPerMound, row.gates.flOzPerGal]).toEqual([1, undefined]);
     }
   });
 
@@ -92,6 +98,42 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     const before = await state();
     await migration.down(trx);
     expect(await state()).toBe(before);
+  });
+
+  test('the customer is told to water Dylox 420 SL in the same day, after a 24-hour weed spray too, where the catalog row had to be added', async () => {
+    const { approvedReportProductFacts } = require('../services/service-report/report-data');
+    const { buildWateringInstruction } = require('../services/service-report/lawn-watering-instruction');
+    await migration.down(trx);
+    await trx('products_catalog').where({ name: DYLOX }).del();
+    await bugList.up(trx);
+    const read = async () => approvedReportProductFacts(await trx('products_catalog').where({ name: DYLOX }).first());
+    expect(await read()).toBeNull();
+    await mounds.up(trx);
+    const facts = await read();
+    expect(facts.reentrySummary).toBe('Stay off treated areas until the application has dried.');
+    const dylox = { name: DYLOX, rule: facts.wateringRule };
+    for (const rules of [[dylox], [dylox, { name: 'Celsius WG', rule: { mode: 'hold', hold_hours: 24, source: 'label', label_minimum: { hold_until: 'dry' } } }]]) {
+      const said = buildWateringInstruction({ rules, completedAt: new Date('2027-07-06T14:00:00Z'), labelFirst: true });
+      expect(said.noClaim || null).toBeNull();
+      expect(new Date(said.waterInBy) <= new Date('2027-07-07T04:00:00Z')).toBe(true);
+    }
+  });
+
+  test('a Dylox 420 SL row the office has written report words on is left as it is', async () => {
+    await migration.down(trx);
+    await trx('products_catalog').where({ name: DYLOX }).update({ approved_for_service_report: false, service_report_summary: 'Ours.', customer_precaution_summary: null, reentry_summary: null });
+    await migration.up(trx);
+    expect(await trx('products_catalog').where({ name: DYLOX }).first('approved_for_service_report', 'service_report_summary', 'reentry_summary')).toEqual({ approved_for_service_report: false, service_report_summary: 'Ours.', reentry_summary: null });
+  });
+
+  test('the May visit\'s report title no longer names Tetrino, and a title the office changed is kept', async () => {
+    const titles = async () => [...new Set((await trx('lawn_protocol_windows as w').join('lawn_protocols as l', 'l.id', 'w.lawn_protocol_id').where({ 'l.version': V13_VERSION, 'w.month': 5 }).select('w.service_report_context')).map((row) => row.service_report_context.title))];
+    expect(await titles()).toEqual(['May feeding and spot care']);
+    await mounds.down(trx);
+    expect(await titles()).toEqual(['May Tetrino on Sunny Turf (hose)']);
+    await trx('lawn_protocol_windows').where({ month: 5 }).update({ service_report_context: JSON.stringify({ title: 'Ours' }) });
+    await mounds.up(trx);
+    expect(await titles()).toEqual(['Ours']);
   });
 
   test('a catalog rate the office set is kept', async () => {

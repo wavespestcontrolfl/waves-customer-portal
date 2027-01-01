@@ -349,7 +349,7 @@ describe('the sections', () => {
       expect(may.main).toEqual(['feeding']);
       expect(may.asNeeded).toContain('insects');
       const insectCard = result.content.treatmentCategories.find((item) => item.key === 'insects');
-      expect(insectCard.reason).toContain('only as needed after current evidence is recorded');
+      expect(insectCard.reason).toContain('Insect treatment is only as needed, where we find live insects.');
       expect(insectCard.reason).toContain('A scouting-only May visit is valid.');
       expect(JSON.stringify(result.content)).not.toMatch(/whole-lawn insect treatment/i);
     });

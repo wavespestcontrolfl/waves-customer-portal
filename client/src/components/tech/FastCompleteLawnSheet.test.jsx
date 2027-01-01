@@ -1074,20 +1074,52 @@ describe('products', () => {
     expect(sent.lawnFast).not.toHaveProperty('spotAreas');
   });
 
-  test('a fire ant mound drench is mixed at the program\'s strength per gallon, not the catalog\'s, and is never figured on the whole lawn', async () => {
-    const ctx = context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', month: 10, items: [
-      { productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, flOzPerGal: 1 },
-    ] } });
-    await openSheet({ request: makeRequest({ ctx }), props: { catalog: [{ ...RATED[0], default_rate_per_1000: 0.125, default_unit: 'fl_oz/gal', use_site_rates: [{ serviceLines: ['lawn'], carrierGalPer1000: 4 }] }, ...RATED.slice(1)] } });
-    expect(cardAmount('Talak 7.9%')).toBe('How much?');
-    fireEvent.click(within(screen.getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '2' }));
-    expect(cardAmount('Talak 7.9%')).toBe('2 fl oz');
+  const MOUND_CATALOG = [{ ...RATED[0], default_rate_per_1000: 0.125, default_unit: 'fl_oz/gal', use_site_rates: [{ serviceLines: ['lawn'], carrierGalPer1000: 4 }] }, ...RATED.slice(1)];
+  const openMounds = async (item = {}) => {
+    await openSheet({
+      request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', month: 10, items: [
+        { productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, flOzPerMound: 1, ...item },
+      ] } }) }),
+      props: { catalog: MOUND_CATALOG },
+    });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?'); // opens its section
+  };
+  const typeMounds = (value) => fireEvent.change(screen.getByLabelText('Fire ant mounds'), { target: { value } });
+  const sentTalak = () => completeCalls()[0].body.products.find((p) => p.productId === P_TALAK);
+
+  test('fire ant mounds are counted: each records its own ounces, whatever water it took, and no gallons or square feet', async () => {
+    await openMounds();
+    expect(screen.queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
+    expect(screen.queryByLabelText(AREA_LABEL)).toBeNull();
+    typeMounds('3');
+    expect(cardAmount('Talak 7.9%')).toBe('3 fl oz');
     await analyzeAndComplete();
-    const sent = completeCalls()[0].body.products.find((p) => p.productId === P_TALAK);
-    expect(sent).toMatchObject({ applicationMethod: 'spot_treatment', sprayedGallons: 2, totalAmount: 2, amountUnit: 'fl_oz' });
-    expect(sent.areaValue ?? null).toBeNull();
-    // The gallons went on mounds, so they say nothing of the square feet.
-    expect(sent.sprayEntry).toEqual({ entered: 'gallons', typed: ['gallons'], gallons: 2 });
+    expect(sentTalak()).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 3, amountUnit: 'fl_oz' });
+    expect(sentTalak().areaValue ?? null).toBeNull();
+    expect(sentTalak().sprayedGallons ?? null).toBeNull();
+    expect(sentTalak().sprayEntry).toEqual({ entered: 'amount', typed: ['amount'] });
+  });
+
+  test('an amount typed by hand takes the place of the mounds', async () => {
+    await openMounds();
+    typeMounds('3');
+    typeAmount('Talak 7.9%', '2.5');
+    expect(screen.getByLabelText('Fire ant mounds').value).toBe('');
+    expect(cardAmount('Talak 7.9%')).toBe('2.5 fl oz');
+  });
+
+  test('where the month has a rate for crickets too, the gallons stand until mounds are entered, and come back without them', async () => {
+    await openMounds({ ratePer1000: 0.5, rateUnit: 'fl oz', carrierGalPer1000: 2 });
+    const two = () => within(screen.getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '2' });
+    fireEvent.click(two());
+    expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
+    typeMounds('2');
+    expect(cardAmount('Talak 7.9%')).toBe('2 fl oz');
+    expect(screen.queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
+    typeMounds('');
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    fireEvent.click(two());
+    expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
   });
 
   test('an amount the tech clears stays empty: the figured one does not come back, and the row is recorded without one', async () => {

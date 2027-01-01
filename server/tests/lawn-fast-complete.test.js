@@ -603,10 +603,12 @@ describe('buildLawnFastContext', () => {
         expect(v13ProtocolRows).toHaveBeenCalledWith({ products: [] });
       });
 
-      test('a mound drench row carries its strength per gallon and no rate per 1,000 sq ft', async () => {
+      test('a mound drench row carries its ounces per mound and no rate per 1,000 sq ft, and a row with a rate too carries both', async () => {
         process.env.GATE_LAWN_SPOT_RULES = 'true';
-        v13ProtocolRows.mockReturnValue(new Map([[P_LEAD, { productId: P_LEAD, ratePer1000: null, rateUnit: 'label_rate', gates: { flOzPerGal: 1 } }]]));
-        expect(rateOf(await read(), P_LEAD)).toMatchObject({ ratePer1000: null, rateUnit: null, flOzPerGal: 1 });
+        v13ProtocolRows.mockReturnValue(new Map([[P_LEAD, { productId: P_LEAD, ratePer1000: null, rateUnit: 'label_rate', gates: { flOzPerMound: 1 } }]]));
+        expect(rateOf(await read(), P_LEAD)).toMatchObject({ ratePer1000: null, rateUnit: null, flOzPerMound: 1 });
+        v13ProtocolRows.mockReturnValue(new Map([[P_LEAD, { productId: P_LEAD, ratePer1000: 0.5, rateUnit: 'fl oz', carrierGalPer1000: 2, gates: { flOzPerMound: 1 } }]]));
+        expect(rateOf(await read(), P_LEAD)).toMatchObject({ ratePer1000: 0.5, carrierGalPer1000: 2, flOzPerMound: 1 });
       });
 
       test('a rate the plan itself gave is kept', async () => {
