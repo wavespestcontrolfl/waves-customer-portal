@@ -1,8 +1,12 @@
 import React from 'react';
 import ReactDOM from 'react-dom/client';
+// The order the styles apply in, all of them here: the build puts them in one file (lib/appSharedChunk.js).
+import './styles/admin-selection.css';
 import './index.css';
 import './styles/brand-tokens.css';
 import './styles/admin-dark.css';
+import './styles/admin-waves.css';
+import './glass/glass-theme.css';
 import App from './App';
 import { initNativePush } from './native/nativePush';
 import { initNativeLinks } from './native/nativeLinks';
