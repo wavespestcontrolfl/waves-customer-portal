@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import CalendarRemindersStrip, { EditReminderModal, ReminderModalPanel, useReminders } from './CalendarRemindersStrip';
+import CalendarRemindersStrip, { EditReminderModal, ReminderModal, ReminderModalPanel, useReminders } from './CalendarRemindersStrip';
 
 // The page reads the reminders and hands them to the strip.
 const Strip = ({ refreshKey, ...props }) => <CalendarRemindersStrip {...props} read={useReminders({ date: props.date, request: props.request, refreshKey })} />;
@@ -394,7 +394,7 @@ describe('CalendarRemindersStrip', () => {
 
     const teammateSelect = await screen.findByLabelText(/For teammate/i);
     expect(teammateSelect.value).toBe('t2');
-    expect(screen.getByLabelText(/Time \(optional\)/i).value).toBe('08:00');
+    expect(screen.getByLabelText("Time").value).toBe('08:00');
 
     const reminder = screen.getByRole('button', { name: 'Reminder', pressed: true });
     const driveBy = screen.getByRole('button', { name: 'Drive-by', pressed: false });
@@ -425,6 +425,20 @@ describe('CalendarRemindersStrip', () => {
       );
     });
     expect(onCreated).toHaveBeenCalledWith({ id: 'r5', status: 'active' });
+  });
+
+  it('Add reminder closes with its X, and its boxes carry a label and no gray hint', () => {
+    window.scrollTo = vi.fn();
+    const onClose = vi.fn();
+    const request = vi.fn(async () => ({ teammates: [] }));
+    render(<ReminderModal reminder="new" date="2026-12-15" currentUserId="t1" request={request} onClose={onClose} />);
+    fireEvent.click(screen.getByRole('button', { name: 'Drive-by' }));
+    for (const label of ['What is the reminder?', 'Time', 'Address', 'Notes']) {
+      expect(screen.getByLabelText(label).getAttribute('placeholder')).toBeNull();
+    }
+    fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+    expect(onClose).toHaveBeenCalledTimes(1);
+    expect(request.mock.calls.every(([, options]) => options?.method !== 'POST')).toBe(true);
   });
 
   it('EditReminderModal updates duration/title via PATCH, supports Dismiss, and hides teammate reassign for techs', async () => {

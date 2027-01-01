@@ -165,15 +165,15 @@ describe('CreateAppointmentModal schedule cleanup', () => {
       />
     );
 
-    expect(screen.getByRole('heading', { name: 'New Appointment' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'New appointment' })).toBeTruthy();
     fireEvent.click(screen.getByRole('tab', { name: 'Reminder / Drive-By' }));
 
-    expect(screen.getByRole('heading', { name: 'New Reminder' })).toBeTruthy();
+    expect(screen.getByRole('heading', { name: 'New reminder' })).toBeTruthy();
     expect(screen.queryByRole('button', { name: 'Schedule appointment' })).toBeNull();
 
     const teammateSelect = await screen.findByLabelText(/For teammate/i);
     expect(teammateSelect.value).toBe('t2');
-    expect(screen.getByLabelText(/Time \(optional\)/i).value).toBe('08:00');
+    expect(screen.getByLabelText('Time').value).toBe('08:00');
 
     fireEvent.change(screen.getByLabelText(/What is the reminder/i), {
       target: { value: 'Check bait stations on Canta Rina' },

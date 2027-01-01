@@ -85,7 +85,7 @@ describe('MobileAppointmentDetailSheet nested focus containment', () => {
     const quickMoveOpener = screen.getByRole('button', { name: 'Move' });
     quickMoveOpener.focus();
     fireEvent.click(quickMoveOpener);
-    const quickMove = screen.getByRole('dialog', { name: 'Quick Move Appointment' });
+    const quickMove = screen.getByRole('dialog', { name: 'Quick Move' });
     // Focus moves into Quick Move, off the Details sheet underneath.
     await waitFor(() => expect(quickMove.contains(document.activeElement)).toBe(true));
     expect(details.contains(document.activeElement)).toBe(false);
@@ -101,7 +101,7 @@ describe('MobileAppointmentDetailSheet nested focus containment', () => {
     // Escape closes Quick Move only; Details stays and focus returns to the
     // control that opened Quick Move.
     fireEvent.keyDown(document, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Quick Move Appointment' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Quick Move' })).not.toBeInTheDocument());
     expect(screen.getByRole('dialog', { name: 'Appointment details' })).toBeInTheDocument();
     expect(quickMoveOpener).toHaveFocus();
 

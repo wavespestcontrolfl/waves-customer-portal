@@ -205,7 +205,7 @@ function ReminderKindButtons({ kind, onChange }) {
 }
 
 function ReminderFormFields({ state, setField, allowReassign, teammates }) {
-  const { kind, title, reminderDate, reminderTime, durationMinutes, address, notes, assignedToId } = state;
+  const { title, reminderDate, reminderTime, durationMinutes, address, notes, assignedToId } = state;
   const durationOpts = DURATION_OPTIONS.includes(durationMinutes)
     ? DURATION_OPTIONS
     : [...DURATION_OPTIONS, durationMinutes].sort((a, b) => a - b);
@@ -215,7 +215,6 @@ function ReminderFormFields({ state, setField, allowReassign, teammates }) {
         What is the reminder?
         <Input
           type="text" required maxLength={160} value={title} onChange={(e) => setField("title", e.target.value)}
-          placeholder={kind === "drive_by" ? "Drive-by address check or yard look" : "Call or supply reminder"}
           className="mt-1"
         />
       </label>
@@ -227,7 +226,7 @@ function ReminderFormFields({ state, setField, allowReassign, teammates }) {
         />
       </label>
       <label className="block min-w-0 text-14 font-medium text-ink-primary">
-        Time (optional)
+        Time
         <Input
           type="time" value={reminderTime} onChange={(e) => setField("reminderTime", e.target.value)}
           className="mt-1"
@@ -254,18 +253,16 @@ function ReminderFormFields({ state, setField, allowReassign, teammates }) {
         </label>
       )}
       <label className="sm:col-span-2 block min-w-0 text-14 font-medium text-ink-primary">
-        Address {kind === "drive_by" ? "(recommended for Maps)" : "(optional)"}
+        Address
         <Input
           type="text" maxLength={240} value={address} onChange={(e) => setField("address", e.target.value)}
-          placeholder="Street address for Maps link"
           className="mt-1"
         />
       </label>
       <label className="sm:col-span-2 block min-w-0 text-14 font-medium text-ink-primary">
-        Notes (optional)
+        Notes
         <Input
           type="text" maxLength={500} value={notes} onChange={(e) => setField("notes", e.target.value)}
-          placeholder="Helpful context. Never texted to customers"
           className="mt-1"
         />
       </label>
@@ -474,7 +471,7 @@ export function ReminderModal({ reminder, ...props }) {
   const { date, isAdmin, currentUserId, request, onSaved, onClose } = props;
   return (
     <Dialog open onClose={onClose}>
-      <DialogHeader className="px-4 py-3 border-[var(--border-default)]">
+      <DialogHeader onClose={onClose} className="px-4 border-[var(--border-default)]">
         <DialogTitle className="font-semibold">Add reminder</DialogTitle>
       </DialogHeader>
       <DialogBody className="p-4 max-md:portrait:pb-[140px]">

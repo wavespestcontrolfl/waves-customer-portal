@@ -49,7 +49,7 @@ async function openSheet() {
   const opener = screen.getByRole('button', { name: 'Open quick move' });
   opener.focus();
   fireEvent.click(opener);
-  const dialog = screen.getByRole('dialog', { name: 'Quick Move Appointment' });
+  const dialog = screen.getByRole('dialog', { name: 'Quick Move' });
   await screen.findByRole('combobox', { name: 'Reason' });
   return { opener, dialog };
 }
@@ -82,7 +82,7 @@ describe('Quick Move sheet keyboard focus', () => {
   it('closes on Escape and returns focus to the opener', async () => {
     const { opener } = await openSheet();
     fireEvent.keyDown(document, { key: 'Escape' });
-    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Quick Move Appointment' })).not.toBeInTheDocument());
+    await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Quick Move' })).not.toBeInTheDocument());
     expect(opener).toHaveFocus();
   });
 

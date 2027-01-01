@@ -1902,7 +1902,7 @@ function ScheduleModalHeader({
   onClose,
   onSave,
 }) {
-  const title = isReminderMode ? 'New Reminder' : 'New Appointment';
+  const title = isReminderMode ? 'New reminder' : 'New appointment';
   if (!isMobile) {
     return (
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 16 }}>
@@ -6261,7 +6261,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
                     <div><label style={labelStyle}>State</label><input value={quickAdd.state} onChange={e => setQuickAddField('state', e.target.value.toUpperCase().slice(0, 2))} style={inputStyle} /></div>
                   </div>
                   <div style={{ marginBottom: 8 }}><label style={labelStyle}>ZIP</label><input value={quickAdd.zip} onChange={e => setQuickAddField('zip', e.target.value)} style={inputStyle} /></div>
-                  <div style={{ marginBottom: 8 }}><label style={labelStyle}>Property Label</label><input value={quickAdd.profileLabel || ''} onChange={e => setQuickAdd(q => ({ ...q, profileLabel: e.target.value }))} style={inputStyle} placeholder="Rental - Cape Coral" /></div>
+                  <div style={{ marginBottom: 8 }}><label style={labelStyle}>Property label</label><input value={quickAdd.profileLabel || ''} onChange={e => setQuickAdd(q => ({ ...q, profileLabel: e.target.value }))} style={inputStyle} /></div>
                   {quickAddConflict && (
                     <div role="status" style={{ marginBottom: 8, padding: 10, background: D.bg, border: `1px solid ${D.border}`, borderRadius: 8, fontSize: 14, color: D.text, display: 'flex', flexDirection: 'column', gap: 8 }}>
                       <div>

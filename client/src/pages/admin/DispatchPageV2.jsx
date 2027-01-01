@@ -63,7 +63,6 @@ import {
   resolveDispatchStaff,
   useDispatchOnlineReplay,
 } from "./dispatchOfflineSupport";
-import { Plus } from "lucide-react";
 import { ScheduleStatusBar } from "../../components/schedule/ScheduleStatusTicker";
 import { completionResumeOwed } from "../../lib/completionResumeOwed";
 import { wdoFeeSeedFromVisit } from "../../lib/wdoFeeSeed";
@@ -523,7 +522,7 @@ function ScheduleBlockButton({ verifiedRole, onClick }) {
   if (verifiedRole !== "admin") return null;
   return (
     <Button density="comfortable" variant="primary" className="min-h-11" onClick={onClick}>
-      Block Time
+      Block
     </Button>
   );
 }
