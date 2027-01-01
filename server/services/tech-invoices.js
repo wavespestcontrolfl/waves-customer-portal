@@ -10,6 +10,9 @@ const { isTechnicianRequest, technicianCurrentVisitFilter } = require('./technic
 const { billingTech, techHandlesBilling, onTheirRoute, fenceTechRoute, refusePayerInvoice, refuseTechPayment, whileOnRoute, alertTechBilling } = require('./tech-billing');
 const { invoiceHeldForChemicalReview, isStaleClaimReviewHold, invoiceWithdrawnFromCustomer, invoiceAmountDue } = require('./invoice-helpers');
 
+const { freshInvoiceEmailAddress } = require('./invoice-email');
+
+const digits = (phone) => String(phone || '').replace(/\D/g, '');
 const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[key] !== undefined).map((key) => [key, source[key]]));
 
 // No pay link, office notes, Stripe ids, or who else pays. The bill's own lines, and when it went out and was opened or paid.
@@ -67,8 +70,13 @@ async function techInvoiceList(req, res, next) {
   } catch (err) { return next(err); }
 }
 
-// The open invoice on that page (?full=1). The visit checkout keeps its own smaller copy.
-const wantsFullInvoice = async (req, invoice) => req.query.full === '1' && techHandlesBilling(req) && onTheirRoute(req, invoice.customer_id);
+// The open invoice on that page (?full=1), or not found. The visit checkout asks without it and gets its own smaller copy, whose
+// total is what is left to pay.
+const wantsFullInvoice = (req) => isTechnicianRequest(req) && req.query.full === '1';
+async function answerFullInvoice(req, res, invoice) {
+  if (!techHandlesBilling(req) || !await onTheirRoute(req, invoice.customer_id)) return res.status(404).json({ error: 'Not found' });
+  return res.json((await techInvoices(req, [invoice]))[0]);
+}
 
 // Not theirs to act on: a bill somebody else pays, one held for the office, or a customer no longer on their route. Their visit
 // stays read-locked until `trx` ends.
@@ -176,8 +184,13 @@ async function techInvoiceSend(req, res, next) {
     req.body = pick(req.body, SEND_BODY);
     req.techSentTo = invoice.customer_id;
     const reached = await reachedAt(db, invoice.customer_id);
+    req.techStillReached = async (trx) => await reachedAt(trx, invoice.customer_id) === reached;
+    const { phone } = JSON.parse(reached);
     req.techSend = {
       holdExempt: null, noLaterSend: true,
+      // Where each message must be going as it is handed over: a lookup that fails on the way never sends it somewhere else. An
+      // address typed for this one send is its own.
+      expectedRecipients: { phone: digits(phone), ...(req.body.invoiceRecipientEmail ? {} : { email: await freshInvoiceEmailAddress(db, invoice.customer_id) }) },
       expectedVersion: {
         updatedAtMs: invoice.updated_at?.getTime(), closeoutTarget: 'none', everyLeg: true, neverSettles: true,
         verifyOwner: async (row, conn) => (await reachedAt(conn, row.customer_id) === reached
@@ -201,7 +214,7 @@ async function techInvoiceSend(req, res, next) {
 
 // Whose customer it is, everything that says who pays it, what was paid and where the receipt goes, as one row: none once they are off the technician's route.
 const receiptStanding = (tech, id) => db('invoices as i').join('customers as c', 'c.id', 'i.customer_id').where('i.id', id)
-  .whereExists(technicianCurrentVisitFilter(tech, db('scheduled_services').whereRaw('scheduled_services.customer_id = i.customer_id').select(db.raw('1'))))
+  .whereNull('c.deleted_at').whereExists(technicianCurrentVisitFilter(tech, db('scheduled_services').whereRaw('scheduled_services.customer_id = i.customer_id').select(db.raw('1'))))
   .select('i.customer_id', 'i.scheduled_service_id', 'i.service_record_id', 'i.visit_completion_packet_id', 'i.payer_id', 'i.payer_statement_id', 'i.scheduled_send_error', 'c.payer_id as customer_payer',
     'i.status', 'i.total', 'i.credit_applied', 'i.amount_paid', 'i.paid_at', 'c.email', 'c.phone',
     db.raw("(SELECT md5(string_agg(concat_ws(':', p.id, p.status, p.amount, p.refund_amount), ',' ORDER BY p.id)) FROM payments p WHERE p.customer_id = i.customer_id) AS paid"),
@@ -217,16 +230,21 @@ function techReceiptProof(req) {
   const tech = billingTech(req);
   if (!tech) return {};
   let standing;
-  const theirs = async () => {
+  let going;
+  const theirs = async ({ ownClaimToken }) => {
     // The first answer is the one both messages are held to.
     const now = JSON.stringify(await receiptStanding(tech, req.params.id));
     if (now !== (standing ??= now)) return null;
-    const refusal = await proveTheirs(db, tech, await invoiceRow(req.params.id), 'send a receipt for');
+    const invoice = await invoiceRow(req.params.id);
+    going ??= { ...await require('./intelligence-bar/closeout-repair-tools').receiptRecipients(invoice.id, db, { resend: true, ownClaimToken }), email: await freshInvoiceEmailAddress(db, invoice.customer_id) };
+    const refusal = await proveTheirs(db, tech, invoice, 'send a receipt for');
     return refusal ? null : { theirs: true };
   };
   // A receipt takes a while to draw, so as each message is handed over nothing in that row may have moved. It is read on the
   // send lock's own session: the handoff already holds a pooled connection.
-  const matches = async (_facts, query) => {
+  const matches = async (facts, query) => {
+    const there = { email: () => String(facts.to).trim().toLowerCase() === going.email, sms: () => digits(facts.to) === digits(going.phone), app: () => true }[facts.channel];
+    if (!there?.() || Number(facts.amount).toFixed(2) !== Number(going.amount).toFixed(2)) return false;
     const { sql, bindings } = receiptStanding(tech, req.params.id).toSQL().toNative();
     const { rows } = await query(sql, bindings);
     return rows.length === 1 && JSON.stringify(rows) === standing;
@@ -286,4 +304,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

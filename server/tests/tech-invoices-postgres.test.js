@@ -64,6 +64,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
   const relinked = async (invoice) => db('invoices').where({ id: invoice.id }).update({ scheduled_service_id: await visitOf(invoice) });
   const recordMoved = async (invoice) => db('service_records').where({ id: invoice.service_record_id }).update({ scheduled_service_id: await visitOf(invoice) });
   const newAddress = (invoice) => db('customers').where({ id: invoice.customer_id }).update({ email: 'moved@example.invalid' });
+  const archived = (invoice) => db('customers').where({ id: invoice.customer_id }).update({ deleted_at: new Date() });
   const refundedNow = (invoice) => db('payments').insert({ customer_id: invoice.customer_id, payment_date: etDateString(), amount: 120, status: 'refunded', refund_amount: 120 });
   // Which of the invoice and its customer another change would have to wait for.
   const waits = async (invoice) => {
@@ -427,12 +428,47 @@ postgres('the Invoices page of a technician who handles billing', () => {
     }
   });
 
+  test('the email goes only to the billing address on file, even when the sender reads another one on the way', async () => {
+    const mine = await bill(me.id);
+    const billingEmail = (email) => db('notification_prefs').where({ customer_id: mine.customer_id }).update({ billing_email: email });
+    await db('notification_prefs').insert({ customer_id: mine.customer_id, billing_email: 'books@example.invalid' });
+    mockText.mockImplementationOnce(async (input) => {
+      const ok = { sent: true, deliveryOutcome: 'accepted', channel: 'sms', channelResults: { sms: { sent: true, deliveryOutcome: 'accepted' } } };
+      await input.withProviderHandoff(async () => { sent.push('text'); });
+      await billingEmail(null);
+      return ok;
+    });
+    mockEmail.mockImplementationOnce(async (input) => { await billingEmail('books@example.invalid'); return input.withProviderHandoff(async () => { sent.push('misdirected email'); return { sent: true }; }); });
+    expect((await call('POST', `/invoices/${mine.id}/send`, { resend: true })).body).toMatchObject({ sms: { ok: true }, email: { ok: false } });
+    expect(sent).toEqual(['text']);
+    // A receipt: the address, the phone and the amount it is handed over with.
+    const paid = await bill(me.id, { status: 'paid', paid_at: new Date(), payment_method: 'cash' });
+    const { expect: proof } = require('../services/tech-invoices').techReceiptProof({ technicianId: me.id, techRole: 'technician', technician: me, params: { id: paid.id } });
+    expect(await proof.rederive({ ownClaimToken: null })).toEqual({ theirs: true });
+    const { email, phone } = await row('customers', paid.customer_id);
+    const line = await db.client.acquireConnection();
+    try {
+      const handed = (facts) => proof.matches({ amount: 120, ...facts }, (sql, bindings) => line.query(sql, bindings));
+      expect(await Promise.all([await handed({ channel: 'email', to: email }), await handed({ channel: 'sms', to: phone }), await handed({ channel: 'app', to: null })])).toEqual([true, true, true]);
+      for (const wrong of [{ channel: 'email', to: 'other@example.invalid' }, { channel: 'sms', to: testPhone() }, { channel: 'email', to: email, amount: 100 }, { channel: 'fax', to: phone }]) expect(await handed(wrong)).toBe(false);
+    } finally { await db.client.releaseConnection(line); }
+  });
+
   test('the address they save goes on the customer it was sent to, and nobody else\'s', async () => {
     const saved = async (invoice) => (await db('notification_prefs').where({ customer_id: invoice.customer_id }).first('billing_email'))?.billing_email || null;
     const save = (invoice, email) => call('POST', `/invoices/${invoice.id}/send`, { resend: true, invoiceRecipientEmail: email, saveBillingRecipient: true });
     const mine = await bill(me.id);
     expect((await save(mine, 'books@example.invalid')).body).toMatchObject({ email: { ok: true } });
     expect(await saved(mine)).toBe('books@example.invalid');
+    // The office saves another address while it goes out: theirs stands.
+    const corrected = await bill(me.id);
+    mockEmail.mockImplementationOnce(async (input) => {
+      await input.withProviderHandoff(async () => { sent.push('email'); });
+      await db('notification_prefs').insert({ customer_id: corrected.customer_id, billing_email: 'office@example.invalid' }).onConflict('customer_id').merge();
+      return { sent: true, message: { id: null }, sentAt: new Date() };
+    });
+    expect((await save(corrected, 'books@example.invalid')).body).toMatchObject({ email: { ok: true } });
+    expect(await saved(corrected)).toBe('office@example.invalid');
     // The invoice moves to another of their customers right after it goes out.
     const moved = await bill(me.id);
     const Invoices = require('../services/invoice');
@@ -510,7 +546,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const named = (table) => (invoice) => db(table).where(table === 'customers' ? { id: invoice.customer_id } : { customer_id: invoice.customer_id }).update({ payer_id: payer.id });
     try {
       const turnedOn = () => db('payers').where({ id: payer.id }).update({ active: true });
-      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn, relinked, recordMoved, newAddress, refundedNow]) {
+      for (const change of [giveAway, named('customers'), named('scheduled_services'), turnedOn, relinked, recordMoved, newAddress, refundedNow, archived]) {
         await db('payers').where({ id: payer.id }).update({ active: change !== turnedOn });
         const drawing = await bill(me.id, paid, change === turnedOn ? { payer_id: payer.id } : {});
         if (change === recordMoved) {

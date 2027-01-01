@@ -24,7 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
-const { techInvoices, techInvoiceList, wantsFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
+const { techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -1031,7 +1031,7 @@ router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
     if (!invoice) return res.status(404).json({ error: 'Not found' });
-    if (isTechnicianRequest(req) && await wantsFullInvoice(req, invoice)) return res.json((await techInvoices(req, [invoice]))[0]);
+    if (wantsFullInvoice(req)) return answerFullInvoice(req, res, invoice);
     if (!(await technicianMayReadInvoice(req, invoice))) {
       return res.status(404).json({ error: 'Not found' });
     }
@@ -1972,8 +1972,8 @@ async function persistBillingRecipientAfterSend(req, { email, name }) {
     // the homeowner's billing recipient prefs.
     if (!invoice || invoice.payer_id || invoice.payer_statement_id || invoiceWithdrawnFromCustomer(invoice)) return;
     await onTheirInvoice(req, 'send', async (trx) => {
-      // A technician's: only on the customer it was sent to, still the invoice's own.
-      if (trx && (await trx('invoices').where({ id: invoiceId }).first('customer_id')).customer_id !== req.techSentTo) return;
+      // A technician's: only on the customer it was sent to, still the invoice's own, and not over an address the office just saved.
+      if (trx && ((await trx('invoices').where({ id: invoiceId }).first('customer_id')).customer_id !== req.techSentTo || !await req.techStillReached(trx))) return;
       await saveBillingRecipientPreference(req.techSentTo || invoice.customer_id, { email, name }, trx);
     });
   } catch (err) {
