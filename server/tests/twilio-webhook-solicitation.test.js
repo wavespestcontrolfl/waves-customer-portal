@@ -673,7 +673,7 @@ test('a first-contact unknown sender with no prior row still gets the owner aler
   const digest = deliverOpsDigest.mock.calls[0][0];
   expect(digest).toMatchObject({
     key: 'owner-alert:inbound-text',
-    headline: 'Comms — read a new text',
+    headline: 'Comms — read a new text from ***0101',
     summary: 'A number with no customer record texted Waves.',
     link: '/admin/communications',
     audience: 'fyi',

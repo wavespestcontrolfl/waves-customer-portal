@@ -35,7 +35,7 @@ const { anthropicText } = require('./llm/call');
 const { anthropicMaxTokens, anthropicEffortConfig } = require('./llm/anthropic-wire');
 const { scrubPans } = require('../utils/pan-scrub');
 const { raiseAdminAlert } = require('./admin-alert-compose');
-const { fullName, fitAction } = require('./admin-alert-names');
+const { realName, safeName, nameOnFileForPhone, fitAction } = require('./admin-alert-names');
 const { phoneIdentityKey } = require('../utils/phone');
 const { phoneIdentitySql } = require('./sms-response-policy');
 const { staffAnswered, staffNameOf, transferTakenByOwner } = require('./live-call-upset-alert');
@@ -192,27 +192,22 @@ async function saveSummary(callSid, { summary, ...extras }, now) {
   return saved > 0;
 }
 
-// Safe CRM caller name for the lock-screen headline: uses ONLY the linked customers row when the calling phone is
-// present and not shared with any other live customer (primary or secondary phone); falls back to "new caller" on
-// unlinked, unverified, or shared numbers. Never reads spoken call text.
+// Who called, for the lock-screen headline: the one person on file with this number, else its last four digits (owner
+// 2026-11-04, "the name of the person rather than just the number, if possible"). A number two customers share, as either
+// one's second number too, names nobody. Never reads spoken call text. Null on a failed read: the alert goes without it.
 async function resolveCallerLabel(call) {
-  if (!call?.customer_id) return 'new caller';
-  const peer = phoneIdentityKey(call.from_phone);
+  const peer = phoneIdentityKey(call?.from_phone);
   if (!peer) return 'new caller';
+  const digits = `caller ***${peer.slice(-4)}`;
   try {
-    const query = db('customers');
-    if (!query || typeof query.where !== 'function' || typeof query.first !== 'function') return null;
-    const customer = await query.where({ id: call.customer_id }).whereNull('deleted_at').first('id', 'first_name', 'last_name', 'phone', 'secondary_phone');
-    if (!customer) return 'new caller';
-    const ownsPeer = phoneIdentityKey(customer.phone) === peer || phoneIdentityKey(customer.secondary_phone) === peer;
-    if (!ownsPeer) return 'new caller';
-    const samePhone = await db('customers')
-      .whereNull('deleted_at')
+    const holders = await db('customers').whereNull('deleted_at')
       .whereRaw(`(${phoneIdentitySql('phone')} = ? OR ${phoneIdentitySql('secondary_phone')} = ?)`, [peer, peer])
-      .whereNot({ id: customer.id })
-      .first('id');
-    if (samePhone) return 'new caller';
-    return fullName(customer) || 'new caller';
+      .select('first_name', 'last_name');
+    if (holders.length) {
+      const names = new Set(holders.map((row) => realName(row)));
+      return (names.size === 1 && safeName([...names][0])) || digits;
+    }
+    return safeName(await nameOnFileForPhone(db, call.from_phone)) || digits;
   } catch {
     return null;
   }
@@ -355,4 +350,4 @@ function afterCallStopped(callSid, { settleMs = SETTLE_MS } = {}) {
   if (typeof timer?.unref === 'function') timer.unref();
 }
 
-module.exports = { afterCallStopped, writeEarlySummary, _test: { cleanSummary, parseReply, groundedPromises, transcriptFor, SETTLE_MS, HEAD_CHARS, TAIL_CHARS } };
+module.exports = { resolveCallerLabel, afterCallStopped, writeEarlySummary, _test: { cleanSummary, parseReply, groundedPromises, transcriptFor, SETTLE_MS, HEAD_CHARS, TAIL_CHARS } };
