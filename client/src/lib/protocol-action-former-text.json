@@ -87,7 +87,7 @@
   "Inspect sleeping and resting areas, mattress seams, box spring, bed frame, headboard, baseboards, furniture seams, luggage zones, outlets, and adjacent rooms": "Inspect beds (seams, box spring, frame, headboard), resting areas, baseboards, furniture seams, luggage, outlets, next rooms",
   "Inspect stations or treated zones, conducive conditions, moisture, wood-to-ground contact, and customer-reported activity": "Inspect stations or treated zones, conducive conditions, moisture, wood-to-ground contact, reported activity",
   "Inspect the seating areas, lanai, pool deck and paths 24 to 72 hours before the event": "Inspect seating, lanai, pool deck and paths 24 to 72 hours before the event",
-  "Inspect with a white-sock walk or a flea comb, and find where pets rest": "Inspect: white-sock walk or flea comb; find where pets rest",
+  "Inspect with a white-sock walk or a flea comb, and find where pets rest": "Inspect: walk each room or use a flea comb; find where pets rest",
   "Install Trelona, Advance, or HexPro stations per label and site plan": "Install Trelona stations per label and site plan, unless the quote says Advance",
   "Install Trelona stations per label and site plan, unless the quote says Advance. HexPro is the backup": "Install Trelona stations per label and site plan, unless the quote says Advance",
   "Keep stations in shade, near the resting sites, away from where children and pets play": "Stations in shade, near resting sites, away from where children and pets play",
@@ -137,7 +137,7 @@
   "Reinspect each tagged palm: spear, canopy, the hole and plug, new stress signs": "Reinspect each tagged palm: spear, canopy, hole and plug, new stress",
   "Reinspect treated rooms and the rooms next to them: mattress seams, bed frame, furniture seams, baseboards and customer-reported areas": "Reinspect treated and next rooms: mattress seams, bed frame, furniture seams, baseboards, reported areas",
   "Remove each catch with nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag": "Remove each catch in nitrile gloves: spray 1 part bleach to 9 parts water, wait 5 minutes, double-bag",
-  "Repeat the white-sock walk or flea comb check in the same rooms and note the count": "Repeat the white-sock or flea comb check in the same rooms; note the count",
+  "Repeat the white-sock walk or flea comb check in the same rooms and note the count": "Repeat the walk or flea comb check in the same rooms; note the count",
   "Repeat visit: the same hole. Pull the plug, drill 1/2 in deeper, fit a new plug; a new hole only every 3 to 4 treatments": "Repeat visit, same hole: pull the plug, drill 1/2 in deeper, fit a new plug; new hole only every 3 to 4 treatments",
   "Rodent Trap Check (on the customer's report, or a retainer's scheduled check)": "Rodent Trap Check (on the customer's report or pickup request, or a retainer's scheduled check)",
   "Rodent Trap Check (on the customer's report, the final check after sealing, or a retainer's scheduled check)": "Rodent Trap Check (on the customer's report or pickup request, or a retainer's scheduled check)",
@@ -201,5 +201,7 @@
   "Barrier: Suspend PolyZone 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft": "Barrier: Adjourn SC 0.75 fl oz per gallon, 1 gallon per 1,000 sq ft, with the mist blower from the ground up to 10 ft: leaf undersides, shaded shrubs, under decks, fence lines, lanai base to 2 ft",
   "Adults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No PolyZone or Tekko Pro before day 21": "Adults resting only: LESCO Crosscheck Plus at its low rate, shaded resting sites, no repeat inside 7 days. No Adjourn or Tekko Pro before day 21",
   "Mosquito Barrier Treatment: PolyZone Visit": "Mosquito Barrier Treatment: Adjourn Visit",
-  "No barrier spray today: bifenthrin was used here in the last 28 days and PolyZone in the last 21": "No barrier spray today: bifenthrin was used here in the last 28 days and Adjourn or PolyZone in the last 21"
+  "No barrier spray today: bifenthrin was used here in the last 28 days and PolyZone in the last 21": "No barrier spray today: bifenthrin was used here in the last 28 days and Adjourn or PolyZone in the last 21",
+  "Inspect: white-sock walk or flea comb; find where pets rest": "Inspect: walk each room or use a flea comb; find where pets rest",
+  "Repeat the white-sock or flea comb check in the same rooms; note the count": "Repeat the walk or flea comb check in the same rooms; note the count"
 }

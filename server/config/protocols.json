@@ -4285,7 +4285,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Flea Treatment 1\nInspect: white-sock walk or flea comb; find where pets rest\nInterior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors\nGrowth regulator in the same tank: Tekko Pro 0.66 fl oz per gallon at 1 gallon per 1,000 sq ft (just under its label amount, 1 fl oz per 1,500 sq ft)",
+        "primary": "Flea Treatment 1\nInspect: walk each room or use a flea comb; find where pets rest\nInterior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors\nGrowth regulator in the same tank: Tekko Pro 0.66 fl oz per gallon at 1 gallon per 1,000 sq ft (just under its label amount, 1 fl oz per 1,500 sq ft)",
         "secondary": "Exterior, shaded pet zones only when pets rest outside: the same tank mix, 1 gallon per 1,000 sq ft\nConfirm the customer vacuumed and washed pet bedding before the visit\nTell the customer: vacuum daily for 14 days; some fleas for up to 2 weeks as eggs hatch\nBook treatment 2 for day 14",
         "lineMeta": {
           "Interior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors": {
@@ -4372,7 +4372,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Flea Treatment 2 (day 14)\nRepeat the white-sock or flea comb check in the same rooms; note the count\nConfirm the pet's vet flea product and daily vacuuming",
+        "primary": "Flea Treatment 2 (day 14)\nRepeat the walk or flea comb check in the same rooms; note the count\nConfirm the pet's vet flea product and daily vacuuming",
         "secondary": "Spot treat only where live fleas are found: Onslaught FastCap 0.5 fl oz per gallon, 1 gallon per 1,000 sq ft, fine fan spray\nDo not apply the growth regulator again at this visit\nFleas remain: look for wildlife, stray cats, an untreated pet; call the office. No third treatment",
         "lineMeta": {
           "Spot treat only where live fleas are found: Onslaught FastCap 0.5 fl oz per gallon, 1 gallon per 1,000 sq ft, fine fan spray": {
