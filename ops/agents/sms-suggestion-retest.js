@@ -48,7 +48,7 @@ const suggestMode = require(server('services/sms-suggest-mode'));
 const { settledTurn, QUIET_MS } = require(server('services/sms-settled-texts'));
 const { hasSchedulingIntent, isSmsReaction } = require(server('services/sms-intent'));
 const { mediaCountFromMetadata } = require(server('services/sms-gratitude-context'));
-const { priceFor, costUsd } = require(server('services/llm-cost'));
+const { priceFor, costUsd, promptTokens, ratesForCall } = require(server('services/llm-cost'));
 const { extractUsage } = require(server('services/llm-dispatch-metrics'));
 const { gateEnvValue } = require(server('config/feature-gates'));
 
@@ -105,11 +105,13 @@ function mostItBills(prices, model, inputTokens, outputTokens) {
   return (inputTokens * dearest((r) => Math.max(r.input * 2, r.cacheWrite || 0)) + outputTokens * dearest((r) => r.output)) / 1e6;
 }
 
-/** What an answered request billed, or null when the answer does not say. */
+/** What an answered request billed, at the tier its prompt reached and the one-hour cache rate, or null when the answer does not say. */
 async function billed(response, provider, price) {
   try {
     const usage = extractUsage(provider, await response.clone().json());
-    return usage.input_tokens == null || usage.output_tokens == null ? null : costUsd(provider, usage, price);
+    if (usage.input_tokens == null || usage.output_tokens == null) return null;
+    const rates = ratesForCall(price, promptTokens(provider, usage));
+    return costUsd(provider, usage, { ...rates, cacheWrite: Math.max(rates.input * 2, rates.cacheWrite || 0) });
   } catch {
     return null;
   }

@@ -123,6 +123,19 @@ describe('the money stop', () => {
     expect(stop.spent).toBeCloseTo(0.003 + 0.0015 + 0.06);
   });
 
+  test('a long prompt is charged at its dearer tier, and an hour in the cache at twice plain input', async () => {
+    const tiers = [{ minPromptTokens: 200000, input: 6, output: 30, cacheRead: 0.6, cacheWrite: 7.5 }];
+    const tiered = new Map(MODEL_IDS.map((model) => [normalizeModelId(model), { input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, tiers }]));
+    const spentOn = async (usage) => {
+      const stop = spendingStop({ cap: 15, prices: tiered, send: async () => answer(200, { usage }) });
+      await stop.fetch(...request());
+      return stop.spent;
+    };
+    expect(await spentOn({ input_tokens: 200000, output_tokens: 1000 })).toBeCloseTo(1.2 + 0.03);
+    expect(await spentOn({ input_tokens: 199999, output_tokens: 1000 })).toBeCloseTo(0.6 + 0.015);
+    expect(await spentOn({ input_tokens: 0, output_tokens: 0, cache_creation_input_tokens: 10000 })).toBeCloseTo(0.06);
+  });
+
   test('calls in flight together are all counted before they go out', async () => {
     const send = jest.fn(async () => answer(200, { usage: { input_tokens: 1, output_tokens: 1 } }));
     const stop = spendingStop({ cap: 0.1, prices, send }); // one call may bill about 4.4 cents
