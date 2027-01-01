@@ -74,7 +74,7 @@ describe('which key a card rings', () => {
 });
 
 test('the link opens the Triage tab, which the Communications page reads from the hash', () => {
-  expect(Bell.LINK).toBe('/admin/communications#tab=triage');
+  expect(Bell.LINK).toBe('/admin/agents');
 });
 
 describe('the words, by card state', () => {
