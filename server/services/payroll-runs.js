@@ -1319,6 +1319,14 @@ async function getRun(runId, conn = db) {
   return runView(conn, runId);
 }
 
+// The run as saved, in two reads: no draft worked out again, and not how each check was paid. For a final run the token is
+// getRun's; a draft's is not, because getRun adds the time off and payouts of now.
+async function savedRun(runId, conn = db) {
+  const run = await loadRun(conn, runId);
+  const rows = await loadCheckRows(conn, runId);
+  return { id: run.id, payDate: run.pay_date, status: run.status, stale: false, checks: rows.map((row) => serializeCheck(row)), token: tokenOf(run, rows) };
+}
+
 // ---- Writing
 
 const audit = (trx, actorId, action, resourceType, resourceId, metadata) => recordAuditEvent({
@@ -1972,6 +1980,7 @@ module.exports = {
   tokenOf,
   checksToCsv,
   listRuns,
+  savedRun,
   getRun,
   draftRun,
   draftLastWeek,
