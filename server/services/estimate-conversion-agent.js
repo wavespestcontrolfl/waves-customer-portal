@@ -431,8 +431,8 @@ const heldByEarlier = (rows) => rows.some((row) => row.person_check === 'yes' ||
 // reaches the paid draft (owner 2027-01-01). What counts as one is the office's own rule, sms-closed-thread.js.
 const readsAsCloser = (body) => require('./sms-closed-thread').closesThread(body, { awaitingAnswer: false }) || require('./sms-intent').isQuietSmsReaction(body);
 function noReplyNeeded(decision, recentSmsThread = [], body = '') {
-  // a bare TEXT or CALL answers our own lead text, and lead-call-text-followup.js replies to it
-  if (require('./sms-service-intent').parseCallTextReply(body)) return true;
+  // a bare TEXT or CALL answers our own lead text, and lead-call-text-followup.js replies to it; "TEXT 请改到周五" and "Call?" say more
+  if (/^[a-z\s'".,!]*$/i.test(body) && require('./sms-service-intent').parseCallTextReply(body)) return true;
   if (decision.intent !== 'no_reply_needed' && !readsAsCloser(body)) return false;
   const lastFromUs = [...recentSmsThread].reverse().find((m) => m.direction === 'outbound');
   return !require('./sms-intent').outboundAsksForReply(lastFromUs?.body);
