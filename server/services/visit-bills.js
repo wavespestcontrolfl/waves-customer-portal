@@ -194,13 +194,17 @@ function lineIsForService(line, visit) {
   return Boolean(family) && serviceFamilyForCosting({ service_type: line.description, recurring_pattern: visit.recurring_pattern }) === family;
 }
 
-// Untagged charges of one service for several visits of it (several homes): one charge a visit, split by the visits' own prices.
+// Untagged charges of one service for several visits of it (several homes): one charge a visit, split by the visits' own prices. Each visit's
+// part is one charge for its own service: the bill does not say which line is whose, and the other homes' lines are not its charges.
 function partsByPrice({ visits, buckets }) {
   const prices = visits.map((visit) => Number(visit.estimated_price) || 0);
   if (buckets.length !== visits.length || prices.some((price) => !(price > 0))) return null;
   const net = buckets.reduce((sum, bucket) => sum + bucket.net, 0);
   const all = prices.reduce((sum, price) => sum + price, 0);
-  return visits.map((visit, index) => [visit.id, { net: (net * prices[index]) / all, lines: buckets.flatMap((bucket) => bucket.lines) }]);
+  return visits.map((visit, index) => {
+    const part = (net * prices[index]) / all;
+    return [visit.id, { net: part, lines: [{ description: visit.service_type, amount: round2(part) }] }];
+  });
 }
 
 // The charges that carry no visit id, as [visit id, { net, lines }], or null when the bill does not say. Each goes to the one visit of its
@@ -317,10 +321,10 @@ async function liveBillsAround(db, svc, record, disposition) {
     }).orderBy('created_at', 'asc').select(...columns);
 }
 
-// The same charges billed twice (line by line, one visit, one service, one amount) count once. Any other two bills both count,
-// and the office hears that the visit may be billed twice (duplicate-bell-kinds.js loadBilledTwice).
-const chargeKey = ({ cents, lines }, svc) => JSON.stringify([cents, ...lines.map((line) => (
-  `${lineIsForService(line, svc) ? 'its own service' : String(line.description || '').trim().toLowerCase()} ${signedLineAmount(line)}`)).sort()]);
+// The same charges billed twice (one visit, one service, one amount) count once: one charge by what it comes to after its discounts, several
+// line by line. Any other two bills both count, and the office hears that the visit may be billed twice (duplicate-bell-kinds.js loadBilledTwice).
+const chargeKey = ({ cents, lines }, svc) => JSON.stringify([cents, ...lines.map((line) => [
+  lineIsForService(line, svc) ? 'its own service' : String(line.description || '').trim().toLowerCase(), ...(lines.length > 1 ? [signedLineAmount(line)] : [])].join(' ')).sort()]);
 
 const NO_BILL = { total: null, othersCharged: false };
 

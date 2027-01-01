@@ -107,23 +107,27 @@ async function visitsCosted(conn, now) {
   ]);
 }
 
-// The money each visit counts on Margins against what job costing would count from its paid year or its live bill (revenueAsBilled), so a visit
-// counted again is off this list. A visit with neither is on the Billing recovery list (number-checks.js doneNotBilled). The nightly re-cost counts again each one that is off by a cent (near 0).
-async function visitsAgainstBills(conn, from, to, near = NEAR_CENTS) {
-  const visits = await finished(conn).whereBetween('jc.service_date', [from, to]).whereNotNull('jc.scheduled_service_id')
+// The money each visit of these cost rows (job_costs as jc) counts against what job costing would count from its paid year or its live bill
+// (revenueAsBilled), so a visit counted again is off this list. A visit with neither is on the Billing recovery list (number-checks.js
+// doneNotBilled). The nightly re-cost counts again each one that is off by a cent (near 0). A visit with two cost rows is right when one is:
+// costing writes one of them.
+async function visitsAgainstBills(conn, costRows, near = NEAR_CENTS) {
+  const visits = await costRows.whereNotNull('jc.scheduled_service_id')
     .orderBy('jc.service_date', 'desc').select('jc.scheduled_service_id as id', 'jc.service_record_id', 'jc.service_date as date', 'jc.service_type', 'jc.revenue');
   const byId = async (table, ids) => new Map((await conn(table).whereIn('id', ids.filter(Boolean))).map((row) => [row.id, row]));
   const [booked, records] = [await byId('scheduled_services', visits.map((visit) => visit.id)), await byId('service_records', visits.map((visit) => visit.service_record_id))];
-  const wrong = [];
+  const wrong = new Map();
+  const right = new Set();
   for (const visit of visits) {
     const billed = await revenueAsBilled(conn, booked.get(visit.id), records.get(visit.service_record_id));
-    if (billed != null && apart(billed, visit.revenue, near)) wrong.push({ ...visit, billed });
+    if (billed != null && apart(billed, visit.revenue, near)) wrong.set(visit.id, { ...visit, billed });
+    else right.add(visit.id);
   }
-  return { visits, wrong };
+  return { visits, wrong: [...wrong.values()].filter((visit) => !right.has(visit.id)) };
 }
 
 async function visitsBilled(conn, now) {
-  const { visits, wrong } = await visitsAgainstBills(conn, etMonthStart(now, -2), etDateString(addETDays(now, -1)));
+  const { visits, wrong } = await visitsAgainstBills(conn, finished(conn).whereBetween('jc.service_date', [etMonthStart(now, -2), etDateString(addETDays(now, -1))]));
   const named = some(wrong.map((visit) => `${visit.service_type} ${dateOnlyString(visit.date)} counted ${usd(visit.revenue)} and was billed ${usd(visit.billed)}`));
   return answer('Visits against their bills, 3 months', wrong.length ? [`${wrong.length} of ${visits.length} count another amount than their bill (${named})`] : [], 'no visit counts another amount than its bill', behind('not_its_bill', 'scheduled_services', wrong));
 }

@@ -74,9 +74,10 @@ async function recostVisits(conn, scheduledServiceIds, { dryRun, keepRecordedRev
 }
 
 /**
- * Money that moved after a visit was costed: a year paid, a bill cut, changed or split later. The visits that count another amount than their
- * bill, to the cent (number-costs.js), are counted again, and so is a finished visit with no cost row: one closed by
- * hand skips the step that writes it. The last three months, from BILL_FIRST_FROM (job-costing.js) on.
+ * Money that moved after a visit was costed: a year paid, a bill cut, changed or split later. A finished visit is counted again only when it
+ * has no cost row at all (one closed by hand skips the step that writes it), or its row holds another amount, to the cent, than costing would
+ * count from its paid year or its bill (number-costs.js). What Margins leaves out plays no part: a record meant to stay incomplete is never
+ * written complete, so it would come back every night. The last three months, from BILL_FIRST_FROM (job-costing.js) on.
  * @returns {Promise<{recosted:number, skipped:number, failed:number}>}
  */
 async function recountMoney(conn, now) {
@@ -84,8 +85,12 @@ async function recountMoney(conn, now) {
   const out = { recosted: 0, skipped: 0, failed: 0 };
   const [from, to] = [[BILL_FIRST_FROM, etMonthStart(now, -2)].sort().at(-1), etDateString(addETDays(now, -1))];
   if (to < from) return out;
-  const missing = await require('./real-margins').visitsLeftOut(conn, from, to).pluck('ss.id');
-  const { wrong } = await require('./number-costs').visitsAgainstBills(conn, from, to, 0);
+  const done = () => conn('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to]);
+  // An old cost row can name only the visit's record.
+  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
+  const costed = conn('job_costs as jc').leftJoin('service_records as sr', 'sr.id', 'jc.service_record_id').whereRaw(`${visitOf} IS NOT NULL`).select(conn.raw(visitOf));
+  const missing = await done().whereNotIn('ss.id', costed).pluck('ss.id');
+  const { wrong } = await require('./number-costs').visitsAgainstBills(conn, done().join('job_costs as jc', 'jc.scheduled_service_id', 'ss.id'), 0);
   for (const id of [...missing, ...wrong.map((visit) => visit.id)]) {
     try {
       await calculateJobCost(id, conn, { keepRecordedRevenue: !missing.includes(id) });
