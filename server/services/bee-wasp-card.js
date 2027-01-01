@@ -7,7 +7,7 @@ const { productThumb } = require('./product-thumbs');
 const { BEE_WASP_CARD_GEAR, withGearPhotos, GEAR } = require('./visit-gear');
 const { bee_wasp: program } = require('../config/protocols.json');
 
-const KEYS = { 'LESCO Crosscheck Plus': 'crosscheck', 'LESCO 90/10 Nonionic Surfactant': 'surfactant', 'Atticus Antapex WSG': 'antapex', 'Navigator SC': 'taurus' };
+const KEYS = { 'LESCO Crosscheck Plus': 'crosscheck', 'LESCO 90/10 Nonionic Surfactant': 'surfactant', 'Atticus Antapex WSG': 'antapex', 'Taurus SC': 'taurus' };
 const isBeeWasp = ({ programKey, visitNumber }) => programKey === 'bee_wasp' && Boolean(BEE_WASP_CARD_GEAR[visitNumber]);
 
 function beeWaspCard(visitNumber) {

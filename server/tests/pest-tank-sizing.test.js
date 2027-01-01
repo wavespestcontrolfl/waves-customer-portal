@@ -48,8 +48,15 @@ test('the ant card has one foundation strength, the 0.06% of the regular visit, 
   expect(foundation(8)).not.toHaveProperty('highNote');
 });
 
-test.each([['pest', 1], ['pest', 8], ['bee_wasp', 1], ['termite', 3]])('%s visit %s names Navigator at 0.06%%, never Taurus (owner 2027-01-01)', (program, number) => {
+test.each([['pest', 1], ['pest', 8], ['termite', 3]])('%s visit %s names Navigator at 0.06%%, never Taurus (owner 2027-01-01)', (program, number) => {
   const { mixRates, primary, secondary, lineMeta } = protocols[program].visits.find(({ visit: n }) => n === number);
   expect(mixRates.find(({ product }) => product === 'Navigator SC')).toMatchObject({ epa: '93182-23', perGallon: { amount: 0.8, unit: 'fl oz' } });
   expect(JSON.stringify([mixRates.map(({ product, generic }) => [product, generic]), primary, secondary, lineMeta])).not.toContain('Taurus');
+});
+
+test('carpenter bees keep Taurus: the Navigator label (93182-23, 2024-07-08) has their heading with no directions under it', () => {
+  const { mixRates, lineMeta } = protocols.bee_wasp.visits[0];
+  expect(mixRates.find(({ where }) => /carpenter bee/i.test(where))).toMatchObject({ product: 'Taurus SC', epa: '53883-279' });
+  expect(JSON.stringify(mixRates)).not.toMatch(/"(product|generic)":"Navigator SC"/);
+  expect(Object.entries(lineMeta).find(([line]) => line.startsWith('Carpenter bees'))[1].catalogProductHints).toEqual(['Taurus SC']);
 });

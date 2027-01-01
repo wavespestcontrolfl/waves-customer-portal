@@ -16,7 +16,7 @@
 
 **Replaces:** the 0.03% house mix (2026-11-19), the blank Navigator strength (2026-12-24), Low and High on the foundation, and Taurus SC as the usual trench product (2026-12-31).
 
-**Not changed:** customer prices, and a new-construction job whose work order names Taurus.
+**Not changed:** customer prices, a new-construction job whose work order names Taurus, and carpenter bees. The Taurus label gives directions for carpenter bees (0.06% into the gallery holes). The Navigator label (EPA 93182-23, 2024-07-08) has the same heading with no directions under it, so that step stays on Taurus.
 
 **Waits for the owner's yes on the exact words:** the places a customer reads "Taurus" (estimate, service outline, re-service note, follow-up email, products page). The Quarterly cost list moves with them, because the estimate and the products page read it to choose what they show. The new-construction warranty's product list waits for its own answer.
 

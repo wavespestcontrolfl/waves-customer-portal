@@ -4575,11 +4575,11 @@
       "Step 0 on every call: identify species from 15 ft back before touching anything (paper wasp, yellowjacket, bald-faced hornet, honey bee swarm or colony, carpenter bee, or mud dauber).",
       "Honey bee rule (FL R. 5E-14.151, owner D14): tell the customer both options before any work — live removal by an FDACS-registered beekeeper (fdacs.gov) or eradication by Waves (Waves does not relocate). Waves takes a honey bee colony only if all 4 hold: at or below a single-story eave, Waves can open and close the cavity, no power line within reach, and customer accepts mandatory full comb removal at 48 h+. Otherwise refer to the FDACS beekeeper list.",
       "Treat every feral honey bee colony in SW Florida as Africanized until proven otherwise. A hanging swarm with no comb usually moves on in 1–3 days; offer to wait.",
-      "Label limits: never apply Antapex WSG to honey bees (not on label); never use Navigator SC as a wasp or hornet nest knockdown; Crosscheck no more than once every 7 days; never seal an active entrance.",
+      "Label limits: never apply Antapex WSG to honey bees (not on label); never use Navigator SC or Taurus SC as a wasp or hornet nest knockdown; Crosscheck no more than once every 7 days; never seal an active entrance.",
       "Equipment: vented bee suit and veil, bee gloves, tape for boots, unvented goggles, respirator, B&G sprayer, FlowZone, pole scraper, contractor bags, 6 ft step ladder; comb-out adds pry bar, saw, insulation, sealant.",
       "Crosscheck (bifenthrin) with surfactant treats every wasp, hornet, yellowjacket and honey bee nest. Go in the evening or in the day; the label says late evening, when insects are at rest.",
       "Tell the customer: stay inside with pets during treatment and clear of the nest area for 48 hours; returning wasps hover for 1–2 days; never seal the hole; call if steady traffic remains after 48 hours (1 free re-treat within 14 days for ground or void nests). For honey bee colonies, confirm the 48 h+ comb-removal return.",
-      "Cheaper generics first, the brand as the backup (log under the brand name): Navigator SC, Atticus Antapex WSG (formerly Alpine WSG)."
+      "Cheaper generics first, the brand as the backup (log under the brand name): Atticus Antapex WSG (formerly Alpine WSG). Carpenter bees take Taurus SC only: the Navigator label gives no directions for them."
     ],
     "safety_rules": [
       "No technician with a known sting allergy performs yellowjacket, bald-faced hornet, or honey bee work.",
@@ -4595,7 +4595,7 @@
         "month": "Any",
         "visit_type": "Bee & Wasp Nest Removal",
         "primary": "Bee & Wasp Nest Removal\nIdentify species from 15 ft back: paper wasp, yellowjacket, bald-faced hornet, honey bee swarm/colony, carpenter bee, or mud dauber\nClear people and pets indoors, close nearby doors and windows, park truck facing out, and put on species PPE\nExposed paper wasp or hornet nest: soak the nest and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; once nothing moves, scrape and bag nest and stalk, then spray where it hung\nYellowjacket nest in the ground, a wall, a soffit or an eave: soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave the entrance open\nYellowjacket nest in a wall, soffit or eave that Crosscheck cannot reach: inject Atticus Antapex WSG 30 g per gallon (about 0.5 gal) via B&G; keep out of electrical hazards\nHoney bee swarm or colony: give customer both options (FDACS registered beekeeper list at fdacs.gov vs eradication by Waves); refer out unless at/below single-story eave, cavity can be opened and closed by Waves, no power line within reach, and customer accepts mandatory 48 h+ comb removal\nLog species, nest type, location, height, nest count, products with EPA numbers, before/after photos, and customer honey bee choice",
-        "secondary": "Honey bee colony Waves takes (full suit): soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave entrance open 48 h and book comb removal\nCarpenter bees: put Navigator SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Navigator limit); plug holes after 48 h and advise painting bare wood\nDo not apply Antapex WSG to honey bees; do not use Navigator SC as a nest knockdown; do not seal an active entrance\nTell the customer: stay clear for 48 h, stragglers hover 1–2 days, call if steady traffic remains after 48 h (1 free re-treat within 14 days for ground/void nests)",
+        "secondary": "Honey bee colony Waves takes (full suit): soak the entrance and where they land with LESCO Crosscheck Plus 1 fl oz per gallon plus surfactant; leave entrance open 48 h and book comb removal\nCarpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Navigator and Taurus limit); plug holes after 48 h and advise painting bare wood\nDo not apply Antapex WSG to honey bees; do not use Navigator SC or Taurus SC as a nest knockdown; do not seal an active entrance\nTell the customer: stay clear for 48 h, stragglers hover 1–2 days, call if steady traffic remains after 48 h (1 free re-treat within 14 days for ground/void nests)",
         "lineMeta": {
           "Bee & Wasp Nest Removal": {
             "scope": "exterior",
@@ -4662,11 +4662,11 @@
               "unit": "fl_oz"
             }
           },
-          "Carpenter bees: put Navigator SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Navigator limit); plug holes after 48 h and advise painting bare wood": {
+          "Carpenter bees: put Taurus SC 0.8 fl oz per gallon directly into the gallery holes (counts toward yearly Navigator and Taurus limit); plug holes after 48 h and advise painting bare wood": {
             "scope": "exterior",
             "treatmentApplied": true,
             "catalogProductHints": [
-              "Navigator SC"
+              "Taurus SC"
             ],
             "completionApplicationMethod": "spot_treatment",
             "tankRatePerGallon": {
@@ -4674,7 +4674,7 @@
               "unit": "fl_oz"
             }
           },
-          "Do not apply Antapex WSG to honey bees; do not use Navigator SC as a nest knockdown; do not seal an active entrance": {
+          "Do not apply Antapex WSG to honey bees; do not use Navigator SC or Taurus SC as a nest knockdown; do not seal an active entrance": {
             "scope": "exterior",
             "treatmentApplied": false
           },
@@ -4738,7 +4738,7 @@
             "epa": "91234-401"
           },
           {
-            "product": "Navigator SC",
+            "product": "Taurus SC",
             "where": "Carpenter bees in localized structural wood only",
             "perGallon": {
               "amount": 0.8,
@@ -4749,7 +4749,7 @@
             ],
             "sprayVolume": "into the gallery holes; plug them after 48 h",
             "limit": "Counts toward home's yearly Navigator and Taurus cap (max 2/yr at 0.8 fl oz/gal) — not a wasp nest knockdown",
-            "epa": "93182-23"
+            "epa": "53883-279"
           }
         ]
       },
