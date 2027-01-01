@@ -458,6 +458,23 @@ function FoldCard({ title, summary, open, onToggle, bodyClassName, children }) {
   );
 }
 
+// Fills the empty sections from the estimate, when tapped. The page shows this once it has loaded, so a quote a bid's Draft started
+// (its brief names the bid) opens with its lines filled in until it is saved. Nothing saves until a person taps Save.
+function GenerateButton({ onGenerate, generating, brief, saved }) {
+  const filledRef = React.useRef(false);
+  useEffect(() => {
+    if (!brief?.bidId || saved || filledRef.current) return;
+    filledRef.current = true;
+    onGenerate();
+  }, []);
+  return (
+    <Button size="sm" onClick={onGenerate} disabled={generating}>
+      {generating ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
+      Generate from estimate
+    </Button>
+  );
+}
+
 export default function CommercialProposalPage() {
   return <EstimateSendProvider><CommercialProposalEditor /></EstimateSendProvider>;
 }
@@ -1002,14 +1019,6 @@ function CommercialProposalEditor() {
       setGenerating(false);
     }
   };
-
-  // A quote a bid's Draft started opens with its lines filled in, once, while nothing is saved or typed.
-  const filledForRef = React.useRef(null);
-  useEffect(() => {
-    if (loading || estimate?.id !== estimateId || !prospectBrief?.bidId || loadedAuthored || locked || filledForRef.current === estimateId) return;
-    filledForRef.current = estimateId;
-    generateFromEstimate();
-  }, [loading, estimate, prospectBrief, loadedAuthored, locked, estimateId]);
 
   const touch = () => markEdit();
 
@@ -1686,10 +1695,7 @@ function CommercialProposalEditor() {
         <fieldset disabled={sending || markingWon} className="flex-1 min-w-0 w-full space-y-5 m-0 p-0 border-0">
           {!locked && (
             <div className="flex flex-wrap items-center gap-3">
-              <Button size="sm" onClick={generateFromEstimate} disabled={generating}>
-                {generating ? <Loader2 size={15} className="animate-spin" /> : <Wand2 size={15} />}
-                Generate from estimate
-              </Button>
+              <GenerateButton onGenerate={generateFromEstimate} generating={generating} brief={prospectBrief} saved={loadedAuthored} />
             </div>
           )}
           <Card>
