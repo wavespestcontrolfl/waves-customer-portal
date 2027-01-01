@@ -241,7 +241,7 @@ function hasBlockingCountyDimensions(enriched) {
     || hasBlockingDimensionFlag(enriched, 'lotSize');
 }
 
-function buildCountyMeasurementPayload({ homeSqFt, lotSqFt, stories, propertyType, features, pestPhotoFacts, turf }) {
+function buildCountyMeasurementPayload({ homeSqFt, lotSqFt, stories, propertyType, features, pestPhotoFacts, turf, firstFloor }) {
   return {
     homeSqFt,
     lotSqFt,
@@ -250,6 +250,7 @@ function buildCountyMeasurementPayload({ homeSqFt, lotSqFt, stories, propertyTyp
     ...(features ? { features } : {}),
     ...(pestPhotoFacts ? { pestPhotoFacts } : {}),
     ...(turf ? { turf } : {}),
+    ...(firstFloor ? { firstFloor } : {}),
     source: MEASUREMENTS_SOURCE,
   };
 }
@@ -281,6 +282,7 @@ function countyMeasurements(lookup) {
     features: trustedCountyFeatures(lookup),
     pestPhotoFacts: trustedCountyPestPhotoFacts(lookup),
     turf: trustedCountyTurf(lookup.enriched),
+    firstFloor: { ...lookup.enriched }.firstFloor,
   });
 }
 

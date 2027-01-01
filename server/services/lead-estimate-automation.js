@@ -581,6 +581,7 @@ function buildLeadEngineInput({ intake = {}, customer = {}, body = {}, services 
       isCommercial: false,
       features: resolveLeadFeatures(body, measurements),
       ...(pestPhotoFacts ? { pestPhotoFacts } : {}),
+      firstFloor: { ...measurements }.firstFloor,
       services,
       leadSource: 'lead_webhook',
       address: leadDraftAddress({ intake, customer }),
