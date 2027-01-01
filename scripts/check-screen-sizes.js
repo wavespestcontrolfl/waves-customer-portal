@@ -5,7 +5,8 @@
  * How much code each part of the portal loads (docs/speed-rules.md). Run it after `npm run build` in client/.
  *
  * A part is anything the app loads when it is needed: a screen, or a panel inside one. Its size is its own file and every
- * file that one needs at once, less what every visitor already has (the first file of the app and the files it needs).
+ * file that one needs at once, less what is there already: what every visitor has (the first file of the app and the files
+ * it needs), and what every file that opens the part has loaded itself.
  * A new part may be LIMIT_KB. One that was over it before has its size in screen-sizes.json and may grow by GROWTH.
  */
 const fs = require('fs');
@@ -31,9 +32,12 @@ function sizes(files, entry) {
     return seen;
   };
   const everyone = together(entry);
+  const openers = {};
+  for (const [opener, source] of files) loadedLater(source).forEach((file) => { (openers[file] ||= []).push(together(opener)); });
   const parts = {};
-  for (const file of new Set([...files.values()].flatMap(loadedLater))) {
-    const bytes = [...together(file)].filter((one) => !everyone.has(one)).reduce((sum, one) => sum + Buffer.byteLength(files.get(one)), 0);
+  for (const [file, opened] of Object.entries(openers)) {
+    const there = (one) => everyone.has(one) || opened.every((loaded) => loaded.has(one));
+    const bytes = [...together(file)].filter((one) => !there(one)).reduce((sum, one) => sum + Buffer.byteLength(files.get(one)), 0);
     parts[partName(file)] = Math.max(parts[partName(file)] || 0, Math.ceil(bytes / 1000));
   }
   return parts;

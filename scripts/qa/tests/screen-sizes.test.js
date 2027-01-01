@@ -17,6 +17,19 @@ test('a part counts every file it needs at once, and none that every visitor alr
   const parts = sizes(files, 'index-AAAAAAAA.js');
   assert.deepEqual(Object.keys(parts).sort(), ['Panel', 'Plan']);
   assert.equal(parts.Plan, 71);
+  // Plan, which opens it, has the shared file already.
+  assert.equal(parts.Panel, 6);
+});
+
+test('a part that two screens open counts what only one of them has', () => {
+  const files = new Map([
+    ['index-AAAAAAAA.js', 'const a=()=>import("./Plan-AAAAAAAA.js"),b=()=>import("./Visits-AAAAAAAA.js");'],
+    ['Plan-AAAAAAAA.js', 'import"./shared-AAAAAAAA.js";const p=()=>import("./Panel-AAAAAAAA.js");'],
+    ['Visits-AAAAAAAA.js', 'const p=()=>import("./Panel-AAAAAAAA.js");'],
+    ['shared-AAAAAAAA.js', kb(30)],
+    ['Panel-AAAAAAAA.js', `import"./shared-AAAAAAAA.js";${kb(5)}`],
+  ]);
+  assert.equal(sizes(files, 'index-AAAAAAAA.js').Panel, 36);
 });
 
 test('a new part stops at 500 kB, and an older one may grow by 5 percent', () => {
