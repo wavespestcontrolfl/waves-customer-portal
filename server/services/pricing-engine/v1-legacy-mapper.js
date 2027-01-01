@@ -430,7 +430,6 @@ function measurementMetadataFields(li = {}) {
   if (li.warnings !== undefined) fields.warnings = Array.isArray(li.warnings) ? li.warnings : [];
   if (li.footprintUsed !== undefined) fields.footprintUsed = li.footprintUsed;
   if (li.footprintSource !== undefined) fields.footprintSource = li.footprintSource;
-  if (li.pestGroundSqFt !== undefined) fields.pestGroundSqFt = li.pestGroundSqFt;
   if (li.footprintWasDefaulted !== undefined) fields.footprintWasDefaulted = !!li.footprintWasDefaulted;
   // Flea interior size rule the row was quoted under (estimate-flea-size-replay.js reads it on replay).
   if (li.fleaSizeBasis !== undefined) fields.fleaSizeBasis = li.fleaSizeBasis;
