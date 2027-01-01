@@ -61,7 +61,7 @@ function palmFeedingTooSoon(lastApplicationDate, visitDate) {
 // when the area is missing. A row with neither a rate nor an amount stays
 // unreviewable.
 const SNAPSHOT_LABEL_MAX_LB_PER_1000 = 4.6;
-function granuleRatePer1000(row, noArea = SNAPSHOT_LABEL_MAX_LB_PER_1000) {
+function granuleRatePer1000(row, noArea) {
   const unit = String(row.rate_unit || '').toLowerCase().replace(/[\s,]/g, '');
   const rate = Number(row.application_rate);
   if (row.application_rate != null && row.application_rate !== '') {
@@ -124,7 +124,7 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
     if (annual.some(row => quarter(row.application_date) === quarter(scheduledDate))) return 'Snapshot is already recorded for this quarter.';
     let total = 0;
     for (const row of annual) {
-      const rate = granuleRatePer1000(row);
+      const rate = granuleRatePer1000(row, SNAPSHOT_LABEL_MAX_LB_PER_1000);
       if (rate == null) return 'Review prior Snapshot rates before adding another application.';
       total += rate;
     }
