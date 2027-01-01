@@ -16,6 +16,7 @@ const SERVICE_FLAG_LABELS = [
   ['svcTermiteBait', 'Termite Bait'],
   ['svcTs', 'Tree & Shrub'],
   ['svcInjection', 'Palm Injection'],
+  ['svcBedWeedPlan', 'Bed Weed Control'],
   ['svcWdo', 'WDO Inspection'],
   ['svcRodentBait', 'Rodent Bait'],
   ['svcOnetimePest', 'One-time Pest'],

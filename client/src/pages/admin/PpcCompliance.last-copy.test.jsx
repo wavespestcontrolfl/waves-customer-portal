@@ -92,7 +92,7 @@ it('Call bridge: Apply waits for the server, and a failed read shows no last cop
   waiting = null;
   failing = true;
   mount(AdsPage, 'call-bridge');
-  expect(await screen.findByText(/Bridge preview did not load/)).toBeInTheDocument();
+  expect(await screen.findByText(/Call matching did not load/)).toBeInTheDocument();
   expect(screen.queryByText(NAME)).not.toBeInTheDocument();
 });
 

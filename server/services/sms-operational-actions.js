@@ -17,6 +17,7 @@ const { hashExtractionSource, recordExtractionAttempt, shouldSkipExtraction, TER
 const { stalePendingExtractionProposals, findPendingExtractionProposal, upsertSensitiveProposal, findSmsExtractionProposals, buildIdempotencyKey } = require('./data-hygiene/proposal-store');
 const { resolvePropertyPreferencesTarget, applyPropertyPreferenceValue } = require('./data-hygiene/property-preferences');
 const { VERSION, extractSmsOperations, explicitContactPreference, matchesAccessCode, statesClock } = require('./sms-operational-extractor');
+const { NOTE_FIELDS, noteVerdict, saveNote } = require('./message-note-save');
 const { IRRIGATION_INPUT_FIELDS } = require('./irrigation-schedule-confirmation');
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isSmsReaction } = require('./sms-intent');
@@ -40,10 +41,11 @@ const readerWritesTextFrom = (createdAt) => {
 const HUMAN_TYPES = ['manual', 'ai_approved', 'ai_revised'];
 const SOURCE_COLUMNS = ['id', 'customer_id', 'direction', 'message_body', 'message_type', 'created_at', 'from_phone', 'to_phone', 'status', 'twilio_sid', 'admin_user_id'];
 const EXCLUDED_TYPES = ['opt_out', 'opt_in', 'sms_reaction', 'help_request'];
-// Owner decision 2026-09-07: only bounded typed fields auto-apply, each behind
-// its strict validator. Free-form text becomes a pending proposal in the
-// existing data-hygiene queue (vault, audit and revert included), so a missed
-// backstop can at most propose, never write.
+// Owner decision 2026-09-07: bounded typed fields auto-apply, each behind its
+// strict validator. Owner 2027-01-01: a lasting request saves itself too, as a
+// dated line in the customer's own words (message-note-save.js). The irrigation
+// notes, and every free-form fact of a replay, stay pending proposals in the
+// data-hygiene queue.
 const AUTO_APPLY_FIELDS = new Set(['contact_preference', 'neighborhood_gate_code', 'property_gate_code', 'lockbox_code', 'garage_code']);
 const tail = (v) => String(v || '').replace(/\D/g, '').slice(-10);
 // A sentence can request the same kind of work for two properties or two
@@ -312,26 +314,40 @@ async function proposeFact(trx, message, fact, current) {
   return { id: proposal.id, created: proposal.inserted, retired_proposal_ids: retired.map((row) => row.id).sort() };
 }
 
+// Why a fact needs a person to read the message, whatever its field's own rules say, or null. The safety review
+// outranks the duplicate-field conflict: a cat plus "not sure about the dog" is two pet_details facts, and the
+// uncertain one must still ring (Codex #4816 r38). Every free-form value is the whole message, so two distinct
+// free-form fields in one batch claim the same text for different topics.
+function unclearFact(fact, facts, messageBody) {
+  if (REVIEW_ON_NEGATION[fact.field] && NEGATED_OR_UNCERTAIN.test(messageBody)) return REVIEW_ON_NEGATION[fact.field];
+  if (facts.filter((f) => f.field === fact.field).length > 1) return 'conflicting_facts';
+  if (AUTO_APPLY_FIELDS.has(fact.field)) return null;
+  return facts.some((f) => f.field !== fact.field && !AUTO_APPLY_FIELDS.has(f.field)) ? 'mixed_topics' : null;
+}
+
+// The email reader (email-operational-actions.js) saves its notes through this too, with `channel: 'email'`.
 async function applyFacts(trx, message, facts, context) {
   const outcomes = [];
   let persistedCurrent = context.current;
-  // Every free-form value is the whole message, so two distinct free-form
-  // fields in one batch claim the same text for different topics.
-  const mixedTopics = new Set(facts.filter((f) => !AUTO_APPLY_FIELDS.has(f.field)).map((f) => f.field)).size > 1;
   for (const fact of facts) {
     if (context.replayAppliedFields?.has(fact.field)) {
       outcomes.push({ ...fact, outcome: 'previously_applied' });
       continue;
     }
-    const duplicateField = facts.filter((f) => f.field === fact.field).length > 1;
-    const negatedReview = REVIEW_ON_NEGATION[fact.field];
-    const negated = negatedReview && NEGATED_OR_UNCERTAIN.test(message.message_body);
-    // The safety review outranks the duplicate-field conflict: a cat plus
-    // "not sure about the dog" is two pet_details facts, and the uncertain
-    // one must still ring (Codex #4816 r38).
-    const verdict = negated ? negatedReview : duplicateField ? 'conflicting_facts'
-      : mixedTopics && !AUTO_APPLY_FIELDS.has(fact.field) ? 'mixed_topics' : factVerdict(fact, context);
+    const savesNote = !context.replayAppliedFields && NOTE_FIELDS.has(fact.field);
+    const verdict = unclearFact(fact, facts, message.message_body) || (savesNote
+      ? noteVerdict(fact, { ...context, current: persistedCurrent, sourceAt: message.created_at, channel: message.channel,
+        oneVisitWords: TEMPORARY_INSTRUCTION.test(`${message.message_body} ${fact.quote}`) })
+      : factVerdict(fact, context));
     if (verdict !== 'apply') { outcomes.push({ ...fact, outcome: verdict }); continue; }
+    if (savesNote) {
+      const saved = await saveNote({ trx, customerId: message.customer_id, fact, current: persistedCurrent, extractorVersion: VERSION,
+        source: { channel: message.channel || 'sms', id: message.id, at: message.created_at, twilioSid: message.twilio_sid } });
+      persistedCurrent = saved.current;
+      context.current = { ...context.current, id: persistedCurrent.id, [fact.field]: persistedCurrent[fact.field] };
+      outcomes.push({ ...fact, outcome: saved.outcome });
+      continue;
+    }
     // An explicit replay can offer new facts to staff but cannot refill a
     // cleared field or repeat an automatic write from an older message.
     if (context.replayAppliedFields || !AUTO_APPLY_FIELDS.has(fact.field)) {
@@ -570,6 +586,8 @@ const REVIEW_REASONS = Object.freeze({
   temporary_instruction: 'the text sounds like a one-time instruction',
   property_ambiguous: 'it could not be tied to one property',
   contact_authority: 'the sender is not the main contact on the account',
+  sender_unproven: 'the text may not really be from this customer',
+  newer_note_waiting: 'a newer suggestion for it is waiting for a person',
   conflicting_facts: 'the text gives two different values for it',
   mixed_topics: 'the text mixes several topics',
   pet_needs_review: 'a "no" or "not sure" pet report needs a person to read it',
@@ -585,26 +603,27 @@ const REVIEW_REASONS = Object.freeze({
 // label gets its own words (Codex #6414 r3).
 const UNCERTAIN_DURATION_REASON = 'it is not clear if this is lasting or just for one visit';
 function reviewReason(f) {
-  if (f.outcome === 'temporary_instruction' && f.duration === 'uncertain') return UNCERTAIN_DURATION_REASON;
+  // An unclear length alone saves a note, so a held one was stopped by its one-visit words.
+  if (f.outcome === 'temporary_instruction' && f.duration === 'uncertain' && !NOTE_FIELDS.has(f.field)) return UNCERTAIN_DURATION_REASON;
   return REVIEW_REASONS[f.outcome] || 'it needs a person to check it';
 }
 
 // The admin-alert spec parts (docs/admin-notifications.md): a "Comms — ..."
 // headline inside 60 characters, a one-sentence why inside 110, and the full
 // reason lines in `detail`.
-function reviewBellCopy({ customer, exceptions }) {
+function reviewBellCopy({ customer, exceptions, channel = 'text' }) {
   const { fitAction, fullName } = require('./admin-alert-names');
   const name = fullName(customer);
   const action = name
-    ? fitAction('Comms', name, [(n) => `check ${n}'s text note`, (n) => `check ${n}'s note`])
-    : 'check a customer text note';
-  const lines = exceptions.map((f, i) => `${i === 0 ? 'Wanted' : 'Also wanted'} to save as ${reviewFieldLabel(f.field)}; ${reviewReason(f)}.`);
+    ? fitAction('Comms', name, [(n) => `check ${n}'s ${channel} note`, (n) => `check ${n}'s note`])
+    : `check a customer ${channel} note`;
+  const lines = exceptions.map((f, i) => `${i === 0 ? 'Wanted' : 'Also wanted'} to save as ${reviewFieldLabel(f.field)}; ${reviewReason(f).replace(/\btext\b/g, channel)}.`);
   const more = lines.length > 1 ? ` (+${lines.length - 1} more)` : '';
   const first = lines[0].replace(/\.$/, '');
   const room = MAX_WHY_CHARS - more.length - 1;
   const lead = first.length <= room ? `${first}.` : cutAtWord(first, room + 1);
   let why = `${lead}${more}`;
-  if (breaksAlertRules(why)) why = 'Part of a customer text needs a person to check it.';
+  if (breaksAlertRules(why)) why = `Part of a customer ${channel} needs a person to check it.`;
   return { action, why, detail: [...lines, 'Open the conversation to check.'].join('\n') };
 }
 
@@ -2282,4 +2301,4 @@ async function replaySmsProfile({ smsLogId, execute = false, previewHash, conn =
   }, { recordHealth: false });
 }
 
-module.exports = { findOnTrackVisit, onTrackWindowEnd, isQuietTemporaryFact, bellExceptions, reviewFieldLabel, reviewBellCopy, withTextNoteSources, smsCommitmentsEnabled, readerWritesTextFrom, eligibleMessage, factVerdict, loadMessageContext, recordMessageOperations, runSmsOperationalActions, replaySmsProfile, refreshSmsCommitments, listSmsCommitments, applySmsCommitmentUpdate, settleCommitmentsForDoneAlert, closeSmsCommitmentAlerts, restoreSmsCommitmentAlerts, adoptOlderKeyAlerts, lockOlderKeyAlertCustomers, sourceAlertVerdict, DEFAULT_DEADLINE_HOURS, PROMISE_DEFAULT_DEADLINE_HOURS, resolveDueDeadline, ringOverdueBell, keptLate };
+module.exports = { findOnTrackVisit, onTrackWindowEnd, isQuietTemporaryFact, bellExceptions, applyFacts, reviewFieldLabel, reviewBellCopy, withTextNoteSources, smsCommitmentsEnabled, readerWritesTextFrom, eligibleMessage, factVerdict, loadMessageContext, recordMessageOperations, runSmsOperationalActions, replaySmsProfile, refreshSmsCommitments, listSmsCommitments, applySmsCommitmentUpdate, settleCommitmentsForDoneAlert, closeSmsCommitmentAlerts, restoreSmsCommitmentAlerts, adoptOlderKeyAlerts, lockOlderKeyAlertCustomers, sourceAlertVerdict, DEFAULT_DEADLINE_HOURS, PROMISE_DEFAULT_DEADLINE_HOURS, resolveDueDeadline, ringOverdueBell, keptLate };

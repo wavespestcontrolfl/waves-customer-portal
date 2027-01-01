@@ -107,43 +107,43 @@ afterEach(() => {
 
 async function lookUpSuite() {
   render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
   await screen.findByRole("region", { name: "Property lookup results" });
 }
 
 function pickRiskType(value) {
-  fireEvent.change(screen.getByLabelText("Business type (cadence)"), { target: { value } });
+  fireEvent.change(screen.getByLabelText("Business type"), { target: { value } });
 }
 
 async function generate() {
   fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
-  fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Generate", exact: true }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith("/calculate-estimate"))).toBe(true));
 }
 
 describe("suite type-default box/note refresh at generate time", { timeout: 20000 }, () => {
   it("operator picks Restaurant after an office-default suite lookup: the Home Sq Ft box refreshes to the server's recomputed 1,800", async () => {
     await lookUpSuite();
-    expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1500);
+    expect(screen.getByLabelText("Home sq ft")).toHaveValue(1500);
     expect(screen.getByText(/Suite size 1,500 sq ft/)).toBeInTheDocument();
 
     pickRiskType("restaurant_food");
     calcHomeSqFt = 1800; // what the server actually priced for this pick
     await generate();
 
-    await waitFor(() => expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1800));
+    await waitFor(() => expect(screen.getByLabelText("Home sq ft")).toHaveValue(1800));
     expect(screen.getByText(/Suite size 1,800 sq ft/)).toBeInTheDocument();
   });
 
   it("a manually edited Home Sq Ft box is never overwritten by the server's recompute", async () => {
     await lookUpSuite();
-    fireEvent.change(screen.getByLabelText("Home Sq Ft"), { target: { value: "2200" } });
+    fireEvent.change(screen.getByLabelText("Home sq ft"), { target: { value: "2200" } });
     pickRiskType("restaurant_food");
     calcHomeSqFt = 1800; // the server still prices off the type default the box no longer holds is irrelevant here — this operator typed a value
     await generate();
 
     // The box stays exactly what the operator typed.
-    expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(2200);
+    expect(screen.getByLabelText("Home sq ft")).toHaveValue(2200);
   });
 
   it("a license-sourced (real measurement) suite size is never touched by this sync", async () => {
@@ -152,7 +152,7 @@ describe("suite type-default box/note refresh at generate time", { timeout: 2000
       suiteSize: { value: 1400, source: "license_seats", confidence: "medium", businessName: "Test Taco Shop", seats: 25 },
     });
     await lookUpSuite();
-    expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1400);
+    expect(screen.getByLabelText("Home sq ft")).toHaveValue(1400);
 
     pickRiskType("healthcare_childcare");
     // Even if a bug elsewhere made the server return a different number, a
@@ -160,7 +160,7 @@ describe("suite type-default box/note refresh at generate time", { timeout: 2000
     calcHomeSqFt = 2500;
     await generate();
 
-    expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1400);
+    expect(screen.getByLabelText("Home sq ft")).toHaveValue(1400);
   });
 });
 
@@ -177,9 +177,9 @@ describe("suite type-default provenance through termite and save", { timeout: 20
   it("an auto-filled termite footprint from the default is not sent, even after Home Sq Ft is cleared", async () => {
     await lookUpSuite();
     fireEvent.click(screen.getByRole("switch", { name: "Termite Bait Stations", exact: true }));
-    fireEvent.change(screen.getByLabelText("Home Sq Ft"), { target: { value: "" } });
+    fireEvent.change(screen.getByLabelText("Home sq ft"), { target: { value: "" } });
     // A positive lot size lets the generic size gate pass (Codex's scenario).
-    fireEvent.change(screen.getByLabelText("Lot Sq Ft"), { target: { value: "10000" } });
+    fireEvent.change(screen.getByLabelText("Lot sq ft"), { target: { value: "10000" } });
     await generate();
     const body = calcBodies().at(-1);
     expect(JSON.stringify(body)).not.toMatch(/"termiteFootprintSqFt":\s*1500/);

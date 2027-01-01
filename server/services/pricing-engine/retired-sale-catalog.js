@@ -58,6 +58,7 @@
 
 const { TREE_SHRUB, LAWN_TIERS } = require('./constants');
 const { storedEstimateContainer } = require('../estimate-result-container');
+const { isBedWeedPlan } = require('../../utils/bed-weed-plan-identity');
 
 function isRetiredLawnStandard() {
   return LAWN_TIERS?.standard?.hidden !== false;
@@ -114,14 +115,14 @@ function retiredKeySpelledOut(text) {
   return retiredSaleServiceKeys().has(key) && (key !== 'rodent_exclusion' || typed === key) ? key : null;
 }
 
-const BED_WEEDS = 'area_addon_bed_pre_emergent';
+const BED_WEEDS = ['area_addon_bed_pre_emergent', 'bed_weed_control']; // one-time, and the 6-visit plan
 // Work nobody new is sold, still booked for whoever was quoted it: the removed services, and bed weeds while GATE_BED_WEEDS is off.
-const quotedBeforeStillBooks = (key) => Boolean(REMOVED_SERVICES[key]) || (key === BED_WEEDS && retiredSaleServiceKeys().has(key));
+const quotedBeforeStillBooks = (key) => Boolean(REMOVED_SERVICES[key]) || (BED_WEEDS.includes(key) && retiredSaleServiceKeys().has(key));
 
 function retiredSaleServiceKeys() {
   const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching', ...Object.keys(REMOVED_SERVICES)]);
   if (isRetiredLawnStandard()) keys.add('lawn_care_recurring');
-  if (require('../../config/feature-gates').bedWeedsLive?.() !== true) keys.add(BED_WEEDS);
+  if (require('../../config/feature-gates').bedWeedsLive?.() !== true) BED_WEEDS.forEach((key) => keys.add(key));
   return keys;
 }
 
@@ -216,6 +217,7 @@ const namesRetiredLawnWork = (text) => TOP_DRESSING_RE.test(text || '') || DETHA
 const RETIRED_SALE_LABEL_MATCHERS = {
   // While GATE_BED_WEEDS is off: today's name, and the one it was sold under before.
   area_addon_bed_pre_emergent: (text) => /^(?:one-time bed weed control|bed pre-emergent weed control)(?: service)?$/i.test(text.trim()),
+  bed_weed_control: isBedWeedPlan,
   ...Object.fromEntries(Object.keys(REMOVED_SERVICES).map((key) => [key, (text) => removedServiceKey(text) === key])),
   tree_shrub_quarterly: (text) => TREE_SHRUB_LABEL_RE.test(text) && (QUARTERLY_CADENCE_RE.test(text) || LIGHT_TIER_RE.test(text)),
   tree_shrub_6week: (text) => TREE_SHRUB_LABEL_RE.test(text) && NINE_VISIT_CADENCE_RE.test(text),

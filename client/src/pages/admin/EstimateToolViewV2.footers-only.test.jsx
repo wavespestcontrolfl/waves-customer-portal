@@ -31,14 +31,14 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); localStorage.clear(); });
 
 it('a footers-only job asks for the footer instead of the slab and sends the footer to be priced', async () => {
   render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa" /></MemoryRouter>);
-  expect(await screen.findByLabelText('Slab Sq Ft')).toHaveValue(2400);
+  expect(await screen.findByLabelText('Slab sq ft')).toHaveValue(2400);
   fireEvent.change(screen.getByLabelText('Job'), { target: { value: 'footers' } });
-  expect(screen.queryByLabelText('Slab Sq Ft')).toBeNull();
+  expect(screen.queryByLabelText('Slab sq ft')).toBeNull();
   expect(screen.getByText(/Footers need their length and depth in feet/)).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Footer length (ft)'), { target: { value: '180' } });
   fireEvent.change(screen.getByLabelText('Sides sprayed'), { target: { value: '2' } });
   expect(screen.queryByText(/Footers need their length/)).toBeNull();
-  fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
   await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/calculate-estimate'))).toBe(true));
   const { options } = JSON.parse(fetchMock.mock.calls.find(([url]) => String(url).endsWith('/calculate-estimate'))[1].body);
   expect(options.preslabFooters).toMatchObject({ linearFt: 180, depthFt: 1, sides: 2, gallons: 144 });
@@ -46,8 +46,8 @@ it('a footers-only job asks for the footer instead of the slab and sends the foo
 
 it('the extended warranty shows the price of the footers, not of the slab size left on the form', async () => {
   render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa" /></MemoryRouter>);
-  await screen.findByLabelText('Slab Sq Ft');
-  fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+  await screen.findByLabelText('Slab sq ft');
+  fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
   fireEvent.change(screen.getByLabelText('Job'), { target: { value: 'footers' } });
   expect(await screen.findByRole('option', { name: 'Extended 5-yr (+$170, scales >2,500 sf)' })).toBeInTheDocument();
   fireEvent.change(screen.getByLabelText('Footer length (ft)'), { target: { value: '500' } });

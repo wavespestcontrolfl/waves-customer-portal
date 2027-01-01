@@ -38,27 +38,25 @@ function homeOf(day, job) {
   return day.jobs.find((other) => other.property_id && streetOf(other.address) === street)?.property_id || street;
 }
 
-/** The open jobs that go with visit `id`, itself included and in id order, or [] when it goes alone or is not open. */
-async function openLinkedJobs(conn, id) {
+/** The open jobs that go with visit `id`, itself included and in id order, or [] when it goes alone or is not open. `prices: false`: no price is needed. */
+async function openLinkedJobs(conn, id, { prices = true } = {}) {
   const visit = await conn('scheduled_services').where({ id }).first('id', 'customer_id', 'scheduled_date', 'status');
   if (!visit?.customer_id || !OPEN.includes(visit.status)) return [];
-  const [day] = await require('./linked-day-jobs').loadDays(conn, [dateOnlyString(visit.scheduled_date)], visit.customer_id);
+  const [day] = await require('./linked-day-jobs').loadDays(conn, [dateOnlyString(visit.scheduled_date)], visit.customer_id, { visitsOnly: !prices });
   const linked = require('./linked-visit').visitWith(day, id);
   if (!linked) return [];
   const { jobPrice } = require('./linked-day-jobs');
-  const onDay = new Map(day.jobs.map((j) => [String(j.id), { price: jobPrice(j), address: j.address }]));
+  const onDay = new Map(day.jobs.map((j) => [String(j.id), { ...(prices ? { price: jobPrice(j) } : {}), address: j.address }]));
   const rows = await conn('scheduled_services').whereIn('id', [...linked]).whereIn('status', OPEN).orderBy('id')
     .select('id', 'customer_id', 'scheduled_date', 'window_start', 'technician_id', 'service_type', 'status', 'track_state', 'property_id');
   // The tracker can say on the way or arrived before the status does.
   const jobs = rows.filter((j) => !UNDER_WAY.includes(j.track_state));
   if (jobs.length < 2 || !jobs.some((j) => same(j.id, id))) return [];
-  const { countRestorations } = require('./cancel-generation-fence');
-  const found = [];
-  for (const job of jobs) {
-    const full = { ...job, ...onDay.get(String(job.id)), restorations: await countRestorations(conn, job.id) };
-    found.push({ ...full, home: homeOf(day, full) });
-  }
-  return found;
+  const restorations = await require('./cancel-generation-fence').restorationCounts(conn, jobs.map((job) => job.id));
+  return jobs.map((job) => {
+    const full = { ...job, ...onDay.get(String(job.id)), restorations: restorations.get(String(job.id)) };
+    return { ...full, home: homeOf(day, full) };
+  });
 }
 
 // A technician cancels their own jobs only: one job of somebody else's and there is no "both".
@@ -118,7 +116,7 @@ async function textGroups(jobs, notice = []) {
   return [...groups.values()];
 }
 
-async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, notifyCustomer, notes }) {
+async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, notifyCustomer, notes, stillTrue }) {
   const { transitionJobStatus, nextClaimTs } = require('./job-status');
   const tokens = new Map(groups.flatMap((ids) => { const token = nextClaimTs(); return ids.map((one) => [one, token]); }));
   return db.transaction(async (trx) => {
@@ -130,7 +128,7 @@ async function cancelInOneTransaction({ req, id, stamp, waived, groups, day, not
     if (!jobs.length || jobs.length !== tokens.size || jobs.some((j) => !tokens.has(j.id)) || !ownsAll(req, jobs)) throw refuse(LIST_CHANGED);
     // The fee as it stands with the jobs held, not as it stood when the window opened.
     const fees = await feesByHome(jobs, id, new Date());
-    if (stampOf(jobs, fees) !== stamp) throw refuse(LIST_CHANGED);
+    if (stampOf(jobs, fees) !== stamp || !(await stillTrue(trx))) throw refuse(LIST_CHANGED);
     // Nothing due now is nothing due later, whatever changes before the fee step runs.
     const asked = fees.filter((fee) => fee.terms !== NOTHING_DUE);
     const owing = asked.map((fee) => fee.id).filter((one) => !waived.includes(one));
@@ -246,9 +244,10 @@ async function doneBefore(req, id, stamp, waived) {
 
 /**
  * POST /admin/dispatch/:serviceId/cancel-together. Returns { ids, notice }; throws code 'jobs_changed' and changes nothing
- * when the jobs are no longer the ones shown.
+ * when the jobs are no longer the ones shown. `stillTrue(trx)`: what else a card promised (Ask Waves: no bill, no fee), asked
+ * with the jobs locked.
  */
-async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeFor }) {
+async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeFor, stillTrue = async () => true }) {
   if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw refuse(LIST_CHANGED);
   const waived = Array.isArray(waiveFeeFor) ? waiveFeeFor : [];
   if (req.body?.waiveCardHoldFee === true && !waived.length) throw refuse(LIST_CHANGED); // waived, without saying for which job
@@ -261,7 +260,7 @@ async function cancelTogether(req, id, { stamp, notifyCustomer, notes, waiveFeeF
   if (!jobs.length) throw refuse(LIST_CHANGED);
   const groups = await textGroups(jobs);
   const done = await cancelInOneTransaction({
-    req, id, stamp, waived, groups, day: jobs[0], notifyCustomer, notes,
+    req, id, stamp, waived, groups, day: jobs[0], notifyCustomer, notes, stillTrue,
   });
   // The jobs are cancelled by now: a failed text never keeps the fee, the tracker and the records from being finished.
   const notice = await tellCustomer(groups, done.tokens, notifyCustomer !== false).catch((err) => {
@@ -309,4 +308,4 @@ async function linkedServices(ids, namesOf) {
   return rows.length ? servicesOf(rows, namesOf) : null;
 }
 
-module.exports = { UNDER_WAY, cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices, openLinkedJobs, ownsAll, textGroups, servicesOf };
+module.exports = { OPEN, UNDER_WAY, cancelOffer, cancelTogether, noFeeOn, cancelledWith, linkedServices, openLinkedJobs, ownsAll, textGroups, servicesOf };

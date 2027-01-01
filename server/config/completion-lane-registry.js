@@ -142,6 +142,7 @@ const RECURRING_GENERIC_BY_DESIGN = [
   // Mosquito misting service plan (misting PR 2a, migration 20261023100000): 12 monthly applications, the standard recurring
   // Service Report is the product.
   'mosquito_misting_service',
+  'bed_weed_control', // owner 2027-01-01: bed weeds, 6 visits a year
 ];
 
 // One-time services whose GENERIC Service Report V1 is the decided lane

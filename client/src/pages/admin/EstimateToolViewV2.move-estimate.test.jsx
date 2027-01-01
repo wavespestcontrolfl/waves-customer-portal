@@ -48,7 +48,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); vi.unstubAllGlobals(); localS
 
 const renderEditor = (props) => render(<MemoryRouter><EstimateToolViewV2 {...props} /></MemoryRouter>);
 const generate = async () => {
-  fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
   await waitFor(() => expect(calculateBodies.length).toBeGreaterThan(0));
   return calculateBodies[calculateBodies.length - 1].options || calculateBodies[calculateBodies.length - 1];
 };
@@ -92,7 +92,7 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
   // before the save does. They ride outside `options`, which are stored and replayed.
   it('a lead-only builder sends its lead and typed contact to the preview, outside the stored options', async () => {
     renderEditor({ initialLeadId: 'lead-1', initialCustomerName: 'QA Contact', initialCustomerPhone: '(941) 555-0100', initialAddress: '123 Palm Ave, Venice, FL 34285' });
-    fireEvent.change(await screen.findByLabelText('Home Sq Ft'), { target: { value: '2000' } });
+    fireEvent.change(await screen.findByLabelText('Home sq ft'), { target: { value: '2000' } });
     const options = await generate();
     expect(calculateBodies.at(-1).lead).toEqual({ leadId: 'lead-1', customerPhone: '(941) 555-0100', customerEmail: '' });
     expect(options.existingCustomerId).toBeNull();
@@ -114,12 +114,12 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
     renderEditor({ editEstimateId: 'est-move' });
     await screen.findByDisplayValue('QA Contact');
     expect(screen.queryByTestId('returning-setup-fee-banner')).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     const banner = await screen.findByTestId('returning-setup-fee-banner');
     expect(banner).toHaveTextContent('Returning customer. The $99 setup fee is waived. Last plan visit Aug 21, 2026, 95 days ago. The fee comes back after 121 days.');
 
     previewWaiver = { rule: 'returning_customer_gap' };
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(screen.getByTestId('returning-setup-fee-banner').textContent).toBe('Returning customer. The $99 setup fee is waived.'));
   });
 
@@ -129,8 +129,8 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
     await waitFor(() => expect(banner).toHaveTextContent('Move-out Nov 1, 2026 · Move-in Nov 14, 2026'));
     await screen.findByDisplayValue('123 Palm Ave, Venice, FL 34285');
     // The new house is measured again: the seed leaves the size blank.
-    expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(null);
-    fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '2000' } });
+    expect(screen.getByLabelText('Home sq ft')).toHaveValue(null);
+    fireEvent.change(screen.getByLabelText('Home sq ft'), { target: { value: '2000' } });
     const options = await generate();
     expect(options.moveId).toBe('move-1');
     expect(options).not.toHaveProperty('moveEstimateId');
@@ -153,7 +153,7 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
     renderEditor({ moveId: 'move-1', initialCustomerId: 'cust-1', onStartNew });
     const banner = await screen.findByTestId('move-estimate-banner');
     await waitFor(() => expect(banner).toHaveTextContent('Could not load the move for an estimate'));
-    expect(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ })).toBeDisabled();
+    expect(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ })).toBeDisabled();
     fireEvent.change(screen.getByLabelText('Customer-visible notes'), { target: { value: 'Typed while the move failed' } });
     fireEvent.click(screen.getByRole('button', { name: choice }));
     if (choice === 'Retry') {
@@ -164,10 +164,10 @@ describe('new-home estimate setup-fee waiver in the builder', () => {
       expect(screen.queryByTestId('move-estimate-banner')).toBeNull();
       expect(attempts).toBe(1);
     }
-    expect(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ })).not.toBeDisabled();
+    expect(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ })).not.toBeDisabled();
     // Either way the quote stays with the customer, and text typed before the choice is kept.
     if (choice !== 'Retry') expect(screen.getByLabelText('Customer-visible notes')).toHaveValue('Typed while the move failed');
-    fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '2000' } });
+    fireEvent.change(screen.getByLabelText('Home sq ft'), { target: { value: '2000' } });
     const options = await generate();
     expect(options.existingCustomerId).toBe('cust-1');
     expect(options.moveId).toBe(choice === 'Retry' ? 'move-1' : undefined);

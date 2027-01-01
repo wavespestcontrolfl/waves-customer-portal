@@ -29,6 +29,7 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'foamPricingKnobs',
   'foamRecurringPricingKnobs',
   'areaAddOnPricingKnobs',
+  'bedWeedPlanKnobs',
   // Flea interior size basis a stored estimate replays under (estimate-flea-size-replay): a posted copy would pick the retired
   // ground-floor price.
   'fleaSizeBasisReplay',
@@ -124,6 +125,8 @@ const CLIENT_IDENTITY_FIELDS = Object.freeze([
   'legacyMosquitoPlanPrices',
   // Spot sealing at $175 (new quotes only, owner 2026-12-25): server-derived from its own stamp, same rule.
   'legacySealSpotPrice',
+  // Bird box prices (new quotes only, owner 2027-01-01): server-derived from its own stamp, same rule.
+  'legacyBirdBoxPrices',
   // The plan customer's $149 one-time minimum (new quotes only, owner 2026-12-28): server-derived from their own stamps, same rule.
   ...require('./pricing-engine/one-time-minimum').STAMPS,
   // Lawn Plugging V2 replay state (GATE_TURF_PRICING_V2, owner 2026-12-02): server-derived from stored rows only.

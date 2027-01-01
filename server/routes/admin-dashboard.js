@@ -669,8 +669,23 @@ async function applyCallbackSourceTechCredit(leaderboard, start, endDate) {
 // two-hour one. A visit with no hours on record is in neither side.
 const REVENUE_PER_HOUR_SQL = 'SUM(revenue) FILTER (WHERE labor_hours > 0) / NULLIF(SUM(labor_hours) FILTER (WHERE labor_hours > 0), 0)';
 
+const roundedOrNull = (value) => (value == null ? null : Math.round(parseFloat(value)));
+const numberOrNull = (value) => (value ? parseFloat(value) : null);
+
+/** The job margins at the hour of Pricing > Margins (margin-goals.js), which replace the stored ones. Null while that is off. A failed read is
+ * not known, never the stored margin: that one is at another hour. */
+async function queryGoalMargins(start, endDate) {
+  if (!featureGates.marginGoalsLive()) return null;
+  try {
+    return await require('../services/real-margins').jobMargins(db, start, endDate);
+  } catch (err) {
+    logger.error(`[admin-dashboard] goal margins failed: ${err.message}`);
+    return { all: null, byTechnician: new Map() };
+  }
+}
+
 // Tech leaderboard — revenue + jobs + RPMH per tech in window (keeps Unassigned bucket).
-async function queryCoreLeaderboard(start, endDate) {
+async function queryCoreLeaderboard(start, endDate, atGoal) {
   try {
     const rows = await db('service_records').modify(whereNotInternalTestCustomer, 'service_records.customer_id')
       .where('service_date', '>=', start).where('service_date', '<=', endDate)
@@ -693,7 +708,7 @@ async function queryCoreLeaderboard(start, endDate) {
       jobs: parseInt(r.jobs),
       revenue: parseFloat(r.revenue || 0),
       rpmh: r.rpmh == null ? null : Math.round(parseFloat(r.rpmh)),
-      margin: r.margin == null ? null : Math.round(parseFloat(r.margin)),
+      margin: roundedOrNull(atGoal ? atGoal.byTechnician.get(r.tech_id) : r.margin),
       callbacks: parseInt(r.callbacks || 0),
       callbackRate: r.jobs > 0 ? Math.round((parseInt(r.callbacks || 0) / parseInt(r.jobs)) * 1000) / 10 : 0,
     }));
@@ -738,9 +753,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       if (endDate < start) endDate = start;
     }
 
-    // Run the 7 independent top-half KPI queries concurrently under the shared
-    // 4-slot pool (exact same SQL, error logging, and fallbacks as before).
-    const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
+    const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState, atGoal] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
       // Service completion rate — scheduled_services in window
       () => db('scheduled_services').modify(whereNotInternalTestCustomer, 'scheduled_services.customer_id')
         .where('scheduled_date', '>=', start).where('scheduled_date', '<=', endDate)
@@ -814,6 +827,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       },
       () => queryCoreLeadMetrics(start, endDate),
       () => queryCoreArMetrics(),
+      () => queryGoalMargins(start, endDate),
     ]);
 
     const svcTotal = parseInt(svcAgg?.total || 0);
@@ -839,15 +853,14 @@ async function computeCoreKpis(period = 'mtd', range = null) {
 
     const revPerJob = srFin?.avg_rev ? parseFloat(srFin.avg_rev) : null;
     const rpmh = srFin?.rpmh ? parseFloat(srFin.rpmh) : null;
-    const grossMarginAvg = srFin?.avg_margin ? parseFloat(srFin.avg_margin) : null;
-    const grossMarginWeighted = srFin?.weighted_margin ? parseFloat(srFin.weighted_margin) : null;
+    const grossMarginAvg = numberOrNull(srFin?.avg_margin);
+    const grossMarginWeighted = atGoal ? atGoal.all : numberOrNull(srFin?.weighted_margin);
     const jobsDone = parseInt(srFin?.jobs || 0);
     const laborHoursTotal = parseFloat(srFin?.hours_total || 0);
 
     const { numTechs, techWorkDays } = techState;
     const availableHours = workDaysIn(start, endDate, techWorkDays) * 8;
-    const utilization = availableHours > 0 && laborHoursTotal > 0
-      ? Math.round((laborHoursTotal / availableHours) * 100) : null;
+    const utilization = availableHours > 0 && laborHoursTotal > 0 ? Math.round((laborHoursTotal / availableHours) * 100) : null;
 
     // Route efficiency — stops per hour (completed stops / labor hours)
     const stopsPerHour = laborHoursTotal > 0 ? Math.round((jobsDone / laborHoursTotal) * 10) / 10 : null;
@@ -862,7 +875,7 @@ async function computeCoreKpis(period = 'mtd', range = null) {
         const momentum = ret.retentionOk ? await queryCoreMomentum(start, endDate, ret.lost, ret.lostMRR) : null;
         return { ...ret, momentum };
       },
-      () => queryCoreLeaderboard(start, endDate),
+      () => queryCoreLeaderboard(start, endDate, atGoal),
     ]);
     const { collectionRate, collectedCount, issuedCount, collectedTotal, billedTotal, collectionFailed } = collectionState;
     const { autopayPct, autopayCount, customerBase } = autopayState;

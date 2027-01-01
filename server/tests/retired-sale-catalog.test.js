@@ -42,6 +42,7 @@ describe('RETIRED_SALE_SERVICE_KEYS', () => {
       ...REMOVED,
       'lawn_care_recurring',
       'area_addon_bed_pre_emergent',
+      'bed_weed_control',
     ]);
   });
 
@@ -242,7 +243,7 @@ describe('client mirror of the label matcher (codex r30)', () => {
     const source = require('fs').readFileSync(require('path').join(__dirname, '../../client/src/constants/retiredSaleLabels.js'), 'utf8');
     const client = new Function(`${source.replace(/^export /gm, '')}; return { RETIRED_SALE_SERVICE_KEYS, retiredSaleKeyForLabel };`)();
     // Bed weeds follow a server switch, and the server leaves them out of the lists the client reads.
-    expect(new Set([...client.RETIRED_SALE_SERVICE_KEYS, 'area_addon_bed_pre_emergent'])).toEqual(RETIRED_SALE_SERVICE_KEYS);
+    expect(new Set([...client.RETIRED_SALE_SERVICE_KEYS, 'area_addon_bed_pre_emergent', 'bed_weed_control'])).toEqual(RETIRED_SALE_SERVICE_KEYS);
     expect(['Fire Ant Treatment Service', 'Rodent Inspection Service'].map(client.retiredSaleKeyForLabel)).toEqual(['fire_ant', null]);
   });
 

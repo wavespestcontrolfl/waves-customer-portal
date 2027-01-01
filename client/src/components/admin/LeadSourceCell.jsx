@@ -39,6 +39,8 @@ export default function LeadSourceCell({ evidence, legacySource, compact = false
   const strength = strengthLines(source);
   const town = profileTown(source);
   if (compact) {
+    // Nothing to say on a lead's row. The open lead says why the source is not known.
+    if (source.kind === "unknown" && source.label === unavailable.label) return null;
     return (
       <span className="flex min-w-0 items-center gap-1">
         {Mark

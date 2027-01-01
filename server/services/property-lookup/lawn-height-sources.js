@@ -10,9 +10,9 @@ const { countyParcelLayerUrl } = require('./county-parcel-gis');
 const { fetchHeightTiles } = require('./lawn-height-points');
 const { wgs84ToFloridaWestFeet } = require('./manatee-pixel-turf-math');
 
-const EDGE_FT = 22; // Room around the lot for the 18 ft street strip.
-const SURVEY_EDGE_M = 15; // Reaches past the photo's corners on every side.
-const MAX_SIDE_FT = 800;
+const EDGE_FT = 52; // Room around the lot for the street strip and the road beyond it.
+const SURVEY_EDGE_M = 24; // Reaches past the photo's corners on every side.
+const MAX_SIDE_FT = 860;
 
 /** The photo frame in whole feet around the lot, and the same area in the survey's own meters. Null when too large. */
 function frameFor(ring) {

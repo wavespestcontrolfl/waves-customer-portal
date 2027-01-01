@@ -366,7 +366,7 @@ const ANNUAL_PREPAY_CADENCE_VISITS = Object.fromEntries(
 function labelIsLawnPlan(label) {
   const raw = String(label || "").toLowerCase();
   if (/\+/.test(raw) && /pest|roach|ant|spider|perimeter|general/.test(raw)) return false;
-  return /lawn|turf|fertili[sz]|weed|fungus|chinch/.test(raw);
+  return /lawn|turf|fertili[sz]|(?<!\bbed )weed|fungus|chinch/.test(raw);
 }
 
 // The cadence a new "Service covered" label infers. A lawn label that says

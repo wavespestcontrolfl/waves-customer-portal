@@ -5,14 +5,7 @@ import { useSearchParams } from "react-router-dom";
 import { CompactStatSummary } from "../../components/admin/CompactStatSummary";
 import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
 import { payoutHeadline } from "../../lib/teamHeadlines";
-import {
-  CheckCircle2,
-  Download,
-  RefreshCw,
-  Search,
-  Star,
-  UserCheck,
-} from "lucide-react";
+import { Star } from "lucide-react";
 import ActionSlider from "../../components/admin/ActionSlider";
 import MobileListFilters from "../../components/admin/MobileListFilters";
 import useIsMobile from "../../hooks/useIsMobile";
@@ -20,6 +13,7 @@ import { TierMark } from "../../components/admin/TierShield";
 import AdminCommandHeader from "../../components/admin/AdminCommandHeader";
 import { swipeHold } from "../../components/admin/PageSwipe";
 import {
+  ActionFeedback,
   Badge,
   Button,
   buttonStyles,
@@ -37,7 +31,8 @@ import {
 import ReviewVelocityEngine from "./ReviewVelocityEngine";
 import ReviewDraftsPanel from "./ReviewDraftsPanel";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
-import { midSentence, requestReason } from "../../lib/requestReason";
+import { requestReason } from "../../lib/requestReason";
+import { loadFailed } from "./reviewsLoadFailed";
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
 // The four sections and each one's second-row views. ?tab= names the open view (a section's first
@@ -87,11 +82,7 @@ function adminFetch(path, options = {}) {
       } catch {
         // Non-JSON body (proxy/gateway error page, stale cached bundle, timeout).
         // Say so in plain words instead of a raw "Unexpected token" parse error.
-        throw new Error(
-          r.ok
-            ? "Unexpected non-JSON response from server"
-            : requestReason("", r.status, options.method),
-        );
+        throw new Error(requestReason("", r.status, options.method));
       }
     }
     if (!r.ok) throw new Error(requestReason(data.error, r.status, options.method));
@@ -216,37 +207,44 @@ function LocationCard({ loc, breakdown, onRequestReview }) {
 }
 
 // --- Auto-reply pipeline chip (review.autoReply from the list API) ---
+// Why the automatic reply stopped or is trying again (server review-reply/runner.js), in staff words. A reply that may
+// already be on Google has its own line on the card (autoReplyStatusNote), so it has no words here.
+const AUTO_REPLY_REASONS = {
+  low_rating: "low rating",
+  unrated: "unrated",
+  low_rating_requested: "low rating, draft you asked for",
+  unrated_requested: "unrated, draft you asked for",
+  below_threshold: "rating too low to post by itself",
+  agent_ops_draft: "draft from an agent, checked again when you post",
+  human_draft: "saved draft not posted",
+  human_draft_stale: "review changed after the draft",
+  draft_replaced: "new draft to read",
+  verifier_reject: "no draft passed the checks",
+  provider_down: "no draft could be written",
+  provider_unavailable: "no draft could be written",
+  location_disabled: "automatic replies are off for this office",
+  gbp_not_configured: "office not signed in to Google",
+  no_gbp_resource: "review not matched to Google",
+  google_failed: "Google did not take the reply",
+  google_uncertain_cleared: "the reply did not reach Google",
+  reconcile_failed: "a reply on Google could not be saved here",
+  account_read_failed: "customer details could not be read",
+  lock_busy: "another reply was being posted",
+  review_changed_stale_sync: "review changed on Google",
+  review_edited_after_post: "review changed after the reply",
+};
+const AUTO_REPLY_STATES = {
+  queued: "Auto-reply queued",
+  drafted: "Draft ready",
+  posted: "Auto-replied",
+  failed: "Auto-reply retrying",
+  skipped: "Auto-reply skipped",
+  retracted: "Reply retracted",
+};
 function autoReplyLabel(a) {
-  switch (a.status) {
-    case "queued":
-      return "Auto-reply queued";
-    case "drafted":
-      return "Draft ready";
-    case "posted":
-      return "Auto-replied";
-    case "parked":
-      return a.reason === "low_rating"
-        ? "Needs you (low rating)"
-        : a.reason === "unrated"
-          ? "Needs you (unrated)"
-          : a.reason === "low_rating_requested"
-            ? "Needs you (low rating, draft you asked for)"
-            : a.reason === "unrated_requested"
-              ? "Needs you (unrated, draft you asked for)"
-              : a.reason === "below_threshold"
-                ? "Needs you (below auto-post threshold)"
-                : a.reason === "agent_ops_draft"
-                  ? "Needs you (Agent Ops draft: Post now re-checks it)"
-                  : "Needs you";
-    case "failed":
-      return "Auto-reply retrying";
-    case "skipped":
-      return "Auto-reply skipped";
-    case "retracted":
-      return "Reply retracted";
-    default:
-      return `Auto-reply: ${a.status}`;
-  }
+  if (a.status !== "parked") return AUTO_REPLY_STATES[a.status] || "Auto-reply";
+  const why = AUTO_REPLY_REASONS[a.reason];
+  return why ? `Needs you (${why})` : "Needs you";
 }
 // Mapping onto the kit's 4 Badge tones (neutral | strong | warn | alert).
 // Main distinguished 7 statuses by color; "posted" (done) gets strong,
@@ -260,25 +258,6 @@ function autoReplyTone(a) {
   if (a.status === "failed") return "alert";
   return "neutral";
 }
-function autoReplyTitle(a) {
-  const bits = [];
-  if (a.reason) bits.push(`reason: ${a.reason.replace(/_/g, " ")}`);
-  if (a.mode) bits.push(`mode: ${a.mode.replace(/_/g, " ")}`);
-  if (a.dueAt && a.status === "queued")
-    bits.push(
-      `due ${new Date(a.dueAt).toLocaleString("en-US", {
-        timeZone: "America/New_York",
-      })} ET`,
-    );
-  if (a.publishedAt)
-    bits.push(
-      `posted ${new Date(a.publishedAt).toLocaleString("en-US", {
-        timeZone: "America/New_York",
-      })} ET`,
-    );
-  return bits.join(" · ") || "Automatic reply pipeline";
-}
-
 function ConfirmActionDialog({
   open,
   title,
@@ -299,7 +278,7 @@ function ConfirmActionDialog({
       size="sm"
       className="admin-shell-v2 font-sans"
     >
-      <DialogHeader>
+      <DialogHeader onClose={onCancel} closeDisabled={busy}>
         <DialogTitle>{title}</DialogTitle>
       </DialogHeader>
       <DialogBody>{children}</DialogBody>
@@ -327,23 +306,16 @@ const ET_SHORT_TIME_OPTS = {
   day: "numeric",
 };
 
-function autoReplyStatusNote(autoReply) {
-  const formattedDue = autoReply.dueAt
-    ? new Date(autoReply.dueAt).toLocaleString("en-US", ET_SHORT_TIME_OPTS)
-    : "";
-  if (autoReply.status === "parked") {
-    return autoReply.reason === "persist_failed"
-      ? "This reply is LIVE on Google but was not recorded here. Confirm it after the next sync, or post / rewrite it."
-      : "Google did not answer in time: this reply MAY be live. Check the review after the next sync, or post / rewrite it.";
+function autoReplyStatusNote({ status, reason, dueAt }) {
+  if (status === "parked") {
+    return reason === "persist_failed"
+      ? "This reply is live on Google but was not saved here. Check it after the next sync, or post or rewrite it."
+      : "Google did not answer in time, so this reply may be live. Check the review after the next sync, or post or rewrite it.";
   }
-  if (autoReply.status === "failed") {
-    const reasonBit = autoReply.reason
-      ? ` (${autoReply.reason.replace(/_/g, " ")})`
-      : "";
-    const dueBit = formattedDue ? `, next attempt ${formattedDue} ET` : "";
-    return `Auto-reply retrying${reasonBit}${dueBit}.`;
-  }
-  return `Auto-reply scheduled${formattedDue ? ` for ${formattedDue} ET` : ""}.`;
+  const due = dueAt ? `${new Date(dueAt).toLocaleString("en-US", ET_SHORT_TIME_OPTS)} ET` : "";
+  if (status !== "failed") return due && `Scheduled for ${due}.`;
+  const why = AUTO_REPLY_REASONS[reason];
+  return [why && `${why[0].toUpperCase()}${why.slice(1)}.`, due && `Next try ${due}.`].filter(Boolean).join(" ");
 }
 
 const POSTABLE_DRAFT_STATUSES = new Set(["drafted", "parked", "failed", "queued"]);
@@ -373,21 +345,19 @@ function ReviewAutoReplyPanel({
   if (review.missingSince || review.reply) return null;
   const postNowDisabled = autoBusy || !hasVisibleDraft;
   const postNowLabel = autoBusy ? "Working..." : "Post now";
-  const postNowTitle = hasVisibleDraft
-    ? "Post to Google now (skips the delay and shadow mode)"
-    : "No draft text is ready to preview: wait for a draft or write a reply below";
+  const postNowTitle = hasVisibleDraft ? "Post to Google now" : "No draft to post yet";
   const postNow = { key: "post", label: postNowLabel, title: postNowTitle, onClick: onRequestPostNow, disabled: postNowDisabled };
   // The server refuses Skip until the next sync settles such a park, so it is not offered.
   const skipAuto = !isReconcilePark(autoReply) && {
     key: "skip", label: "Skip auto", quiet: true, onClick: onSkipAuto, disabled: autoBusy,
-    title: "Take this review out of the automatic reply pipeline",
+    title: "Stop the automatic reply to this review",
   };
   if (review.draftReply && !editing) {
     const showAutoActions = Boolean(
       autoReply && POSTABLE_DRAFT_STATUSES.has(autoReply.status),
     );
     return (
-      <Card className="p-[10px] mb-[10px]">
+      <div className="mb-[10px]">
         {" "}
         <div className="text-ui-body text-ink-secondary mb-[4px]">
           Saved draft
@@ -405,25 +375,23 @@ function ReviewAutoReplyPanel({
           label="Draft actions"
           className="mt-[8px]"
           actions={[
-            { key: "use", label: "Use Draft", onClick: onUseDraft },
+            { key: "use", label: "Use draft", onClick: onUseDraft },
             ...(showAutoActions ? [postNow, skipAuto] : []),
           ]}
         />
-      </Card>
+      </div>
     );
   }
   if (!shouldShowAutoReplyBanner(review, autoReply)) return null;
   return (
     <div className="text-ui-body text-ink-secondary mb-[8px]">
       {autoReply.draft && (
-        <Card className="p-[10px] mb-[8px] text-zinc-900 whitespace-pre-wrap">
+        <div className="mb-[8px] text-zinc-900 whitespace-pre-wrap">
           <div className="text-ink-secondary mb-[4px]">
-            {autoReply.status === "parked"
-              ? "Auto-reply text attempted (needs reconciling)"
-              : "Auto-reply draft (publish retrying)"}
+            {autoReply.status === "parked" ? "Reply sent to Google" : "Draft reply"}
           </div>
           {autoReply.draft}
-        </Card>
+        </div>
       )}
       {autoReplyStatusNote(autoReply)}
       <ActionSlider
@@ -705,10 +673,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                 </Badge>
               )}{" "}
               {autoReply && !review.missingSince && (
-                <Badge
-                  title={autoReplyTitle(autoReply)}
-                  tone={autoReplyTone(autoReply)}
-                >
+                <Badge tone={autoReplyTone(autoReply)}>
                   {autoReplyLabel(autoReply)}
                 </Badge>
               )}{" "}
@@ -736,7 +701,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
         {cardError && (
           <div
             role="alert"
-            className="text-alert-fg text-ui-body mb-[8px] rounded-md border-hairline border-zinc-200 p-[10px]"
+            className="text-alert-fg text-ui-body mb-[8px]"
           >
             {cardError}
           </div>
@@ -767,7 +732,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
         />
         {success && (
           <div className="text-zinc-900 text-ui-body mb-[8px]">
-            Reply posted successfully
+            Reply posted
           </div>
         )}
 
@@ -807,7 +772,7 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                   onClick={handleAiReply} {...swipeHold(aiLoading)}
                   disabled={aiLoading}
                 >
-                  {aiLoading ? "Generating..." : "AI Reply"}
+                  {aiLoading ? "Generating..." : "AI reply"}
                 </Button>{" "}
                 {canRetract && (
                   <Button
@@ -846,14 +811,14 @@ function ReviewCard({ review, onReplySubmit, onDismiss, onAutoReplyAction }) {
                 {submitting
                   ? "Posting..."
                   : review.reply
-                    ? "Update Reply"
+                    ? "Update reply"
                     : "Reply"}
               </Button>{" "}
               <Button
                 onClick={handleAiReply} {...swipeHold(aiLoading)}
                 disabled={aiLoading}
               >
-                {aiLoading ? "Generating..." : "AI Reply"}
+                {aiLoading ? "Generating..." : "AI reply"}
               </Button>
               {replyText.trim() && (
                 <Button onClick={handleCopyReply}>
@@ -1037,9 +1002,9 @@ function paidNoticeFor(result) {
 function PaidNotice({ text }) {
   if (!text) return null;
   return (
-    <Card className="p-[12px] mb-[14px] text-ui-body text-zinc-900" role="status">
+    <p className="mb-[14px] text-ui-body text-zinc-900" role="status">
       {text}
-    </Card>
+    </p>
   );
 }
 // A fresh dashboard response carries the policy: the cap card takes it and drops any earlier failure.
@@ -1153,7 +1118,7 @@ function RepairCandidateCard({
     onAttribute(review, candidate, service);
   };
   return (
-    <Card className="p-[10px]">
+    <div className="border-t border-hairline border-zinc-200 py-[12px] first:border-t-0">
       <div className="flex items-center gap-[8px] flex-wrap">
         <span className="text-ui-body font-medium text-zinc-900">
           {candidate.name}
@@ -1189,9 +1154,7 @@ function RepairCandidateCard({
               onClick={() => attribute(null)}
               disabled={Boolean(matching[`${review.id}:${candidate.id}:none`])}
               variant="primary"
-              className="inline-flex items-center gap-[6px]"
             >
-              <UserCheck size={14} />
               {matching[`${review.id}:${candidate.id}:none`]
                 ? "Matching..."
                 : "Confirm match (no visit on file)"}
@@ -1210,9 +1173,7 @@ function RepairCandidateCard({
                 onClick={() => attribute(service)}
                 disabled={Boolean(matching[matchKey]) || !service.technicianId}
                 variant="primary"
-                className="inline-flex items-center gap-[6px]"
               >
-                <UserCheck size={14} />
                 {matching[matchKey]
                   ? "Matching..."
                   : `${service.technicianName} | ${fmtShortDate(service.serviceDate)}`}
@@ -1221,7 +1182,7 @@ function RepairCandidateCard({
           })
         )}
       </div>
-    </Card>
+    </div>
   );
 }
 const PAYOUT_LEDGER_INITIAL_LIMIT = 50;
@@ -1261,19 +1222,17 @@ function PayoutLedgerCard({
         <Button
           onClick={onRequestMarkPaid}
           disabled={markingPaid || pendingCount === 0}
-          className="inline-flex items-center gap-[6px]"
         >
-          <CheckCircle2 size={15} />
-          {markingPaid ? "Updating..." : "Mark Pending Paid"}
+          {markingPaid ? "Updating..." : "Mark pending paid"}
         </Button>
       </div>
 
       {hiddenCount > 0 && (
-        <div className="flex justify-between items-center gap-[8px] flex-wrap rounded-md border-hairline border-zinc-200 p-[10px] mb-[10px] text-ui-body text-ink-secondary">
+        <div className="flex justify-between items-center gap-[8px] flex-wrap mb-[10px] text-ui-body text-ink-secondary">
           <span>
             Showing {visiblePayouts.length} of {payouts.length} payouts.
             {pendingCount > 0
-              ? ` Mark Pending Paid includes all ${pendingCount} pending (${money(pendingTotalCents)}).`
+              ? ` Mark pending paid includes all ${pendingCount} pending (${money(pendingTotalCents)}).`
               : ""}
           </span>
           <Button onClick={onToggleShowAll}>Load</Button>
@@ -1281,11 +1240,11 @@ function PayoutLedgerCard({
       )}
 
       {payouts.length > 0 && (
-        <div className="grid gap-[8px]">
+        <div>
           {visiblePayouts.map((p) => (
-            <Card
+            <div
               key={p.id}
-              className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[1fr_auto_auto] gap-1.5 md:gap-3 items-center px-3 py-2.5"
+              className="grid grid-cols-[minmax(0,1fr)_auto] md:grid-cols-[1fr_auto_auto] gap-1.5 md:gap-3 items-center border-t border-hairline border-zinc-200 py-2.5 first:border-t-0"
             >
               <div>
                 <div className="text-ui-body font-medium text-zinc-900">
@@ -1306,7 +1265,7 @@ function PayoutLedgerCard({
                 {payoutStatusLabel(p)}
               </div>
               <div className="font-medium">{money(p.amountCents)}</div>
-            </Card>
+            </div>
           ))}
         </div>
       )}
@@ -1596,15 +1555,15 @@ function ReviewIncentivesPanel() {
             options={[
               {
                 value: "7",
-                label: "7 Days",
+                label: "7 days",
               },
               {
                 value: "30",
-                label: "30 Days",
+                label: "30 days",
               },
               {
                 value: "90",
-                label: "90 Days",
+                label: "90 days",
               },
             ]}
           />
@@ -1612,33 +1571,24 @@ function ReviewIncentivesPanel() {
             onClick={runSync}
             disabled={running}
             variant="primary"
-            className="inline-flex items-center gap-[6px]"
           >
-            <RefreshCw size={15} />
             {running ? "Refreshing..." : "Refresh"}
           </Button>
           <Button
             onClick={downloadCsv}
-            className="inline-flex items-center gap-[6px]"
           >
-            <Download size={15} />
             Export
           </Button>
         </div>
       </div>
 
       {readError && (
-        <Card className="text-alert-fg p-[12px] mb-[14px] text-ui-body flex items-center justify-between gap-[12px]">
-          <span>{readError}</span>
-          <Button onClick={() => load()} disabled={loading || running}>
-            Retry
-          </Button>
-        </Card>
+        <ActionFeedback error className="mb-[14px]" onRetry={loading || running ? undefined : () => load()}>
+          {loadFailed("Incentives", readError)}
+        </ActionFeedback>
       )}
       {actionError && (
-        <Card className="text-alert-fg p-[12px] mb-[14px] text-ui-body">
-          {actionError}
-        </Card>
+        <ActionFeedback error className="mb-[14px]">{actionError}</ActionFeedback>
       )}
       <PaidNotice text={paidNotice} />
 
@@ -1661,14 +1611,9 @@ function ReviewIncentivesPanel() {
             ]} />
           </div>
 
-          <Card className="p-[16px] mb-[14px]">
-            <div className="text-ui-body font-medium text-zinc-900 mb-[12px]">Unmatched</div>
-
-            {queueLoading && !queue.length ? (
-              <div className="text-ink-secondary text-ui-body">
-                Loading attribution queue...
-              </div>
-            ) : (
+          {queue.length > 0 && (
+            <section aria-label="Unmatched reviews" className="mb-[20px]">
+              <h2 className="text-ui-body font-medium text-zinc-900 mb-[12px]">Unmatched</h2>
               <div className="grid gap-[10px]">
                 {/* Every click_auto_confirm row must render — the render cap
                     must never hide a probabilistic link from its only
@@ -1725,9 +1670,8 @@ function ReviewIncentivesPanel() {
                           <div className="flex gap-[8px] flex-wrap">
                             <Button
                               onClick={() => openRepair(review)}
-                              className="inline-flex items-center justify-center gap-[6px] whitespace-nowrap"
+                              className="whitespace-nowrap"
                             >
-                              <Search size={14} />
                               Match
                             </Button>
                             {nameMatchReasonText(review) && (
@@ -1759,9 +1703,7 @@ function ReviewIncentivesPanel() {
                                 onClick={() => searchCandidates(review)}
                                 disabled={candidateLoading}
                                 variant="primary"
-                                className="inline-flex items-center gap-[6px]"
                               >
-                                <Search size={14} />
                                 Search
                               </Button>
                             </div>
@@ -1771,16 +1713,11 @@ function ReviewIncentivesPanel() {
                                 Searching...
                               </div>
                             ) : (
-                              <div className="grid gap-[8px]">
+                              <div>
                                 {likelyReviewers.length > 0 && (
                                   <>
                                     <div className="text-ui-body font-medium text-zinc-900">
                                       Likely reviewers
-                                      <span className="text-ink-secondary">
-                                        {
-                                          ", tapped their review link near this review's timestamp"
-                                        }
-                                      </span>
                                     </div>
                                     {likelyReviewers.map((candidate) => (
                                       <RepairCandidateCard
@@ -1790,7 +1727,7 @@ function ReviewIncentivesPanel() {
                                         matching={matching}
                                         onAttribute={attributeCandidate}
                                         badge={
-                                          <span className="text-ui-body font-medium text-zinc-900 border-hairline border-zinc-200 rounded-md">
+                                          <span className="text-ui-body text-zinc-900">
                                             Tapped link{" "}
                                             {candidate.clickOffsetLabel}
                                             {candidate.locationMatch
@@ -1813,7 +1750,7 @@ function ReviewIncentivesPanel() {
                                 {candidateResults.length === 0 &&
                                 likelyReviewers.length === 0 ? (
                                   <div className="text-ink-secondary text-ui-body">
-                                    No candidate results.
+                                    No matches.
                                   </div>
                                 ) : (
                                   candidateResults.map((candidate) => (
@@ -1834,8 +1771,8 @@ function ReviewIncentivesPanel() {
                     );
                   })}
               </div>
-            )}
-          </Card>
+            </section>
+          )}
 
           <div className="grid grid-cols-1 md:grid-cols-[minmax(260px,0.8fr)_minmax(0,1.4fr)] items-start gap-[14px]">
             <PayoutLeaders leaders={data.leaderboard || []} />
@@ -1890,18 +1827,8 @@ function ReviewIncentivesPanel() {
 // =============================================================================
 
 function applyReplyToReviewsData(prev, reviewId, replyText) {
-  const target = (prev.reviews || []).find((r) => r.id === reviewId);
-  const wasUnresponded = Boolean(target && !target.reply);
   return {
     ...prev,
-    stats:
-      wasUnresponded && prev.stats
-        ? {
-            ...prev.stats,
-            unresponded: Math.max(0, (prev.stats.unresponded || 0) - 1),
-            responded: (prev.stats.responded || 0) + 1,
-          }
-        : prev.stats,
     reviews: prev.reviews.map((r) =>
       r.id === reviewId
         ? {
@@ -2139,7 +2066,6 @@ export default function ReviewsPage() {
       loadData();
       return;
     }
-    // Update local state (including unresponded/responded stats)
     setData((prev) => applyReplyToReviewsData(prev, reviewId, replyText));
   };
   const handleDismiss = async (reviewId) => {
@@ -2153,8 +2079,6 @@ export default function ReviewsPage() {
       }
       setData((prev) => ({
         ...prev,
-        // A dismissed review no longer counts as waiting on a reply.
-        stats: { ...prev.stats, unresponded: Math.max(0, (prev.stats.unresponded || 0) - prev.reviews.filter((r) => r.id === reviewId && !r.reply).length) },
         reviews: prev.reviews.filter((r) => r.id !== reviewId),
       }));
       return { ok: true };
@@ -2179,15 +2103,7 @@ export default function ReviewsPage() {
   const reviews = data?.reviews || [];
   const stats = data?.stats || {};
   const locations = data?.locations || [];
-  const {
-    totalReviews = 0,
-    avgRating = 0,
-    unresponded = 0,
-    responded = 0,
-    newThisMonth = 0,
-    locationBreakdown = {},
-    perLocation = [],
-  } = stats;
+  const { locationBreakdown = {}, perLocation = [] } = stats;
 
   // --- Filtering ---
   const filtered = reviews.filter((r) =>
@@ -2216,7 +2132,7 @@ export default function ReviewsPage() {
   const locationOptions = [
     {
       value: "all",
-      label: "All Locations",
+      label: "All locations",
     },
     {
       value: "bradenton",
@@ -2238,27 +2154,27 @@ export default function ReviewsPage() {
   const ratingOptions = [
     {
       value: "all",
-      label: "All Ratings",
+      label: "All ratings",
     },
     {
       value: "5",
-      label: "5 Stars",
+      label: "5 stars",
     },
     {
       value: "4",
-      label: "4 Stars",
+      label: "4 stars",
     },
     {
       value: "3",
-      label: "3 Stars",
+      label: "3 stars",
     },
     {
       value: "2",
-      label: "2 Stars",
+      label: "2 stars",
     },
     {
       value: "1",
-      label: "1 Star",
+      label: "1 star",
     },
   ];
   const sectionViews = nav.section.views.filter((v) => !v.ownerOnly || ownerList);
@@ -2299,63 +2215,35 @@ export default function ReviewsPage() {
 
           {/* Error state */}
           {!loading && error && !data && (
-            <div className="text-alert-fg p-[60px] text-center">
-              {" "}
-              <div className="text-ui-body mb-[12px]">
-                Failed to load reviews
-              </div>{" "}
-              <div className="text-ui-body text-ink-secondary mb-[16px]">
-                {error}
-              </div>{" "}
-              <Button onClick={loadData} variant="primary">
-                Retry
-              </Button>{" "}
-            </div>
+            <ActionFeedback error onRetry={loadData}>{loadFailed("Reviews", error)}</ActionFeedback>
           )}
 
           {/* Reviews content */}
           {data && (
             <>
               {!loading && error && (
-                <div
-                  role="alert"
-                  className="border-hairline border-zinc-200 text-alert-fg rounded-md mb-[14px] text-ui-body flex flex-wrap items-center justify-between gap-[8px] p-[12px]"
-                >
-                  <span>
-                    Could not refresh reviews: {midSentence(error)}. The list below is
-                    from the last successful load.
-                  </span>
-                  <Button onClick={loadData}>
-                    Retry
-                  </Button>
-                </div>
+                <ActionFeedback error className="mb-[14px]" onRetry={loadData}>
+                  {loadFailed("Reviews", error)} Showing the last ones loaded.
+                </ActionFeedback>
               )}
               {fallbackLocations.length > 0 && (
-                <div className="border-hairline border-zinc-200 text-zinc-900 rounded-md mb-[14px] p-[12px] text-ui-body">
-                  {fallbackLocations.map((l) => l.name).join(", ")} currently
-                  use Places review fallback until GBP Reviews API access is
-                  available.
-                </div>
+                <p className="text-alert-fg mb-[14px] text-ui-body">
+                  {fallbackLocations.map((l) => l.name).join(", ")}{" "}
+                  {fallbackLocations.length === 1 ? "is" : "are"} not signed in to Google.
+                  New and removed reviews may be missed.
+                </p>
               )}
               {offlineLocations.length > 0 && (
-                <div className="border-hairline border-zinc-200 text-alert-fg rounded-md mb-[14px] p-[12px] text-ui-body">
+                <p className="text-alert-fg mb-[14px] text-ui-body">
                   Tracking is off for {offlineLocations.map((l) => l.name).join(", ")}.
                   New and removed reviews are not being found.
-                </div>
+                </p>
               )}
               {/* Page header + Sync Reviews button removed: the page tab
                   ("Reviews") already labels this surface, and the hourly
                   cron added in PR #382 (services/scheduler.js) keeps
                   google_reviews fresh without anyone clicking sync. */}
 
-              {/* Stats bar */}
-              {totalReviews > 0 && <div className="mb-6">
-                <CompactStatSummary items={[
-                  { label: "Total Reviews", value: totalReviews, sub: <span><span>{Number(avgRating).toFixed(1)}</span> <Stars count={Math.round(avgRating)} size={13} /></span> },
-                  { label: "No reply", value: unresponded, tone: unresponded > 0 ? "warn" : "success", sub: `${responded} replied` },
-                  { label: "New This Month", value: newThisMonth },
-                ]} />
-              </div>}
               {/* Filter bar */}
               <Card className="mb-5 flex flex-wrap items-center gap-3 rounded-md border border-hairline border-zinc-200 bg-white p-3">
                 {" "}
@@ -2386,7 +2274,7 @@ export default function ReviewsPage() {
                 <div className="text-center mt-[12px]">
                   {loadMoreError && (
                     <div className="text-alert-fg text-ui-body mb-[8px]">
-                      Couldn&apos;t load more reviews: {loadMoreError}
+                      {loadFailed("More reviews", loadMoreError)}
                     </div>
                   )}
                   <Button

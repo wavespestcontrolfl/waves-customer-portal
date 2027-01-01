@@ -106,7 +106,7 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
 
     // …and the builder actually enters edit mode for that estimate.
     expect(
-      await screen.findByText(/Editing existing estimate/i, {}, { timeout: 10000 }),
+      await screen.findByText(/Editing estimate/i, {}, { timeout: 10000 }),
     ).toBeInTheDocument();
     // The name shows twice by design: the edit banner, and the "Estimate
     // goes to" line that stands in for the closed contact boxes.
@@ -134,7 +134,7 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
       ),
     ).toBe(true);
     // A move is not an edit: the builder stays in create mode.
-    expect(screen.queryByText(/Editing existing estimate/i)).toBeNull();
+    expect(screen.queryByText(/Editing estimate/i)).toBeNull();
   });
 
   it("a link to a blank new quote (Create Quote on a call) closes the quote that was open", async () => {
@@ -146,10 +146,10 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
         </Routes>
       </MemoryRouter>,
     );
-    await screen.findByText(/Editing existing estimate/i, {}, { timeout: 10000 });
+    await screen.findByText(/Editing estimate/i, {}, { timeout: 10000 });
     fireEvent.click(screen.getByRole("link", { name: "Create Quote" }));
     expect(await screen.findByRole("heading", { name: "Create estimate" })).toBeInTheDocument();
-    expect(screen.queryByText(/Editing existing estimate/i)).toBeNull();
+    expect(screen.queryByText(/Editing estimate/i)).toBeNull();
     expect(screen.queryByDisplayValue("Jane Veteran")).toBeNull();
   });
 
@@ -161,7 +161,7 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
         </Routes>
       </MemoryRouter>,
     );
-    await screen.findByText(/Editing existing estimate/i, {}, { timeout: 10000 });
+    await screen.findByText(/Editing estimate/i, {}, { timeout: 10000 });
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => {
       const urls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));

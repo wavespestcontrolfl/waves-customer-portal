@@ -191,7 +191,7 @@ describe("EstimateLine send and booking-link actions", () => {
     cleanup();
     renderRow({ estimate: { ...ESTIMATE, status: "expired", sentAt: null, viewedAt: null, extendEligible: false } });
     openActions();
-    expect(screen.queryByRole("button", { name: "Reopen + extend" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Reopen and extend" })).not.toBeInTheDocument();
   });
 
   it("says in red what needs a look, and opens what explains it", () => {

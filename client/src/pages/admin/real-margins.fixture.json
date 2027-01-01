@@ -488,7 +488,7 @@
   "free": [
     {
       "key": "returns",
-      "name": "Returns, cause unknown",
+      "name": "Callbacks, cause unknown",
       "visits": 12,
       "billed": 0,
       "products": 30,
@@ -594,7 +594,7 @@
     {
       "key": "pest_quarterly",
       "name": "Quarterly",
-      "of": "Pest",
+      "of": "Recurring pest",
       "items": [
         {
           "id": "sample-spray",
@@ -629,12 +629,13 @@
         "other": 0,
         "kept": 62.67,
         "marginPct": 62.67
-      }
+      },
+      "heading": "Recurring"
     },
     {
       "key": "pest_bimonthly",
       "name": "Bi-monthly",
-      "of": "Pest",
+      "of": "Recurring pest",
       "items": [],
       "should": {
         "price": 90,
@@ -661,7 +662,8 @@
         "other": 2,
         "kept": 9.5,
         "marginPct": 19
-      }
+      },
+      "heading": "Recurring"
     },
     {
       "key": "one_time_pest",
@@ -694,12 +696,13 @@
         "kept": 191.0,
         "marginPct": 86.82,
         "other": 0
-      }
+      },
+      "heading": "One-time"
     },
     {
       "key": "lawn_12",
-      "name": "12 visits",
-      "of": "Lawn",
+      "name": "12 a year",
+      "of": "Recurring lawn",
       "months": [
         {
           "month": 1,
@@ -797,6 +800,23 @@
         "other": 0,
         "kept": 13.83,
         "marginPct": 25.15
+      },
+      "heading": "Recurring",
+      "planned": {
+        "noGoal": 0,
+        "visits": 17,
+        "unbilled": 8,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 55,
+        "minutes": 30,
+        "labor": 17.5,
+        "driveMinutes": 20,
+        "drive": 11.67,
+        "products": 12,
+        "other": 0,
+        "kept": 13.83,
+        "marginPct": 25.15
       }
     },
     {
@@ -828,7 +848,8 @@
         "kept": 20.33,
         "marginPct": 25.42
       },
-      "of": "Mosquito"
+      "of": "Recurring mosquito",
+      "heading": "Recurring"
     },
     {
       "key": "rodent_bait",
@@ -861,7 +882,8 @@
         "kept": 53.5,
         "marginPct": 66.88,
         "other": 0
-      }
+      },
+      "heading": "Recurring"
     },
     {
       "key": "flea",
@@ -880,7 +902,8 @@
       "made": null,
       "of": "Flea",
       "size": "2 visits",
-      "trips": 2
+      "trips": 2,
+      "heading": "One-time"
     },
     {
       "key": "rodent_trapping",
@@ -914,19 +937,21 @@
         "marginPct": 72.33,
         "other": 0
       },
-      "size": "setup and 1 check"
+      "size": "setup and 1 check",
+      "heading": "One-time"
     },
     {
       "key": "bee_wasp",
       "name": "Bee and wasp nest removal",
       "waiting": "No product list",
       "made": null,
-      "of": "Bee and wasp"
+      "of": "Bee and wasp",
+      "heading": "One-time"
     },
     {
       "key": "Pest Control Service",
       "name": "Pest control",
-      "of": "Pest",
+      "of": "Recurring pest",
       "noPlan": true,
       "made": {
         "visits": 3,
@@ -943,11 +968,12 @@
         "kept": 67.0,
         "marginPct": 67.0,
         "other": 0
-      }
+      },
+      "heading": "Recurring"
     },
     {
       "key": "Slab Pre-Treat Termite Service",
-      "of": "Slab pre-treat",
+      "of": "Termite slab pre-treat",
       "name": "Slab pre-treat termite",
       "noPlan": true,
       "made": {
@@ -965,14 +991,48 @@
         "kept": 210.0,
         "marginPct": 70.0,
         "other": 0
-      }
+      },
+      "heading": "One-time"
     },
     {
-      "key": "Trenching",
-      "of": "Trenching",
-      "name": "Trenching",
+      "key": "Termite trenching",
+      "of": "Termite trenching",
+      "name": "Termite trenching",
       "noPlan": true,
-      "made": null
+      "made": null,
+      "heading": "One-time"
+    },
+    {
+      "key": "One-time lawn",
+      "of": "One-time lawn",
+      "name": "One-time lawn",
+      "noPlan": true,
+      "made": null,
+      "heading": "One-time"
+    },
+    {
+      "key": "One-time mosquito",
+      "of": "One-time mosquito",
+      "name": "One-time mosquito",
+      "noPlan": true,
+      "made": null,
+      "heading": "One-time"
+    },
+    {
+      "key": "Termite bait stations",
+      "of": "Termite bait stations",
+      "name": "Termite bait stations",
+      "noPlan": true,
+      "made": null,
+      "heading": "Recurring"
+    },
+    {
+      "key": "Recurring tree and shrub",
+      "of": "Recurring tree and shrub",
+      "name": "Recurring tree and shrub",
+      "noPlan": true,
+      "made": null,
+      "heading": "Recurring"
     }
   ]
 }

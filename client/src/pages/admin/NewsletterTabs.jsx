@@ -10,10 +10,6 @@
 import { useAdminDialogs } from "../../hooks/useAdminDialogs";
 import React, { useState, useEffect, useCallback, useRef } from "react";
 import {
-  Download,
-  Upload,
-} from "lucide-react";
-import {
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -211,7 +207,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
     <UiSurface density="comfortable" className="space-y-4">
       {dialog}
       {record && <CampaignRecord key={record.id} send={record} onClose={() => setRecordId(null)} />}
-      <Card className="p-0 overflow-hidden">
+      <Card className="p-0 overflow-hidden empty:hidden">
         {readFailed && shown && (
           <ActionFeedback error onRetry={onRefresh} className="mx-4 mt-3">
             Campaigns could not be refreshed. This list may be out of date.
@@ -226,11 +222,7 @@ export function HistoryView({ sendsData, sendsLoading, sendsReads, onRefresh }) 
           <ActionFeedback error onRetry={onRefresh} className="m-4">
             Campaigns could not be loaded.
           </ActionFeedback>
-        ) : sends.length === 0 ? (
-          <div className="text-ui-body text-ink-secondary p-8 text-center">
-            No campaigns yet.
-          </div>
-        ) : (
+        ) : sends.length > 0 && (
           <ul className="m-0 list-none p-0">
             {sends.map((s) => (
               <CampaignRow key={s.id} send={s}
@@ -643,6 +635,8 @@ function importAnswer({ inserted = 0, skipped = 0, confirmationsQueued: queued =
   if (skipped) parts.push(`Skipped ${skipped.toLocaleString()}: already on the list, repeated or not valid.`);
   return parts.join(" ");
 }
+// The shared button draws a plus unless told otherwise, and Import makes nothing new.
+const NoIcon = () => null;
 // Import: pick a CSV, then one question that holds the consent choice and says
 // who gets a confirmation email. `onDone` gets the line that says what happened.
 function ImportSubscribers({ target, onDone }) {
@@ -693,7 +687,7 @@ function ImportSubscribers({ target, onDone }) {
   return (
     <>
       <Input ref={inputRef} type="file" accept=".csv,text/csv" onChange={importCsv} className="hidden" aria-label="CSV file" />
-      <SectionCreateButton target={target} icon={Upload} className="gap-2"
+      <SectionCreateButton target={target} icon={NoIcon}
         onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); inputRef.current?.click(); }}>
         Import
       </SectionCreateButton>
@@ -987,10 +981,7 @@ export function SubscribersView({ mobileActionTarget }) {
               Subscriber
             </SectionCreateButton>
             <ImportSubscribers target={mobileActionTarget} onDone={(message, error) => (error ? showStatus(message, true) : acted(message))} />
-            <Button onClick={exportCsv} className="gap-2">
-              <Download size={14} strokeWidth={1.75} className="shrink-0" aria-hidden />
-              Export
-            </Button>
+            <Button onClick={exportCsv}>Export</Button>
           </div>
         </div>
         {status && (

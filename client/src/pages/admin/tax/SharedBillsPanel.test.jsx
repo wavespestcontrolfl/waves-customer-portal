@@ -12,6 +12,7 @@ const bill = { id: 'b-1', pattern: 'VERIZON', label: 'Phone plan', business_pct:
 let calls;
 let bills;
 let home;
+let refuse; // the server's answer to a new bill, when it says no
 
 function json(body, ok = true) {
   return { ok, status: ok ? 200 : 400, json: async () => body };
@@ -20,6 +21,7 @@ function json(body, ok = true) {
 beforeEach(() => {
   calls = [];
   bills = [bill];
+  refuse = null;
   home = { year: 2026, row: null, deduction: 0 };
   localStorage.setItem('waves_admin_token', 'test-token');
   vi.stubGlobal('fetch', vi.fn(async (url, opts = {}) => {
@@ -31,30 +33,68 @@ beforeEach(() => {
       if (method === 'PUT') return json({ year: 2026, row: { tax_year: 2026, sq_ft: 300, months: 12 }, deduction: 1500 });
       return json(home);
     }
-    if (u.endsWith('/shared-bills') && method === 'POST') return json({ bill }, true);
+    if (u.endsWith('/shared-bills') && method === 'POST') return refuse || json({ bill }, true);
     if (u.endsWith('/shared-bills')) return json({ bills });
     return json({ success: true });
   }));
 });
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-it('lists the bills and adds one with the typed values', async () => {
+const openForm = async () => {
+  await screen.findByText('Phone plan');
+  fireEvent.click(screen.getByRole('button', { name: 'Add shared bill' }));
+};
+const posts = () => calls.filter((c) => c.method === 'POST');
+
+it('the add form waits behind + Bill, and its X closes it and sends nothing', async () => {
   render(<SharedBillsPanel />);
-  expect(await screen.findByText('Phone plan')).toBeInTheDocument();
+  await screen.findByText('Phone plan');
+  expect(screen.getByRole('button', { name: 'Add shared bill' })).toHaveTextContent('+ Bill');
+  expect(screen.queryByLabelText('Bill name')).toBeNull();
+  await openForm();
+  fireEvent.change(screen.getByLabelText('Bill name'), { target: { value: 'Home internet' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Close' }));
+  expect(screen.queryByLabelText('Bill name')).toBeNull();
+  expect(posts()).toEqual([]);
+});
+
+it('a failed save keeps the form open with what was typed, and the next Save sends the same bill', async () => {
+  refuse = json({ error: 'Synthetic refusal' }, false);
+  render(<SharedBillsPanel />);
+  await openForm();
   fireEvent.change(screen.getByLabelText('Bill name'), { target: { value: 'Home internet' } });
   fireEvent.change(screen.getByLabelText('Bank text (whole words)'), { target: { value: 'SPECTRUM' } });
   fireEvent.change(screen.getByLabelText('Business %'), { target: { value: '60' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add shared bill' }));
-  await waitFor(() => expect(calls.some((c) => c.method === 'POST')).toBe(true));
-  expect(calls.find((c) => c.method === 'POST').body).toEqual({ label: 'Home internet', pattern: 'SPECTRUM', business_pct: '60' });
+  fireEvent.change(screen.getByLabelText('Category'), { target: { value: 'cat-1' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  expect(await screen.findByText('Synthetic refusal')).toBeInTheDocument();
+  expect(screen.getByLabelText('Bill name')).toHaveValue('Home internet');
+  expect(screen.getByLabelText('Business %')).toHaveValue('60');
+  refuse = null;
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(screen.queryByLabelText('Bill name')).toBeNull());
+  const body = { label: 'Home internet', pattern: 'SPECTRUM', business_pct: '60', category_id: 'cat-1' };
+  expect(posts().map((c) => c.body)).toEqual([body, body]);
+});
+
+it('lists the bills and adds one with the typed values, then closes the form', async () => {
+  render(<SharedBillsPanel />);
+  await openForm();
+  fireEvent.change(screen.getByLabelText('Bill name'), { target: { value: 'Home internet' } });
+  fireEvent.change(screen.getByLabelText('Bank text (whole words)'), { target: { value: 'SPECTRUM' } });
+  fireEvent.change(screen.getByLabelText('Business %'), { target: { value: '60' } });
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
+  await waitFor(() => expect(posts()).toHaveLength(1));
+  expect(posts()[0].body).toEqual({ label: 'Home internet', pattern: 'SPECTRUM', business_pct: '60' });
+  await waitFor(() => expect(screen.queryByLabelText('Bill name')).toBeNull());
 });
 
 it('does not post a bill with no percent', async () => {
   render(<SharedBillsPanel />);
-  await screen.findByText('Phone plan');
+  await openForm();
   fireEvent.change(screen.getByLabelText('Bill name'), { target: { value: 'Home internet' } });
   fireEvent.change(screen.getByLabelText('Bank text (whole words)'), { target: { value: 'SPECTRUM' } });
-  fireEvent.click(screen.getByRole('button', { name: 'Add shared bill' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }));
   expect(await screen.findByText('Enter the business share, from 0 to 100.')).toBeInTheDocument();
   expect(calls.some((c) => c.method === 'POST')).toBe(false);
 });

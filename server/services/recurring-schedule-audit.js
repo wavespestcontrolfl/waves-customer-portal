@@ -1,6 +1,7 @@
 const db = require('../models/db');
 const { createHash } = require('node:crypto');
 const { etDateString, parseETDateTime, addETDays, etParts, etNthWeekdayOfMonth } = require('../utils/datetime-et');
+const { yieldToLoop } = require('../utils/yield-to-loop');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, lawnRoundDate, roundOf, roundOrdinal, roundStart, roundEnd } = require('./lawn-rounds');
 
 // Minimum plausible gap in DAYS between two visits of a series, per
@@ -822,6 +823,7 @@ async function acceptedRecurringScheduleGaps(conn, { now, cutoff, estimateIds, c
       todayET, heldFamilies: customer.holds, skippedFamilies, onHoldFamilies,
     }));
     coverage.set(String(estimate.id), { skipped: skippedFamilies, onHold: onHoldFamilies });
+    await yieldToLoop();
   }
   return findings;
 }

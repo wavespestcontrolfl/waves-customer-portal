@@ -66,7 +66,7 @@ import { customerMessagesFromContext } from './CustomerMessages';
 import { recordedDimension } from '../../lib/fast-complete-products';
 import { WarningIcon } from './FastCompleteProductPicker';
 import {
-  AmountEntry, CLOSED_VISIT_STATUSES, Chip, CompleteFooter, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, SavedView,
+  AmountEntry, CLOSED_VISIT_STATUSES, Chip, FastCompleteFrame, OtherProductButton, RecoveredCompletion, refusalWithoutContext, submissionHolds, SavedView,
   SheetHeader, TimeOnSite, VisitBody, VisitNote, fittingChoices, methodLabel, toggleInSet, useDictationSources, useFastCompleteCloseGuard, useProductPicker,
   visitChangedSinceSchedule, detailsHandler, offersFullForm,
   SEND_LABEL,
@@ -77,8 +77,12 @@ import ProductsHead from './ProductsHead';
 import { CollectPayment } from './FastCompleteReport';
 import { useCustomerFromNote } from './TalkVisitLines';
 import { PestCheckSection, usePestCheck } from './FastCompleteTreeShrubPestCheck';
+import { useStopPart } from './useStopPart';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
+import { LAWN, TREE_SHRUB } from '../../lib/finish-with-pest';
 import CloseoutExtras from './CloseoutExtras';
+import { BaitVisitResults, StaysOpen, baitVisitsWait, useBothSubmissions, useBothVisits, useWrapUpService } from './FastCompleteBothVisits';
+import { StopPages, StopSendFooter, firstPageOf, useLawnCatalog, useStopSheet } from './FastCompleteStopSheet';
 import { CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, HotspotMemoryStrip, StagedSheetBody, customerRequestFromContext, fastCompletePhase1FromContext, fieldFindingContextFromContext, handoffFromContext, hotspotMemoryFromContext, stageWaitingForContext, undoSendFromContext, usePreviewGuardCheck } from './FastCompleteSpeedParts';
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { rowsShowSpray } from '../../lib/spray-evidence';
@@ -361,11 +365,13 @@ const EMPTY_CONTEXT = {
   visitIdentity: null, visit: null, lastVisit: {}, lastPalms: null, lastVisitPhotos: {},
 };
 
-function useTreeShrubContext({ base, request, service }) {
+export function useTreeShrubContext({ base, request, service }) {
   const [ctx, setCtx] = useState(EMPTY_CONTEXT);
   // Bumped by Try again: the same read, run once more.
   const [attempt, setAttempt] = useState(0);
+  const reads = !!service;
   useEffect(() => {
+    if (!reads) return undefined;
     let active = true;
     setCtx(EMPTY_CONTEXT);
     request(`${base}/tree-shrub/fast-context`)
@@ -377,7 +383,7 @@ function useTreeShrubContext({ base, request, service }) {
         else setCtx((prev) => ({ ...prev, loading: false, loadError: err?.message || 'Failed to load this visit' }));
       });
     return () => { active = false; };
-  }, [base, request, attempt, service?.routedCustomerId, service?.routedScheduledDate, service?.routedPropertyId, service?.routedAddress]);
+  }, [reads, base, request, attempt, service?.routedCustomerId, service?.routedScheduledDate, service?.routedPropertyId, service?.routedAddress]);
   const retry = useCallback(() => setAttempt((n) => n + 1), []);
   // The stock on hand the server has now, for a product restocked while the
   // sheet is open; nothing else is re-read. Resolves to the fresh rows by id.
@@ -403,6 +409,9 @@ const addedRow = (product, ctx, lastAmounts) => productRow(product, {
   method: catalogMethod(product), last: lastAmounts[String(product.id)] || null, added: true, bedSqft: ctx.bedSqft, bedSqftEstimated: ctx.bedSqftEstimated,
   heldReason: ctx.monthProductHolds.find((item) => item.name === product.name)?.reason || flagsOf(product).nutriRootHoldReason || '',
 });
+
+// What a tap or a keystroke changes on a row. A month product can start on, so a row that is on says nothing by itself.
+const enteredOn = (rows) => JSON.stringify(rows.map((row) => [row.productId, row.active, row.totalAmount, row.amountUnit, row.method, row.areaValue]));
 
 // The tech's own taps on the sheet's products. One product, one row.
 function useProductRows(ctx, form) {
@@ -447,7 +456,7 @@ function useProductRows(ctx, form) {
     atSprayedGallons({ ...row, gallonRate: gallonRateOf(row, visitId) }),
     suggestedTreeShrubDose(row, { bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes }),
   )), [rows, visitId, bedSqft, bedSqftEstimated, palmCount, palmLarge, lastPalms, palmSizes]);
-  return { rows: shown, updateRow, addProduct, removeRow, applyStock };
+  return { rows: shown, edited: enteredOn(rows) !== enteredOn(ctx.rows), updateRow, addProduct, removeRow, applyStock };
 }
 
 const sameSet = (analyzed, photos) => analyzed.length === photos.length && analyzed.every((data, index) => data === photos[index].data);
@@ -587,6 +596,9 @@ function completionBody({ form, rows, photos, preview, previewCurrent, ctx, tipF
   };
 }
 
+// The visit's context, as a stop's sheet reads each of its visits (useBothVisits): none for a visit that is not there.
+const useSheetContext = (service, request) => useTreeShrubContext({ base: `/admin/dispatch/${service?.id}`, request, service });
+
 // `collectOnSheet`: the saved view offers Take payment now (CollectPayment), as on
 // the lawn sheet: for a page that opens no payment prompt of its own (Today).
 export default function FastCompleteTreeShrubSheet({ service, request, operatorId, onClose, onCompleted, onFullForm, onViewDetails, suspended = false, collectOnSheet = false }) {
@@ -598,10 +610,15 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   useLockBodyScroll(true);
   const titleId = useId();
   const base = `/admin/dispatch/${service?.id}`;
-  const ctx = useTreeShrubContext({ base, request, service });
-  const submission = useFastCompleteSubmit({
-    base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'tree_shrub', stageLoading: stageWaitingForContext(ctx, service),
-  });
+  // `service.alsoFinish`: the same stop's lawn visit, on its own page of this sheet (owner 2027-01-01).
+  const both = useBothVisits({ service, request, operatorId, useContext: useSheetContext });
+  const { ctx } = both;
+  const lawnCatalog = useLawnCatalog(!!service?.alsoFinish?.some(({ typedType }) => typedType === LAWN), request);
+  const submission = useBothSubmissions(both, useFastCompleteSubmit({
+    base, request: both.send, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'tree_shrub', stageLoading: stageWaitingForContext(ctx, service),
+  }));
+  // The lawn's treatment zone tracer opens over the sheet, which is inert meanwhile.
+  const [overlay, setOverlay] = useState(null);
   const { submitting, done } = submission;
   // A recorded dictation clip is still being taken or transcribed. The full
   // form is another page and carries nothing over, so Full form and "+ Other
@@ -631,20 +648,21 @@ export default function FastCompleteTreeShrubSheet({ service, request, operatorI
   const locked = submissionHolds(submission) || wrapChecking;
 
   return (
-    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" {...frameProps} draft={{ service, operatorId, submission }}>
+    <FastCompleteFrame isMobile={isMobile} details={{ open: detailsHandler(ctx, onViewDetails, done), disabled: locked || dictationPending }} dialogRef={dialogRef} titleId={titleId} onDismiss={close} suspended={sheetSuspended} dialogClassName="tech-lawn-sheet" hiddenProps={overlay ? { 'aria-hidden': true, inert: '' } : undefined} overlay={overlay} {...frameProps} draft={{ service, operatorId, submission }}>
       <SheetHeader titleId={titleId} service={service} visit={ctx.visit} done={!!done} locked={locked} dictationPending={dictationPending} submitting={submitting || wrapChecking} onFullForm={onFullForm} fullFormOffered={offersFullForm(ctx)} onClose={close} bodyContact />
-      <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
+      <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={setDictationPending} onCompleted={onCompleted} onFullForm={onFullForm} isMobile={isMobile} lawnCatalog={lawnCatalog} onOverlay={setOverlay} onWrapChecking={setWrapChecking} collectOnSheet={collectOnSheet} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
 }
 
-function SheetBody({ service, operatorId, request, ctx, submission, locked, dictationPending, onDictationPending, onCompleted, onFullForm, isMobile, onWrapChecking, collectOnSheet, onPaymentOpen }) {
+function SheetBody({ service, operatorId, request, ctx, submission, locked, dictationPending, onDictationPending, onCompleted, onFullForm, isMobile, lawnCatalog, onOverlay, onWrapChecking, collectOnSheet, onPaymentOpen }) {
   const visitIdentity = useMemo(() => buildVisitPhotoIdentity(service, ctx, operatorId), [service, ctx, operatorId]);
   if (submission.done) {
     return (
-      <SavedView collects={collectOnSheet} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
+      <SavedView stay={baitVisitsWait(submission.baits)} collects={collectOnSheet} service={service} notice={submission.done.notice} response={submission.done.response} onCompleted={() => onCompleted?.(submission.done.response || null)}>
         <GuidedQueueClearer serviceId={service?.id} response={submission.done.response} />
         {collectOnSheet && <CollectPayment result={submission.done.response} service={service} onPaymentOpen={onPaymentOpen} />}
+        <BaitVisitResults baits={submission.baits} onPaymentOpen={onPaymentOpen} />
       </SavedView>
     );
   }
@@ -669,13 +687,78 @@ function SheetBody({ service, operatorId, request, ctx, submission, locked, dict
     <VisitPhotoIdentityContext.Provider value={visitIdentity}>
       <StagedSheetBody submission={submission} driveway={service?.driveway} ctx={ctx}>
         <DrivewayProgressStrip driveway={service?.driveway} />
-        <TreeShrubForm service={service} request={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />
+        <TreeShrubForm service={service} operatorId={operatorId} lawnCatalog={lawnCatalog} onOverlay={onOverlay} request={request} tipRequest={request} ctx={ctx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} onFullForm={onFullForm} isMobile={isMobile} onWrapChecking={onWrapChecking} />
       </StagedSheetBody>
     </VisitPhotoIdentityContext.Provider>
   );
 }
 
-function TreeShrubForm({ service, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
+// "Update inventory, then tap Check stock": the tech re-reads the stock here instead of closing the sheet and losing the photos and note.
+function useStockCheck({ rows, ctx, products, locked }) {
+  const { hold: short } = stockState(rows, ctx);
+  const [checking, setChecking] = useState(false);
+  const check = async () => {
+    setChecking(true);
+    try {
+      products.applyStock(await ctx.refreshStock());
+    } catch {
+      // The hold stays; the tech can check again.
+    }
+    setChecking(false);
+  };
+  const button = short && !locked && (
+    <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checking} onClick={check}>Check stock</Button>
+  );
+  return { short: !!short, button };
+}
+
+const FIRST_PAGE = firstPageOf(TREE_SHRUB);
+
+// The visit's own sheet: the customer, the note, the pages and the button.
+function TreeShrubVisit({ service, request, ctx, phase1, locked, dictationPending, submission, form, setField, appendNote, dictating, sheet, work, wrapUp, tipAndPost, warnings, previewGuard, picker, stock, held, submit }) {
+  return (
+    <div className="tech-visit-form-area">
+      <VisitBody service={service} ctx={ctx} {...picker.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
+        {wrapUp.enabled && <TimeOnSite since={service?.onSiteAt} />}
+        <fieldset className="tech-visit-form" disabled={locked}>
+          <HandoffAndMessages enabled={phase1} ctx={ctx} />
+          <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
+          <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
+          {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
+          <VisitPhotoReview visit={service} locked={locked} />
+          <StopPages sheet={sheet} own={work} locked={locked} disabled={locked || dictationPending} />
+          {!sheet.at.next && (
+            <>
+              <StaysOpen stop={sheet.stop} locked={locked} />
+              <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
+                <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
+              </CloseoutExtras>
+            </>
+          )}
+        </fieldset>
+        {warnings}
+        {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
+        {previewGuard.control}
+      </VisitBody>
+      <StopSendFooter
+        sheet={sheet} disabled={locked || dictationPending}
+        submission={wrapUp.lock(submission)}
+        missingReason={held}
+        warn={stock.short} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
+        label={SEND_LABEL}
+        onSubmit={submit}
+        coverProps={picker.coverProps}
+      >
+        {stock.button}
+      </StopSendFooter>
+      {picker.sheet}
+    </div>
+  );
+}
+
+/** `stop`: this visit is one page of a stop's sheet (FastCompleteTreeShrubStopPage.jsx), which has the note, the closeout and the button. `tipRequest`: reads the tips and the blog posts. */
+export function TreeShrubForm({ stop, tipRequest, service, operatorId, lawnCatalog, onOverlay, request, ctx, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, onWrapChecking }) {
   const base = `/admin/dispatch/${service?.id}`;
   const phase1 = ctx.fastCompletePhase1 === true;
   const [form, setForm] = useDraftState('form', () => ({
@@ -691,10 +774,10 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   useCustomerFromNote({ note: form.note, service, setForm });
   // Each dictated chunk joins what is already in the box.
   const dictating = useDictationSources(onDictationPending);
-  const appendNote = useCallback((text) => {
-    setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
-  }, []);
-  const tipAndPost = useTipAndPost({ service, request, form, setForm });
+  // The same stop's lawn visit has its own page beside this one.
+  const sheet = useStopSheet({ first: FIRST_PAGE, ctx, recordState: {}, service, note: form.note, setForm, forms: { products: lawnCatalog, request, operatorId, submissions: submission.forms, isMobile, dictationPending, onDictationPending, onOverlay } });
+  const { onNote: appendNote } = stop || sheet;
+  const tipAndPost = useTipAndPost({ service, request: tipRequest, form, setForm });
   const photos = usePhotoSlots({ base, request });
   const picker = useProductPicker({
     products: ctx.products, line: 'tree_shrub',
@@ -718,78 +801,49 @@ function TreeShrubForm({ service, request, ctx, submission, locked, dictationPen
   const addonCheck = useTreatmentAddonsCheck(ctx.treatmentAddons, ctx.treatmentAddonsUnavailable);
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(missingRequirement({ rows, photos: photoList, photoBusy: photos.busy, ctx, dictationPending })));
   const advisoryWarnings = closeoutWarnings({ rows, pestCheck, neonicCap, warned: useWarned() });
-  // "Update inventory, then tap Check stock": the tech re-reads the stock here
-  // instead of closing the sheet and losing the photos and note.
-  const { hold: stockRow } = stockState(rows, ctx);
-  const [checkingStock, setCheckingStock] = useState(false);
-  const checkStock = async () => {
-    setCheckingStock(true);
-    try {
-      products.applyStock(await ctx.refreshStock());
-    } catch {
-      // The hold stays; the tech can check again.
-    }
-    setCheckingStock(false);
-  };
+  const stock = useStockCheck({ rows, ctx, products, locked });
   // The Wrap-up: the full form's bottom section (the clock above the note, the options below the tips).
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(sheet.stop, service), request, base, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const buildBody = () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipFields: tipAndPost.fields(), customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() });
+  const held = sheet.holds(missingReason);
   const submit = async () => {
-    if (missingReason && !submission.hasPendingBody()) return;
+    if (held && !submission.hasPendingBody()) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
-    submission.submit(
-      () => ({ ...withPestCheck(completionBody({ form: addonCheck.withNote(form), rows, photos: photoList, preview: photos.preview, previewCurrent, ctx, tipFields: tipAndPost.fields(), customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), insect ? pestCheck.payload : null), ...addonCheck.notDoneField() }),
-      names || 'Inspection',
-    );
+    submission.submit(() => sheet.field(buildBody()), names || 'Inspection');
   };
 
-  return (
-    <div className="tech-visit-form-area">
-      <VisitBody service={service} ctx={ctx} {...picker.coverProps} contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
-        {wrapUp.enabled && (
-          <TimeOnSite since={service?.onSiteAt} />
-        )}
-        <fieldset className="tech-visit-form" disabled={locked}>
-          <HandoffAndMessages enabled={phase1} ctx={ctx} />
-          <HotspotMemoryStrip enabled={phase1} hotspots={ctx.hotspotMemory} />
-          <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
-          {ctx.reminders.map((text) => <p key={text} className="tech-visit-muted" role="status">{text}</p>)}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={appendNote} onDictationPending={dictating.note} serviceId={service?.id} locked={locked} micInside />
-          <VisitPhotoReview visit={service} locked={locked} />
-          <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} service={service} request={request} onNote={appendNote} />
-          <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
-          {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
-          <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
-            <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
-          </CloseoutExtras>
-        </fieldset>
-        {advisoryWarnings.length > 0 && (
-          <div className="tech-visit-choice-section" data-testid="tree-shrub-closeout-warnings">
-            {advisoryWarnings.map((warning) => (
-              <p key={warning} className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>
-            ))}
-          </div>
-        )}
-        {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
-        {previewGuard.control}
-      </VisitBody>
-      <CompleteFooter
-        submission={wrapUp.lock(submission)}
-        missingReason={missingReason}
-        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
-        label={SEND_LABEL}
-        onSubmit={submit}
-        coverProps={picker.coverProps}
-      >
-        {stockRow && !locked && (
-          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
-        )}
-      </CompleteFooter>
-      {picker.sheet}
+  const work = (
+    <>
+      <PhotosSection photos={photos} lastPhotos={ctx.lastVisitPhotos} previewCurrent={previewCurrent} locked={locked || dictationPending} service={service} request={request} onNote={appendNote} withClip={!stop} />
+      <ProductsSection ctx={ctx} products={products} form={form} setField={setField} neonicLines={neonicCap.lines} locked={locked} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} />
+      {insect && <PestCheckSection state={pestCheck} locked={locked} onRemoveBlocked={removeBlocked} />}
+      <TreatmentAddonsSection check={addonCheck} locked={locked} />
+    </>
+  );
+  const warnings = advisoryWarnings.length > 0 && (
+    <div className="tech-visit-choice-section" data-testid="tree-shrub-closeout-warnings">
+      {advisoryWarnings.map((warning) => (
+        <p key={warning} className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>
+      ))}
     </div>
   );
+  const touched = [photoList.length, form.palmCount, form.palmLarge, products.edited, pestCheck.answered, addonCheck.answered].some(Boolean);
+  useStopPart(stop, { missing: missingReason, touched, barAction: null, buildBody, setForm });
+  if (stop) {
+    return (
+      <div {...picker.coverProps}>
+        <fieldset className="tech-visit-form" disabled={locked}>{work}</fieldset>
+        {warnings}
+        {previewGuard.control}
+        {stock.button}
+        {picker.sheet}
+      </div>
+    );
+  }
+
+  return <TreeShrubVisit {...{ service, request, ctx, phase1, locked, dictationPending, submission, form, setField, appendNote, dictating, sheet, work, wrapUp, tipAndPost, warnings, previewGuard, picker, stock, held, submit }} />;
 }
 
 // The photo read: a paid call, so it runs only when the tech taps Analyze. Any
@@ -851,7 +905,7 @@ function usePhotoSlots({ base, request }) {
   return { ...photos, ...read, takeSlot };
 }
 
-function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, request, onNote }) {
+function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, request, onNote, withClip }) {
   const capture = useVisitCapture({ serviceId: service?.id, request, work: 'tree_shrub', onNote, onSlot: photos.takeSlot });
   const shown = slotsToShow(PHOTO_SLOTS, photos, capture.enabled);
   const count = photos.list.length;
@@ -864,7 +918,7 @@ function PhotosSection({ photos, lastPhotos, previewCurrent, locked, service, re
           {count > 0 && <span className="tech-visit-muted">{`${count} added`}</span>}
         </div>
       )}
-      <CaptureButtons capture={capture} locked={locked} />
+      <CaptureButtons capture={capture} locked={locked} withClip={withClip} />
       <div className="tech-ts-slots u-scroll-strip" role="group" aria-label="Photos">
         {shown.map((slot) => (
           <PhotoSlot

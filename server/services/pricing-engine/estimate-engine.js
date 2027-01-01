@@ -506,6 +506,7 @@ function overrideLinePrice(item, price, reason, { additive = false } = {}) {
 }
 
 const { applyAllLinePriceOverrides } = require('./line-price-raises');
+const bedWeedPlan = require('./bed-weed-plan');
 const {
   operatorInput,
   allowedServiceSpecificCredits,
@@ -2065,7 +2066,7 @@ function generateEstimate(rawInput, opts) {
     // Termite bait % discount exclusion stamp (owner 2026-11-28): true = priced before the exclusion (receives tier %).
     legacyTermiteBaitPercentDiscount: legacyTermiteBaitPercentDiscount(input),
     // Mosquito flat +10% water rule stamp (owner 2026-12-01): true = priced before flat-10 (graduated water + irrigation).
-    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input), ...oneTimeMinimumStamps(input),
+    legacyMosquitoWaterFlat: legacyMosquitoWaterFlat(input), legacyMosquitoPlanPrices: legacyMosquitoPlanPrices(input), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input), legacyBirdBoxPrices: require('./bird-box-prices').legacyBirdBoxPrices(input), ...oneTimeMinimumStamps(input),
     // Bed bug subcontract 1.25x vendor floor stamp (2026-12-02): true = priced before floor after size modifiers.
     legacyBedBugSubcontractFloor: legacyBedBugSubcontractFloor(input), legacyBedBugPrices1228: require('./bed-bug-prices').legacyBedBugPrices(input),
     palmPricingV2: resolvePalmPricingV2(input), ...require('./exclusion-pricing-v2').exclusionPricingV2MetadataFields(input),
@@ -3192,9 +3193,8 @@ function generateEstimate(rawInput, opts) {
     }));
     lineItems.push(result);
   }
-  // Recurring spot-foam termite program. Standalone recurring line: priced by
-  // cadence multiplier, NOT added to activeServiceKeys (no WaveGuard tier) and
-  // excluded from the bundle % discount via WAVEGUARD.excludedFromPercentDiscount.
+  // Recurring spot-foam termite program. Standalone recurring line: priced by cadence multiplier, NOT added to activeServiceKeys
+  // (no WaveGuard tier) and excluded from the bundle % discount via WAVEGUARD.excludedFromPercentDiscount.
   // Owner directive (2026-06-25): unlike other commercial services (which route
   // to a manual quote via the safety gate), recurring foam is auto-priced at the
   // cadence rate for commercial too — the feature was requested by commercial
@@ -3203,12 +3203,10 @@ function generateEstimate(rawInput, opts) {
   if (foamRecurringService) {
     const foamRecOptions = serviceOptions(foamRecurringService);
     const hasFoamRecPointsKey = Object.prototype.hasOwnProperty.call(foamRecOptions, 'points');
-    const result = safeFoamEstimateLine('foam_recurring', 'Recurring Termite Foam Service', hasFoamRecPointsKey, foamRecOptions.points, (pts) => priceRecurringFoam(pts, {
+    lineItems.push(safeFoamEstimateLine('foam_recurring', 'Recurring Termite Foam Service', hasFoamRecPointsKey, foamRecOptions.points, (pts) => priceRecurringFoam(pts, {
       cadence: foamRecOptions.cadence || foamRecOptions.frequency,
       knobs: input.foamRecurringPricingKnobs && typeof input.foamRecurringPricingKnobs === 'object' ? input.foamRecurringPricingKnobs : undefined,
-    }));
-    lineItems.push(result);
-    // foam_recurring does NOT add to activeServiceKeys for tier determination
+    })));
   }
   if (services.stinging && !useCommercialManualQuote(services.stinging, 'pest_control', { scopedOneTime: true })) {
     const memberWaspDecision = resolveMemberFreeTier1WaspDecision(input, activeServiceKeys, propertyIsCommercial);
@@ -3287,7 +3285,7 @@ function generateEstimate(rawInput, opts) {
         urgency: services.exclusion.urgency || 'ROUTINE',
         afterHours: services.exclusion.afterHours || false,
         stories: services.exclusion.stories || property.stories || 1,
-        legacyTwoStory: legacyTwoStoryRoof(input, 'rodent_exclusion'), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input),
+        legacyTwoStory: legacyTwoStoryRoof(input, 'rodent_exclusion'), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input), legacyBirdBoxPrices: require('./bird-box-prices').legacyBirdBoxPrices(input),
         legacyRodentAudit1202: legacyRodentAudit1202(input, 'rodent_exclusion'), exclusionPricingV2: require('./exclusion-pricing-v2').resolveExclusionPricingV2(input), sameDayWholeHomeEligible: require('./exclusion-pricing-v2').resolveSameDayWholeHomeEligible(input),
         ...wholeHomeSeal,
         ...(wholeHomeSeal ? { roofType: exclusionRoofType(wholeHomeSeal.roofType) } : {}),
@@ -3586,6 +3584,8 @@ function generateEstimate(rawInput, opts) {
     rodentPostureReplay && rodentPostureReplay.tierQualifier !== false && tierServiceKeys.includes('rodent_bait')
       ? { assumeQualifying: ['rodent_bait'] }
       : undefined);
+  // Priced here because its price already includes the tier %, so every reader after this sees a fixed plan price.
+  lineItems.push(...bedWeedPlan.planLines(services.bedWeedControl, input.bedWeedPlanKnobs, useCommercialManualQuote, waveGuardTier.discount));
 
   // ── 5. Apply discounts to each line item ───────────────────
   // paymentMethod is no longer a pricing input (ACH discount retired in an
@@ -4289,7 +4289,7 @@ function generateEstimate(rawInput, opts) {
   // that keeps the lines but drops pricingMetadata (the public wizard, the browser fallback) still replays them under
   // the rules that priced them.
   for (const line of lineItems) {
-    if (line && TWO_STORY_ROOF_SERVICES.has(line.service)) Object.assign(line, { legacyTwoStoryRoof: legacyTwoStoryRoof(input, line.service), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input) });
+    if (line && TWO_STORY_ROOF_SERVICES.has(line.service)) Object.assign(line, { legacyTwoStoryRoof: legacyTwoStoryRoof(input, line.service), legacySealSpotPrice: require('./seal-spot-price').legacySealSpotPrice(input), legacyBirdBoxPrices: require('./bird-box-prices').legacyBirdBoxPrices(input) });
     stampRodentAudit1202OnLine(line, input); require('./exclusion-pricing-v2').stampExclusionPricingV2OnLine(line, input);
     if (line && WDO_FLAT_SERVICES.has(line.service)) line.legacyWdoFlat = legacyWdoFlat(input, line.service);
     if (line && SPECIALTY_1126_SERVICES.has(line.service)) line.legacySpecialty1126 = legacySpecialty1126(input, line.service);

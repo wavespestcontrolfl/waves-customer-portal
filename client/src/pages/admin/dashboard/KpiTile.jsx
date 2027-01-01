@@ -1,6 +1,6 @@
 // admin-ui-standard: v1
 import KeptRoom from "../../../components/KeptRoom";
-import { Card, CardBody, UiSurface, cn } from "../../../components/ui";
+import { ActionFeedback, Card, CardBody, UiSurface, cn } from "../../../components/ui";
 import {
   EmptyState,
   KpiBullet,
@@ -47,6 +47,12 @@ function KpiTiles({ error, ready, gridClassName, children }) {
 
 // A tile only when there is a number to show. One that could not be read still gets a KpiTile, with its dash.
 export const KnownTile = ({ known, ...tile }) => (known == null ? null : <KpiTile {...tile} />);
+
+// One red line for every dash in a section, so no tile says it again. `failed` is never true while a feed still loads.
+export function NumbersFailed({ failed, what, onRetry }) {
+  if (!failed) return null;
+  return <ActionFeedback error onRetry={onRetry} className="mb-3">Some {what} numbers could not be loaded.</ActionFeedback>;
+}
 
 // `metricKey` opts a tile into the target store + sparkline history:
 // targets/history are the metric-keyed maps DashboardPageV2 fetches in wave3

@@ -3,7 +3,7 @@
 // immediate, not part of the completion: the note reader and the completion both work
 // from the stations on record, so a new station has to be on record first.
 import { useCallback, useEffect, useRef, useState } from 'react';
-import { useDraftPart, useDraftSaved } from './useSheetDraft';
+import { useDraftPart, useDraftSaved, useDraftState } from './useSheetDraft';
 
 const PIN_RADIUS = 0.035; // normalized against the image's short side, as every station pin
 const NO_EDITS = Object.freeze({ added: [], moves: {}, retired: [], image: null });
@@ -74,12 +74,14 @@ function useKeptPins({ name, registry, edits, setEdits, setOpen }) {
   return seqRef;
 }
 
-export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved }) {
+// `inPage`: the map is always on show, so only edits that are not saved hold the sheet.
+export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved, inPage = false }) {
   const [open, setOpen] = useState(false);
   const [edits, setEdits] = useState(NO_EDITS);
   const [retiring, setRetiring] = useState(null); // the station waiting on "Retire station 4?"
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState('');
+  const [saved, setSaved] = useDraftState(`stationMapSaved:${program}`, false); // a save clears the edits, not that the tech worked here
   const planned = registry.planned === true;
   const seqRef = useKeptPins({ name: `stationMap:${program}`, registry, edits, setEdits, setOpen });
   const reset = useCallback((nextOpen) => {
@@ -121,10 +123,9 @@ export default function useStationMapEdits({ serviceId, request, program, regist
   const count = editCount(edits);
   const save = async () => {
     if (!count || saving || unplaced.length) return false;
-    setSaving(true);
-    setError('');
+    setSaving(true); setError('');
     try {
-      // The stations this map showed (`seen`): the save is refused if they have changed since. A plan is saved whole.
+      // The stations this map showed (`seen`): either save is refused if they have changed since. A plan is saved whole.
       if (planned) {
         await request(`/admin/dispatch/${serviceId}/station-plan`, { method: 'PUT', body: JSON.stringify({ stations: planEntries(stations, registry.image), seen: planEntries(registry.stations, registry.image).map((entry) => entry.shape) }) });
       } else {
@@ -133,12 +134,11 @@ export default function useStationMapEdits({ serviceId, request, program, regist
           body: JSON.stringify({
             program,
             stations: stationMapEntries(edits, image),
-            // The stations this map showed: the save is refused if they have changed since.
             seen: { ids: registry.stations.map((station) => station.id), nextNumber: registry.nextNumber },
           }),
         });
       }
-      reset(false);
+      reset(false); setSaved(true);
       // New or retired stations are a new roster; a moved pin is not.
       (edits.added.length || edits.retired.length ? onRosterChanged : onMoved)();
       return true;
@@ -157,9 +157,9 @@ export default function useStationMapEdits({ serviceId, request, program, regist
 
   return {
     // A plan is always on show; it holds the sheet only while it has edits to save.
-    open: planned ? count > 0 : open,
+    inPage, open: planned || inPage ? count > 0 : open,
     planned, canSave: count > 0 && !unplaced.length && (!planned || stations.length > 0),
-    saving, error, retiring, count, program, image, unplaced: planned ? [] : unplaced, cap: registry.cap,
+    saving, saved, error, retiring, count, program, image, unplaced: planned ? [] : unplaced, cap: registry.cap,
     stations,
     rename: (key, label) => setEdits((prev) => ({ ...prev, added: prev.added.map((s) => (s.key === key ? { ...s, label } : s)) })),
     start: () => reset(true), cancel: () => reset(false),

@@ -23,9 +23,9 @@ describe("OpsScoreboardCard", () => {
     );
     const vmVal = screen.getByText("25%");
     expect(vmVal.className).toContain("text-alert-fg");
-    expect(screen.getByText("5 VM · 10 AI · 3 staff · 2 transferred")).toBeInTheDocument();
-    expect(screen.getByText("11.4m")).toBeInTheDocument();
-    expect(screen.getByText(/313 van mi/)).toBeInTheDocument();
+    expect(screen.getByText("5 voicemail · 10 AI · 3 staff · 2 transferred")).toBeInTheDocument();
+    expect(screen.getByText("11.4 min")).toBeInTheDocument();
+    expect(screen.getByText(/313 van miles/)).toBeInTheDocument();
     expect(screen.getByText("40%")).toBeInTheDocument();
     expect(screen.getByText(/2 pending/)).toBeInTheDocument();
     expect(screen.getByText("75%")).toBeInTheDocument();
@@ -54,7 +54,8 @@ describe("OpsScoreboardCard", () => {
         }}
       />,
     );
-    expect(screen.getByText("call data unavailable")).toBeInTheDocument();
-    expect(screen.getByText("drive data unavailable")).toBeInTheDocument();
+    expect(screen.getAllByText("—")).toHaveLength(4);
+    expect(screen.getAllByText("Some weekly numbers could not be loaded.")).toHaveLength(1);
+    expect(screen.queryByText(/unavailable/)).not.toBeInTheDocument();
   });
 });

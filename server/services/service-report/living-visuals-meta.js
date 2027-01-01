@@ -19,6 +19,7 @@ const { dateOnlyString, validDateOnly } = require('../../utils/date-only');
 const { validateCustomerCopy } = require('./customer-copy-forbidden');
 const { isSprayApplicationMethod, isProductApplicationRow } = require('./service-line-configs');
 const { isPerformedVisitOutcome } = require('../visit-history/performed-visits');
+const { COMPLETED_RECORD_SQL } = require('../customer-visit-history');
 const { parseJsonObject, serviceRecordSuppressesCustomerArtifacts } = require('../visit-history/history-filter');
 
 const WAVEGUARD_TIERS = new Set(['Bronze', 'Silver', 'Gold', 'Platinum']);
@@ -146,7 +147,6 @@ function buildProtectionStreak(visitRows = [], { asOfDate = null } = {}) {
 
 /**
  * Best-effort DB loader for completed visit history up through `service.service_date`.
- * Uses `COALESCE(service_records.status, 'completed') = 'completed'` (#7028).
  */
 async function loadCompletedVisitHistoryForStreak(knex, service) {
   if (!knex || !service?.customer_id) return [];
@@ -154,7 +154,7 @@ async function loadCompletedVisitHistoryForStreak(knex, service) {
     const query = knex('service_records')
       .leftJoin('scheduled_services', 'scheduled_services.id', 'service_records.scheduled_service_id')
       .where('service_records.customer_id', service.customer_id)
-      .whereRaw("COALESCE(service_records.status, 'completed') = 'completed'");
+      .whereRaw(COMPLETED_RECORD_SQL);
     if (service.service_date) {
       query.andWhere('service_records.service_date', '<=', service.service_date);
     }

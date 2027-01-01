@@ -130,7 +130,10 @@ const KEEP_OPEN_CONTACT_CATEGORIES = [
 // So is "call <customer> to rebook" for a visit on hold (visit-hold.js): it stays until the hold ends (owner 2026-12-28).
 // And the Approvals bell (approvals-bell.js): it stays until every request is decided (owner 2026-12-28).
 // And a late order (procurement/late-orders.js): it stays until the order is settled or no longer followed (owner 2027-01-01).
-const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:', 'approvals:', 'order-late:'];
+// And a customer's note the reader could not save (sms- and email-operational-actions.js): it stays until somebody saves
+// the note or says it was for one visit (owner 2027-01-01).
+const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:', 'approvals:', 'order-late:',
+  'sms-property-instructions:', 'email-property-instructions:'];
 const isKeptMoneyDedupeKey = (meta) => KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .some((prefix) => String(meta?.dedupeKey || '').startsWith(prefix));
 const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
@@ -249,6 +252,8 @@ const RERING = [
     decision: 'expire: only a failed text (30003 or 30005) to the same number sent after the row\'s newest failure (metadata.lastFailureAt) raises it again; a retried or late callback does not' },
   { emitter: 'social-post-queue', files: ['services/social-post-queue.js'], prefixes: ['social-post:'], kind: 'event',
     decision: 'expire: only the same post failing again after someone fixed it raises it again; it stays under Not posted on the Social page' },
+  { emitter: 'payroll-efile', files: ['services/payroll-efile.js'], prefixes: ['tax-efile:'], kind: 'periodic',
+    decision: 'expire: the daily filing job raises it again while the return needs someone, and the filing deadline has its own bells' },
   // The send key first: 'payroll-mercury-key' is a prefix of its key too, and the first match wins.
   { emitter: 'payroll-mercury-key-send', files: ['services/payroll-mercury-alerts.js'], prefixes: ['payroll-mercury-key-send'], kind: 'event',
     decision: 'expire: only a new Send to Mercury that Mercury refuses for the key raises it again' },
