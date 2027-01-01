@@ -65,12 +65,13 @@ const LOSSES = [
 /** Every cost that is not labor, driving or products, so what is shown always adds up to what was kept. */
 const rest = ({ price, labor, drive, products, kept }) => price - labor - drive - products - kept;
 
-/** Where the shortfall of a service comes from, the largest part first. What went better than planned is under it with a minus, so the parts add up. Null for a few visits. */
+/** Where the shortfall of a service comes from, the largest part first. What went better than planned is under it with a minus, so the parts add up. Null for a few visits, or with no part worth a dollar. */
 export function whyUnder({ should, made }) {
   const short = shortOf({ should, made });
   if (!short || made.visits < ENOUGH) return null;
   const over = (part) => (part === "price" ? should.price - made.price : part === "rest" ? rest(made) - rest(should) : made[part] - should[part]);
   const parts = LOSSES.map(([key, label, say]) => ({ key, label, say, amount: over(key) * made.visits })).filter(({ amount }) => Math.round(amount) !== 0).sort((a, b) => b.amount - a.amount);
+  if (!(parts[0]?.amount > 0)) return null; // a shortfall made of parts under a dollar
   return {
     say: parts[0].say(money(parts[0].amount)),
     sub: `What makes up the ${money(short)}`,

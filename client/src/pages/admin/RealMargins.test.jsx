@@ -53,6 +53,17 @@ it("opens Pest to where its shortfall comes from, then its plans with their own,
   expect(pest.parentElement).not.toHaveTextContent("One-time");
 });
 
+it("shows a shortfall of a dollar made of parts worth less, with no reason", async () => {
+  const should = { price: 100, minutes: 2, labor: 1, driveMinutes: 2, drive: 1, products: 1, kept: 97, marginPct: 97 };
+  const made = { visits: 10, unbilled: 0, noProducts: 0, noTime: 0, other: 0, price: 99.98, minutes: 2, labor: 1.02, driveMinutes: 2, drive: 1.02, products: 1, kept: 96.94, marginPct: 96.96 };
+  withPlans(({ key }) => ({ pest_quarterly: { should, made }, pest_bimonthly: { made: null } })[key]);
+  show();
+  const pest = await screen.findByRole("button", { name: /^Pest/ });
+  expect(pest).toHaveTextContent("Pest10 visits, $1 short97%97%");
+  fireEvent.click(pest);
+  expect(screen.queryByText(/What makes up/)).not.toBeInTheDocument();
+});
+
 it("marks 10 to 29 visits as few, and shows no margin for fewer", async () => {
   for (const [visits, says] of [[9, "Too few"], [10, "63%Few visits"], [29, "63%Few visits"], [30, "63%"]]) {
     withPlans(({ key, made }) => ({ pest_quarterly: { made: { ...made, visits } }, pest_bimonthly: { made: null } })[key]);
