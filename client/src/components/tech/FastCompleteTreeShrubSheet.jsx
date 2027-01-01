@@ -826,7 +826,7 @@ export function TreeShrubForm({ stop, tipRequest, service, operatorId, lawnCatal
       ))}
     </div>
   );
-  const touched = [photoList.length, form.palmCount, form.palmLarge, products.edited].some(Boolean);
+  const touched = [photoList.length, form.palmCount, form.palmLarge, products.edited, pestCheck.answered, addonCheck.answered].some(Boolean);
   useStopPart(stop, { missing: missingReason, touched, barAction: null, buildBody, setForm });
   if (stop) {
     return (
