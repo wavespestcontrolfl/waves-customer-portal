@@ -516,3 +516,41 @@ test('answers Claude uses are listed with how often, and can be removed', async 
   await press('Remove: Which chart first?');
   await waitFor(() => expect(fetch.mock.calls.some(([path, options]) => path.endsWith('/admin/agents/saved-answers/k1') && options.method === 'DELETE')).toBe(true));
 });
+
+const prepayCard = { key: 'card:a', kind: 'call_prepay_choice', title: "Accept Pat Sample's annual prepay?", fact: '$472, first visit Jan 12', rows: [{ label: 'Draft invoice', value: '$472' }], lines: ['Nothing is sent to the customer.'], warnings: [], call_id: 'call-1', accept: { id: 'triage-1', expected_updated_at: '2026-12-31T02:00:00Z', preview_token: 'seen' } };
+const complaint = { key: 'card:b', kind: 'prior_complaint_unresolved', title: "Is Lou Lee's complaint settled?", fact: '2 calls, last Dec 21', place: '2 calls, last Dec 21', quote: 'The grass is still brown.', call_id: 'call-2' };
+const withCalls = (...calls) => ({ calls, questions: [], audits: [] });
+
+test('accepting a call card sends the terms he saw to the card itself, then opens the next one', async () => {
+  serve([], {}, [], withCalls(prepayCard, complaint));
+  page();
+  await press("Decide: Accept Pat Sample's annual prepay?");
+  expect(screen.getByText('Nothing is sent to the customer.')).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Keep estimate open' })).toBeInTheDocument();
+  expect(screen.getByRole('link', { name: 'Open call' })).toHaveAttribute('href', '/admin/communications#tab=calls&call=call-1');
+  fetch.mockImplementationOnce(async () => answer({ ok: true, warnings: [] }));
+  await press('Accept');
+  await waitFor(() => expect(fetch.mock.calls.some(([path]) => String(path).endsWith('/admin/triage/triage-1/accept-call-prepay'))).toBe(true));
+  expect(sent()).toContainEqual(['accept-call-prepay', { expected_updated_at: '2026-12-31T02:00:00Z', preview_token: 'seen' }]);
+  expect(await screen.findByText('The grass is still brown.')).toBeInTheDocument();
+  await press('Done');
+  await waitFor(() => expect(sent()).toContainEqual(['answer', { key: 'card:b', answer: 'done' }]));
+});
+
+test('an accept that went through with a problem after it says so before the next card', async () => {
+  serve([], {}, [], withCalls(prepayCard));
+  page();
+  await press("Decide: Accept Pat Sample's annual prepay?");
+  fetch.mockImplementationOnce(async () => answer({ ok: true, warnings: ['The plan was not added to the schedule.'] }));
+  await press('Accept');
+  expect(await screen.findByText('The plan was not added to the schedule.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+});
+
+test('a card whose accept cannot run shows why and no Accept', async () => {
+  serve([], {}, [], withCalls({ ...prepayCard, accept: null, lines: [], warnings: ['The customer already has a plan.'] }));
+  page();
+  await press("Decide: Accept Pat Sample's annual prepay?");
+  expect(screen.getByText('The customer already has a plan.')).toBeInTheDocument();
+  expect(screen.queryByRole('button', { name: 'Accept' })).not.toBeInTheDocument();
+});

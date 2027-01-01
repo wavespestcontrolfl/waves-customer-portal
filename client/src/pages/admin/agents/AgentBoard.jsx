@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
-/** Suggested fixes, questions and audits in Agents, Waiting (owner "Yes" 2026-12-30): what the AI saved from a call that may be a mix-up, for the
+/** Suggested fixes, calls, questions and audits in Agents, Waiting (owner "Yes" 2026-12-30): what the AI saved from a call that may be a mix-up, for the
  * owner to say Right or Wrong, and audits that found a problem. GET /admin/agents/board (server/services/agent-board.js). A tap
- * changes no record. */
+ * on a question changes no record; a tap on a call card accepts the estimate or closes the card. */
 import { useState } from "react";
 import { Link } from "react-router-dom";
 import { PlainQuestion } from "../../../components/admin/PlainActionCard";
@@ -29,6 +29,21 @@ export const questionItem = (item) => boardItem(item, item.fact, { place: item.p
 // A fix Claude built and tested. Approve lets a chat ship it; Drop ends it.
 export const fixItem = (item) => boardItem(item, item.fact, { from: item.from, to: item.to, rows: item.rows }, [["yes", "Approve"], ["no", "Drop", "ghost"]]);
 
+const ACCEPT = { call_prepay_choice: "accept-call-prepay", call_phone_yes: "accept-call-phone-yes" };
+const KEEP = ["not_needed", "Keep estimate open", "ghost"];
+// A call review card that is his to decide (server/services/call-cards-waiting.js). Accept runs on the card's own route.
+export function callItem(item) {
+  const settles = !ACCEPT[item.kind];
+  const answers = settles ? [["done", "Done"], ["not_needed", "Not needed", "ghost"]] : [item.accept && ["accept", "Accept"], KEEP].filter(Boolean);
+  const shown = boardItem(item, item.fact, { place: item.place, quote: item.quote, rows: item.rows, lines: item.lines, warnings: item.warnings }, answers);
+  const accept = ({ id, ...seen }) => adminFetch(`/admin/triage/${id}/${ACCEPT[item.kind]}`, { method: "POST", body: JSON.stringify(seen) });
+  return {
+    ...shown,
+    link: item.call_id ? { to: `/admin/communications#tab=calls&call=${encodeURIComponent(item.call_id)}`, label: "Open call" } : shown.link,
+    send: (answer) => (answer === "accept" ? accept(item.accept) : shown.send(answer)),
+  };
+}
+
 export function auditItem(item) {
   const fact = [item.fact, item.at && when(item.at)].filter(Boolean).join(" ");
   return boardItem(item, fact, { lines: [fact] }, [["done", "Done"]]);
@@ -45,17 +60,28 @@ function CardLink({ link }) {
 export function AnswerCard({ item, onAnswered }) {
   const [busy, setBusy] = useState("");
   const [failed, setFailed] = useState("");
+  const [saved, setSaved] = useState(null);
   const say = async (answer, send) => {
     setBusy(answer);
     setFailed("");
     try {
-      await send(answer);
-      onAnswered(item);
+      const { warnings } = (await send(answer)) || {};
+      if (warnings?.length) setSaved(warnings); else onAnswered(item);
     } catch (err) { setFailed(err.message || "That was not saved."); setBusy(""); }
   };
   const buttons = item.answers.map(([answer, label, variant]) => (
     <Button key={answer} type="button" variant={item.reply ? "ghost" : variant} loading={busy === answer} disabled={Boolean(busy)} onClick={() => say(answer, item.send)}>{label}</Button>
   ));
+  // It went through, and something after it did not: he reads that before the next card.
+  if (saved) {
+    return (
+      <div role="status" className="grid gap-3">
+        <h2 className="m-0 text-18 font-semibold text-ink-primary">Accepted</h2>
+        {saved.map((line) => <p key={line} className="m-0 text-14 text-alert-fg">{line}</p>)}
+        <Button className="justify-self-start" onClick={() => onAnswered(item)}>Next</Button>
+      </div>
+    );
+  }
   return (
     <>
       <PlainQuestion plain={item.plain} />
