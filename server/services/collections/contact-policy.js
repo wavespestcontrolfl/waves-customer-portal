@@ -226,7 +226,8 @@ async function loadEligibleInvoices(customerId, { onIncomplete = null, database 
   if (eligible.length) {
     const { isDunningStopped } = require('../invoice-followups');
     // A payment plan owns its bill, and may have no sequence to stop.
-    const onPlan = new Set(await database('payment_plans').whereIn('invoice_id', eligible.map((inv) => inv.id)).where({ status: 'active' }).pluck('invoice_id'));
+    const planned = await database('payment_plans').whereIn('invoice_id', eligible.map((inv) => inv.id)).where({ status: 'active' }).select('invoice_id');
+    const onPlan = new Set(planned.map((plan) => plan.invoice_id));
     const kept = [];
     for (const inv of eligible.filter(({ id }) => !onPlan.has(id))) {
       try {

@@ -916,16 +916,15 @@ postgres('the Invoices page of a technician who handles billing', () => {
     const [text] = await db('sms_log').insert({ customer_id: mine.customer_id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550101', message_body: 'x', status: 'scheduled', scheduled_for: new Date(Date.now() + 86400000), metadata: { invoice_id: mine.id, entry_point: 'invoice_send_deferred' } }).returning('id');
     expect((await make()).body.error).toMatch(/waiting to go out/);
     await db('sms_log').where({ id: text.id }).del();
-    // Its visit: still to come, which can charge the card as it is finished, or called off.
-    const itsVisit = await visitOf(mine);
-    const { status: visitWas } = await row('scheduled_services', itsVisit);
-    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: itsVisit });
+    // Its visit, besides the one that keeps them on the route: still to come, which can charge the card as it is finished, or called off.
+    const [itsVisit] = await db('scheduled_services').insert({ customer_id: mine.customer_id, technician_id: me.id, scheduled_date: days(1), service_type: 'Lawn Care', status: 'confirmed' }).returning('id');
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: itsVisit.id });
     for (const [status, says] of [['confirmed', /Finish the visit first/], ['cancelled', /called off/]]) {
-      await db('scheduled_services').where({ id: itsVisit }).update({ status });
+      await db('scheduled_services').where({ id: itsVisit.id }).update({ status });
       expect((await make()).body.error).toMatch(says);
     }
-    await db('scheduled_services').where({ id: itsVisit }).update({ status: visitWas });
     await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
+    await db('scheduled_services').where({ id: itsVisit.id }).del();
     const [charge] = await db('stripe_orphan_charges').insert({ invoice_id: mine.id, customer_id: mine.customer_id, stripe_payment_intent_id: `pi_${randomUUID()}`, amount: 120, original_db_error: 'x' }).returning('id');
     expect((await make()).body).toEqual({ error: expect.stringMatching(/card payment open/) });
     await db('stripe_orphan_charges').where({ id: charge.id }).del();

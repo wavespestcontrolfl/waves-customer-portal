@@ -60,7 +60,7 @@ function chain({ result = [], first } = {}) {
 
 function setDbTables(tables) {
   db.mockImplementation((table) => {
-    const supply = tables[table];
+    const supply = tables[table] || (table === 'payment_plans' ? chain() : undefined);
     if (!supply) throw new Error(`Unexpected db table ${table}`);
     if (Array.isArray(supply)) {
       if (!supply.length) throw new Error(`Exhausted db queue for ${table}`);
