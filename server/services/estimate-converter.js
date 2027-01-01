@@ -2670,6 +2670,7 @@ const RECURRING_SERVICE_DISPLAY_NAMES = {
   foam_recurring: 'Recurring Termite Foam Service',
   rodent_bait: 'Rodent Bait Stations',
   palm_injection: 'Palm Injection',
+  bed_weed_control: 'Bed Weed Control',
   commercial_lawn: 'Commercial Turf Treatment Program',
   commercial_tree_shrub: 'Commercial Tree & Shrub',
   commercial_pest: 'Commercial Pest Control',
@@ -4281,6 +4282,15 @@ function identityOnlyCatalogKey(catalogServiceKey) {
       && TREE_SHRUB_IDENTITY_ONLY_KEYS.has(catalogServiceKey));
 }
 
+// Plans sold beside the reserved one that always get their own visits, with the words their note uses.
+const PROMOTED_FAMILIES = { lawn_care: 'lawn program', palm_injection: 'palm injection program', bed_weed_control: 'bed weed program' };
+const promotedCatalogKey = (fam, pattern) => ({
+  lawn_care: LAWN_CADENCE_CATALOG_KEYS[pattern], tree_shrub: TREE_SHRUB_CADENCE_CATALOG_KEYS[pattern], bed_weed_control: 'bed_weed_control',
+}[fam] || null);
+
+// Plans with one catalog row whatever the cadence.
+const ONE_PLAN_CATALOG_KEYS = { foam_recurring: 'foam_recurring', mosquito_misting: 'mosquito_misting_service', bed_weed_control: 'bed_weed_control' };
+
 function remainingUnitCatalogKey(svc = {}, acceptedPlanFrequency = null) {
   if (acceptedPestSelectionVisits(svc, acceptedPlanFrequency)) {
     const pattern = converterFollowUpSeedingPattern(svc, {}, undefined, acceptedPlanFrequency);
@@ -4308,10 +4318,11 @@ function remainingUnitCatalogKey(svc = {}, acceptedPlanFrequency = null) {
   // service 'foam_recurring') and the "Recurring Foam Treatment" display
   // name, so legacy name-only lines link too. Absent row (env not yet
   // migrated) degrades to the existing name-only warn path.
-  if (RecurringAppointmentSeeder.serviceKeyFor(svc) === 'foam_recurring') return 'foam_recurring';
   // Mosquito misting service plan (misting PR 2a): the catalog row ships in migration 20261023100000. An absent row (env not yet
   // migrated) degrades to the existing name-only warn path; the plan's name equals the catalog name exactly.
-  if (RecurringAppointmentSeeder.serviceKeyFor(svc) === 'mosquito_misting') return 'mosquito_misting_service';
+  // Bed Weed Control: one plan, one catalog row, same rule.
+  const onePlanKey = ONE_PLAN_CATALOG_KEYS[RecurringAppointmentSeeder.serviceKeyFor(svc)];
+  if (onePlanKey) return onePlanKey;
   // Recurring palm (owner ruling 2026-08-11): the semiannual program row
   // ships in the same PR (20260811000010). Estimator palm lines carry the
   // label 'Palm Injection', which the completion resolver's short-name
@@ -4567,6 +4578,8 @@ function supportsTermiteBaitSeeding(svc, parentRow, pattern) {
   return pattern === 'annual' && isAnnualMonitoringTermiteLine(svc, parentRow);
 }
 
+const FIXED_CADENCE_PLANS = { mosquito_misting: { pattern: 'monthly', visits: 12 }, bed_weed_control: { pattern: 'bimonthly', visits: 6 } };
+
 function supportsConverterFollowUpSeeding(svc = {}, parentRow = {}, pattern = null, acceptedPlanFrequency = null) {
   const key = seedingFamilyKey(svc, parentRow);
   if (key === 'pest_control') {
@@ -4688,11 +4701,13 @@ function supportsConverterFollowUpSeeding(svc = {}, parentRow = {}, pattern = nu
   }
   // Mosquito misting service plan (misting PR 2a): 12 monthly applications a year. The only supported cadence is monthly with
   // 12 (or an unstated count, like the barrier monthly program); any other cadence or count keeps office scheduling.
-  if (key === 'mosquito_misting') {
+  // Bed Weed Control (owner 2027-01-01) is 6 visits a year, the same rule.
+  const fixed = FIXED_CADENCE_PLANS[key];
+  if (fixed) {
     if (isCommercialRecurringLine(svc, parentRow)) return false;
     if (visitCountFieldsConflict(svc) || visitCountFieldsInvalid(svc)) return false;
     const visits = visitsPerYearForRecurringService(svc);
-    return pattern === 'monthly' && (visits == null || visits === 12);
+    return pattern === fixed.pattern && (visits == null || visits === fixed.visits);
   }
   // Mosquito (owner 2026-07-27). Neither program seeded before this, so a sold
   // plan booked its FIRST visit and never created the rest — the customer was
@@ -4953,6 +4968,17 @@ function cadenceFallbackForSeeding(svc = {}, fallbackFrequency) {
   return fallbackFrequency;
 }
 
+// A plan sold at one visit count (the misting plan, 12; bed weeds, 6) has exactly ONE cadence. Resolve it before generic
+// inference, which would otherwise take the accepted PLAN's fallback cadence (beside a quarterly pest plan, quarterly) and the
+// cadence gate would decline it, silently leaving the plan with no series. Same shape as the forced seasonal mosquito rule below;
+// any other count falls through to the gate and keeps office scheduling.
+function fixedPlanPattern(svc = {}, parentRow = {}) {
+  const fixed = FIXED_CADENCE_PLANS[seedingFamilyKey(svc, parentRow)];
+  if (!fixed || isCommercialRecurringLine(svc, parentRow)) return null;
+  if (visitCountFieldsConflict(svc) || visitCountFieldsInvalid(svc)) return null;
+  return visitsPerYearForRecurringService(svc) === fixed.visits ? fixed.pattern : null;
+}
+
 function converterFollowUpSeedingPattern(svc = {}, parentRow = {}, fallbackFrequency, acceptedPlanFrequency = null) {
   // Residential pest's accepted selection is its service cadence. The line
   // and reserved label can still carry the quote's earlier cadence.
@@ -4971,16 +4997,8 @@ function converterFollowUpSeedingPattern(svc = {}, parentRow = {}, fallbackFrequ
     && visitsPerYearForRecurringService(svc) === 9) {
     return RecurringAppointmentSeeder.SEASONAL_FEB_OCT;
   }
-  // Mosquito misting service plan (misting PR 2a): 12 applications a year has exactly ONE cadence, monthly. Resolve it before
-  // generic inference, which would otherwise take the accepted PLAN's fallback cadence (a misting line beside a quarterly pest plan
-  // inherits quarterly) and the monthly gate would decline it, silently leaving the plan with no series. Same shape as the
-  // forced seasonal mosquito rule above; any other count falls through to the gate and keeps office scheduling.
-  if (seedingFamilyKey(svc, parentRow) === 'mosquito_misting'
-    && !isCommercialRecurringLine(svc, parentRow)
-    && !visitCountFieldsConflict(svc) && !visitCountFieldsInvalid(svc)
-    && visitsPerYearForRecurringService(svc) === 12) {
-    return 'monthly';
-  }
+  const fixedPattern = fixedPlanPattern(svc, parentRow);
+  if (fixedPattern) return fixedPattern;
   // Palm Injection (owner ruling 2026-08-11): the estimate builder's palm
   // supplement carries visitsPerYear 2 but NO frequency field
   // (estimate-public upsertSupplement 'palm_injection'), so generic
@@ -5070,14 +5088,9 @@ function derivedAnnualPrepayCoverageCadence(svc = {}, fallbackFrequency, accepte
     && visitsPerYearForRecurringService(svc) === 9) {
     return RecurringAppointmentSeeder.SEASONAL_FEB_OCT;
   }
-  // Mirror of the forced monthly misting rule in converterFollowUpSeedingPattern (the prepay term must record the cadence the
-  // series actually seeds).
-  if (seedingFamilyKey(svc) === 'mosquito_misting'
-    && !isCommercialRecurringLine(svc)
-    && !visitCountFieldsConflict(svc) && !visitCountFieldsInvalid(svc)
-    && visitsPerYearForRecurringService(svc) === 12) {
-    return 'monthly';
-  }
+  // The prepay term must record the cadence the series actually seeds.
+  const fixedPattern = fixedPlanPattern(svc);
+  if (fixedPattern) return fixedPattern;
   // Same forced-palm rule as converterFollowUpSeedingPattern above (owner
   // ruling 2026-08-11): a builder palm line has no frequency field, so raw
   // inference would record the plan's fallback cadence on the prepay term
@@ -7083,9 +7096,9 @@ const EstimateConverter = {
                       && visitsPerYearForRecurringService(other) === tsVisits,
                   );
                 })();
-              if (fam === 'lawn_care' || fam === 'palm_injection' || treeShrubPromotable) {
+              if (PROMOTED_FAMILIES[fam] || treeShrubPromotable) {
                 const svcName = svc.name || svc.serviceName || svc.service_name
-                  || (fam === 'lawn_care' ? 'Lawn Care' : fam === 'tree_shrub' ? 'Tree & Shrub' : 'Palm Injection');
+                  || RECURRING_SERVICE_DISPLAY_NAMES[fam];
                 const pattern = converterFollowUpSeedingPattern(
                   svc, { service_type: svcName }, inferredFrequencyKey, acceptedPlanFrequency,
                 );
@@ -7093,8 +7106,7 @@ const EstimateConverter = {
                   await addUnit(
                     svcName,
                     (fam === 'palm_injection' && isPalmInjectionFamily(svc)) ? 'palm_injection_semiannual'
-                      : fam === 'tree_shrub' ? (TREE_SHRUB_CADENCE_CATALOG_KEYS[pattern] || null)
-                        : (LAWN_CADENCE_CATALOG_KEYS[pattern] || null),
+                      : promotedCatalogKey(fam, pattern),
                   );
                 }
               }
@@ -7337,7 +7349,7 @@ const EstimateConverter = {
         // `remaining` — billed but never scheduled without a promotion. The
         // same pattern gate applies, so a legacy line that would not seed
         // does not promote either.
-        const promotableFamilies = ['lawn_care', 'palm_injection',
+        const promotableFamilies = [...Object.keys(PROMOTED_FAMILIES),
           ...(separateReservedPrograms ? ['tree_shrub'] : [])];
         const promotedLawnPalmUnits = (remaining || [])
           .filter((line) => {
@@ -7361,13 +7373,13 @@ const EstimateConverter = {
               if (!lawnMatch) return false;
             }
             const lineName = line.name || line.serviceName || line.service_name
-              || (fam === 'lawn_care' ? 'Lawn Care' : fam === 'tree_shrub' ? 'Tree & Shrub' : 'Palm Injection');
+              || RECURRING_SERVICE_DISPLAY_NAMES[fam];
             return !!converterFollowUpSeedingPattern(line, { service_type: lineName }, inferredFrequencyKey, acceptedPlanFrequency);
           })
           .map((line) => {
             const fam = seedingFamilyKey(line);
             const lineName = line.name || line.serviceName || line.service_name
-              || (fam === 'lawn_care' ? 'Lawn Care' : fam === 'tree_shrub' ? 'Tree & Shrub' : 'Palm Injection');
+              || RECURRING_SERVICE_DISPLAY_NAMES[fam];
             const pattern = converterFollowUpSeedingPattern(line, { service_type: lineName }, inferredFrequencyKey, acceptedPlanFrequency);
             return {
               // Normalized name ON the unit (same rule as the mosquito
@@ -7379,11 +7391,8 @@ const EstimateConverter = {
               service: { ...line, name: lineName, frequency: line.frequency || pattern },
               catalogServiceKey: (fam === 'palm_injection' && isPalmInjectionFamily(line))
                 ? 'palm_injection_semiannual'
-                : fam === 'palm_injection' ? null
-                  : fam === 'tree_shrub' ? (TREE_SHRUB_CADENCE_CATALOG_KEYS[pattern] || null)
-                    : (LAWN_CADENCE_CATALOG_KEYS[pattern] || null),
-              noteKind: fam === 'palm_injection' ? 'palm injection program'
-                : fam === 'tree_shrub' ? 'tree & shrub program' : 'lawn program',
+                : promotedCatalogKey(fam, pattern),
+              noteKind: PROMOTED_FAMILIES[fam] || 'tree & shrub program',
             };
           });
         const unitAlreadyReserved = (unit) => {

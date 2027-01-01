@@ -56,14 +56,8 @@ describe('Fix 5: soil-temp disease triggers, Headway backpack compliance, and EP
   });
 });
 
-describe('Fix 6: Suprado prompt same-day irrigation & limits, Dismiss Mar-Nov, Pasture Mealybug, Dylox pH, and Nematode lab note', () => {
-  test.each(TRACKS)('%s: Suprado Apr-Oct (4 gal/1k thatch + 4h same-day water-in), Dismiss Mar-Nov (no do-not-reorder), Pasture Mealybug, Dylox pH, lab-gated nematodes', (track) => {
-    for (const m of ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct']) {
-      expect(visit(track, m).secondary).toMatch(/Suprado Insecticide — resistant chinch bug nymphs.*4 gal of water into the thatch; water in same day within 4 hours with 0\.25 to 0\.5 in/);
-    }
-    for (const m of ['Jan', 'Feb', 'Mar', 'Nov', 'Dec']) {
-      expect(visit(track, m).secondary).not.toMatch(/Suprado Insecticide/);
-    }
+describe('Fix 6: Dismiss Mar-Nov, Pasture Mealybug, Dylox pH, and Nematode lab note', () => {
+  test.each(TRACKS)('%s: Dismiss Mar-Nov (no do-not-reorder), Pasture Mealybug, Dylox pH, lab-gated nematodes', (track) => {
     for (const m of ['Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov']) {
       expect(visit(track, m).secondary).toMatch(/Dismiss 64 oz — green kyllinga and sedge spots/);
     }

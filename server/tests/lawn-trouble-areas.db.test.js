@@ -468,7 +468,7 @@ describeDb('places and trouble areas through PostgreSQL', () => {
         return { id: protocol.id };
       };
       const FIRST = 'chinch_20_to_25_per_sqft';
-      const SECOND = 'chinch_second_product_or_grubs';
+      const SECOND = 'chinch_second_product_or_large_grubs';
       beforeAll(async () => { await knex('lawn_protocol_products').del(); });
 
       test('the first rung is chinch-only when every row staged for it carries a first-rung trigger; a second staged purpose, or a later rung, is not', async () => {

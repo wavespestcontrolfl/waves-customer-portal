@@ -38,30 +38,33 @@ function walkJsFiles(dir) {
   return out;
 }
 
-function scanRegisteredCronJobs(rootDir = SERVER_ROOT) {
-  const exact = new Set();
-  const prefixes = new Set();
-  const files = [
+function scannedFiles(rootDir) {
+  return [
     ...SCAN_DIRS.flatMap((sub) => walkJsFiles(path.join(rootDir, sub))),
     ...SCAN_FILES.map((f) => path.join(rootDir, f)).filter((f) => fs.existsSync(f)),
   ];
-  for (const file of files) {
-    const src = fs.readFileSync(file, 'utf8');
-    const consts = new Map();
-    let m;
-    CONST_STRING_RE.lastIndex = 0;
-    while ((m = CONST_STRING_RE.exec(src))) consts.set(m[1], m[2]);
-    STATIC_JOB_RE.lastIndex = 0;
-    while ((m = STATIC_JOB_RE.exec(src))) exact.add(m[1]);
-    DYNAMIC_PREFIX_RE.lastIndex = 0;
-    while ((m = DYNAMIC_PREFIX_RE.exec(src))) prefixes.add(m[1]);
-    IDENT_JOB_RE.lastIndex = 0;
-    while ((m = IDENT_JOB_RE.exec(src))) {
-      const resolved = consts.get(m[1]);
-      if (resolved) exact.add(resolved);
-    }
-  }
-  return { exact, prefixes: [...prefixes] };
+}
+
+function addJobNames(src, { exact, prefixes }) {
+  const consts = new Map();
+  for (const m of src.matchAll(CONST_STRING_RE)) consts.set(m[1], m[2]);
+  for (const m of src.matchAll(STATIC_JOB_RE)) exact.add(m[1]);
+  for (const m of src.matchAll(DYNAMIC_PREFIX_RE)) prefixes.add(m[1]);
+  for (const m of src.matchAll(IDENT_JOB_RE)) if (consts.has(m[1])) exact.add(consts.get(m[1]));
+}
+
+function scanRegisteredCronJobs(rootDir = SERVER_ROOT) {
+  const found = { exact: new Set(), prefixes: new Set() };
+  for (const file of scannedFiles(rootDir)) addJobNames(fs.readFileSync(file, 'utf8'), found);
+  return { exact: found.exact, prefixes: [...found.prefixes] };
+}
+
+// The same scan, one file at a time so the server answers visitors in between: in one go it stops everyone for a second.
+async function warmRegisteredCronJobs() {
+  if (cachedRegistry) return;
+  const found = { exact: new Set(), prefixes: new Set() };
+  for (const file of scannedFiles(SERVER_ROOT)) addJobNames(await fs.promises.readFile(file, 'utf8'), found);
+  cachedRegistry = { exact: found.exact, prefixes: [...found.prefixes] };
 }
 
 function getRegisteredCronJobs() {
@@ -78,6 +81,7 @@ function isRegisteredCronJob(jobName) {
 }
 
 module.exports = {
+  warmRegisteredCronJobs,
   getRegisteredCronJobs,
   isRegisteredCronJob,
   _scanRegisteredCronJobs: scanRegisteredCronJobs,

@@ -33,7 +33,7 @@ function routeLayer(method, routePath) {
   return router.stack.find((l) => l.route && l.route.path === routePath && l.route.methods[method]);
 }
 
-function invoke(method, routePath, { params = {}, body, actor = { techRole: 'admin', technicianId: 'admin-1' } } = {}) {
+function invoke(method, routePath, { params = {}, body, query = {}, actor = { techRole: 'admin', technicianId: 'admin-1' } } = {}) {
   const layer = routeLayer(method, routePath);
   const handler = layer.route.stack[layer.route.stack.length - 1].handle;
   const res = {
@@ -43,7 +43,7 @@ function invoke(method, routePath, { params = {}, body, actor = { techRole: 'adm
     json(payload) { this.body = payload; return this; },
   };
   return new Promise((resolve, reject) => {
-    handler({ params, body, query: {}, ...actor }, res, (err) => (err ? reject(err) : resolve(res)))
+    handler({ params, body, query, ...actor }, res, (err) => (err ? reject(err) : resolve(res)))
       .then(() => resolve(res))
       .catch(reject);
   });
@@ -77,6 +77,15 @@ describe('GET pest-recap/context carries the Wrap-up key', () => {
     const res = await invoke('get', CONTEXT_PATH, { params, actor: { techRole: 'technician', technicianId: 'tech-1' } });
     expect(res.statusCode).toBe(200);
     expect(res.body).toEqual({ ...CONTEXT, wrapUp: true, stockAdvisory: true });
+  });
+
+  test('lawn_products: the one read brings what the lawn page of the same stop reads of a product', async () => {
+    PestRecap.buildRecapContext.mockResolvedValue({ ...CONTEXT, products: [{ id: 'p-1', name: 'Celsius WG', target_pests: [] }] });
+    const both = await invoke('get', CONTEXT_PATH, { params, query: { include: 'common_products,lawn_products' } });
+    expect(PestRecap.buildRecapContext.mock.calls[0][2]).toEqual({ includeCommonProducts: true, productColumns: expect.arrayContaining(['target_pests', 'hrac_group', 'use_site_rates']) });
+    expect(Object.keys(both.body.products[0])).toEqual(expect.arrayContaining(['dial_rates', 'spot_water', 'treats']));
+    await invoke('get', CONTEXT_PATH, { params, query: { include: 'common_products' } });
+    expect(PestRecap.buildRecapContext.mock.calls[1][2]).toEqual({ includeCommonProducts: true });
   });
 
   test('a refused context carries no wrapUp, and a technician cannot read another technician\'s visit', async () => {

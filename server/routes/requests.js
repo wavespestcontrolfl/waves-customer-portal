@@ -5,6 +5,8 @@ const rateLimit = require('express-rate-limit');
 const db = require('../models/db');
 const { authenticate, authenticateAllowInactive, isCancelledCustomerRow } = require('../middleware/auth');
 const logger = require('../services/logger');
+// Fire ants the lawn plan covers book as the lawn re-service, whichever box the customer picked (owner 2027-01-01).
+const { laneForFireAntReport } = require('../services/reservice-scheduler');
 const { raiseAdminAlert, cutAtWord, firstSentence, MAX_HEADLINE_CHARS, MAX_WHY_CHARS } = require('../services/admin-alert-compose');
 const { sendCustomerMessage } = require('../services/messaging/send-customer-message');
 // A non-GSM first name (Á) would flip the whole confirmation text to UCS-2
@@ -644,8 +646,8 @@ router.post('/', authenticateAllowInactive, createLimiter, rejectContactCancella
       try {
         const { reserviceStreamlineAccess } = require('../services/reservice-link');
         const access = await reserviceStreamlineAccess(req.customer.id);
-        const lane = category === 'pest_issue' ? 'pest' : 'lawn';
-        if (access && access.lanes.includes(lane)) {
+        const reportText = `${cleanSubject}. ${cleanDescription}. ${locationOnProperty}`.replace(/_/g, ' ');
+        if (access && access.lanes.includes(laneForFireAntReport(reportText, category === 'pest_issue' ? 'pest' : 'lawn', access.lanes))) {
           return res.status(409).json({
             error: 'Good news — this is covered by your plan. Book your free re-service from the Schedule tab (or the link in your service texts) and it goes straight on the calendar.',
             code: 'use_reservice_picker',

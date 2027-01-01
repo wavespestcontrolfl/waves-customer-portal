@@ -27,6 +27,7 @@ const REVIEWED_PII_TOOL_NAMES = new Set([
   'add_customer',
   'book_visit',
   'cancel_my_visit',
+  'change_linked_visits',
   'change_visit_price',
   'take_visit_payment',
   'remember_customer_decision',

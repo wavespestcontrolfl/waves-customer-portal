@@ -6,10 +6,11 @@ const FLICK_PX_PER_MS = 0.4;
 // An iPhone's own back swipe starts at the edge of the screen.
 const EDGE_PX = 20;
 
-// A row that slides sideways, and a field, keep their own touch.
+// A row that slides sideways, and a field, keep their own touch. A part of such a row marked `data-page-swipe` gives it to the page.
 function keepsItsTouch(target, box) {
   if (target.closest('input, textarea, select, [contenteditable="true"]')) return true;
   for (let el = target; el && el !== box; el = el.parentElement) {
+    if (el.hasAttribute('data-page-swipe')) return false;
     if (el.scrollWidth > el.clientWidth && /auto|scroll/.test(getComputedStyle(el).overflowX)) return true;
   }
   return false;

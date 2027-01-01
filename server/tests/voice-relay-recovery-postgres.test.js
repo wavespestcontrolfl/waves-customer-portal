@@ -25,6 +25,8 @@ jest.mock('../models/db', () => {
 });
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/reservice-scheduler', () => ({
+  RESERVICE_FIRE_ANT_RE: jest.requireActual('../services/reservice-scheduler').RESERVICE_FIRE_ANT_RE,
+  laneForFireAntReport: jest.requireActual('../services/reservice-scheduler').laneForFireAntReport,
   openReserviceCallbacks: jest.fn(async () => ({})), reserviceLanesForCustomer: jest.fn(async () => ['pest']),
   RESERVICE_LANES: { pest: { serviceKey: 'pest_reservice' } }, openCallbackExistsForLane: jest.fn(async () => false),
 }));
