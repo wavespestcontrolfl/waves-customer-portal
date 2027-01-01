@@ -11,3 +11,6 @@ The Invoices page of one customer gains **Invoice**, and a bill's More list gain
 - **The office keeps** AI writing (it costs money), asking for a review from the form, and any bill a third party pays, one held for
   review, annual prepay, a bill with a card payment under way, and a bill whose lines hold something the form does not show.
 - A bill that came from an accepted estimate keeps its link to that estimate when a technician edits it. They do not see that note.
+- A line on a bill for another home stays as it is: a technician cannot change it or put a new charge on that home.
+- A send set for later goes out at its time even if the customer has moved to another technician: it is the business's bill. The
+  sender checks again who pays, a dispute, a hold and what is still owed.

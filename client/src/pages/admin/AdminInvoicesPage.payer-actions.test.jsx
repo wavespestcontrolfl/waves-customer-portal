@@ -5,7 +5,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage from "./AdminInvoicesPage";
 import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -161,6 +161,14 @@ describe("invoice row bar", () => {
     const calls = () => fetch.mock.calls.map(([url]) => new URL(String(url), "http://localhost").pathname);
     beforeEach(() => localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture-user", role: "technician", canManageBilling: true })));
 
+    // What the new-invoice form reads.
+    const answerForm = () => {
+      const real = fetch.getMockImplementation();
+      fetch.mockImplementation(async (input, options) => (String(input).includes(`/admin/customers/${customer.id}?view=booking`)
+        ? response({ customer: { id: customer.id, firstName: "Avery", lastName: "Example", phone: customer.phone, tier: null, propertyType: "residential" } })
+        : String(input).endsWith("/schedule/services-dropdown") ? response({ groups: [{ category: "mosquito", items: [{ id: "s1", name: "Mosquito treatment", base_price: 45, serviceKey: "mosquito", serviceCategory: "mosquito" }] }] }) : real(input, options)));
+    };
+
     // Linked, and not in the list itself.
     it.each([["their customer", customer.id, true], ["somebody else", "someone-else", false]])("opens a linked invoice of %s: %s", async (_, customerId, opens) => {
       rows = [{ ...baseInvoice, customer_id: customerId }];
@@ -214,10 +222,7 @@ describe("invoice row bar", () => {
     });
 
     it("starts a new invoice for the customer on the page, who cannot be changed, without AI writing or a review request", async () => {
-      const real = fetch.getMockImplementation();
-      fetch.mockImplementation(async (input, options) => (String(input).includes(`/admin/customers/${customer.id}?view=booking`)
-        ? response({ customer: { id: customer.id, firstName: "Avery", lastName: "Example", phone: customer.phone, tier: null, propertyType: "residential" } })
-        : String(input).endsWith("/schedule/services-dropdown") ? response({ groups: [{ category: "mosquito", items: [{ id: "s1", name: "Mosquito treatment", base_price: 45, serviceKey: "mosquito", serviceCategory: "mosquito" }] }] }) : real(input, options)));
+      answerForm();
       rows = [baseInvoice];
       render(<MemoryRouter initialEntries={[THEIRS]}><AdminInvoicesPage /></MemoryRouter>);
       fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
@@ -245,15 +250,24 @@ describe("invoice row bar", () => {
 
     it("asks before another customer's page closes an invoice that is not saved", async () => {
       const asked = vi.spyOn(window, "confirm").mockReturnValue(false);
-      render(<MemoryRouter initialEntries={[THEIRS]}><Link to="/admin/invoices?customerId=someone-else">Next customer</Link><Link to={`${THEIRS}&status=paid`}>Same customer</Link><AdminInvoicesPage /></MemoryRouter>);
-      fireEvent.click(await screen.findByRole("button", { name: "Invoice" }));
-      fireEvent.change(await screen.findByLabelText("Price ($)"), { target: { value: "45" } });
-      fireEvent.click(screen.getByText("Same customer"));
-      expect(asked).not.toHaveBeenCalled();
-      fireEvent.click(screen.getByText("Next customer"));
-      expect(asked).toHaveBeenCalledTimes(1);
-      expect(screen.getByLabelText("Price ($)")).toHaveValue(45);
-      asked.mockRestore();
+      window.history.replaceState(null, "", THEIRS);
+      answerForm();
+      try {
+        render(<BrowserRouter><Link to="/admin/invoices?customerId=someone-else">Next customer</Link><Link to={`${THEIRS}&from=bell`}>Same customer</Link><AdminInvoicesPage /></BrowserRouter>);
+        fireEvent.click(await screen.findByRole("button", { name: "Invoice" }));
+        fireEvent.change(await screen.findByLabelText("Service"), { target: { value: "Ant treatment" } });
+        // The form counts as unsaved work once it has loaded.
+        await waitFor(() => expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false));
+        fireEvent.click(screen.getByText("Same customer"));
+        expect(asked).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText("Next customer"));
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(window.location.search).toMatch(/from=bell/);
+        expect(screen.getByLabelText("Service")).toHaveValue("Ant treatment");
+      } finally {
+        window.history.replaceState(null, "", "/");
+        asked.mockRestore();
+      }
     });
 
     it("needs a customer: without one it opens Customers", async () => {
