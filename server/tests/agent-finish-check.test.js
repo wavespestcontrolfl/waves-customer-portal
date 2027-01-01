@@ -32,6 +32,7 @@ test.each([
   "Everything you asked for is now live.",
   "That's everything.",
   'You’re all set.',
+  'Finished, safe to archive. I checked both things you asked for.',
 ])('"%s" is a claim', (message) => expect(claimsNothingLeft(message)).toBe(true));
 
 test.each([
@@ -40,6 +41,7 @@ test.each([
   'Not all five. Three are covered, one is mostly covered, and one we haven’t done.',
   'The fix is merged. Two items are still open.',
   'Nothing is texted to customers.',
+  'This chat is not safe to archive yet: one question waits on you.',
   undefined,
 ])('"%s" is not a claim', (message) => expect(claimsNothingLeft(message)).toBe(false));
 
