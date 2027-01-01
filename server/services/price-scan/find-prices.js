@@ -14,6 +14,7 @@ const {
 const { extractCountToken, packAmount, quantityToOz } = require('./extract');
 const { SOURCE } = require('./keep-prices');
 const { newestByItem } = require('./price-watch');
+const { GOOGLE, loadKnownSellers } = require('./google-sellers');
 const { isUnavailable } = require('./compare');
 const { listEntry } = require('./my-list');
 const { packageMeasure } = require('../product-costing');
@@ -271,13 +272,13 @@ function rankOffers(product, { products, prices, generics, items, now, score = r
 
 async function pricesFor(product, catalog, { conn, now, scoreVendorRows }) {
   const { products } = catalog;
-  const [prices, generics, { items }] = await Promise.all([loadAllPrices(catalog, { conn, now }), loadGenerics(conn), loadItems({ conn, now, scoreVendorRows, eachSize: true })]);
+  const [isKnownSeller, prices, generics, { items }] = await Promise.all([loadKnownSellers(conn), loadAllPrices(catalog, { conn, now }), loadGenerics(conn), loadItems({ conn, now, scoreVendorRows, eachSize: true })]);
   const { offers: ranked, byId, brands, roots } = rankOffers(product, { products, prices, generics, items, now, score: scoreVendorRows });
   const related = generics.filter((g) => g.active && !g.former_name && roots.some((root) => root.id === g.product_id));
   const family = new Set([...roots, ...products.filter((p) => related.some((g) => isGenericProduct(p, g)))].map((p) => p.id));
   const paid = items.filter((item) => family.has(item.productId)).map(paidFor);
   const { programs } = await loadRebates({ conn, now });
-  const offers = ranked.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid), rebate: afterRebate(offer, programs) }));
+  const offers = ranked.map((offer) => ({ ...offer, lessThanPaid: lessThanPaid(offer, paid), rebate: afterRebate(offer, programs), sellerKnown: offer.store === GOOGLE && isKnownSeller(offer.seller) }));
   const deals = await dealsForProduct({
     names: [...new Set([product.name, ...offers.map((offer) => offer.name)])].filter(Boolean), stores: [...new Set(offers.map((offer) => offer.store))],
   }, { conn, now });

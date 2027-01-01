@@ -7,6 +7,8 @@ import RescheduleConfirmModal from './RescheduleConfirmModal';
 import { SERIES_ACK_REQUIRED } from './seriesMove';
 import { useSlotConflicts } from './useSlotConflicts';
 
+// The linked-jobs read has its own tests (RescheduleConfirmModal.linked.test.jsx): no linked job here.
+vi.mock('./linkedJobs', async (original) => ({ ...await original(), useLinkedJobs: () => ({ together: null }) }));
 // The advisory hooks fetch on their own — keep them quiet so the only
 // network traffic under test is the series-move preview.
 vi.mock('./useSlotConflicts', () => ({ useSlotConflicts: vi.fn(() => ({ conflicts: [] })) }));

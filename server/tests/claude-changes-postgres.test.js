@@ -1045,7 +1045,10 @@ suite('a change Claude asks for', () => {
     };
     beforeEach(async () => {
       // The job's day is kept three days away, so no planned run comes due while a test looks 30 minutes ahead.
-      const [job] = require('../services/claude-jobs').JOBS;
+      // One job is enough here, so the others are taken off the list.
+      const { JOBS } = require('../services/claude-jobs');
+      JOBS.splice(1);
+      const [job] = JOBS;
       job.weekday = (new Date().getUTCDay() + 3) % 7;
       await db('agent_checks').where({ technician_id: owner }).del();
       Object.assign(process.env, { CLAUDE_JOBS_TASK_1: 'trig_one', CLAUDE_JOBS_KEY_1: 'key-one', CLAUDE_JOBS_TASK_2: 'trig_two', CLAUDE_JOBS_KEY_2: 'key-two' });

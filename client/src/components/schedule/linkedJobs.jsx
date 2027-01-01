@@ -28,15 +28,16 @@ export function shownSlot({ scheduledDate, windowStart }) {
 // The jobs linked with this visit that may go with it (`path`: cancel-together or move-together). `checking` until the server
 // answered: nothing is saved before the window can say there is another job. `recheck` after a refusal. `moved`: the opened job is no
 // longer where this window shows it, or the jobs are no longer linked. `shown`: its day and start on
-// screen, "2027-01-04 08:00". `hold`: either one, so a move window saves nothing.
+// screen, "2027-01-04 08:00". `hold`: either one, so a move window saves nothing. No `path`: this save takes one job, nothing is asked.
 export function useLinkedJobs(serviceId, path, shown = null) {
   const [turn, setTurn] = useState(0);
-  const [found, setFound] = useState({ checking: true });
+  const [found, setFound] = useState({ checking: Boolean(path) });
   const shownAt = useRef(shown);
   const changed = useRef(false); // a save was refused because the jobs changed: only the same slot again lets this window save
   useEffect(() => {
     let live = true;
-    setFound({ checking: true });
+    setFound({ checking: Boolean(path) });
+    if (!path) return undefined;
     adminFetch(`/admin/dispatch/${serviceId}/${path}`)
       .then(async (r) => { if (!r.ok) throw new Error('failed'); return (await r.json()).together || null; })
       .then((together) => {
@@ -56,10 +57,10 @@ export function useLinkedJobs(serviceId, path, shown = null) {
   return { ...found, hold: Boolean(found.checking || found.moved), recheck, refused };
 }
 
-// Saves a move: every job the window listed when `body` carries their `stamp`, else `alone()`, the window's own request for this
-// visit. Answers what the server saved; throws its reason, with `code`, when nothing moved.
+// Saves a move: every job the window listed when `body` carries their `stamp`, else `alone(body)`, the window's own request for
+// this visit. Answers what the server saved; throws its reason, with `code`, when nothing moved.
 export async function saveMove(serviceId, body, alone) {
-  if (!body.stamp) return alone();
+  if (!body.stamp) return alone(body);
   const r = await adminFetch(`/admin/dispatch/${serviceId}/move-together`, { method: 'POST', body });
   const json = await r.json().catch(() => ({}));
   if (!r.ok) throw Object.assign(new Error(requestReason(json?.error, r.status, 'POST')), { code: json?.code });
@@ -87,6 +88,9 @@ export function LinkedMoveLines({ linked, serviceId, newDay }) {
     </div>
   );
 }
+
+/** The footer both move windows share: the two choices, one under the other, when a job is linked. */
+export const linkedFooter = (linked) => (linked?.together ? '!grid grid-cols-1' : undefined);
 
 export function LinkedMoveButtons({ together, serviceId, disabled, onBoth, onOne }) {
   const count = together.jobs.length;

@@ -6,3 +6,4 @@ Owner 2026-12-30: "Yes" to the linked visits plan. The Reschedule window names t
 - "Both" is these visits only. When the date changes and one belongs to a plan, one line says its later visits stay. "Only this one" keeps today's rule, where a plan's later visits move along and the window asks first.
 - One moved text names them all.
 - Office and technician use the same window. A technician sees "both" only when every job is theirs.
+- Dragging a job on the calendar (day, week, month) asks the same, in the drag's own window. A drag to a new time on another technician takes every job the first one's technician has. Another technician at the same hour stays one job, as before.

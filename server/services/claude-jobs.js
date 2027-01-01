@@ -25,9 +25,21 @@ const ACCOUNTS = [1, 2];
 const NOT_STARTED = 'Neither Claude account started this job. Retry, or check that both accounts have usage left.';
 const NOT_FINISHED = 'It started but sent no report by its deadline. Open its chat to see where it is.';
 
-// `id` names its page, docs/claude-jobs/<id>.md. `weekday` counts from Sunday, 0. `hours` is how long it may take.
+// `id` names its page, docs/claude-jobs/<id>.md. `weekday` counts from Sunday, 0; without one the job is daily.
+// `time` is Eastern. `hours` is how long it may take, for a daily job less than 24: a run still at work stops the next one.
 const JOBS = [
   { id: 'weekly-flaky-tests', title: 'Weekly flaky test fixes', weekday: 6, time: '01:23', hours: 12 },
+  { id: 'docs-daily-check', title: 'Docs: daily check', time: '04:45', hours: 6 },
+  { id: 'late-checks', title: 'Late checks: each morning', time: '04:52', hours: 3 },
+  { id: 'morning-list', title: 'Morning list: waiting on you', time: '06:38', hours: 2 },
+  { id: 'weekly-ai-mistakes', title: 'Weekly fixes for repeated AI mistakes', weekday: 0, time: '05:23', hours: 12 },
+  { id: 'weekly-agent-health', title: 'Weekly: full agent health check', weekday: 1, time: '05:34', hours: 3 },
+  { id: 'docs-monday-score', title: 'Docs: Monday score', weekday: 1, time: '06:44', hours: 2 },
+  { id: 'weekly-unused-code', title: 'Weekly cleanup of unused code', weekday: 2, time: '02:17', hours: 12 },
+  { id: 'docs-weekly-area', title: 'Docs: weekly deep check of one area', weekday: 3, time: '03:40', hours: 6 },
+  { id: 'weekly-code-sweep', title: 'Weekly code sweep', weekday: 4, time: '02:30', hours: 8 },
+  { id: 'weekly-site-sweep', title: 'Weekly site sweep', weekday: 4, time: '03:30', hours: 8 },
+  { id: 'weekly-sweep-fixes', title: 'Weekly fixer for sweep findings', weekday: 4, time: '05:12', hours: 12 },
 ];
 
 function account(number) {
@@ -40,7 +52,8 @@ function nextRun(job, now) {
   for (let ahead = 0; ahead <= 7; ahead += 1) {
     const day = etDateString(addETDays(now, ahead));
     const at = parseETDateTime(`${day}T${job.time}`);
-    if (new Date(`${day}T12:00:00Z`).getUTCDay() === job.weekday && at > now) return at;
+    const rightDay = job.weekday === undefined || new Date(`${day}T12:00:00Z`).getUTCDay() === job.weekday;
+    if (rightDay && at > now) return at;
   }
   throw new Error(`no next run for ${job.id}`);
 }

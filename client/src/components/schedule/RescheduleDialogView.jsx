@@ -19,7 +19,7 @@ import { formatETDateOnly } from "../../lib/timezone";
 import AvailabilityStrip, { stripCoversRouteWarning } from "./AvailabilityStrip";
 import SlotConflictNotice from "./SlotConflictNotice";
 import { seriesMoveSummary } from "./seriesMove";
-import { LinkedMoveButtons, LinkedMoveLines } from "./linkedJobs";
+import { LinkedMoveButtons, LinkedMoveLines, linkedFooter } from "./linkedJobs";
 import { toldBadgeText } from "./dayOnlyPromise";
 import MoveNotificationSection from "./TimePromiseChoice";
 
@@ -171,7 +171,7 @@ export default function RescheduleDialogView({
               disabled={isMoveDisabled(timePromise, sending)} onMove={confirmSeriesMove} onBack={clearSeriesConfirm} />
           )}
         </DialogBody>
-        <DialogFooter className={linked?.together ? "!grid grid-cols-1" : undefined}>
+        <DialogFooter className={linkedFooter(linked)}>
           {!linked?.together && cancel}
           {linked?.together
             ? <LinkedMoveButtons together={linked.together} serviceId={service.id} disabled={blocked} onBoth={handleMoveBoth} onOne={handleManualReschedule} />

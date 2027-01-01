@@ -245,6 +245,14 @@ describe('TimeGridDay drag-drop confirm: a tapped time', () => {
     await modal.props.onConfirm({ notificationType: 'none', lockFields: { customerAskedTime: true }, scope: 'this_only', target });
   });
 
+  it('"both" sends the new technician with the one save for all linked jobs', async () => {
+    await dropOnBlair();
+    await act(async () => { await modal.props.onConfirm({ notificationType: 'none', scope: 'this_only', stamp: 's' }); });
+    expect(writes).toHaveLength(1);
+    expect(writes[0].url).toContain('/admin/dispatch/svc-1/move-together');
+    expect(writes[0].body).toMatchObject({ stamp: 's', newDate: '2026-07-15', newWindow: expect.stringMatching(/^09:00-/), technicianId: 'tech-2' });
+  });
+
   it('moves the visit to the tapped day and hour, on the dropped technician', async () => {
     await dropOnBlair();
     await confirm({ date: '2026-07-17', window: '13:00-14:00' });

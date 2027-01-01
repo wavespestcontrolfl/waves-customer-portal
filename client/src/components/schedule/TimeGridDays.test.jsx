@@ -216,6 +216,26 @@ describe('TimeGridDays committed move followed by a failed week read', () => {
     expect(screen.getByText('Synthetic Customer')).toBeInTheDocument();
   });
 
+  it('"both" saves the linked jobs together, and a refusal because they changed reads the week again', async () => {
+    const posts = [];
+    let gets = 0;
+    fetch.mockImplementation(async (url, opts = {}) => {
+      if (opts.method === 'POST') { posts.push([url, JSON.parse(opts.body)]); return { ok: false, status: 409, json: async () => ({ error: 'These jobs changed.', code: 'jobs_changed' }) }; }
+      gets += 1;
+      return response(payload([[service], []]));
+    });
+    render(<TimeGridDays date="2026-11-02" dayCount={7} />);
+    await screen.findByText('Synthetic Customer');
+    await act(async () => dnd.props.onDragEnd({
+      active: { data: { current: { service } } },
+      over: { data: { current: { date: '2026-11-03', slotMin: 600 } } },
+    }));
+    await act(async () => { await modal.props.onConfirm({ notificationType: 'none', scope: 'this_only', stamp: 's' }); });
+    expect(posts).toEqual([[expect.stringContaining('/move-together'), expect.objectContaining({ stamp: 's', newDate: '2026-11-03' })]]);
+    await waitFor(() => expect(gets).toBe(2));
+    expect(modal.props.open).toBe(false);
+  });
+
   it('keeps the notice up when the retry also fails', async () => {
     let gets = 0;
     fetch.mockImplementation(async (url, opts = {}) => {
