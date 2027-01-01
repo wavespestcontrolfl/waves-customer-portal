@@ -25,7 +25,7 @@ describe("invoiceSlides", () => {
     expect(said(bucket("2026-11-01", "2026-11-30", 2, 1), bucket("2026-12-01", "2026-12-26", 8, 2))).toBe("Invoices take 6 days to get paid");
     expect(said(bucket("2026-11-01", "2026-11-30", 0.2, 20), bucket("2026-12-01", "2026-12-26", 1.1, 20))).toBe("Invoices take 1 day to get paid, up from 0");
     expect(said(bucket("2026-12-01", "2026-12-26", 0.2, 20))).toBe("Invoices take under a day to get paid");
-    expect(said(bucket("2026-12-01", "2026-12-26", null, 0))).toBe("No invoices paid yet");
+    expect(said(bucket("2026-12-01", "2026-12-26", null, 0))).toBe("No sent invoices were paid in this time");
   });
 
   it("says so when it is not read yet, or cannot be", () => {
