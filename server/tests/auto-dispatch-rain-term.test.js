@@ -187,7 +187,7 @@ describe('per-visit verdict', () => {
     const state = await allWet();
     const service = visit();
     const guard = flexGuard(service);
-    // 11-30 lands only under the 73-hour floor; 12-02 lands under both. A slot with another technician is ignored.
+    // 11-30 lands under both floors and is the nearest dry day. A slot with another technician is ignored.
     candidateSlots.findValidCandidateSlots.mockResolvedValue({
       candidates: [cand('2026-11-30'), cand('2026-12-02'), cand('2026-11-30', 't2'), cand('2026-12-01')],
     });
@@ -200,7 +200,7 @@ describe('per-visit verdict', () => {
       mode: 'shadow', area: 'sarasota', lead_days: 3, would_move: true, would_move_73h: true, reason: 'drier_date_found',
     });
     expect(row.current).toMatchObject({ date: VISIT_DATE, wetness: 1, score: 1 });
-    expect(row.best_5day).toMatchObject({ date: '2026-12-02', wetness: 0 });
+    expect(row.best_5day).toMatchObject({ date: '2026-11-30', wetness: 0 });
     expect(row.best_73h).toMatchObject({ date: '2026-11-30', wetness: 0 });
     // The rest of the audit is as the run left it.
     expect(evalResult.audit.constraints.lock_boundary).toBe('2026-11-28');
@@ -208,10 +208,10 @@ describe('per-visit verdict', () => {
   });
 
   test('a date only the 73-hour floor allows: would_move stays false', async () => {
-    const state = await allWet();
-    const service = visit();
+    const state = await stateWith(async () => hoursFor({ '2026-11-29': 10, '2026-11-30': 90, '2026-12-01': 85, '2026-12-02': 10 }));
+    const service = visit({ scheduled_date: '2026-11-30' });
     const guard = flexGuard(service);
-    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-30')] });
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-29')] });
     const evalResult = freshEval();
     await rainTerm.note(state, {
       service, prefs: {}, ctx: {}, guard, evalResult, run,
@@ -220,7 +220,7 @@ describe('per-visit verdict', () => {
     expect(row).toMatchObject({
       would_move: false, would_move_73h: true, best_5day: null, reason: 'drier_date_only_with_73h_floor',
     });
-    expect(row.best_73h.date).toBe('2026-11-30');
+    expect(row.best_73h.date).toBe('2026-11-29');
     expect(state.counts.would_move_73h_only).toBe(1);
   });
 
@@ -236,8 +236,8 @@ describe('per-visit verdict', () => {
   });
 
   test('the drier-date search runs with the arrival search on, no road reader, and the run ctx untouched', async () => {
-    const state = await allWet();
-    const service = visit();
+    const state = await stateWith(async () => hoursFor({ '2026-11-29': 10, '2026-11-30': 90, '2026-12-01': 85, '2026-12-02': 10 }));
+    const service = visit({ scheduled_date: '2026-11-30' });
     const guard = flexGuard(service);
     const ctx = { arrivalSearch: false, roadTravel: { lookup: jest.fn() }, tierWindow: guard.window, tierMeta: guard.meta };
     candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [] });
@@ -249,9 +249,10 @@ describe('per-visit verdict', () => {
     expect(prefsArg).toEqual({ p: 1 });
     expect(searchCtx.arrivalSearch).toBe(true);
     expect(searchCtx.roadTravel).toBeNull();
-    // The 73-hour window starts before the run's own 5-day window does.
+    // The 73-hour window starts before the run's own 4-day window does.
     expect(searchCtx.tierWindow.dateTo).toBe(guard.window.dateTo);
-    expect((searchCtx.tierWindow.dayMoveFrom || searchCtx.tierWindow.dateFrom) < guard.window.dayMoveFrom).toBe(true);
+    expect(searchCtx.tierWindow.dateFrom).toBe('2026-11-29');
+    expect(guard.window.dateFrom).toBe('2026-11-30');
     expect(ctx.arrivalSearch).toBe(false);
     expect(ctx.roadTravel).not.toBeNull();
     expect(ctx.tierWindow).toBe(guard.window);
@@ -376,21 +377,21 @@ describe('review fixes (Codex pre-push)', () => {
   });
 
   test('the writer\'s occupancy probe vets the slot: a taken slot is skipped, an unreadable probe leaves a candidate only', async () => {
-    const state = await allWet();
+    const state = await stateWith(async () => hoursFor({ '2026-11-29': 10, '2026-11-30': 90, '2026-12-01': 85, '2026-12-02': 10 }));
     const probe = candidateSlots._internals.filterAndScoreSharedModelCandidates;
-    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-30'), cand('2026-12-02')] });
-    // 12-02 is taken: the 5-day answer is none, and the 73-hour answer is the 11-30 slot.
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-29'), cand('2026-12-02')] });
+    // 12-02 is taken: the 4-day answer is none, and the 73-hour answer is the 11-29 slot.
     probe.mockImplementation(async (_svc, _geo, slots) => slots.filter((slot) => slot.date !== '2026-12-02'));
-    const taken = await noteVisit(state, visit());
+    const taken = await noteVisit(state, visit({ scheduled_date: '2026-11-30' }));
     expect(taken.best_5day).toBeNull();
-    expect(taken.best_73h).toMatchObject({ date: '2026-11-30' });
+    expect(taken.best_73h).toMatchObject({ date: '2026-11-29' });
     const [asked, , slotsAsked, , drops] = probe.mock.calls[0];
     expect(asked.id).toBe('v1');
     expect(slotsAsked).toEqual([expect.objectContaining({ date: '2026-12-02' })]);
     expect(drops).toBeNull();
     // An unreadable probe: unverified, nothing would move, the slot is kept as a candidate.
     probe.mockRejectedValue(new Error('probe read failed'));
-    const unread = await noteVisit(state, visit());
+    const unread = await noteVisit(state, visit({ scheduled_date: '2026-11-30' }));
     expect(unread).toMatchObject({
       would_move: false, would_move_73h: false, best_5day: null, best_73h: null, reason: 'occupancy_unverified', candidate: { floor: '5day', date: '2026-12-02' },
     });
@@ -399,7 +400,7 @@ describe('review fixes (Codex pre-push)', () => {
     process.env.GATE_AUTO_DISPATCH_SHARED_MODEL = 'true';
     try {
       expect(gates.autoDispatchSharedModelLive()).toBe(true);
-      expect((await noteVisit(state, visit())).would_move).toBe(true);
+      expect((await noteVisit(state, visit({ scheduled_date: '2026-11-30' }))).would_move).toBe(true);
       expect(probe).not.toHaveBeenCalled();
     } finally {
       delete process.env.GATE_AUTO_DISPATCH_SHARED_MODEL;
@@ -436,7 +437,7 @@ describe('review fixes (Codex pre-push)', () => {
     const row = await noteVisit(state, visit({ visit_id: 'vis1' }));
     expect(row).toMatchObject({
       would_move: false, would_move_73h: false, best_5day: null, best_73h: null, reason: 'grouped_unverified',
-      candidate: { floor: '5day', date: '2026-12-02', start_time: '09:00' },
+      candidate: { floor: '5day', date: '2026-11-30', start_time: '09:00' },
     });
     // A visit with a visit_id and no other live member is ungrouped: answered as before.
     groupedDb(undefined);
@@ -503,7 +504,6 @@ describe('review fixes (Codex pre-push)', () => {
 });
 
 describe('per-floor uncertainty and Sunday last', () => {
-  const allWet = async () => stateWith(async () => hoursFor({ ...WET_DAYS, '2026-12-03': 10 }));
   const noteVisit = async (state, service = visit()) => {
     const evalResult = freshEval();
     await rainTerm.note(state, {
@@ -512,32 +512,34 @@ describe('per-floor uncertainty and Sunday last', () => {
     return evalResult.audit.constraints.rain_term;
   };
 
-  test('the 73-hour-only count needs a verified "no slot" on the 5-day floor; any doubt is uncertain', async () => {
-    const state = await allWet();
+  test('the 73-hour-only count needs a verified "no slot" on the 4-day floor; any doubt is uncertain', async () => {
+    const state = await stateWith(async () => hoursFor({ '2026-11-29': 10, '2026-11-30': 90, '2026-12-01': 85, '2026-12-02': 10 }));
     const probe = candidateSlots._internals.filterAndScoreSharedModelCandidates;
-    // Verified none: only an 11-30 slot exists (it lands under 73 hours only).
-    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-30')] });
-    const clean = await noteVisit(state);
+    // Verified none: only an 11-29 slot exists (it lands under 73 hours only).
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-29')] });
+    const clean = await noteVisit(state, visit({ scheduled_date: '2026-11-30' }));
     expect(clean).toMatchObject({ status_5day: 'none', status_73h: 'found', reason: 'drier_date_only_with_73h_floor' });
     expect(state.counts.would_move_73h_only).toBe(1);
     expect(state.counts.uncertain).toBeUndefined();
-    // The 5-day slot cannot be vetted (probe unreadable) while 73 h has a verified slot: uncertain.
-    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02'), cand('2026-11-30')] });
+    // The weekday slot both floors rank first cannot be vetted (probe unreadable): neither floor has an answer.
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-12-02'), cand('2026-11-29')] });
     probe.mockImplementation(async (_svc, _geo, slots) => {
       if (slots[0].date === '2026-12-02') throw new Error('probe read failed');
       return slots;
     });
-    const unsure = await noteVisit(state);
-    expect(unsure).toMatchObject({ status_5day: 'unverified', status_73h: 'found', would_move: false, reason: 'drier_date_with_73h_floor_5day_uncertain' });
-    expect(state.counts.uncertain).toBe(1);
+    const unsure = await noteVisit(state, visit({ scheduled_date: '2026-11-30' }));
+    expect(unsure).toMatchObject({ status_5day: 'unverified', would_move: false, would_move_73h: false, reason: 'occupancy_unverified' });
+    expect(state.counts.uncertain).toBeUndefined();
     expect(state.counts.would_move_73h_only).toBe(1);
     probe.mockReset().mockImplementation(async (_svc, _geo, slots) => slots);
     // A capped list with only a 73-hour slot is uncertain too.
     candidateSlots.findValidCandidateSlots.mockResolvedValue({
-      candidates: [cand('2026-11-30'), ...Array.from({ length: 999 }, () => cand('2026-11-29', 't1'))],
+      candidates: [cand('2026-11-29'), ...Array.from({ length: 999 }, () => cand('2026-11-29', 't1'))],
     });
-    expect(await noteVisit(state)).toMatchObject({ status_5day: 'uncertain_capped', status_73h: 'found' });
-    expect(state.counts.uncertain).toBe(2);
+    expect(await noteVisit(state, visit({ scheduled_date: '2026-11-30' }))).toMatchObject({
+      status_5day: 'uncertain_capped', status_73h: 'found', would_move: false, reason: 'drier_date_with_73h_floor_5day_uncertain',
+    });
+    expect(state.counts.uncertain).toBe(1);
   });
 
   test('Sunday is last under each floor: a Monday-Saturday slot that clears the margin always ranks first', async () => {
@@ -971,37 +973,37 @@ describe('live mode (true)', () => {
     expect(helpers.applyMove.mock.calls[1][1].start_time).toBe('09:00');
   });
 
-  test('GATE_AUTO_DISPATCH_RAIN_TERM_73H enables landing on dry day 3-4 while default off keeps 5-day floor', async () => {
-    // TODAY is 2026-11-26 04:10 ET -> 2026-11-30 is 4 days out (inside 5-day floor, outside 73h floor)
-    const dryDay4Only = { ...WET_DAYS, '2026-12-02': 85, '2026-11-30': 10 };
+  test('GATE_AUTO_DISPATCH_RAIN_TERM_73H enables landing on dry day 3 while default off keeps the 4-day floor', async () => {
+    // TODAY is 2026-11-26 04:10 ET -> 2026-11-29 is 3 days out (inside 4-day floor, outside 73h floor)
+    const dryDay3Only = { ...WET_DAYS, '2026-11-30': 90, '2026-12-02': 85, '2026-11-29': 10 };
     process.env[ENV] = 'true';
-    const state4 = await rainTerm.start(run, { read: async () => hoursFor(dryDay4Only), readBackup: async () => null, readAlerts: async () => [] });
-    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-30', 't1', '10:00')] });
+    const state3 = await rainTerm.start(run, { read: async () => hoursFor(dryDay3Only), readBackup: async () => null, readAlerts: async () => [] });
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ candidates: [cand('2026-11-29', 't1', '10:00')] });
 
-    // Gate OFF: 5-day floor rejects day 4
+    // Gate OFF: 4-day floor rejects day 3
     delete process.env.GATE_AUTO_DISPATCH_RAIN_TERM_73H;
-    const vOff = visit({ id: 'v-73-off', scheduled_date: '2026-11-29' });
-    await rainTerm.note(state4, { service: vOff, prefs: {}, ctx: {}, guard: flexGuard(vOff), evalResult: freshEval(), run });
-    expect(rainTerm.hasLiveCandidate(state4, vOff)).toBe(false);
+    const vOff = visit({ id: 'v-73-off', scheduled_date: '2026-11-30' });
+    await rainTerm.note(state3, { service: vOff, prefs: {}, ctx: {}, guard: flexGuard(vOff), evalResult: freshEval(), run });
+    expect(rainTerm.hasLiveCandidate(state3, vOff)).toBe(false);
 
-    // Gate ON: 73h floor queues dry day 4 (73+ hours ahead)
+    // Gate ON: 73h floor queues dry day 3 (73+ hours ahead)
     process.env.GATE_AUTO_DISPATCH_RAIN_TERM_73H = 'true';
     try {
-      const vOn = visit({ id: 'v-73-on', scheduled_date: '2026-11-29' });
+      const vOn = visit({ id: 'v-73-on', scheduled_date: '2026-11-30' });
       const ev = freshEval();
-      await rainTerm.note(state4, { service: vOn, prefs: {}, ctx: {}, guard: flexGuard(vOn), evalResult: ev, run });
-      expect(rainTerm.hasLiveCandidate(state4, vOn)).toBe(true);
+      await rainTerm.note(state3, { service: vOn, prefs: {}, ctx: {}, guard: flexGuard(vOn), evalResult: ev, run });
+      expect(rainTerm.hasLiveCandidate(state3, vOn)).toBe(true);
       expect(ev.audit.constraints.rain_term.used_73h_floor).toBe(true);
-      const r = liveRun({ rainTerm: state4 });
+      const r = liveRun({ rainTerm: state3 });
       const helpers = liveHelpers();
       await rainTerm.applyLiveMoves(r, helpers);
       expect(helpers.applyMove).toHaveBeenCalledTimes(1);
       expect(helpers.applyMove.mock.calls[0][0].use73h).toBe(true);
-      expect(helpers.applyMove.mock.calls[0][1].date).toBe('2026-11-30');
+      expect(helpers.applyMove.mock.calls[0][1].date).toBe('2026-11-29');
       expect(helpers.logDecision).toHaveBeenCalledWith('run-live-1', expect.objectContaining({
         reason_code: 'RAIN_TERM_MOVED',
         constraints: expect.objectContaining({
-          rain_term: expect.objectContaining({ wet_date: '2026-11-29', dry_date: '2026-11-30' }),
+          rain_term: expect.objectContaining({ wet_date: '2026-11-30', dry_date: '2026-11-29' }),
         }),
       }));
       expect(helpers.logDecision.mock.calls[0][1].routeMetrics).toBeUndefined();

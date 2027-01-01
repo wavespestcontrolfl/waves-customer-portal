@@ -1700,7 +1700,7 @@ function searchWindow(service, ctx) {
   let dateTo;
   if (ctx.tierWindow) {
     // ROUTE-TIERS (GATE_ROUTE_TIERS on): the orchestrator already intersected
-    // tier radius + drift budget + the >=5-days-out destination floor into one
+    // tier radius + drift budget + the >=4-days-out destination floor into one
     // window (route-tiers.tierMoveWindow); only the lookahead horizon still
     // caps it here. Absent tierWindow (gate off) the legacy math below runs
     // untouched — byte-for-byte the old candidate window.

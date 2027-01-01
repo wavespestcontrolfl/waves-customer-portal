@@ -115,7 +115,6 @@ function intrinsicProtectionReason(row) {
   if (visitHold.rowIsHeld(row)) return 'on_hold';
   if (row.auto_dispatch_locked === true || row.auto_dispatch_excluded === true) return 'staff_lock';
   if (eligibility.isMultiHourDedicatedBlock(row)) return 'multi_hour_block';
-  if (eligibility.isRecurringFirstVisit(row)) return 'recurring_first_visit';
   if (officeReviewPending(row)) return 'office_review_pending';
   return null;
 }
@@ -234,14 +233,22 @@ async function loadFreshRows(trx, ids) {
   }
 }
 
-function buildChangingEntries(requests, rowMap) {
+// A plan's first visit keeps its day, and only the same-day re-timers may change its hour, under the told rule every
+// other visit follows (owner 2027-01-01, "use the same rule"; it replaced the 2026-12-15 fixed hour).
+function firstVisitKeepsSlot(row, kind, initiatorClass) {
+  return eligibility.isRecurringFirstVisit(row)
+    && !(initiatorClass === 'same_day_tolerant' && kind === 'same_day_shift');
+}
+
+function buildChangingEntries(requests, rowMap, initiatorClass) {
   const changing = [];
   for (const req of requests) {
     const row = rowMap.get(String(req.id));
     if (!row) throw codedRefusal('missing', `Visit ${req.id} no longer exists`);
     const kind = classifySlotChange(row, req.date, req.windowStart);
     if (kind === 'unchanged') continue;
-    const intrinsic = intrinsicProtectionReason(row);
+    const intrinsic = intrinsicProtectionReason(row)
+      || (firstVisitKeepsSlot(row, kind, initiatorClass) ? 'recurring_first_visit' : null);
     if (intrinsic) throw codedRefusal(intrinsic, `Visit ${row.id} is protected from automated moves (${intrinsic})`);
     changing.push({ row, kind, toDate: dateOnlyString(req.date), toMin: hhmmToMinutes(req.windowStart) });
   }
@@ -263,7 +270,7 @@ async function assertAutomatedVisitMovesAllowed(trx, requests, { initiatedBy, no
 
   const ids = [...new Set(list.map((r) => r.id))];
   const rowMap = await loadFreshRows(trx, ids);
-  const changing = buildChangingEntries(list, rowMap);
+  const changing = buildChangingEntries(list, rowMap, initiatorClass);
   if (!changing.length) return { checked: true, changed: 0 };
 
   // Fable invariant: acquire per-customer comms lock FIRST so no reminder or

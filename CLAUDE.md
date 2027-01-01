@@ -1,38 +1,33 @@
 # CLAUDE.md — Waves Customer Portal
 
-Context for Claude Code sessions working on the waves-customer-portal monorepo.
-
 ## Dev Workflow
 
 - **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code. Then run `node scripts/ask-first.js <topic or file>`: it finds the rulings (newest first), merges and open PRs on it.
 - Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults). For advice, see [Advisors and Adam's Mac](#advisors-and-adams-mac-owner-2026-12-28).
 - **Before you say "live", "on" or "fixed"**, run `node scripts/live-check.js <PR number or GATE_NAME>` and use the words after SAY. Never name a release time.
 - **Finish the whole goal, and leave nothing out (owner 2026-12-30).** Before you say you are done, go through everything Adam asked in the chat, and each item on any list or picture he shared, not only your last PR. Do what he already said yes to. Tell him, without being asked, what is still open, what you chose not to do and why, and what waits on him. This adds no work he did not ask for (rules 1 and 2). `scripts/agent-finish-check.js` sends you back once if you say nothing is left.
+- **Never sit and wait, and never ask twice (owner 2027-01-01).** While Codex or the tests run on one PR, start the next step Adam already approved, without asking, on its own branch ([how](.claude/skills/waves-ship/SKILL.md#5-merge-and-verify)). Fix a finding on the waiting PR first. If the next step is not approved, ask once, and carry on with what is.
 - **Close a finished chat (owner 2027-01-01).** A chat is finished only when all he asked for is done or he dropped it; what it built is merged and checked live; no question waits on him; and nothing still runs, with no later check or scheduled task of this chat to come. Then write "Finished, safe to archive", say in one line what you checked, and ask once whether to archive, with the Archive button (`WrapUp`, `archive`) if you have it, or point to the chat's menu. If you used his Mac, first remind him to disconnect it. If anything is open, say what, and do not offer to archive. The tap is his: archive a chat yourself only when he asks.
-- **When you tell Adam you will check something later,** save it with `promise_check` and its answer with `answer_check` ([how](docs/claude-portal-access.md)). He does not reopen finished chats (owner 2026-12-30). A hook stops a one-time task that does not say `Check: <id>`. Set it once: change or delete it only if Adam asks.
+- **If you tell Adam you will check later,** save it with `promise_check` and its answer with `answer_check` ([how](docs/claude-portal-access.md)). He does not reopen finished chats (owner 2026-12-30). Set its task once: change or delete it only if Adam asks. Repeating jobs go on [the portal's list](docs/claude-jobs.md), not in one account.
 - **When Adam says "continue" some work,** read its note first (`find_notes`). Save yours with `save_note` after each finished step and before a turn ends with work left; mark it finished when done ([how](docs/claude-portal-access.md)). Either of his accounts can then carry it on.
-- Start the app only when the authorized task needs runtime verification.
-  Read-only audits and explanations do not require startup.
-- Before startup, verify the selected checkout, command hooks, database
-  environment, and integration side effects without printing credentials.
-  Follow `docs/development.md`: run `worktree:setup` and the relevant
-  `dev:doctor` preflight before managed startup. Frontend-only verification
-  uses `dev:managed-client` (or standalone `dev:client`). Full startup
-  requires a verified dedicated dev/preview database and isolated integrations.
-  Managed `dev` checks readiness without migrating; `dev:migrate` is explicit.
-- Diagnose task-relevant startup failures. Report unrelated failures and
-  continue independent authorized work; do not expand the task to fix them.
+- Start the app only when the task needs runtime verification, never for a
+  read-only audit or explanation. First check the checkout, command hooks,
+  database and integration side effects without printing credentials, and follow
+  `docs/development.md`: `worktree:setup`, then `dev:doctor`. Frontend only:
+  `dev:managed-client` (or `dev:client`). Full startup needs a verified dedicated
+  dev/preview database and isolated integrations. `dev` never migrates; `dev:migrate` does.
+- Diagnose startup failures that block the task. Report the others and carry on.
 - **Starting another chat:** give it this repository, or put [Adam's rules for any chat](docs/rules-for-any-chat.md) in its brief. A hook stops one with neither, but **hooks run only when the chat was opened inside this repo, or holds two repos in the `waves-portal-and-astro` cloud environment**. They are on if the chat's start-up notes include "SessionStart hook additional context: Read docs/whats-true-now.md". A notice that the repositories' hooks don't run can appear even then. No such note: check the brief yourself, and run `node scripts/agent-fresh-check.js start` when you begin and `node scripts/agent-fresh-check.js push` before each push. For portal or website code, also give it the `waves-portal-and-astro` cloud environment (`list_environments` has its id): a new chat otherwise takes this one's, and `Default` has no setup script.
 - **Two failed tries at one bug: start a fresh chat (owner 2026-12-30).** A failed try is a fix you ran that did not work. Stop fixing it here. Give the new chat the bug, the raw error, the branch and three lines on what you ruled out, and give Adam its link. The fix is then its job, not yours. If it fails twice too, it asks an advisor and tells Adam; no third chat.
 
 ## Project Overview
 
-Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties). Custom AI-native operations platform: React/Vite frontend + Express/Node.js backend + PostgreSQL, deployed on Railway.
+Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties). Custom AI-native operations platform.
 
 Three interfaces:
 - **Admin portal** (`/admin/*`) — owner/operator dashboard, full business management, and all new field technician UI
 - **Customer portal** (`/`) — customer-facing PWA (service tracking, payments, referrals)
-- **Tech portal** (`/tech/*`) — **deprecated** legacy field UI (owner 2026-10-02): do not build new features here; build new field UI in the admin portal (`/admin/*`)
+- **Tech portal** (`/tech/*`) — **deprecated** (owner 2026-10-02): build all new field UI in `/admin/*`
 
 ## Tech Stack
 
@@ -43,7 +38,7 @@ Three interfaces:
 
 ## Key Team Members
 
-- **Adam Benetti** — Owner-operator: primary admin user and field tech. Build new field UI in `/admin/*` for a multi-tech team (`docs/technician-provisioning-runbook.md`).
+- **Adam Benetti** — Owner-operator: primary admin user and field tech. Field UI is for a multi-tech team (`docs/technician-provisioning-runbook.md`).
 - **Virginia** — Office manager/CSR; uses Communications (`CommunicationsPageV2.jsx`) and Pipeline Leads (`LeadsTabs.jsx`) daily.
 
 ## Rules

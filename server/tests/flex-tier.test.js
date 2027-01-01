@@ -33,7 +33,7 @@ describe('constants match the approved policy', () => {
   test('±5 days, 73h freeze, shared destination floor', () => {
     expect(FLEX_TIER_RADIUS_DAYS).toBe(5);
     expect(FLEX_TIER_FREEZE_HOURS).toBe(73);
-    expect(MIN_DESTINATION_DAYS_OUT).toBe(5); // reused from route-tiers, not re-derived
+    expect(MIN_DESTINATION_DAYS_OUT).toBe(4); // reused from route-tiers, not re-derived
   });
 });
 
@@ -62,36 +62,36 @@ describe('flexTierMoveWindow — ±5 days ∩ destination floor ∩ occurrence g
   });
 
   test('same-day re-time always stays reachable, even when the destination floor would otherwise exclude it', () => {
-    // 4 days out: just past a 73h freeze in practice, but well inside the
-    // 5-day destination floor (today+5). Without the same-day carve-out the
+    // 3 days out: just past a 73h freeze in practice, but inside the
+    // 4-day destination floor (today+4). Without the same-day carve-out the
     // floor would push dateFrom PAST the visit's own current date.
-    const w = flexTierMoveWindow({ origDate: '2026-09-05', anchorDate: '2026-09-05', today, neighbors: {} });
-    expect(w.dateFrom).toBe('2026-09-05'); // clamped down to orig, not the floor (09-06)
-    expect(w.dateTo).toBe('2026-09-10'); // orig+5, unaffected
+    const w = flexTierMoveWindow({ origDate: '2026-09-04', anchorDate: '2026-09-04', today, neighbors: {} });
+    expect(w.dateFrom).toBe('2026-09-04'); // clamped down to orig, not the floor (09-05)
+    expect(w.dateTo).toBe('2026-09-09'); // orig+5, unaffected
   });
 
   test('below the floor, ONLY the current date is exempt — never the dates between it and the floor (Codex #4995 r3 P1)', () => {
-    // 3 days out (a late appointment just past the 73h freeze): the floor is
-    // 09-06, so 09-05 must not be a legal day move.
-    const w = flexTierMoveWindow({ origDate: '2026-09-04', anchorDate: '2026-09-04', today, neighbors: {} });
-    expect(w).toEqual({ dateFrom: '2026-09-04', dateTo: '2026-09-09', dayMoveFrom: '2026-09-06' });
-    expect(flexWindowAdmits(w, '2026-09-04', '2026-09-04')).toBe(true); // same-day re-time
-    expect(flexWindowAdmits(w, '2026-09-04', '2026-09-05')).toBe(false); // below the floor
-    expect(flexWindowAdmits(w, '2026-09-04', '2026-09-06')).toBe(true);
-    expect(flexWindowAdmits(w, '2026-09-04', '2026-09-09')).toBe(true);
-    expect(flexWindowAdmits(w, '2026-09-04', '2026-09-10')).toBe(false);
-    expect(flexWindowAdmits(null, '2026-09-04', '2026-09-04')).toBe(false);
+    // 2 days out (past the 25h night freeze): the floor is 09-05, so 09-04
+    // must not be a legal day move.
+    const w = flexTierMoveWindow({ origDate: '2026-09-03', anchorDate: '2026-09-03', today, neighbors: {} });
+    expect(w).toEqual({ dateFrom: '2026-09-03', dateTo: '2026-09-08', dayMoveFrom: '2026-09-05' });
+    expect(flexWindowAdmits(w, '2026-09-03', '2026-09-03')).toBe(true); // same-day re-time
+    expect(flexWindowAdmits(w, '2026-09-03', '2026-09-04')).toBe(false); // below the floor
+    expect(flexWindowAdmits(w, '2026-09-03', '2026-09-05')).toBe(true);
+    expect(flexWindowAdmits(w, '2026-09-03', '2026-09-08')).toBe(true);
+    expect(flexWindowAdmits(w, '2026-09-03', '2026-09-09')).toBe(false);
+    expect(flexWindowAdmits(null, '2026-09-03', '2026-09-03')).toBe(false);
   });
 
   test('when the next occurrence sits before the floor, the window is same-day only', () => {
-    const w = flexTierMoveWindow({ origDate: '2026-09-04', anchorDate: '2026-09-04', today, neighbors: { next: '2026-09-06' } });
+    const w = flexTierMoveWindow({ origDate: '2026-09-04', anchorDate: '2026-09-04', today, neighbors: { next: '2026-09-05' } });
     expect(w).toEqual({ dateFrom: '2026-09-04', dateTo: '2026-09-04' });
   });
 
   test('destination floor still applies on the forward side when it does not conflict with orig', () => {
     // 6 days out: orig-5 = today+1, below the floor (today+MIN_DESTINATION_DAYS_OUT) — floored.
     const w = flexTierMoveWindow({ origDate: '2026-09-07', anchorDate: '2026-09-07', today, neighbors: {} });
-    expect(w.dateFrom).toBe('2026-09-06'); // today + MIN_DESTINATION_DAYS_OUT (5)
+    expect(w.dateFrom).toBe('2026-09-05'); // today + MIN_DESTINATION_DAYS_OUT (4)
     expect(w.dateTo).toBe('2026-09-12'); // orig+5, unaffected
   });
 
@@ -233,10 +233,10 @@ describe('flexTierMoveWindow — the radius a caller passes', () => {
     expect(flexTierMoveWindow({
       origDate, anchorDate: origDate, today, neighbors: { prev: '2026-09-19', next: '2026-09-24' }, radiusDays: 7,
     })).toEqual({ dateFrom: '2026-09-20', dateTo: '2026-09-23' });
-    // 09-04 is 3 days out: the 5-day floor lifts the lower edge to 09-06; the current date stays reachable.
+    // 09-03 is 2 days out: the 4-day floor lifts the lower edge to 09-05; the current date stays reachable.
     expect(flexTierMoveWindow({
-      origDate: '2026-09-04', anchorDate: '2026-09-04', today, neighbors: {}, radiusDays: 7,
-    })).toEqual({ dateFrom: '2026-09-04', dateTo: '2026-09-11', dayMoveFrom: '2026-09-06' });
+      origDate: '2026-09-03', anchorDate: '2026-09-03', today, neighbors: {}, radiusDays: 7,
+    })).toEqual({ dateFrom: '2026-09-03', dateTo: '2026-09-10', dayMoveFrom: '2026-09-05' });
   });
 
   test('radius 7 admits a 7-day move; radius 5 refuses the same destination', () => {

@@ -300,7 +300,9 @@ Re-derive from operator records, update `pricing_config`, and re-run
 
 ### `PEST.base = 112`, `PEST.floor = 89`
 **Meaning.** `base` is the unmodified pest control per-visit price for a
-typical 2,000 sqft footprint. `floor` is the quarterly/property-adjusted base
+typical 2,000 sqft footprint. With `GATE_PEST_GARAGE_PORCH` on (owner
+2027-01-01, dark), a new quote reads the size step from the county's ground
+area with the garage and covered porches. `floor` is the quarterly/property-adjusted base
 floor before cadence and discounts. Post-discount program-floor enforcement
 is disarmed by default, so the discounted candidate may fall below that
 reference and is returned with reporting flags. Explicitly re-arming

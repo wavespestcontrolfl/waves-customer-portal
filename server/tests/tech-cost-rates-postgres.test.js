@@ -248,18 +248,18 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       expect(num(onRow.total_cost)).toBe(num(offRow.total_cost));
     });
 
-    it('gate on, a card, no visit_gps_legs table: 24 minutes and 11 miles', async () => {
+    it('gate on, a card, no visit_gps_legs table: 12 minutes and 2.3 miles', async () => {
       // Skip when the trip-link migration is already on this branch: then the table exists.
       if (await legsTableExists()) return;
       await addTechCard();
       await addVehicleCard();
       process.env[GATE] = 'true';
       const res = await jobCosting.calculateJobCost(visitId, trx);
-      expect(res.costRates).toMatchObject({ driveMinutes: 24, driveMiles: 11, driveSource: 'default' });
-      expect(res.labor_cost).toBe(38.15); // $27.25 x 84 minutes
-      expect(res.drive_cost).toBe(9.92); // 11 miles x $0.23, plus $5.28 x 84 minutes
+      expect(res.costRates).toMatchObject({ driveMinutes: 12, driveMiles: 2.3, driveSource: 'default' });
+      expect(res.labor_cost).toBe(32.7); // $27.25 x 72 minutes
+      expect(res.drive_cost).toBe(9.92); // 11 miles x $0.23, plus $5.28 x 72 minutes
       const row = await costRow();
-      expect(num(row.labor_cost)).toBe(38.15);
+      expect(num(row.labor_cost)).toBe(32.7);
       expect(num(row.drive_cost)).toBe(9.92);
       expect(num(row.total_cost)).toBe(48.07);
     });
@@ -270,8 +270,8 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       await addVehicleCard();
       process.env[GATE] = 'true';
       const res = await jobCosting.calculateJobCost(visitId, trx);
-      expect(res.costRates).toMatchObject({ driveMinutes: 24, driveMiles: 11, driveSource: 'default' });
-      expect(res.labor_cost).toBe(38.15);
+      expect(res.costRates).toMatchObject({ driveMinutes: 12, driveMiles: 2.3, driveSource: 'default' });
+      expect(res.labor_cost).toBe(32.7);
     });
 
     it('gate on, a matched leg row: its drive minutes and miles', async () => {
@@ -294,7 +294,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       await addLeg({ status: 'no_stop', drive_minutes: null, drive_miles: null });
       process.env[GATE] = 'true';
       const res = await jobCosting.calculateJobCost(visitId, trx);
-      expect(res.costRates).toMatchObject({ driveMinutes: 24, driveMiles: 11, driveSource: 'default' });
+      expect(res.costRates).toMatchObject({ driveMinutes: 12, driveMiles: 2.3, driveSource: 'default' });
     });
 
     it('the service record carries the new costs and labor_hours stays the on-job hours', async () => {
@@ -324,9 +324,9 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       await addTechCard({ kind: 'imputed', imputed_hourly_rate: 40, vehicle_equipment_id: null, effective_date: '2026-10-27' });
       process.env[GATE] = 'true';
       const res = await jobCosting.calculateJobCost(visitId, trx);
-      expect(res.labor_cost).toBe(42); // $30.00 x 84 minutes
+      expect(res.labor_cost).toBe(36); // $30.00 x 72 minutes
       const later = await addVisit({ scheduled_date: '2026-10-28', actual_start_time: '2026-10-28T14:00:00Z', actual_end_time: '2026-10-28T15:00:00Z' });
-      expect((await jobCosting.calculateJobCost(later, trx)).labor_cost).toBe(56);
+      expect((await jobCosting.calculateJobCost(later, trx)).labor_cost).toBe(48);
     });
 
     it('the service record keeps the vehicle fixed share of drive_cost; a recalculation without the card clears it', async () => {
@@ -336,8 +336,8 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       process.env[GATE] = 'true';
       await jobCosting.calculateJobCost(visitId, trx);
       const withCard = await trx('service_records').where({ id: recordId }).first();
-      expect(Number(withCard.vehicle_fixed_cost)).toBe(7.39); // 5.28 x 1.4 h (60 on site + 24 drive)
-      expect(Number(withCard.drive_cost)).toBe(9.92); // it is part of drive_cost
+      expect(Number(withCard.vehicle_fixed_cost)).toBe(6.34); // 5.28 x 1.2 h (60 on site + 12 drive)
+      expect(Number(withCard.drive_cost)).toBe(6.87); // it is part of drive_cost
       expect(await trx('job_costs').columnInfo()).not.toHaveProperty('vehicle_fixed_cost');
       delete process.env[GATE];
       await jobCosting.calculateJobCost(visitId, trx);
@@ -354,7 +354,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       await trx('technicians').where({ id: techId }).update({ pay_rate: '25.00' });
       const after = await jobCosting.calculateJobCost(visitId, trx);
       expect(after.labor_cost).toBe(before.labor_cost);
-      expect(after.labor_cost).toBe(38.15); // $27.25 x 84 minutes
+      expect(after.labor_cost).toBe(32.7); // $27.25 x 72 minutes
     });
 
     it('a card with no wage of its own: a pay rate step applied later does not re-cost an earlier visit', async () => {
@@ -369,7 +369,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       await trx('technicians').where({ id: techId }).update({ pay_rate: '25.00' });
       const after = await jobCosting.calculateJobCost(visitId, trx);
       expect(after.labor_cost).toBe(before.labor_cost);
-      expect(after.labor_cost).toBe(38.15); // $27.25 x 84 minutes, the $21.00 rate
+      expect(after.labor_cost).toBe(32.7); // $27.25 x 72 minutes, the $21.00 rate
       // The rates screen reads the same history: the earlier wage up to the Sunday, the new one from the Monday.
       const { loadRatesForDate } = require('../services/tech-cost-rates');
       const wageOn = async (day) => (await loadRatesForDate(trx, day)).technicians.find((t) => t.technicianId === techId).hourlyWageCents;
@@ -386,7 +386,7 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       process.env[GATE] = 'true';
       // $10,200 a year over 1,930 + 1,930 worked hours = $2.64 an hour (alone it is $5.28).
       const res = await jobCosting.calculateJobCost(visitId, trx);
-      expect(res.drive_cost).toBe(6.23); // 0.23 x 11 = 2.53, plus 2.64 x 1.4 h = 3.696
+      expect(res.drive_cost).toBe(3.7); // 0.23 x 2.3 = 0.529, plus 2.64 x 1.2 h = 3.168
       // The rates screen spreads it the same way.
       const rates = await require('../services/tech-cost-rates').loadRatesForDate(trx, '2026-10-26');
       expect(rates.vehicles.find((v) => v.equipmentId === vehicleId))
@@ -412,11 +412,11 @@ postgres('technician and vehicle cost cards on the migrated schema', () => {
       process.env[GATE] = 'true';
       const owner = await jobCosting.calculateJobCost(visitId, trx);
       const member = await jobCosting.calculateJobCost(other, trx);
-      expect(owner.costRates).toMatchObject({ onJobMinutes: 36, driveMinutes: 24, driveMiles: 11 });
+      expect(owner.costRates).toMatchObject({ onJobMinutes: 36, driveMinutes: 12, driveMiles: 2.3 });
       expect(member.costRates).toMatchObject({ onJobMinutes: 24, driveMinutes: 0, driveMiles: 0 });
-      expect(owner.labor_cost).toBe(27.25);
+      expect(owner.labor_cost).toBe(21.8);
       expect(member.labor_cost).toBe(10.9);
-      expect(owner.drive_cost).toBe(7.81);
+      expect(owner.drive_cost).toBe(4.75);
       expect(member.drive_cost).toBe(2.11);
     });
   });

@@ -38,9 +38,10 @@ function gateOn(name) {
 /**
  * Re-cost these scheduled services, one after the other. Failures are logged (id and error code only) and
  * do not stop the loop. With dryRun, nothing is costed: `recosted` counts the visits that would be.
+ * keepRecordedRevenue 'exact' leaves a written revenue as it is, $0 included.
  * @returns {Promise<{recosted:number, skipped:number, failed:number}>}
  */
-async function recostVisits(conn, scheduledServiceIds, { dryRun = false } = {}) {
+async function recostVisits(conn, scheduledServiceIds, { dryRun, keepRecordedRevenue = true } = {}) {
   const { calculateJobCost, resolveServiceRecord } = require('./job-costing');
   const out = { recosted: 0, skipped: 0, failed: 0 };
   const srCols = await conn('service_records').columnInfo().catch(() => ({}));
@@ -62,7 +63,7 @@ async function recostVisits(conn, scheduledServiceIds, { dryRun = false } = {}) 
         out.skipped += 1;
         continue;
       }
-      if (!dryRun) await calculateJobCost(id, conn, { keepRecordedRevenue: true });
+      if (!dryRun) await calculateJobCost(id, conn, { keepRecordedRevenue });
       out.recosted += 1;
     } catch (err) {
       out.failed += 1;
@@ -82,8 +83,12 @@ async function recostNightly({ now = new Date(), conn = db } = {}) {
   const days = require('./trip-link').nightlyDays(now);
   // An older day the link filled tonight is known by its rows' stamp: once linked, lateArrivals no longer finds it.
   const today = new Date(etDayBounds(etDateString(now)).startMs);
-  const ids = await conn('visit_gps_legs').whereIn('service_date', days).orWhere('computed_at', '>=', today).pluck('scheduled_service_id');
-  const result = await recostVisits(conn, ids, { now });
+  const recent = await conn('visit_gps_legs').whereIn('service_date', days).pluck('scheduled_service_id');
+  const older = await conn('visit_gps_legs').whereNotIn('service_date', days).where('computed_at', '>=', today).pluck('scheduled_service_id');
+  const counts = await recostVisits(conn, recent);
+  // On an older day only the drive is new, so its revenue stands.
+  const late = await recostVisits(conn, older, { keepRecordedRevenue: 'exact' });
+  const result = Object.fromEntries(Object.entries(counts).map(([key, count]) => [key, count + late[key]]));
   logger.info(`${LOG} done`, { days, ...result });
   if (result.failed > 0) throw new Error(`${LOG} ${result.failed} visit(s) failed to re-cost`);
   return { days, ...result };
