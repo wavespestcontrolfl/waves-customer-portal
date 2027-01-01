@@ -123,20 +123,21 @@ function ProspectRow({ row, onOpen }) {
   );
 }
 
-// The rows, "Loading…" or an empty list. A list that never loaded says nothing: the red line above it does.
+// The rows, or an empty list. While they load, the card is already there at the height of five rows, so nothing jumps.
+// A list that never loaded says nothing: the red line above it does.
 function ProspectList({ rows, loading, failed, filtered, onOpen }) {
-  if (loading) return <Card className="p-4 text-ink-secondary">Loading…</Card>;
-  if (rows.length > 0) {
-    return (
-      <Card className="overflow-hidden">
+  const empty = !loading && rows.length === 0;
+  if (empty && failed) return null;
+  if (empty) return <Card className="p-4 text-ink-secondary">{filtered ? "No matches" : "No assessments yet"}</Card>;
+  return (
+    <Card className="overflow-hidden" aria-busy={loading}>
+      {loading ? <div className="min-h-[380px] p-4 text-ink-secondary">Loading…</div> : (
         <ul aria-label="Prospects" className="m-0 list-none p-0">
           {rows.map((row) => <ProspectRow key={`${row.type}-${row.id}`} row={row} onOpen={onOpen} />)}
         </ul>
-      </Card>
-    );
-  }
-  if (failed) return null;
-  return <Card className="p-4 text-ink-secondary">{filtered ? "No matches" : "No assessments yet"}</Card>;
+      )}
+    </Card>
+  );
 }
 
 function ProspectFilters({ type, onType, status, onStatus }) {
