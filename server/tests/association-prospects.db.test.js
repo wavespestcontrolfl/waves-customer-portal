@@ -36,13 +36,14 @@ const charlotte = (id, name, legal) => ({ ACCOUNT: id, ownersname: name, mailing
 const OWNERS = {
   manatee: [
     manatee('1', 'SAMPLE OAKS HOMEOWNERS ASSOCIATION INC', 'OAKS PH 1'),
-    manatee('2', 'SAMPLE OAKS HOME OWNERS ASSN INC', 'OAKS PH 2'),
+    // A long name runs on to the second line, so only that line says what it is.
+    manatee('2', 'SAMPLE OAKS', 'OAKS PH 2', { PAR_OWNER_NAME2: 'HOME OWNERS ASSN INC' }),
     manatee('3', 'SAMPLE RANCH COMMUNITY DEVELOPMENT DISTRICT', 'RANCH'),
     manatee('4', 'DOE HOA', 'OAKS PH 1'),
     manatee('5', 'SAMPLE DUNES CONDOMINIUM ASSOCIATION INC', 'DUNES'),
   ],
   // Four associations own a lot in the same 900-home plat, so it is a town's, not theirs.
-  sarasota: ['A', 'B', 'C', 'D'].map((x) => sarasota(x, `SAMPLE ${x} PROPERTY OWNERS ASSN INC`, '0900')),
+  sarasota: [...['A', 'B', 'C'].map((x) => sarasota(x, `SAMPLE ${x} PROPERTY OWNERS ASSN INC`, '0900')), { ...sarasota('D', 'SAMPLE D', '0900'), name_add2: 'PROPERTY OWNERS ASSN INC' }],
   charlotte: [charlotte('1', 'SAMPLE LAKE HOA INC', 'LAK 000 1'), charlotte('2', 'SAMPLE ISLES HOA INC', 'ISL 000 1')],
 };
 const PLATS = { manatee: { 'OAKS PH 1': 30, 'OAKS PH 2': 20, RANCH: 400 }, sarasota: { '0900': 900 } };
@@ -52,8 +53,9 @@ function answers(owners = OWNERS) {
   return async (url, params) => {
     const county = /manatee/.test(url) ? 'manatee' : /scgov/.test(url) ? 'sarasota' : 'charlotte';
     if (params.resultOffset !== undefined) {
-      const word = params.where.match(/%(\w+)%/)[1];
-      return { rows: owners[county].filter((row) => Object.values(row).some((v) => String(v).includes(word))), more: false };
+      // Like the county: only the fields asked about are searched.
+      const asked = [...params.where.matchAll(/(\w+) LIKE '%(\w+)%'/g)];
+      return { rows: owners[county].filter((row) => asked.some(([, field, word]) => String(row[field] || '').includes(word))), more: false };
     }
     if (county === 'charlotte') return { rows: ZIPS[params.where.match(/LIKE '(\w+) /)[1]], more: false };
     const field = params.groupByFieldsForStatistics;

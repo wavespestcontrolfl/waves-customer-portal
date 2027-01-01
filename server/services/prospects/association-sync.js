@@ -40,7 +40,7 @@ const KEEP_SHARE = 0.8;
 const COUNTIES = {
   Manatee: {
     url: 'https://gis.manateepao.gov/arcgis/rest/services/Website/WebLayers/MapServer/0/query',
-    owner: 'PAR_OWNER_NAME1',
+    names: ['PAR_OWNER_NAME1', 'PAR_OWNER_NAME2'],
     id: 'PARID',
     fields: 'PARID,PAR_OWNER_NAME1,PAR_OWNER_NAME2,PAR_MAIL_ADDR1,PAR_MAIL_CITY,PAR_MAIL_STATE,PAR_MAIL_POSTALCD,PAR_SUBDIV_NAME,SITUS_POSTAL_CITY',
     plat: 'PAR_SUBDIV_NAME',
@@ -52,7 +52,7 @@ const COUNTIES = {
   },
   Sarasota: {
     url: 'https://ags3.scgov.net/server/rest/services/Hosted/Parcels/FeatureServer/0/query',
-    owner: 'name1',
+    names: ['name1', 'name_add2'],
     id: 'id',
     fields: 'id,name1,name_add2,name_add3,name_add4,name_add5,city,state,zip,subd,loccity',
     plat: 'subd',
@@ -65,7 +65,7 @@ const COUNTIES = {
   // mailingaddress is the care-of line and mailingaddress2 the street. The layer has no town for a parcel. A plat is the first part of the short legal; its homes' ZIPs name the town.
   Charlotte: {
     url: 'https://agis.charlottecountyfl.gov/arcgis/rest/services/Essentials/CCGIS_Web_Layers2022/MapServer/17/query',
-    owner: 'ownersname',
+    names: ['ownersname', 'mailingaddress'],
     id: 'ACCOUNT',
     fields: 'ACCOUNT,ownersname,mailingaddress,suite,mailingaddress2,city,state,zipcode,shortlegal',
     parse: (a) => ({
@@ -91,7 +91,7 @@ async function ownersOf(county, ask) {
     for (let page = 0, more = true; more; page += 1) {
       if (page === MAX_PAGES) throw new Error('county list did not end');
       const answer = await ask(county.url, {
-        where: `${county.owner} LIKE '%${word}%'`, outFields: county.fields, orderByFields: county.id,
+        where: county.names.map((field) => `${field} LIKE '%${word}%'`).join(' OR '), outFields: county.fields, orderByFields: county.id,
         resultOffset: page * PAGE, resultRecordCount: PAGE,
       });
       for (const row of answer.rows) byId.set(row[county.id], county.parse(row));
