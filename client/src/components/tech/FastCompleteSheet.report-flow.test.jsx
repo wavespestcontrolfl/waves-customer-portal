@@ -32,8 +32,9 @@ import { perimeterFeetOf, reportParts } from './FastCompleteReport';
 import { getFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { keepExtrasOpen } from './openExtrasInTests';
 
-const openCustomer = () => fireEvent.click(within(screen.getByRole('group', { name: 'Customer home?' })).getAllByRole('button')[0]);
-const pickCustomer = (name) => { openCustomer(); fireEvent.click(screen.getByRole('button', { name })); };
+// Whether the customer was home is only ever said in the note.
+const SAID = { 'Home — spoke with them': 'Customer was home, spoke with them.', "Home — didn't speak with them": "Customer was home, no answer at the door.", 'Not home — full access': 'Nobody home, full access.', 'Not home — partial access': 'Nobody home, gate was locked.' };
+const pickCustomer = (name) => { const note = screen.getByLabelText('Tell me about the visit'); fireEvent.change(note, { target: { value: `${note.value} ${SAID[name]}`.trim() } }); };
 
 keepExtrasOpen();
 
@@ -187,16 +188,14 @@ describe('the visit the tech tapped', () => {
 });
 
 describe('the visit step', () => {
-  test('a regular pest visit opens as a service: no pest, where or how taps, customer home and spoke with them (owner 2026-10-04)', async () => {
+  test('a regular pest visit opens as a service: no pest, where or how taps, and no question about the customer (owner 2027-01-01)', async () => {
     await openSheet(makeRequest());
     expect(screen.getByRole('heading', { name: 'Complete service' })).toBeTruthy();
     for (const gone of ['Ants', 'Outside', 'Inside', 'Spot treatment', 'Perimeter spray', 'Light']) {
       expect(screen.queryByRole('button', { name: gone })).toBeNull();
     }
-    openCustomer();
-    expect(screen.getByRole('button', { name: 'Home — spoke with them' }).getAttribute('aria-pressed')).toBe('true');
-    expect(screen.getByRole('button', { name: 'Not home — full access' }).getAttribute('aria-pressed')).toBe('false');
-    expect(screen.getByRole('button', { name: 'Not home — partial access' }).getAttribute('aria-pressed')).toBe('false');
+    expect(screen.queryByText('Customer home?')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^(Home|Not home)/ })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Pest activity' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Activity found' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'Quick visit notes' })).toBeNull();
@@ -316,27 +315,27 @@ describe('the visit step', () => {
 });
 
 describe('generate and read', () => {
-  test('a tech who taps nothing for the customer sends home, spoke with them (owner 2026-10-04)', async () => {
+  test('a note that says nothing of the customer records nothing (owner 2027-01-01)', async () => {
     const request = makeRequest();
     await openSheet(request);
     await generate();
-    expect(request.bodies('/generate-report')[0]).toMatchObject({ customerInteraction: 'Customer home — spoke with them' });
+    expect(request.bodies('/generate-report')[0].customerInteraction || '').toBe('');
   });
 
   test('the report request carries the note and the taps; the note\'s facts are read beside it', async () => {
     const request = makeRequest();
     await openSheet(request);
-    pickCustomer('Not home — partial access');
-    await generate();
+    await generate({ note: `${NOTE} Nobody home, gate was locked.` });
     const [payload] = request.bodies('/generate-report');
     // The note is read first, and the report is written from exactly what
     // the record will say: where, the pests, how the sprays went down.
     const order = request.calls.map((call) => call.path).filter((path) => /voice-facts|generate-report/.test(path));
     expect(order).toEqual(['/admin/dispatch/svc-1/voice-facts', '/admin/schedule/generate-report']);
-    expect(request.bodies('/voice-facts')).toEqual([{ note: NOTE }]);
+    const note = `${NOTE} Nobody home, gate was locked.`;
+    expect(request.bodies('/voice-facts')).toEqual([{ note }]);
     expect(payload).toMatchObject({
       scheduledServiceId: 'svc-1',
-      serviceNotes: NOTE,
+      serviceNotes: note,
       customerInteraction: 'Customer not home — partial access',
       pestActivityRating: null,
       includeCustomerComms: true,
@@ -612,9 +611,6 @@ describe('generate and read', () => {
     expect(within(screen.getByRole('region', { name: 'Customer reported' })).getByText('Garage door')).toBeTruthy();
     expect(screen.getByRole('button', { name: /Text, Dec 16.*Saw ants near the garage door seal/ })).toBeTruthy();
 
-    // 4th customer option: Home — didn't speak with them.
-    pickCustomer("Home — didn't speak with them");
-    expect(screen.getByRole('group', { name: 'Customer home?' }).textContent).toBe("Customer home?Home, didn't speak with them");
 
     // Search-only Tips shows zero quick-pick chips before typing; search pick shows full copy and auto-pairs linked Waves blog post.
     expect(screen.queryByRole('button', { name: 'Write your own' })).toBeNull();
@@ -627,6 +623,7 @@ describe('generate and read', () => {
     expect(screen.getByText('Why Spiders Come Back After Treatment')).toBeTruthy();
 
     fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
+    pickCustomer("Home — didn't speak with them");
     fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
     await screen.findByText('Report the customer will see');
     expect(request.bodies('/generate-report')[0].customerInteraction).toBe("Customer home — didn't speak with them");
@@ -850,8 +847,7 @@ describe('complete and send', () => {
       complete: [{ success: true, completionSmsStatus: 'sent', invoiceId: 'inv-1', invoiceTotal: 95, invoiceStatus: 'sent' }],
     });
     await openSheet(request);
-    pickCustomer('Not home — partial access');
-    await generate();
+    await generate({ note: `${NOTE} Nobody home, gate was locked.` });
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');

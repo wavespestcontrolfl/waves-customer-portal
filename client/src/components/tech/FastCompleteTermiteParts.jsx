@@ -24,8 +24,8 @@ import {
 } from './FastCompleteParts';
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, slotsToShow, usePhotoSlotState } from './FastCompletePhotoSlots';
-import { CollectPayment, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
-import { VisitCustomer } from './TalkVisitLines';
+import { CollectPayment } from './FastCompleteReport';
+import { useCustomerFromNote } from './TalkVisitLines';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
 import {
@@ -174,8 +174,9 @@ function SheetBody({ form: Form, operatorId, ...props }) {
 
 /** The form's answers (`initial` are the sheet's own) and what `readNote(note)` finds in the note. */
 export function useTermiteForm({ service, initial, readNote }) {
-  const [form, setForm] = useDraftState('form', () => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME, ...initial }));
+  const [form, setForm] = useDraftState('form', () => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || '', ...initial }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
+  useCustomerFromNote({ note: form.note, service, setForm });
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
@@ -289,7 +290,6 @@ export function TermiteVisitForm({ placeholder, state, reminder, picker = null, 
           <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>

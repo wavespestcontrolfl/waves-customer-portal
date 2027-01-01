@@ -894,6 +894,7 @@
   "GATE_TERMITE_TREATMENT_RENEWAL_249": ["Annual termite retreatment offer", "Adds an optional $249 yearly retreatment renewal offer to trenching and Bora-Care quotes."],
   "GATE_TERRITORY_NIGHT_RUN": ["Night assignment stays in territory", "Makes overnight assignment give open pest, mosquito, rodent and termite visits only to the ZIP owner."],
   "GATE_TERRITORY_ROUTING": ["Technician ZIP territories", "Treats the technician who owns a ZIP as the home technician for pest, mosquito, rodent and termite."],
+  "GATE_TREATMENT_ZONE_TRACING": ["Treatment zone map on the Complete sheets", "Lets technicians draw where they treated. Maps already saved still show on reports."],
   "GATE_TRACE_ELIGIBILITY": ["Spray map only on spray services", "Hides the treated-area trace on services where no spraying applies."],
   "GATE_TREATMENT_AUTOMATION_ENROLL": ["Treatment prep email series", "Emails first-time bookers of some treatments a prep guide series instead of the single prep email."],
   "GATE_TREATMENT_ZONE_MAP": ["Traced treatment map on reports", "Lets technicians trace the treated area on a satellite photo that shows on the customer's report."],

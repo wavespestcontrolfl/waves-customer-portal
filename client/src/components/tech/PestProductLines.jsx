@@ -8,7 +8,7 @@ import { FieldSwitch } from './FieldSwitch';
 import { houseMixKey } from '../../lib/fast-complete-dosage';
 import { hasAmount } from '../../lib/fast-complete-products';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
-import { amountPatches, gallonsShown, onOffPatches, ownMixPatches, pickerRow, strengthPatches, tankGallonsPatches } from '../../lib/amount-gallons';
+import { amountPatches, gallonsShown, onOffPatches, pickerRow, strengthPatches, tankGallonsPatches } from '../../lib/amount-gallons';
 import { fieldName } from '../../lib/field-names';
 import { PEST_TABS, boxedSurfactant, isOut, openingTab, pestCards, rowTab, stockWords, tabsShown, surfactantText } from '../../lib/pest-product-tabs';
 import { crosscheckWarning, eachGallon, gallonChoicesOf, pestAmountText, rateText, sharesGallons, tankMates, unitName, visitFeet } from '../../lib/pest-sheet-rows';
@@ -21,7 +21,6 @@ import useIsMobile from '../../hooks/useIsMobile';
 import { Tab, TabList, TabPanel, Tabs } from '../ui';
 import { AmountEntry, Chip } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
-import { UsualStrength } from './LawnProductTabs';
 import SlideRow from './SlideRow';
 
 const ON = { active: true, waiting: false };
@@ -77,19 +76,13 @@ function SprayAmount({ row, rows, method, locked, onScale }) {
   return <AmountEntry id={id} row={row} locked={locked} oneUnit label={named ? fieldName(row.name) : undefined} onChange={({ totalAmount }) => onScale(amountPatches(rows, row, method, totalAmount))} />;
 }
 
-// Under the last amount of the tank it is for.
-function TankMix({ row, rows, method, locked, onScale }) {
-  if (row.sharedTank && tankMates(rows, row).filter((item) => eachGallon(item, method)).at(-1) !== row) return null;
-  return <UsualStrength name={`Usual strength: ${askedNames(rows, row)}`} ownMix={!!row.ownMix} locked={locked} onChange={() => onScale(ownMixPatches(rows, row, method))} />;
-}
-
 // A spray: its rate, its gallons and its amount. On a phone the question names the product.
 function SprayLine({ row, rows, each, method, locked, onScale }) {
   const phone = useSlides();
   const amount = <SprayAmount row={row} rows={rows} method={method} locked={locked} onScale={onScale} />;
   if (sharesGallons(rows, row)) {
     const strength = !row.ownMix && <p className="tech-visit-muted">{rateText(row, each)}</p>;
-    return <>{!phone && strength}{amount}{phone && strength}{row.sharedTank && <TankMix {...{ row, rows, method, locked, onScale }} />}</>;
+    return <>{!phone && strength}{amount}{phone && strength}</>;
   }
   // A mix of its own has none of the line's strengths.
   const levels = row.ownMix ? null : row.levels;
@@ -102,10 +95,9 @@ function SprayLine({ row, rows, each, method, locked, onScale }) {
       {levels && <LevelPicker row={row} rows={rows} each={each} method={method} locked={locked} onScale={onScale} />}
       <GallonsPicker
         row={pickerRow(row, each, options)} {...asked} options={options} planned={row.plannedGallons || null} showPlan locked={locked}
-        onChange={(patch) => onScale(tankGallonsPatches(rows, row, each, patch))}
+        onChange={(patch) => onScale(tankGallonsPatches(rows, row, method, patch))}
       />
       {amount}
-      <TankMix {...{ row, rows, method, locked, onScale }} />
     </>
   );
 }

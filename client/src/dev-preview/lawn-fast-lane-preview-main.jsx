@@ -254,6 +254,7 @@ const quickAnswer = ({ productId, buy }) => {
 };
 
 const STATIC_RESPONSES = {
+  '/admin/visit-customer-info/svc-preview': () => ({ info: { customerId: 'cust-preview', editable: true, reason: null, secondHome: false, sprinklers: { irrigationRunMinutes: 20, irrigationZones: 6, wateringDays: ['Tue', 'Sat'], fromLastHome: false, version: 's1' } } }),
   '/admin/inventory/quick-order': (body) => (body ? quickAnswer(body) : quickOffers()),
   '/tech-tips': () => TIPS,
   '/lawn-reservice/fast-context': () => reserviceContext(),

@@ -81,7 +81,7 @@ import { listChanged } from '../../lib/talk-products';
 import { useNoteProductRead, useTalkSheet } from './useTalkProducts';
 import { useProductWarnings } from '../ProductWarnings';
 import { unreadOnly } from '../../lib/quiet-notes';
-import { TipAndBlogLines, VisitCustomer, useCustomerFromNote } from './TalkVisitLines';
+import { TipAndBlogLines, useCustomerFromNote } from './TalkVisitLines';
 import { defaultApplicationMethodForLine, prefillRateCeiling, resolveRatePrefill } from '../../lib/product-rate-prefill';
 import {
   cardRateRow, protocolCompletionDefaultSelections, shouldApplyProtocolCompletionDefaults, withLabelUseRates,
@@ -93,7 +93,7 @@ import {
   sizedForMethod, withOutsideSpray,
 } from '../../lib/fast-complete-dosage';
 import {
-  ProductSizingBadge, ProductSizingControls, SprayGallons, SprayOwnMix, TankGallons, plannedAmountText, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
+  ProductSizingBadge, ProductSizingControls, OverLabelMix, SprayGallons, TankGallons, plannedAmountText, rowAmountText, TopchoiceLimitNotice, autoSizedRateUnit, autofillContextFrom, dosageCtxFor, mergeRowPatch, normalizeRowAmountPatch, sizingUiFor,
 } from './FastCompleteProductSizing';
 import { listsProducts, onPestLines, protocolRows } from '../../lib/protocol-sheet-rows';
 import { recapVisitIdentity } from '../../hooks/useServiceRecapDraft';
@@ -123,7 +123,7 @@ import ProductsHead from './ProductsHead';
 import ProductList from './ProductList';
 import { useVisitMaterials } from './VisitMaterials';
 import PestProductLines from './PestProductLines';
-import { afterSaid, gallonsRecord } from '../../lib/amount-gallons';
+import { afterSaid, gallonsRecord, typedOver } from '../../lib/amount-gallons';
 import { blankRows, eachGallon, inOneUnit, insideSprayRows, pestTankOf, shownStrength, tapPatches } from '../../lib/pest-sheet-rows';
 import AreaAddOnAmounts from './AreaAddOnAmounts';
 import ValueRow from './ValueRow';
@@ -140,7 +140,7 @@ import useTipBlogPairing, { useSuggestedTip } from './useTipBlogPairing';
 import VisitCapture from './VisitCapture';
 import { useDraftRef, useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 import {
-  CollectPayment, CustomerTextResult, ConfirmPrompt, DEFAULT_CUSTOMER_HOME, PhotoStripSection,
+  CollectPayment, CustomerTextResult, ConfirmPrompt, CustomerHomeSection, PhotoStripSection,
   BlogPostSection, EMPTY_LANE_RECORD, EMPTY_TYPED_RECORD, InspectionCreditToggle, LaneRecordCard, ReportCard, SentSummary, StepFooter, SweepChip,
   TechNoteBoxPhotos, TraceSection, TypedRecordCard, changeTypedRecord, laneWorkHold, mergeTypedRecord, scoreTypedRecord, typedCardFields,
   typedScoreIsTechs,
@@ -1012,18 +1012,30 @@ export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo
     setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [...prev, ...atMixedRate([addedRow(product, visitMethod, set)], ctx.visit?.id)]));
     setEditingId(product.id);
   }, [ctx, addedRow]);
-  const autoAddBaitRow = useCallback((stationBait, forStations = true) => {
-    if (!stationBait?.productId || removedIdsRef.current.has(String(stationBait.productId))) return false;
-    const product = ctx.products.find((row) => String(row.id) === String(stationBait.productId));
-    if (!product) return false;
+  const baitRowOf = useCallback((stationBait, forStations = true) => {
+    const product = ctx.products.find((row) => String(row.id) === String(stationBait?.productId));
+    return product ? { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement', forStations } : null;
+  }, [ctx.products, serviceType, lane]);
+  const autoAddBaitRow = useCallback((stationBait, forStations) => {
+    const bait = removedIdsRef.current.has(String(stationBait?.productId)) ? null : baitRowOf(stationBait, forStations);
+    if (!bait) return false;
     let inserted = false;
     setRows((prev) => {
-      if (prev.some((row) => String(row.productId) === String(product.id))) return prev;
+      if (prev.some((row) => String(row.productId) === String(bait.productId))) return prev;
       inserted = true;
-      return [...prev, { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement', forStations }];
+      return [...prev, bait];
     });
     return inserted;
-  }, [ctx.products, serviceType, lane]);
+  }, [baitRowOf]);
+  // Bait typed on the visit's own line: an amount puts it on the record, an emptied one takes it off.
+  const setBait = useCallback((bait, patch) => {
+    setRows((prev) => {
+      const others = prev.filter((row) => String(row.productId) !== String(bait.productId));
+      if (patch.totalAmount === '') return others;
+      const here = prev.find((row) => !others.includes(row)) || bait;
+      return [...others, patchedRow({ ...here, active: true }, { ...patch, amountFilled: '', amountByHand: true }, ctx, 'bait_placement')];
+    });
+  }, [ctx]);
   const scaleRows = useCallback((patches) => {
     setRows((prev) => withPatches(prev, patches));
   }, []);
@@ -1058,7 +1070,7 @@ export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo
   }, []);
   return {
     rows, catalog: ctx.products, editingId, setEditingId, updateRow, addProduct, addProtocolPickerProduct,
-    autoAddBaitRow, scaleRows, removeRow, followVisitMethod, applyFill, applyStock,
+    autoAddBaitRow, baitRowOf, setBait, scaleRows, removeRow, followVisitMethod, applyFill, applyStock,
   };
 }
 
@@ -2286,17 +2298,21 @@ function useStationBaitAutoAdd({ recordState, ctx, autoAddBaitRow }) {
   return { stationBaits, baitAutoAdded: autoAdded };
 }
 
-function ReportStationBaitCard({ rows, title = 'Bait used', stationBait, count, locked, quickAmounts, onUpdate, onRemove }) {
+// `blank`: the row shown before anything is typed. It is on no record until it has an amount.
+function ReportStationBaitCard({ rows, title = 'Bait used', stationBait, count, locked, quickAmounts, onUpdate, onRemove, blank = null }) {
   const titleId = useId();
-  const baitRow = rows.find((r) => r.active && String(r.productId) === String(stationBait.productId));
+  const used = rows.find((r) => r.active && String(r.productId) === String(stationBait.productId));
+  const baitRow = used || blank;
   if (!baitRow) return null;
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
       <div className="tech-visit-section-head">
         <h3 id={titleId} className="tech-visit-section-title">{title}</h3>
-        <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => onRemove(baitRow.productId)}>
-          Remove
-        </Button>
+        {used && !blank && (
+          <Button type="button" variant="ghost" className="tech-visit-action" disabled={locked} onClick={() => onRemove(baitRow.productId)}>
+            Remove
+          </Button>
+        )}
       </div>
       <fieldset className="tech-visit-form" disabled={locked}>
         <AmountRow
@@ -2312,6 +2328,22 @@ function ReportStationBaitCard({ rows, title = 'Bait used', stationBait, count, 
   );
 }
 
+/** The bait of a station visit, always in sight. Blank, it is on no record. */
+function VisitBait({ bait, products, locked, quickAmounts }) {
+  const [unit, setUnit] = useState(null);
+  const row = products.baitRowOf(bait.stationBait, bait.type);
+  if (!row) return null;
+  const blank = { ...row, ...unit };
+  const used = products.rows.some((one) => one.active && String(one.productId) === String(row.productId));
+  const update = (_, patch) => (used || patch.totalAmount ? products.setBait(blank, patch) : setUnit({ amountUnit: patch.amountUnit || blank.amountUnit }));
+  return <ReportStationBaitCard {...bait} rows={products.rows} blank={blank} locked={locked} quickAmounts={quickAmounts} onUpdate={update} />;
+}
+
+const withoutBait = (products, stationBaits) => {
+  const ids = stationBaits.map(({ stationBait }) => String(stationBait.productId));
+  return { ...products, rows: products.rows.filter((row) => !ids.includes(String(row.productId))) };
+};
+
 const DIAGNOSTIC_NOTE_PLACEHOLDER = 'What you inspected, saw, and any entry points or damage';
 
 const initialAdjustedMinutes = (service) => {
@@ -2326,10 +2358,8 @@ function diagnosticInspectionUi(service, form, tips) {
   const whoOnSiteHold = active && !String(form?.customerHome || '').trim() ? 'Select who was on site.' : '';
   return {
     active,
-    initialCustomerHome: active ? '' : DEFAULT_CUSTOMER_HOME,
     tips: active ? null : tips,
     notePlaceholder: active ? DIAGNOSTIC_NOTE_PLACEHOLDER : undefined,
-    customerHomeTitle: active ? 'Who was on site (required)' : 'Customer',
     productVoiceEnabled: (voiceFill, oneTap, talk) => voiceFill && (!oneTap || talk.on) && !active,
     submittedRows: (rows) => (active ? [] : rows),
     holdReason: (baseReason) => baseReason || whoOnSiteHold,
@@ -2368,8 +2398,8 @@ function ReportFlowForm({
   const phase1 = ctx.fastCompletePhase1 === true;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" on the visit step. Off, it reads and sends nothing.
   const asks = useReserviceAsks({ service, request, rows });
-  const [form, setForm] = useDraftState('form', () => initialReportFormFromUndo(service, talk.on ? '' : diagnosticInspectionUi(service).initialCustomerHome));
-  const pickCustomer = useCustomerFromNote({ enabled: talk.on, note: form.note, value: form.customerHome, service, setForm });
+  const [form, setForm] = useDraftState('form', () => initialReportFormFromUndo(service));
+  const pickCustomer = useCustomerFromNote({ byHand: isDiagnosticInspectionVisit(routedTypedOf(service)), note: form.note, value: form.customerHome, service, setForm });
   const noteOutcome = useDictationOutcome('visit_note', { key: service.id, text: form.note, submitted: submission.done, staged: submission.staged });
   const [adjustedMinutes, setAdjustedMinutes] = useDraftState('minutes', () => initialAdjustedMinutes(service)); const materials = useVisitMaterials({ items: ctx.materials, restored: service.restoredFromUndo });
   const tips = useTipLibrary({ base, request });
@@ -2799,9 +2829,12 @@ function VisitStepProducts({
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
+      {stationBaits.map((bait) => (
+        <VisitBait key={bait.stationBait.productId} bait={bait} products={products} locked={locked} quickAmounts={ctx.quickAmounts === true} />
+      ))}
       {productsOpen || !classic ? (
         <ProductsSection
-          materials={materials} products={boraCare.otherProducts} request={request}
+          materials={materials} products={withoutBait(boraCare.otherProducts, stationBaits)} request={request}
           method={sprayMethod} stickyPicks editAmounts={editAmounts} locked={locked}
           onToggleEdit={() => setEditAmounts((on) => !on)}
           other={picker.button} popover={picker.popover} search={classic ? null : picker.inlineSearch} classic={classic} onCollapse={() => setProductsOpen(false)}
@@ -2938,10 +2971,7 @@ function VisitStep({
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} quiet />}
           <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <VisitCustomer
-            value={form.customerHome} locked={locked} onChange={pickCustomer}
-            title={diagUi.customerHomeTitle} includeAgentChoice={diagUi.active} required={diagUi.active}
-          />
+          {diagUi.active && <CustomerHomeSection title="Who was on site (required)" includeAgentChoice value={form.customerHome} locked={locked} onChange={pickCustomer} />}
           <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]}>
             <VisitTipAndBlogSection lines={talk.on}
               tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
@@ -3140,8 +3170,8 @@ function AddedProductEditor({ id, row, method, stickyPicks, locked, quickAmounts
         </div>
       )}
       <SprayGallons row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
-      <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={(patch) => onChange(row.ownMix ? { ...patch, amountTyped: true } : patch)} />
-      <SprayOwnMix row={row} method={rowMethod(row, method)} locked={locked} onChange={onChange} />
+      <AmountEntry id={amountId} inputRef={amountRef} row={row} locked={locked} quickAmounts={quickAmounts} suggestedDose={suggestedDose} onChange={(patch) => onChange(typedOver(row, patch))} />
+      <OverLabelMix row={row} method={rowMethod(row, method)} />
       <RowMethodPicker row={row} method={method} sticky={stickyPicks} locked={locked} onChange={onChange} />
       <div className="tech-product-editor-actions">
         <Button type="button" variant="ghost" className="tech-visit-action tech-product-remove" disabled={locked} onClick={onRemove}>Remove</Button>

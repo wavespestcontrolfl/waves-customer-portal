@@ -22,6 +22,9 @@ const SPRINKLER_LABELS = {
   wateringDays: 'Watering days',
 };
 
+const OLD_HOME = 'These are from the customer\'s old home. Check the timer here and update them.';
+const CHECKED_HERE = 'I checked the timer here. The numbers I did not change are right.';
+
 const plain = (text) => String(text || '').trim();
 const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
 
@@ -76,6 +79,54 @@ function DayPicker({ value, disabled, onChange }) {
   );
 }
 
+// The lawn sheet's sprinklers (owner 2027-01-01: "numbers that they can fill in"): open boxes that save as each is left, and days that save
+// on a tap. An emptied number goes back to what is on file: nothing here removes one.
+const BOXES = ['irrigationRunMinutes', 'irrigationZones'];
+const boxesOf = (s) => Object.fromEntries([...BOXES, 'wateringDays'].map((field) => [field, sprinklerDraft(s)[field]]));
+
+function SprinklerBoxes({ info, locked, save }) {
+  const facts = info.sprinklers;
+  const [draft, setDraft] = useState(() => boxesOf(facts));
+  const [error, setError] = useState('');
+  // What was left or tapped, waiting to be saved. One save at a time: the next goes out against the facts the last one answered with.
+  const [waiting, setWaiting] = useState(null);
+  const [busy, setBusy] = useState(false);
+  useEffect(() => {
+    if (!waiting || busy) return;
+    setWaiting(null);
+    const { changes, clear } = sprinklerSave(waiting, facts);
+    if (!Object.keys(changes).length && !clear.length) return;
+    setBusy(true);
+    setError('');
+    save({ section: 'sprinklers', customerId: info.customerId, version: facts.version, changes, clear }).then((failure) => {
+      if (failure) setError(failure.changed ? 'Not saved. Someone else changed the sprinklers first. Enter yours again.' : failure.error);
+      setBusy(false);
+    });
+  }, [waiting, busy, facts, info.customerId, save]);
+  const commit = (next) => { setDraft(next); setWaiting(next); };
+  const leave = (field) => commit({ ...draft, [field]: isBlank(draft[field]) ? boxesOf(facts)[field] : draft[field] });
+  const number = (field, props) => (
+    <Labeled label={SPRINKLER_LABELS[field]}>
+      <input type="number" inputMode="numeric" step={1} value={draft[field]} disabled={locked} onChange={(e) => setDraft({ ...draft, [field]: e.target.value })} onBlur={() => leave(field)} style={inputStyle} {...props} />
+    </Labeled>
+  );
+  return (
+    <section aria-label="Sprinklers">
+      <SectionHead title="Sprinklers" />
+      {facts.fromLastHome && <p style={{ ...mutedStyle, color: C.amber }}>{OLD_HOME}</p>}
+      <div style={{ display: 'grid', gridTemplateColumns: 'repeat(2, minmax(0, 1fr))', gap: 10, margin: '8px 0 10px' }}>
+        {number('irrigationRunMinutes', { min: 1, max: 240 })}
+        {number('irrigationZones', { min: 0, max: 100 })}
+      </div>
+      <DayPicker value={draft.wateringDays} disabled={locked} onChange={(wateringDays) => commit({ ...draft, wateringDays })} />
+      {facts.fromLastHome && facts.canConfirm && (
+        <SwitchRow label={CHECKED_HERE} checked={!!draft.checkedHere} disabled={locked} onChange={(checkedHere) => commit({ ...draft, checkedHere })} />
+      )}
+      {error && <p role="alert" style={{ ...mutedStyle, color: C.red }}>{error}</p>}
+    </section>
+  );
+}
+
 function SprinklerEditor({ draft, setDraft, disabled, facts }) {
   const set = (field, value) => setDraft({ ...draft, [field]: value });
   const setBrand = (brand) => setDraft({ ...draft, irrigationControllerBrand: brand, irrigationControllerModel: '' });
@@ -104,7 +155,7 @@ function SprinklerEditor({ draft, setDraft, disabled, facts }) {
       </div>
       {facts.fromLastHome && facts.canConfirm && (
         <div style={{ gridColumn: '1 / -1' }}>
-          <SwitchRow label="I checked the timer here. The numbers I did not change are right." checked={draft.checkedHere} disabled={disabled} onChange={(on) => set('checkedHere', on)} />
+          <SwitchRow label={CHECKED_HERE} checked={draft.checkedHere} disabled={disabled} onChange={(on) => set('checkedHere', on)} />
         </div>
       )}
     </div>
@@ -264,7 +315,7 @@ function InfoSection({ name, info, locked, save }) {
         {canEdit && <SectionButton aria-label={`${act} ${title.toLowerCase()}`} onClick={() => { setNotice(null); setEditing(true); }}>{act}</SectionButton>}
       </SectionHead>
       {notice && <p role={notice.warn ? 'alert' : 'status'} style={{ ...mutedStyle, color: notice.warn ? C.amber : C.muted }}>{notice.text}</p>}
-      {info[name].fromLastHome && <p style={{ ...mutedStyle, color: C.amber }}>These are from the customer&apos;s old home. Check the timer here and update them.</p>}
+      {info[name].fromLastHome && <p style={{ ...mutedStyle, color: C.amber }}>{OLD_HOME}</p>}
       {editing
         ? <SectionEditor name={name} info={info} locked={locked} save={save} onClose={(text, warn) => { setEditing(false); setNotice(text ? { text, warn } : null); }} />
         : <FactRows rows={facts} />}
@@ -289,8 +340,9 @@ const Frame = ({ bare, titled, style, children }) => (
 
 // Mount it with key={serviceId}: another visit is another card, and a draft never follows to it. `onChanged` runs when
 // the facts on file are newer than what the screen around the card was read with, so its own pet lines can be read again.
+// `boxes`: the sprinklers as open boxes, on the lawn sheet.
 // `customerId` is the customer that screen names: a visit since moved to another customer shows and saves nothing here.
-export default function CustomerInfoCard({ request, serviceId, customerId, sections = ALL_SECTIONS, locked = false, bare, onChanged, style }) {
+export default function CustomerInfoCard({ request, serviceId, customerId, sections = ALL_SECTIONS, boxes = false, locked = false, bare, onChanged, style }) {
   const [info, setInfo] = useState(null);
   const [status, setStatus] = useState('loading');
   const load = useCallback(async () => {
@@ -346,7 +398,9 @@ export default function CustomerInfoCard({ request, serviceId, customerId, secti
         <>
           {info.reason && <p style={mutedStyle}>{info.reason}</p>}
           {info.secondHome && <p style={mutedStyle}>Sprinklers and pets here are for this home only, not the customer&apos;s main home.{sections.includes('contact') && ' The second contact is for the whole account.'}</p>}
-          {sections.filter((name) => info[name]).map((name) => <InfoSection key={name} name={name} info={info} locked={locked} save={save} />)}
+          {sections.filter((name) => info[name]).map((name) => (boxes && info.editable && name === 'sprinklers'
+            ? <SprinklerBoxes key={name} info={info} locked={locked} save={save} />
+            : <InfoSection key={name} name={name} info={info} locked={locked} save={save} />))}
           {sections.includes('contact') && <SecondContactSection key={info.customerId} request={request} serviceId={serviceId} customerId={info.customerId} onMoved={load} />}
         </>
       )}

@@ -190,30 +190,25 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
   };
 }
 
-// The chips for what is flagged, the words each came from, and how to change one.
+// What the note said was wrong with a station. A tap changes one the note was read wrong on.
 function FlaggedStations({ checks, flagged, locked }) {
   const { program, marks } = checks;
   return (
-    <>
-      <div className="tech-visit-tile-grid" role="group" aria-label="Flagged stations">
-        {flagged.map((station) => (
-          <Chip
-            key={station.id}
-            label={`Station ${station.number}: ${stationStatusLabel(marks.statuses[station.id], program)}`}
-            pressed
-            disabled={locked}
-            onClick={() => checks.tap(station.id)}
-          />
-        ))}
-      </div>
-      <p className="tech-visit-muted">
-        {`Tap a chip to change it: ${stationStatusLabel('activity', program)}, Serviced, No access, then back to OK.`}
-      </p>
-    </>
+    <div className="tech-visit-tile-grid" role="group" aria-label="Stations to note">
+      {flagged.map((station) => (
+        <Chip
+          key={station.id}
+          label={`Station ${station.number}: ${stationStatusLabel(marks.statuses[station.id], program)}`}
+          pressed
+          disabled={locked}
+          onClick={() => checks.tap(station.id)}
+        />
+      ))}
+    </div>
   );
 }
 
-// "Flag a station" for one the note did not name.
+// Marking a station by hand, only where the note could not be read (owner 2027-01-01: nothing said is a station checked as usual).
 function FlagPicker({ checks, unflagged, locked }) {
   const [picking, setPicking] = useState(false);
   if (!unflagged.length) return null;
@@ -325,7 +320,7 @@ function StationMarks({ checks, view, locked }) {
     <>
       {flagged.length > 0 && <FlaggedStations checks={checks} flagged={flagged} locked={locked} />}
       <ReadActions checks={checks} view={view} locked={locked} />
-      <FlagPicker checks={checks} unflagged={pinned.filter((station) => !marks.statuses[station.id])} locked={locked} />
+      {(view.handButton || checks.byHand) && <FlagPicker checks={checks} unflagged={pinned.filter((station) => !marks.statuses[station.id])} locked={locked} />}
     </>
   );
 }

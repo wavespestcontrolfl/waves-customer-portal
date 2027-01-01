@@ -94,8 +94,6 @@ export function productCard(name) {
   for (const tab of within(screen.getByRole('tablist', { name: 'Products' })).getAllByRole('tab')) {
     if (cardNow(name)) break;
     fireEvent.click(tab);
-    const fold = cardNow(name) ? null : screen.queryByRole('button', { name: /^Not in stock/ });
-    if (fold?.getAttribute('aria-expanded') === 'false') fireEvent.click(fold);
   }
   return cardNow(name);
 }
@@ -111,10 +109,10 @@ export function lawnSizeBox() {
   fireEvent.click(screen.getByRole('tab', { name: /^Fertilizer/ }));
   return screen.getByLabelText('Lawn (sq ft)');
 }
-/** The square feet a product's own tank went on, in its section. */
+/** The square feet asked for a product's own tank, where nothing else gives them; null where they are not asked. */
 export function sqftTreated(name) {
   productCard(name);
-  return screen.getByLabelText(/^Sq ft treated/);
+  return screen.queryByLabelText(/^Sq ft treated/);
 }
 /** The block with a product's amount, in its tab. */
 export function amountBlock(name) {

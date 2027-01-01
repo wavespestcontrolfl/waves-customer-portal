@@ -149,7 +149,7 @@ describe('pest and bait stations on one sheet', () => {
     await generate();
     expect(request.body('svc-bait/typed-facts').stations).toHaveLength(3);
     expect(request.body('/generate-report').observations).toEqual(['Rodent bait station 3: consumption', '2 other rodent bait stations checked and OK']);
-    expect(within(screen.getByRole('region', { name: 'Bait stations' })).getByText('3 stations, 1 flagged, the rest OK')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Bait stations' })).getByText('3 stations')).toBeTruthy();
     setBaitAmount();
     await press('Send and finish both');
     await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
@@ -462,8 +462,8 @@ describe('termite bait stations on the pest visit’s sheet', () => {
     expect(screen.getByRole('region', { name: 'Finishing all 3 visits' })).toBeTruthy();
     for (const name of ['Rodent bait stations', 'Termite bait stations']) expect(screen.getByRole('region', { name })).toBeTruthy();
     await generate();
-    expect(within(screen.getByRole('region', { name: 'Rodent bait stations' })).getByText('3 stations, 1 flagged, the rest OK')).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: 'Termite bait stations' })).getByText('2 stations, 1 flagged, the rest OK')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Rodent bait stations' })).getByText('3 stations')).toBeTruthy();
+    expect(within(screen.getByRole('region', { name: 'Termite bait stations' })).getByText('2 stations')).toBeTruthy();
     expect(request.body('/generate-report').observations).toHaveLength(4);
     await finishAll();
     await screen.findByText('All 3 visits are finished.', {}, { timeout: 5000 });

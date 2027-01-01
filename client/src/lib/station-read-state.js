@@ -55,7 +55,6 @@ export function readStatusFor(state, note) {
 }
 
 const plural = (n, word) => `${n} ${word}${n === 1 ? '' : 's'}`;
-const flaggedText = (flagged) => `${flagged} flagged, the rest OK`;
 
 // What the card shows and what holds Complete, per status: the summary line, the
 // hold, whether the stations are KNOWN (chips are the answer), whether the card
@@ -83,13 +82,13 @@ export const READ_VIEW = {
   },
   ok: {
     known: true, warn: false, opensCard: false, handButton: false, undoButton: false, retryHint: false,
-    summary: ({ count, flagged }) => (flagged ? `${plural(count, 'station')}, ${flaggedText(flagged)}` : `${plural(count, 'station')}, all OK`),
+    summary: ({ count, flagged }) => (flagged ? plural(count, 'station') : `${plural(count, 'station')}, all OK`),
     hold: '',
   },
   hand: {
     asksNote: false,
     known: true, warn: false, opensCard: true, handButton: false, undoButton: true, retryHint: false,
-    summary: ({ count, flagged }) => `${plural(count, 'station')}, checked by hand${flagged ? `, ${flaggedText(flagged)}` : ', all OK'}`,
+    summary: ({ count, flagged }) => `${plural(count, 'station')}, checked by hand${flagged ? '' : ', all OK'}`,
     hold: '',
   },
 };
