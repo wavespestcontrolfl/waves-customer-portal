@@ -2,7 +2,8 @@
  * DEV HARNESS — the real ScheduleFlowPage with fictional availability.
  * /preview-schedule-flow.html supports picking, searching, and confirming
  * entirely in memory. ?flow=reservice renders the same picker for a callback;
- * ?scenario=collective shows the recurring-series disclosure.
+ * ?scenario=collective shows the recurring-series disclosure; ?scenario=linked names the
+ * lawn job of the same visit and asks (&stays=1: it cannot go along; &nofit=1: refused).
  * No backend, booking, AI provider, or customer message is involved. This
  * entry point is not imported by the production app or Vite build.
  */
@@ -12,6 +13,7 @@ import { MemoryRouter, Route, Routes } from 'react-router-dom';
 import '../index.css';
 import '../styles/brand-tokens.css';
 import ScheduleFlowPage from '../pages/ScheduleFlowPage';
+import { landings } from '../components/booking/LinkedJobs';
 import OpenTimesBox from '../components/schedule/OpenTimesBox';
 import '../styles/admin-waves.css';
 import { addETDays, etDateString, formatETDateOnly } from '../lib/timezone';
@@ -20,7 +22,8 @@ const TOKEN = 'a'.repeat(64);
 const params = new URLSearchParams(window.location.search);
 const view = params.get('view');
 const flow = params.get('flow') === 'reservice' ? 'reservice' : 'reschedule';
-const collective = params.get('scenario') === 'collective';
+const linked = params.get('scenario') === 'linked';
+const collective = linked || params.get('scenario') === 'collective';
 const now = new Date();
 const today = etDateString(now);
 const days = [2, 3, 5, 6, 8, 9, 10].map((offset, index) => {
@@ -53,12 +56,23 @@ const payload = {
   current: { date: etDateString(addETDays(now, 5)), windowStart: '09:00', windowEnd: '10:30' },
   lanes: [{ key: 'pest', label: 'Pest control', alreadyBooked: null }],
   availability,
+  ...(linked ? { linkedJobs: { stamp: 'preview', together: !params.has('stays'), jobs: [
+    { service: 'Quarterly Pest Control', start: '09:00', opened: true }, { service: 'Lawn Care', start: '10:00', opened: false },
+  ] } } : {}),
 };
 const endpoint = `/api/public/${flow}/${TOKEN}`;
 const realFetch = window.fetch.bind(window);
 const respond = (body, status = 200) => new Response(JSON.stringify(body), {
   status, headers: { 'Content-Type': 'application/json' },
 });
+
+// "Move both" in the preview: refused with &nofit=1, else every job lands.
+const linkedAnswerFor = ({ linked_choice: choice, start_time: start }) => (choice === 'both'
+  ? {
+    ...(params.has('nofit') ? { success: false, status: 409, error: "That time doesn't fit both jobs, so nothing moved. Pick another time, or move only one.", code: 'LINKED_NO_FIT' } : {}),
+    linkedJobs: landings(payload.linkedJobs.jobs, start), seriesShifted: false,
+  }
+  : {});
 
 window.fetch = async (input, options = {}) => {
   const url = new URL(typeof input === 'string' ? input : input.url, window.location.origin);
@@ -75,17 +89,19 @@ window.fetch = async (input, options = {}) => {
     const selected = JSON.parse(options.body || '{}');
     const slot = days.find((day) => day.date === selected.date)?.slots.find((item) => item.start_time === selected.start_time);
     if (!slot) return respond({ error: 'Choose an available preview time.', code: 'SLOT_TAKEN', availability }, 409);
+    const together = linkedAnswerFor(selected);
     return respond({
       success: true,
+      seriesShifted: collective && selected.date !== payload.current.date,
+      ...together,
       newDate: selected.date,
       date: selected.date,
       window: { start: slot.start_time, end: slot.end_time },
       startLabel: slot.start_label,
-      seriesShifted: collective && selected.date !== payload.current.date,
       futurePlacementDays: payload.futurePlacementDays,
       serviceType: 'Pest control re-service',
       rescheduleUrl: '/preview-schedule-flow.html',
-    });
+    }, together.status);
   }
   if (url.pathname === endpoint && method === 'GET') return respond(payload);
   if (url.pathname.startsWith('/api/') || url.origin !== window.location.origin) {

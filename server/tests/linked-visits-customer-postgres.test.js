@@ -1,0 +1,238 @@
+// A customer moves linked jobs on the reschedule page (services/linked-visits-customer.js, owner 2026-12-30): the real public
+// route, the real open-hours list and the shared mover against migrated PostgreSQL. Synthetic records, rolled back after every
+// test. Only the text's delivery is a fake.
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  db.raw = (...args) => db.connection.raw(...args);
+  db.transaction = (...args) => db.connection.transaction(...args);
+  Object.defineProperty(db, 'schema', { get: () => db.connection.schema });
+  Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
+  return db;
+});
+jest.mock('express-rate-limit', () => Object.assign(() => (_req, _res, next) => next(), { MemoryStore: jest.requireActual('express-rate-limit').MemoryStore, ipKeyGenerator: (ip) => ip }));
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+jest.mock('../services/twilio', () => new Proxy({}, { get: (_t, key) => (key === '__esModule' ? false : jest.fn()) }));
+const mockTexts = [];
+jest.mock('../services/messaging/send-customer-message', () => ({
+  ...jest.requireActual('../services/messaging/send-customer-message'),
+  sendCustomerMessage: async (message) => {
+    const may = message.preDispatchCheck ? await message.preDispatchCheck() : { ok: true };
+    if (!may.ok) return { sent: false, blocked: true, code: may.code };
+    mockTexts.push({ to: message.to, body: message.body, metadata: message.metadata });
+    return { sent: true, providerMessageId: `SM${require('node:crypto').randomUUID()}` };
+  },
+}));
+const mockAlert = jest.fn().mockResolvedValue({ id: 'alert' });
+jest.mock('../services/owner-alerts', () => ({ ...jest.requireActual('../services/owner-alerts'), recordOwnerAlert: (...a) => mockAlert(...a) }));
+
+const { randomUUID } = require('node:crypto');
+const express = require('express');
+const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
+
+jest.setTimeout(90000);
+const REAL = ['nextTick', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval', 'performance', 'hrtime', 'queueMicrotask'];
+// A Monday afternoon, so no picked day is a Sunday.
+const MONDAY = Array.from({ length: 7 }, (_n, i) => addETDays(new Date(), i)).find((at) => new Date(`${etDateString(at)}T12:00Z`).getUTCDay() === 1);
+jest.useFakeTimers({ now: parseETDateTime(`${etDateString(MONDAY)}T16:00`), doNotFake: REAL });
+afterAll(() => jest.useRealTimers());
+
+postgres('a customer moves linked jobs on the reschedule page', () => {
+  const day = etDateString(addETDays(new Date(), 2));
+  const next = etDateString(addETDays(new Date(), 4));
+  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true', GATE_RESCHEDULE_CAP_ALL: 'true' };
+  const prior = Object.fromEntries(Object.keys(GATES).map((name) => [name, process.env[name]]));
+  let database; let trx; let server; let customerId; let homeId; let tech; let lawn; let pest;
+
+  beforeAll(async () => {
+    if (!['localhost', '127.0.0.1'].includes(new URL(process.env.DATABASE_URL).hostname)) throw new Error('Use a disposable local or CI database');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
+    const app = express();
+    app.use(express.json());
+    app.use('/r', require('../routes/reschedule-public'));
+    app.use((err, _req, res, _next) => res.status(err.statusCode || 500).json({ error: err.message, code: err.code }));
+    server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
+  });
+  beforeEach(async () => {
+    Object.assign(process.env, GATES);
+    mockTexts.length = 0;
+    mockAlert.mockClear();
+    trx = await database.transaction();
+    require('../models/db').connection = trx;
+    await trx('sms_templates').where({ template_key: 'appointment_rescheduled' }).update({ is_active: true, body: 'Hi {first_name}, your {service_type} with Waves is now {day}, {date}, {window}.\n\n{different_time_line}' });
+    await trx('technicians').update({ active: false, field_dispatchable: false });
+    tech = await technician();
+    customerId = randomUUID();
+    await trx('customers').insert({ id: customerId, first_name: 'Dana', last_name: 'Synthetic', email: `${customerId}@example.invalid`, phone: '+19415550124', address_line1: '12 Test Palm Ave', city: 'Bradenton', state: 'FL', zip: '34208', active: true, latitude: 27.4700, longitude: -82.5000 });
+    [{ id: homeId }] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '12 Test Palm Ave', city: 'Bradenton', state: 'FL', zip: '34208', active: true, is_primary: true, latitude: 27.4700, longitude: -82.5000 }).returning('id');
+    lawn = await visit('Lawn Care', '09:00');
+    pest = await visit('Pest Control', '10:00');
+  });
+  afterEach(async () => {
+    await new Promise((resolve) => { setTimeout(resolve, 200); });
+    await trx.rollback();
+    for (const [name, value] of Object.entries(prior)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+  afterAll(async () => { await new Promise((resolve) => { server.close(resolve); }); await database.destroy(); });
+
+  async function technician() {
+    const id = randomUUID();
+    return (await trx('technicians').insert({ id, name: 'Synthetic Staff', email: `${id}@example.invalid`, role: 'technician', active: true, employment_status: 'active', field_dispatchable: true }).returning('*'))[0];
+  }
+  async function visit(service, start, fields = {}) {
+    const [row] = await trx('scheduled_services').insert({
+      id: randomUUID(), customer_id: customerId, property_id: homeId, technician_id: tech.id, scheduled_date: day, window_start: start,
+      window_end: `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00`, estimated_duration_minutes: 60, service_type: service, status: 'confirmed', ...fields,
+    }).returning('*');
+    await trx('appointment_reminders').where({ scheduled_service_id: row.id }).del();
+    await trx('appointment_reminders').insert({ scheduled_service_id: row.id, customer_id: row.customer_id, appointment_time: parseETDateTime(`${fields.scheduled_date || day}T${start}`), service_type: service, source: 'test', confirmation_sent: true });
+    return row;
+  }
+  // Somebody else's visit on the same technician's day, next door so no drive gets in the way.
+  async function neighbor(start, scheduledDate = next) {
+    const id = randomUUID();
+    await trx('customers').insert({ id, first_name: 'Nia', last_name: 'Synthetic', phone: '+19415550199', address_line1: '14 Test Palm Ave', city: 'Bradenton', state: 'FL', zip: '34208', active: true, latitude: 27.4701, longitude: -82.5001 });
+    const [{ id: home }] = await trx('customer_properties').insert({ customer_id: id, address_line1: '14 Test Palm Ave', city: 'Bradenton', state: 'FL', zip: '34208', active: true, is_primary: true, latitude: 27.4701, longitude: -82.5001 }).returning('id');
+    return visit('Mosquito', start, { customer_id: id, property_id: home, scheduled_date: scheduledDate });
+  }
+  const tokenOf = async (job) => (await trx('scheduled_services').where({ id: job.id }).first('reschedule_token')).reschedule_token;
+  async function call(job, body) {
+    const res = await fetch(`http://127.0.0.1:${server.address().port}/r/${await tokenOf(job)}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    return { status: res.status, body: await res.json() };
+  }
+  const pick = (start, over = {}) => ({ date: next, start_time: start, disclosed_collective: false, disclosed_current_date: day, disclosed_rounds_one_off: null, ...over });
+  const both = async (job, start, over) => call(job, pick(start, { linked_choice: 'both', linked_stamp: (await call(job)).body.linkedJobs.stamp, ...over }));
+  async function places() {
+    const rows = await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).select('id', trx.raw("to_char(scheduled_date, 'YYYY-MM-DD') as date"), 'window_start');
+    return [lawn, pest].map(({ id }) => { const row = rows.find((r) => r.id === id); return `${row.date} ${row.window_start.slice(0, 5)}`; });
+  }
+  const STAYED = [`${day} 09:00`, `${day} 10:00`];
+  const MOVED = [`${next} 13:00`, `${next} 14:00`];
+
+  test('the page names both jobs by service and time only', async () => {
+    const { body } = await call(lawn);
+    expect(body.linkedJobs).toEqual({
+      stamp: expect.stringMatching(/^[0-9a-f]{64}$/), together: true,
+      jobs: [{ service: 'Lawn Care', start: '09:00', opened: true }, { service: 'Pest Control', start: '10:00', opened: false }],
+    });
+  });
+
+  test('"Move both": both land with their distance kept, one text names both, the office gets one line', async () => {
+    expect(await both(lawn, '13:00')).toMatchObject({ status: 200, body: {
+      success: true, newDate: next, originalDate: day, seriesShifted: false,
+      linkedJobs: [{ service: 'Lawn Care', start: '13:00', opened: true }, { service: 'Pest Control', start: '14:00', opened: false }],
+    } });
+    expect(await places()).toEqual(MOVED);
+    expect(mockTexts).toHaveLength(1);
+    expect(mockTexts[0].body).toMatch(/lawn care and pest control/i);
+    // The customer's own move: it does not count as staff answering them.
+    expect(mockTexts[0].metadata.staff_action_confirmation).toBe(false);
+    expect(mockAlert).toHaveBeenCalledTimes(1);
+    expect(mockAlert.mock.calls[0][1].why).toMatch(/Lawn Care and Pest Control/);
+    const logs = await trx('reschedule_log').whereIn('scheduled_service_id', [lawn.id, pest.id]);
+    expect(logs.map((log) => log.initiated_by)).toEqual(['customer_self_serve', 'customer_self_serve']);
+  });
+
+  test('"Only this one" leaves the other where it is', async () => {
+    expect((await call(lawn, pick('13:00', { linked_choice: 'one' }))).status).toBe(200);
+    expect(await places()).toEqual([MOVED[0], STAYED[1]]);
+  });
+
+  test('no answer: nothing moves and the page asks again', async () => {
+    expect(await call(lawn, pick('13:00'))).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
+    expect(await places()).toEqual(STAYED);
+    expect(mockTexts).toHaveLength(0);
+  });
+
+  test('a time only one of them fits moves neither, says why and texts nobody', async () => {
+    await neighbor('15:00');
+    const refused = await both(lawn, '13:00');
+    expect(refused).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+    expect(refused.body.error).toMatch(/doesn't fit both jobs, so nothing moved/);
+    expect(await places()).toEqual(STAYED);
+    expect(mockTexts).toHaveLength(0);
+    // The same hour still takes the one job alone.
+    expect((await call(lawn, pick('13:00', { linked_choice: 'one' }))).status).toBe(200);
+  });
+
+  test('two jobs at one hour need room for both', async () => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00' });
+    await neighbor('15:00');
+    expect(await both(lawn, '13:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+    expect((await both(lawn, '12:00')).status).toBe(200);
+  });
+
+  test("a plan's later visits stay", async () => {
+    const later = etDateString(addETDays(new Date(), 92));
+    await trx('scheduled_services').where({ id: pest.id }).update({ is_recurring: true, recurring_pattern: 'quarterly' });
+    const child = await visit('Pest Control', '10:00', { scheduled_date: later, is_recurring: true, recurring_pattern: 'quarterly', recurring_parent_id: pest.id });
+    expect((await both(lawn, '13:00')).status).toBe(200);
+    expect(await places()).toEqual(MOVED);
+    expect(etDateString(parseETDateTime(`${later}T12:00`))).toBe(later);
+    expect((await trx('scheduled_services').where({ id: child.id }).first(trx.raw("to_char(scheduled_date, 'YYYY-MM-DD') as date"))).date).toBe(later);
+  });
+
+  test('jobs whose texts go to different people: the link names no other job and cannot move it', async () => {
+    const stamp = (await call(lawn)).body.linkedJobs.stamp;
+    const reminders = require('../services/appointment-reminders');
+    const real = reminders.cancellationRecipientKey;
+    const spy = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (id, ...rest) => (id === pest.id ? 'a tenant' : real(id, ...rest)));
+    try {
+      expect((await call(lawn)).body).not.toHaveProperty('linkedJobs');
+      const refused = await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }));
+      expect(refused).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
+      expect(JSON.stringify(refused.body)).not.toMatch(/Pest/);
+      expect(await places()).toEqual(STAYED);
+    } finally { spy.mockRestore(); }
+  });
+
+  test('a linked job the customer cannot move is named, and stays', async () => {
+    // Three moves today already: its day is full, the opened one's is not.
+    await trx('reschedule_log').insert(Array.from({ length: 3 }, (_n, i) => ({ scheduled_service_id: pest.id, customer_id: customerId, original_date: day, new_date: day, reason_code: 'customer_request', initiated_by: 'customer_self_serve', original_window: '10:00-11:00', new_window: `${11 + i}:00-${12 + i}:00`, created_at: new Date(Date.now() - (i + 1) * 60000) })));
+    expect((await call(lawn)).body.linkedJobs).toMatchObject({ together: false, stamp: null, jobs: [{ service: 'Lawn Care' }, { service: 'Pest Control' }] });
+    // Nothing to choose, so no answer is asked for.
+    expect((await call(lawn, pick('13:00'))).status).toBe(200);
+    expect(await places()).toEqual([MOVED[0], STAYED[1]]);
+  });
+
+  test('jobs that changed since the page loaded are asked about again', async () => {
+    const stamp = (await call(lawn)).body.linkedJobs.stamp;
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '11:00', window_end: '12:00' });
+    expect(await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }))).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
+    expect((await places())[0]).toBe(STAYED[0]);
+  });
+
+  test('a job refused once the jobs are locked takes the other one back', async () => {
+    const limits = require('../services/scheduling/customer-move-limits');
+    const real = limits.dayCapReached;
+    const stamp = (await call(lawn)).body.linkedJobs.stamp;
+    const spy = jest.spyOn(limits, 'dayCapReached').mockImplementation(async (svc, options) => (svc.id === lawn.id ? true : real(svc, options)));
+    try {
+      expect(await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }))).toMatchObject({ status: 409 });
+      expect(await places()).toEqual(STAYED);
+      expect(mockTexts).toHaveLength(0);
+    } finally { spy.mockRestore(); }
+  });
+
+  test('the same request again reports the move and sends nothing more', async () => {
+    const stamp = (await call(lawn)).body.linkedJobs.stamp;
+    const request = pick('13:00', { linked_choice: 'both', linked_stamp: stamp });
+    expect((await call(lawn, request)).status).toBe(200);
+    expect(await call(lawn, request)).toMatchObject({ status: 200, body: { success: true, linkedJobs: [{ start: '13:00' }, { start: '14:00' }] } });
+    expect(mockTexts).toHaveLength(1);
+    expect(mockAlert).toHaveBeenCalledTimes(1);
+    expect(await trx('reschedule_log').where({ scheduled_service_id: lawn.id })).toHaveLength(1);
+  });
+
+  test('switched off: no other job is named, one moves as before, and "both" is refused', async () => {
+    const stamp = (await call(lawn)).body.linkedJobs.stamp;
+    delete process.env.GATE_LINKED_VISITS_TOGETHER;
+    expect((await call(lawn)).body).not.toHaveProperty('linkedJobs');
+    expect(await call(lawn, pick('13:00', { linked_choice: 'both', linked_stamp: stamp }))).toMatchObject({ status: 409, body: { code: 'SCOPE_CHANGED' } });
+    expect(await places()).toEqual(STAYED);
+    expect((await call(lawn, pick('13:00'))).status).toBe(200);
+    expect(await places()).toEqual([MOVED[0], STAYED[1]]);
+  });
+});

@@ -1508,3 +1508,65 @@ describe('"None of these work" (owner 2026-12-21)', () => {
     expect(screen.queryByLabelText('None of these work?')).toBeNull();
   });
 });
+
+describe('ReschedulePage linked jobs', () => {
+  const linkedJobs = { stamp: 'seal', together: true, jobs: [{ service: 'Pest Control', start: '09:00', opened: true }, { service: 'Lawn Care', start: '10:00', opened: false }] };
+  const sent = (fetchMock) => fetchMock.mock.calls.filter(([, opts]) => opts?.method === 'POST').map(([, opts]) => JSON.parse(opts.body));
+  async function pickTime(options = {}) {
+    const fetchMock = stubFetch({ get: jsonResponse(reschedulablePayload({ linkedJobs, ...options.payload })), post: options.post });
+    renderPage();
+    fireEvent.click(await screen.findByRole('button', { name: /1:00 PM/ }));
+    return fetchMock;
+  }
+
+  it('names the other job and asks with two equal buttons, sending nothing before an answer', async () => {
+    const fetchMock = await pickTime();
+    expect(screen.getByTestId('linked-note')).toHaveTextContent("We're also doing your Lawn Care that day.");
+    const choices = within(screen.getByRole('group', { name: 'Which jobs move' }));
+    expect(choices.getByText('Lawn Care').closest('li')).toHaveTextContent('Lawn Care, 2:00–4:00 PM');
+    const [both, only] = choices.getAllByRole('button');
+    expect([both.textContent, only.textContent]).toEqual(['Move both', 'Only Pest Control']);
+    expect(both.className).toBe(only.className);
+    expect(both.getAttribute('style')).toBe(only.getAttribute('style'));
+    expect(screen.queryByRole('button', { name: /confirm/i })).not.toBeInTheDocument();
+    expect(sent(fetchMock)).toEqual([]);
+  });
+
+  it('"Move both" sends the answer and the list it was shown, and the success card gives both times', async () => {
+    const moved = linkedJobs.jobs.map((job, i) => ({ ...job, start: ['13:00', '14:00'][i] }));
+    const fetchMock = await pickTime({ post: jsonResponse({ success: true, newDate: '2026-07-12', window: { start: '13:00', end: '14:00' }, linkedJobs: moved }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Move both' }));
+    expect(await screen.findByText(/Both jobs are now scheduled for/)).toBeInTheDocument();
+    expect(screen.getByText('Lawn Care').closest('li')).toHaveTextContent('2:00–4:00 PM');
+    expect(sent(fetchMock)).toEqual([expect.objectContaining({ linked_choice: 'both', linked_stamp: 'seal', start_time: '13:00' })]);
+  });
+
+  it('"Only" sends that answer and no list', async () => {
+    const fetchMock = await pickTime({ post: jsonResponse({ success: true, newDate: '2026-07-12', window: { start: '13:00', end: '14:00' } }) });
+    fireEvent.click(screen.getByRole('button', { name: 'Only Pest Control' }));
+    expect(await screen.findByText(/Your Pest Control visit is now scheduled/)).toBeInTheDocument();
+    expect(sent(fetchMock)[0]).toMatchObject({ linked_choice: 'one' });
+    expect(sent(fetchMock)[0]).not.toHaveProperty('linked_stamp');
+  });
+
+  it('a time that cannot fit both says why and keeps both answers on screen', async () => {
+    const error = "That time doesn't fit both jobs, so nothing moved. Pick another time, or move only one.";
+    await pickTime({ post: jsonResponse({ error, code: 'LINKED_NO_FIT' }, 409) });
+    fireEvent.click(screen.getByRole('button', { name: 'Move both' }));
+    expect(await screen.findByText(error)).toBeInTheDocument();
+    expect(screen.getByRole('button', { name: 'Only Pest Control' })).toBeEnabled();
+  });
+
+  it('a job that cannot go along is named and Confirm stays', async () => {
+    const fetchMock = await pickTime({ payload: { linkedJobs: { ...linkedJobs, stamp: null, together: false } }, post: jsonResponse({ success: true, newDate: '2026-07-12', window: { start: '13:00', end: '14:00' } }) });
+    expect(screen.getByTestId('linked-note')).toHaveTextContent('It stays where it is if you move this one here. To move it too, text or call us.');
+    fireEvent.click(screen.getByRole('button', { name: /confirm/i }));
+    await screen.findByText(/now scheduled for/);
+    expect(sent(fetchMock)[0]).not.toHaveProperty('linked_choice');
+  });
+
+  it('a plan visit says what each answer does to the later visits', async () => {
+    await pickTime({ payload: { isRecurring: true, collectiveAnchor: true } });
+    expect(screen.getByTestId('plan-note')).toHaveTextContent('Move both and your later visits stay as they are. Move only this one to a different day and your later visits follow the new date.');
+  });
+});

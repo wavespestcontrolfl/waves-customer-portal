@@ -131,7 +131,7 @@ async function lockJobs(trx, { customerId, days, routes, ids, moving }) {
   }
 }
 
-async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
+async function moveInOneTransaction({ req, id, stamp, date, plans, reason, byCustomer }) {
   const [{ job: first }] = plans;
   const days = [...new Set([dateOnlyString(first.scheduled_date), date])].sort();
   const ids = plans.map(({ job }) => job.id);
@@ -142,7 +142,7 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
     const results = [];
     // Linked jobs never clash with each other: two may share an hour.
     for (const { job, window, options } of plans) {
-      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx }));
+      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, byCustomer ? 'customer_self_serve' : 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx }));
     }
     return results;
   });
@@ -160,7 +160,7 @@ async function labelOf(ids) {
 
 // One moved text for each group of jobs that texts the same people, about its first arrival. The first problem is shown. A job
 // nobody was told about gets its reminders armed again, unless it moved since.
-async function tellCustomer(plans, date) {
+async function tellCustomer(plans, date, byCustomer) {
   const { sendRescheduleNoticeForVisit } = require('../routes/admin-schedule');
   const untold = new Set(plans.map(({ job }) => job.id));
   const landings = plans.map(({ job, window }) => ({ scheduledServiceId: job.id, appointmentTime: parseETDateTime(`${date}T${window.start}`) }));
@@ -180,7 +180,7 @@ async function tellCustomer(plans, date) {
         sameRecipients: async () => (await Promise.all(ids.map(recipients))).every((key) => key === told),
       };
       const outcome = await sendRescheduleNoticeForVisit(lead.job.id, date, lead.window.start, {
-        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: [lead, ...others].some(({ plan }) => plan.customerAskedTime === true), together,
+        previousDate: dateOnlyString(lead.job.scheduled_date), customerAskedTime: [lead, ...others].some(({ plan }) => plan.customerAskedTime === true), together, byCustomer,
       });
       outcomes.push(outcome);
       if (outcome.sent) ids.forEach((one) => untold.delete(one));
@@ -207,7 +207,7 @@ async function followUpsLeft(jobs, date) {
 
 // After the save, job by job: the mover's own follow-through, the reminder, the shared-hour record and the board. `current`: the jobs
 // not moved again since, for the text; `left`: what staff must look at.
-async function followThrough(req, id, plans, results, { newDate, notify }) {
+async function followThrough(req, id, plans, results, { newDate, notify, byCustomer }) {
   const current = [];
   const left = [];
   for (const [i, { job, window, plan, techId }] of plans.entries()) {
@@ -218,7 +218,7 @@ async function followThrough(req, id, plans, results, { newDate, notify }) {
     if (!synced) left.push(`The reminder for ${job.service_type} may still give the old time. Tell the customer the new one.`);
     if (synced !== 'stale') current.push(plans[i]); // moved again since: that move tells the customer
     // The window warned about the opened job's hour only, so only that choice is staff's to record.
-    if (same(job.id, id)) await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: techId }));
+    if (!byCustomer && same(job.id, id)) await quietly('shared hour', job.id, () => dispatch().recordBadPairOverrideIfNeeded({ req, serviceId: job.id, newDate, newWindow: window, technicianId: techId }));
     await quietly('board', job.id, () => dispatch().broadcastVisitMove({ result: {}, serviceId: job.id, actor: req, qualityDates: plan.qualityDates }));
   }
   left.push(...await quietly('follow-ups', plans[0].job.id, () => followUpsLeft(plans.map(({ job }) => job), newDate)) || []);
@@ -242,13 +242,18 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
     return { ids: [], warnings: [], ...(notify ? { notificationSent: false, notificationError: 'These jobs had already moved. Check that the customer was texted.' } : {}) };
   }
   const plans = await planTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, technicianId, body });
+  return carryOut({ req, id, stamp, plans, newDate, notify, reason: reasonCode || 'admin' });
+}
+
+// The move itself, for staff and for the customer's own (`byCustomer`, linked-visits-customer.js). `plans`: [{ job, window, options, plan, techId }].
+async function carryOut({ req, id, stamp, plans, newDate, notify, reason, byCustomer = false }) {
   const ids = plans.map(({ job }) => job.id);
   // Addresses are looked up here, never while the days are locked.
   if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, ids);
-  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
+  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason, byCustomer }));
   // Saved by now: nothing below may answer that the jobs did not move.
-  const { current, left } = await followThrough(req, id, plans, results, { newDate, notify });
-  const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });
+  const { current, left } = await followThrough(req, id, plans, results, { newDate, notify, byCustomer });
+  const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate, byCustomer)) || { sent: false, error: 'The text could not be sent.' });
   return {
     ids, warnings: [...new Set([...results.flatMap((r) => r.warnings || []), ...left])],
     ...(notice ? { notificationSent: notice.sent, notificationError: notice.error } : {}),
@@ -268,4 +273,4 @@ async function planMoveAfterEdit(req, id, move) {
   };
 }
 
-module.exports = { stampOf, moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };
+module.exports = { MOVED_TEXT, clock, minutes, movableJobs, landingsFor, carryOut, stampOf, moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };

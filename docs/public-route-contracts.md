@@ -1722,6 +1722,19 @@ Assessment takes the line its lead asked for), which ranks only while `GATE_SERV
 (home technician first, then the gap technician, territory included). With one
 assignable technician every response is unchanged.
 
+Linked jobs on `/api/public/reschedule/:token` (owner 2026-12-30; `GATE_LINKED_VISITS_TOGETHER`, rules in
+`services/linked-visits-customer.js`): when the visit is one visit with others that day, `GET` adds `linkedJobs: { stamp,
+together, jobs: [{ service, start, opened }] }`. `start` is `HH:MM`, `opened` marks the token's own visit, and `stamp` is a
+hash: no ids, address, price or technician of another job leave. Key omitted: the gate is off, the visit goes alone, the list
+cannot be read, or the jobs' texts go to different people (the link may be in a tenant's hands). `together: false` with
+`stamp: null`: the others are named and stay (on hold, no end time, a grouped stop, missed, under a customer limit, or not a
+whole number of hours away). The commit takes `linked_choice: 'both' | 'one'` and, for `both`, `linked_stamp`. `both` moves every
+job or none, these visits only, the token's visit to the picked time and the others at their distance, and answers `{ success,
+originalDate, newDate, window, seriesShifted: false, futurePlacementDays: null, occurrencesRescheduled, linkedJobs: [{ service,
+start, opened }] }`. It never falls through to a single move. `one` is the single move below, unchanged. Refusals: `409
+LINKED_NO_FIT` (a time that does not fit them all; nothing moved) and `409 SCOPE_CHANGED` (the jobs changed, the gate went off,
+or no `linked_choice` was sent while there is a choice: the page reloads and asks). `/find-slots` and its answer are unchanged.
+
 Public self-serve reschedule (`/api/public/reschedule/:token`,
 `routes/reschedule-public.js`) joined the certified-order group for its
 SINGLE-VISIT commit only (owner 2026-09-28; Codex round 1 fixes on PR #5267,
