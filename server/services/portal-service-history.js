@@ -12,6 +12,7 @@ const db = require('../models/db');
 const { customerSafeVisitNotes, redactAccessCodes } = require('./context-aggregator');
 const { customerSafeServiceNotes } = require('./project-types');
 const { applyPropertyPredicate } = require('./account-properties');
+const { COMPLETED_RECORD_SQL: COMPLETED_RECORD } = require('./customer-visit-history');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const { readReportIdentitySnapshot } = require('./service-report/report-identity-snapshot');
 const { formatAddress } = require('../utils/address-normalizer');
@@ -75,10 +76,6 @@ async function isServiceRecordArtifactSuppressed(structuredNotes, database = db,
   if (suppressesCustomerArtifacts(structuredNotes)) return true;
   return isServiceRecordProjectReportHeld(structuredNotes, database, opts);
 }
-
-// A completed record; NULL is the column default's legacy shape (default
-// 'completed'), so a legacy row keeps showing.
-const COMPLETED_RECORD = "COALESCE(service_records.status, 'completed') = 'completed'";
 
 // One completed record per appointment: service_records.scheduled_service_id
 // is one-to-many (two completion rails can each write a record for the same

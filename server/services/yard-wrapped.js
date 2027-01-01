@@ -25,6 +25,7 @@ const { etParts, dateOnlyString } = require('../utils/datetime-et');
 const { WAVES_BUSINESS_NAME } = require('../constants/business');
 const { isMembershipCustomerRow } = require('./waveguard-existing-services');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
+const { COMPLETED_RECORD_SQL } = require('./customer-visit-history');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { customerCopyViolations } = require('./service-report/technician-report-copy');
 const { parseJsonObject, isServiceRecordArtifactSuppressed, scopeRecordsToProperty } = require('./portal-service-history');
@@ -75,7 +76,7 @@ async function readYearRecords(database, customerId, year, scope) {
   let query = database('service_records')
     .where({ 'service_records.customer_id': customerId })
     .whereBetween('service_records.service_date', [`${year}-01-01`, `${year}-12-31`])
-    .whereRaw("COALESCE(service_records.status, 'completed') = 'completed'")
+    .whereRaw(COMPLETED_RECORD_SQL)
     .leftJoin('technicians', 'service_records.technician_id', 'technicians.id')
     .leftJoin('scheduled_services', 'service_records.scheduled_service_id', 'scheduled_services.id')
     .select(
