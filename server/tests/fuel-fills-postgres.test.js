@@ -93,6 +93,19 @@ describeDb('fill-ups and their charges', () => {
     }
   });
 
+  test('a tracker moved to a truck with no size does not keep the old truck\'s', async () => {
+    await begin();
+    await fill('2031-07-08');
+    await end();
+    await charge('2031-07-10', 60);
+    expect((await read()).fills).toHaveLength(1);
+    const [{ id }] = await trx('equipment').insert({ name: 'Sample new truck', category: 'vehicle', status: 'active' }).returning('id');
+    await trx('mileage_log').where({ vehicle_id: 'fx-fill-1', trip_date: '2031-08-10' }).update({ equipment_id: id });
+    const moved = await read();
+    expect(moved.fills).toEqual([]);
+    expect(states(moved)).toEqual({ 60: 'unknown' });
+  });
+
   test('the rise plus what the trip burned is the fill, at the place the truck stood, with its charge and price a gallon', async () => {
     await begin();
     await fill('2031-07-08');

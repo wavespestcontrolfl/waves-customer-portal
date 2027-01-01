@@ -52,13 +52,13 @@ const readings = (conn) => conn('vehicle_fuel_readings as r')
     m.start_lat::float AS start_lat, m.start_lng::float AS start_lng, m.end_lat::float AS end_lat, m.end_lng::float AS end_lng`));
 
 /**
- * Each vehicle with a trip since the gauge was kept: its last day, its tank size, the days with a trip that has no gauge reading, and whether it is gone. The log
+ * Each vehicle with a trip since the gauge was kept: its last day, the tank size of its newest truck, the days with a trip that has no gauge reading, and whether it is gone. The log
  * does not hold when a trip ended, so the day is as close as it gets.
  */
 const loggedTrucks = (conn, since) => conn('mileage_log as m').leftJoin('equipment as e', 'e.id', 'm.equipment_id')
   .where('m.trip_date', '>=', since).whereNotNull('m.vehicle_id').groupBy('m.vehicle_id')
   .select('m.vehicle_id', conn.raw(`MAX(m.trip_date)::text AS last_day, (ARRAY_AGG(e.status ORDER BY m.trip_date DESC, m.created_at DESC))[1] = ANY(?) AS gone,
-    (ARRAY_AGG(e.specs->>'gas_tank_gal' ORDER BY m.trip_date DESC, m.created_at DESC) FILTER (WHERE jsonb_typeof(e.specs->'gas_tank_gal') = 'number'))[1]::float AS tank,
+    (ARRAY_AGG(CASE WHEN jsonb_typeof(e.specs->'gas_tank_gal') = 'number' THEN (e.specs->>'gas_tank_gal')::float END ORDER BY m.trip_date DESC, m.created_at DESC) FILTER (WHERE e.id IS NOT NULL))[1] AS tank,
     COALESCE(ARRAY_AGG(DISTINCT m.trip_date::text) FILTER (WHERE NOT EXISTS (SELECT 1 FROM vehicle_fuel_readings r WHERE r.bouncie_trip_id = m.bouncie_trip_id AND r.vehicle_imei = m.vehicle_id)), '{}') AS missed`, [GONE]));
 
 /** Where the truck stood between two trips, or null when the second did not begin where the first ended. No GPS signal reads as 0, 0. */
