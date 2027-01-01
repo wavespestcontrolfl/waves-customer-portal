@@ -86,17 +86,22 @@ const MONTHS = [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12];
     const words = (all) => all.map((row) => [row.protocol_key, row.month, row.product_name, row.gates.trigger, row.rate_per_1000]).map(String).sort();
     expect(words(await live())).toEqual(words(after));
     const before = await state();
-    const logged = await trx('lawn_protocol_audit_log').where({ action: ACTION }).count('* as n').first();
-    await migration.up(trx);
+    await mounds.up(trx);
     expect(await state()).toBe(before);
+    await mounds.down(trx);
+    const first = await state();
+    const logged = await trx('lawn_protocol_audit_log').where({ action: ACTION }).count('* as n').first();
+    await bugList.up(trx);
+    expect(await state()).toBe(first);
     expect(await trx('lawn_protocol_audit_log').where({ action: ACTION }).count('* as n').first()).toEqual(logged);
   });
 
   test('down leaves everything when one row was changed since', async () => {
     const [row] = await live({ 'p.product_name': DYLOX });
     await trx('lawn_protocol_products').where({ id: row.id }).update({ rate_per_1000: 6 });
+    await mounds.down(trx);
     const before = await state();
-    await migration.down(trx);
+    await bugList.down(trx);
     expect(await state()).toBe(before);
   });
 
