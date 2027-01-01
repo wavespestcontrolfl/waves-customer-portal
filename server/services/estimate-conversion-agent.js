@@ -869,7 +869,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
     logger.warn(`[estimate-conversion-agent] LLM review draft failed (${err.message})`);
     return null;
   } finally {
-    if (takenOn) await require('./sms-draft-spend').finishDraft(takenOn);
+    await require('./sms-draft-spend').finishDraft(takenOn);
   }
 }
 

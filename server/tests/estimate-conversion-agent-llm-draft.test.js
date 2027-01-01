@@ -481,7 +481,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
     if (limitReached) takeDraft.mockResolvedValue(false);
     await processInboundSms({ customer: CUSTOMER, from: '+19415551234', to: '+19415550000', body, smsLogId: 'sms-in-guard' });
     expect(generateGroundedDraft).not.toHaveBeenCalled();
-    expect(finishDraft).not.toHaveBeenCalled(); // nothing was taken, so nothing is given back
+    expect(finishDraft).not.toHaveBeenCalledWith(expect.any(String)); // nothing was taken, so nothing is given back
     expect(lastDecisionInsert().suggested_message).toBeNull();
   });
 

@@ -79,6 +79,7 @@ async function takeSpend(cents, { now = new Date() } = {}) {
  * if it cannot be saved, or the server stops first, the whole amount counts until midnight.
  */
 async function finishSpend(day, cents, usual) {
+  if (!day) return; // nothing was taken
   await addCents(day, usual - cents, -cents)
     .catch((err) => logger.warn(`[sms-draft-spend] a finished request keeps its full amount until midnight (${err.message})`));
 }

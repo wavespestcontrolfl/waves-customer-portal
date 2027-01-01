@@ -32,6 +32,7 @@ postgres('daily limit counters', () => {
   test('take, refuse and finish leave the right cents in both counters', async () => {
     expect([await takeDraft(NOON), await takeDraft(NOON), await takeDraft(NOON)]).toEqual([DAY, DAY, false]);
     await expect(counts()).resolves.toEqual({ 'sms-review-draft-cents': 40, 'sms-review-draft-open-cents': 40 });
+    await finishDraft(false); // the refused one took nothing
     await finishDraft(DAY);
     await finishDraft(DAY);
     await finishCheck(await takeCheck(NOON));
