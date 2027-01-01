@@ -73,13 +73,19 @@ function treatmentContext(data) {
   };
 }
 
-// A mix the tech adds went down in place of the usual one, unless that one was tapped on too.
+// A mix the tech adds or taps on went down in place of the usual one, unless that one was tapped on too.
 const madeWay = (row, added) => (row.active === null && row.info.kind === 'mix' && added.info.kind === 'mix' ? { ...row, active: false } : row);
 
 function useProductRows(ctx, form) {
   const [typed, setRows] = useDraftRows('rows', ctx.rows, { products: ctx.products, build: (product) => productRow(product, { added: true }) });
   const rows = useMemo(() => withLabelGallons(typed.map((row) => turnedOn(row, form.work)), form).map((row) => withSoilMix(row, form.work)), [typed, form]);
-  const updateRow = useCallback((productId, patch) => setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, ...patch } : row))), []);
+  const updateRow = useCallback((productId, patch) => setRows((prev) => {
+    const turned = patch.active && prev.find((row) => row.productId === productId);
+    return prev.map((row) => {
+      if (row.productId === productId) return { ...row, ...patch };
+      return turned ? madeWay(row, turned) : row;
+    });
+  }), []);
   const addProduct = useCallback((product) => setRows((prev) => (prev.some((row) => row.productId === product.id)
     ? prev.map((row) => (row.productId === product.id ? { ...row, active: true } : row))
     : [...prev.map((row) => madeWay(row, productRow(product))), productRow(product, { added: true })])), []);
@@ -131,7 +137,7 @@ function TreatmentForm(props) {
   const form = useMemo(() => ({ ...state.form, work: heard.work || ctx.work }), [state.form, heard.work, ctx.work]);
   const products = useProductRows(ctx, form);
   const { active } = products;
-  const picker = useProductPicker({ products: ctx.products, commonProducts: [], rows: products.rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
+  const picker = useProductPicker({ line: 'termite', products: ctx.products, commonProducts: [], rows: products.rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
   const record = () => {
     const visit = { ...form, rows: active, heard };
     return { products: termiteProducts(visit), structuredFindings: { type: TERMITE_FINDINGS_TYPE, values: termiteFindings(visit) } };

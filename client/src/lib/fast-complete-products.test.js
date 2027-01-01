@@ -2,7 +2,7 @@
 // (lib/fast-complete-products.js usualAmountFor / usualAmountText).
 import { describe, expect, test } from 'vitest';
 import {
-  amountText, filterRankedProducts, isNotForHomes, lawnProductGroup, noAmountNote, stationProductGroup, productGroup, productUnits, usualAmountFor, usualAmountText,
+  amountText, filterRankedProducts, isNotForHomes, lawnProductGroup, noAmountNote, productGroup, productGroupFor, productUnits, usualAmountFor, usualAmountText,
 } from './fast-complete-products';
 
 const liquid = { id: 'p1', name: 'Taurus SC', category: 'Insecticide' };
@@ -51,10 +51,39 @@ test('Talus 70 DF is never offered: its label bars residential areas', () => {
   expect(filterRankedProducts([talus, other], 'talus')).not.toContain(talus);
 });
 
-test('station products are listed on a termite station visit only', () => {
-  const hexpro = { name: 'HexPro Termite Monitoring Baiting System', category: 'termite monitoring' };
-  expect([productGroup(hexpro), lawnProductGroup(hexpro), stationProductGroup(hexpro)]).toEqual(['hidden', 'hidden', 'pest']);
-  expect(stationProductGroup({ name: 'Yard Sign', category: 'supplies' })).toBe('hidden');
+describe('each service lists its own products first', () => {
+  const own = (line, catalog) => catalog.filter((product) => productGroupFor(line)(product) === 'pest').map(({ name }) => name);
+  const made = (name, service_lines, category = 'insecticide') => ({ name, category, service_lines });
+  const CATALOG = [
+    made('Taurus SC', ['termite', 'pest'], 'termiticide / insecticide'), made('Navigator SC', ['termite', 'pest']), made('Termidor SC', ['termite'], 'termiticide'),
+    made('Termidor Foam', ['termite'], 'termiticide'), made('Bora-Care', ['termite'], 'termiticide'), made('Tim-bor Professional', ['termite']),
+    made('LESCO Crosscheck Plus', ['pest', 'lawn', 'mosquito', 'termite']),
+    made('Trelona ATBS Bait Station', ['termite'], 'termiticide'), made('Trelona Compressed Termite Bait Cartridges', ['termite'], 'termite bait'),
+    made('HexPro Termite Monitoring Baiting System', ['termite'], 'termite monitoring'), made('Advance Termite Inspection Cartridge (TIC)', ['termite'], 'termite monitoring'),
+    made('Contrac Blox', ['rodent'], 'rodenticide'), made('Snap Trap', ['rodent'], 'rodent trap'),
+    made('Safari 20 SG', ['tree_shrub', 'palm']), made('Arborjet Tree-Age G-4', ['palm']), made('Arborjet NUTRIROOT', ['lawn', 'tree_shrub'], 'fertilizer'),
+    made('Celsius WG', ['lawn'], 'herbicide'), made('Never tagged', null), { name: 'Yard Sign', category: 'supplies' },
+  ];
+
+  test('mosquito, rodent bait, tree and shrub, palm injection', () => {
+    expect(own('mosquito', CATALOG)).toEqual(['LESCO Crosscheck Plus']);
+    expect(own('rodent', CATALOG)).toEqual(['Contrac Blox']);
+    expect(own('tree_shrub', CATALOG)).toEqual(['Safari 20 SG', 'Arborjet NUTRIROOT']);
+    expect(own('palm', CATALOG)).toEqual(['Arborjet Tree-Age G-4']);
+  });
+
+  test('termite work, its stations and the treatment before a slab are three lists', () => {
+    expect(own('termite', CATALOG)).toEqual(['Taurus SC', 'Navigator SC', 'Termidor SC', 'Termidor Foam', 'Bora-Care', 'Tim-bor Professional', 'LESCO Crosscheck Plus']);
+    expect(own('stations', CATALOG)).toEqual(['Trelona ATBS Bait Station', 'Trelona Compressed Termite Bait Cartridges', 'HexPro Termite Monitoring Baiting System', 'Advance Termite Inspection Cartridge (TIC)']);
+    expect(own('slab', CATALOG)).toEqual(['Taurus SC', 'Navigator SC', 'Termidor SC', 'Bora-Care']);
+  });
+
+  test('a pest visit does not list a plant product as its own; a lawn re-service searches every product', () => {
+    expect(own(undefined, CATALOG)).not.toContain('Safari 20 SG');
+    expect(own(undefined, CATALOG)).toEqual(expect.arrayContaining(['Taurus SC', 'LESCO Crosscheck Plus', 'Never tagged']));
+    expect(own('every', CATALOG)).toEqual(expect.arrayContaining(['Safari 20 SG', 'Celsius WG', 'Contrac Blox']));
+    expect(['every', 'mosquito', 'termite'].map((line) => productGroupFor(line)({ name: 'Yard Sign', category: 'supplies' }))).toEqual(['hidden', 'hidden', 'hidden']);
+  });
 });
 
 test('a blank amount is named once for every product missing one', () => {
