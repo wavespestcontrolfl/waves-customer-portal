@@ -94,6 +94,7 @@
   "GATE_BOOKING_PAY_AT_VISIT": ["Pay-at-visit pricing for online bookings", "For online pest bookings tied to an estimate, saves the price so the customer is billed after each visit."],
   "GATE_BOOKING_ROUTE_OFFERS": ["Offer times that fit the driving route", "The estimate page offers hours near booked stops, hides far-costlier hours, and make-room may move reminded stops within 2 hours."],
   "GATE_CALL_SECOND_LISTEN_ADDRESS": ["Second listen for misheard addresses", "Practice only. Writes down the address the second listen heard when Google cannot confirm the first. Changes nothing."],
+  "GATE_COUNTY_FIRST_FLOOR": ["Real first floor from county records", "Prices new two-story house quotes on the first-floor size the county drew, which changes the price."],
   "GATE_COUNTY_HOME_FACTS": ["Free county facts for every home", "Saves each home's size and other public facts, and uses them for suggested visit amounts when no other size is on file."],
   "GATE_COUNTY_PHOTO_LAWN": ["County photo lawn size", "Suggests a lawn size from the county photo when the satellite picture is older than the home. About 1 cent each."],
   "GATE_PICKER_ROUTE_OFFERS": ["Route test on reschedule and re-service", "The reschedule and re-service pages offer hours near booked stops and hide far-costlier hours."],

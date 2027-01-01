@@ -404,6 +404,7 @@ function lookupSiteEngineFields(lookupEnriched, isCommercial, address) {
   const { vouchForBaitWalls } = require('../pricing-engine/termite-bait-length');
   const { hasSubpremiseSignal } = require('./property-facts-shadow')._private;
   const out = hasSubpremiseSignal({ address }) ? {} : { termiteBaitWalls: vouchForBaitWalls(lookupEnriched.termiteBaitWalls) };
+  if (!hasSubpremiseSignal({ address }) && lookupEnriched.firstFloor) out.firstFloor = lookupEnriched.firstFloor;
   const wp = lookupEnriched.waterProximity || lookupEnriched.nearWater;
   if (knownEnrichedValue(wp)) out.waterProximity = wp;
   if (knownEnrichedValue(lookupEnriched.waterDistance)) out.waterDistance = lookupEnriched.waterDistance;

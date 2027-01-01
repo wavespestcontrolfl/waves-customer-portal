@@ -641,7 +641,7 @@ describe('buildStartOffer', () => {
       expect(await buildStartOffer('cust-1', noPlanDb(), 'pest_control', { visitId: VISIT.id })).toMatchObject(PRICED);
       expect(performPropertyLookup).toHaveBeenCalled();
       for (const [, options] of performPropertyLookup.mock.calls) {
-        expect(options).toEqual({ cacheOnly: true, persist: false, strictCacheReads: true });
+        expect(options).toEqual({ cacheOnly: true, persist: false, strictCacheReads: true, countyFirstFloor: true });
       }
     });
 
@@ -649,7 +649,7 @@ describe('buildStartOffer', () => {
       performPropertyLookup.mockResolvedValue(SAVED);
       await buildPortalOffer('cust-1', dbFor({ serviceTypes: ['Quarterly Pest Control'] }));
       expect(performPropertyLookup).toHaveBeenCalled();
-      for (const [, options] of performPropertyLookup.mock.calls) expect(options).toEqual({ cacheOnly: true, persist: false });
+      for (const [, options] of performPropertyLookup.mock.calls) expect(options).toEqual({ cacheOnly: true, persist: false, countyFirstFloor: true });
     });
 
     test('a failed cache or correction read is thrown: never a miss, never a price', async () => {
