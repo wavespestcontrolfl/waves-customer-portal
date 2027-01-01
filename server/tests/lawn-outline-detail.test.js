@@ -47,8 +47,8 @@ const CATALOG = [
   { name: 'Arena 50 WDG', display_name: null, active_ingredient: 'Clothianidin 50%', category: 'insecticide', product_type: 'pesticide' },
   { name: 'Acelepryn Insecticide', display_name: null, active_ingredient: '18.4% Chlorantraniliprole', category: 'insecticide', product_type: null },
   { name: 'Artavia 2 SC (Azoxy)', display_name: null, active_ingredient: 'Azoxystrobin', category: 'fungicide', product_type: null },
-  { name: 'LESCO 24-0-11 with PolyPlus OPTI', display_name: 'LESCO 24-0-11', active_ingredient: '24-0-11', category: 'fertilizer', product_type: null },
-  { name: 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer', display_name: null, active_ingredient: 'dithiopyr 0.21% + 18-0-10', category: 'herbicide', product_type: 'pesticide' },
+  { name: 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag', display_name: 'LESCO 24-0-10 Turf Fertilizer', active_ingredient: '24-0-10 10%Cl', category: 'fertilizer', product_type: null },
+  { name: 'LESCO Stonewall 0.37% 18-0-10', display_name: null, active_ingredient: 'prodiamine 0.37% + 18-0-10', category: 'herbicide', product_type: 'pesticide' },
   { name: 'LESCO 90/10 Nonionic Surfactant', display_name: null, active_ingredient: 'Nonionic surfactant', category: 'adjuvant', product_type: null },
   { name: 'Topchoice Granular Insecticide', display_name: null, active_ingredient: 'Fipronil 0.0143%', category: 'insecticide', product_type: 'pesticide' },
 ];
@@ -163,9 +163,9 @@ describe('Products We May Use (decision D1-B)', () => {
       expect(insects.text).toContain('Acelepryn Insecticide (chlorantraniliprole)');
       expect(products.visual.items.find((item) => item.key === 'disease').text).toContain('Artavia 2 SC (azoxystrobin)');
       const barrier = products.visual.items.find((item) => item.key === 'barrier');
-      expect(barrier.text).toContain('LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer (dithiopyr)');
+      expect(barrier.text).toContain('LESCO Stonewall 0.37% 18-0-10 (prodiamine)');
       const feeding = products.visual.items.find((item) => item.key === 'feeding');
-      expect(feeding.text).toContain('LESCO 24-0-11');
+      expect(feeding.text).toContain('LESCO 24-0-10');
       expect(feeding.text).not.toContain('(');
       expect(text).not.toMatch(/Topchoice|Nonionic Surfactant|per 1,000|\bfl oz\b|\boz\b|\blb\b|sq ft|\$/);
       expect(products.visual.items.map((item) => item.key)).not.toContain('inspection');

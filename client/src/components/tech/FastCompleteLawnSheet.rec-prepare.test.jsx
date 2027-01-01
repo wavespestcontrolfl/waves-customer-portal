@@ -57,7 +57,7 @@ function makeRequest({ recPrepare = true, prepareFails = false } = {}) {
     if (/^\/admin\/customers\/[^/]+$/.test(path)) return { customer: { email: '' } };
     if (path.endsWith('/tech-tips')) return { available: false, groups: [] };
     if (path.includes('/blog-posts')) return { available: false, posts: [] };
-    if (path === '/admin/dispatch/products/catalog') return { products: CATALOG };
+    if (path === '/admin/dispatch/products/catalog?fields=form') return { products: CATALOG };
     if (path.includes('/lawn-assessment/service/')) return { shotListEnabled: true, assessment: null };
     if (path.endsWith('/lawn-assessment/assess')) return { success: true, assessment: ASSESSED, visitAssessment: REVIEW, adjustedScores: SCORES, observations: 'Synthetic observation' };
     if (path.endsWith('/lawn-assessment/confirm')) return { success: true, confirmed: true, assessment: { ...ASSESSED, confirmed_by_tech: true }, visitAssessment: REVIEW };

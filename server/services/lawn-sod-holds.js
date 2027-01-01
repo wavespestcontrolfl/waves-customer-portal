@@ -47,8 +47,8 @@ const SOD_AREA_MAX = 120;
 
 // The fertilizer bag that replaces the pre-emergent fertilizer bag when the
 // pre-emergent is held but the fertilizer is not (name as in lawn-protocol-v13.json).
-const SOD_SWAP_BAG = Object.freeze({ name: 'LESCO 24-0-11 with PolyPlus OPTI', lbPer1000: 2.5, lbN: 0.6 });
-// The same bag in April (the 9-visit plan): it replaces a 0.5 lb N Dimension pass, so the rate is 2.1 lb
+const SOD_SWAP_BAG = Object.freeze({ name: 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag', lbPer1000: 2.5, lbN: 0.6 });
+// The same bag in April (the 9-visit plan): it replaces the spring Stonewall 18-0-10, and the rate is 2.1 lb
 // per 1,000 sq ft (0.50 lb N), the Feb/Apr rate the protocol already uses for this bag.
 const SOD_SWAP_BAG_APRIL = Object.freeze({ name: SOD_SWAP_BAG.name, lbPer1000: 2.1, lbN: 0.5 });
 

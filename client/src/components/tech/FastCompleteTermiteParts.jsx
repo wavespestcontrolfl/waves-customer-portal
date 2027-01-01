@@ -24,8 +24,8 @@ import {
 } from './FastCompleteParts';
 import VisitTipAndPost, { useTipAndPost } from './VisitTipAndPost';
 import { GuidedQueueClearer, PhotoSlot, VisitPhotoIdentityContext, buildVisitPhotoIdentity, slotsToShow, usePhotoSlotState } from './FastCompletePhotoSlots';
-import { CollectPayment, DEFAULT_CUSTOMER_HOME } from './FastCompleteReport';
-import { VisitCustomer } from './TalkVisitLines';
+import { CollectPayment } from './FastCompleteReport';
+import { useCustomerFromNote } from './TalkVisitLines';
 import { WrapUpFooterStrip, useWrapUp } from './FastCompleteWrapUp';
 import CloseoutExtras from './CloseoutExtras';
 import {
@@ -174,8 +174,9 @@ function SheetBody({ form: Form, operatorId, ...props }) {
 
 /** The form's answers (`initial` are the sheet's own) and what `readNote(note)` finds in the note. */
 export function useTermiteForm({ service, initial, readNote }) {
-  const [form, setForm] = useDraftState('form', () => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || DEFAULT_CUSTOMER_HOME, ...initial }));
+  const [form, setForm] = useDraftState('form', () => ({ note: '', tipId: '', customTip: '', blogPost: null, customerHome: service?.initialCustomerHome || '', ...initial }));
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
+  useCustomerFromNote({ note: form.note, service, setForm });
   const appendNote = useCallback((text) => {
     setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text }));
   }, []);
@@ -216,7 +217,7 @@ function useSaveFirst(saveFirst, next) {
 
 // What Complete waits for, and what it sends: the sheet's own `missing` hold and
 // `record()` fields, joined to the photos, wrap-up, add-ons and preview check.
-function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, visitOutcome = 'completed', applicationsRecorded = false, reentryProducts, tipAndPost, saveFirst, slotRef }) {
+function useTermiteCompletion({ service, request, ctx, submission, locked, dictationPending, onWrapChecking, slots, form, missing, record, summary, applicationsRecorded = false, reentryProducts, tipAndPost, saveFirst, slotRef }) {
   const base = `/admin/dispatch/${service?.id}`;
   const photos = usePhotoSlotState({ base, slots });
   // An empty named photo takes a picture found in the video or photos.
@@ -234,7 +235,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
   ].find(Boolean) || '';
   const missingReason = addonCheck.holdReason(previewGuard.missingReason(hold));
   const wrapUp = useWrapUp({
-    gate: ctx.wrapUp, submission, service, request, base, visitOutcome, applicationsRecorded, reentryProducts, spotFlagEnabled: ctx.fastCompletePhase1 === true,
+    gate: ctx.wrapUp, submission, service, request, base, applicationsRecorded, reentryProducts, spotFlagEnabled: ctx.fastCompletePhase1 === true,
     fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking,
   });
   const submit = async ({ afterSave = false } = {}) => {
@@ -245,7 +246,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     submission.submit(
       () => ({
-        visitOutcome,
+        visitOutcome: 'completed',
         ...(ctx.visitIdentity ? { expectedVisit: ctx.visitIdentity } : {}),
         ...record(),
         completionPhotos: completionPhotosOf(slots, photos.list),
@@ -265,7 +266,7 @@ function useTermiteCompletion({ service, request, ctx, submission, locked, dicta
 /**
  * The form every one of these sheets shows, with the sheet's own questions as `children` between
  * the photos and the customer. `state` is useTermiteForm's, `missing` the sheet's own hold ('' when none), `reminder` a
- * line that never holds, `visitOutcome` how it ended (completed unless the sheet asks), `record()` its /complete fields and `picker` its product
+ * line that never holds, `record()` its /complete fields and `picker` its product
  * search, if any. `capture` names what its Video and Photos read (visit-capture/work.js); a sheet with those buttons on a card of its own
  * leaves it out and says when they show (`captureElsewhere`).
  */
@@ -289,7 +290,6 @@ export function TermiteVisitForm({ placeholder, state, reminder, picker = null, 
           <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
           {children}
           <TreatmentAddonsSection check={addonCheck} locked={locked} />
-          <VisitCustomer value={form.customerHome} locked={locked} onChange={(value) => { setField('customerHome', value); service?.driveway?.onCustomerHomeChange?.(value); }} />
           <CloseoutExtras wrapUp={wrapUp} optional={tipAndPost.optional}>
             <VisitTipAndPost offer={tipAndPost} serviceId={service?.id} locked={locked} onDictationPending={dictating.tip} />
           </CloseoutExtras>
