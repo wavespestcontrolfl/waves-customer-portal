@@ -263,7 +263,8 @@ const owns = async () => true;
     await require('../services/multi-service-booking-split').registerSplitReminders({ registerAppointment: jest.fn() }, {
       splitAppointments: [{ id: visit.id, date: etDateString(addETDays(new Date(), 7)), serviceType: visit.service_type }], customerId: visit.customer_id, windowStart: '10:00',
     });
-    expect(prepTo()).toEqual([PHONE]);
+    expect(prepTo()).toEqual([]); // the save did not wait for the send
+    expect(await settled(1)).toEqual([PHONE]);
   });
 
   test('a failure stays inside', async () => {
