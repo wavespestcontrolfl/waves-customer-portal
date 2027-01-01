@@ -1,5 +1,6 @@
 const db = require('../models/db');
 const { savepointRead } = require('../utils/savepoint-read');
+const { readsTogether } = require('./reads-together');
 const { onceFor } = require('../utils/read-once');
 const { lawnProtocols, LAWN_V13_VERSION, lawnV13AnyGrassTrack, plannedLawnTrack, visitForCadence, unknownCadenceWarning, roundStepForPlan, visitForRound, visitWithSpotLines } = require('./lawn-program');
 const { lawnProhibitedProductBlock, treatedPropertyType } = require('./lawn-prohibited-products');
@@ -2294,22 +2295,16 @@ async function lawnProhibitedForVisit(knex, service, product) {
 
 // `place` (GATE_LAWN_TROUBLE_AREAS, lawn-trouble-areas.js) judges the SPOT application of each product at one place of the
 // lawn (application-limits checkLimits opts.place); absent, every product is judged on the whole lawn, as always.
-async function v13Limits(knex, service, serviceDate, items, { strict = false, rows = new Map(), targets = {}, place = null, lawnReads } = {}) {
+async function v13Limits(knex, service, serviceDate, items, { strict = false, rows = new Map(), targets = {}, place = null, lawnReads, readWidth = 1 } = {}) {
   const limits = require('./application-limits');
-  const capped = new Map();
-  const uses = new Map();
-  const warnings = [];
-  const checked = new Set();
-  for (const item of items.filter((candidate) => candidate.selected && candidate.product)) {
+  // One check per product, for its first selected line.
+  const selected = items.filter((item) => item.selected && item.product);
+  const first = selected.filter((item, i) => selected.findIndex((other) => String(other.product.id) === String(item.product.id)) === i);
+  const judge = async (item) => {
     const id = String(item.product.id);
-    if (checked.has(id)) continue;
-    checked.add(id);
     // Not for home lawns (oxadiazon / Ronstar): a hard block like any other limit, so no amount is planned.
     const prohibited = await lawnProhibitedForVisit(knex, service, item.product);
-    if (prohibited) {
-      capped.set(id, [{ ...prohibited }]);
-      continue;
-    }
+    if (prohibited) return { id, blocks: [{ ...prohibited }] };
     // Every product here is selected, i.e. about to be applied: a proposal. A product with no row in this visit's window (Arena in
     // October, a search-added product) has no stated dose here; the limit reader then counts the product's staged v13 dose.
     const row = bermudaRemoval.rowFor(rows, id, item.bermudaStep === true);
@@ -2325,16 +2320,22 @@ async function v13Limits(knex, service, serviceDate, items, { strict = false, ro
         if (strict) throw err;
         return { blocks: [{ message: `${item.product.name}: application limits could not be read.` }], warnings: [] };
       });
-    uses.set(id, result.uses);
     // GATE_LAWN_TROUBLE_AREAS: a place's read keeps only what /complete would refuse there (and a read that failed); a lawn-wide limit (the
     // shared active-ingredient cap) is advisory after the fact, so it closes no place (lawn-trouble-areas blocksAtPlace).
     const blocks = place ? require('./lawn-trouble-areas').blocksAtPlace(result.blocks) : result.blocks;
-    if (blocks.length) capped.set(id, blocks.map((block) => ({ ...block, productName: item.product.name })));
-    warnings.push(...result.warnings.map((warning) => ({
-      code: 'lawn_v13_limit_warning', severity: 'warning', limitType: warning.type || null, productId: id, productName: item.product.name, message: warning.message,
-    })));
-  }
-  return { capped, warnings, uses };
+    return {
+      id, uses: result.uses, blocks: blocks.map((block) => ({ ...block, productName: item.product.name })),
+      warnings: result.warnings.map((warning) => ({
+        code: 'lawn_v13_limit_warning', severity: 'warning', limitType: warning.type || null, productId: id, productName: item.product.name, message: warning.message,
+      })),
+    };
+  };
+  const judged = await readsTogether(knex, first.map((item) => () => judge(item)), readWidth);
+  return {
+    capped: new Map(judged.filter(({ blocks }) => blocks.length).map(({ id, blocks }) => [id, blocks])),
+    warnings: judged.flatMap(({ warnings = [] }) => warnings),
+    uses: new Map(judged.filter((found) => 'uses' in found).map(({ id, uses }) => [id, uses])),
+  };
 }
 
 // The spring pre-emergent catch-up (lawn-rounds-catchup.js), settled once the limits were read: a line that cannot be applied (a yearly cap
@@ -2449,9 +2450,9 @@ function v13NorthPortReferenceWarnings(items) {
 
 // v13Limits for a reader that has a booked visit (the tank sheet), plus the plan's own
 // block notices for what it capped. Gate off or no visit (no customer): nothing is checked.
-async function v13VisitLimits(knex, service, items, rows, targets = {}, { place = null, strict = false } = {}) {
+async function v13VisitLimits(knex, service, items, rows, targets = {}, { place = null, strict = false, readWidth = 1 } = {}) {
   if (!service || featureGates.lawnV13Live?.() !== true) return { capped: new Map(), uses: new Map(), warnings: [], blocks: [] };
-  const found = await v13Limits(knex, service, toServiceDate(service.scheduled_date), items, { rows, targets, place, strict, lawnReads: new Map() });
+  const found = await v13Limits(knex, service, toServiceDate(service.scheduled_date), items, { rows, targets, place, strict, lawnReads: new Map(), readWidth });
   return { ...found, blocks: v13LineNotices([], found.capped, new Set()).blocks };
 }
 
@@ -2620,19 +2621,20 @@ async function buildPlanForService(serviceId, options = {}) {
   // latest assessment, ordinance context, manager approvals. The Lawn plan
   // and closeout keep the lenient default.
   const strict = options.strict === true || completionDefaultsEnabled;
-  const completionContext = completionDefaultsEnabled ? await loadLawnCompletionContext(service, knex) : null;
-  const profile = await knex('customer_turf_profiles')
-    .where({ customer_id: service.customer_id, active: true })
-    .first();
+  // `options.readWidth`: how many of these independent look-ups may run at once (one unless the caller plans a single visit).
+  const [completionContext, profile, { products, substitutions }, activeCalibrations] = await readsTogether(knex, [
+    () => (completionDefaultsEnabled ? loadLawnCompletionContext(service, knex) : null),
+    () => knex('customer_turf_profiles').where({ customer_id: service.customer_id, active: true }).first(),
+    () => onceFor(options)(`products:${strict}`, () => getProducts(knex, { strict }))
+      .then(async (listed) => ({ products: listed, substitutions: await getAppointmentSubstitutions(knex, service.id, listed, { strict }) })),
+    () => loadServiceCalibrations(knex, service, options, { strict }),
+  ], options.readWidth || 1);
   const profileCompleteness = summarizeTurfProfileCompleteness(profile);
-  const products = await onceFor(options)(`products:${strict}`, () => getProducts(knex, { strict }));
-  const substitutions = await getAppointmentSubstitutions(knex, service.id, products, { strict });
   const latestAssessment = completionContext ? completionContext.latestAssessment : await getLatestAssessment(knex, service.customer_id, { strict });
   const stressFlags = latestAssessment?.stress_flags || {};
   const jurisdiction = resolveOrdinanceJurisdiction(service, profile);
   const resolvedOrdinanceCity = jurisdiction.city || null;
   const ordinances = await getApplicableOrdinances(knex, jurisdiction);
-  const activeCalibrations = await loadServiceCalibrations(knex, service, options, { strict });
   const { lawnSqft, propertyLawnSqft } = await planLawnArea(knex, { service, profile, options, completionContext });
   const nutrientLedger = await calculateNutrientLedger(knex, service.customer_id, products, propertyLawnSqft, serviceDate, { strict });
 
@@ -2754,7 +2756,7 @@ async function buildPlanForService(serviceId, options = {}) {
     productionMode: structuredProtocol?.window?.productionMode,
   };
   const lawnReads = new Map();
-  const v13Limit = v13Active ? await v13Limits(knex, service, serviceDate, candidateItems, { strict, rows: v13Rows, targets: nutrientTargets, lawnReads }) : { capped: new Map(), warnings: [] };
+  const v13Limit = v13Active ? await v13Limits(knex, service, serviceDate, candidateItems, { strict, rows: v13Rows, targets: nutrientTargets, lawnReads, readWidth: options.readWidth }) : { capped: new Map(), warnings: [] };
   // The catch-up is settled before anything reads the lines again (settleCatchUpLines).
   const catchUp = settleCatchUpLines({ items: candidateItems, v13Active, v13Rows, v13Limit, structuredProtocol });
   ({ items: candidateItems, protocol: structuredProtocol } = catchUp);

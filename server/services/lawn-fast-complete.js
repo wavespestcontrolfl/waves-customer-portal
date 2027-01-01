@@ -37,6 +37,7 @@ const { PRODUCT_SWAP_NOTE_KEY } = require('../config/lawn-v13-trouble-product-sw
 const { CHINCH_TETRINO_NOTE_KEY } = require('../config/lawn-v13-chinch-rate');
 const { LAWN_V13_VERSION } = require('./lawn-program');
 const { savepointScope } = require('../utils/savepoint-read');
+const { readsTogether } = require('./reads-together');
 const { isHeadwayLiquidProduct, STROBE_PRO_SC_EPA } = require('../config/lawn-fungicide-equivalents');
 const BERMUDA_FULL_FORM_REASON = 'Bermuda removal mix this visit: use the full form';
 
@@ -886,6 +887,9 @@ async function tetrinoScoutFreezeFor(lawnFast, products, knex = db) {
   }
 }
 
+// One visit is planned here, so its independent look-ups may overlap. The screens that plan many visits at once leave it at one.
+const PLAN_READ_WIDTH = 4;
+
 async function loadPlan(svc, knex, tetrinoScout) {
   if (!require('./lawn-completion-defaults').lawnCompletionDefaultsEnabled()) return null;
   const scout = normalizedTetrinoScout(tetrinoScout);
@@ -895,6 +899,7 @@ async function loadPlan(svc, knex, tetrinoScout) {
   const plan = await planner.buildPlanForService(svc.id, {
     db: knex,
     includeCompletionDefaults: true,
+    readWidth: PLAN_READ_WIDTH,
     ...scout,
     ...(decision.eligible ? { selectedConditionalProductNames: [TETRINO_NAME] } : {}),
   });
@@ -1025,9 +1030,11 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
     const loaded = await loadPlan(svc, knex, tetrinoScout);
     if (!loaded) return empty();
     const sheet = await sheetPlanned(loaded, knex);
-    const weed = await loadWeedMix({ addOns: loaded.addOns, svc, plan: loaded.plan, knex, readFailures });
-    const chinch = await loadChinch({ loaded, sheet, svc, knex, readFailures, confirmedChinchNymphs });
-    const holds = await fungicideHolds({ svc, knex });
+    const [weed, chinch, holds] = await readsNamingFailures(knex, readFailures, [
+      (failures) => loadWeedMix({ addOns: loaded.addOns, svc, plan: loaded.plan, knex, readFailures: failures }),
+      (failures) => loadChinch({ loaded, sheet, svc, knex, readFailures: failures, confirmedChinchNymphs }),
+      () => fungicideHolds({ svc, knex }),
+    ]);
     const guided = readFailures.has('treatment_guide') ? {} : guidedProductIds(loaded, sheet, holds);
     const heldContext = await group11HeldContext({ loaded, sheet, svc, knex, holds });
     // With the guide on, the sheet's search leaves out only a product it governs, and its governed set comes from the picks and
@@ -1058,6 +1065,17 @@ async function loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoSc
     logger.warn(`[lawn-fast] planned products unavailable for ${svc.id}: ${err?.code || err?.name || 'Error'}`);
     readFailures.add('planned_products');
     return empty('planned_products_lookup_failed');
+  }
+}
+
+// readsTogether for reads that name their failures: each is handed its own list, added to `readFailures` in the order of the
+// reads, so the sheet is told the same thing whichever one answers first.
+async function readsNamingFailures(knex, readFailures, reads) {
+  const named = reads.map(() => new Set());
+  try {
+    return await readsTogether(knex, reads.map((read, i) => () => read(named[i])));
+  } finally {
+    for (const failures of named) for (const name of failures) readFailures.add(name);
   }
 }
 
@@ -1240,19 +1258,30 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
   const fullForm = await fullFormOutcome(knex, svc, reason, finished);
   if (fullForm) return { ok: true, eligible: false, ...fullForm, visitType, service };
 
-  const { assessmentRow, assessmentReadFailed, assessmentUnusable } = await loadAssessmentState(svc, knex, readFailures);
-  const photos = assessmentRow ? await loadAssessmentPhotos(assessmentRow.id, knex, readFailures) : null;
   const typed = !!profile.findingsType;
-  const chinchNymphs = confirmedChinchNymphsFrom({ confirmedChinchNymphs, tetrinoScout, assessment: assessmentRow });
-  const { unavailable: plannedProductsUnavailable, troubleSeed, ...plannedProducts } = await loadPlannedProducts(svc, knex, visitType, readFailures, tetrinoScout, chinchNymphs);
-  const turfHeightCapture = typed ? false : await loadTurfHeightCapture(technicianId, knex, readFailures);
-  const mowDayCapture = await require('./tech-mowing-day-capture').canShowTechMowDayCapture({ svc, knex });
-  const reCheck = await loadReCheckNote(svc, knex);
-  // The visit's new-sod holds, for a sod-aware sheet only (lawn-sod-sheet.js: `sodContextParts`).
-  // An older sheet that did not send the signal: the legacy context exactly, no read of the sod record.
-  const sod = await require('./lawn-sod-sheet').sodContextParts({ sodAware, svc, knex, readFailures, plannedProducts, ruleFor: (row) => productRuleEntry(String(row.id), row) });
-  const visitGrassProfile = await require('./lawn-product-grass-warnings').loadVisitGrassProfile(svc, knex);
-  const priorTreatmentZoneField = await loadHasPriorTreatmentZone(svc, knex);
+  const chinchNymphs = confirmedChinchNymphsFrom({ confirmedChinchNymphs, tetrinoScout });
+  const grassWarnings = require('./lawn-product-grass-warnings');
+  const [seen, planned, turfHeightCapture, mowDayCapture, reCheck, visitGrassProfile, priorTreatmentZoneField] = await readsNamingFailures(knex, readFailures, [
+    async (failures) => {
+      const state = await loadAssessmentState(svc, knex, failures);
+      return { ...state, photos: state.assessmentRow ? await loadAssessmentPhotos(state.assessmentRow.id, knex, failures) : null };
+    },
+    (failures) => loadPlannedProducts(svc, knex, visitType, failures, tetrinoScout, chinchNymphs),
+    (failures) => (typed ? false : loadTurfHeightCapture(technicianId, knex, failures)),
+    () => require('./tech-mowing-day-capture').canShowTechMowDayCapture({ svc, knex }),
+    () => loadReCheckNote(svc, knex),
+    () => grassWarnings.loadVisitGrassProfile(svc, knex),
+    () => loadHasPriorTreatmentZone(svc, knex),
+  ]);
+  const { assessmentRow, assessmentReadFailed, assessmentUnusable, photos } = seen;
+  const { unavailable: plannedProductsUnavailable, troubleSeed, ...plannedProducts } = planned;
+  const [sod, troubleBlock, grassWarningsKey] = await readsNamingFailures(knex, readFailures, [
+    // The visit's new-sod holds, for a sod-aware sheet only (lawn-sod-sheet.js: `sodContextParts`).
+    // An older sheet that did not send the signal: the legacy context exactly, no read of the sod record.
+    (failures) => require('./lawn-sod-sheet').sodContextParts({ sodAware, svc, knex, readFailures: failures, plannedProducts, ruleFor: (row) => productRuleEntry(String(row.id), row) }),
+    (failures) => require('./lawn-trouble-areas').buildContextBlock({ knex, svc, seed: troubleSeed, readFailures: failures }),
+    () => grassProductWarningsKey(svc, knex, visitGrassProfile),
+  ]);
 
   return {
     ok: true,
@@ -1276,7 +1305,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     ...(featureGates.lawnSpotRulesLive() ? { spotRules: true } : {}),
     // GATE_LAWN_TROUBLE_AREAS: the lawn's known trouble areas and the yearly-limit words of the plan's products
     // (lawn-trouble-areas.js). The key exists only while the gate is live, so gate off is byte-identical.
-    ...await require('./lawn-trouble-areas').buildContextBlock({ knex, svc, seed: troubleSeed, readFailures }),
+    ...troubleBlock,
     // GATE_LAWN_TREATMENT_GUIDE: the sheet reads the "Suggested from this lawn" cards once the
     // assessment is confirmed (the treatment-guide route). Only a visit with a plan has any, and
     // the key exists only while the gate is live, so gate off is byte-identical.
@@ -1290,7 +1319,7 @@ async function buildLawnFastContext(serviceId, { knex = db, technicianId = null,
     // The sheet shows its Wrap-up section (a sheet from before the section was permanent still reads this key).
     wrapUp: true,
     // Grass & product label warnings (owner 2026-11-28, non-blocking): resolved for this lawn's grass profile.
-    ...await grassProductWarningsKey(svc, knex, visitGrassProfile),
+    ...grassWarningsKey,
     // GATE_LAWN_REPORT_FACTS context keys (the standing chinch find, the recorded spot areas), present only while live.
     ...reportFactsContextKeys(),
     // Why the planned list is empty when it is empty because a read failed
