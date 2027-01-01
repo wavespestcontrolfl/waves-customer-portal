@@ -650,7 +650,8 @@ describe('loadLeadReachStats', () => {
     await loadLeadReachStats([lead(1, { email: 'pat.fixture@example.invalid' })], { conn });
     const sql = conn.raws.emails.join(' | ');
     expect(sql).toContain('seo_link_prospects');
-    expect(sql).toContain('outreach_thread_ref IN (er.gmail_thread_id, er.gmail_id)');
+    expect(sql).toContain('outreach_thread_ref = er.gmail_thread_id');
+    expect(sql).toContain('outreach_thread_ref = er.gmail_id');
   });
 
   test('a call whose sid another lead originated, read from all leads, credits no one by phone', async () => {
