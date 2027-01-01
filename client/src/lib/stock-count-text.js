@@ -1,7 +1,7 @@
 // What one counted item is called, read from its size first ("1 tube"), then its name. The first match wins.
 const ITEM_WORDS = [
   [/^1 (pair|tube|roll|can|station|bag|pad|bottle|head|box|ream|cartridge|trap|suit)$/, null],
-  [/cartridges$/, "pack"],
+  [/cartridges$/, "cartridge"],
   [/\b(silicone|caulk|sealant|adhesive)\b/, "tube"],
   [/\bshirt\b/, "shirt"],
   [/\bbelt\b/, "belt"],
