@@ -13,10 +13,12 @@ const { addETDays, etDateString } = require('../utils/datetime-et');
 const pricingEngine = require('./pricing-engine');
 const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-offer');
 const jobCosting = require('./job-costing');
-const { resolveConfiguredLaborRate } = require('./labor-rate');
+const featureGates = require('../config/feature-gates');
+const { marginHour } = require('./margin-goals');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
 const { PLANNED_DRIVE_MINUTES, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
+const { detectServiceLine } = require('./service-report/service-line-configs');
 const { readUsageRows } = require('./tech-scorecard-siteone-use');
 const { SNAPSHOT_PROGRAM_LB_PER_1000 } = require('./tree-shrub-completion-defaults');
 const treeShrubYear = require('../../shared/tree-shrub-year.json');
@@ -40,6 +42,10 @@ const FOAM = 'Termidor Foam';
 const CARTRIDGE = 'Trelona Compressed Termite Bait Cartridges';
 
 const lawnQuote = (visits, tier) => ({ lawnFreq: visits, services: { lawn: { track: 'st_augustine', tier, lawnFreq: visits } } });
+
+// Left in the yard on every visit of these lines, and on no termite or rodent visit (owner 2026-09-03): one sign with its stake.
+const SIGN = 'Yard sign 6x6 with stake (Great Lakes)';
+const SIGN_LINES = ['pest', 'mosquito', 'lawn', 'tree_shrub'];
 
 const TREE_SHRUB = 'Tree and shrub';
 const SPECIALTY = 'Specialty pest';
@@ -138,6 +144,9 @@ function foamProducts({ catalog, line: { cans } }) {
   return [{ id, name: FOAM, amount: cans, unit: 'can', cost: price == null ? null : Number(price) * cans }];
 }
 
+/** The sign one visit leaves, as its products: none while the switch is off, or for a service that leaves none. */
+const signOf = ({ booked }, { catalog }) => (featureGates.marginGoalsLive() && SIGN_LINES.includes(detectServiceLine(booked)) ? named(catalog, [[SIGN, 1, 'each']]) : []);
+
 /** A year of lawn visits: the 15th of each month, or a week into each of the nine rounds. */
 function lawnVisits(count, year, serviceType) {
   const rounds = count === ROUNDS_PER_YEAR;
@@ -194,18 +203,21 @@ function missingFrom({ minutes, products }) {
 async function plannedLawn(service, price, context) {
   const year = await lawnYear(service, context);
   if (!year) return { waiting: 'No lawn program' };
-  const waiting = missingFrom({ minutes: year.map(({ minutes }) => minutes), products: year.flatMap(({ products }) => products) });
+  const sign = signOf(service, context);
+  const waiting = missingFrom({ minutes: year.map(({ minutes }) => minutes), products: [...year.flatMap(({ products }) => products), ...sign] });
   if (waiting) return { waiting };
-  const cost = ({ products }) => sum(products, (product) => product.cost);
+  const cost = ({ products }) => sum([...products, ...sign], (product) => product.cost);
   return {
+    items: sign,
     should: basis({ price, minutes: sum(year, ({ minutes }) => minutes) / year.length, products: sum(year, cost) / year.length }, context.rate),
     months: year.map((visit) => ({ month: visit.month, items: visit.products, ...basis({ price, minutes: visit.minutes, products: cost(visit) }, context.rate) })),
   };
 }
 
 function plannedJob(service, { line, price }, context) {
-  const items = service.list ? listedProducts(service, { ...context, line }) : service.products({ ...context, line });
-  if (service.list && !items.length) return { waiting: 'No product list' };
+  const used = service.list ? listedProducts(service, { ...context, line }) : service.products({ ...context, line });
+  if (service.list && !used.length) return { waiting: 'No product list' };
+  const items = [...used, ...signOf(service, context)];
   const minutes = minutesOfTrips(service, line);
   const waiting = missingFrom({ minutes, products: items });
   if (waiting) return { waiting };
@@ -221,12 +233,12 @@ async function plannedService(service, context) {
 }
 
 async function readPlanned(db, now) {
-  const products = [SNAPSHOT, CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
+  const products = [SIGN, SNAPSHOT, CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
   const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
   const context = {
     db,
     year: Number(etDateString(now).slice(0, 4)),
-    rate: await resolveConfiguredLaborRate(db, { preferPricingConfig: true }),
+    rate: await marginHour(db),
     usage: await readUsageRows(db),
     catalog: new Map(rows.map((row) => [row.name, row])),
   };

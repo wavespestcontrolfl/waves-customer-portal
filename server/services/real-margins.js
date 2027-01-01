@@ -10,7 +10,7 @@
  *   drive        the visit's matched GPS leg, else the per-stop defaults (job-costing driveOfLeg); none when the visit was
  *                charged no drive, because another visit at that stop carried it
  *   Yours        today's technician and vehicle cost cards (tech-cost-rates.js)
- *   Buyer        what a hired technician costs: the all-in pricing rate (global_labor_rate), van included
+ *   Buyer        what a hired technician costs: the all-in hour of margin-goals.js, van included
  *
  * `measuredPct` is the share of a column's cost with a record behind it: a drive or a stop on GPS, a product logged, a bill, a job timed by the clock.
  * The rest is an estimate: the owner's standard minutes or the booked length, a drive with no GPS, a default bait amount.
@@ -25,7 +25,7 @@ const { currentServiceName, legacyCatalogName } = require('../config/service-nam
 const { whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cost-visit-types');
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
-const { resolveConfiguredLaborRate } = require('./labor-rate');
+const { emptyPaidTime, marginHour } = require('./margin-goals');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { syncedAdSpend } = require('./lead-attribution');
@@ -248,6 +248,7 @@ function priceVisit(visit, context) {
     id: visit.id,
     customerId: visit.customer_id,
     visitId: visit.scheduled_service_id,
+    technicianId: visit.technician_id,
     day: dateOnlyString(visit.service_date),
     month: dateOnlyString(visit.service_date).slice(0, 7),
     key: serviceKeyOf(visit),
@@ -404,7 +405,7 @@ async function plansOf(db, rows) {
 async function pricedVisits(db, from, to) {
   // A row typed in by hand can hold anything in its product list.
   const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
-  const buyerRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+  const buyerRate = await marginHour(db);
   const [rateOn, legs] = [await loadedRates(db), await legsOf(db, rows)];
   const context = {
     buyerRate,
@@ -446,9 +447,17 @@ async function readMargins(db, months, now) {
     total,
     office: await officeLine(db, visits, from, buyerRate),
     ads: await adLines(db, from, to),
+    ...(featureGates.marginGoalsLive() && { emptyTime: await emptyPaidTime(db, { from, now }) }),
     leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
   };
+}
+
+/** The margin of some days' visits on the buyer's basis, for the Dashboard: of all of them, and by technician. */
+async function jobMargins(db, from, to) {
+  const { visits } = await pricedVisits(db, from, to);
+  const pctOf = (own) => basisOf(own, 'buyer')?.marginPct ?? null;
+  return { all: pctOf(visits), byTechnician: new Map([...Map.groupBy(visits, (visit) => visit.technicianId)].map(([id, own]) => [id, pctOf(own)])) };
 }
 
 /** The Margins screen. One database state for every read, so a visit finished meanwhile cannot make the totals disagree. */
@@ -456,4 +465,4 @@ function getRealMargins(db, { months = PERIODS[0], now = new Date() } = {}) {
   return db.transaction((trx) => readMargins(trx, months, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { basisOf, PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, pricedVisits, serviceKeyOf, serviceName, visitsLeftOut };
+module.exports = { basisOf, PERIODS, NO_PRODUCTS_EXPECTED, UNTREATED, finished, getRealMargins, jobMargins, pricedVisits, serviceKeyOf, serviceName, visitsLeftOut };
