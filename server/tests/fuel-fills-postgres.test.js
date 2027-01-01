@@ -1,5 +1,7 @@
 // Fill-ups beside the bank charges that paid for them (services/fuel-fills.js). Real migrated PostgreSQL, synthetic rows, rolled back after every test.
-const describeDb = process.env.DATABASE_URL ? describe : describe.skip;
+// CI runs a DB suite only when it carries this exact line (tests.yml greps for it).
+const SKIP = !process.env.DATABASE_URL;
+const describeDb = SKIP ? describe.skip : describe;
 jest.mock('../models/db', () => {
   const db = (...args) => db.connection(...args);
   db.raw = (...args) => db.connection.raw(...args);
