@@ -2,7 +2,7 @@
 import React from 'react';
 import '@testing-library/jest-dom/vitest';
 import { act, cleanup, render } from '@testing-library/react';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import InlineAutoPayCapture from './InlineAutoPayCapture';
 import { ACH_CONSENT_TEXT, AFTER_VISIT_CARD_CONSENT_TEXT, AFTER_VISIT_PREPAY_ACH_CONSENT_TEXT, AFTER_VISIT_PREPAY_CARD_CONSENT_TEXT, CARD_CONSENT_TEXT, PREPAY_CARD_CONSENT_TEXT } from '../../lib/paymentMethodConsentText';
 
@@ -292,6 +292,92 @@ describe('InlineAutoPayCapture tender-aware consent', () => {
     await flush();
     await act(async () => { handlers.change({ value: { type: 'us_bank_account' }, complete: true }); });
     expect(queryByText(/Bank linked/)).toBeNull();
+  });
+
+  describe('saving a linked bank before Confirm (estimate page)', () => {
+    async function open({ result, props = {} } = {}) {
+      const handlers = {};
+      const on = vi.fn((event, handler) => { const earlier = handlers[event]; handlers[event] = (...args) => { earlier?.(...args); handler(...args); }; });
+      const element = { mount: vi.fn(), on, off: vi.fn(), update: vi.fn() };
+      const confirmSetup = vi.fn(async () => result || { setupIntent: { id: 'seti_bank', status: 'succeeded' } });
+      const StripeCtor = vi.fn(() => ({
+        elements: vi.fn(() => ({ create: vi.fn(() => element), getElement: vi.fn(() => element) })),
+        retrieveSetupIntent: vi.fn(async () => ({ setupIntent: { status: 'requires_payment_method' } })),
+        confirmSetup,
+      }));
+      const ref = React.createRef();
+      const onWalletBusyChange = vi.fn();
+      const view = render(<InlineAutoPayCapture ref={ref} autoSaveBank intent={{ ...INTENT, paymentMethodTypes: ['card', 'us_bank_account'] }}
+        loadStripeSdk={LOAD(StripeCtor)} onReplace={vi.fn()} onWalletBusyChange={onWalletBusyChange} {...props} />);
+      await flush();
+      act(() => handlers.ready());
+      const change = (type, complete) => act(() => handlers.change({ value: { type }, complete }));
+      const wait = (ms = 800) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+      return { ...view, ref, element, confirmSetup, onWalletBusyChange, change, wait, box: view.getByRole('checkbox') };
+    }
+    const LOAD = (StripeCtor) => { LOAD.fn = LOAD.fn || vi.fn(); LOAD.fn.mockImplementation(() => Promise.resolve(StripeCtor)); return LOAD.fn; };
+    beforeEach(() => vi.useFakeTimers());
+    afterEach(() => vi.useRealTimers());
+
+    it('never saves without the tick, saves once after it, and Confirm reuses that save', async () => {
+      const t = await open();
+      t.change('us_bank_account', true);
+      await t.wait(5000);
+      expect(t.confirmSetup).not.toHaveBeenCalled();
+      act(() => t.box.click());
+      await t.wait();
+      expect(t.confirmSetup).toHaveBeenCalledTimes(1);
+      expect(t.getByText('Bank account saved — confirm below to finish.')).toBeInTheDocument();
+      expect(t.getByRole('button', { name: 'Use a different payment method' })).toBeEnabled();
+      expect(t.onWalletBusyChange.mock.calls.map(([active]) => active)).toEqual([true, false]);
+      expect(t.element.update).toHaveBeenLastCalledWith({ readOnly: true });
+      await expect(t.ref.current.confirmSetup()).resolves.toEqual({ ok: true, setupIntentId: 'seti_bank', methodType: 'us_bank_account' });
+      await t.wait(5000);
+      expect(t.confirmSetup).toHaveBeenCalledTimes(1);
+    });
+
+    it('waits while the customer is still editing, and an untick in the wait cancels it', async () => {
+      const t = await open();
+      act(() => t.box.click());
+      t.change('us_bank_account', true);
+      await t.wait(500);
+      t.change('us_bank_account', true);
+      await t.wait(500);
+      expect(t.confirmSetup).not.toHaveBeenCalled();
+      act(() => t.box.click());
+      await t.wait(5000);
+      expect(t.confirmSetup).not.toHaveBeenCalled();
+    });
+
+    it('a failed save says why once and is not tried again until the form changes', async () => {
+      const t = await open({ result: { error: { message: 'Bank said no.' } } });
+      t.change('us_bank_account', true);
+      act(() => t.box.click());
+      await t.wait();
+      await t.wait(10000);
+      expect(t.confirmSetup).toHaveBeenCalledTimes(1);
+      expect(t.getByRole('alert')).toHaveTextContent('Bank said no.');
+      expect(t.queryByText(/Bank account saved/)).toBeNull();
+      expect(t.ref.current.isReady()).toBe(true);
+      t.change('us_bank_account', false);
+      t.change('us_bank_account', true);
+      await t.wait();
+      expect(t.confirmSetup).toHaveBeenCalledTimes(2);
+    });
+
+    it('never saves a typed card early, or a bank on a page that did not ask for it', async () => {
+      const card = await open();
+      card.change('card', true);
+      act(() => card.box.click());
+      await card.wait(5000);
+      expect(card.confirmSetup).not.toHaveBeenCalled();
+      card.unmount();
+      const other = await open({ props: { autoSaveBank: undefined } });
+      other.change('us_bank_account', true);
+      act(() => other.box.click());
+      await other.wait(5000);
+      expect(other.confirmSetup).not.toHaveBeenCalled();
+    });
   });
 
   it('fills in the name and email we already hold, and only those', async () => {

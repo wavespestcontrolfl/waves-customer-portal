@@ -141,7 +141,8 @@ import PestMixSheet, { usePickedHomeFeet } from "../../components/admin/PestMixS
 import HomeNoteSection from "../tech/HomeNoteSection";
 import { createPortal } from "react-dom";
 import RescheduleDialogView from "../../components/schedule/RescheduleDialogView";
-import { saveMove, shownSlot, useLinkedJobs } from "../../components/schedule/linkedJobs";
+import { saveMove, shownSlot, useLinkedEdit, useLinkedJobs } from "../../components/schedule/linkedJobs";
+import SameDayJobs from "../../components/schedule/SameDayJobs";
 
 import { etDateString, formatETDateOnly } from "../../lib/timezone";
 import { completionDraftKey } from "../../lib/completion-drafts";
@@ -2418,6 +2419,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
   // and no series ack is owed. Separate leaves an ordinary row, with the
   // ordinary series rules.
   const comboTogether = comboSlotChanged && comboMove === "together";
+  const linkedEdit = useLinkedEdit(service, { moves: [comboPlaceChanged, !comboVisit, !isTerminalVisit].every(Boolean), newDay: form.scheduledDate !== comboOpened.date });
   // A different service can take this one off the shared stop (the server
   // regroups by family), which "together" cannot then honour. The server
   // refuses a different address itself.
@@ -3538,7 +3540,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
     return Object.keys(before).some((k) => !Object.is(before[k], after[k]));
   };
 
-  const handleSave = async ({ takePayment = false } = {}) => {
+  const handleSave = async ({ takePayment = false, linkedStamp } = {}) => {
     if (stackingUnconfirmedBlocksSave) return;
     if (lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered) return;
     // Codex pre-push audit structural round on #4657: Save is blocked while
@@ -3635,7 +3637,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           ...form, ...changedOnSitePatch(onSiteContact, initialOnSitePayloadRef.current),
           ...lockSaveFields(service, locked, { moved: moveNotifyOffered, hasWindowStart: Boolean(currentWindowStart) }),
           // A shared stop: the server runs the choice in this one request.
-          comboMove: comboSlotChanged ? comboMove : undefined,
+          comboMove: comboSlotChanged ? comboMove : undefined, linkedStamp,
           // The stop this form showed; the server refuses if it changed.
           comboVisit: comboSlotChanged && Array.isArray(comboVisit.liveMemberIds)
             ? { id: comboVisit.id, memberIds: comboVisit.memberIds, liveCount: comboVisit.liveCount, liveMemberIds: comboVisit.liveMemberIds }
@@ -5031,7 +5033,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 </button>
               )}{" "}
               <button
-                onClick={() => handleSave({ takePayment: true })}
+                onClick={() => linkedEdit.ask(handleSave, { takePayment: true })}
                 disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
@@ -5044,7 +5046,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                 {saving ? "Saving..." : "Save & take payment"}
               </button>{" "}
               <button
-                onClick={() => handleSave()}
+                onClick={() => linkedEdit.ask(handleSave)}
                 disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
                 className="font-medium flex-1 md:flex-initial"
                 style={{
@@ -5875,41 +5877,37 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   marginBottom: 14,
                 }}
               >
-                {" "}
                 <div>
-                  {" "}
-                  <label style={labelStyle}>Date</label>{" "}
+                  <label style={labelStyle}>Date</label>
                   <input
                     type="date"
                     value={form.scheduledDate}
                     onChange={(e) => update("scheduledDate", e.target.value)}
                     className="font-medium"
                     style={inputStyle}
-                  />{" "}
-                </div>{" "}
+                  />
+                </div>
                 <div style={isMobile ? { gridColumn: 1 } : undefined}>
-                  {" "}
-                  <label style={labelStyle}>Time</label>{" "}
+                  <label style={labelStyle}>Time</label>
                   <input
                     type="time"
                     value={form.windowStart}
                     onChange={(e) => updateWindowStart(e.target.value)}
                     className="font-medium"
                     style={inputStyle}
-                  />{" "}
-                </div>{" "}
+                  />
+                </div>
                 <div>
-                  {" "}
-                  <label style={labelStyle}>End time</label>{" "}
+                  <label style={labelStyle}>End time</label>
                   <input
                     type="time"
                     value={form.windowEnd}
                     onChange={(e) => update("windowEnd", e.target.value)}
                     className="font-medium"
                     style={inputStyle}
-                  />{" "}
-                </div>{" "}
-              </div>{" "}
+                  />
+                </div>
+              </div>
               {comboSlotChanged && (
                 <div
                   role="group"
@@ -5931,7 +5929,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
               )}
               {!comboTogether && (
                 <SeriesMoveNotice
-                  preview={seriesPreview.preview}
+                  preview={seriesPreview.preview} lead={linkedEdit.lead}
                   loading={seriesPreview.loading}
                   stale={seriesStale}
                   style={{ marginTop: -2, marginBottom: 14 }}
@@ -6010,6 +6008,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
                   />
                 </>
               )}{" "}
+              <div className="hidden sm:block" style={{ marginBottom: 14 }}><SameDayJobs visitId={service.id} onChanged={linkedEdit.recheck} /></div>
               <VisitCorrectionFields corrections={corrections} office />
               {moveNotifyOffered ? (
                 <MoveNotificationSection
@@ -6524,7 +6523,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           >
             <button
               type="button"
-              onClick={() => handleSave({ takePayment: true })}
+              onClick={() => linkedEdit.ask(handleSave, { takePayment: true })}
               disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || takePaymentBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
                 ...editorBarAction,
@@ -6536,7 +6535,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
             </button>
             <button
               type="button"
-              onClick={() => handleSave()}
+              onClick={() => linkedEdit.ask(handleSave)}
               disabled={saving || newPayerSaving || stackingUnconfirmedBlocksSave || moneyPreviewBlocksSave || lineDiscountPriceMissing || appointmentDiscountPriceMissing || invalidPriceEntered}
               style={{
                 ...editorBarAction,
@@ -6551,6 +6550,7 @@ export function EditServiceModal({ service, technicians, onClose, onSaved, onMar
           </div>
         )}
       </div>{" "}
+      {linkedEdit.question(handleSave)}
       {cancelOpen && (
         <CancelVisitDialog service={service} series={Boolean(serviceHasSeries)} origin="Edit appointment"
           onClose={() => setCancelOpen(false)} onDone={() => { setCancelOpen(false); onSaved?.(); }} />
