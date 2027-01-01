@@ -28,6 +28,17 @@ Shown Arena at 0.29 oz per 1,000 sq ft for grubs and the old and new customer li
 
 **Customer wording** The outline and the report no longer speak of mole cricket bait, granules for grubs, or a grub flight or hatch. Insects are treated only where we find them.
 
+**The last four lines.** Shown these on 2027-01-01 and asked "Are all four good to go?", he said: "Yes."
+
+| Where | Now |
+| --- | --- |
+| Lawn outline, fall | "Grubs found on an October visit are spot treated and watered in the same day." |
+| Estimate lawn guide, Covered insects | "Fire ant mounds are treated when we find them at your visit." |
+| Diagnose, grubs: approved | Arena 0.29 oz per 1,000 sq ft, once a year counting chinch bug treatments, water it in. Big grubs, or Arena already used this year: Dylox 420 SL 6.9 fl oz |
+| Diagnose, mole crickets: approved | Crosscheck 0.5 fl oz per 1,000 sq ft, June and July, on the tunnels only, late in the day, water it in right away, 25 ft from water |
+
+Diagnose approvals are kept on the live list by a hash of the line ([the rule](2026-12-27-diagnose-answers-approved-by-owner.md)), so these two are recorded there from his login once the lines are live.
+
 **Not changed** The one-time fire ant services, which stay as they are, and every price. Taurus SC is on no lawn line: its label lists no lawn use.
 
 **Revisit if:** a label changes, or Arena leaves the shelf.
