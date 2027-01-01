@@ -115,6 +115,22 @@ postgres('planned costs (live Postgres)', () => {
     expect(free).toEqual(['Jul']); // the scout visit
   });
 
+  it('reads the lawn program once for all its months, and each month as a month on its own reads it', async () => {
+    const engine = require('../services/waveguard-plan-engine');
+    const { LAWN_V13_ANY_GRASS_TRACK } = require('../services/lawn-program');
+    const reads = new Map();
+    for (const { month } of (await pricedLawnProgram(trx)).visits) {
+      const alone = await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month);
+      expect(alone.size).toBeGreaterThan(0);
+      expect(await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month, { reads })).toEqual(alone); // maps: rows that share a sort number come in any order
+    }
+    const asked = [];
+    trx.on('query', ({ sql }) => asked.push(sql));
+    await pricedLawnProgram(trx);
+    expect(asked.filter((sql) => /from "lawn_protocol_products" as "lpp"/.test(sql))).toHaveLength(1);
+    expect(asked.filter((sql) => /from "lawn_protocols"/.test(sql))).toHaveLength(1);
+  });
+
   it('names a planned product with no price, or a price its rate cannot be turned into', async () => {
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
     expect(new Set(await missingIn())).toEqual(new Set([MICROS]));
@@ -159,6 +175,28 @@ postgres('planned costs (live Postgres)', () => {
     expect([...(await ahead()).keys()]).toEqual([lawnId]);
     await trx('products_catalog').update({ best_price: null });
     expect((await ahead()).size).toBe(0);
+  });
+
+  it.each(['monthly', 'quarterly'])('asks how often a %s lawn plan comes once for all its visits, known or not', async (recurring_pattern) => {
+    const engine = require('../services/waveguard-plan-engine');
+    const [service] = await trx('services').insert({ service_key: `sample_${randomUUID()}`, name: 'Lawn Care', category: 'lawn_care' }).returning('id');
+    const months = (await pricedLawnProgram(trx)).visits.map((step, i) => [step, i + 1]).filter(([step]) => step.cadenceVariants).slice(0, 3);
+    const rows = months.map(([, month]) => ({ id: randomUUID(), service_id: service.id, service_type: 'Lawn Care', recurring_pattern, status: 'pending', scheduled_date: `2027-${String(month).padStart(2, '0')}-10` }));
+    expect(await engine.lawnVisitsPerYear(trx, rows[0])).toBe(recurring_pattern === 'monthly' ? 12 : null);
+    const customer_id = randomUUID();
+    await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550143' });
+    await trx('customer_turf_profiles').insert({ customer_id, track_key: 'st_augustine', lawn_sqft: 10000 });
+    await trx('scheduled_services').insert(rows.map((row) => ({ ...row, customer_id })));
+    const program = await pricedLawnProgram(trx);
+    const expected = new Map();
+    for (const [i, [step]] of months.entries()) {
+      const { visit: own } = await engine.visitForPlan(trx, step, rows[i]);
+      expected.set(rows[i].id, Math.round(program.steps.get(`${own.primary}|${own.notes}`).per1000 * 1000));
+    }
+    const asked = [];
+    trx.on('query', ({ sql }) => asked.push(sql));
+    expect(await productsAhead(trx, { lawn: rows.map(({ id }) => id), listed: [] })).toEqual(expected);
+    expect(asked.filter((sql) => /from "services" where "id"/.test(sql))).toHaveLength(1);
   });
 
   it('keeps the step a visit was assigned when it moved to another month', async () => {

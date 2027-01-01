@@ -19,7 +19,7 @@ const catalog = [topchoice, { id: "prod-other", name: "Test general product", ca
 
 const fireAnt = { key: "area_addon_fire_ant_yard", name: "Fire Ant Yard Treatment", areaSqFt: 4200, tierSqFt: 5000, areaLabel: "lawn", grassType: null, governed: { ratePer1000: 2, rateUnit: "lb", productName: "Topchoice Granular Insecticide", productId: "prod-topchoice", withheld: "The label rate is not verified yet." } };
 const sweep = { key: "area_addon_web_sweep", name: "Web Sweep", areaSqFt: null, tierSqFt: null, areaLabel: null, grassType: null };
-const bed = { key: "area_addon_bed_pre_emergent", name: "Bed Pre-Emergent Weed Control", areaSqFt: 900, tierSqFt: 1000, areaLabel: "bed", grassType: null };
+const bed = { key: "area_addon_bed_pre_emergent", name: "One-Time Bed Weed Control", areaSqFt: 900, tierSqFt: 1000, areaLabel: "bed", grassType: null };
 const attached = (addOns) => ({ areaAddOnRowsAttached: true, areaAddOns: addOns });
 
 const lawnHost = { id: "host-lawn", customerId: "c1", customerName: "Synthetic Customer", serviceType: "Lawn Care", status: "on_site", scheduledDate: "2099-01-01", completionProfile: { serviceKey: "lawn", category: "lawn_care", requiresProducts: false }, lawnFastCompleteEnabled: true };
@@ -57,7 +57,7 @@ describe("which lane a visit with add-ons takes", () => {
     await mount(service);
     // The visit's own add-on is recorded in the generic list; the attached one has its own fields and tag.
     expect(screen.queryByText("Lawn Assessment")).not.toBeInTheDocument();
-    expect(within(blockText()).getByText("Bed Pre-Emergent Weed Control")).toBeInTheDocument();
+    expect(within(blockText()).getByText("One-Time Bed Weed Control")).toBeInTheDocument();
     expect(within(blockText()).queryByText("Fire Ant Yard Treatment")).not.toBeInTheDocument();
     expect(hostAreaAddOns(service)).toEqual([bed]);
   });
@@ -132,7 +132,7 @@ describe("a host row and an add-on row of the SAME product are two rows", () => 
     // (the add-on's own picker lists Snapshot too: the search result is the one that is not an <option>)
     fireEvent.click((await screen.findAllByText("Snapshot 2.5TG")).find((el) => el.tagName !== "OPTION"));
   };
-  const addAddOnSnapshot = () => fireEvent.change(screen.getByLabelText("Product used for Bed Pre-Emergent Weed Control"), { target: { value: snapshot.id } });
+  const addAddOnSnapshot = () => fireEvent.change(screen.getByLabelText("Product used for One-Time Bed Weed Control"), { target: { value: snapshot.id } });
 
   it("the add-on's Snapshot after the host's keeps BOTH rows", async () => {
     await mountTs();
@@ -167,7 +167,7 @@ describe("a host row and an add-on row of the SAME product are two rows", () => 
     fireEvent.click(screen.getAllByLabelText("Remove product")[1]);
     expect(screen.getAllByLabelText("Remove product")).toHaveLength(1);
     expect(within(blockText()).queryByText(/^Recorded:/)).not.toBeInTheDocument();
-    expect(within(blockText()).getByLabelText("Product used for Bed Pre-Emergent Weed Control")).toBeInTheDocument();
+    expect(within(blockText()).getByLabelText("Product used for One-Time Bed Weed Control")).toBeInTheDocument();
   });
 
   // Codex round 58: the customer estimate page must not report an add-on refusal as a taken slot.

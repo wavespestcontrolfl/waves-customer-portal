@@ -14,6 +14,8 @@ jest.mock('../services/project-types', () => ({ customerSafeServiceNotes: jest.f
 jest.mock('../services/pricing-engine', () => ({ generateEstimate: jest.fn() }));
 jest.mock('../services/service-report/reentry', () => ({ buildReentryContext: jest.fn() }));
 jest.mock('../services/reservice-scheduler', () => ({
+  RESERVICE_FIRE_ANT_RE: jest.requireActual('../services/reservice-scheduler').RESERVICE_FIRE_ANT_RE,
+  laneForFireAntReport: jest.requireActual('../services/reservice-scheduler').laneForFireAntReport,
   openReserviceCallbacks: jest.fn(async () => ({})),
   reserviceLanesForCustomer: jest.fn(async () => ['pest']),
   RESERVICE_LANES: { pest: { serviceKey: 'pest_reservice' }, lawn: { serviceKey: 'lawn_reservice' } },

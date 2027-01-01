@@ -108,21 +108,24 @@ describe("Whole-home rodent seal choice", () => {
 
 describe("Saved whole-home picks and new estimates", () => {
   it("a spot repair shows the $175 spot price on the form and in the studio; whole home shows the older rate it uses", async () => {
-    const { container, getByText } = await openExclusion({ data: {}, exclusionWholeHome: true, sealSpotPrice: 175 });
+    const { container, getByText } = await openExclusion({ data: {}, exclusionWholeHome: true, sealSpotPrice: 175, birdBoxRates: { standard: 225, tileHighAccess: 295, customOversized: 395 } });
     await waitFor(() => expect(getByText("Standard: $175/pt")).toBeTruthy());
     expect(getByText("Roof/High: $175/pt")).toBeTruthy();
+    for (const box of ["Standard: $225", "Tile/High: $295", "Custom: $395+"]) expect(getByText(box)).toBeTruthy();
     fireEvent.change(container.querySelector("#estimate-exclSealScope"), { target: { value: "whole_home" } });
     await waitFor(() => expect(getByText("Standard: $75/pt")).toBeTruthy());
     expect(getByText("Roof/High: $150/pt")).toBeTruthy();
-    const labels = (price) => ["standard_point", "roof_high_point", "standard_bird_box"].map((key) => pinPriceLabel(PIN_CATEGORIES[key], price));
-    expect(labels(175)).toEqual(["$175", "$175+", "$150"]);
-    expect(labels(null)).toEqual(["$75", "$150+", "$150"]);
-    expect(labels(false)).toEqual(["price not loaded", "price not loaded", "$150"]);
+    const rates = { standard: 225, tileHighAccess: 295, customOversized: 395 };
+    const labels = (price) => ["standard_point", "roof_high_point", "standard_bird_box", "custom_bird_box"].map((key) => pinPriceLabel(PIN_CATEGORIES[key], price, rates));
+    expect(labels(175)).toEqual(["$175", "$175+", "$225", "$395+"]);
+    expect(labels(null)).toEqual(["$75", "$150+", "$225", "$395+"]);
+    expect(labels(false)).toEqual(["price not loaded", "price not loaded", "$225", "$395+"]);
+    expect(pinPriceLabel(PIN_CATEGORIES.tile_high_bird_box, 175, undefined)).toBe("price not loaded");
   });
 
   it("names no spot price when the server's price list did not load", async () => {
-    const { queryByText, getByText } = await openExclusion(null);
-    await waitFor(() => expect(getByText("Standard: price not loaded")).toBeTruthy());
+    const { queryByText, getByText, getAllByText } = await openExclusion(null);
+    await waitFor(() => expect(getAllByText("Standard: price not loaded")).toHaveLength(2)); // spots and bird boxes
     await new Promise((resolve) => setTimeout(resolve, 20));
     expect(getByText("Roof/High: price not loaded")).toBeTruthy();
     expect(queryByText("Standard: $75/pt")).toBeNull();

@@ -63,6 +63,7 @@ const {
 } = require('../services/tree-shrub-assessment');
 const { storeFunnelPhotos, storeTreeShrubCustomerPhotos } = require('../utils/funnel-photos');
 const { reserviceStreamlineAccess } = require('../services/reservice-link');
+const { laneForFireAntReport } = require('../services/reservice-scheduler');
 const { applyPropertyPredicate, isSecondarySelection } = require('../services/account-properties');
 const { sessionRecordScope } = require('../services/contact-session-projection');
 const { isContactIdentity } = require('../services/contact-capabilities');
@@ -409,9 +410,11 @@ function pestNextStepKind(result, idLabel, lane, access, partial, isSecondary) {
   return laneOutcomeKind(lane, access, isSecondary);
 }
 
-function pestReserviceLane(contract) {
+function pestReserviceLane(contract, access) {
   const line = contract?.service?.line;
-  return line === 'pest' || line === 'lawn' ? line : null;
+  // The lawn plan covers fire ants too (owner 2027-01-01): a lawn plan customer with no pest plan books the lawn re-service.
+  if (line === 'pest') return laneForFireAntReport(contract.identification?.label, 'pest', access?.lanes || []);
+  return line === 'lawn' ? line : null;
 }
 
 // Catalog nodes whose EVERY entry is inspection-first — each such entry,
@@ -460,7 +463,7 @@ function pestNextStepKindV2(v2, contract, access, isSecondary) {
   if (v2.entry && (v2.entry.verdict === 'ally' || v2.entry.verdict === 'harmless')) {
     return v2.answer?.wording === 'pretty_sure' ? 'none' : 'unclear';
   }
-  return laneOutcomeKind(pestReserviceLane(contract), access, isSecondary);
+  return laneOutcomeKind(pestReserviceLane(contract, access), access, isSecondary);
 }
 
 async function handlePest(req, res, {
@@ -566,8 +569,8 @@ async function handlePest(req, res, {
   });
 
   const pestResult = pestPublicResult(contract);
-  const lane = pestReserviceLane(contract);
   const access = await reserviceAccessForSession(req);
+  const lane = pestReserviceLane(contract, access);
   const kind = v2
     ? pestNextStepKindV2(v2, contract, access, isSecondary)
     : pestNextStepKind(pestResult, publicIdentificationLabel(contract), lane, access, partial, isSecondary);
@@ -1356,7 +1359,7 @@ function resolvePestFromContract(contract, row, access, isSecondary) {
     : !!parseJsonSafe(row.ai_analysis).partial;
   const kind = v2
     ? pestNextStepKindV2(v2, contract, access, isSecondary)
-    : pestNextStepKind(pestPublicResult(contract), publicIdentificationLabel(contract), pestReserviceLane(contract), access, partial, isSecondary);
+    : pestNextStepKind(pestPublicResult(contract), publicIdentificationLabel(contract), pestReserviceLane(contract, access), access, partial, isSecondary);
   return { v2, partial, kind };
 }
 
@@ -1470,7 +1473,7 @@ router.get('/:type/:id', async (req, res, next) => {
       const issuesEnabled = isEnabled('customerPhotoIdIssues');
       const contract = parseJsonSafe(row.report_contract);
       const pestResult = pestPublicResult(contract);
-      const lane = pestReserviceLane(contract);
+      const lane = pestReserviceLane(contract, access);
       const { v2, partial, kind } = resolvePestFromContract(contract, row, access, scope.isSecondary);
       const nextStep = buildNextStep(kind, {
         url: kind === 'reservice' && access ? `/reservice/${access.token}` : undefined,

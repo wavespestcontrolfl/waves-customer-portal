@@ -33,7 +33,7 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cos
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
-const { loadVisitRates } = require('./tech-cost-rates');
+const { loadCardBook, loadVisitRates } = require('./tech-cost-rates');
 const { causesOf } = require('./corrects-visit');
 const { syncedAdSpend } = require('./lead-attribution');
 const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
@@ -102,9 +102,8 @@ const visitRows = (db, from, to) => ledger(db, from, to)
 
 /** Finished visits that are on no service here: no cost row, or one this screen cannot count. A visit closed by hand skips the step that writes it. */
 function visitsLeftOut(db, from, to) {
-  const visitOf = 'COALESCE(jc.scheduled_service_id, sr.scheduled_service_id)';
   // Costs dated up to the day after count: today's, on a morning run.
-  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${visitOf} IS NOT NULL`).select(db.raw(visitOf));
+  const costed = ledger(db, from, etDateString(addETDays(new Date(`${to}T17:00:00Z`), 1))).whereRaw(`${jobCosting.COST_VISIT} IS NOT NULL`).select(db.raw(jobCosting.COST_VISIT));
   return db('scheduled_services as ss').where('ss.status', 'completed').whereBetween('ss.scheduled_date', [from, to])
     .whereNotIn('ss.id', costed).modify(whereNotInternalTestCustomer, 'ss.customer_id');
 }
@@ -152,9 +151,10 @@ async function cardsByTechnician(db, technicianIds, today) {
   if (!featureGates.techCostRatesLive()) return new Map();
   const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
   const owner = await resolveOwnerTechnician(db);
-  const fallback = owner.id ? await loadVisitRates(db, owner.id, today) : null;
+  const book = await loadCardBook(db);
+  const fallback = owner.id ? await loadVisitRates(db, owner.id, today, book) : null;
   const cards = new Map();
-  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today)) || fallback);
+  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today, book)) || fallback);
   return cards;
 }
 

@@ -237,12 +237,12 @@ function readableCall(call, since) {
 
 // What this call holds on one day, or null. confirmed beats day_only; a move_day_only candidate is a
 // reschedule with no timed slot at all (movedFrom = the old day).
-function candidateOn(dateET, { call, extraction, createdAt, moveSlot, slot, now, promisedCallIds }) {
+function candidateOn(dateET, { call, extraction, callDayET, todayET, moveSlot, slot, promisedCallIds }) {
   const held = { call, extraction, dateET, minutes: null, slot: null };
   if (slot && slot.dateET === dateET) return { ...held, kind: 'confirmed', minutes: slot.minutes, slot, moved: !!moveSlot };
-  if (isDayOnlyAsk(call, extraction, dateET, etDateString(createdAt))) return { ...held, kind: 'day_only' };
+  if (isDayOnlyAsk(call, extraction, dateET, callDayET)) return { ...held, kind: 'day_only' };
   if (slot) return null;
-  const movedFrom = moveDayOnlyFrom(call, extraction, dateET, etDateString(now));
+  const movedFrom = moveDayOnlyFrom(call, extraction, dateET, todayET);
   if (movedFrom) return { ...held, kind: 'move_day_only', movedFrom };
   return needsATime(call, extraction, promisedCallIds) ? { ...held, kind: 'needs_time' } : null;
 }
@@ -253,6 +253,7 @@ function candidateOn(dateET, { call, extraction, createdAt, moveSlot, slot, now,
 function heldCandidates(calls, dateET, now = new Date(), { promisedCallIds = new Set(), overdueDates = [] } = {}) {
   if (!ISO_DATE.test(dateET)) return [];
   const since = now.getTime() - LOOKBACK_DAYS * 86400 * 1000;
+  const todayET = etDateString(now);
   const out = [];
   for (const call of calls) {
     const createdAt = readableCall(call, since);
@@ -260,7 +261,7 @@ function heldCandidates(calls, dateET, now = new Date(), { promisedCallIds = new
     if (!extraction || !isRealConversation(call, extraction)) continue;
     const moveSlot = agreedMoveSlot(call, extraction);
     const slot = extractConfirmedSlot(extraction) || moveSlot;
-    const facts = { call, extraction, createdAt, moveSlot, slot, now, promisedCallIds };
+    const facts = { call, extraction, callDayET: etDateString(createdAt), todayET, moveSlot, slot, promisedCallIds };
     const held = [dateET, ...overdueDates].map((date) => candidateOn(date, facts)).find(Boolean);
     if (held) out.push({ ...held, overdue: held.dateET !== dateET });
   }
@@ -441,38 +442,8 @@ async function callsPromisedATime(since) {
   }
 }
 
-async function listHeldVisits(dateET, { now = new Date() } = {}) {
-  const { isEnabled } = require('../config/feature-gates');
-  if (!isEnabled('callHeldVisit')) return [];
-
-  // The date text appears verbatim in both storage eras of the extraction
-  // (jsonb::text and stringified JSON). A foreign-instant confirmed stamp can
-  // land on the neighbouring ET day, so scan a day either side; JS decides exactly.
-  const neighbour = (offset) => new Date(Date.parse(`${dateET}T12:00:00Z`) + offset * 86400 * 1000).toISOString().slice(0, 10);
-  const isToday = dateET === etDateString(now);
-  const overdueDates = isToday ? Array.from({ length: OVERDUE_DAYS }, (_, i) => neighbour(-1 - i)) : [];
-  const dateTexts = [dateET, neighbour(1), neighbour(-1 - overdueDates.length), ...overdueDates].map((d) => `%${d}%`);
-  const since = new Date(now.getTime() - LOOKBACK_DAYS * 86400 * 1000);
-  const promisedCallIds = isToday ? await callsPromisedATime(since) : new Set();
-  // A referral partner's call is read as the call of the client he named, or left out.
-  const calls = await asClientCalls(await db('call_log')
-    .where('created_at', '>=', since)
-    .where({ v2_extraction_status: 'valid' })
-    .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
-    .whereNotNull('ai_extraction_enriched')
-    // Voice-agent sandbox test calls are ordinary inbound rows; they are never a promised visit.
-    .modify((qb) => whereNotSandboxCall(qb))
-    .where(function namesTheDayOrPromised() {
-      this.whereRaw('ai_extraction_enriched::text LIKE ANY(?)', [dateTexts]);
-      if (promisedCallIds.size) this.orWhereIn('id', [...promisedCallIds]);
-    })
-    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'answered_by',
-      'processing_status', 'v2_extraction_status', 'ai_extraction_enriched', 'metadata',
-      db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at")), db);
-  const candidates = heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates });
-  if (!candidates.length) return [];
-  await loadCustomerLeft(db, candidates.map((c) => c.call));
-
+// The visits that could show a candidate was booked or moved, and the namesake accounts they were looked up for.
+async function bookingEvidence(candidates, { dateET, overdueDates, since }) {
   const confirmed = candidates.filter((c) => c.kind === 'confirmed');
   const { namesakes } = confirmed.length ? await loadNamesakeAccounts(confirmed) : { namesakes: new Map() };
   const customerIds = [...new Set([
@@ -517,9 +488,47 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
       'id', 'customer_id', 'status', 'window_start', 'created_at', 'source_call_log_id', 'notes', 'internal_notes', 'recurring_parent_id', 'parent_service_id', 'followup_source_service_id', 'service_type',
       db.raw("to_char(scheduled_date, 'YYYY-MM-DD') AS sched_date"),
     );
-  const triageRows = await db('triage_items').whereIn('call_log_id', callIds).select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at');
+  return { namesakes, bookedRows };
+}
+
+async function listHeldVisits(dateET, { now = new Date() } = {}) {
+  const { isEnabled } = require('../config/feature-gates');
+  if (!isEnabled('callHeldVisit')) return [];
+
+  // The date text appears verbatim in both storage eras of the extraction
+  // (jsonb::text and stringified JSON). A foreign-instant confirmed stamp can
+  // land on the neighbouring ET day, so scan a day either side; JS decides exactly.
+  const neighbour = (offset) => new Date(Date.parse(`${dateET}T12:00:00Z`) + offset * 86400 * 1000).toISOString().slice(0, 10);
+  const isToday = dateET === etDateString(now);
+  const overdueDates = isToday ? Array.from({ length: OVERDUE_DAYS }, (_, i) => neighbour(-1 - i)) : [];
+  const dateTexts = [dateET, neighbour(1), neighbour(-1 - overdueDates.length), ...overdueDates].map((d) => `%${d}%`);
+  const since = new Date(now.getTime() - LOOKBACK_DAYS * 86400 * 1000);
+  const promisedCallIds = isToday ? await callsPromisedATime(since) : new Set();
+  // A referral partner's call is read as the call of the client he named, or left out.
+  const calls = await asClientCalls(await db('call_log')
+    .where('created_at', '>=', since)
+    .where({ v2_extraction_status: 'valid' })
+    .whereRaw("processing_status IS NOT NULL AND processing_status <> 'processing'")
+    .whereNotNull('ai_extraction_enriched')
+    // Voice-agent sandbox test calls are ordinary inbound rows; they are never a promised visit.
+    .modify((qb) => whereNotSandboxCall(qb))
+    .where(function namesTheDayOrPromised() {
+      this.whereRaw('ai_extraction_enriched::text LIKE ANY(?)', [dateTexts]);
+      if (promisedCallIds.size) this.orWhereIn('id', [...promisedCallIds]);
+    })
+    .select('id', 'twilio_call_sid', 'customer_id', 'direction', 'created_at', 'from_phone', 'to_phone', 'answered_by',
+      'processing_status', 'v2_extraction_status', 'ai_extraction_enriched', 'metadata',
+      db.raw("metadata->'held_visit_dismissed'->>'at' AS held_visit_dismissed_at")), db);
+  const candidates = heldCandidates(calls, dateET, now, { promisedCallIds, overdueDates });
+  if (!candidates.length) return [];
   const linkedIds = [...new Set(candidates.map((c) => c.call.customer_id).filter(Boolean))];
-  const people = linkedIds.length ? await db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name', 'phone', 'email', 'latitude', 'longitude') : [];
+  const [{ namesakes, bookedRows }, triageRows, people, quotedCallIds] = await Promise.all([
+    bookingEvidence(candidates, { dateET, overdueDates, since }),
+    db('triage_items').whereIn('call_log_id', candidates.map((c) => c.call.id)).select('id', 'call_log_id', 'reason_code', 'status', 'resolution_source', 'resolution_rule', 'created_at'),
+    linkedIds.length ? db('customers').whereIn('id', linkedIds).select('id', 'first_name', 'last_name', 'phone', 'email', 'latitude', 'longitude') : [],
+    callsWithAQuote(candidates, now),
+    loadCustomerLeft(db, candidates.map((c) => c.call)),
+  ]);
   const customerNames = new Map(people
     .map((p) => [p.id, [p.first_name, p.last_name].map((v) => String(v || '').trim()).filter(Boolean).join(' ')])
     .filter(([, name]) => name));
@@ -528,7 +537,6 @@ async function listHeldVisits(dateET, { now = new Date() } = {}) {
     .filter((p) => p.latitude && p.longitude)
     .map((p) => [p.id, { lat: Number(p.latitude), lng: Number(p.longitude) }]));
 
-  const quotedCallIds = await callsWithAQuote(candidates, now);
   const rows = computeHeldVisits(calls, bookedRows, triageRows, { dateET, namesakes, customerNames, customerPins, customersOnFile, quotedCallIds, promisedCallIds, overdueDates, now });
   // What the caller did since the call: a cancel, a text, a call or an email (owner 2026-12-28).
   const callById = new Map(calls.map((call) => [call.id, call]));

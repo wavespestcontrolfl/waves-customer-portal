@@ -763,9 +763,10 @@ function activePestClauses(kept) {
 }
 // Does the message name ANOTHER service than `lane` (the other self-bookable lane, or an excluded specialty)?
 // Location phrases ("on the lawn") are not a service. Used to keep the re-service the sole need (round-29 P1).
-function namesOtherService(text, lane) {
-  const s = String(text || '');
-  if (reportedReserviceExcludedSpecialty(s)) return true;
+function namesOtherService(text, lane, coveredLanes = []) {
+  const raw = String(text || '');
+  if (reportedReserviceExcludedSpecialty(raw, coveredLanes)) return true;
+  const s = fireAntLine(raw, coveredLanes) === 'lawn' ? raw.replace(RESERVICE_FIRE_ANT_G_RE, ' ') : raw;
   const located = s.replace(RESERVICE_LOCATION_PHRASE_RE, ' ');
   return RESERVICE_LANE_WORD_PATTERNS.some(([other, rx]) => other !== lane && rx.test(located));
 }
@@ -809,15 +810,32 @@ function mentionsAffirmed(text, termRe) {
 const RESERVICE_TURF_INSECT_RE = new RegExp(`\\b(?:${TURF_INSECT_NOUN_SOURCES.join('|')})\\b`, 'i');
 const RESERVICE_TURF_INSECT_G_RE = new RegExp(RESERVICE_TURF_INSECT_RE.source, 'gi');
 // Codex round-41 P2 (scope-dependent): the general pest plan covers fire-ant MOUNDS NEAR THE STRUCTURE (estimate-service-details "Covered
-// pests"); fire-ant control across the lawn is included only when the proposal says so ("Covered turf insects"). A fire-ant report with a
-// lawn / yard location and no structure word is therefore scope-dependent — not an automatic pest re-service (treated like an excluded
-// specialty: no owed / forced offer, a promise is rejected, a person decides).
+// pests"), not the open lawn. The LAWN plan covers fire ants (owner 2027-01-01: "I just think we include fire ants. It doesn't have to go
+// back to the office."), so a report in the lawn or yard is a covered lawn re-service for a customer whose lawn plan is active
+// (`coveredLanes`), like chinch bugs. With no lawn plan it stays scope-dependent, treated like an excluded specialty: no owed / forced
+// offer, a promise is rejected, a person decides.
 const RESERVICE_FIRE_ANT_RE = /\bfire[- ]?ants?\b/i;
+const RESERVICE_FIRE_ANT_G_RE = new RegExp(RESERVICE_FIRE_ANT_RE.source, 'gi');
 const RESERVICE_YARD_LOCATION_RE = /\b(?:in|on|across|throughout|over|around|all\s+over)\s+(?:(?:the|my|our|your)\s+)?(?:(?:front|back|side|whole|entire)\s+)*(?:lawn|yard|grass|turf|sod)\b/i;
 const RESERVICE_STRUCTURE_LOCATION_RE = /\b(?:house|home|structure|foundation|walls?|kitchen|bathroom|garage|patio|lanai|porch|pool\s+cage|screen|inside|indoors?|door|windows?|slab|building|bedroom|roof|eaves?|attic)\b/i;
-function fireAntYardClause(clause) {
+// Which line a fire ant clause belongs to: 'lawn', 'person', or null (read as any other ant, or no fire ant in it). `coveredLanes` is
+// every line the customer's plans cover now; a caller that does not know them passes none and gets the no-lawn-plan answer.
+// With no pest plan beside it, the lawn plan also takes a report that names no place ("the fire ants are back").
+function fireAntLine(clause, coveredLanes = []) {
   const c = String(clause || '');
-  return RESERVICE_FIRE_ANT_RE.test(c) && RESERVICE_YARD_LOCATION_RE.test(c) && !RESERVICE_STRUCTURE_LOCATION_RE.test(c);
+  if (!RESERVICE_FIRE_ANT_RE.test(c)) return null;
+  const inYard = RESERVICE_YARD_LOCATION_RE.test(c);
+  const atHome = RESERVICE_STRUCTURE_LOCATION_RE.test(c);
+  if (coveredLanes.includes('lawn') && !coveredLanes.includes('pest')) return inYard || !atHome ? 'lawn' : null;
+  if (!inYard || atHome) return null;
+  return coveredLanes.includes('lawn') ? 'lawn' : 'person';
+}
+const fireAntsNeedPerson = (clause, coveredLanes) => fireAntLine(clause, coveredLanes) === 'person';
+// The line a report was filed under (a phone call, the portal form, a photo) unless it is only about fire ants the lawn plan covers.
+function laneForFireAntReport(text, lane, coveredLanes) {
+  if (!RESERVICE_FIRE_ANT_RE.test(String(text || '')) || !coveredLanes.includes('lawn')) return lane;
+  const lanes = reportedReserviceLanes(text, coveredLanes);
+  return lanes.length === 1 && lanes[0] === 'lawn' ? 'lawn' : lane;
 }
 const EXCLUDED_ALWAYS_G_RE = new RegExp(EXCLUDED_RESERVICE_ALWAYS_SPECIALTY_RE.source, 'gi');
 const TREE_SHRUB_G_RE = new RegExp(TREE_SHRUB_SPECIALTY_ISSUE_RE.source, 'gi');
@@ -826,23 +844,26 @@ const TREE_SHRUB_G_RE = new RegExp(TREE_SHRUB_SPECIALTY_ISSUE_RE.source, 'gi');
 // keeps pest (the specialty nouns are stripped before reading lanes; reportedReserviceExcludedSpecialty marks the specialty separately).
 // [] for nothing reported / a specialty-only report. reportedReserviceLane is the single-lane view (null when the set is not exactly one,
 // or when a specialty rides along).
-function reportedReserviceLanes(text) {
+function reportedReserviceLanes(text, coveredLanes = []) {
   const facts = reservicePestReportFacts(text);
   if (!facts.survivingText.trim()) return [];
-  const excluded = reportedReserviceExcludedSpecialty(text);
+  const excluded = reportedReserviceExcludedSpecialty(text, coveredLanes);
   const activeAll = activePestClauses(facts.asserted);
-  const active = activeAll.filter((clause) => !fireAntYardClause(clause));
+  const active = activeAll.filter((clause) => !fireAntsNeedPerson(clause, coveredLanes));
   if (activeAll.length && !active.length) return []; // only a scope-dependent fire-ant-in-the-yard report
   if (excluded && !active.length) return [];
-  const antecedents = active.length ? [] : pronounReturnAntecedents(facts).filter((clause) => !fireAntYardClause(clause));
-  const basis = active.length ? active.join(' , ') : [facts.survivingText, ...antecedents].join(' , ');
+  const antecedents = active.length ? [] : pronounReturnAntecedents(facts).filter((clause) => !fireAntsNeedPerson(clause, coveredLanes));
+  const pieces = active.length ? active : [facts.survivingText, ...antecedents];
+  // Fire ants the lawn plan covers are a LAWN insect: taken out before the pest words are read, so "ants" does not name the pest line.
+  const lawnFireAnts = pieces.filter((piece) => fireAntLine(piece, coveredLanes) === 'lawn');
+  const basis = pieces.map((piece) => (lawnFireAnts.includes(piece) ? piece.replace(RESERVICE_FIRE_ANT_G_RE, ' ') : piece)).join(' , ');
   let located = basis.replace(RESERVICE_LOCATION_PHRASE_RE, ' ');
   if (excluded) located = located.replace(EXCLUDED_ALWAYS_G_RE, ' ').replace(TREE_SHRUB_G_RE, ' ');
   // TURF insects (chinch bugs, mole crickets, armyworms, grubs, sod webworms) are LAWN, matched before the generic
   // household nouns they contain (Codex round-33 P2)
   const turfHit = RESERVICE_TURF_INSECT_RE.test(located);
   const stripped = located.replace(RESERVICE_TURF_INSECT_G_RE, ' ');
-  const hasLawn = turfHit || RESERVICE_LAWN_WORDS_RE.test(stripped);
+  const hasLawn = lawnFireAnts.length > 0 || turfHit || RESERVICE_LAWN_WORDS_RE.test(stripped);
   const hasPest = RESERVICE_PEST_WORDS_RE.test(stripped);
   return [hasPest && 'pest', hasLawn && 'lawn'].filter(Boolean);
 }
@@ -860,7 +881,7 @@ function reportedReserviceLane(text) {
 // lane (a termite report never rides a free PEST re-service link, whatever
 // the reply promises). Round 22: only an AFFIRMED specialty counts — "It's not termites — the ants are
 // back" is a pest report.
-function reportedReserviceExcludedSpecialty(text) {
+function reportedReserviceExcludedSpecialty(text, coveredLanes = []) {
   const facts = reservicePestReportFacts(text);
   // Codex round-25 P2: with an active report present, only the clause(s) CARRYING it are judged — "My termite
   // inspection is Tuesday, and the ants are back" is a pest report. With no active clause (a bare tree/shrub
@@ -868,7 +889,7 @@ function reportedReserviceExcludedSpecialty(text) {
   const active = activePestClauses(facts.asserted);
   const s = active.length ? active.join(' , ') : facts.survivingText;
   return EXCLUDED_RESERVICE_ALWAYS_SPECIALTY_RE.test(s) || TREE_SHRUB_SPECIALTY_ISSUE_RE.test(s)
-    || (active.length ? active.some(fireAntYardClause) : fireAntYardClause(s));
+    || (active.length ? active.some((clause) => fireAntsNeedPerson(clause, coveredLanes)) : fireAntsNeedPerson(s, coveredLanes));
 }
 
 // Statuses that keep a callback "open" for the lane dedupe: booked
@@ -1005,6 +1026,8 @@ module.exports = {
   reportedReserviceLane,
   reportedReserviceLanes,
   reportedReserviceExcludedSpecialty,
+  RESERVICE_FIRE_ANT_RE,
+  laneForFireAntReport,
   isActivePestReport,
   namesOtherService,
   mentionsAffirmed,

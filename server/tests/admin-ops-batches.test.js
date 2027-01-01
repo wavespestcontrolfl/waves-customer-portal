@@ -46,6 +46,9 @@ function makeRecordingConn(resolvers) {
 describe('effectivePoolConcurrency', () => {
   test('drops to 1 on transacting Knex connections and keeps cap on pooled connections', () => {
     expect(effectivePoolConcurrency({ isTransaction: true }, 4)).toBe(1);
+    // As knex hands it over: a function with a `connection` function of its own.
+    expect(effectivePoolConcurrency(Object.assign(() => {}, { isTransaction: true, connection: () => {} }), 4)).toBe(1);
+    expect(effectivePoolConcurrency(Object.assign(() => {}, { connection: () => {} }), 4)).toBe(4);
     expect(effectivePoolConcurrency({ client: { transacting: true } }, 4)).toBe(1);
     expect(effectivePoolConcurrency({ connection: { isTransaction: true } }, 4)).toBe(1);
     expect(effectivePoolConcurrency({ client: { transacting: false } }, 4)).toBe(4);

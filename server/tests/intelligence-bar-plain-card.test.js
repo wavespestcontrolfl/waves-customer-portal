@@ -19,6 +19,7 @@ const PREVIEWS = {
   cancel_appointment: { preview: { cancellation: { customer_notice: 'may', appointment: { ...visit, window: '09:00-10:00' } } } },
   update_customer: { params: { updates: { email: 'sam@example.invalid' } }, preview: { pinned_customer: { name: 'Sam Rivera' } } },
   quick_move: { preview: { quick_move: true, customer_name: 'Sam Rivera', service: 'Pest Control', old_slot: 'Tue, Dec 29, 9 AM', new_slot: 'Wed, Dec 30, 1 PM', notify_customer: false, overlaps: [] } },
+  change_linked_visits: { preview: { linked_visits: true, action: 'move', customer_name: 'Sam Rivera', day: '2026-12-29', new_day: '2026-12-30', texts: true, jobs: [{ service: 'Lawn Care', start: '09:00', new_start: '13:00' }, { service: 'Pest Control', start: '10:00', new_start: '14:00' }] } },
   a_tool_with_no_words: { preview: {} },
 };
 
@@ -48,6 +49,38 @@ describe('warnings never fold', () => {
     expect(said(book({}, { notifies_customer: true }))).toMatch(/gets a message/);
     expect(said(book({}, { notifies_customer: true }))).not.toMatch(/no confirmation/);
     expect(said(book({}, { notifies_customer: true, effects: [{ kind: 'comms', label: 'the prep guide goes out too' }] }))).toMatch(/Sam also gets the prep guide/);
+  });
+
+  test('linked visits: the card names every job, and Cancel both says so on its button', () => {
+    const { preview } = PREVIEWS.change_linked_visits;
+    const card = (over) => { const shown = { ...preview, ...over }; return plainCard({ toolName: 'change_linked_visits', preview: shown, contract: AuthorizationContract.buildContract({ toolName: 'change_linked_visits', params: {}, preview: shown }) }); };
+    expect(card({ texts: false })).toMatchObject({
+      title: 'Move both for Sam Rivera?', button: 'Move both', lines: ['No text goes to Sam.'],
+      rows: [{ label: 'Lawn Care', value: 'Tue, Dec 29, 9 AM to Wed, Dec 30, 1 PM' }, { label: 'Pest Control', value: 'Tue, Dec 29, 10 AM to Wed, Dec 30, 2 PM' }],
+    });
+    const cancel = card({ action: 'cancel', notifies_customer: true });
+    expect(cancel).toMatchObject({ title: 'Cancel both for Sam Rivera?', button: 'Cancel both' });
+    expect(said(cancel)).toMatch(/Sam gets a message about both/);
+  });
+
+  test('a technician canceling both linked visits: every job and each fee is a row', () => {
+    const preview = { preview: true, tool: 'cancel_my_visit', skip: false, name: 'Sam Rivera', service: 'Lawn Care', date: '2026-12-29', start: '09:00', jobs: [{ service: 'Lawn Care', start: '09:00', place: null }, { service: 'Pest Control', start: '10:00', place: null }], fee: 'The late-cancel fee is waived', fees: ['The late-cancel fee is waived'], also: ['Voids the unpaid bill INV-7'], notifies_customer: true };
+    const card = plainCard({ toolName: 'cancel_my_visit', preview, contract: AuthorizationContract.buildContract({ toolName: 'cancel_my_visit', params: {}, preview }) });
+    expect(card).toMatchObject({ title: 'Cancel both for Sam Rivera?', button: 'Cancel both', rows: [{ label: 'Lawn Care', value: 'Tue, Dec 29, 9 AM' }, { label: 'Pest Control', value: 'Tue, Dec 29, 10 AM' }, { label: 'Fee', value: 'The late-cancel fee is waived' }] });
+    expect(said(card)).toMatch(/one text about all of these/);
+    expect(said(card)).toMatch(/Voids the unpaid bill INV-7/);
+  });
+
+  test('linked visits: the card names every job, and Cancel both says so on its button', () => {
+    const { preview } = PREVIEWS.change_linked_visits;
+    const card = (over) => { const shown = { ...preview, ...over }; return plainCard({ toolName: 'change_linked_visits', preview: shown, contract: AuthorizationContract.buildContract({ toolName: 'change_linked_visits', params: {}, preview: shown }) }); };
+    expect(card({ texts: false })).toMatchObject({
+      title: 'Move both for Sam Rivera?', button: 'Move both', lines: ['No text goes to Sam.'],
+      rows: [{ label: 'Lawn Care', value: 'Tue, Dec 29, 9 AM to Wed, Dec 30, 1 PM' }, { label: 'Pest Control', value: 'Tue, Dec 29, 10 AM to Wed, Dec 30, 2 PM' }],
+    });
+    const cancel = card({ action: 'cancel', notifies_customer: true });
+    expect(cancel).toMatchObject({ title: 'Cancel both for Sam Rivera?', button: 'Cancel both' });
+    expect(said(cancel)).toMatch(/Sam gets a message about both/);
   });
 
   test('a long card cuts plain facts, never money or messages', () => {

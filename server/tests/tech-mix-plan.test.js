@@ -77,7 +77,7 @@ describe('tech-mix-plan pure calculators', () => {
     expect(names).toContain('110-gal');
     expect(names).toContain('flowzone');
     expect(names).toContain('b&g');
-    expect(names).not.toContain('65-gal');
+    for (const size of ['50-gal', '65-gal']) expect(names).not.toContain(size);
     expect(names).not.toContain('pro-trade');
 
     const solIdx = mixPlan.WALES_MIX_STEPS.findIndex((s) => s.code === 'S');
@@ -245,7 +245,7 @@ describe('/api/tech/mix-plan routes', () => {
     expect(res.body.emergency.nationalResponseCenter).toBe('1-800-424-8802');
     expect(res.body.emergency.wavesOffice).toBe('(941) 297-5749');
     expect(res.body.emergency.eyeFlushSource).toMatch(/fresh-water tank or nearest hose spigot/i);
-    expect(res.body.emergency.eyeFlushSource).not.toMatch(/eyewash|65-gal/i);
+    expect(res.body.emergency.eyeFlushSource).not.toMatch(/eyewash|(?:50|65)-gal/i);
   });
 
   test('the safety index leaves out a hidden product nobody has, and keeps one with a safety sheet or stock', async () => {

@@ -77,12 +77,9 @@ test('gate on: readiness has a row for every product the v13 recipe names, match
     expect(byLabel[name].product?.name).toBe(name);
     expect(byLabel[name].referenceCount).toBeGreaterThan(0);
   }
-  for (const name of ['Tetrino Insecticide', 'LESCO Nutra-TECH T&O Micronutrient Package', 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide', 'Artavia 2 SC (Azoxy)', 'Velista']) {
+  for (const name of ['Dylox 420 SL T&O Insecticide', 'LESCO Nutra-TECH T&O Micronutrient Package', 'Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide', 'Artavia 2 SC (Azoxy)', 'Velista']) {
     expect(byLabel[name]).toBeDefined();
   }
-  // Dylox 6.2 G is its own row, never the legacy Dylox 420 SL.
-  expect(byLabel['Dylox 6.2 G Granular Insecticide'].product.name).toBe('Dylox 6.2 G Granular Insecticide');
-  expect(body.facts.some((row) => /420/.test(row.product?.name || ''))).toBe(false);
   expect(body.summary.total).toBe(RECIPE_NAMES.length);
 });
 
