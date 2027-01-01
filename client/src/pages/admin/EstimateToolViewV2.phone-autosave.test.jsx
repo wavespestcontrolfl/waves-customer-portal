@@ -147,7 +147,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
 
     await waitFor(() => {
-      expect(screen.getByPlaceholderText('2000')).toHaveValue(2100);
+      expect(screen.getByLabelText('Home sq ft')).toHaveValue(2100);
     });
 
     fireEvent.click(screen.getByRole('button', { name: 'Discard' }));
@@ -207,9 +207,9 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     fireEvent.click(resultBtn);
 
     await waitFor(() => expect(screen.getByLabelText('Service address')).toHaveValue('555 Bay St, Bradenton, FL 34203'));
-    fireEvent.change(screen.getByPlaceholderText('2000'), { target: { value: '2100' } });
-    fireEvent.change(screen.getByPlaceholderText('8000'), { target: { value: '9000' } });
-    fireEvent.click(screen.getByRole('button', { name: 'Generate Estimate', exact: true }));
+    fireEvent.change(screen.getByLabelText('Home sq ft'), { target: { value: '2100' } });
+    fireEvent.change(screen.getByLabelText('Lot sq ft'), { target: { value: '9000' } });
+    fireEvent.click(screen.getByRole('button', { name: 'Generate', exact: true }));
     const saveBtn = await screen.findByRole('button', { name: 'Save', exact: true });
     fireEvent.click(saveBtn);
 
@@ -261,7 +261,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
     expect(slot()).toContain('Older Unsent');
 
     const second = await open();
-    fireEvent.click(screen.getByRole('button', { name: 'Exit edit mode' }));
+    fireEvent.click(screen.getByRole('button', { name: 'New estimate' }));
     expect(await screen.findByText('Restored unsent quote draft from this device.')).toBeInTheDocument();
     expect(screen.getByLabelText('Customer name')).toHaveValue('Older Unsent');
     second.unmount();
@@ -283,7 +283,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
 
     fireEvent.click(screen.getByRole('button', { name: 'Load into quote' }));
     fireEvent.click(within(screen.getByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Discard changes' }));
-    await waitFor(() => expect(screen.getByPlaceholderText('2000')).toHaveValue(2100));
+    await waitFor(() => expect(screen.getByLabelText('Home sq ft')).toHaveValue(2100));
     expect(screen.getByLabelText('Customer name')).toHaveValue('Sam Neighbor');
     expect(screen.getByLabelText('Customer-visible notes')).toHaveValue('Gate on left side');
     expect(screen.getByRole('switch', { name: 'Pest Control', exact: true })).toBeChecked();
@@ -340,7 +340,7 @@ describe('EstimateToolViewV2 phone autosave, quick plans, and auto-GIS', () => {
 
     await waitFor(() => expect(typeof placeChangedHandler).toBe('function'));
     await act(async () => { placeChangedHandler(); });
-    await waitFor(() => expect(screen.getByPlaceholderText('2000')).toHaveValue(2100));
+    await waitFor(() => expect(screen.getByLabelText('Home sq ft')).toHaveValue(2100));
 
     // Pick a SECOND address via Places: auto-lookup must NOT send the first property's occupancyAnswer.
     pickedAddress = '400 New Suite Ave, Sarasota, FL 34236';

@@ -72,7 +72,7 @@ describe('draft identity and reviewed version',()=>{
   });
   fireEvent.click(screen.getByRole('button',{name:'Review and send',exact:true}));
   const newer=await screen.findByDisplayValue('QA Newer Editor');
-  expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(3100);
+  expect(screen.getByLabelText('Home sq ft')).toHaveValue(3100);
   fireEvent.change(newer,{target:{value:'QA Final Contact'}});
   fireEvent.click(screen.getByRole('button',{name:'Save',exact:true}));
   await waitFor(()=>expect(committed()).toHaveLength(1));
@@ -91,9 +91,9 @@ describe('draft identity and reviewed version',()=>{
   renderEditor();
   fireEvent.change(screen.getByLabelText('Customer name'),{target:{value:'QA New'}});
   fireEvent.change(screen.getByLabelText('Service address'),{target:{value:'200 Example Court'}});
-  fireEvent.change(screen.getByLabelText('Home Sq Ft'),{target:{value:'2000'}});
+  fireEvent.change(screen.getByLabelText('Home sq ft'),{target:{value:'2000'}});
   fireEvent.click(screen.getByRole('switch',{name:'Pest Control',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Generate Estimate',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Generate',exact:true}));
   const save=await screen.findByRole('button',{name:'Save',exact:true});fireEvent.click(save);
   expect(await screen.findByText('Lost response')).toBeInTheDocument();
   fireEvent.click(save);
@@ -162,9 +162,9 @@ describe('a lead that already has an estimate', () => {
   renderEditor();
   fireEvent.change(screen.getByLabelText('Customer name'),{target:{value:'QA Lead'}});
   fireEvent.change(screen.getByLabelText('Service address'),{target:{value:'200 Example Court'}});
-  fireEvent.change(screen.getByLabelText('Home Sq Ft'),{target:{value:'2000'}});
+  fireEvent.change(screen.getByLabelText('Home sq ft'),{target:{value:'2000'}});
   fireEvent.click(screen.getByRole('switch',{name:'Pest Control',exact:true}));
-  fireEvent.click(screen.getByRole('button',{name:'Generate Estimate',exact:true}));
+  fireEvent.click(screen.getByRole('button',{name:'Generate',exact:true}));
   fireEvent.click(await screen.findByRole('button',{name:'Save',exact:true}));
   return creates;
  };
@@ -315,9 +315,9 @@ describe('automated draft service prefill (null inputs)', () => {
       draftPriceRaises: { lawn_care: { raiseAmount: 6, reason: 'Learned from your edits' } } };
     renderEditor({ editEstimateId: source.id });
     await screen.findByDisplayValue('QA Contact');
-    fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '2000' } });
-    fireEvent.change(screen.getByLabelText('Lot Sq Ft'), { target: { value: '9000' } });
-    fireEvent.click(screen.getByRole('button', { name: /Generate Estimate/i }));
+    fireEvent.change(screen.getByLabelText('Home sq ft'), { target: { value: '2000' } });
+    fireEvent.change(screen.getByLabelText('Lot sq ft'), { target: { value: '9000' } });
+    fireEvent.click(screen.getByRole('button', { name: /Generate/i }));
     await waitFor(() => {
       const call = fetcher.mock.calls.find(([url]) => String(url).includes('calculate-estimate'));
       expect(JSON.parse(call[1].body).options.linePriceOverrides).toEqual({ lawn_care: { raiseAmount: 6, reason: 'Learned from your edits' } });

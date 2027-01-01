@@ -37,9 +37,9 @@ it('changing the address drops the finished price and its measurements, as typin
   fireEvent.click(await screen.findByRole('button', { name: 'Change to 412 Oak St' }, { timeout: 4000 }));
   fireEvent.click(await screen.findByRole('button', { name: 'Save address' }));
   await screen.findByDisplayValue('412 Oak St, Bradenton, FL 34205');
-  expect(screen.getByLabelText('Home Sq Ft')).toHaveValue(null);
+  expect(screen.getByLabelText('Home sq ft')).toHaveValue(null);
   await waitFor(() => expect(screen.queryByRole('button', { name: 'Regenerate' })).toBeNull());
-  expect(screen.getByRole('button', { name: 'Generate Estimate' })).toBeInTheDocument();
+  expect(screen.getByRole('button', { name: 'Generate' })).toBeInTheDocument();
 });
 
 it('a change saved to the customer shows in the saved homes, so picking that home keeps the new address', async () => {
