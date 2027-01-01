@@ -504,3 +504,19 @@ describe('annual prepay confirmation', () => {
     expect(screen.getByText('Slot: slot-1')).toBeInTheDocument();
   });
 });
+
+describe('the prepay link on the payment step', () => {
+  it('sits below the notes and above Go back, never right under Confirm', async () => {
+    stubLocalStorage();
+    vi.stubGlobal('fetch', prepayFetch(prepayPayload()));
+    render(<EstimateViewPage />);
+    fireEvent.click((await screen.findAllByRole('button', { name: /Arrival window/i }))[0]);
+    const link = await screen.findByRole('button', { name: /Switch to annual prepay/ });
+    const confirm = await screen.findByRole('button', { name: /^Confirm booking/ });
+    const back = screen.getByRole('button', { name: 'Go back' });
+    const follows = (a, b) => Boolean(a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING);
+    expect(follows(confirm, link)).toBe(true);
+    expect(follows(link, back)).toBe(true);
+    expect(confirm.nextElementSibling).not.toBe(link);
+  });
+});

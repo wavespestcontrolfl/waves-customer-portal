@@ -294,6 +294,20 @@ describe('InlineAutoPayCapture tender-aware consent', () => {
     expect(queryByText(/Bank linked/)).toBeNull();
   });
 
+  it('fills in the name and email we already hold, and only those', async () => {
+    const create = vi.fn(() => ({ mount: vi.fn(), on: vi.fn() }));
+    const StripeCtor = vi.fn(() => ({ elements: vi.fn(() => ({ create })) }));
+    const load = () => vi.fn(() => Promise.resolve(StripeCtor));
+    render(<InlineAutoPayCapture intent={INTENT} loadStripeSdk={load()} billingDetails={{ name: 'Pat Sample', email: ' ', phone: '+19415550100' }} />);
+    await flush();
+    expect(create).toHaveBeenLastCalledWith('payment', expect.objectContaining({ defaultValues: { billingDetails: { name: 'Pat Sample' } } }));
+
+    render(<InlineAutoPayCapture intent={INTENT} loadStripeSdk={load()} billingDetails={{ name: null, email: undefined }} />);
+    await flush();
+    expect(create.mock.calls.at(-1)[1]).not.toHaveProperty('defaultValues');
+    expect(create.mock.calls.at(-1)[1].paymentMethodOrder).toEqual(['us_bank_account', 'card']);
+  });
+
   it('keeps the card copy when the intent is card-only', async () => {
     const { StripeCtor, handlers } = makeTenderStub();
     const loadStripeSdk = vi.fn(() => Promise.resolve(StripeCtor));
