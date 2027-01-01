@@ -1954,8 +1954,8 @@ function LawnPhotos({ block, captureFor: { serviceId, onNote, locked }, withClip
   );
 }
 
-export function LawnFastForm({ stop = null, service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, onWrapChecking }) {
-  const serviceId = service?.id;
+export function LawnFastForm({ stop, service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, onWrapChecking }) {
+  const serviceId = service.id;
   const base = `/admin/dispatch/${serviceId}`;
   const typed = ctx.findingsType === LAWN_FINDINGS_TYPE;
   const defaultForm = useMemo(() => ({ note: '', officeNote: '', tipId: '', customTip: '', blogPost: null, lawnSqft: '', customerHome: initialCustomerHomeOf(service) }), [service]);
@@ -2131,34 +2131,10 @@ export function LawnFastForm({ stop = null, service, request, troubleAnchor, cat
     <>
       <section className="tech-visit-choice-section">
         <h3 className="sr-only">Lawn photos</h3>
-        <LawnPhotos withClip={!stop}
-          block={block}
-          captureFor={{ serviceId, onNote: appendNote, locked }}
-          photosOptional={typed}
-          service={blockService}
-          request={request}
-          disabled={locked || dictationPending}
-          onConfirmed={onConfirmed}
-          onReady={onReady}
-          onProgress={setProgress}
-          showGaugeReading={ctx.turfHeightCapture}
-          gaugeHeightIn={gaugeHeightIn}
-          onGaugeHeight={setGaugeHeightIn}
-          technicianNotes={form.note}
-          closeUpPrompt={!!ctx.treatmentGuide}
-          troubleAnchor={troubleAnchor}
-        />
+        <LawnPhotos withClip={!stop} block={block} captureFor={{ serviceId, onNote: appendNote, locked }} photosOptional={typed} service={blockService} request={request} disabled={locked || dictationPending} onConfirmed={onConfirmed} onReady={onReady} onProgress={setProgress} showGaugeReading={ctx.turfHeightCapture} gaugeHeightIn={gaugeHeightIn} onGaugeHeight={setGaugeHeightIn} technicianNotes={form.note} closeUpPrompt={!!ctx.treatmentGuide} troubleAnchor={troubleAnchor} />
       </section>
       {sheetCtx.tetrinoScout && (
-        <TetrinoScoutSection
-          value={tetrinoScout}
-          onChange={changeTetrinoScout}
-          onSave={saveTetrinoScout}
-          busy={tetrinoScoutBusy}
-          error={tetrinoScoutError}
-          saved={tetrinoRecorded}
-          locked={locked || dictationPending}
-        />
+        <TetrinoScoutSection value={tetrinoScout} onChange={changeTetrinoScout} onSave={saveTetrinoScout} busy={tetrinoScoutBusy} error={tetrinoScoutError} saved={tetrinoRecorded} locked={locked || dictationPending} />
       )}
       <ProductsSection
         ctx={sheetCtx} request={request} newSod={newSod} weedMix={weedMix} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} lawnSize={{ value: form.lawnSqft, wholeLawn: propertyAreas.wholeLawn, estimated: propertyAreas.lawnEstimated, onChange: (value) => setField('lawnSqft', value) }}
@@ -2174,7 +2150,7 @@ export function LawnFastForm({ stop = null, service, request, troubleAnchor, cat
           <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         );
   const touched = [assessmentId, progress.photos, progress.assessed, gaugeHeightIn != null, products.productEdits].some(Boolean);
-  useStopPart(stop, { missing: missingReason, touched, barAction: missingReason === ADD_PHOTO ? null : barAction, buildBody, setForm });
+  useStopPart(stop, { missing: missingReason, touched, barAction, buildBody, setForm });
   if (stop) {
     return (
       <div {...picker.coverProps}>

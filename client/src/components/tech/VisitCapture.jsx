@@ -29,11 +29,15 @@ function Pick({ label, busyLabel = 'Reading', accept, multiple, busy, disabled, 
   );
 }
 
+// A clip that is not read yet shows nothing.
+const NO_CLIP = { clip: undefined, busy: false, error: '', retry: null };
+
 /** Video, Photos and Clip, for a capture the sheet already holds (useVisitCapture). `offered`: whether this visit films its work. */
 export function CaptureButtons({ capture, locked, offered = capture.enabled, withClip = true }) {
-  const clip = useVisitClip(capture.visit);
-  const picksClip = withClip && clip.clip === null;
-  if (!offered && (!withClip || clip.clip === undefined)) return null;
+  const read = useVisitClip(capture.visit);
+  const clip = withClip ? read : NO_CLIP;
+  const picksClip = clip.clip === null;
+  if (!offered && clip.clip === undefined) return null;
   return (
     <div className="tech-visit-capture">
       {(offered || picksClip) && (
@@ -43,8 +47,8 @@ export function CaptureButtons({ capture, locked, offered = capture.enabled, wit
           {picksClip && <Pick label="Clip" busyLabel="Uploading" accept="video/mp4,video/quicktime" busy={clip.busy} disabled={locked || clip.busy} onFiles={([file]) => clip.add(file)} />}
         </div>
       )}
-      {withClip && <VisitClip clip={clip} locked={locked} />}
-      {[capture, withClip && clip].filter((part) => part && part.error).map(({ error, retry }) => (
+      <VisitClip clip={clip} locked={locked} />
+      {[capture, clip].filter((part) => part.error).map(({ error, retry }) => (
         <ActionFeedback key={error} error className="tech-visit-feedback" onRetry={retry || undefined}>{error}</ActionFeedback>
       ))}
     </div>

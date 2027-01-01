@@ -1,6 +1,7 @@
 // client/src/components/tech/FastCompleteVisitExtras.jsx
 import React, { useCallback, useRef } from 'react';
 import CloseoutExtras from './CloseoutExtras';
+import { StaysOpen } from './FastCompleteBothVisits';
 import { TipSection, useDictationSources } from './FastCompleteParts';
 import { BlogPostSection } from './FastCompleteReport';
 import { TipAndBlogLines } from './TalkVisitLines';
@@ -35,8 +36,9 @@ function VisitTipAndBlogSection({ lines = false, tips, blog, form, setCustomTip,
   return <>{tip && tip()}{post && post()}</>;
 }
 
-// The tip, the blog post and the wrap-up. `after`: under a finished report, where the review request comes first.
-export function VisitExtras({ lines, wrapUp, tips, blog, form, setForm, tipBlog, request, service, clipEnabled, locked, onTipPending, after = false }) {
+// The tip, the blog post and the wrap-up. At a stop of several services they wait for the report, where the review request comes first
+// (`after`).
+export function VisitExtras({ lines, wrapUp, tips, blog, form, setForm, tipBlog, request, service, clipEnabled, locked, onTipPending, several, after = false }) {
   const setCustomTip = useCallback((value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId })), [setForm]);
   // The tip's own line is heard by the same transcriber as the note.
   const ownTipRef = useRef(form.customTip);
@@ -49,17 +51,28 @@ export function VisitExtras({ lines, wrapUp, tips, blog, form, setForm, tipBlog,
       mic={{ serviceId: service?.id, onPendingChange: onTipPending, onClip: tipClip.onClip, error: tipClip.error }}
     />
   );
+  if (several && !after) return null;
   if (after) return <><CloseoutExtras wrapUp={wrapUp} />{tipAndBlog}</>;
   return <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]}>{tipAndBlog}</CloseoutExtras>;
 }
 
-// What a stop of several services asks once its report is written (owner 2027-01-01).
-export function ReportExtras({ onDictationPending, locked, ...extras }) {
+/**
+ * Under the report: what a stop of several services asks once it is `written`, and the visits that stay open. At a stop of one the
+ * visit screen has the Wrap-up, so it shows here only when the send check found something in it to change.
+ */
+export function ReportExtras({ onDictationPending, written, stop, locked, ...extras }) {
   const dictating = useDictationSources(onDictationPending);
+  const { several, wrapUp, service, request } = extras;
   return (
-    <fieldset className="tech-visit-form" disabled={locked}>
-      <VisitExtras {...extras} locked={locked} onTipPending={dictating.tip} after />
-      <VisitClipButton service={extras.service} request={extras.request} locked={locked} />
-    </fieldset>
+    <>
+      {several && written && (
+        <fieldset className="tech-visit-form" disabled={locked}>
+          <VisitExtras {...extras} locked={locked} onTipPending={dictating.tip} after />
+          <VisitClipButton service={service} request={request} locked={locked} />
+        </fieldset>
+      )}
+      {written && <StaysOpen stop={stop} locked={locked} />}
+      {!several && wrapUp.view.notice && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} /></fieldset>}
+    </>
   );
 }
