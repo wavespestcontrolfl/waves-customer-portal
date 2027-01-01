@@ -10,7 +10,8 @@ products and branch of every order, and one SiteOne canceled is gone from it.
 - **Canceled:** the order leaves Truck, and the stop added for it goes. Its products go back in the cart they came from, in the amounts that were
   ordered. The office gets one notice. Nothing is ordered again by itself.
 - **Stock** still changes only from invoices.
-- **Signed out:** the Mac signs in once with the saved login, as it does before an order, and one alert says when that did not work.
+- **Signed out:** the reader never fills in a sign-in page; it stops. Before each run the Mac's own start script, which is on the Mac and not in
+  this repository, signs in once with the login saved there, as it does before an order, and one alert says when that did not work.
 - **The emails stay** the fast signal. With the Mac off or signed out, everything works from them alone, as before.
 
 **Context:** Owner: "Wouldn't it be much more accurate? ... what's a more accurate way than just reading emails? Can it check our expenses from
