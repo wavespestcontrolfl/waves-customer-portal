@@ -7,88 +7,26 @@ import {
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
 import RouteCalculators from "../RouteCalculators";
-import { KnownTile, KpiStrip, KpiTile } from "../KpiTile";
+import { KpiStrip, TileCharts } from "../KpiTile";
+import { profitCharts } from "../tile-charts";
+import { resolveTargetDef } from "../kpi-targets";
+import { kpiTargetTone } from "@kpi-targets";
 import BookEbitda, { hasBooks } from "../BookEbitda";
 import { ebitdaHead, techHead } from "../section-headlines";
 
-// Hidden until the time clock has shifts.
-function PaidHourTile({ data }) {
-  const paid = data?.profitPerPaidHour;
-  if (paid?.value == null) return null;
-  return <KpiTile label="Job profit per paid hour" value={fmtMoney(paid.value)} sub={`${paid.paidHours}h paid · last 12 months`} />;
-}
-
 const HOURS_FROM = { time_clock: "from the time clock", stops_standard: "estimated from stops" };
 
-// Hidden when the owner cannot be told apart from the other technicians.
-function OwnerHoursTile({ data }) {
-  const field = data?.ownerReliance?.ownerFieldHoursPerWeek;
-  if (field?.last4Weeks == null) return null;
-  const from = HOURS_FROM[field.sources?.last4Weeks];
-  return <KpiTile label="Your field hours" value={`${field.last4Weeks.toFixed(1)}h`} sub={`a week, last 4 weeks${from ? ` · ${from}` : ""}`} />;
-}
-
-function ProfitKpiTiles({ kpis, kpiTargets, kpiHistory, opsMetrics }) {
-  const f = kpis.financial || {};
-  return (
-    <>
-      <KnownTile
-        known={f.grossMarginWeighted}
-        label="Job margin"
-        metricKey="gross_margin"
-        targets={kpiTargets}
-        history={kpiHistory}
-        value={`${Math.round(f.grossMarginWeighted)}%`}
-        sub={`${f.jobsDone} completed`}
-        chart={{ kind: "gauge", value: f.grossMarginWeighted, max: 100 }}
-      />
-      <KnownTile
-        known={f.rpmh}
-        label="Revenue per man-hour"
-        metricKey="revenue_per_man_hour"
-        historyKey="revenue_per_labor_hour"
-        targets={kpiTargets}
-        history={kpiHistory}
-        value={fmtMoney(f.rpmh)}
-        sub={`target $${kpiTargets?.revenue_per_man_hour?.target ?? 120}`}
-        chart={{ kind: "bullet", value: f.rpmh }}
-      />
-      <KnownTile
-        known={f.revPerJob}
-        label="Revenue per job"
-        metricKey="revenue_per_job"
-        metricValue={f.revPerJob}
-        targets={kpiTargets}
-        history={kpiHistory}
-        value={fmtMoney(f.revPerJob)}
-        sub={`${f.jobsDone} completed`}
-      />
-      {/* With hours logged and no share, the technicians could not be counted: a dash. */}
-      <KnownTile
-        known={f.laborHours || null}
-        label="Workday spent on jobs"
-        metricKey="tech_utilization"
-        historyKey="field_utilization"
-        targets={kpiTargets}
-        history={kpiHistory}
-        value={f.utilization != null ? `${f.utilization}%` : "—"}
-        sub={f.laborHours != null ? `${f.laborHours}h logged${f.activeTechs ? ` · ${f.activeTechs} tech${f.activeTechs === 1 ? "" : "s"}` : ""}` : "field hours vs capacity"}
-        chart={{ kind: "gauge", value: f.utilization, max: 100 }}
-      />
-      <KnownTile
-        known={f.stopsPerHour}
-        label="Stops an hour"
-        metricKey="stops_per_hour"
-        metricValue={f.stopsPerHour}
-        targets={kpiTargets}
-        history={kpiHistory}
-        value={String(f.stopsPerHour)}
-        sub={f.laborHours != null ? `${f.jobsDone} stops · ${f.laborHours}h` : "completed stops per hour"}
-      />
-      <PaidHourTile data={opsMetrics} />
-      <OwnerHoursTile data={opsMetrics} />
-    </>
-  );
+// Job margin first: it can turn red. The other two are left out until there is a number.
+function profitFigures(kpis, targets, ops) {
+  const margin = kpis.financial.grossMarginWeighted;
+  const goal = resolveTargetDef("gross_margin", targets);
+  const paid = ops?.profitPerPaidHour;
+  const field = ops?.ownerReliance?.ownerFieldHoursPerWeek;
+  return [
+    margin != null && { label: "Job margin", value: `${Math.round(margin)}%`, sub: `${kpis.financial.jobsDone} completed`, alert: kpiTargetTone(margin, goal) === "bad" },
+    paid?.value != null && { label: "Job profit per paid hour", value: fmtMoney(paid.value), sub: `${paid.paidHours}h paid · last 12 months` },
+    field?.last4Weeks != null && { label: "Your field hours", value: `${field.last4Weeks.toFixed(1)}h`, sub: ["a week, last 4 weeks", HOURS_FROM[field.sources?.last4Weeks]].filter(Boolean).join(" · ") },
+  ].filter(Boolean);
 }
 
 // financial.activeTechs counts active staff who can be sent on visits.
@@ -110,8 +48,8 @@ export default function ProfitSection({
   return (
     <DashboardSection id="profit" title="Profit">
       <div className="mb-4 md:mb-5">
-        <KpiStrip section="profit" loading={kpisLoading} error={kpisError} ready={!!kpis}>
-          <ProfitKpiTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} opsMetrics={opsMetrics} />
+        <KpiStrip gridClassName="charts" section="profit" loading={kpisLoading} error={kpisError} ready={!!kpis}>
+          {kpis && <TileCharts id="profit" slides={profitCharts(kpis, { targets: kpiTargets, history: kpiHistory })} figures={profitFigures(kpis, kpiTargets, opsMetrics)} />}
         </KpiStrip>
       </div>
 

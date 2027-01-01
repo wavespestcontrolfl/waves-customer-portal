@@ -9,6 +9,8 @@ import {
   Sparkline,
 } from "../../../components/dashboard/chartPrimitives";
 import { kpiTargetTone } from "@kpi-targets";
+import { ChartGrid } from "../../../components/dashboard/ChartsTab";
+import { MoneySummaryGrid } from "../../../components/admin/MoneyLayout";
 import { resolveTargetDef } from "./kpi-targets";
 
 // Below this sample size a rate is noise, not signal — fade the tile and say
@@ -42,10 +44,20 @@ export function KpiStrip({ loading, section, ...strip }) {
 function KpiTiles({ error, ready, gridClassName, children }) {
   if (error) return <EmptyState>Failed to load KPIs for this period</EmptyState>;
   if (!ready) return <EmptyState>No KPI data for this period</EmptyState>;
-  return <KpiGrid className={gridClassName}>{children}</KpiGrid>;
+  return gridClassName === "charts" ? children : <KpiGrid className={gridClassName}>{children}</KpiGrid>;
 }
 
 // A tile only when there is a number to show. One that could not be read still gets a KpiTile, with its dash.
+// DRAFT: a section's tiles as chart cards, then the figures that stay figures in one group.
+export function TileCharts({ id, slides, figures }) {
+  return (
+    <div className="grid gap-3">
+      <ChartGrid slides={slides} fit id={`draft|${id}`} />
+      {figures.length > 0 && <MoneySummaryGrid items={figures} className="[--money-gap:0px] [--money-inset:16px] md:![grid-template-columns:repeat(auto-fit,minmax(200px,1fr))]" />}
+    </div>
+  );
+}
+
 export const KnownTile = ({ known, ...tile }) => (known == null ? null : <KpiTile {...tile} />);
 
 // One red line for every dash in a section, so no tile says it again. `failed` is never true while a feed still loads.

@@ -6,13 +6,13 @@ import {
   AttributionScorecard,
   CapitalAllocationCard,
   ChartCard,
-  KpiSparklineTile,
   RevenueByCity,
   RevenueTrendArea,
   fmtInt,
 } from "../../../../components/dashboard/charts";
 import DashboardSection from "../DashboardSection";
-import { KnownTile, KpiStrip, KpiTile, NumbersFailed } from "../KpiTile";
+import { KpiStrip, NumbersFailed, TileCharts } from "../KpiTile";
+import { growthCharts } from "../tile-charts";
 import FunnelBySource from "../FunnelBySource";
 import LeadSourceActions from "../LeadSourceActions";
 import { CallProcessingCard, CallsThisMonth } from "../CallReports";
@@ -50,40 +50,6 @@ function heroTiles(data) {
 function growthFailed(data, kpis) {
   const { sales = {}, membershipsSold } = kpis || {};
   return Boolean((data && data.kpis.googleReviewCount == null) || (kpis && (sales.error || sales.inboundCalls == null || membershipsSold == null)));
-}
-
-// `alert` is the unavailable-data red only; the kpi_targets store sets every other tone.
-function LeadTiles({ kpis, kpiTargets, kpiHistory }) {
-  const sales = kpis.sales || {};
-  const down = !!sales.error;
-  const known = (value) => (down ? null : value);
-  const text = (value, unit) => (known(value) == null ? "—" : `${value}${unit}`);
-  const shared = { targets: kpiTargets, history: kpiHistory, alert: down };
-  return (
-    <>
-      <KnownTile
-        {...shared}
-        known={down ? 0 : sales.conversion}
-        label="Leads booked"
-        metricKey="lead_conversion"
-        value={text(sales.conversion, "%")}
-        sub={down ? null : `${sales.booked ?? 0}/${sales.leads ?? 0} leads`}
-        chart={{ kind: "gauge", value: known(sales.conversion), max: 100 }}
-      />
-      <KnownTile
-        known={known(sales.inboundCalls) == null ? 0 : sales.callToBooking}
-        label="Calls booked"
-        value={text(sales.callToBooking, "%")}
-        sub={known(sales.inboundCalls) == null ? null : `${sales.bookedFromCalls ?? 0} booked / ${sales.inboundCalls} calls`}
-        chart={{ kind: "gauge", value: known(sales.callToBooking), max: 100 }}
-      />
-      <KpiTile
-        label="Memberships sold"
-        value={kpis.membershipsSold != null ? fmtInt(kpis.membershipsSold) : "—"}
-        sub={kpis.membershipsSold != null && `new WaveGuard member${kpis.membershipsSold === 1 ? "" : "s"}`}
-      />
-    </>
-  );
 }
 
 function RevenueCard({ data, compare }) {
@@ -157,15 +123,12 @@ export default function GrowthSection({
       </div>
 
       <NumbersFailed failed={growthFailed(data, kpis)} what="growth" onRetry={onRetry} />
-      {loaded && (
-        <div className="mb-4 grid grid-cols-2 gap-3 md:mb-5">
-          {heroTiles(data).map((h) => <KpiSparklineTile key={h.label} {...h} />)}
-        </div>
-      )}
-
       <div className="mb-4 md:mb-5">
-        <KpiStrip section="growth" loading={kpisLoading} error={kpisError} ready={!!kpis}>
-          {kpis && <LeadTiles kpis={kpis} kpiTargets={kpiTargets} kpiHistory={kpiHistory} />}
+        <KpiStrip gridClassName="charts" section="growth" loading={kpisLoading} error={kpisError} ready={!!kpis}>
+          {kpis && (
+            <TileCharts id="growth" slides={growthCharts(kpis, { targets: kpiTargets, history: kpiHistory })}
+              figures={[...(loaded ? heroTiles(data).reverse() : []), { label: "Memberships sold", value: kpis.membershipsSold != null ? fmtInt(kpis.membershipsSold) : "—", sub: kpis.membershipsSold != null ? `new WaveGuard member${kpis.membershipsSold === 1 ? "" : "s"}` : null }]} />
+          )}
         </KpiStrip>
       </div>
 
