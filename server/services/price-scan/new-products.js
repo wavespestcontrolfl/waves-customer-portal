@@ -15,6 +15,7 @@ const { addETDays } = require('../../utils/datetime-et');
 const { readBounded } = require('../epa-product-label');
 const { packageMeasure } = require('../product-costing');
 const { epaKey } = require('./extract');
+const { ON_GOOGLE, loadKnownSellers } = require('./google-sellers');
 
 const TABLE = 'epa_registrations';
 const EPA = 'https://ordspub.epa.gov/ords/pesticides/cswu';
@@ -240,7 +241,7 @@ async function keepNewPrices(results, { conn = dbModule, now = new Date() } = {}
   let kept = 0;
   for (const { product, scan } of results) {
     const offers = scan.verified.map((offer) => ({
-      delivered: offer.landedPrice, pack: offer.quantity, store: `${offer.seller_name} on Google Shopping`, rate: offer.landedPerUnit, per: offer.per, estimated: offer.shipping.basis === 'estimated',
+      delivered: offer.landedPrice, pack: offer.quantity, store: `${offer.seller_name}${ON_GOOGLE}`, rate: offer.landedPerUnit, per: offer.per, estimated: offer.shipping.basis === 'estimated',
     }));
     await conn(TABLE).where({ registration: product.epaReg }).update({ offers: JSON.stringify(offers), offers_at: now });
     kept += offers.length;
@@ -254,6 +255,7 @@ async function keepNewPrices(results, { conn = dbModule, now = new Date() } = {}
  */
 async function cheaperThanOurs(spend, { conn, now, priceOf, isCheaper }) {
   const finds = [];
+  const isKnownSeller = await loadKnownSellers(conn);
   for (const { product, like } of await likeOurs(spend, { conn, now })) {
     const price = priceOf(product.id);
     const offers = like.filter((row) => row.offers && new Date(row.offers_at) >= addETDays(now, -PRICE_DAYS))
@@ -262,7 +264,7 @@ async function cheaperThanOurs(spend, { conn, now, priceOf, isCheaper }) {
     if (!best) continue;
     const { row: { facts, registration, saleName }, delivered, pack, store, rate, per, estimated } = best;
     finds.push({
-      product: product.name, found: saleName, registration, price, foundPrice: { delivered, pack, store, rate, per, estimated }, lessPct: 1 - best.rate / price.rate,
+      product: product.name, found: saleName, registration, price, foundPrice: { delivered, pack, store, rate, per, estimated, checkSeller: !isKnownSeller(store.replace(ON_GOOGLE, '')) }, lessPct: 1 - best.rate / price.rate,
       same: facts.ingredients.map(({ name, pct }) => `${name} ${pct}%`).join(' + '), form: facts.form,
       pests: [shared(product.facts.pests, facts.pests), product.facts.pests.length], places: [shared(product.facts.sites, facts.sites), product.facts.sites.length],
       yearly: spend.get(product.id) * (1 - best.rate / price.rate),

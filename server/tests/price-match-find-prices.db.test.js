@@ -160,6 +160,16 @@ describeDb('finding a better price', () => {
     expect(offer(found, 30).seller).toBe('Somebody Else LLC');
   });
 
+  test('on Google Shopping a store on our vendor list is told apart from one we do not know; neither is the best', async () => {
+    await knex('vendors').where({ id: ids.market }).update({ name: 'Google Shopping' });
+    await knex('vendors').where({ id: ids.store }).update({ website: 'https://www.knownstore.com/' });
+    await keep(ids.brand, ids.market, 30, { seller_name: 'KnownStore.com' });
+    await keep(ids.brand, ids.market, 31, { seller_name: 'TikTok Shop' });
+    const found = await find({ q: 'Zorvex SC' });
+    expect([30, 31].map((dollars) => offer(found, dollars)).map((o) => [o.seller, o.sellerKnown])).toEqual([['KnownStore.com', true], ['TikTok Shop', false]]);
+    expect(bestOf(found).seller).toBeNull();
+  });
+
   test('says how much less each one is than the last price paid for the same size', async () => {
     await buy('100000001-001', '2026-11-10', [['Zorvex SC 78 oz.', 95]]);
     await buy('100000002-001', '2026-12-10', [['Zorvex SC 78 oz.', 100]]);

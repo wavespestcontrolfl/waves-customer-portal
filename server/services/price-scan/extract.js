@@ -504,7 +504,7 @@ function pickVariantOffer(variants, opts = {}) {
     // yields that canonical "4 x 30 g", so persist it to keep matching + pricing consistent.
     const token = packToken(normalizeSizeLabel(v && v.size), opts.target.per);
     if (!isTargetPack(token, opts)) continue;
-    pool.push({ price, availabilityRaw: (v && v.availabilityRaw) || null, size: token, id: (v && v.id != null) ? v.id : null });
+    pool.push({ price, availabilityRaw: (v && v.availabilityRaw) || null, size: token, id: (v && v.id != null) ? v.id : null, shipping: v.shipping });
   }
   const rankOf = ({ availability }) => AVAIL_RANK[availability] ?? 1;
   const [best] = pool.map((o) => ({ ...o, availability: mapAvailability(o.availabilityRaw) })).sort((a, b) => rankOf(b) - rankOf(a) || a.price - b.price);
@@ -515,7 +515,7 @@ function pickVariantOffer(variants, opts = {}) {
   // text onto it (its availability is per-child, from the salable map, or honestly unknown).
   // variantId: the source variant's id (when the caller supplied one), so an adapter can build a proof URL of the PRICED
   // variant, not the page default. null for variant sources that have no id (Magento/option-card).
-  return { price: best.price, currency: 'USD', availability: best.availability, quantity: best.size, variantId: best.id, competingSameSize: pool.length > 1, fromVariant: true };
+  return { price: best.price, currency: 'USD', availability: best.availability, quantity: best.size, variantId: best.id, shipping: best.shipping, competingSameSize: pool.length > 1, fromVariant: true };
 }
 
 // Size-explicit variants come either from a structured config (Magento jsonConfig ->
