@@ -19,7 +19,7 @@ const ANNUAL_PREPAY_DISCOUNT_PCT = (() => {
 // ── Global Constants ──────────────────────────────────────────
 const GLOBAL = {
   LABOR_RATE: 35.00,          // $/hr loaded (wages + benefits + WC + vehicle + insurance)
-  DRIVE_TIME: 20,             // minutes per visit (customer-facing pricing basis; unchanged)
+  DRIVE_TIME: 12,             // minutes per visit in prices, the same as the margins (owner 2027-01-01)
   REPORTING_DRIVE_MINUTES: 12, // minutes per visit for report-only margin models (owner 2026-12-02)
   ADMIN_ANNUAL: 51,           // $/service/yr (billing, scheduling, CRM)
   MARGIN_FLOOR: 0.35,         // 35% minimum contribution margin. TODO(v4.4): document rationale for 35% threshold (vs 30%/40%) — the single most load-bearing policy value in the engine.
@@ -1499,10 +1499,10 @@ const RODENT = {
   //           rounded UP to the next price ending in 9
   //
   //   reachable  45 min on site, $12 material
-  //     (45 + 20 drive) x $35/h / 60 = $37.92 + $12 + $8 admin = $57.92 / 0.40 -> floor $149; price $199
+  //     (45 + 12 drive) x $35/h / 60 = $33.25 + $12 + $8 admin = $53.25 / 0.40 -> floor $139; price $199
   //   attic      90 min on site, $15 material
-  //     (90 + 20 drive) x $35/h / 60 = $64.17 + $15 + $8 admin = $87.17 / 0.40 -> floor $219; price $299
-  //   (drive = GLOBAL.DRIVE_TIME 20 min; labor = GLOBAL.LABOR_RATE $35/h; admin = AREA_ADDONS.adminPerJob $8.)
+  //     (90 + 12 drive) x $35/h / 60 = $59.50 + $15 + $8 admin = $82.50 / 0.40 -> floor $209; price $299
+  //   (drive = GLOBAL.DRIVE_TIME 12 min; labor = GLOBAL.LABOR_RATE $35/h; admin = AREA_ADDONS.adminPerJob $8.)
   //
   // `alone` is the tier's one price: the key predates the one-price rule, and the stored row
   // keeps it. in_wall is not priced (a custom quote: it needs an opening cut, which is a
@@ -2551,7 +2551,7 @@ const BED_BUG = {
   service: 'bed_bug',
 
   laborRate: 35,
-  driveMinutes: 20,
+  driveMinutes: 12,
 
   recurringDiscountEligible: false,
   maxRecurringDiscountPct: 0,
