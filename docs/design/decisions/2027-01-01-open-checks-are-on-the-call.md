@@ -7,3 +7,5 @@
 **Reasoning:** The person checking a name or an address needs the call in front of them. Check leaves out the cards the owner decides in Waiting, and a quote or visit card whose own promise is open in Promises, so each thing is asked once. The lists of closed cards are not carried over: nobody was seen using them, and the rows stay in the database.
 
 **Revisit if:** the office needs to look back at closed cards, or Check grows faster than it is cleared.
+
+Calls stay one list by time: [the earlier decision](2026-12-29-calls-in-the-order-they-came.md).
