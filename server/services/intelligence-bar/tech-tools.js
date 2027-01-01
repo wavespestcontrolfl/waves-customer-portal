@@ -148,7 +148,7 @@ Use for: "how do I treat chinch bugs in St. Augustine?", "what causes brown patc
   {
     name: 'search_staff_documents',
     description: `Search the company's staff documents: policies, step-by-step procedures (SOPs) and forms, as issued and in force now. It holds only the ones this person can open.
-Use for: "what's the policy on time off?", "what do I do after a spill?", "can I take the truck home?", "what are the paid holidays?"
+Use for: "what does the handbook say about overtime?", "what's the policy on time off?", "what do I do after a spill?", "can I take the truck home?", "what are the paid holidays?"
 Say which document and section the answer is from. If results do not answer it, pick the closest title in documents and call again with document set to it. If nothing covers it, say the staff documents do not cover it and to ask the office; never fill in a rule yourself. It cannot sign or fill in anything.`,
     input_schema: {
       type: 'object',

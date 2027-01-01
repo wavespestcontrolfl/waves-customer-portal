@@ -2099,7 +2099,7 @@ function preSlabSize({ preslabFooters: footers }, slabSqft) {
   return { psSqft: slabSqft, sizeText: `${Number(slabSqft || 0).toLocaleString()} sf`, missing: 'Slab sqft required', sizes: { psSqft: slabSqft } };
 }
 
-function buildPreSlabOneTimeItem(inputs, { psSqft, sizeText, missing, sizes }, isCommercial, { LABOR = 35, DRIVE = 20 } = {}) {
+function buildPreSlabOneTimeItem(inputs, { psSqft, sizeText, missing, sizes }, isCommercial, { LABOR = 35, DRIVE = 12 } = {}) {
   if (isCommercial && inputs.commercialOneTimeScoped !== true) return null;
   const commercialFields = isCommercial ? {
     isCommercial: true,
@@ -2496,7 +2496,7 @@ export function calculateEstimate(inputs) {
   const mosquitoStationCount = Math.max(0, Math.round(Number(_mosquitoStationCount) || 0));
   const mosquitoDunkCount = Math.max(0, Math.round(Number(_mosquitoDunkCount) || 0));
 
-  const LABOR = 35, DRIVE = 20;
+  const LABOR = 35, DRIVE = 12;
   const footprint = homeSqFt > 0 ? Math.round(homeSqFt / stories) : 0;
   // The bed bug treatment sizes on the home's TOTAL living area, not the ground-floor footprint (owner ruling 2026-11-26
   // "whole home"; mirrors the server's resolveWholeHomeSize for a plain living-area input). The cockroach treatment stays on

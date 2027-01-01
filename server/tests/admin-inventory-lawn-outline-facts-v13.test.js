@@ -129,10 +129,10 @@ test('gate off, no LESCO Crosscheck Plus row in the catalog: its row has no prod
   }
 });
 
-test('gate on: the 9x April product (Dimension 18-0-10, named only in the April cadence variant) is attributed to April', async () => {
+test('gate on: the 9x April product (Stonewall 18-0-10, named only in the April cadence variant) is attributed to April', async () => {
   process.env.GATE_LAWN_V13 = 'true';
   const body = await getFacts();
-  const dimension = body.facts.find((row) => row.needle === 'LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer');
+  const dimension = body.facts.find((row) => row.needle === 'LESCO Stonewall 0.37% 18-0-10');
   expect(dimension.referenceCount).toBeGreaterThan(0);
   expect(dimension.product?.name).toBe(dimension.needle);
 });
