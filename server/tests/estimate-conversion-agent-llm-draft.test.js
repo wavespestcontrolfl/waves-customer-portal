@@ -207,6 +207,16 @@ describe('processInboundSms — grounded LLM review draft', () => {
     expect(call.city).toBe('Venice');
   });
 
+  test('the writer gets the customer\'s quotes and emails, read for the phone the text came from', async () => {
+    seedActiveSchedulingThread();
+    const facts = { quotes: ['- a quote'], emails: [] };
+    const load = jest.spyOn(require('../services/sms-quotes-emails-facts'), 'loadQuotesAndEmails').mockResolvedValue(facts);
+    await processInboundSms({ customer: CUSTOMER, from: '+19415551234', to: '+19415550000', body: 'Did you send my quote?', smsLogId: 'sms-in-quote' });
+    expect(load).toHaveBeenCalledWith(expect.objectContaining({ customer: CUSTOMER, phone: '+19415551234' }));
+    expect(generateGroundedDraft.mock.calls.at(-1)[0].context.quotesAndEmails).toBe(facts);
+    load.mockRestore();
+  });
+
   test('persists the PER-DRAFT promptVersion generateGroundedDraft actually returned, not a hardcoded constant (pre-push audit P1)', async () => {
     seedActiveSchedulingThread();
     generateGroundedDraft.mockResolvedValue({
