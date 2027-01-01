@@ -10,14 +10,14 @@ const palmSizes = require('../../shared/palm-feed-sizes.json');
 const { resolveVisitPropertyId, savedPalmSizes } = require('./property-service-areas');
 const { sizingFromPropertyRow } = require('./property-sizing-sync');
 const { inferTreeShrubOrdinanceZone } = require('./tree-shrub-closeout');
-const { SNAPSHOT_PROGRAM_LB_PER_1000, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
+const { SNAPSHOT_PROGRAM_LB_PER_1000, STONEWALL, STONEWALL_LIMIT, filterTreeShrubDefaults } = require('./tree-shrub-completion-defaults');
 const { isBedWeedJob } = require('../utils/bed-weed-plan-identity');
 const { bedSizeOf, dueKeyFor, lastPalmCount } = require('./tree-shrub-fast-context');
 
 // lb per 1,000 sq ft of bed: Snapshot's program rate and the 13-0-13 Waves rate, which is the county nitrogen limit.
-const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5, stonewall: 4 };
+const BED_LB_PER_1000 = { snapshot: SNAPSHOT_PROGRAM_LB_PER_1000, f13013: 7.5, stonewall: STONEWALL_LIMIT.lbPer1000 };
 // A bed weed visit (the plan or the one-time job) spreads its own granules, has no palms to ask about, and always has a barrier.
-const bedGranuleKey = (card) => (/^lesco stonewall 0\.43% 0-0-8\b/i.test(card.name || '') ? 'stonewall' : dueKeyFor(card));
+const bedGranuleKey = (card) => (STONEWALL.test(card.name || '') ? 'stonewall' : dueKeyFor(card));
 // How a technician measures it: the Snapshot label's 1 lb is 3 cups, so a cup per 100 sq ft is just under the rate (owner 2026-12-28).
 const BED_CUPS = { snapshot: '1 cup per 100 sq ft' };
 const floorTo = (value, step) => Math.floor(value / step + 1e-9) * step;
@@ -82,7 +82,7 @@ async function dosePlanForCard(facts, cards, dbh = db) {
 }
 
 // The most a label allows, lb per 1,000 sq ft: the Complete sheet asks for a second look above it.
-const BED_LABEL_MAX = { snapshot: 4.6, stonewall: 8.01 };
+const BED_LABEL_MAX = { snapshot: 4.6, stonewall: STONEWALL_LIMIT.maxLbPer1000 };
 /** The Complete sheet's products on a bed weed plan visit: what the card says to skip is off it, and each granule has the card's own rate, bed size and pounds. */
 async function withBedDoses(defaults, serviceId, dbh = db) {
   if (defaults.programKey !== 'bed_weeds') return defaults;

@@ -99,5 +99,23 @@ test('a granule the card says to skip is not on the Complete sheet either', asyn
   const out = await withBedDoses({ programKey: 'bed_weeds', products: [{ id: 1, name: SPRAY }, { id: 3, name: SNAPSHOT }] }, 'v1', conn);
   expect(out.products.map((row) => row.name)).toEqual([SPRAY]);
   expect((await withBedDoses({ programKey: 'bed_weeds', products: [{ id: 2, name: STONEWALL }] }, 'v1', conn)).products).toHaveLength(1);
+  history.push({ application_date: '2027-03-01', ledger_property_id: 'home', catalog_name: STONEWALL });
+  expect(await withBedDoses({ programKey: 'bed_weeds', products: [{ id: 2, name: STONEWALL }] }, 'v1', conn)).toMatchObject({ products: [], holds: [{ name: STONEWALL }] });
   expect(out.holds).toEqual([{ name: SNAPSHOT, reason: expect.stringMatching(/\S/) }]);
+});
+
+test('Stonewall waits 112 days, goes down twice a year, and stays under the label\'s yearly pounds', () => {
+  const { treeShrubDueReason } = require('../services/tree-shrub-completion-defaults');
+  const put = (date, more = {}) => ({ product_name: STONEWALL, application_date: date, property_id: 'home', ...more });
+  const due = (rows, day) => treeShrubDueReason('stonewall', rows, day, 'home');
+  expect(due([], '2027-02-10')).toBeNull();
+  expect(due([put('2027-01-12')], '2027-02-10')).toMatch(/less than 112 days/);
+  expect([due([put('2027-01-12')], '2027-05-03'), due([put('2027-01-12')], '2027-05-04')]).toEqual([expect.stringMatching(/112/), null]);
+  expect(due([put('2027-01-12'), put('2027-05-04')], '2027-09-14')).toMatch(/Two Stonewall/);
+  // The plan's own year: January, September, then the next January, a day short of 12 months.
+  expect(due([put('2027-01-12'), put('2027-09-14')], '2028-01-11')).toBeNull();
+  const heavy = put('2027-01-12', { application_rate: 5, rate_unit: 'lb' });
+  expect([due([heavy], '2027-09-14'), due([put('2027-09-14', { application_rate: 5, rate_unit: 'lb' })], '2028-01-11')]).toEqual([expect.stringMatching(/yearly limit/), null]);
+  // Another home, or another Stonewall bag on the lawn, does not count.
+  expect(due([put('2027-01-12', { property_id: 'other' }), { ...put('2027-01-12'), product_name: 'LESCO Stonewall 0.37% 18-0-10' }], '2027-02-10')).toBeNull();
 });

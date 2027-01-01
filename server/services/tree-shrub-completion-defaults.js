@@ -10,6 +10,12 @@ const ORNAMENTAL_MAX_PER_YEAR = 2;
 const ORNAMENTAL_MIN_MONTHS_APART = 5;
 // Quali-Pro T/I is Snapshot's generic: one bed's doses of either count together.
 const SNAPSHOT = /\b(?:snapshot|quali-?pro\s*t\/i)\b/i;
+// The bed weed granule, LESCO Stonewall 0.43% 0-0-8 (bag label): 8.01 lb per 1,000 sq ft a calendar year, 112 days apart. Waves puts
+// down 4 lb, twice in 12 months. Its visits land on the same weekday, so the 12 months get the palm feeding's 7 days.
+const STONEWALL = /^lesco stonewall 0\.43% 0-0-8\b/i;
+const STONEWALL_LIMIT = { lbPer1000: 4, maxPerYear: 2, minDaysApart: 112, maxLbPer1000: 8.01 };
+const PRODUCT_OF = { snapshot: SNAPSHOT, f13013: ORNAMENTAL_13_0_13, stonewall: STONEWALL };
+const isPalmFood = name => !ORNAMENTAL_13_0_13.test(name) && (PALM.test(name) || PALM_ZERO_N_LEGACY.test(name.trim()));
 const MAX_SNAPSHOT_LB_PER_1000 = 600 / 43.56;
 // The rate the program puts down (owner 2026-12-28). The label's middle rate, 150 lb an acre, is printed as 3.45 lb per
 // 1,000 sq ft; four rounds of that rounded figure are 13.8 lb, just over the label's 600 lb an acre (13.77 lb) in 12 months.
@@ -68,6 +74,17 @@ function snapshotRatePer1000(row) {
   return SNAPSHOT_LABEL_MAX_LB_PER_1000;
 }
 
+function stonewallDueReason(annual, scheduledDate) {
+  const { lbPer1000, maxPerYear, minDaysApart, maxLbPer1000 } = STONEWALL_LIMIT;
+  if (annual.length >= maxPerYear) return 'Two Stonewall applications are already recorded in the past year.';
+  if (annual.some(row => dayNumber(scheduledDate) - dayNumber(row.application_date) < minDaysApart)) return 'Stonewall was applied less than 112 days ago.';
+  const yearOf = value => etCalendarDayOf(value).slice(0, 4);
+  const thisYear = annual.filter(row => yearOf(row.application_date) === yearOf(scheduledDate));
+  // A dose with no bed size on record counts as the 4 lb Waves puts down.
+  const used = thisYear.reduce((sum, row) => sum + ((row.application_rate || row.area_value) && snapshotRatePer1000(row) || lbPer1000), 0);
+  return used + lbPer1000 > maxLbPer1000 ? 'Another Stonewall round would go over the label’s yearly limit.' : null;
+}
+
 // `zone` is the property's ordinance zone, as tree-shrub-closeout.js reads it (inferTreeShrubOrdinanceZone). The 13-0-13
 // June 1 to Sept. 30 hold applies where the closeout's N/P blackout does: Sarasota, Manatee and an unknown zone (the
 // conservative default). North Port landscape plants are route-gated separately and are not in this blackout.
@@ -76,9 +93,7 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
   if (!Number.isFinite(today) || !propertyId) return 'Confirm the service property and visit date.';
   const ornamental = key === 'f13013';
   if (ornamental && isSummerBlackoutForZone(etCalendarDayOf(scheduledDate), zone)) return '13-0-13 holds nitrogen, so it is not allowed June 1 to September 30.';
-  const matches = name => key === 'snapshot' ? SNAPSHOT.test(name)
-    : ornamental ? ORNAMENTAL_13_0_13.test(name)
-      : !ORNAMENTAL_13_0_13.test(name) && (PALM.test(name) || PALM_ZERO_N_LEGACY.test(name.trim()));
+  const matches = name => (PRODUCT_OF[key] ? PRODUCT_OF[key].test(name) : isPalmFood(name));
   // Only the past 12 months can affect a due decision. An older row (even an
   // unlinked one) never holds a suggestion; an undated row still does.
   const relevant = history.filter(row => matches(row.product_name || '') &&
@@ -90,7 +105,7 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
   // Future/same-day records also suppress a suggestion; never infer a due
   // product by silently dropping a conflicting application date.
   if (relevant.some(row => dayNumber(row.application_date) >= today)) return 'An application is already recorded on or after this visit.';
-  const earlyDays = ['f8012', 'f0016'].includes(key) ? PALM_EARLY_DAYS : 0;
+  const earlyDays = ['f8012', 'f0016', 'stonewall'].includes(key) ? PALM_EARLY_DAYS : 0;
   // A palm feeding 51 weeks old no longer counts toward the four, unless it was in this same calendar year.
   const nextNewYear = value => dayNumber(`${Number(etCalendarDayOf(value).slice(0, 4)) + 1}-01-01`);
   const annual = relevant.filter(row => today < Math.max(monthsAfter(row.application_date, 12) - earlyDays, nextNewYear(row.application_date)));
@@ -99,6 +114,7 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
     if (annual.some(row => today < monthsAfter(row.application_date, ORNAMENTAL_MIN_MONTHS_APART))) return 'The last 13-0-13 application was less than five months ago.';
     return null;
   }
+  if (key === 'stonewall') return stonewallDueReason(annual, scheduledDate);
   if (annual.length >= 4) return 'Four applications are already recorded in the past year.';
   if (key === 'snapshot') {
     if (annual.some(row => today - dayNumber(row.application_date) < 60)) return 'Snapshot was applied less than 60 days ago.';
@@ -174,7 +190,7 @@ async function filterTreeShrubDefaults({ db, scheduled, entries: listed, bedBarr
   }
   const allowed = [], holds = [];
   for (const entry of entries) {
-    if (!['snapshot', 'f8012', 'f0016', 'f13013'].includes(entry.treeShrubKey)) continue;
+    if (!['snapshot', 'f8012', 'f0016', 'f13013', 'stonewall'].includes(entry.treeShrubKey)) continue;
     const reason = treeShrubDueReason(entry.treeShrubKey, normalized, scheduled.scheduled_date, scheduled.property_id, zone) || winterPalmHold(entry.treeShrubKey, scheduled);
     if (reason) holds.push({ name: entry.name, reason });
     else allowed.push(entry);
@@ -183,6 +199,6 @@ async function filterTreeShrubDefaults({ db, scheduled, entries: listed, bedBarr
 }
 
 module.exports = {
-  SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason, filterTreeShrubDefaults, planHasBedBarrier, palmFeedingTooSoon, PALM_SPACING_LOOKBACK_DAYS,
+  SNAPSHOT_PROGRAM_LB_PER_1000, STONEWALL, STONEWALL_LIMIT, treeShrubDueReason, filterTreeShrubDefaults, planHasBedBarrier, palmFeedingTooSoon, PALM_SPACING_LOOKBACK_DAYS,
   loadTreeShrubApplicationHistory, hasUnidentifiedApplication, UNIDENTIFIED_PRODUCT_REASON, ORNAMENTAL_13_0_13,
 };
