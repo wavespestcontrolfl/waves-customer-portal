@@ -110,7 +110,7 @@ async function openEditor() {
   await screen.findAllByText('Avery Customer');
   fireEvent.click(await screen.findByRole('tab', { name: 'Property' }));
   await screen.findByText('Access');
-  fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
   await screen.findByText('New sod');
 }
 
@@ -173,7 +173,7 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
     });
     await openEditor();
 
-    const notes = screen.getByText('Access Notes').closest('label').querySelector('textarea');
+    const notes = screen.getByText('Access notes').closest('label').querySelector('textarea');
     fireEvent.change(notes, { target: { value: 'new' } });
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     await waitFor(() => expect(putCalls(fetchMock)).toHaveLength(1));
@@ -209,7 +209,7 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
     });
     await openEditor();
 
-    const notes = screen.getByText('Access Notes').closest('label').querySelector('textarea');
+    const notes = screen.getByText('Access notes').closest('label').querySelector('textarea');
     fireEvent.change(notes, { target: { value: 'new' } });
     fireEvent.click(screen.getByLabelText('Part of lawn'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -231,7 +231,7 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
       onPut: () => response({ success: true, saved: true, rejected: [{ field: 'sodArea', message }], preferences: BASE_PREFS }),
     });
     await openEditor();
-    fireEvent.change(screen.getByText('Access Notes').closest('label').querySelector('textarea'), { target: { value: 'new' } });
+    fireEvent.change(screen.getByText('Access notes').closest('label').querySelector('textarea'), { target: { value: 'new' } });
     fireEvent.click(screen.getByLabelText('Whole lawn'));
     fireEvent.click(screen.getByRole('button', { name: 'Save' }));
     expect(await screen.findByText(message)).toBeInTheDocument();
@@ -310,7 +310,7 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
       });
       await openEditor();
 
-      const notes = () => screen.getByText('Access Notes').closest('label').querySelector('textarea');
+      const notes = () => screen.getByText('Access notes').closest('label').querySelector('textarea');
       fireEvent.change(notes(), { target: { value: 'too long' } });
       fireEvent.click(screen.getByRole('button', { name: 'Clear sod record' }));
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -330,7 +330,7 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
         onPut: () => response({ success: true, saved: true, preferences: BASE_PREFS }),
       });
       await openEditor();
-      const hoaInput = screen.getByLabelText('HOA Name');
+      const hoaInput = screen.getByLabelText('HOA name');
       fireEvent.change(hoaInput, { target: { value: 'Bayfront HOA' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
       await waitFor(() => expect(putCalls(fetchMock)).toHaveLength(1));
@@ -352,7 +352,7 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
       });
       await openEditor();
 
-      const notes = () => screen.getByText('Access Notes').closest('label').querySelector('textarea');
+      const notes = () => screen.getByText('Access notes').closest('label').querySelector('textarea');
       fireEvent.change(notes(), { target: { value: 'too long' } });
       fireEvent.change(dateInput(), { target: { value: '' } });
       fireEvent.click(screen.getByRole('button', { name: 'Save' }));
@@ -530,7 +530,7 @@ describe('Customer 360 → Access & Preferences → New sod', () => {
     expect(await screen.findByText(/Back yard strip/)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByTestId('sod-loading')).not.toBeInTheDocument());
     expect(screen.queryByTestId('sod-failed')).not.toBeInTheDocument();
-    fireEvent.click(screen.getByRole('button', { name: 'Edit Access & Preferences' }));
+    fireEvent.click(screen.getByRole('button', { name: 'Edit access & preferences' }));
     expect(await screen.findByLabelText('Sod laid on')).toHaveValue('2026-10-01');
   });
 });
