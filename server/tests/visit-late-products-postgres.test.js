@@ -119,10 +119,15 @@ async function cleanup(f) {
 
 const line = (f, key, totalAmount, more = {}) => ({ productId: f.productIds[key], totalAmount, amountUnit: 'fl_oz', ...more });
 
+// Waits for the visit's cost too: the completion starts it without waiting, and it locks the visit and its record (a test
+// that writes to them meanwhile can deadlock with it).
 async function finish(f, products = []) {
+  const cost = jest.spyOn(require('../services/job-costing'), 'calculateJobCost');
   const out = await completeScheduledService({ serviceId: f.serviceId, idempotencyKey: randomUUID(),
     actor: { techRole: 'admin', technicianId: f.techId, technician: null },
     body: { customerRecap: 'Visit closed out.', visitOutcome: 'completed', areasServiced: [], sendCompletionSms: false, requestReview: false, products } });
+  await Promise.allSettled(cost.mock.results.map((run) => run.value));
+  cost.mockRestore();
   expect(out.status).toBe(200);
 }
 
