@@ -235,17 +235,25 @@ function topComment(text) {
   return oneLine(start.slice(from, end < 0 ? undefined : end).map(uncomment).join(' '));
 }
 
-/** Files, not tests, that name this one. A name like `index` says nothing, so it is not counted. */
-function usedBy(root, file) {
-  const name = path.basename(file).replace(/\.\w+$/, '');
-  if (/^(index|README|main|constants|config|utils)$/i.test(name)) return null;
-  const mention = `(^|[^[:alnum:]_-])${name.replace(/\./g, '\\.')}([^[:alnum:]_-]|$)`;
-  return grepFiles(root, ['-E', '-e', mention, MAIN, '--', '.', ...NOT_SEARCHED, ':!docs', ':!*.md']).filter((user) => user !== file);
+/** For each code file, the files that name it, tests aside, found in one search. A name like `index` says nothing, so it is not counted. */
+function usersOf(root, files) {
+  const nameOf = (file) => path.basename(file).replace(/\.\w+$/, '');
+  const named = files.filter((file) => CODE.test(file) && !/^(index|README|main|constants|config|utils)$/i.test(nameOf(file)));
+  const users = new Map(named.map((file) => [file, []]));
+  if (!named.length) return users;
+  const found = grepFiles(root, ['-F', ...named.flatMap((file) => ['-e', nameOf(file)]), MAIN, '--', '.', ...NOT_SEARCHED, ':!docs', ':!*.md']);
+  const texts = readAll(root, found);
+  for (const file of named) {
+    const mention = new RegExp(`(?<![A-Za-z0-9_-])${nameOf(file).replace(/\./g, '\\.')}(?![A-Za-z0-9_-])`);
+    users.set(file, found.filter((user) => user !== file && mention.test(texts.get(user))));
+  }
+  return users;
 }
 
 function aboutFiles(root, files) {
   const texts = readAll(root, files);
-  return files.map((file) => ({ file, says: topComment(texts.get(file)), users: CODE.test(file) ? usedBy(root, file) : null }));
+  const users = usersOf(root, files);
+  return files.map((file) => ({ file, says: topComment(texts.get(file)), users: users.get(file) || null }));
 }
 
 function switches(root, words) {
