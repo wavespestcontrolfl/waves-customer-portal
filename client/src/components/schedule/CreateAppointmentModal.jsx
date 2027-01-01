@@ -2360,7 +2360,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimatesLoading, setScheduleEstimatesLoading] = useState(false);
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
   const [linkedEstimate, setLinkedEstimate] = useLinkedEstimate(setServices);
-  useHomeMinutes(services, setServices, selectedCustomer?.id, selectedBookingProperty?.id);
+  useHomeMinutes(services, setServices, selectedCustomer, selectedBookingProperty);
   const autoAppliedScheduleEstimateRef = useRef(null);
   const autoLinkedOpenQuoteRef = useRef(null);
 
@@ -4836,8 +4836,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     addressOnly: addressOnlyTimes,
     // Rank at the CHOSEN property, not the customer's primary.
     address: bestTimesTarget.address,
-    lat: bestTimesTarget.lat,
-    lng: bestTimesTarget.lng,
+    lat: bestTimesTarget.lat, lng: bestTimesTarget.lng,
     // Before a service is picked the search stands on a 30-minute visit
     // (owner 2026-10-24); the lines' own durations take over once added.
     durationMinutes: slotCheckDuration > 0 ? slotCheckDuration : PRE_SERVICE_SEARCH_MINUTES,

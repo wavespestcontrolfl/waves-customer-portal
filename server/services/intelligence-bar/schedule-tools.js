@@ -2338,7 +2338,7 @@ async function findAvailableSlotsTool(input, actionContext) {
   // The visit length comes from the catalog when the operator named a
   // service: a model-guessed length on a packed day silently hides slots.
   // The customer's own home sets a termite check's length; an address the operator gave may be another one.
-  const length = await resolveVisitLength(service_name, duration_minutes, input.address || input.lat ? null : customer_id);
+  const length = await resolveVisitLength(service_name, duration_minutes, input);
   if (length.error) return length;
   const { service, serviceType, durationMinutes, durationSource } = length;
 
@@ -2399,7 +2399,7 @@ function slotDayLabel(date) {
 // length: exact name / short name / key, else a single partial match; several
 // matches (a shared short name included) refuse with the choices so the
 // model picks one. With no service, a stated length, else 60 minutes.
-async function resolveVisitLength(serviceName, statedMinutes, customerId) {
+async function resolveVisitLength(serviceName, statedMinutes, { customer_id, address, lat }) {
   const wanted = String(serviceName || '').trim().toLowerCase();
   if (!wanted) {
     const stated = Math.round(Number(statedMinutes)) || 0;
@@ -2414,7 +2414,7 @@ async function resolveVisitLength(serviceName, statedMinutes, customerId) {
   const choice = (row) => ({ name: row.name, duration_minutes: serviceDurationMinutes(row, 60) });
   if (matches.length === 1) {
     const { name, service_key } = matches[0];
-    return { service: { name, service_key }, serviceType: name, durationMinutes: await require('../scheduling/home-minutes').homeServiceMinutes(db, matches[0], { customerId }), durationSource: 'catalog' };
+    return { service: { name, service_key }, serviceType: name, durationMinutes: await require('../scheduling/home-minutes').homeServiceMinutes(db, matches[0], { customerId: address || lat ? null : customer_id }), durationSource: 'catalog' };
   }
   if (!matches.length) {
     return { error: `No active catalog service matches "${serviceName}". Ask the operator which service, or pass duration_minutes they state.`, code: 'service_not_found' };

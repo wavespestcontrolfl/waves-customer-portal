@@ -15,7 +15,7 @@ function book(lines, home, answer = (url) => ({ minutes: url.includes('propertyI
   vi.stubGlobal('fetch', vi.fn(async (url) => { asked.push(String(url)); return { ok: answer(url) !== null, status: 200, json: async () => answer(url) }; }));
   const view = renderHook(({ customerId, propertyId }) => {
     const [services, setServices] = useState(lines);
-    useHomeMinutes(services, setServices, customerId, propertyId);
+    useHomeMinutes(services, setServices, customerId && { id: customerId }, propertyId && { id: propertyId });
     return services.map((line) => line.duration);
   }, { initialProps: home });
   return { asked, view };

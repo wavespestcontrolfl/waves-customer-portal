@@ -5,7 +5,9 @@ import { adminFetch } from '../../lib/adminFetch';
 const needsHome = (line) => line.id && !line.sourceEstimateId && /termite/i.test(line.name || '');
 
 // A termite check picked from the catalog takes the length of the home it is booked at, and again when the home changes.
-export function useHomeMinutes(services, setServices, customerId, propertyId) {
+export function useHomeMinutes(services, setServices, customer, property) {
+  const customerId = customer?.id;
+  const propertyId = property?.id;
   const ids = [...new Set(services.filter(needsHome).map((line) => line.id))].join(',');
   useEffect(() => {
     if (!customerId || !ids) return undefined;
