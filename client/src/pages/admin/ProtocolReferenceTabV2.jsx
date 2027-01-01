@@ -1,8 +1,9 @@
 // admin-ui-standard: v1
 import { MakerName } from "../../components/admin/BrandLogo";
+import { MoneySummaryGrid } from "../../components/admin/MoneyLayout";
 import { BesideProductPhoto } from "../../components/ProductPhoto";
 import React, { useEffect, useRef, useState } from "react";
-import { Button, Badge, Card, Input, ScanStrip, Select, Switch } from "../../components/ui";
+import { Button, Badge, Card, Field, Input, ScanStrip, Select, Switch } from "../../components/ui";
 import { cn } from "../../components/ui/cn";
 import { directionLines, itemMixWarnings, mixOrderWarnings, sheetTanks } from "@tank-sheet";
 import ProtocolTankSheet from "./ProtocolTankSheet";
@@ -83,7 +84,7 @@ function ProtocolTierLegend({ isLawnTrack, visits }) {
     <div className="flex gap-3 flex-wrap items-center px-3.5 py-2 bg-white border border-hairline border-zinc-200 rounded-md">
       {" "}
       <span className="text-14 font-medium text-ink-tertiary">
-        Tier Legend
+        Tier legend
       </span>{" "}
       <span className="text-14 text-ink-secondary inline-flex items-center gap-1">
         {" "}
@@ -439,7 +440,7 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
         <div className="mb-3 rounded-sm border-hairline border-zinc-200 overflow-hidden">
           {" "}
           <div className="text-14 font-medium text-ink-tertiary px-3 py-1.5 bg-zinc-50 border-b border-hairline border-zinc-200">
-            Primary Applications
+            Primary applications
           </div>
           <div className="px-3 py-1">
             {primaryProducts.map((p, i) => (
@@ -451,7 +452,7 @@ function CurrentVisitCardV2({ visit, isLawnTrack, pricingRestricted, description
           <div className="mb-3 rounded-sm border-hairline border-zinc-200 overflow-hidden">
             {" "}
             <div className="text-14 font-medium text-ink-tertiary px-3 py-1.5 bg-zinc-50 border-b border-hairline border-zinc-200">
-              Conditional / Spot Treatments
+              Conditional / spot treatments
             </div>
             <div className="px-3 py-1">
               {secondaryProducts.map((p, i) => (
@@ -574,6 +575,8 @@ function splitWarnings(warnings) {
   return { notes: list.filter((w) => w.severity === "note"), alerts: list.filter((w) => w.severity !== "note") };
 }
 
+const FACT_BOXES = "!grid-cols-none grid-flow-col auto-cols-fr [&_strong]:!text-16";
+
 export function ProtocolMixCard({
   plan,
   selectedConditionalIds,
@@ -640,7 +643,7 @@ export function ProtocolMixCard({
               )}
               {!item.matched &&
                 (item.taskLine ? (
-                  <Badge tone="neutral">Task / Scout</Badge>
+                  <Badge tone="neutral">Task / scout</Badge>
                 ) : (
                   <Badge tone="alert">Unmatched</Badge>
                 ))}
@@ -785,48 +788,21 @@ export function ProtocolMixCard({
         </div>{" "}
         <div className="p-4">
           {" "}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-3 mb-4">
-            {" "}
-            <div className="rounded-sm border-hairline border-zinc-200 p-3">
-              {" "}
-              <div className="text-14 font-medium text-ink-tertiary">
-                Selected Area
-              </div>{" "}
-              <div className="u-nums text-16 font-medium text-zinc-900">
-                {fmtNumber(plan.areaSqft, " sq ft")}
-              </div>{" "}
-            </div>{" "}
-            <div className="rounded-sm border-hairline border-zinc-200 p-3">
-              {" "}
-              <div className="text-14 font-medium text-ink-tertiary">Carrier</div>{" "}
-              <div className="u-nums text-16 font-medium text-zinc-900">
-                {fmtNumber(plan.equipment?.carrierGalPer1000, " gal/1K")}
-              </div>{" "}
-            </div>{" "}
-            <div className="rounded-sm border-hairline border-zinc-200 p-3">
-              {" "}
-              <div className="text-14 font-medium text-ink-tertiary">
-                Tank Coverage
-              </div>{" "}
-              <div className="u-nums text-16 font-medium text-zinc-900">
-                <TankCoverage equipment={plan.equipment} />
-              </div>{" "}
-            </div>{" "}
-            {!pricingRestricted && (
-              <div className="rounded-sm border-hairline border-zinc-200 p-3">
-                {" "}
-                <div className="text-14 font-medium text-ink-tertiary">
-                  Material Cost
-                </div>{" "}
-                <div className="u-nums text-16 font-medium text-zinc-900">
-                  {fmtMoney(materialTotal)}
-                </div>
-                <div className="text-14 text-ink-tertiary mt-0.5">
-                  {materialSummary.pricedLineCount || 0}/{materialSummary.selectedLineCount ?? selectedItems.length} lines priced
-                </div>{" "}
-              </div>
-            )}{" "}
-          </div>{" "}
+          {/* In pairs: three or more shared boxes slide on a phone, and a mixing number cut at the edge reads as another number. */}
+          <div className="money-page grid md:grid-cols-2 md:gap-x-4">
+            <MoneySummaryGrid className={FACT_BOXES} items={[
+              { label: "Selected area", value: fmtNumber(plan.areaSqft, " sq ft") },
+              { label: "Carrier", value: fmtNumber(plan.equipment?.carrierGalPer1000, " gal/1K") },
+            ]} />
+            <MoneySummaryGrid className={FACT_BOXES} items={[
+              { label: "Tank coverage", value: <TankCoverage equipment={plan.equipment} /> },
+              !pricingRestricted && {
+                label: "Material cost",
+                value: fmtMoney(materialTotal),
+                sub: `${materialSummary.pricedLineCount || 0}/${materialSummary.selectedLineCount ?? selectedItems.length} lines priced`,
+              },
+            ].filter(Boolean)} />
+          </div>
           <div className="text-14 text-ink-secondary leading-normal mb-4">
             {plan.visit?.objective || "No objective available for this visit."}
           </div>{" "}
@@ -846,12 +822,12 @@ export function ProtocolMixCard({
                     Product
                   </th>
                   <th className="px-3 py-2 text-left text-14 font-medium text-ink-tertiary">
-                    Label / Safety
+                    Label / safety
                   </th>
                   {hasAnyMix && (
                     <>
                       <th className="px-3 py-2 text-right text-14 font-medium text-ink-tertiary">
-                        Area Mix
+                        Area mix
                       </th>
                       {!pricingRestricted && (
                         <th className="px-3 py-2 text-right text-14 font-medium text-ink-tertiary">
@@ -1301,7 +1277,7 @@ export default function ProtocolReferenceTabV2() {
           programs). It scrolls inside its own box at any width, so the
           field-guide layout needs no side column for it. */}
       <div>
-        <div className="px-1 pb-1.5 text-14 uppercase tracking-label font-medium text-zinc-900">
+        <div className="px-1 pb-1.5 text-14 font-medium text-zinc-900">
           Program
         </div>
         <ScanStrip
@@ -1348,7 +1324,7 @@ export default function ProtocolReferenceTabV2() {
           <Card className="overflow-hidden">
             <div className="px-4 py-3 flex flex-col gap-3">
                 <div>
-                  <div className="px-1 pb-1.5 text-14 uppercase tracking-label font-medium text-zinc-900">
+                  <div className="px-1 pb-1.5 text-14 font-medium text-zinc-900">
                     Month
                   </div>
                   <ScanStrip
@@ -1359,16 +1335,11 @@ export default function ProtocolReferenceTabV2() {
                   />
                 </div>
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
-                  <div>
-                    {" "}
-                    <label className="text-14 font-medium text-ink-tertiary block mb-1">
-                      Equipment
-                    </label>{" "}
+                  <Field label="Equipment">
                     <Select data-swipe-free
                       value={equipmentSystemId}
                       onChange={(e) => setEquipmentSystemId(e.target.value)}
                     >
-                      {" "}
                       <option value="">Auto-select sprayer</option>
                       {equipmentOptions.map((row) => (
                         <option key={row.id} value={row.equipment_system_id}>
@@ -1376,30 +1347,23 @@ export default function ProtocolReferenceTabV2() {
                           {fmtNumber(row.carrier_gal_per_1000, " gal/1K")}
                         </option>
                       ))}
-                    </Select>{" "}
-                  </div>{" "}
-                  <div>
-                    {" "}
-                    <label className="text-14 font-medium text-ink-tertiary block mb-1">
-                      Treatment Area
-                    </label>{" "}
+                    </Select>
+                  </Field>
+                  <Field label="Treatment area">
                     <Input
                       type="number"
                       min="0"
                       step="500"
                       value={lawnSqft}
                       onChange={(e) => setLawnSqft(e.target.value)}
-                    />{" "}
-                  </div>{" "}
-                  <div className="rounded-sm border-hairline border-zinc-200 bg-zinc-50 px-3 py-2">
-                    {" "}
-                    <div className="text-14 font-medium text-ink-tertiary">
-                      Tank Coverage
-                    </div>{" "}
-                    <div className="u-nums text-14 font-medium text-zinc-900">
+                    />
+                  </Field>
+                  <div className="ui-field">
+                    <div className="ui-label">Tank coverage</div>
+                    <div className="flex min-h-11 flex-col justify-center u-nums text-16 font-medium text-zinc-900">
                       <TankCoverage equipment={mixPlan?.equipment} />
-                    </div>{" "}
-                  </div>{" "}
+                    </div>
+                  </div>
                 </div>
             </div>{" "}
           </Card>
@@ -1438,7 +1402,7 @@ export default function ProtocolReferenceTabV2() {
             ))}
           {isServiceProgram && trackData.visits?.length > 1 && (
             <div>
-              <div className="px-1 pb-1.5 text-14 uppercase tracking-label font-medium text-zinc-900">
+              <div className="px-1 pb-1.5 text-14 font-medium text-zinc-900">
                 Treatment
               </div>
               <ScanStrip
@@ -1503,8 +1467,8 @@ export default function ProtocolReferenceTabV2() {
                       {[
                         { k: "#", cls: "text-center" },
                         { k: "Month", cls: "" },
-                        { k: "Primary Applications", cls: "min-w-[250px]" },
-                        { k: "Secondary / Conditional", cls: "min-w-[200px]" },
+                        { k: "Primary applications", cls: "min-w-[250px]" },
+                        { k: "Secondary / conditional", cls: "min-w-[200px]" },
                         { k: "Mat$", cls: "text-right whitespace-nowrap", cost: true },
                         { k: "Lab$", cls: "text-right whitespace-nowrap", cost: true },
                         { k: "Tiers", cls: "" },
