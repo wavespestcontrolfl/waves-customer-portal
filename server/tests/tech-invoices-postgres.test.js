@@ -1062,7 +1062,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await call('POST', `/customers/${paid}/annual-prepay`, YEAR)).status).toBe(409);
     // No start: sent twice it would be next year's too. No whole cent: a year nobody can pay. Two plans: it could pay for either.
     for (const [path, more] of PREPAYS) {
-      for (const [fields, why] of [[{ termStart: undefined }, /date the year starts/], [{ amount: 0.001 }, /Enter an amount/]]) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more, ...fields })).body.error).toMatch(why);
+      for (const [fields, why] of [[{ termStart: undefined }, /date the year starts/], [{ amount: 0.001 }, /Enter an amount/], [{ serviceType: undefined }, /Choose the service/], [{ serviceType: ' ' }, /Choose the service/]]) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more, ...fields })).body.error).toMatch(why);
     }
     const plans = await db('scheduled_services').insert([1, 2].map(() => ({ customer_id: paid, technician_id: me.id, scheduled_date: days(30), service_type: 'Quarterly Pest Control', status: 'pending', is_recurring: true }))).returning('id');
     for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more })).body.error).toMatch(/more than one Quarterly Pest Control plan/);
@@ -1086,6 +1086,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect([failed, (await termsOf(cash)).length]).toEqual([{ status: 201, body: expect.objectContaining({ success: true, sendNext: false }) }, 1]);
     expect(await db('check_deposits').where({ customer_id: cash })).toEqual([]);
     expect((await bells(4)).filter((title) => /annual prepay/.test(title))).toHaveLength(3);
+    // Tax on top of the check they hold: billed, yes; recorded as paid, no.
+    const shop = await household({ property_type: 'commercial' });
+    expect((await call('POST', `/customers/${shop}/annual-prepay`, { ...YEAR, method: 'check' })).body.error).toMatch(/Sales tax is added/);
+    expect([(await billsOf(shop)).length, (await db('check_deposits').where({ customer_id: shop })).length]).toEqual([0, 0]);
     // A history line that cannot be written takes nothing with it, and a year that did not stay is never said to be saved.
     await db.raw('ALTER TABLE activity_log ADD CONSTRAINT synthetic_no_prepay CHECK (action NOT LIKE \'annual_prepay%\') NOT VALID');
     try {
@@ -1215,6 +1219,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(await mark({ monthlyRate: 1 })).toEqual({ status: 200, body: { ok: true } });
     expect(await termsOf(customerId)).toEqual([expect.objectContaining({ prepay_amount: '400.00', monthly_rate: null, status: 'payment_pending' })]);
     expect((await call('GET', `/invoices/${mine.id}?full=1`)).body.annual_prepay).toMatchObject({ coverageServiceType: 'Quarterly Pest Control', coverageVisitCount: 4, termStart: expect.stringMatching(new RegExp(`^${etDateString()}`)), removable: true });
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect((await call('GET', `/invoices/${mine.id}?full=1`)).body.annual_prepay).toMatchObject({ removable: false });
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
     expect((await mark()).body.error).toMatch(/already has a prepaid year/);
 
     await giveAway(mine);

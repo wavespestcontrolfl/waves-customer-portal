@@ -41,7 +41,7 @@ const canEdit = (invoice) => EDITABLE.includes(invoice.status) && !invoice.strip
   && linesOf(invoice.line_items).every((line) => Object.keys(line).every((key) => LINE_KEYS.includes(key) || SERVER_LINE_KEYS.includes(key)));
 
 // Nothing paid on it, and not a bill that was made for the year: that one is voided (tech-annual-prepay.js refuses the same).
-const canUndoYear = (invoice) => EDITABLE.includes(invoice.status) && ![invoice.credit_applied, invoice.amount_paid].some(Number)
+const canUndoYear = (invoice) => EDITABLE.includes(invoice.status) && !invoice.stripe_payment_intent_id && ![invoice.credit_applied, invoice.amount_paid].some(Number)
   && !linesOf(invoice.line_items).some(({ category }) => ['Annual prepay', 'deposit_credit'].includes(category));
 
 function techInvoice(invoice, { payerBilled, readOnly, editable }) {

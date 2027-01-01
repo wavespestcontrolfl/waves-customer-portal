@@ -209,7 +209,8 @@ describe("invoice row bar", () => {
     });
 
     it("only reads a prepaid year the server says is not theirs to undo", async () => {
-      await openYear({ status: "paid", annual_prepay_status: "active" }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01", removable: false } });
+      // Opened from a link, the bill says it only in the year itself.
+      await openYear({ status: "paid", annual_prepay: {} }, { annual_prepay: { planLabel: "Year", termStart: "2026-03-01", removable: false } });
       expect(screen.getByLabelText("Plan label")).toBeDisabled();
       expect(screen.queryByRole("button", { name: "Remove annual prepay" })).not.toBeInTheDocument();
     });

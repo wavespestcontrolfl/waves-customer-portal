@@ -114,7 +114,7 @@ async function refuseMark(trx, invoice, req) {
 }
 
 // Once for a year that was saved.
-const ringSaved = (req, bill, did) => ring(req, { invoice: bill, what: 'annual prepay', did: `${did} ${String(req.body.serviceType || 'service').trim()} (${money(Number(bill.total) + invoiceDepositCreditCents(bill) / 100)})` });
+const ringSaved = (req, bill, did) => ring(req, { invoice: bill, what: 'annual prepay', did: `${did} ${req.body.serviceType} (${money(Number(bill.total) + invoiceDepositCreditCents(bill) / 100)})` });
 
 const techAnnualPrepay = (name) => (req, res, next) => {
   if (!billingTech(req)) return next();
@@ -124,6 +124,8 @@ const techAnnualPrepay = (name) => (req, res, next) => {
   if (name === 'record' && !IN_HAND.includes(req.body.method)) return res.status(409).json({ error: 'Record cash or a check. The office records anything else.' });
   // With no start the year would begin after the last one, so the same tap sent twice would be paid for twice.
   if (!req.body.termStart) return res.status(409).json({ error: 'Choose the date the year starts.' });
+  req.body.serviceType = String(req.body.serviceType || '').trim();
+  if (!req.body.serviceType) return res.status(409).json({ error: 'Choose the service this year covers.' });
   if (Math.round(Number(req.body.amount) * 100) === 0) return res.status(409).json({ error: 'Enter an amount.' });
   // These words are printed on the bill, where an accepted estimate's name says its charges are on it.
   if ([req.body.note, req.body.reference, req.body.serviceType].some(namesEstimate)) return res.status(409).json({ error: ESTIMATE_NOTE });
@@ -134,7 +136,9 @@ const techAnnualPrepay = (name) => (req, res, next) => {
     made = invoice.id;
     await theirs(trx, made);
     await wholeAccountTheirs(trx, customerId);
-    await refuseTwoPlans(trx, customerId, String(req.body.serviceType).trim());
+    await refuseTwoPlans(trx, customerId, req.body.serviceType);
+    // The cash or check in hand is what is recorded, and the tax added to it here may not be what the customer paid.
+    if (name === 'record' && Number(invoice.total) !== Number(req.body.amount)) throw refused('Sales tax is added for this customer. Ask the office to record the year.');
   };
   const send = res.json.bind(res);
   // A refused year left no bill. One whose bill is there was saved, whatever failed after it: told as a failure, it would be made twice.
