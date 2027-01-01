@@ -104,9 +104,18 @@ postgres('did past moves pay off', () => {
     expect((await run()).measured[0]).toMatchObject({ planned: 12 });
   });
 
-  test('a visit given another hour after the move is not judged as that move', async () => {
+  test('a visit moved to another day is still judged when only its hour changed afterwards', async () => {
     const id = await visit({ window_start: '14:00', window_end: '16:00' });
     await move(id, { new_window_start: '09:00', new_window_end: '11:00' });
+    await drive(id, 15);
+    const { measured, unmeasured } = await run();
+    expect(unmeasured).toEqual([]);
+    expect(measured.map((result) => result.planned)).toEqual([30]);
+  });
+
+  test('a move inside one day is not judged once the visit has another hour', async () => {
+    const id = await visit({ window_start: '14:00', window_end: '16:00' });
+    await move(id, { old_scheduled_date: DONE_DAY, new_window_start: '09:00', new_window_end: '11:00' });
     await drive(id, 60);
     expect(await skips()).toEqual({ moved_again: 1 });
     await trx('scheduled_services').where({ id }).update({ window_start: '09:00' });
