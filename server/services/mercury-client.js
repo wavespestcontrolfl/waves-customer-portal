@@ -20,6 +20,7 @@
  * an IP allow-list at Mercury). Read at call time.
  */
 const crypto = require('crypto');
+const { dateOnlyString } = require('../utils/date-only');
 
 const DEFAULT_BASE = 'https://api.mercury.com/api/v1';
 const REQUEST_TIMEOUT_MS = 15000;
@@ -145,7 +146,7 @@ function createSendClient({ fetchImpl = globalThis.fetch, env = process.env, tim
       }
       if (!answer.id || Math.abs(CENTS(answer.amount)) !== amountCents) throw new MercuryError('unknown', { status: 200 });
       // The day Mercury expects it to arrive (estimatedDeliveryDate, on every transaction), as YYYY-MM-DD.
-      return { transactionId: String(answer.id), arrivesOn: String(answer.estimatedDeliveryDate || '').slice(0, 10) };
+      return { transactionId: String(answer.id), arrivesOn: dateOnlyString(answer.estimatedDeliveryDate) || '' };
     },
   };
 }
