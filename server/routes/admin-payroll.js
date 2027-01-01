@@ -27,7 +27,8 @@
  *
  * Pay runs (layer 1b-2b). The portal works out each paycheck from the approved
  * weekly hours. The owner pays the technician and makes every tax payment.
- * GET  /runs                         runs, newest week first, with totals.
+ * GET  /runs                         runs, newest week first, with totals. With GATE_PAYROLL_AUTO_PAY on or `shadow`, also
+ *                                    autoPay: { mode, stopped, limits, problems, week, payees }.
  * POST /runs                         { weekStart, payDate? } draft a run (201). weekStart is
  *                                    the Monday of a finished staff week; payDate defaults to
  *                                    the Friday after. Response: the run with its checks,
@@ -107,6 +108,14 @@
  *                                    to a payment whose outcome is unknown; refused unless it matches the attempt.
  * POST /checks/:id/paper             (status gate) { checkNumber } paid by paper check instead.
  *
+ * Automatic paychecks (GATE_PAYROLL_AUTO_PAY on or `shadow`; off answers 404). Each answers { autoPay } as it is after the change.
+ * PUT  /auto-pay/settings            { stopped, check?, week? } the switch, and the most one paycheck and one week may pay in
+ *                                    dollars; saved together.
+ * POST /auto-pay/weeks/:weekStart/hold      stops what has not gone out yet; alreadyOut = payments already sent.
+ * POST /auto-pay/weeks/:weekStart/release   { token } lets the numbers on screen go (409 when they changed).
+ * GET  /auto-pay/payees/:id          { payee: { mercuryName, token } } read from Mercury. No account number.
+ * POST /auto-pay/payees/:id/ok       { token } the owner's OK of those bank details (409 when they changed).
+ *
  * Admin only. Off answers 404 { enabled: false } on every route but /status,
  * before any query. The portal never stores an SSN or a bank account number:
  * this router returns and logs neither. Responses are no-store.
@@ -117,7 +126,7 @@ const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { requireFullAccess } = require('../services/intelligence-bar/ib-access');
 const {
   payrollLive, payrollFormFiguresLive, payrollTimeOffLive, payrollPayLinesLive, payrollFamilyEmployeeLive,
-  payrollMercuryStatusLive, payrollMercuryPayLive, payrollProductionShareLive,
+  payrollMercuryStatusLive, payrollMercuryPayLive, payrollProductionShareLive, payrollAutoPayMode,
 } = require('../config/feature-gates');
 const payrollW4 = require('../services/payroll-w4');
 const payrollSimple = require('../services/payroll-simple');
@@ -128,6 +137,7 @@ const payrollTimeOff = require('../services/payroll-time-off');
 const payrollPayLines = require('../services/payroll-pay-lines');
 const payrollFamilyEmployee = require('../services/payroll-family-employee');
 const payrollMercury = require('../services/payroll-mercury');
+const autoPay = require('../services/payroll-auto-pay-settings');
 const productionShare = require('../services/production-share');
 const printTechSlots = require('../services/print-tech-slots');
 
@@ -406,6 +416,21 @@ router.post('/checks/:id/paper', mercuryStatusOnly, requireFullAccess, async (re
   } catch (err) { fail(res, 'record paper check', err); }
 });
 
+// GATE_PAYROLL_AUTO_PAY: off answers as the other payroll gates do. Each change answers with the screen as it is now.
+const autoPayOn = () => typeof payrollAutoPayMode === 'function' && payrollAutoPayMode() !== 'off';
+router.use('/auto-pay', requireFullAccess, (req, res, next) => (autoPayOn() ? next() : res.status(404).json({ enabled: false })));
+const autoPayRoute = (what, work) => async (req, res) => {
+  try {
+    const extra = await work(req);
+    res.json({ ...extra, ...(req.method === 'GET' ? {} : { autoPay: await autoPay.overview() }) });
+  } catch (err) { fail(res, what, err); }
+};
+router.put('/auto-pay/settings', autoPayRoute('save automatic pay settings', (req) => autoPay.saveSettings(req.body, req.technicianId)));
+router.post('/auto-pay/weeks/:weekStart/hold', autoPayRoute('hold pay', (req) => autoPay.holdShown(req.params.weekStart, req.technicianId)));
+router.post('/auto-pay/weeks/:weekStart/release', autoPayRoute('release pay', (req) => autoPay.releaseWeek(req.params.weekStart, req.body, req.technicianId)));
+router.get('/auto-pay/payees/:id', autoPayRoute('read where pay goes', async (req) => ({ payee: await autoPay.getPayee(req.params.id) })));
+router.post('/auto-pay/payees/:id/ok', autoPayRoute('OK where pay goes', (req) => autoPay.okPayee(req.params.id, req.body, req.technicianId)));
+
 router.get('/technicians', async (req, res) => {
   try {
     // ?formerBank=1 (the Time off panel, behind its gate): also an employee who has left and still has a
@@ -468,7 +493,7 @@ router.put('/technicians/:id/pay-method', requireFullAccess, async (req, res) =>
 
 router.get('/runs', async (req, res) => {
   try {
-    res.json({ runs: await payrollRuns.listRuns() });
+    res.json(autoPayOn() ? await autoPay.runsScreen() : { runs: await payrollRuns.listRuns() });
   } catch (err) { fail(res, 'list pay runs', err); }
 });
 

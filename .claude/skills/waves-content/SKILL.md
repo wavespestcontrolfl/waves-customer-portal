@@ -39,7 +39,8 @@ this skill.
   instance of a banned claim class is flagged, sweep the WHOLE tree for
   the class.
 - Every local/pest claim grounds in the facts bank
-  (astro `content-ops/facts-bank/`) or a citable source — no invented
+  (astro `content-ops/facts-bank/`), the company brain (search it first:
+  `docs/company-brain.md`) or a citable source — no invented
   county stats, pest seasons, or "customers report…" claims.
 - Verify links by their actual `href`, not label text; verify a blog URL
   against the live sitemap before "fixing" it (root-level `.md` files still
