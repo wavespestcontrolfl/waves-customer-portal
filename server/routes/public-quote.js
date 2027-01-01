@@ -1685,7 +1685,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       try {
         // Scope decision: lookup-callers.js (public_quote: customer surface, never suite sizing).
         const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
-        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false, termiteBaitWalls: !normalizedAddress.line2 }));
+        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false, termiteBaitWalls: !normalizedAddress.line2, countyFirstFloor: !normalizedAddress.line2 }));
         if (serverLookup?.enriched) {
           trustedTurf = serverLookup.enriched;
           trustedRecord = serverLookup.propertyRecord || null;
@@ -2014,7 +2014,9 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       return null;
     })();
     const buildingSizeMeasured = realFootprintSqFt != null;
-    const treeShrubFootprintSqFt = trustedTreeShrubFootprintSqFt(trustedTurf, trustedRecord);
+    const splitFootprintSqFt = trustedTreeShrubFootprintSqFt(trustedTurf, trustedRecord);
+    const treeShrubFootprintSqFt = splitFootprintSqFt == null ? null
+      : (require('../services/pricing-engine/property-calculator').countyFirstFloorSqFt(trustedTurf) || splitFootprintSqFt);
     // No home size was posted (the 2,000 default is about to be substituted) and the server's own lookup measured a residential
     // home. Both fields are set here, never read from the body, and are read only by the services that size on the home's total
     // living area (flea, bed bug, rodent guarantee: resolveWholeHomeSize; the cockroach treatment prices on the ground-floor
@@ -2058,6 +2060,8 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       // and falls back to manual rather than auto-pricing a fabricated area.
       lotSizeMeasured,
       stories: storiesNum,
+      // The first floor the county drew: the server's own cached lookup only, never the posted profile.
+      ...(!commercialDetected && trustedTurf.firstFloor ? { firstFloor: trustedTurf.firstFloor } : {}),
       ...(storiesUnknownAboveTable ? { storiesSource: 'default' } : {}),
       lotSqFt: lot,
       propertyType: commercialDetected ? 'commercial' : (propertyType || ep.propertyType || 'Single Family'),

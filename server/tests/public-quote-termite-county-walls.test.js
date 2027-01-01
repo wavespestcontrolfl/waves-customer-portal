@@ -72,6 +72,7 @@ const ADDRESS = '123 Sample St, Parrish, FL 34219';
 const HOME = { homeSqFt: 2000, stories: 1, lotSqFt: 7500, propertyType: 'single_family' };
 let server;
 let base;
+let mockFirstFloor;
 
 beforeAll((done) => {
   const app = express();
@@ -83,7 +84,7 @@ afterAll((done) => { server.closeAllConnections(); server.close(done); });
 beforeEach(() => { db.__recorded.length = 0; });
 
 async function savedDraft(walls, posted = {}) {
-  mockServerLookup = { enriched: { ...HOME, storiesSource: 'verified', termiteBaitWalls: walls }, propertyRecord: null };
+  mockServerLookup = { enriched: { ...HOME, storiesSource: 'verified', termiteBaitWalls: walls, ...(mockFirstFloor ? { firstFloor: mockFirstFloor } : {}) }, propertyRecord: null };
   const res = await fetch(`${base}/calculate`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -111,4 +112,14 @@ test('a revision and a replay of the saved draft count on the same length', asyn
 test('a draft with no county length keeps none, and a posted length is ignored', async () => {
   const draft = await savedDraft(undefined, { termiteBaitWalls: WALLS, enriched: { termiteBaitWalls: WALLS } });
   expect(baitOf(draft.engineResult.lineItems).pricingKnobs.baitLength).toBeUndefined();
+});
+
+test('the saved draft keeps the county first floor from our own lookup, and a posted one is ignored', async () => {
+  const firstFloor = { sqFt: 1400, livingSqFt: 2000, stories: 2 };
+  const posted = { firstFloor: { ...firstFloor, sqFt: 300 }, enriched: { firstFloor: { ...firstFloor, sqFt: 300 } } };
+  expect((await savedDraft(WALLS, posted)).engineInput).not.toHaveProperty('firstFloor');
+  mockFirstFloor = firstFloor;
+  const draft = await savedDraft(WALLS, posted);
+  mockFirstFloor = undefined;
+  expect(draft.engineInput.firstFloor).toEqual(firstFloor);
 });

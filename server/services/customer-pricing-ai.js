@@ -634,6 +634,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
   let lookupFootprintUnknown = false;
   let lookupHomeSqFtAdopted = false;
   let lookupStoriesSource = null;
+  let firstFloor = null; // the county's own first-floor size; the engine checks it against the home priced
 
   // The gate used to be (!homeSqFt || !lotSqFt), which meant a customer
   // whose row carried both was NEVER looked up — and therefore priced
@@ -698,6 +699,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
       // number the lookup itself said to verify first. Stored profile
       // values still win ahead of the fill either way.
       if (lookupDimensionIsTrustworthy(p, 'homeSqFt')) {
+        firstFloor = p.firstFloor || null;
         const before = homeSqFt;
         homeSqFt = positiveNumber(homeSqFt, p.homeSqFt, record.squareFootage);
         // An aggregate parcel whose story count is unknown keeps its SUMMED
@@ -1127,6 +1129,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
     lawnSqFt: lawnKnownZero ? 0 : (lawnSqFt || undefined),
     stories: stories || 1,
     storiesSource: resolvedStoriesSource,
+    firstFloor: firstFloor || propertySeed?.firstFloor || undefined,
     propertyType,
     features,
     pestPhotoFacts,

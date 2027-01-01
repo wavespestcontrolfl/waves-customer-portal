@@ -3,7 +3,7 @@ jest.mock('../services/property-lookup/lookup-cache', () => ({ attachCountyWalls
 jest.mock('../services/exclusion-starter-footprint', () => ({ fetchStarterFootprint: jest.fn() }));
 const { attachCountyWallsToCachedLookup: save } = require('../services/property-lookup/lookup-cache');
 const { fetchStarterFootprint } = require('../services/exclusion-starter-footprint');
-const { withTermiteBaitWalls, countyWallsForVisit } = require('../services/property-lookup/termite-bait-walls');
+const { withCountyDrawing, countyWallsForVisit } = require('../services/property-lookup/termite-bait-walls');
 const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
 
 const ADDRESS = '1 Test St, Bradenton, FL 34205';
@@ -27,7 +27,7 @@ const readers = (second) => ({
   aiDivergences: [{ field: 'structureAttachment', primary: 'a', a: 'DETACHED', b: second }],
 });
 const answer = (rows) => ({ ok: true, json: async () => JSON.stringify({ cols: [], rows }) });
-const run = (result = home(), options = { termiteBaitWalls: true }) => withTermiteBaitWalls(ADDRESS, result, options);
+const run = (result = home(), options = { termiteBaitWalls: true }) => withCountyDrawing(ADDRESS, result, options);
 const STAMP = { wallsFt: 180, aroundCageFt: null, photoFt: 190, cageSeen: true, livingSqFt: 1800 };
 const realFetch = global.fetch;
 
@@ -69,13 +69,13 @@ test.each([
   ['the home type is a guess', () => run(home({}, { _observed: { propertyType: false } }))],
   ['the lot is on another street with that house number', () => run(home({ _parcel: { ...PARCEL, situsAddress: '1 TEST ST E' } }))],
   ['the lot is in another ZIP', () => run(home({ _parcel: { ...PARCEL, situsZip: '34219' } }))],
-  ['the typed ZIP has no comma before its state', () => withTermiteBaitWalls('1 Test St, Bradenton FL 34219', home(), { termiteBaitWalls: true })],
+  ['the typed ZIP has no comma before its state', () => withCountyDrawing('1 Test St, Bradenton FL 34219', home(), { termiteBaitWalls: true })],
   ['the lot has no ZIP', () => run(home({ _parcel: { ...PARCEL, situsZip: null } }))],
   ['the lot is one unit', () => run(home({ _parcel: { ...PARCEL, situsAddress: '1 TEST ST UNIT 2' } }))],
   ['the lot has no address', () => run(home({ _parcel: { ...PARCEL, situsAddress: null } }))],
-  ['the address has a bare unit of its own', () => withTermiteBaitWalls('1 Test St, 2B, Bradenton, FL 34205', home(), { termiteBaitWalls: true })],
-  ['the address has a bare unit where its city goes', () => withTermiteBaitWalls('1 Test St, 2B, FL 34205', home(), { termiteBaitWalls: true })],
-  ['the quote is for one unit', () => withTermiteBaitWalls('1 Test St Apt 2, Bradenton, FL 34205', home(), { termiteBaitWalls: true })],
+  ['the address has a bare unit of its own', () => withCountyDrawing('1 Test St, 2B, Bradenton, FL 34205', home(), { termiteBaitWalls: true })],
+  ['the address has a bare unit where its city goes', () => withCountyDrawing('1 Test St, 2B, FL 34205', home(), { termiteBaitWalls: true })],
+  ['the quote is for one unit', () => withCountyDrawing('1 Test St Apt 2, Bradenton, FL 34205', home(), { termiteBaitWalls: true })],
   ['several addresses share the parcel', () => run(home({}, { multiSitusMasterParcel: true }))],
   ['the property is commercial', () => run(home({}, { isCommercial: true }))],
   ['the county is another one', () => run(home({ _parcel: { ...PARCEL, county: 'Charlotte' } }))],
@@ -100,7 +100,7 @@ test.each([
 test('a drawing that does not check out keeps the formula and is not asked for again', async () => {
   global.fetch.mockResolvedValue(answer([{ ...ROW, AREA: '2600' }]));
   expect((await run()).enriched).not.toHaveProperty('termiteBaitWalls');
-  expect(save).toHaveBeenCalledWith(ADDRESS, { parcelId: 'P1', ok: false, reason: 'section_area_mismatch', photoFt: null }, over(null));
+  expect(save).toHaveBeenCalledWith(ADDRESS, { parcelId: 'P1', ok: false, reason: 'section_area_mismatch', photoFt: null, firstFloorSqFt: null }, over(null));
 });
 
 test('a missing photo is tried again later without asking the county again', async () => {
@@ -183,7 +183,7 @@ test('a malformed photo record leaves the lookup as it was', async () => {
 
 test('two lookups of one parcel at the same moment ask the county once and each address keeps it', async () => {
   const options = { termiteBaitWalls: true };
-  const results = await Promise.all([run(), withTermiteBaitWalls('1 Test Street, Bradenton, FL 34205', home(), options)]);
+  const results = await Promise.all([run(), withCountyDrawing('1 Test Street, Bradenton, FL 34205', home(), options)]);
   results.forEach((result) => expect(result.enriched.termiteBaitWalls).toEqual(STAMP));
   expect(global.fetch).toHaveBeenCalledTimes(1);
   expect(new Set(save.mock.calls.map(([address]) => address))).toEqual(new Set([ADDRESS, '1 Test Street, Bradenton, FL 34205']));
@@ -192,7 +192,7 @@ test('two lookups of one parcel at the same moment ask the county once and each 
 test('a lookup out of time answers without the length, which is still kept for the next one', async () => {
   let reply;
   global.fetch = jest.fn(() => new Promise((resolve) => { reply = () => resolve(answer([ROW])); }));
-  const result = await withTermiteBaitWalls(ADDRESS, home(), { termiteBaitWalls: true }, Date.now() - 4000);
+  const result = await withCountyDrawing(ADDRESS, home(), { termiteBaitWalls: true }, Date.now() - 4000);
   expect(result.enriched).not.toHaveProperty('termiteBaitWalls');
   reply();
   await new Promise((resolve) => { setImmediate(resolve); });
@@ -203,7 +203,7 @@ test('a lookup out of time takes the drawing without its photo: the drawing is a
   let photo;
   fetchStarterFootprint.mockReturnValue(new Promise((resolve) => { photo = () => resolve({ perimeterFt: 190, points: roofAt(0.4, 0.4) }); }));
   const kept = { parcelId: 'P1', ok: true, wallsFt: 150, aroundCageFt: null, photoFt: null };
-  const slow = (record) => withTermiteBaitWalls(ADDRESS, home(record), { termiteBaitWalls: true }, Date.now() + 50);
+  const slow = (record) => withCountyDrawing(ADDRESS, home(record), { termiteBaitWalls: true }, Date.now() + 50);
   const results = await Promise.all([slow(), slow({ _countyWalls: kept })]);
   expect(results.map((result) => result.enriched.termiteBaitWalls)).toEqual([
     { ...STAMP, photoFt: null }, { ...STAMP, wallsFt: 150, photoFt: null },
@@ -216,13 +216,13 @@ test('a lookup out of time takes the drawing without its photo: the drawing is a
 
 test('a slow save never costs the caller a drawing that came in on time', async () => {
   save.mockReturnValueOnce(new Promise(() => {}));
-  const result = await withTermiteBaitWalls(ADDRESS, home(), { termiteBaitWalls: true }, Date.now() + 50);
+  const result = await withCountyDrawing(ADDRESS, home(), { termiteBaitWalls: true }, Date.now() + 50);
   expect(result.enriched.termiteBaitWalls).toEqual({ ...STAMP, photoFt: null });
 });
 
 test('nor a roof that came in on time', async () => {
   save.mockResolvedValueOnce().mockReturnValueOnce(new Promise(() => {}));
-  const result = await withTermiteBaitWalls(ADDRESS, home(), { termiteBaitWalls: true }, Date.now() + 50);
+  const result = await withCountyDrawing(ADDRESS, home(), { termiteBaitWalls: true }, Date.now() + 50);
   expect(result.enriched.termiteBaitWalls).toEqual(STAMP);
 });
 
@@ -236,7 +236,7 @@ test('a shared roof request is judged on each lookup\'s own parcel outline', asy
 });
 
 test.each(['1 Test St, Bradenton, FL 34205', '1 Test Street, Bradenton FL 34205-1234', '1 Test St, Bradenton, Florida 34205, USA', '1 Test St, Bradenton, 34205', '1 Test St, St. Petersburg, FL 34205'])('a whole address however written: %s', async (address) => {
-  expect((await withTermiteBaitWalls(address, home(), { termiteBaitWalls: true })).enriched.termiteBaitWalls).toEqual(STAMP);
+  expect((await withCountyDrawing(address, home(), { termiteBaitWalls: true })).enriched.termiteBaitWalls).toEqual(STAMP);
 });
 
 test('a read-only lookup writes nothing', async () => {
@@ -329,7 +329,7 @@ describe('a Sarasota home (owner 2026-12-28)', () => {
       ? { ok: true, arrayBuffer: async () => picture } : { ok: true, text: async () => page }));
   });
   afterEach(() => { delete process.env.GATE_TERMITE_SARASOTA_WALLS; });
-  const ask = (result = sarasota()) => withTermiteBaitWalls(TYPED, result, { termiteBaitWalls: true });
+  const ask = (result = sarasota()) => withCountyDrawing(TYPED, result, { termiteBaitWalls: true });
 
   test('is measured from the county picture, checked against the county roof outline, and kept', async () => {
     expect((await ask()).enriched.termiteBaitWalls).toEqual({ ...STAMP, cageSeen: false, roofConfirmed: true });
