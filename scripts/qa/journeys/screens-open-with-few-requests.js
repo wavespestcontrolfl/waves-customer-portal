@@ -9,9 +9,9 @@ const known = require('../screen-request-limits.json');
 
 const LIMIT = 3;
 const PAGES_AT_ONCE = 4;
-// A screen is open once it has asked for nothing new for QUIET_MS. One that never stops is counted at LONGEST_MS.
+// A screen is open once every read is answered and it has asked for nothing new for QUIET_MS.
 const QUIET_MS = 700;
-const LONGEST_MS = 10000;
+const LONGEST_MS = 15000;
 // A screen that asks for nothing: what is sent here comes from the menu and header around every screen.
 const SHELL_ONLY = '/admin/mic-test';
 const NOT_SCREENS = new Set([SHELL_ONLY, '/admin/more' /* phones only: a desktop goes to the Dashboard */, '/admin/_design-system', '/admin/_design-system/flags']);
@@ -34,17 +34,28 @@ async function requestsOf(context, address, shell = []) {
   const page = await context.newPage();
   const sent = [];
   const refused = [];
+  const waiting = new Set();
   let lastAt = Date.now();
-  page.on('response', (response) => { if ([401, 429].includes(response.status())) refused.push(response.url()); });
   page.on('request', (request) => {
     const url = new URL(request.url());
-    if (url.pathname.startsWith('/api/') && request.method() === 'GET') { sent.push(url.pathname + url.search); lastAt = Date.now(); }
+    if (url.pathname.startsWith('/api/') && request.method() === 'GET') {
+      sent.push(url.pathname + url.search);
+      waiting.add(request);
+    }
   });
+  const answered = (request) => { if (waiting.delete(request)) lastAt = Date.now(); };
+  // Not 'requestfinished': it never comes when the page leaves a refused answer unread.
+  page.on('response', (response) => {
+    answered(response.request());
+    if ([401, 429].includes(response.status())) refused.push(response.url());
+  });
+  page.on('requestfailed', answered);
   try {
     await page.goto(address, { waitUntil: 'load' });
     const end = Date.now() + LONGEST_MS;
     lastAt = Date.now();
-    while (Date.now() < end && Date.now() - lastAt < QUIET_MS) await page.waitForTimeout(100);
+    while (Date.now() < end && (waiting.size || Date.now() - lastAt < QUIET_MS)) await page.waitForTimeout(100);
+    assert.deepEqual([...waiting].map((request) => request.url()), [], `${address} still waits for an answer`);
     // A login page or a refused read asks for little, and must never pass as a fast screen.
     assert.equal(new URL(page.url()).pathname, new URL(address).pathname, `${address} did not open`);
     assert.deepEqual(refused, [], `${address} was refused`);
