@@ -789,6 +789,14 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
       expect(await places()).toEqual([MOVED[0], STAYED[1]]);
     });
 
+    test('"only this one" said about one visit never moves another that goes alone', async () => {
+      await say();
+      callerAnswers();
+      const alone = await visit('Mosquito', '15:00');
+      expect(await say('one', { resolveVisitRef: () => ({ id: alone.id || alone }) })).toMatch(/^Nothing has moved\. No other job can move with the Mosquito now\./);
+      expect(await places()).toEqual(STAYED);
+    });
+
     test('words spoken before the question was said are no answer', async () => {
       await say();
       ctx.callerTurns += 1;

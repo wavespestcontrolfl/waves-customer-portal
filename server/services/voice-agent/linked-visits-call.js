@@ -50,11 +50,12 @@ function ask(svc, offer, ctx, at) {
 
 // Another job goes with this visit but cannot move with it, or no longer can since the caller was asked: the one moves only on an answer.
 function askAlone(svc, offer, args, ctx, at) {
-  if (!offer && !askedOn(ctx).has(svc.id) && args.linked !== 'both') return null;
+  // `linked` for a visit nobody was asked about: the answer was meant for another one.
+  if (!offer && !askedOn(ctx).has(svc.id) && !args.linked) return null;
   if (args.linked === 'one' && answered(svc, ctx, 'one', null, at)) return null;
   noteAsked(svc, ctx, null, at);
-  const other = offer ? services(offer.jobs.filter((job) => !job.opened)) : 'The other job';
-  return `Nothing has moved. ${other} cannot move with the ${svc.service_type}. Tell the caller, and ask whether to move only the ${svc.service_type}. If yes, call reschedule_visit again with the same slot_ref and visit_ref, and linked "one"; otherwise offer log_callback.`;
+  const why = offer ? `${services(offer.jobs.filter((job) => !job.opened))} cannot move with the ${svc.service_type}.` : `No other job can move with the ${svc.service_type} now.`;
+  return `Nothing has moved. ${why} Tell the caller, and ask whether to move only the ${svc.service_type}. If yes, call reschedule_visit again with the same slot_ref and visit_ref, and linked "one"; otherwise offer log_callback.`;
 }
 
 // What the caller chose, 'both' or 'one', or null while the question is open. After a time that did not fit, only "one" was asked.
