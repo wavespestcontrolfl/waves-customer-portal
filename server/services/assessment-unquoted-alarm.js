@@ -16,7 +16,8 @@ const { etDateString, addETDays, parseETDateTime } = require('../utils/datetime-
 const { isInternalTestCustomerId } = require('./internal-test-customers');
 const { isAssessmentVisit } = require('./assessment-booking');
 const { isUndeliveredSelfServe, firstDeliveryEvidenceMs } = require('./self-serve-estimates');
-const { raiseAdminAlert } = require('./admin-alert-compose');
+const { raiseAdminAlert, cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { realName, listWords, fitAction, shortDateET } = require('./admin-alert-names');
 const { completedSince } = require('./visit-completed-since');
 const { closeAdminAlertKeys, openAdminAlertKeys } = require('./admin-alert-episodes');
 
@@ -249,13 +250,15 @@ async function reconcileDate({ dateEt, assessmentsForDate, quotedVisitIds, draft
     ...unquoted.map((row) => formatMissingLine(row, draftVisitIds, undeliveredVisitIds)),
   ].join('\n');
 
+  const names = [...new Set(unquoted.map((row) => realName(row)).filter(Boolean))];
+  const who = names.length ? listWords(names.slice(0, 2), names.length - 2) : 'A customer';
   const singleCallButtons = customerIds.length === 1
     ? require('./alert-call-button').callButtons({ customerId: customerIds[0] })
     : null;
   const alert = await raiseAdminAlert(ALERT_CATEGORY, {
     area: 'Estimates',
-    action: count === 1 ? 'Send quote for finished assessment' : `Send quotes for ${count} finished assessments`,
-    why: `${count} completed free assessment${count === 1 ? '' : 's'} still ${count === 1 ? 'has' : 'have'} no sent quote on file.`,
+    action: count === 1 ? fitAction('Estimates', who, [(name) => `send ${name} an assessment quote`, (name) => `send ${name} a quote`]) : `Send quotes for ${count} finished assessments`,
+    why: cutAtWord(`${who} had a free assessment on ${shortDateET(`${dateEt}T12:00:00Z`)} and no quote was sent.`, MAX_WHY_CHARS),
     severity: 'needs-you',
     link: unquotedAlertLink(dateEt, draftCount, count, customerIds),
     subject: { type: 'check', id: key },

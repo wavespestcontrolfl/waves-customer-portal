@@ -24642,7 +24642,7 @@ const CallRecordingProcessor = {
                     await require('./notification-service').notifyAdmin(
                       'schedule',
                       bookingAlertVariant.title,
-                      `Phone-booked ${svc.service_type || 'visit'} on ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`,
+                      [await require('./admin-alert-names').lookupCustomerName(db, svc.customer_id), `${svc.service_type || 'visit'} booked by phone for ${scheduledDate} at ${windowStart || '09:00'} ${conflictBits.join(' and ')} — review it on the dispatch board.`].filter(Boolean).join(': '),
                       {
                         link: '/admin/dispatch', bell: bookingAlertVariant.bell,
                         metadata: {

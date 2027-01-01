@@ -2339,14 +2339,15 @@ function noteTextForSpeech(messageSid) {
 // One row per inbound message. Never throws.
 async function recordInboundTextAlert({ customer, From, MessageSid, Body, mediaCount = 0 }) {
   try {
-    const senderName = customer ? ([customer.first_name, customer.last_name].filter(Boolean).join(' ') || From) : From;
+    const { fullName, nameOnFileForPhone, fitAction } = require('../services/admin-alert-names');
+    const sender = fullName(customer) || await nameOnFileForPhone(db, From).catch(() => null) || `***${phoneDigits(From).slice(-4)}`;
     const words = String(Body || '').slice(0, 120);
     const mediaText = mediaCount ? `\nMedia: ${mediaCount} photo${mediaCount === 1 ? '' : 's'}` : '';
     await require('../services/owner-alerts').recordOwnerAlert('inbound-text', {
-      action: 'read a new text',
-      why: customer ? `${senderName} sent a text no thread bell covered.` : 'A number with no customer record texted Waves.',
+      action: fitAction('Comms', sender, [(who) => `read a new text from ${who}`]),
+      why: customer ? `${sender} sent a text no thread bell covered.` : 'A number with no customer record texted Waves.',
       subject: customer?.id ? { type: 'customer', id: String(customer.id) } : { type: 'check', id: 'inbound-text' },
-      text: `New SMS\nFrom: ${senderName}\n"${words}"${mediaText}`,
+      text: `New SMS\nFrom: ${sender} (${From})\n"${words}"${mediaText}`,
       link: '/admin/communications',
       dedupeKey: `owner-alert:inbound-text:${MessageSid || `${phoneDigits(From)}:${Date.now()}`}`,
       itemKeys: [MessageSid || phoneDigits(From)],

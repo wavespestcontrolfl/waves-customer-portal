@@ -1,6 +1,7 @@
 'use strict';
 
 jest.mock('../services/admin-alert-compose', () => ({
+  ...jest.requireActual('../services/admin-alert-compose'),
   raiseAdminAlert: jest.fn(async (cat, spec, opts) => ({ id: 'alert-1', category: cat, spec, opts })),
 }));
 
@@ -147,7 +148,7 @@ describe('assessment-unquoted-alarm', () => {
     expect(cat).toBe(ALERT_CATEGORY);
     expect(spec.link).toBe('/admin/schedule?date=2026-12-01');
     expect(spec.doneWhen).toBe(ALERT_DONE_WHEN);
-    expect(spec.why.length).toBeLessThanOrEqual(110);
+    expect(spec.why).toBe('Pat Lee, Sam Ray and 1 more had a free assessment on Dec 1 and no quote was sent.');
     expect(opts.dedupeKey).toBe(dedupeKeyForDate('2026-12-01'));
     expect(opts.dedupeOpenOnly).toBe(true);
     expect(opts.refreshOnDedupe).toBe(true);
