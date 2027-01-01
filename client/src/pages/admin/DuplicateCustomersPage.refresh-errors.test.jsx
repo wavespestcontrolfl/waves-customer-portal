@@ -119,3 +119,19 @@ it("retains loaded merge history on a failed secondary poll and accepts a later 
   await act(async () => refresh.callback());
   expect(screen.queryByRole("button", { name: "Undo merge" })).toBeNull();
 });
+
+it("does not say there are no duplicates when the list could not load", async () => {
+  rawAdminFetch.mockImplementation(() => response({ error: "Synthetic read failure" }, { ok: false, status: 500 }));
+  render(<MemoryRouter><DuplicateCustomersPage /></MemoryRouter>);
+  expect(await screen.findByRole("alert")).toHaveTextContent("Synthetic read failure");
+  expect(screen.queryByText("No duplicate customers pending review.")).not.toBeInTheDocument();
+});
+
+it("shows the stage and the match in plain words", async () => {
+  const [group] = duplicateGroups.groups;
+  const candidate = { ...group.candidates[0], tier: "green", reasons: [], customer: { id: "duplicate", first_name: "Duplicate", pipeline_stage: "active_customer" } };
+  rawAdminFetch.mockImplementation((path) => response(path.endsWith("/merges") ? { merges: [] } : { groups: [{ ...group, candidates: [candidate] }] }));
+  render(<MemoryRouter><DuplicateCustomersPage /></MemoryRouter>);
+  expect(await screen.findByText("Clear match")).toBeInTheDocument();
+  expect(screen.getByText(/^active customer · added/)).toBeInTheDocument();
+});

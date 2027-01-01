@@ -169,7 +169,7 @@ function EmailMessageRow({ email, mailbox, editor, onOpen, conversationOpen }) {
           <NoReplyNote email={email} />
           <FileChips names={email.attachment_names} />
           {(categoryLabel || extractedData?.vendor_name) && <span className="mt-1 flex flex-wrap items-center gap-2 text-ui-caption text-ink-secondary">
-            {categoryLabel && <span className="rounded-sm border-hairline border-zinc-300 px-2">{categoryLabel}</span>}
+            {categoryLabel && <span>{categoryLabel}</span>}
             {extractedData?.vendor_name && <span><PayeeName of={extractedData.vendor_name} /></span>}
           </span>}
           {autoAction && <span className="mt-1 flex items-center gap-1 text-ui-caption text-ink-secondary">{autoAction.needsReview ? <AlertTriangle size={14} aria-hidden /> : <Check size={14} aria-hidden />}{autoAction.text}</span>}
@@ -351,7 +351,6 @@ function EmailConversationPane({ active, mailbox, editor, selected, onBack }) {
 export function EmailInbox({ active, mailbox, editor }) {
   const { total, list, search, setSearch, searching, inboxState } = mailbox;
   const mobile = useIsMobile();
-  const title = list === "spam" ? "Spam Hold" : "Inbox";
   const counted = searching && !inboxState.error && !inboxState.held;
   const lastOpenedRef = useRef(null), searchRef = useRef(null), wasSelectedRef = useRef(false);
   const searchBox = <div ref={searchRef}><SearchInput aria-label="Search emails" value={search} onChange={(event) => setSearch(event.target.value)} /></div>;
@@ -377,14 +376,11 @@ export function EmailInbox({ active, mailbox, editor }) {
   return <div className="space-y-4">
     {mobile && !selected && searchBox}
     <div className="grid items-start gap-4 xl:grid-cols-[320px_minmax(0,1fr)]">
-      <section aria-label="Email inbox" className={cn("min-w-0 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white", selected && "max-xl:hidden")}>
-        <div className="space-y-3 border-b-hairline border-zinc-200 p-4">
-          <div className="flex items-center justify-between gap-2">
-            <h2 className="m-0 text-18 font-medium leading-[1.35]">{title}</h2>
-            {counted && <span className="u-nums text-ui-caption text-ink-secondary">{total} found</span>}
-          </div>
+      <section aria-label={list === "spam" ? "Spam Hold" : "Email inbox"} className={cn("min-w-0 overflow-hidden rounded-md border-hairline border-zinc-200 bg-white", selected && "max-xl:hidden")}>
+        {(counted || !mobile) && <div className="space-y-3 border-b-hairline border-zinc-200 p-4">
           {!mobile && searchBox}
-        </div>
+          {counted && <p className="u-nums m-0 text-ui-caption text-ink-secondary">{total} found</p>}
+        </div>}
         <EmailInboxResults mailbox={mailbox} editor={editor} onOpen={openEmail} conversationOpen={conversationOpen} />
       </section>
       <EmailConversationPane active={active} mailbox={mailbox} editor={editor} selected={selected} onBack={backToInbox} />

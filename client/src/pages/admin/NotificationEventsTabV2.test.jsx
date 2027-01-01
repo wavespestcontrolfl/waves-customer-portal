@@ -6,7 +6,7 @@ import NotificationEventsTabV2 from "./NotificationEventsTabV2";
 
 const text = (id, name, body, is_active = true) => ({ id, template_key: `${id}_key`, name, body, is_active });
 const EVENTS = { events: [
-  { event_key: "visit.reminder", name: "Visit reminder", fires_when: "The day before", channels_expected: ["sms"], sms_templates: [text("r1", "Reminder text", "See you tomorrow"), text("r2", "Second reminder", "Nearly there", false)] },
+  { event_key: "visit.reminder", name: "Visit reminder", description: "A visit is coming up.", audience: "customer", fires_when: "The day before", channels_expected: ["sms"], sms_templates: [text("r1", "Reminder text", "See you tomorrow"), text("r2", "Second reminder", "Nearly there", false)] },
   { event_key: "invoice.sent", name: "Invoice sent", description: "An invoice was issued.", channels_expected: ["email", "sms"], sms_templates: [], email_templates: [
     { id: "e1", template_key: "invoice.sent", name: "New invoice", status: "active" },
     { id: "e2", template_key: "invoice.other", name: "Other invoice email", status: "draft" },
@@ -25,7 +25,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); window.location.hash = ""; }
 it("lists every automation with its texts and their On or Off, and nothing on it can change a text", async () => {
   render(<NotificationEventsTabV2 />);
   await screen.findByText("Visit reminder");
-  expect(headings()).toEqual(["Visit reminder", "Invoice sent", "Report ready"]);
+  expect(headings()).toEqual(["Visit reminderCustomer", "Invoice sent", "Report ready"]);
   expect(screen.getByRole("button", { name: "Open Reminder text in Text templates, On" })).toHaveTextContent("On");
   expect(screen.getByRole("button", { name: "Open Second reminder in Text templates, Off" })).toHaveTextContent("Off");
   // Only a trigger that should send a text is missing one.
@@ -33,6 +33,15 @@ it("lists every automation with its texts and their On or Off, and nothing on it
   expect(screen.getByText(/2 more texts are not linked/)).toBeInTheDocument();
   expect(screen.queryByRole("switch")).toBeNull();
   expect(screen.queryByRole("textbox")).toBeNull();
+});
+
+it("says once what starts an automation, and counts only while searching", async () => {
+  render(<NotificationEventsTabV2 />);
+  expect(await screen.findByText("The day before")).toBeInTheDocument();
+  expect(screen.queryByText("A visit is coming up.")).not.toBeInTheDocument();
+  // With no "fires when", its description is the one line that says what it is.
+  expect(screen.getByText("An invoice was issued.")).toBeInTheDocument();
+  expect(screen.queryByText(/automations$/)).not.toBeInTheDocument();
 });
 
 it("opens the one text editor on the chosen text, and the full list for unlinked ones", async () => {
@@ -60,7 +69,7 @@ it("searches the automation and the wording it sends", async () => {
   render(<NotificationEventsTabV2 />);
   const box = await screen.findByRole("searchbox", { name: "Search automations" });
   fireEvent.change(box, { target: { value: "tomorrow visit" } });
-  expect(headings()).toEqual(["Visit reminder"]);
+  expect(headings()).toEqual(["Visit reminderCustomer"]);
   expect(screen.getByText("1 of 3 automations")).toBeInTheDocument();
   fireEvent.change(box, { target: { value: "loose" } });
   expect(headings()).toEqual([]);
@@ -71,7 +80,14 @@ it("searches the automation and the wording it sends", async () => {
 it("shows a failed load as an error with a retry, not as an empty list", async () => {
   fetch.mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ error: "Example outage" }) });
   render(<NotificationEventsTabV2 />);
-  expect(await screen.findByText(/Automations could not load: Example outage/)).toBeInTheDocument();
+  expect(await screen.findByText("Automations could not load. Example outage.")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Retry" }));
   expect(await screen.findByText("Visit reminder")).toBeInTheDocument();
+});
+
+it("says there are no automations when none came back, not that a search found none", async () => {
+  fetch.mockResolvedValueOnce({ ok: true, json: async () => ({ events: [] }) });
+  render(<NotificationEventsTabV2 />);
+  expect(await screen.findByText("No automations")).toBeInTheDocument();
+  expect(screen.queryByText("No automation matches this search.")).not.toBeInTheDocument();
 });

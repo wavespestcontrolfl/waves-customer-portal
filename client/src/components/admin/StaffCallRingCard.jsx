@@ -23,7 +23,7 @@ function staffRowHint(member, lockedLast) {
 function StaffCallRingRow({ member, busy, onToggle }) {
   const lockedLast = member.enabled && !member.canToggleOff;
   return (
-    <div data-testid={`staff-ring-row-${member.phoneLast4}`} className="grid grid-cols-[1fr_auto] gap-3 p-3 items-center">
+    <div data-testid={`staff-ring-row-${member.phoneLast4}`} className="grid grid-cols-[1fr_auto] gap-3 py-3 items-center">
       <div className="min-w-0">
         <div className="flex items-center gap-2 flex-wrap">
           <span className="text-14 font-medium text-ink-primary truncate">{member.label}</span>
@@ -70,11 +70,11 @@ export default function StaffCallRingCard() {
         </div>
         <KeptRoom id="staff-ring" waiting={!staffRing && !read.error}>
           <KeptRows read={read} what="staff phones" failed={(message, retry) => <ActionFeedback error onRetry={retry}>Could not load staff phones. {message}</ActionFeedback>}>
-            {staffRing && <div data-testid="staff-ring-status" className="p-3 mb-3 bg-zinc-50 border-hairline border-zinc-200 rounded-md text-14 text-ink-primary font-medium">{staffRingSummary(staffList)}</div>}
+            {staffRing && <div data-testid="staff-ring-status" className="text-14 text-ink-primary font-medium">{staffRingSummary(staffList)}</div>}
             {error && <ActionFeedback error className="mb-3">{error}</ActionFeedback>}
             {localToast && <ActionFeedback className="mb-3">{localToast}</ActionFeedback>}
             {staffList.length > 0 && (
-              <div className="bg-white border-hairline border-zinc-200 rounded-md divide-y divide-zinc-200">
+              <div className="divide-x-0 divide-y divide-solid divide-zinc-200">
                 {staffList.map((member) => <StaffCallRingRow key={member.phone} member={member} busy={savingPhone !== null} onToggle={toggleStaffPhone} />)}
               </div>
             )}

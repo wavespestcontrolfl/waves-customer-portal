@@ -1,8 +1,8 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useRef, useState } from "react";
 import { ActionFeedback, Badge, Button, Card, SearchInput } from "../../components/ui";
-import { matchesSearch } from "./SmsTemplateList";
-import { requestReason } from "../../lib/requestReason";
+import { categoryLabel, matchesSearch } from "./SmsTemplateList";
+import { notDone, requestReason } from "../../lib/requestReason";
 
 const API_BASE = import.meta.env.VITE_API_URL || "/api";
 
@@ -78,20 +78,20 @@ function LinkedMessage({ message }) {
 
 function Trigger({ event }) {
   const messages = messagesOf(event);
+  const when = event.fires_when || event.description;
   const needsText = !event.sms_templates.length && event.channels_expected?.includes("sms");
   return (
     <Card>
       <div className="px-4 py-3 text-14">
         <h3 className="flex flex-wrap items-center gap-2 text-16 font-medium text-ink-primary">
           {event.name || event.event_key}
-          {event.audience ? <Badge tone="neutral">{event.audience}</Badge> : null}
+          {event.audience ? <Badge tone="neutral">{categoryLabel(event.audience)}</Badge> : null}
         </h3>
-        {event.description ? <p className="m-0 mt-1 text-ink-secondary">{event.description}</p> : null}
-        {event.fires_when ? <p className="m-0 mt-1 text-ink-secondary">{event.fires_when}</p> : null}
+        {when ? <p className="m-0 mt-1 text-ink-secondary">{when}</p> : null}
         {needsText ? <p className="m-0 mt-1 text-ink-secondary">No text is linked to this trigger.</p> : null}
       </div>
       {messages.length ? (
-        <ul className="m-0 list-none divide-y divide-zinc-200 border-t border-hairline border-zinc-200 p-0">
+        <ul className="m-0 list-none divide-x-0 divide-y divide-solid divide-zinc-200 border-t border-hairline border-zinc-200 p-0">
           {messages.map((m) => <LinkedMessage key={m.id} message={m} />)}
         </ul>
       ) : null}
@@ -105,10 +105,11 @@ function TriggerList({ triggers, unlinked }) {
   return (
     <div className="flex flex-col gap-3">
       <SearchInput aria-label="Search automations" value={search} onChange={(e) => setSearch(e.target.value)} />
-      <div role="status" className="text-14 text-ink-secondary">
-        {search.trim() ? `${found.length} of ${triggers.length}` : triggers.length} automations
+      <div role="status" className="text-14 text-ink-secondary empty:hidden">
+        {search.trim() ? `${found.length} of ${triggers.length} automations` : null}
       </div>
-      {found.length ? null : (
+      {triggers.length ? null : <p className="m-0 text-14 text-ink-secondary">No automations</p>}
+      {found.length || !triggers.length ? null : (
         <div className="flex flex-col items-start gap-2 text-14 text-ink-secondary">
           No automation matches this search.
           <Button variant="ghost" size="sm" onClick={() => setSearch("")}>Clear</Button>
@@ -140,7 +141,7 @@ export default function NotificationEventsTabV2() {
         if (seq === loadSeqRef.current) setEvents((d.events || []).map((e) => ({ ...e, sms_templates: e.sms_templates || [], email_templates: e.email_templates || [] })));
       })
       .catch((e) => {
-        if (seq === loadSeqRef.current) setLoadError(e.message || "Request failed");
+        if (seq === loadSeqRef.current) setLoadError(e.message || "The answer could not be read.");
       });
   }, []);
 
@@ -150,7 +151,7 @@ export default function NotificationEventsTabV2() {
   }, [loadEvents]);
 
   if (loadError) {
-    return <ActionFeedback error onRetry={loadEvents}>Automations could not load: {loadError}</ActionFeedback>;
+    return <ActionFeedback error onRetry={loadEvents}>{notDone("Automations could not load", loadError)}</ActionFeedback>;
   }
   if (!events) {
     return <div role="status" className="p-10 text-center text-14 text-ink-secondary">Loading automations…</div>;

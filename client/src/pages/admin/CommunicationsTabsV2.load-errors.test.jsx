@@ -144,8 +144,8 @@ describe("SMS templates load failures", () => {
 
     render(<SmsTemplatesTabV2 />);
     await open("Synthetic reminder");
-    expect(await screen.findByText(/Variants could not load: variants down/)).toBeInTheDocument();
-    expect(screen.queryByText(/No active SMS variants/)).not.toBeInTheDocument();
+    expect(await screen.findByText(/Variants could not load. Variants down/)).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
 
     // Open it again: the failure was not cached as an empty list.
     variantsUp = true;
@@ -170,13 +170,13 @@ describe("SMS templates load failures", () => {
 
     render(<SmsTemplatesTabV2 />);
     await open("Synthetic reminder");
-    await screen.findByText(/Variants could not load: variants down/);
+    await screen.findByText(/Variants could not load. Variants down/);
 
     // Add Variant succeeds while the list is still unknown.
-    fireEvent.click(screen.getByRole("button", { name: "Add Variant" }));
-    fireEvent.change(screen.getByPlaceholderText("variant_key"), { target: { value: "c" } });
-    fireEvent.change(screen.getByPlaceholderText("Variant body"), { target: { value: "C body" } });
-    fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add variant" }));
+    fireEvent.change(screen.getByLabelText("Variant key"), { target: { value: "c" } });
+    fireEvent.change(screen.getByLabelText("Variant body"), { target: { value: "C body" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save variant" }));
     await waitFor(() => expect(countCalls(calls, "/api/admin/sms-templates/synthetic_reminder/variants", "POST")).toBe(1));
     // The partial list stays behind the error: it is not the full list.
     expect(screen.getByText(/Variants could not load/)).toBeInTheDocument();
@@ -408,11 +408,11 @@ describe("SMS template edits and failures stay on screen", () => {
     await screen.findByText("Variant B");
     fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
     fireEvent.click(screen.getByRole("button", { name: "Edit" }));
-    fireEvent.click(screen.getAllByRole("button", { name: "Save Variant" })[0]);
-    await waitFor(() => screen.getAllByRole("button", { name: "Save Variant" }).forEach((save) => expect(save).toBeDisabled()));
+    fireEvent.click(screen.getAllByRole("button", { name: "Save variant" })[0]);
+    await waitFor(() => screen.getAllByRole("button", { name: "Save variant" }).forEach((save) => expect(save).toBeDisabled()));
     expect(screen.getByDisplayValue("b body")).toBeDisabled();
     await act(async () => finish());
-    await waitFor(() => expect(screen.getByRole("button", { name: "Save Variant" })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Save variant" })).toBeEnabled());
     expect(screen.getByDisplayValue("c body")).toBeEnabled();
   });
 
@@ -534,7 +534,7 @@ describe("SMS templates residual C06 guards", () => {
     expect(rawUrls.some((c) => c.url.includes("/api/admin/sms-templates/key%2Fwith%20spaces/variants"))).toBe(true);
 
     fireEvent.click(screen.getAllByRole("button", { name: "Edit" })[0]);
-    fireEvent.click(screen.getByRole("button", { name: "Save Variant" }));
+    fireEvent.click(screen.getByRole("button", { name: "Save variant" }));
     await waitFor(() => expect(
       rawUrls.some((c) => c.method === "PUT" && c.url.includes("/api/admin/sms-templates/key%2Fwith%20spaces/variants/v%2F1%3Fx")),
     ).toBe(true));
