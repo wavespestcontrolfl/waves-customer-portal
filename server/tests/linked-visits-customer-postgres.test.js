@@ -311,6 +311,14 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect(await customerOffer(svc, keyOf(lawn))).toBeNull();
   });
 
+  test('the key of a day that is over names no other job', async () => {
+    const past = etDateString(addETDays(new Date(), -1));
+    await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ scheduled_date: past });
+    const { body } = await call(lawn, undefined, keyOf(lawn, past));
+    expect(body.missed).toBe(true);
+    expect(body).not.toHaveProperty('linkedJobs');
+  });
+
   test('a link with no good key costs no read, and a single move with none goes straight on', async () => {
     const svc = await require('../routes/reschedule-public')._internals.loadById(lawn.id);
     const token = await tokenOf(lawn);
