@@ -118,6 +118,7 @@ postgres('a technician is out, and two of the jobs are linked', () => {
 
   test.each([
     ['unlinked since', async () => trx('linked_day_choices').insert({ scheduled_service_id: lawn.id, service_date: day, linked: false, unlinked: true })],
+    ['moved to another hour', async () => trx('scheduled_services').where({ id: lawn.id }).update({ window_start: '08:30', window_end: '09:30' })],
     ['now at another home', async () => {
       const [{ id }] = await trx('customer_properties').insert({ customer_id: home.customer_id, address_line1: '90 Example Ln', city: 'Bradenton', state: 'FL', zip: '34208', active: true }).returning('id');
       await trx('scheduled_services').where({ id: lawn.id }).update({ property_id: id });
@@ -152,8 +153,18 @@ postgres('a technician is out, and two of the jobs are linked', () => {
     expect(new Set(await takers(lawn, pest))).toEqual(new Set([first, second]));
   });
 
-  test('two hours apart: the other still goes to the technician who took the first', async () => {
-    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '10:00', window_end: '11:00', status: 'pending' });
+  test.each([
+    ['two hours apart', '10:00', '11:00', async () => {}],
+    ['three hours apart on one invoice', '11:00', '12:00', async () => {
+      await trx('customers').where({ id: home.customer_id }).update({ billing_mode: 'per_visit' });
+      await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ estimated_price: 80 });
+      const mates = await require('../services/linked-visits-cancel').openLinkedJobs(trx, pest.id);
+      expect(mates.map(({ id }) => id).sort()).toEqual([lawn.id, pest.id].sort());
+    }],
+  ])('%s: the other still goes to the technician who took the first', async (_name, start, end, link) => {
+    await trx('scheduled_services').where({ id: pest.id }).update({ window_start: start, window_end: end, status: 'pending' });
+    await trx('scheduled_services').where({ id: lawn.id }).update({ window_end: start === '11:00' ? '11:00' : '09:00' });
+    await link();
     const block = await visit('Mosquito', '08:00', first, await customer());
     await run();
     expect(await takers(lawn)).toEqual([second]);

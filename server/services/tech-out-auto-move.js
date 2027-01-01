@@ -74,8 +74,8 @@ const MAX_MOVE_ATTEMPTS = 3;
  */
 async function goesWith(stop, absentTechId, conn = db) {
   const { linkedWith } = stop;
-  // The jobs its card remembers, while they are still one visit with it: on the technician who took them, at the same home
-  // within two hours, and nobody unlinked one since. Linked by hand, openLinkedJobs finds them itself.
+  // The jobs its card remembers were linked with it when the first one moved, and stay so until somebody changes them: each still
+  // on the technician who took it, at the same home and hour, and not unlinked. Linked by hand, openLinkedJobs finds them itself.
   const remembered = async () => {
     if (!linkedWith) return [];
     const rows = await conn('scheduled_services as job').leftJoin('linked_day_choices as said', 'said.scheduled_service_id', 'job.id')
@@ -84,7 +84,7 @@ async function goesWith(stop, absentTechId, conn = db) {
       .select('job.id', 'job.technician_id', 'job.property_id', 'job.window_start');
     const own = rows.find((job) => job.id === stop.id);
     return rows.filter((job) => own?.property_id && job.property_id === own.property_id && job.technician_id === linkedWith.technician_id
-      && Math.abs(timeToMinutes(job.window_start) - timeToMinutes(own.window_start)) <= 120);
+      && [job, own].every(({ id, window_start: start }) => start === linkedWith.starts?.[id]));
   };
   const alone = { ids: [], waiting: [], taker: null };
   if (!linkedVisitsTogetherLive()) return alone;
@@ -92,7 +92,8 @@ async function goesWith(stop, absentTechId, conn = db) {
     const mates = (await require('./linked-visits-cancel').openLinkedJobs(conn, stop.id)).filter((job) => String(job.id) !== String(stop.id));
     const waiting = mates.filter((job) => String(job.technician_id) === String(absentTechId)).map((job) => job.id);
     const taken = [...mates.filter((job) => job.technician_id && !waiting.includes(job.id)), ...await remembered()];
-    return { ids: [...new Set([...mates, ...taken].map((job) => job.id))], waiting, taker: taken[0]?.technician_id || null };
+    const starts = Object.fromEntries([stop, ...mates, ...taken].map((job) => [job.id, job.window_start]));
+    return { ids: Object.keys(starts).filter((id) => id !== stop.id), starts, waiting, taker: taken[0]?.technician_id || null };
   } catch (err) {
     logger.warn(`[tech-out-auto-move] linked jobs of ${stop.id} not read: ${err.message}`);
     return alone;
@@ -397,7 +398,7 @@ const COMPLETION_IN_FLIGHT = 'TECH_OUT_COMPLETION_IN_FLIGHT';
  * take), so the wait cannot cycle.
  */
 function makeStillParkedGuard({ alertId, absentTechId, date, stop, toTechId, actorId }) {
-  const { id: stopId, linkedIds = [] } = stop;
+  const { id: stopId, linkedIds = [], linkedStarts } = stop;
   return async (trx) => {
     // The linked jobs are left out of every clash check below, so each must still be linked now: one unlinked or moved since
     // it was read counts again. Changed after this read is the same as changed after the move.
@@ -457,7 +458,7 @@ function makeStillParkedGuard({ alertId, absentTechId, date, stop, toTechId, act
     // The cards of the jobs linked with this one remember who has it: they are tried on that technician first.
     await trx('dispatch_alerts').where({ type: ALERT_TYPE, tech_id: absentTechId }).whereNull('resolved_at').whereIn('job_id', linkedIds)
       .whereRaw("payload->>'date' = ?", [date])
-      .update({ payload: trx.raw("COALESCE(payload, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ linked_with: { technician_id: toTechId, job_ids: [stopId, ...linkedIds] } })]) });
+      .update({ payload: trx.raw("COALESCE(payload, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ linked_with: { technician_id: toTechId, job_ids: [stopId, ...linkedIds], starts: linkedStarts } })]) });
   };
 }
 
@@ -726,7 +727,7 @@ async function autoAssignParkedAlert({ alertId, actorId, qualityDates = null } =
   if (loaded.done) return loaded.done;
   const { date, absentTechId } = loaded;
   const linked = await goesWith({ ...loaded.stop, linkedWith: loaded.linkedWith }, absentTechId);
-  const stop = { ...loaded.stop, linkedWith: loaded.linkedWith, linkedIds: linked.ids };
+  const stop = { ...loaded.stop, linkedWith: loaded.linkedWith, linkedIds: linked.ids, linkedStarts: linked.starts };
 
   // The mover's commit probe, read-only and with the SAME options the move
   // passes below: selection never certifies a move the commit would refuse.
