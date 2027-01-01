@@ -52,6 +52,16 @@ async function yearlyAgreement(conn, visit, day, { home, primary }) {
   return null;
 }
 
+// Whether this home's bond pays for repairs: only when the customer signed the repair wording (owner 2026-12-30). A bond signed earlier, or
+// with no signed agreement on record, is not known to. The agreement names the customer's own home, so another home is not either.
+async function bondRepairs(conn, visit, { home, primary }) {
+  if (home !== primary) return false;
+  const signed = await conn('customer_contracts')
+    .where({ customer_id: visit.customer_id, status: 'signed', document_template_key: 'service_agreement.termite_bond_retreatment' })
+    .orderBy('signed_at', 'desc').first('contract_text_snapshot');
+  return /THIS BOND IS FOR REPAIR AND RETREATMENT/.test(signed?.contract_text_snapshot || '');
+}
+
 // What pays for a treatment when termites are back: the home's bond, or the signed yearly agreement, which promises the same. Null: neither.
 async function coverageOf(conn, visit) {
   const day = dateOnlyString(visit.scheduled_date);
@@ -62,7 +72,10 @@ async function coverageOf(conn, visit) {
   const bond = await require('./termite-bond-ask').openBonds(conn).where('b.customer_id', visit.customer_id)
     .whereRaw('coalesce(anchor.property_id, ?::uuid) is not distinct from ?::uuid', [primary, home])
     .orderBy('b.renews_at', 'desc').first('b.term_years', conn.raw("to_char(b.renews_at, 'YYYY-MM-DD') as ends"));
-  if (bond?.ends >= day) return { kind: 'bond', years: bond.term_years, ends: bond.ends };
+  if (bond?.ends >= day) {
+    const repairs = (await read('agreement', visit.id, bondRepairs(conn, visit, { home, primary }))) === true;
+    return { kind: 'bond', years: bond.term_years, ends: bond.ends, repairs };
+  }
   return yearlyAgreement(conn, visit, day, { home, primary });
 }
 

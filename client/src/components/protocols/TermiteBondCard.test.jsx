@@ -31,6 +31,18 @@ it("says the bond treats again for free and repairs new damage up to its limit",
   expect(part("Not covered").getByText("Drywood termites and other pests")).toBeInTheDocument();
 });
 
+it("promises repair on a home that signed the repair agreement", () => {
+  show("Explain", { kind: "bond", years: 5, ends: "2030-06-01", repairs: true });
+  expect(part("Say").getByText(/we repair it, up to \$1,000,000 in total/)).toBeInTheDocument();
+});
+
+it.each([["was signed before repair was added", { kind: "bond", years: 5, ends: "2030-06-01", repairs: false }], ["could not be read", undefined]])("never promises repair on a bond that %s", (_, coverage) => {
+  render(<StepCard of={{ termiteBond: { parts: ["Explain", "Offer", "Renew", "Terms"], coverage } }} />);
+  expect(part("Say").getByText(/we treat again at no charge/)).toBeInTheDocument();
+  expect(part("Call the office").getByText("If they ask about repairs")).toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/we repair|\$1,000,000/);
+});
+
 it("never promises repair on a yearly agreement", () => {
   show("Explain", { kind: "agreement", years: null, ends: "2027-06-01" });
   expect(part("Not covered").getByText("Any repair, old or new damage")).toBeInTheDocument();
@@ -61,7 +73,9 @@ it("gives 30 days' notice of a higher price and moves the bond to a new owner fo
   expect(part("Selling the home").getByText("We inspect again first. No fee")).toBeInTheDocument();
 });
 
-it("says a missed payment can end the bond", () => {
+it("says only a missed payment ends the bond, and the rest can stop a claim", () => {
   show("Terms");
-  expect(part("Can end the bond").getByText("A missed payment")).toBeInTheDocument();
+  expect(part("Ends the bond").getAllByRole("listitem")).toHaveLength(1);
+  expect(part("Ends the bond").getByText("A missed payment")).toBeInTheDocument();
+  expect(part("Can stop a claim, if it is the main cause").getByText("Another company treating the house")).toBeInTheDocument();
 });

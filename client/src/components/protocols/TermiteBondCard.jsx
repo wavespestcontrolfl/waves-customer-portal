@@ -24,6 +24,12 @@ const EXPLAIN = {
     covered: ["Subterranean termites, Formosan and Asian too", "The main building", "Treating again where they are", "Repair of new damage they cause"],
     notCovered: ["Damage from before the bond", "Drywood termites and other pests", "Detached buildings and belongings", "Damage mainly from water", "Damage from a problem we wrote to them about, not fixed in 60 days"],
   },
+  // Signed before repair was added, or no signed agreement on record: nothing here promises a repair.
+  older: {
+    say: [TREAT_AGAIN, "“The office will tell you if your bond pays for repairs.”"],
+    covered: ["Subterranean termites, Formosan too", "Treating again where they are"],
+    notCovered: ["Damage from before the bond", "Drywood termites and other pests"],
+  },
   // A yearly agreement is not a bond: it stays treatment only.
   agreement: {
     say: [TREAT_AGAIN.replace("bond", "agreement"), "“It covers treatment. It does not pay for repairs.”"],
@@ -31,13 +37,20 @@ const EXPLAIN = {
     notCovered: ["Any repair, old or new damage", "Drywood termites and other pests"],
   },
 };
+// Null: no bond yet, so it explains the one we sell. Undefined: this home's bond was not read, so it promises no repair.
+function explainKind(coverage) {
+  if (coverage === null || coverage?.repairs) return "bond";
+  return coverage?.kind === "agreement" ? "agreement" : "older";
+}
 const Explain = ({ coverage }) => {
-  const { say, covered, notCovered } = EXPLAIN[coverage?.kind || "bond"];
+  const kind = explainKind(coverage);
+  const { say, covered, notCovered } = EXPLAIN[kind];
   return <>
     {coverage && <Home coverage={coverage} />}
     <SheetRows title="Say" lines={say} />
     <Names title="Covered" names={covered} />
     <Names title="Not covered" names={notCovered} />
+    {kind === "older" && <RowCard title="Call the office"><OpenRow name="If they ask about repairs" /></RowCard>}
   </>;
 };
 
@@ -72,7 +85,14 @@ const Renew = () => <>
 </>;
 
 const Terms = () => <>
-  <SheetRows title="Can end the bond" lines={["A missed payment", "Leaks or water that are not fixed", "Wood, mulch or debris left against the house", "An addition or new construction", "Digging or landscaping where we treated", "Another company treating the house"]} />
+  <Names title="Ends the bond" names={["A missed payment"]} />
+  <RowCard title="Can stop a claim, if it is the main cause">
+    <OpenRow name="Leaks or water that are not fixed" note="We write to them first. They get 60 days to fix it" />
+    <OpenRow name="Wood, mulch or debris against the house" />
+    <OpenRow name="An addition or new construction" />
+    <OpenRow name="Digging where we treated" />
+    <OpenRow name="Another company treating the house" />
+  </RowCard>
   <Names title="The customer agrees to" names={["Let us in to inspect, treat and repair", "Fix leaks and problems we point out", "Call us soon if they see termites"]} />
   <RowCard title="Selling the home">
     <OpenRow name="The bond can move to the new owner" note="We inspect again first. No fee" />

@@ -5,8 +5,8 @@ const { matchServiceProtocol } = require('../services/protocol-matcher');
 const protocols = require('../config/protocols.json');
 
 // The home's own bond, or none: every other read is empty.
-const connWith = (bond) => {
-  const answers = { scheduled_services: { id: 'v1', customer_id: 'c1', scheduled_date: '2027-02-27' }, 'termite_bonds as b': bond };
+const connWith = (bond, signed) => {
+  const answers = { scheduled_services: { id: 'v1', customer_id: 'c1', scheduled_date: '2027-02-27' }, 'termite_bonds as b': bond, customer_contracts: signed, customer_properties: { id: 'home1' } };
   const conn = (table) => {
     const query = new Proxy({}, { get: (_, method) => {
       if (method === 'first') return async () => answers[table];
@@ -18,9 +18,9 @@ const connWith = (bond) => {
   conn.raw = (sql) => sql;
   return conn;
 };
-const attach = async (visits, bond) => {
+const attach = async (visits, bond, signed) => {
   const entries = visits.map((visitNumber) => ({ procedure: { programKey: 'termite', visitNumber } }));
-  await attachStepCards(entries, { visitId: 'v1', conn: connWith(bond) });
+  await attachStepCards(entries, { visitId: 'v1', conn: connWith(bond, signed) });
   return entries.map(({ procedure }) => procedure);
 };
 const BOND = { term_years: 5, ends: '2030-06-01' };
@@ -35,7 +35,15 @@ test('all three bonds and the yearly renewal are the visit the card is for', () 
 test('the card has its steps, and the bond of the home', async () => {
   const [{ termiteBond: card }] = await attach([6], BOND);
   expect(card.parts).toEqual(['Explain', 'Offer', 'Renew', 'Terms']);
-  expect(card.coverage).toEqual({ kind: 'bond', years: 5, ends: '2030-06-01' });
+  expect(card.coverage).toEqual({ kind: 'bond', years: 5, ends: '2030-06-01', repairs: false });
+});
+
+test('a bond pays for repairs only when the signed agreement says so', async () => {
+  const { _copy } = require('../models/migrations/20261231150000_termite_bond_covers_repair');
+  const repairs = async (text) => (await attach([6], BOND, text && { contract_text_snapshot: text }))[0].termiteBond.coverage.repairs;
+  expect(await repairs(_copy.BODY)).toBe(true);
+  expect(await repairs('This agreement is for retreatment only.')).toBe(false);
+  expect(await repairs(null)).toBe(false);
 });
 
 test('a bond that ended before the visit is not shown as covering the home', async () => {
