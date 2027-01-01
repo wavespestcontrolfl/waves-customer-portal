@@ -11,10 +11,9 @@ import { amountText, hasAmount } from '../../lib/fast-complete-products';
 import { gallonsOf } from '../../lib/lawn-weed-gallons';
 import { gallonsPatch, needsLabel, overLabelMix, perGallonOf } from '../../lib/spray-gallons';
 import { rowAmount } from '../../lib/fast-complete-products';
-import { gallonsShown, ownMixPatches, pickerRow } from '../../lib/amount-gallons';
+import { gallonsShown, isTyped, pickerRow, tankGallonsPatches } from '../../lib/amount-gallons';
 import { onPestLines } from '../../lib/protocol-sheet-rows';
 import GallonsPicker from './GallonsPicker';
-import { OwnMix } from './LawnProductTabs';
 import { ProductWarning } from '../ProductWarnings';
 import { isSendableRateUnit } from './FastCompleteParts';
 
@@ -47,22 +46,16 @@ export function SprayGallons({ row, method, locked, onChange }) {
     ...tanks.map(({ label, gallons: size }) => `Full ${label}: ${mixText(round3(each.amount * size), each.unit)}`),
   ].map((line) => <span key={line} className="tech-mix-line">{line}</span>);
   return (
-    <GallonsPicker row={pickerRow(row, each)} hint={hint} planned={row.plannedGallons || null} locked={locked} onChange={(patch) => onChange(row.ownMix ? patch : gallonsPatch(row, each, patch))}>
+    <GallonsPicker row={pickerRow(row, each)} hint={hint} planned={row.plannedGallons || null} locked={locked} onChange={(patch) => onChange(row.ownMix || isTyped(row) ? tankGallonsPatches([row], row, method, patch)[row.productId] : gallonsPatch(row, each, patch))}>
       {gallons && !row.ownMix && <p className="tech-visit-muted" role="status">{`${gallonsText(gallons)} = ${comesTo}`}</p>}
     </GallonsPicker>
   );
 }
 
-/** Lets such a product's amount and gallons be entered apart. */
-export function SprayOwnMix({ row, method, locked, onChange }) {
-  if (!perGallonOf(row, method)) return null;
-  const over = overLabelMix(row);
-  return (
-    <>
-      <OwnMix label="Different mix" name={`Different mix: ${row.name}`} checked={!!row.ownMix} locked={locked} onChange={() => onChange(ownMixPatches([row], row, method)[row.productId])} />
-      {over && <ProductWarning><p className="tech-visit-warning" role="status">{over}</p></ProductWarning>}
-    </>
-  );
+/** Says when a spray mixed by the gallon went down stronger than its label. */
+export function OverLabelMix({ row, method }) {
+  const over = perGallonOf(row, method) && overLabelMix(row);
+  return over ? <ProductWarning><p className="tech-visit-warning" role="status">{over}</p></ProductWarning> : null;
 }
 
 /** A line's amount with the gallons it is mixed in: the technician's own, else the ones worked out from the home. */
@@ -148,6 +141,7 @@ export function dosageCtxFor(ctx, stationBaits) {
     visitReason: ctx.visitReason,
     dosageHints: ctx.dosageHints,
     pickerProducts: ctx.pickerProducts,
+    ratedProductIds: ctx.cardDefaults?.ratedProductIds,
     stationBaits,
     houseMix: ctx.houseMix === true,
     blankStart: ctx.blankStart === true,

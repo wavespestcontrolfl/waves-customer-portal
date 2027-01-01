@@ -1,6 +1,7 @@
 // admin-ui-standard: v1
 // The one cancel window (owner 2026-12-26), opened from the visit panel, the phone visit sheet and Edit appointment: which
 // visits, whether the customer gets a text, what the saved card is charged, and the skip choice where the opener offers it.
+// A visit linked with others that day offers two equal buttons, all of them or only this one (owner 2026-12-30).
 import { useEffect, useRef, useState } from 'react';
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, UiSurface } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
@@ -9,6 +10,7 @@ import { formatETDateOnly } from '../../lib/timezone';
 import ChoiceButtons, { TEXT_CHOICES } from './ChoiceButtons';
 import CancelFeeNotice from './CancelFeeNotice';
 import SkipVisitOption from './SkipVisitOption';
+import { onlyLabel, startOf, useLinkedJobs } from './linkedJobs';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { formatTimeWindow } from './timeWindow';
 import { requestReason } from '../../lib/requestReason';
@@ -21,6 +23,33 @@ const SCOPES = [
 // How long the controls stay off after the phone stop menu opened this window, so a second tap on the menu row cannot land on
 // Cancel appointment (its default is to text the customer).
 const ARM_MS = 400;
+
+const usd = (value) => Number(value).toLocaleString('en-US', { style: 'currency', currency: 'USD' });
+
+const jobName = ({ service, place }) => [service, place].filter(Boolean).join(', ');
+const allLabel = ({ jobs }) => (jobs.length === 2 ? 'Cancel both' : `Cancel all ${jobs.length}`);
+
+function LinkedLines({ service, jobs, day }) {
+  return (
+    <div className="space-y-2 text-ink-primary">
+      <div className="break-words">
+        <p className="text-16 font-medium">{service.customerName}</p>
+        <p className="text-14 text-ink-secondary">{formatETDateOnly(day, { weekday: 'short', month: 'short', day: 'numeric' })}</p>
+      </div>
+      <ul>
+        {jobs.map((job) => (
+          <li key={job.id} className="flex items-baseline justify-between gap-3 border-t border-hairline border-zinc-200 py-2 text-16">
+            <span className="min-w-0 break-words">
+              {[startOf(job), job.service].filter(Boolean).join(' · ')}
+              {job.place && <span className="block text-14 text-ink-secondary">{job.place}</span>}
+            </span>
+            {job.price != null && <span className="shrink-0 text-14 text-ink-secondary">{usd(job.price)}</span>}
+          </li>
+        ))}
+      </ul>
+    </div>
+  );
+}
 
 function VisitLines({ service }) {
   const day = service.scheduledDate
@@ -45,13 +74,62 @@ function useArmed(waitToArm) {
   return armed;
 }
 
-async function sendCancel(serviceId, body) {
-  const r = await adminFetch(`/admin/dispatch/${serviceId}/status`, { method: 'PUT', body: { status: 'cancelled', ...body } });
+// A cancel that charges a saved card asks first: waive or charge, once for each card it could charge. Answers the visits whose
+// fee is waived, or null when the person backed out: the visits stay.
+async function askFees(visitIds, scope, jobs = []) {
+  const waived = [];
+  for (const id of visitIds) {
+    const about = visitIds.length > 1 ? jobName(jobs.find((job) => job.id === id)) : undefined;
+    const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(id, about ? { scope, about } : { scope });
+    if (!proceed) return null;
+    if (waiveCardHoldFee) waived.push(id);
+  }
+  return waived;
+}
+
+// `stamp`: cancel every job the window listed. Without it, this visit in its scope.
+async function sendCancel(serviceId, { scope, stamp, waiveFeeFor, ...body }) {
+  const r = stamp
+    ? await adminFetch(`/admin/dispatch/${serviceId}/cancel-together`, { method: 'POST', body: { stamp, waiveFeeFor, ...body } })
+    : await adminFetch(`/admin/dispatch/${serviceId}/status`, { method: 'PUT', body: { status: 'cancelled', scope, ...body } });
   const json = await r.json().catch(() => ({}));
-  if (!r.ok) throw new Error(requestReason(json?.error, r.status, 'PUT'));
+  if (!r.ok) throw Object.assign(new Error(requestReason(json?.error, r.status, 'PUT')), { code: json?.code });
   if (body.notifyCustomer && json?.notificationSent === false) {
     showScheduleSaveNotice(`Appointment cancelled, but the text failed: ${json.notificationError || 'customer was not notified'}`);
   }
+}
+
+// This visit's own verdict, and the other job's when its card decides a fee for "both". No label when both buttons agree.
+function FeeNotices({ service, scope, together }) {
+  if (!together) return <CancelFeeNotice serviceId={service.id} scope={scope} />;
+  const carriers = together.feeVisitIds;
+  const about = (id, alone) => (carriers.length > 1 && carriers.includes(id) ? jobName(together.jobs.find((job) => job.id === id)) : alone);
+  return (
+    <>
+      {carriers.filter((id) => id !== service.id).map((id) => <CancelFeeNotice key={id} serviceId={id} action={about(id, allLabel(together))} />)}
+      <CancelFeeNotice serviceId={service.id} action={about(service.id, carriers.includes(service.id) ? '' : onlyLabel('Cancel', together, service.id))} />
+    </>
+  );
+}
+
+// Two equal buttons for linked jobs, with no default; the usual one otherwise.
+function CancelButtons({ service, together, scope, sending, waiting, onCancel, onClose }) {
+  if (together) {
+    return (
+      <DialogFooter className="!grid grid-cols-1">
+        <Button onClick={() => onCancel(together)} disabled={waiting}>{allLabel(together)}</Button>
+        <Button onClick={() => onCancel()} disabled={waiting}>{onlyLabel('Cancel', together, service.id)}</Button>
+        <Button variant="ghost" onClick={onClose} disabled={sending}>Keep appointments</Button>
+      </DialogFooter>
+    );
+  }
+  const verb = scope === 'this_only' ? 'Cancel appointment' : 'Cancel appointments';
+  return (
+    <DialogFooter>
+      <Button variant="ghost" onClick={onClose} disabled={sending}>Keep appointment</Button>
+      <Button onClick={() => onCancel()} disabled={waiting}>{sending ? 'Cancelling…' : verb}</Button>
+    </DialogFooter>
+  );
 }
 
 /**
@@ -68,46 +146,51 @@ export default function CancelVisitDialog({ service, series, offerSkip = false, 
   const [error, setError] = useState('');
   const [sending, setSending] = useState(false);
   const sendingRef = useRef(false);
+  const answered = useRef({});
   const armed = useArmed(waitToArm);
   const disabled = sending || !armed;
+  const linked = useLinkedJobs(service.id, 'cancel-together');
+  // Later visits and the whole series are this plan's own: the other job never goes with them.
+  const together = scope === 'this_only' ? linked.together : null;
 
-  const cancelVisit = async () => {
+  // `all`: every linked job. A home's one late fee is asked about on the job that carries it.
+  const cancelVisit = async (all = null) => {
     // Busy before the fee check, so a slow check leaves nothing to press twice.
     if (sendingRef.current) return;
     sendingRef.current = true;
     setSending(true);
     setError('');
     try {
-      // A cancel that charges the saved card asks first: waive or charge. Backing out of that keeps the visit.
-      const { proceed, waiveCardHoldFee } = await confirmCardHoldFeeChoice(service.id, { scope });
-      if (!proceed) return;
-      await sendCancel(service.id, { scope, notifyCustomer, waiveCardHoldFee, notes: `Cancelled from ${origin}` });
+      // A lost answer keeps the list and the fee choice: pressing "both" again repeats the same request.
+      const waiveFeeFor = (all && answered.current[all.stamp]) || await askFees(all ? all.feeVisitIds : [service.id], scope, all?.jobs);
+      if (!waiveFeeFor) return;
+      if (all) answered.current = { [all.stamp]: waiveFeeFor };
+      await sendCancel(service.id, { scope, notifyCustomer, waiveCardHoldFee: waiveFeeFor.length > 0, waiveFeeFor, notes: `Cancelled from ${origin}`, stamp: all?.stamp });
       onDone(service);
     } catch (err) {
       setError(`Failed to cancel appointment: ${err.message}`);
+      if (err.code === 'jobs_changed') linked.recheck();
     } finally {
       sendingRef.current = false;
       setSending(false);
     }
   };
 
-  const verb = scope === 'this_only' ? 'Cancel appointment' : 'Cancel appointments';
+  const waiting = disabled || (scope === 'this_only' && Boolean(linked.checking));
   return (
     <UiSurface density="comfortable">
       <Dialog open className="admin-shell-v2 staff-visit-move" onClose={sending ? undefined : onClose} layer={1100} aria-label="Cancel appointment">
         <DialogHeader><DialogTitle>Cancel appointment</DialogTitle></DialogHeader>
         <DialogBody className="space-y-4">
-          <VisitLines service={service} />
+          {together ? <LinkedLines service={service} jobs={together.jobs} day={together.day} /> : <VisitLines service={service} />}
           {series && <ChoiceButtons label="Which visits to cancel" choices={SCOPES} value={scope} onChange={setScope} disabled={disabled} className="grid-cols-1" />}
           <ChoiceButtons label="Text the customer about this cancellation" choices={TEXT_CHOICES} value={notifyCustomer} onChange={setNotifyCustomer} disabled={disabled} className="grid-cols-2" />
-          <CancelFeeNotice serviceId={service.id} scope={scope} />
+          <FeeNotices service={service} scope={scope} together={together} />
+          {linked.failed && scope === 'this_only' && <p role="status" className="text-14 text-ink-secondary">Couldn’t check for linked jobs. This cancels only this one.</p>}
           {error && <p role="alert" className="text-14 text-alert-fg">{error}</p>}
           {offerSkip && <SkipVisitOption service={service} enabled disabled={disabled} origin={origin} onSkipped={onDone} />}
         </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose} disabled={sending}>Keep appointment</Button>
-          <Button onClick={cancelVisit} disabled={disabled}>{sending ? 'Cancelling…' : verb}</Button>
-        </DialogFooter>
+        <CancelButtons service={service} together={together} scope={scope} sending={sending} waiting={waiting} onCancel={cancelVisit} onClose={onClose} />
       </Dialog>
     </UiSurface>
   );

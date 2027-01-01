@@ -41,6 +41,8 @@ const {
   redactFreeTextAccessCodes,
   stripAccessCodePrefs,
 } = require('../services/technician-visit-scope');
+const { lockOwnCustomer, ownCustomerOnly, visitBusy } = require('../services/technician-visit-scope');
+const { mapForCaller, savedMapNames } = require('../services/customers/tech-customer-map');
 
 const DISPATCH_PREF_ALERT_FIELDS = [
   ['neighborhood_gate_code', (v) => `Gate: ${v}`],
@@ -230,6 +232,12 @@ function timeOnSiteEditPlan({ minutes, service = {}, structuredNotes = {}, now =
   };
 }
 
+// Inside a correction, on the locked visit: it is still this technician's.
+function assertStillTheirVisit(req, row) {
+  if (row && technicianVisitRowInScope(req, row)) return;
+  throw Object.assign(new Error('Not assigned to this service'), { statusCode: 403, code: 'service_not_assigned', isOperational: true });
+}
+
 function reentryEditPlan({ exteriorMinutes, interiorMinutes, service = {} } = {}) {
   const invalid = {
     status: 400,
@@ -292,7 +300,8 @@ router.param('serviceId', async (req, res, next, serviceId) => {
       .where('scheduled_services.id', serviceId)
       .first('scheduled_services.id', 'scheduled_services.technician_id', 'scheduled_services.scheduled_date', 'scheduled_services.status');
     if (!row) return res.status(404).json({ error: 'Service not found' });
-    const statusRetry = req.method === 'PUT' && /^\/[^/]+\/status\/?$/.test(req.path);
+    // Sent again after its answer was lost, a cancel finds the visit already cancelled.
+    const statusRetry = /^(PUT \/[^/]+\/status|POST \/[^/]+\/cancel-together)\/?$/.test(`${req.method} ${req.path}`);
     const assigned = statusRetry
       ? String(row.technician_id || '') === String(req.technicianId || '') && dateOnly(row.scheduled_date) >= techAccessCutoff()
       : technicianVisitRowInScope(req, row);
@@ -934,42 +943,52 @@ router.get('/:serviceId/promises', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// The visit with the addresses an agreement is matched by.
+function visitForAgreement(serviceId) {
+  return db('scheduled_services')
+    .leftJoin('customer_properties as cp', 'cp.id', 'scheduled_services.property_id')
+    .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
+    .where('scheduled_services.id', serviceId)
+    .first(
+      'scheduled_services.id',
+      'scheduled_services.customer_id',
+      'scheduled_services.technician_id',
+      'scheduled_services.service_type',
+      'scheduled_services.service_key_snapshot',
+      'scheduled_services.source_estimate_id',
+      'scheduled_services.status',
+      'scheduled_services.scheduled_date',
+      'scheduled_services.property_id',
+      'scheduled_services.service_address_line1',
+      'scheduled_services.service_address_line2',
+      'scheduled_services.service_address_city',
+      'scheduled_services.service_address_state',
+      'scheduled_services.service_address_zip',
+      'cp.address_line1 as property_address_line1',
+      'cp.address_line2 as property_address_line2',
+      'cp.city as property_city',
+      'cp.state as property_state',
+      'cp.zip as property_zip',
+      'c.address_line1 as customer_address_line1',
+      'c.address_line2 as customer_address_line2',
+      'c.city as customer_city',
+      'c.state as customer_state',
+      'c.zip as customer_zip',
+    );
+}
+
+async function agreementOf(svc) {
+  const completionProfile = await resolveCompletionProfileForScheduledService(svc).catch(() => null);
+  return require('../services/pending-visit-agreement').loadVisitAgreementStatus(svc, { db, completionProfile });
+}
+
 // GET /api/admin/dispatch/:serviceId/agreement-status — pre-visit check for unsigned
 // or missing written agreements (e.g. Bora-Care / WDO wood treatment contracts per
 // FL Rule 5E-14.105). Techs read only their own assigned visit in scope; admins read
 // any visit. Never blocks job completion or billing.
 router.get('/:serviceId/agreement-status', async (req, res, next) => {
   try {
-    const svc = await db('scheduled_services')
-      .leftJoin('customer_properties as cp', 'cp.id', 'scheduled_services.property_id')
-      .leftJoin('customers as c', 'c.id', 'scheduled_services.customer_id')
-      .where('scheduled_services.id', req.params.serviceId)
-      .first(
-        'scheduled_services.id',
-        'scheduled_services.customer_id',
-        'scheduled_services.technician_id',
-        'scheduled_services.service_type',
-        'scheduled_services.service_key_snapshot',
-        'scheduled_services.source_estimate_id',
-        'scheduled_services.status',
-        'scheduled_services.scheduled_date',
-        'scheduled_services.property_id',
-        'scheduled_services.service_address_line1',
-        'scheduled_services.service_address_line2',
-        'scheduled_services.service_address_city',
-        'scheduled_services.service_address_state',
-        'scheduled_services.service_address_zip',
-        'cp.address_line1 as property_address_line1',
-        'cp.address_line2 as property_address_line2',
-        'cp.city as property_city',
-        'cp.state as property_state',
-        'cp.zip as property_zip',
-        'c.address_line1 as customer_address_line1',
-        'c.address_line2 as customer_address_line2',
-        'c.city as customer_city',
-        'c.state as customer_state',
-        'c.zip as customer_zip',
-      );
+    const svc = await visitForAgreement(req.params.serviceId);
     if (!svc) return res.status(404).json({ error: 'Service not found' });
     const ownershipError = completionOwnershipError({
       role: req.techRole,
@@ -980,25 +999,30 @@ router.get('/:serviceId/agreement-status', async (req, res, next) => {
     if (!technicianVisitRowInScope(req, svc)) {
       return res.status(403).json({ error: 'Not assigned to this service', code: 'service_not_assigned' });
     }
-    const completionProfile = await resolveCompletionProfileForScheduledService(svc).catch(() => null);
-    const result = await require('../services/pending-visit-agreement').loadVisitAgreementStatus(svc, {
-      db,
-      completionProfile,
-    });
-    res.json(result);
+    res.json(await agreementOf(svc));
   } catch (err) { next(err); }
 });
 
-// POST /api/admin/dispatch/:serviceId/agreement-resend — admin-only 1-tap resend of an
-// open unsigned agreement signing link for a scheduled visit (matches card-request auth).
-router.post('/:serviceId/agreement-resend', requireAdmin, async (req, res, next) => {
+// A technician resends only an agreement their own visit shows, one tap at a time. The visit stays locked until the email has gone,
+// so it cannot be given to somebody else in between.
+const resendTheirs = (req, contractId, send) => db.transaction(async (trx) => {
+  const { rows: [turn] } = await trx.raw("SELECT pg_try_advisory_xact_lock(hashtext('agreement_resend'), hashtext(?)) AS mine", [String(contractId)]);
+  if (!turn.mine) return { ok: false, status: 409, error: 'This agreement is being sent right now.' };
+  await trx('scheduled_services').where({ id: req.params.serviceId }).forNoKeyUpdate().noWait().first('id').catch(visitBusy);
+  const svc = await visitForAgreement(req.params.serviceId);
+  assertStillTheirVisit(req, svc);
+  const { contracts } = await agreementOf(svc);
+  if (!contracts.some(({ id, canResend }) => canResend && id === contractId)) return { ok: false, status: 404, error: 'Agreement not found for this visit' };
+  return send();
+});
+
+// POST /api/admin/dispatch/:serviceId/agreement-resend — 1-tap resend of an open unsigned agreement signing link for a
+// scheduled visit: the office, or the visit's own technician for an agreement this visit shows.
+router.post('/:serviceId/agreement-resend', async (req, res, next) => {
   try {
-    const result = await require('../services/pending-visit-agreement').resendVisitAgreementEmail({
-      serviceId: req.params.serviceId,
-      contractId: req.body?.contractId,
-      req,
-      db,
-    });
+    const contractId = req.body?.contractId;
+    const send = () => require('../services/pending-visit-agreement').resendVisitAgreementEmail({ serviceId: req.params.serviceId, contractId, req, db });
+    const result = await (isTechnicianRequest(req) ? resendTheirs(req, contractId, send) : send());
     if (!result.ok) return res.status(result.status).json({ ok: false, error: result.error, code: result.code });
     res.json({ ok: true, sentTo: result.sentTo });
   } catch (err) {
@@ -1425,7 +1449,7 @@ router.get('/:serviceId/property-map', async (req, res, next) => {
 // GET /api/admin/dispatch/customers/:customerId/property-map — same payload,
 // customer-scoped, for the office desk-backfill flow (Customer 360 / job
 // sheet), where there is no in-flight completion to hang a serviceId on.
-router.get('/customers/:customerId/property-map', requireAdmin, async (req, res, next) => {
+router.get('/customers/:customerId/property-map', ownCustomerOnly, async (req, res, next) => {
   try {
     const customer = await db('customers')
       .where({ id: req.params.customerId })
@@ -1434,20 +1458,28 @@ router.get('/customers/:customerId/property-map', requireAdmin, async (req, res,
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
     // Same Number(null)=0 trap as the service-scoped handler above.
     const payload = await buildPropertyMapPayload(customer.id, coordOrNaN(customer.latitude), coordOrNaN(customer.longitude));
-    return res.json(await require('../services/station-plan').withStationPhotos(payload));
+    return res.json(await mapForCaller(req, customer.id, await require('../services/station-plan').withStationPhotos(payload)));
   } catch (err) { next(err); }
 });
 
 // GET /api/admin/dispatch/customers/:customerId/property-outlines — optional
 // Customer 360 desktop view of a property's hand-saved Pest/Lawn/Mosquito
 // outlines plus the target visit for opening TechTreatmentZoneModal (0 migrations).
-router.get('/customers/:customerId/property-outlines', requireAdmin, async (req, res, next) => {
+router.get('/customers/:customerId/property-outlines', ownCustomerOnly, async (req, res, next) => {
   try {
     const payload = await require('../services/customer-property-outlines').loadCustomerPropertyOutlines(
       req.params.customerId,
-      { knex: db },
+      { knex: db, visitScope: (query) => technicianCurrentVisitFilter(req, query) },
     );
     if (!payload) return res.status(404).json({ error: 'Customer not found' });
+    // An outline drawn on a colleague's visit: a technician sees that it is saved, not the visit or its picture. A picture's
+    // address names the visit it was drawn on, also when the outline was copied to a later visit.
+    const outlines = payload.items.map((item) => item.outline).filter(Boolean);
+    const named = outlines.flatMap((outline) => [outline.scheduledServiceId, ...(outline.snapshotUrl?.match(/[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}(?=\/)/gi) || [])]);
+    const own = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ customer_id: req.params.customerId }).whereIn('scheduled_services.id', named)).pluck('scheduled_services.id');
+    const theirs = isTechnicianRequest(req) ? outlines : [];
+    for (const outline of theirs) if (!own.some((id) => outline.snapshotUrl?.includes(`/${id}/`))) outline.snapshotUrl = null;
+    for (const outline of theirs) if (!own.includes(outline.scheduledServiceId)) { delete outline.scheduledServiceId; delete outline.serviceDate; }
     return res.json(payload);
   } catch (err) { next(err); }
 });
@@ -1458,11 +1490,9 @@ router.get('/customers/:customerId/property-outlines', requireAdmin, async (req,
 // existed). Reuses the completion upsert so there is exactly one write path
 // for zone shapes; unlike the completion's post-commit fail-soft sync, this
 // IS the primary action, so it runs in its own transaction and fails loudly.
-router.put('/customers/:customerId/property-zones', requireAdmin, async (req, res, next) => {
+router.put('/customers/:customerId/property-zones', ownCustomerOnly, savedMapNames, async (req, res, next) => {
   try {
-    const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
-    if (!customer) return res.status(404).json({ error: 'Customer not found' });
-
+    const { customerId } = req.params;
     const zoneShapes = req.body?.zoneShapes;
     if (!Array.isArray(zoneShapes) || !zoneShapes.length) {
       return res.status(400).json({ error: 'zoneShapes must be a non-empty array', code: 'zone_shapes_invalid' });
@@ -1498,7 +1528,7 @@ router.put('/customers/:customerId/property-zones', requireAdmin, async (req, re
     }
 
     const existingZones = await db('property_zones')
-      .where({ customer_id: customer.id, is_active: true })
+      .where({ customer_id: customerId, is_active: true })
       .select('label', 'geometry_image', 'service_lines');
 
     // A shape for a label with no existing row CREATES that row — without a
@@ -1530,12 +1560,14 @@ router.put('/customers/:customerId/property-zones', requireAdmin, async (req, re
       });
     }
 
-    const summary = await db.transaction((trx) => PropertyZones.upsertZonesForCompletion(trx, {
-      customerId: customer.id,
-      serviceLine,
-      areaLabels: [],
-      zoneShapes,
-    }));
+    const summary = await db.transaction(async (trx) => await lockOwnCustomer(trx, req, customerId)
+      && PropertyZones.upsertZonesForCompletion(trx, {
+        customerId,
+        serviceLine,
+        areaLabels: [],
+        zoneShapes,
+      }));
+    if (!summary) return res.status(404).json({ error: 'Customer not found' });
     return res.json({ ok: true, summary });
   } catch (err) { next(err); }
 });
@@ -1548,12 +1580,12 @@ router.put('/customers/:customerId/property-zones', requireAdmin, async (req, re
 // here (no visit to hang a check on); unlike the completion's post-commit
 // fail-soft sync this IS the primary action, so it runs in its own
 // transaction and fails loudly.
-router.put('/customers/:customerId/termite-stations', requireAdmin, async (req, res, next) => {
+router.put('/customers/:customerId/termite-stations', ownCustomerOnly, savedMapNames, async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.customerId }).select('id').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
 
-    const summary = await saveStationMap(db, { customerId: customer.id, body: req.body });
+    const summary = await saveStationMap(db, { customerId: customer.id, body: req.body, mayWrite: (trx) => lockOwnCustomer(trx, req, customer.id) });
     return res.json({ ok: true, summary });
   } catch (err) {
     if (sendStationMapRefusal(res, err)) return undefined;
@@ -2020,7 +2052,8 @@ router.patch('/:serviceId/note', async (req, res, next) => {
 // PATCH /api/admin/dispatch/:serviceId/time-on-site — after-the-fact
 // correction of a completed visit's recorded duration (forgotten-closeout
 // fix, second leg: the visit already closed out with the inflated timer).
-// ADMIN-ONLY. A pure data correction by design: no status transition, no
+// The office, or the visit's own technician, whose save leaves the job timer
+// (and so the timesheet) alone. A pure data correction by design: no status transition, no
 // markComplete, and NO customer communications of any kind — the visit's
 // comms already fired (or were suppressed) at its real completion.
 //
@@ -2045,7 +2078,7 @@ router.patch('/:serviceId/note', async (req, res, next) => {
 // activity_log audit entry — both best-effort, never failing the edit.
 // Known scope-out: estimate-actuals only re-reconciles rows inside its
 // 7-day nightly rescan window.
-router.patch('/:serviceId/time-on-site', requireAdmin, async (req, res, next) => {
+router.patch('/:serviceId/time-on-site', async (req, res, next) => {
   try {
     const svc = await db('scheduled_services').where({ id: req.params.serviceId }).first();
     if (!svc) return res.status(404).json({ error: 'Service not found' });
@@ -2099,8 +2132,8 @@ router.patch('/:serviceId/time-on-site', requireAdmin, async (req, res, next) =>
         .whereNot('status', 'voided')
         .select('id', 'clock_in', 'clock_out', 'duration_minutes', 'status', 'updated_at');
       previousMinutes = positiveNumber(lockedSvc?.service_time_minutes)
-        || positiveNumber(lockedSvc?.actual_duration_minutes)
-        || null;
+        || positiveNumber(lockedSvc?.actual_duration_minutes) || null;
+      assertStillTheirVisit(req, lockedSvc);
       // Record resolution runs UNDER the same row lock (codex P2 #3152
       // round 13): the status-route-first flow leaves the visit completed
       // while a later /complete finalization creates its service_records
@@ -2268,7 +2301,8 @@ router.patch('/:serviceId/time-on-site', requireAdmin, async (req, res, next) =>
     // pending for re-approval; an approved/immutable week or an ambiguous
     // shape is SURFACED in the response instead of forced — the client
     // warns that the timer needs a separate Timesheets correction.
-    const { corrected: timeEntryCorrected, blocked: timeEntryCorrectionBlocked } = await syncLinkedJobTimer({
+    // A technician's correction never reaches their own timesheet: paid time is the office's to change.
+    const { corrected: timeEntryCorrected, blocked: timeEntryCorrectionBlocked } = isTechnicianRequest(req) ? {} : await syncLinkedJobTimer({
       serviceId: svc.id,
       minutes: plan.minutes,
       committedSeq: committedCorrectionSeq,
@@ -2348,7 +2382,7 @@ router.get('/:serviceId/reentry-defaults', async (req, res, next) => {
 // STORED advisory values are returned raw (not scope-normalized) because
 // this is the edit surface — the admin corrects what is persisted, and the
 // display surfaces keep making their own normalization call.
-router.get('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
+router.get('/:serviceId/reentry', async (req, res, next) => {
   try {
     const svc = await db('scheduled_services').where({ id: req.params.serviceId }).first();
     if (!svc) return res.status(404).json({ error: 'Service not found' });
@@ -2408,7 +2442,8 @@ router.get('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
 
 // PATCH /api/admin/dispatch/:serviceId/reentry — after-the-fact correction
 // of a completed visit's re-entry windows (interior/exterior dry-down
-// minutes on the report and its Re-Entry card). ADMIN-ONLY, and a pure data
+// minutes on the report and its Re-Entry card). The office, or the visit's own
+// technician, and a pure data
 // correction like the time-on-site edit above: no status transition, no
 // markComplete, and NO customer communications — the completion comms
 // already fired with the advisory as it stood.
@@ -2440,7 +2475,7 @@ router.get('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
 // record resolution runs under the scheduled_services row lock so an
 // in-flight completion finalization's fresh record is seen (same reasoning
 // as the time-on-site edit). No job-costing leg — re-entry never prices.
-router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
+router.patch('/:serviceId/reentry', async (req, res, next) => {
   try {
     const svc = await db('scheduled_services').where({ id: req.params.serviceId }).first();
     if (!svc) return res.status(404).json({ error: 'Service not found' });
@@ -2464,6 +2499,7 @@ router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
       // creating this visit's service_records row inside its own
       // transaction, and with a concurrent re-entry correction.
       const lockedSvc = await trx('scheduled_services').where({ id: svc.id }).forUpdate().first();
+      assertStillTheirVisit(req, lockedSvc);
       const { record, viaFk, ambiguous } = await require('../services/job-costing')
         .resolveServiceRecord(trx, lockedSvc || svc, serviceRecordCols);
       if (ambiguous) {
@@ -2527,7 +2563,9 @@ router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
       // REI). The service_products read has no soft-catch on purpose: a
       // lookup failure 500s and the admin retries, rather than skipping a
       // safety floor.
-      if (plan.exterior !== undefined) {
+      // A technician's inside minutes keep the label's floor too, as at completion (complete-scheduled-service.js).
+      const floored = { Exterior: plan.exterior, ...(isTechnicianRequest(req) ? { Interior: plan.interior } : {}) };
+      if (Object.values(floored).some((minutes) => minutes !== undefined)) {
         // Inline STRICT resolution, not productReentryFloor: the
         // helper's .catch(() => []) posture and its filter(Boolean) both
         // fail OPEN — a catalog lookup failure or a deleted product
@@ -2548,7 +2586,7 @@ router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
           outcome = {
             status: 409,
             body: {
-              error: 'A product applied on this visit no longer resolves to the catalog, so its label re-entry interval can\'t be verified — the exterior window is not editable here',
+              error: 'A product applied on this visit no longer resolves to the catalog, so its label re-entry interval can\'t be verified — the re-entry window is not editable here',
               code: 'reentry_rei_unverifiable',
             },
           };
@@ -2558,19 +2596,13 @@ router.patch('/:serviceId/reentry', requireAdmin, async (req, res, next) => {
         // REI ("until dry") — that's a real answer, not a verification
         // failure; only finite intervals floor, most restrictive wins
         // (same rule as the completion path's productReentryFloor).
-        let productFloor = null;
-        for (const row of catalogRows) {
-          const hours = Number(row.rei_hours);
-          if (Number.isFinite(hours) && hours >= 0) {
-            const minutes = Math.round(hours * 60);
-            if (productFloor == null || minutes > productFloor) productFloor = minutes;
-          }
-        }
-        if (productFloor != null && plan.exterior < productFloor) {
+        const productFloor = Math.max(0, ...catalogRows.map((row) => Math.round(Number(row.rei_hours) * 60)).filter(Number.isFinite));
+        const under = Object.keys(floored).find((side) => floored[side] < productFloor);
+        if (under) {
           outcome = {
             status: 400,
             body: {
-              error: `Exterior re-entry can't be below ${productFloor} minutes — a product applied on this visit carries that label re-entry interval`,
+              error: `${under} re-entry can't be below ${productFloor} minutes — a product applied on this visit carries that label re-entry interval`,
               code: 'reentry_below_product_rei',
               productReiMinutes: productFloor,
             },
@@ -2793,6 +2825,24 @@ router.get('/:serviceId/card-hold', requireVisitCancel, async (req, res, next) =
     // other caller of this preview gets the answer it always got, and pays for no skip check.
     res.json(req.query.skip === '1' ? { ...preview, skip: await skipPreviewForCancelWindow(req) } : preview);
   } catch (err) { next(err); }
+});
+// The jobs linked with this visit that the cancel window may offer to cancel with it: { together } or { together: null }.
+router.get('/:serviceId/cancel-together', requireVisitCancel, async (req, res, next) => {
+  try {
+    res.json({ together: await require('../services/linked-visits-cancel').cancelOffer(req, req.params.serviceId) });
+  } catch (err) { next(err); }
+});
+// "Cancel both": this visit and the jobs linked with it that day, all or none. Body: { stamp } from the GET, notifyCustomer,
+// waiveFeeFor (the fee visits whose fee is waived), notes. 409 jobs_changed when they are no longer the jobs shown.
+router.post('/:serviceId/cancel-together', requireVisitCancel, async (req, res, next) => {
+  try {
+    const { stamp, notifyCustomer, notes, waiveFeeFor } = req.body || {};
+    const done = await require('../services/linked-visits-cancel').cancelTogether(req, req.params.serviceId, { stamp, notifyCustomer, notes, waiveFeeFor });
+    res.json({ success: true, cancelledCount: done.ids.length, cancelledIds: done.ids, ...done.notice });
+  } catch (err) {
+    if (err.code === 'jobs_changed') return res.status(409).json({ error: err.message, code: err.code });
+    return next(err);
+  }
 });
 // The cancel window's "Skip this visit" choice (visit-skip.js): whether this visit may be skipped, the plan's next
 // visit and, for a lawn plan on rounds, the round the skip drops. Best-effort: a failed check answers null, the
@@ -4132,13 +4182,23 @@ function stripCatalogOwnerPricing(row) {
   return out;
 }
 
-// GET /api/admin/dispatch/products/catalog
+// What the visit and project forms read of a product (products-catalog-form-fields.test.js follows their code). The label texts, prices and
+// review columns are two thirds of a row and no form shows them: a technician on a weak signal should not wait for them.
+const FORM_CATALOG_FIELDS = [
+  'id', 'name', 'display_name', 'category', 'subcategory', 'active', 'active_ingredient', 'product_type', 'formulation', 'epa_reg_number',
+  'moa_group', 'irac_group', 'frac_group', 'hrac_group', 'hrac_group_secondary', 'analysis_n', 'analysis_p',
+  'default_rate', 'default_unit', 'rate_unit', 'default_rate_per_1000', 'max_label_rate_per_1000', 'application_method',
+  'use_site_rates', 'target_pests', 'service_lines', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold', 'unit_weight_oz',
+];
+
+// GET /api/admin/dispatch/products/catalog (?fields=form: only FORM_CATALOG_FIELDS of each product; else the whole row)
 router.get('/products/catalog', async (req, res, next) => {
   try {
     const products = await db('products_catalog')
       .where({ active: true, tech_selectable: true })
       .orderBy('category')
-      .orderBy('name');
+      .orderBy('name')
+      .select(req.query.fields === 'form' ? FORM_CATALOG_FIELDS : '*');
     const isAdminRequest = req.techRole === 'admin';
     const shown = isAdminRequest ? products : (await closeoutStock(req, { products })).products.map(stripCatalogOwnerPricing);
     res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) })) });
@@ -7729,6 +7789,33 @@ router.post('/:serviceId/reschedule', async (req, res, next) => {
   }
 });
 
+// The jobs linked with this visit that a move window may offer to move with it: { together } or { together: null }.
+router.get('/:serviceId/move-together', async (req, res, next) => {
+  try {
+    if (await techMoveRefusal(req)) return res.json({ together: null });
+    return res.json({ together: await require('../services/linked-visits-move').moveOffer(req, req.params.serviceId) });
+  } catch (err) { return next(err); }
+});
+// "Move both": this visit and the jobs linked with it that day, all or none. Body: { stamp } from the GET, newDate, newWindow
+// ({ start } or "HH:MM-HH:MM"), notifyCustomer, reasonCode, the lock choice and, from a drag onto another lane, technicianId for
+// every job the opened one's technician has. 409 with the reason when nothing moved.
+router.post('/:serviceId/move-together', async (req, res, next) => {
+  try {
+    const refusal = await techMoveRefusal(req);
+    if (refusal) return res.status(refusal.status).json(refusal.payload);
+    const newDate = validScheduleDate(req.body?.newDate);
+    if (!newDate || pastRescheduleDateError(req.body.newDate)) return res.status(400).json({ error: 'Pick a current or future date.' });
+    const { stamp, newWindow, notifyCustomer, reasonCode, technicianId, ...body } = req.body;
+    const done = await require('../services/linked-visits-move').moveTogether(req, req.params.serviceId, {
+      stamp, newDate, newWindow: { start: parseRawWindowBounds(newWindow).windowStart }, notifyCustomer, reasonCode, technicianId, body,
+    });
+    return res.json({ success: true, ...done });
+  } catch (err) {
+    if (err?.statusCode) return res.status(err.statusCode).json({ error: err.message, ...(err.code ? { code: err.code } : {}) });
+    return next(err);
+  }
+});
+
 // GET /api/admin/dispatch/weather/tomorrow
 // Office only (audit A1 / P1-9): lists every visit booked tomorrow with
 // customer name, phone, and tier — no technician screen calls it.
@@ -8683,6 +8770,8 @@ module.exports.mergeCardHoldPreviews = mergeCardHoldPreviews;
 module.exports.cancelServiceFromBar = cancelServiceFromBar;
 module.exports.applySeriesMoveEffects = applySeriesMoveEffects;
 module.exports.syncRescheduleReminder = syncRescheduleReminder;
+module.exports.broadcastVisitMove = broadcastVisitMove;
+module.exports.recordBadPairOverrideIfNeeded = recordBadPairOverrideIfNeeded;
 module.exports.reconcileSeriesMoveEffects = reconcileSeriesMoveEffects;
 module.exports.rearmRescheduleReminderWindows = rearmRescheduleReminderWindows;
 // Test surface for the reminder-time normalization (series-move incident).
@@ -8690,6 +8779,7 @@ module.exports.normalizeHHMM = normalizeHHMM;
 module.exports.rescheduleReminderTime = rescheduleReminderTime;
 module.exports.planVisitMoveForStaff = planVisitMoveForStaff;
 module.exports.runPlannedVisitMove = runPlannedVisitMove;
+module.exports.applyVisitMoveEffects = applyVisitMoveEffects;
 module.exports.quickMoveReply = quickMoveReply;
 module.exports._test = {
   pastRescheduleDateError,

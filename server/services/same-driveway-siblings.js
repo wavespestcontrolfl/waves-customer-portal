@@ -6,8 +6,9 @@
  * track-transitions writers with SMS suppressed so stale-attempt repair, holds,
  * CAS fences, and job_status_history stay single-source-of-truth.
  *
- * Jobs LINKED in the Same-day jobs box (linked-day-jobs.js) at that one property follow each other at any hour and from
- * every signal: GPS, a time clock start, an office or technician tap (owner 2026-12-30, "one arrival should mark both").
+ * Which jobs go together is linked-visit.js's answer (built on isSameDrivewayPair below): one arrival marks the whole visit at
+ * that one property, from every signal: GPS, a time clock start, an office or technician tap (owner 2026-12-30, "one arrival
+ * should mark both"), and never a job the office unlinked.
  */
 const defaultDb = require('../models/db');
 const logger = require('./logger');
@@ -128,29 +129,39 @@ async function quietEnRoute(conn, primaryRow, rows, needsProof) {
 async function notUnlinked(conn, primaryRow, rows) {
   if (!rows.length) return rows;
   const apart = await conn('linked_day_choices').whereIn('scheduled_service_id', [primaryRow.id, ...rows.map((row) => row.id)])
-    .where({ service_date: dateOnlyStr(primaryRow.scheduled_date), linked: false }).pluck('scheduled_service_id');
+    .where({ unlinked: true }).pluck('scheduled_service_id');
   return apart.includes(primaryRow.id) ? [] : rows.filter((row) => !apart.includes(row.id));
 }
 
-// The open jobs that go with `primaryRow`: those linked with it, and those in its driveway bucket. The bucket is for a
-// technician's own tap and for any arrival (owner 2026-12-30: annual prepay jobs never link). `linkedOnly` is every other
-// signal: its En route marks linked jobs alone, and its arrival leaves out what the office unlinked. On a failed read a
-// tapped arrival keeps to the bucket and everything else marks nobody.
+// The rows of `open` that are one visit with `primaryRow` (linked-visit.js).
+async function sameVisit(conn, primaryRow, open) {
+  const [day] = await require('./linked-day-jobs').loadDays(conn, [dateOnlyStr(primaryRow.scheduled_date)], primaryRow.customer_id);
+  const visit = require('./linked-visit').visitWith(day, primaryRow.id);
+  return open.filter((row) => visit?.has(String(row.id)));
+}
+
+// The open jobs that go with `primaryRow`: its visit, for a technician's own tap and for any arrival. `linkedOnly` is every
+// other signal: its En route marks only the jobs that share its invoice. When the links cannot be read, a tapped arrival
+// keeps to the jobs booked close by that nobody unlinked, and everything else marks nobody. Linking switched off: those jobs.
 async function openSiblings(conn, primaryRow, statuses, { linkedOnly = false, needsProof = false } = {}) {
   const rows = await loadSameHomeRows(conn, primaryRow, { excludeHeld: true });
   const enRoute = statuses === EN_ROUTE_OPEN_STATUSES;
-  const bucket = linkedOnly && enRoute ? [] : bucketSiblingsOf(primaryRow, rows, statuses);
   const open = rows.filter((row) => String(row.id) !== String(primaryRow.id) && statuses.includes(row.status));
   if (!open.length) return [];
+  const near = () => notUnlinked(conn, primaryRow, bucketSiblingsOf(primaryRow, rows, statuses));
   try {
-    const near = linkedOnly ? await notUnlinked(conn, primaryRow, bucket) : bucket;
+    if (!require('./linked-day-jobs').linkedJobsLive()) {
+      if (!enRoute) return await near();
+      return linkedOnly ? [] : await quietEnRoute(conn, primaryRow, await near(), needsProof);
+    }
+    const together = linkedOnly && enRoute ? [] : await sameVisit(conn, primaryRow, open);
+    if (!enRoute) return together;
     const linkedIds = await require('./linked-day-arrival').linkedIdsToWatch(conn, primaryRow.technician_id, primaryRow.id);
-    const linked = open.filter((row) => linkedIds.includes(row.id));
-    const goes = enRoute && linked.length ? await quietEnRoute(conn, primaryRow, linked, needsProof) : linked;
-    return open.filter((row) => (linked.includes(row) ? goes : near).includes(row));
+    const asked = open.filter((row) => linkedIds.includes(row.id) || together.includes(row));
+    return asked.length ? await quietEnRoute(conn, primaryRow, asked, needsProof) : asked;
   } catch (err) {
     logger.warn(`[same-driveway] linked jobs unreadable for ${primaryRow.id}: ${err.message}`);
-    return enRoute || linkedOnly ? [] : bucket;
+    return enRoute || linkedOnly ? [] : near();
   }
 }
 
@@ -312,6 +323,6 @@ async function applySameDrivewayCostShare(conn, svc, {
 
 module.exports = {
   MAX_DRIVEWAY_WINDOW_GAP_MIN, MAX_SHARED_ARRIVAL_DIFF_MS, dateOnlyStr, parseWindowMinutes,
-  isSameDrivewayPair, partitionSameDrivewayStops, partitionSharedArrivalGroups,
+  isSameDrivewayPair, shareRequiredIdentity, partitionSameDrivewayStops, partitionSharedArrivalGroups,
   syncSameDrivewaySiblings, linkedEnRouteSiblings, resolveSameDrivewayCostShare, applySameDrivewayCostShare,
 };

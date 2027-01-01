@@ -77,6 +77,22 @@ it("says which drilling tools are not bought yet, and not the patch we have", ()
   expect(section("Drill").getByText("Hole plugs, 9/16 in")).toBeInTheDocument();
   expect(section("Dig").getByText("B&G VersaGun kit, not bought yet")).toBeInTheDocument();
   expect(section("Drill").getByText("Concrete patch")).toBeInTheDocument();
+  expect(section("Drill").getByText("Drylok Fast Plug")).toBeInTheDocument();
+});
+
+it("says how to mix the cement, and only when there is concrete to drill", () => {
+  show();
+  expect(section("Safety").getByText("P100 respirator")).toBeInTheDocument();
+  expect(section("Drill").getByText("Mud pan")).toBeInTheDocument();
+  expect(section("Drill").getByText("Plastic putty knife, 3 in")).toBeInTheDocument();
+  tab("Treat");
+  expect(section("Cement").getByText(/3 parts Drylok to 1 part water/)).toBeInTheDocument();
+  cleanup();
+  show({ concreteFeet: 0 });
+  expect(screen.queryByText("P100 respirator")).toBeNull();
+  expect(screen.queryByText("Mud pan")).toBeNull();
+  tab("Treat");
+  expect(screen.queryByRole("region", { name: "Cement" })).toBeNull();
 });
 
 it("shows both parts when no estimate says the feet", () => {

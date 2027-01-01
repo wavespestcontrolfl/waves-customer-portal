@@ -12,6 +12,7 @@ router.param('id', (req, _res, next, id) => {
   next();
 });
 const db = require('../models/db');
+const { mapInTurns } = require('../utils/yield-to-loop');
 const { DELIVERY_CLAIM_NOT_LIVE_SQL, callSideBlockForEstimateData, callSideBlocksForEstimates, REPRICE_PENDING_ABSENT_SQL } = require('../utils/estimate-claim-sql');
 const smsTemplatesRouter = require('./admin-sms-templates');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
@@ -133,12 +134,7 @@ function estimateMatchesSentOnlyScope(estimate = {}) {
   return status === 'declined' && hasDeclinedDeliveryEvidence(estimate);
 }
 
-function isExtendEligibleRow(estimate = {}) {
-  return !estimate.archived_at
-    && !hasFixedBidValidity(estimate)
-    && ['sent', 'viewed', 'expired'].includes(estimate.status)
-    && (estimate.status !== 'expired' || Boolean(estimate.sent_at || estimate.viewed_at));
-}
+const { isExtendEligibleRow } = require('../services/estimate-extension');
 
 async function renderTemplate(templateKey, vars, context = {}) {
   try {
@@ -1837,7 +1833,10 @@ async function sendEstimateEmail({ estimate, firstName, viewUrl, idempotencyKey,
 // The former GET /:id/schedule-source staff carve-out had no UI caller outside
 // the admin-only Pipeline page and returned unscoped customer PII, pricing, and
 // the live estimate token.
-router.use(adminAuthenticate, requireAdmin);
+// A technician reaches six routes here, for an estimate of a customer on their route (owner 2026-12-30): the follow-up text and
+// its draft, extend, mark won, a loss with its reason, and deleting a draft (services/tech-estimate-actions.js).
+const techActions = require('../services/tech-estimate-actions');
+router.use(adminAuthenticate, techActions.estimateAccess);
 
 // Post-commit bell for a save whose engine recompute FAILED (validation audit
 // SEC-002; pre-push codex P1): the resolver fails open and reports the
@@ -4669,8 +4668,7 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
           : preAcceptData;
         if (rebuilt?.sendSnapshot && !rebuilt.sendSnapshot.pricingBundleError) raceBundle = rebuilt.sendSnapshot;
       } catch { /* no validated pre-delivery bundle */ }
-      const { sendSnapshot: stalePriorSnapshot, ...preAcceptSansSnapshot } = preAcceptData;
-      void stalePriorSnapshot;
+      const { sendSnapshot: _stalePriorSnapshot, ...preAcceptSansSnapshot } = preAcceptData;
       const auditRow = {
         ...estimate,
         status: estimate.viewed_at ? 'viewed' : 'sent',
@@ -4696,6 +4694,9 @@ async function sendEstimateNowInner(estimate, sendMethod, options, deliveryClaim
       failedChannels,
     };
   }
+
+  // What the customer really received replaces their older open estimate for the same address.
+  await require('../services/estimate-replace-on-send').replaceOlderOpenEstimates(estimate, { delivered: stampChannels.length > 0 });
 
   // Multi-property group publication: sending the anchor publishes its sibling
   // estimates too — the customer's ONE link renders every property, and each
@@ -5100,10 +5101,10 @@ function perApplicationLinesForRow(row, estData) {
 async function perApplicationByEstimateId(estimates, parsedDataById, callBlocks) {
   const out = new Map();
   const candidates = [];
-  for (const e of estimates) {
+  await mapInTurns(estimates, (e) => {
     const lines = perApplicationLinesForRow(e, parsedDataById.get(e.id));
     if (lines) candidates.push({ row: e, lines });
-  }
+  });
   if (!candidates.length) return out;
   let prepaidIds = new Set();
   try {
@@ -5211,7 +5212,7 @@ const noneOnFailedRead = (what) => (err) => {
 // GET /api/admin/estimates — list
 router.get('/', async (req, res, next) => {
   try {
-    const { status, search, source, page = 1, limit = 50, archived: archivedRaw } = req.query;
+    const { status, search, source, page = 1, limit = 50, archived: archivedRaw, list } = req.query;
     const includePricingRisk = ['1', 'true', 'yes'].includes(String(req.query.pricingRisk || '').toLowerCase());
     const sentOnly = ['1', 'true', 'yes'].includes(String(req.query.sentOnly || req.query.sent_only || '').toLowerCase());
     // archived=only → archived-only view. archived=all → include both.
@@ -5224,7 +5225,7 @@ router.get('/', async (req, res, next) => {
 
     let query = estimateListQuery(db, {
       status,
-      sentOnly,
+      sentOnly, quotes: list === 'quotes',
       sources: source ? source.split(',') : null,
       archived,
     });
@@ -5283,7 +5284,7 @@ router.get('/', async (req, res, next) => {
       (async () => {
         if (!includePricingRisk || !estimates.length) return;
         try {
-          const batch = await buildEstimatePricingRiskBatch(estimates);
+          const batch = await buildEstimatePricingRiskBatch(list === 'quotes' ? estimates.filter((e) => !e.archived_at) : estimates); // Quotes shows no risk on an archived win
           for (const [id, risk] of batch.entries()) pricingRiskById.set(id, risk);
         } catch (err) {
           for (const estimate of estimates) {
@@ -6624,6 +6625,8 @@ router.post('/:id/unarchive', async (req, res, next) => {
       .update({
         archived_at: null,
         updated_at: db.fn.now(),
+        // Restoring a replaced estimate: its link opens it again, not the replacement.
+        estimate_data: db.raw('estimate_data - ?', [require('../services/estimate-replace-on-send').MARKER]),
         // A LIVE (sent/viewed) row can only have gotten its disposition from
         // the archive action — reviving the courtship un-classifies it, or a
         // later expiry would COALESCE-preserve a stale "archived" loss
@@ -6815,7 +6818,7 @@ router.post('/:id/follow-up', async (req, res, next) => {
       });
     if (!msg) return res.status(422).json({ error: 'SMS template estimate_followup_unviewed is missing or inactive' });
 
-    const smsResult = await sendCustomerMessage({
+    const smsResult = await techActions.sendInTurn(req, estimate, (checks) => sendCustomerMessage({
       to: estimate.customer_phone,
       body: msg,
       channel: 'sms',
@@ -6831,7 +6834,8 @@ router.post('/:id/follow-up', async (req, res, next) => {
       },
       entryPoint: 'admin_estimate_follow_up',
       metadata: { original_message_type: 'estimate_followup_manual' },
-    });
+      ...checks,
+    }));
     if (!smsResult.sent) {
       return res.status(422).json({ error: smsResult.reason || smsResult.code || 'SMS send blocked/failed' });
     }
@@ -7074,8 +7078,8 @@ router.post('/:id/send-booking-link', async (req, res, next) => {
 // Send SMS by default; pass { silent: true } to skip the customer text.
 // Core (expiry anchoring, status revival, nudge re-arm, estimate_extended
 // SMS) lives in services/estimate-extension.js, shared with the public
-// expired-screen auto-grant — behavior here is 1:1 with the pre-extraction
-// inline version, including the 422-after-write template quirk.
+// expired-screen auto-grant. The extension stands whatever became of the text
+// and email: `sms` and `email` say what went out.
 router.post('/:id/extend', async (req, res, next) => {
   try {
     const estimate = await db('estimates').where({ id: req.params.id }).first();
@@ -7090,11 +7094,9 @@ router.post('/:id/extend', async (req, res, next) => {
       entryPoint: 'admin_estimate_extend',
       workflow: 'admin_estimate_extend',
       smsMetadata: { original_message_type: 'estimate_extended_manual' },
+      beforeWrite: (trx, at) => techActions.fenceExtension(trx, req, estimate, at),
     });
-    if (smsResult.reason === 'template_missing') {
-      return res.status(422).json({ error: 'SMS template estimate_extended is missing or inactive' });
-    }
-
+    await techActions.settleExtension(req, estimate, { smsResult, emailResult });
     res.json({
       success: true,
       expires_at: newExpiry.toISOString(),
@@ -7104,7 +7106,7 @@ router.post('/:id/extend', async (req, res, next) => {
       email: { sent: !!emailResult?.sent, reason: emailResult?.reason || null },
     });
   } catch (err) {
-    if (err.statusCode === 400 || err.statusCode === 409) {
+    if ([400, 404, 409].includes(err.statusCode)) {
       return res.status(err.statusCode).json({ error: err.message });
     }
     next(err);
@@ -7158,10 +7160,13 @@ async function markAcceptedHandler(req, res, next) {
       // switch the accept into a dry run.
       ...(req.acceptExpected && typeof req.acceptExpected === 'object' ? { expected: req.acceptExpected } : {}),
       ...(req.acceptDryRun === true ? { dryRun: true } : {}),
+      ...techActions.winOnRoute(req),
     });
     if (result.dryRun) return res.json({ success: true, ...result });
     clearRouteCacheForRequest(req, ['/admin/dashboard']);
-    res.json({ success: true, ...result });
+    await techActions.bellForWin(req, result);
+    void require('../services/call-booking-prep').sendPrepForStaffAccept(result);
+    res.json(techActions.winForCaller(req, result));
   } catch (err) {
     // err.code rides along (same shape as POST /:id/send): the converter's
     // fail-closed pricing refusals (PER_APPLICATION_ADD_ON_UNPRICED,
@@ -7399,21 +7404,20 @@ router.patch('/:id', async (req, res, next) => {
       );
     }
     const updatedCount = changesDeliveryOptions ? await db.transaction(async (trx) => {
-      // Published siblings stay sent/viewed during a group handoff. Use the
-      // same group-then-row lock and in-flight guard as a full revision.
+      // Published siblings stay sent/viewed during a group handoff: a full revision's group-then-row lock and in-flight guard.
       await lockScheduledGroupGuardGroups(trx, estimate);
       const locked = await trx('estimates').where({ id: estimate.id }).forUpdate().first();
       if (!locked || estimateEditVersion(locked) !== estimateEditVersion(estimate)) return 0;
       await assertNoRevisionDuringGroupSend(trx, locked);
       return updateQuery.transacting(trx).update(updates);
-    }) : await updateQuery.update(updates);
+    }) : await techActions.saveEdit(req, estimate, (trx) => (trx ? updateQuery.transacting(trx) : updateQuery).update(updates));
     if (!updatedCount) {
       return res.status(409).json({ error: 'Estimate changed while you were editing. Refresh and retry.' });
     }
     logger.info(`[estimates] Updated estimate ${req.params.id}: ${JSON.stringify(Object.keys(updates))}`);
     res.json({ success: true });
   } catch (err) {
-    if (err.statusCode === 409) return res.status(409).json({ error: err.message });
+    if ([404, 409].includes(err.statusCode)) return res.status(err.statusCode).json({ error: err.message });
     next(err);
   }
 });
@@ -7424,7 +7428,7 @@ function draftDeleteError(statusCode, message) {
   return err;
 }
 
-async function deleteDraftEstimateInTransaction(trx, estimateId) {
+async function deleteDraftEstimateInTransaction(trx, estimateId, mayDelete) {
   // Lock one_tap_purchases BEFORE estimates — matching server/services/one-tap-purchase.js
   // confirmation lock order so concurrent delete vs confirm cannot deadlock.
   const lockedOneTapRows = await trx('one_tap_purchases')
@@ -7434,6 +7438,7 @@ async function deleteDraftEstimateInTransaction(trx, estimateId) {
     .select('id', 'status');
   const locked = await trx('estimates').where({ id: estimateId }).forUpdate().first();
   if (!locked) throw draftDeleteError(404, 'Estimate not found');
+  await mayDelete(locked);
   if (
     locked.status !== 'draft'
     || !estimateNeverIssued(locked)
@@ -7498,7 +7503,7 @@ router.delete('/:id', async (req, res, next) => {
     if (oneTapRows.some((r) => r.status === 'completed')) {
       return res.status(400).json({ error: 'This estimate carries a completed one-tap purchase and cannot be deleted.' });
     }
-    await db.transaction((trx) => deleteDraftEstimateInTransaction(trx, req.params.id));
+    await db.transaction((trx) => deleteDraftEstimateInTransaction(trx, req.params.id, (locked) => techActions.fenceOwnEstimate(trx, req, locked)));
     logger.info(`[estimates] Deleted estimate ${req.params.id}`);
     res.json({ success: true });
   } catch (err) {

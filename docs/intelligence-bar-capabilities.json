@@ -27,7 +27,7 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "DvumpRAGL6XvEdB62WKY5wpsU46OCRV8TcA2_y3WE60",
+      "reviewedFingerprint": "O5bBxx8U5aLo3LFnun6JRphXbyLDI1yzXWBGUexAzBk",
       "evidence": [
         "client/src/components/schedule/MobileAppointmentDetailSheet.cancel-scope.test.jsx",
         "client/src/components/schedule/ScheduleCustomerSidebar.test.jsx"
@@ -1697,7 +1697,7 @@
       "module": "CustomerRequestsPanel.jsx",
       "ui": {
         "file": "client/src/components/admin/CustomerRequestsPanel.jsx",
-        "line": 80,
+        "line": 127,
         "handler": "CustomerRequestsPanel"
       },
       "operation": {
@@ -1706,7 +1706,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "K0C8y3PN_ZvFScIU4L-t1DAHyjSsItb3fJlymiHKNtg",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "gJ9OWyvRzGRTBtwF4P_lGsMfE5u0lIKJxt83p3sSlHs",
+      "exception": {
+        "review": "docs/design/decisions/2026-12-30-technicians-see-the-customer-page.md; server/tests/tech-customer-page-postgres.test.js",
+        "reason": "Done on a customer's open request. The office's emails the customer, as before; a technician's asks for the quiet close, which emails nobody, and says when their screen last saw it change. No Intelligence Bar tool is granted."
+      }
     },
     {
       "id": "09af7242c12ff09c032ea2b5",
@@ -2201,7 +2206,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "ThJFKbGwyrtky7SulmIEZ9Wb0PEcY76JCmI3luc41NE",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "1ek0o82uxy8H0U2pDf1GtbrbI4lVYnjFmld3BrlUa2I",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing creates and edits invoices",
+        "reason": "The page reads the one invoice back. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "0c4451f81c767a401b568a4e",
@@ -3999,7 +4009,7 @@
       },
       "baselineFingerprint": "5o5i77Hl-fUZ6Av69DunDyduAdS0kybvDjt5RlHMU0A",
       "status": "partially_verified",
-      "reviewedFingerprint": "zEwBgR5OV7i0GFCjq_PkW0PKDncfCIMPzjYNx4dLWrM",
+      "reviewedFingerprint": "gvdUql-h3Xu-KEEqJreWJM6d6tnpeITU2A_4sDeG-h8",
       "tools": [
         "record_payment"
       ],
@@ -6580,8 +6590,12 @@
         "endpoint": "/admin/dispatch/products/catalog",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "lPzv7pZ2uK7lzN44EtE8-Qc8CyErurFWnrWu1a59m94",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YU0wpLmau6lgcHoZ0id0urfNJferXG-hzSkJNXIYXHY",
+      "exception": {
+        "review": "The project form reads the product list when it opens. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
+        "reason": "A read-only list for picking products in the form. No Intelligence Bar tool is added or claimed; the read stays unsupported in the count."
+      }
     },
     {
       "id": "2784c386498e3c89c4165478",
@@ -12990,13 +13004,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Ryuidb3yoU5yih4lwrJoyuFFVOSU-vlunn3Qx60aSeg",
+      "reviewedFingerprint": "CMOZY9JxA3kMpGWof9MeEr4vc9jqmTHHGdc94BVUmk0",
       "tools": [],
       "evidence": [
         "client/src/components/schedule/VisitProductCatalog.test.jsx"
       ],
       "exception": {
-        "review": "Visit forms request GET /admin/dispatch/products/catalog on open. The existing route returns active, technician-selectable products and strips owner pricing for non-admins. Closing the form cancels the read.",
+        "review": "Visit forms request GET /admin/dispatch/products/catalog on open. The existing route returns active, technician-selectable products and strips owner pricing for non-admins. Closing the form cancels the read. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
         "reason": "This moves an existing read into the form. No Intelligence Bar tool has demonstrated equivalent role-based catalog access."
       }
     },
@@ -16397,7 +16411,7 @@
       "permission": "requires_action_review",
       "approval": "requires_action_review",
       "inputsAndEffects": "requires_action_review",
-      "reviewedFingerprint": "BnOUaoaqpMi4aOiZHvVTr4Vce7HJj2NPaNPkHymLCYk",
+      "reviewedFingerprint": "-VcCVPyIjSjsLdVt443sFnsti9zHXw_8tNaIhaCwHFw",
       "exception": {
         "review": "docs/intelligence-bar-platform-implementation.md#transport-exceptions",
         "reason": "IB card transport: Show again re-proposes an expired, undecided card through the same server proposal path (fresh pins, new card) and never commits. Exposing it as a model tool would cross the confirmation boundary; the domain action stays its own census row."
@@ -18297,7 +18311,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "11q4pRORfbHLj-5gFJ6wyBpA5JdvnF7rPr5Qwho1NMI",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "i5zcj3C626DvZxxx172LJsDbyI9YQHWCq1uBDsUj-rI",
+      "exception": {
+        "review": "Owner 2026-12-30 (linked jobs): the day drag save. Since 2026-12-31 the same save goes through saveMove (linkedJobs.jsx): one job keeps this request, \"Move both\" uses move-together (2026-12-31-linked-jobs-move-together.json).",
+        "reason": "Dragging a block is a screen gesture. The bar moves visits with its own schedule tools (move_stops_to_day, with customer_asked_time)."
+      }
     },
     {
       "id": "6d7deda025a7a2867cef0480",
@@ -18349,8 +18368,12 @@
         "endpoint": "/admin/dispatch/products/catalog",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "_XvZXSqSNkBZWIwzAnyONi0Z_KxgpLSwECzIkkXY3Cw",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "unLuAiiz70PZCsYVJAOj8DXH3_7emSx-tNqZKXvZAW4",
+      "exception": {
+        "review": "The project form reads the product list when it opens. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
+        "reason": "A read-only list for picking products in the form. No Intelligence Bar tool is added or claimed; the read stays unsupported in the count."
+      }
     },
     {
       "id": "6e12aedf3310e9edf763f9e0",
@@ -22857,9 +22880,9 @@
       },
       "baselineFingerprint": "4vVFIXGIA4a585dTBu5r_S1RU8O8aga6TwDdn1JFRow",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "ArivoJgvpslzkmY2wNrtnNfsf2kEISKOqo_gyZM_n7o",
+      "reviewedFingerprint": "i5zcj3C626DvZxxx172LJsDbyI9YQHWCq1uBDsUj-rI",
       "exception": {
-        "review": "Owner 2026-12-26 (simpler drag confirm): the month drag save now also sends the lock switch (customerAskedTime, and releaseStaffLock when Off on a staff-locked visit). Same route, same permission, same optional customer text.",
+        "review": "Owner 2026-12-26 (simpler drag confirm): the month drag save now also sends the lock switch (customerAskedTime, and releaseStaffLock when Off on a staff-locked visit). Same route, same permission, same optional customer text. Since 2026-12-31 the same save goes through saveMove (linkedJobs.jsx): one job keeps this request, \"Move both\" uses move-together (2026-12-31-linked-jobs-move-together.json).",
         "reason": "Dragging a block is a screen gesture. The bar moves visits with its own schedule tools (move_stops_to_day, with customer_asked_time); it has no staff-lock release, which stays on the Schedule screens."
       }
     },
@@ -24281,9 +24304,9 @@
       },
       "baselineFingerprint": "Fvf4Flgor2aCTSb9AcOgjbHN2k596eaNCwbccuH2-vk",
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "jU_06m7Vg7pJR-Sp2B2TCoyPScAq4-KHw56NHKa0C0E",
+      "reviewedFingerprint": "i5zcj3C626DvZxxx172LJsDbyI9YQHWCq1uBDsUj-rI",
       "exception": {
-        "review": "Owner 2026-12-26 (simpler drag confirm): the week drag save now also sends the lock switch (customerAskedTime, and releaseStaffLock when Off on a staff-locked visit). Same route, same permission, same optional customer text.",
+        "review": "Owner 2026-12-26 (simpler drag confirm): the week drag save now also sends the lock switch (customerAskedTime, and releaseStaffLock when Off on a staff-locked visit). Same route, same permission, same optional customer text. Since 2026-12-31 the same save goes through saveMove (linkedJobs.jsx): one job keeps this request, \"Move both\" uses move-together (2026-12-31-linked-jobs-move-together.json).",
         "reason": "Dragging a block is a screen gesture. The bar moves visits with its own schedule tools (move_stops_to_day, with customer_asked_time); it has no staff-lock release, which stays on the Schedule screens."
       }
     },
@@ -27538,14 +27561,14 @@
       "status": "partially_verified",
       "previousBaselineFingerprint": "sTfeOVPtt3Mr8Xqny8nBhKtLFg9VTw6ml4MRvnlf9eM",
       "baselineSource": "e4de413450d4afeeac3fd4a40e4ddd14f99ff3e8",
-      "reviewedFingerprint": "eHZT8F_-keDZqJHSNr5EY9biKgGjr_r0mQqptWUGkKA",
+      "reviewedFingerprint": "hFwSa7lczy9U0z-hTBUiRwe40nJXqO9fB7_9nGcVejE",
       "tools": [
         "add_visit_service"
       ],
       "domainOperation": "admin-schedule.updateVisitDetails (the same scheduleUpdateDetailsHandler as PUT /admin/schedule/:id/update-details), with the body this modal sends when one line is added (primaryLinePrice, every stored add-on line, the new line) plus expectedTotal from the modal's own preview handler",
       "permission": "Administrator only, as the route (requireAdmin); action-policy role admin; technician tokens never see or run the tool. Dark behind GATE_IB_ADD_VISIT_SERVICE, which needs GATE_IB_PLATFORM.",
       "approval": "Existing actor-bound UI confirmation, always a card on every login and never owner-direct. The card shows the old and new total; the visit, its lines, the price, who it bills and the bills the card names are pinned and read again at Confirm, and the save compares the row version, add-on count, billing type and total under its own locks.",
-      "inputsAndEffects": "appointment_id, service_id or service_name, and the operator's price (or a fixed catalog price). Adds one one-time priced line to one booked visit and raises that visit's total. Nothing is sent, charged or invoiced.",
+      "inputsAndEffects": "appointment_id, service_id or service_name, and the operator's price (or a fixed catalog price). Adds one one-time priced line to one booked visit and raises that visit's total. Nothing is sent, charged or invoiced. The tool never sends linkedStamp, the modal's \"Move both\" answer for linked jobs (owner 2026-12-30): adding a line moves nothing.",
       "verifiedScopes": [
         "administrator: add one priced catalog service to one open, unbilled, per-visit-billed visit"
       ],
@@ -28564,7 +28587,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "19MVSIDwgJAxZJHv8Mcx_XqxJfH-thhXec1fkfo9qWs",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "32hm69YBhukfd770dZHG_IRgkqk5jT2mX4i61Y_ISK8",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing creates and edits invoices",
+        "reason": "The page reads the one invoice back. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "acb608ce6965142d917993a2",
@@ -34362,7 +34390,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "ThJFKbGwyrtky7SulmIEZ9Wb0PEcY76JCmI3luc41NE",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "1ek0o82uxy8H0U2pDf1GtbrbI4lVYnjFmld3BrlUa2I",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing creates and edits invoices",
+        "reason": "The page reads the one invoice back. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "ceef8d12f4afa0b1c316fa73",
@@ -34682,7 +34715,7 @@
       "baselineFingerprint": "StTf3GCswrGGKsAvmgo5R8YhjbqIjTmcdHf9g30bkxw",
       "status": "unmapped"
     },
-    {"id":"829b384ce2084dbeaa383fa8","module":"staff","ui":{"file":"client/src/pages/admin/staff/DocumentForms.jsx","line":134,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/documents/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"qPOLx4Aui7FmLrPl3ZIPxklKpn2i57EQrFw3IaiFtaU","exception":{"review":"Moved from client/src/pages/admin/staff/DocumentsTab.jsx (d0fa1a020ce3ec126a5932e5) to client/src/pages/admin/staff/DocumentForms.jsx when the upload and edit forms became dialogs (2026-12-21); same request and body.  Earlier review: Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (87ea252222b3e2890f88486b) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.","reason":"Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."}},
+    {"id":"829b384ce2084dbeaa383fa8","module":"staff","ui":{"file":"client/src/pages/admin/staff/DocumentForms.jsx","line":172,"handler":"save"},"operation":{"method":"PUT","endpoint":"/admin/timetracking/documents/:param","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"SlUWP43IPpnx9UPtfRR1OxDltpKoCwSMTswVmDeBSRg","exception":{"review":"2026-12-31: the form also sends vehicleId, the vehicle an insurance card belongs to (docs/design/decisions/2026-12-31-insurance-card-on-the-truck-tab.md; server/tests/admin-timetracking-document-restore.test.js). Same request otherwise. Earlier review: Moved from client/src/pages/admin/staff/DocumentsTab.jsx (d0fa1a020ce3ec126a5932e5) to client/src/pages/admin/staff/DocumentForms.jsx when the upload and edit forms became dialogs (2026-12-21); same request and body.  Earlier review: Relocated unchanged from client/src/pages/admin/TimeTrackingPage.jsx (87ea252222b3e2890f88486b) to client/src/pages/admin/staff/DocumentsTab.jsx during the Staff tab decomposition (2026-11-27); request method, endpoint, and payload are byte-identical.","reason":"Previously unmapped TimeTrackingPage.jsx call site split into its dedicated staff/* tab module without changing behavior; Intelligence Bar parity remains unsupported and unverified."}},
     {
       "id": "d114c5d42ca76fafa5763827",
       "module": "CashForecastTab.jsx",
@@ -37360,7 +37393,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "19MVSIDwgJAxZJHv8Mcx_XqxJfH-thhXec1fkfo9qWs",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "32hm69YBhukfd770dZHG_IRgkqk5jT2mX4i61Y_ISK8",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing creates and edits invoices",
+        "reason": "The page reads the one invoice back. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "e0e72e1d486f49b818704079",
@@ -38188,9 +38226,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "BKfXUf51LPgTPoBqJ1bzfkysLfcK0XCEjLp4zAq0IEM",
+      "reviewedFingerprint": "Dl5hcNcY51uvTgS4VR8xCUWmyvGl7zNJgGMbNDAESOg",
       "exception": {
-        "review": "Lawn Fast Complete sheet (PR #5824, GATE_LAWN_FAST_COMPLETE): \"Check stock\" re-reads GET /admin/dispatch/products/catalog, the catalog the Dispatch page already loads, for a product restocked while the sheet is open. Test: FastCompleteLawnSheet.test.jsx (zero stock).",
+        "review": "Lawn Fast Complete sheet (PR #5824, GATE_LAWN_FAST_COMPLETE): \"Check stock\" re-reads GET /admin/dispatch/products/catalog, the catalog the Dispatch page already loads, for a product restocked while the sheet is open. Test: FastCompleteLawnSheet.test.jsx (zero stock). Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
         "reason": "A read-only refresh of stock figures inside the completion sheet. Not an operator action for the Intelligence Bar to map."
       }
     },
@@ -38514,7 +38552,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "XF6CEWPAXC3OjvTgchzL50ak3gsbMq3F4xgKN8jPbYE",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "Dl-l6lzV19NHXO3Q7UAKOLQH9QWCxw8W0BZQ_ikQd5I",
+      "exception": {
+        "review": "docs/design/decisions/2026-12-31-technicians-act-on-their-own-visits.md; client/src/components/schedule/VisitCorrectionSheet.test.jsx",
+        "reason": "The office's own save of the re-entry minutes in Edit appointment, now read from the fields it shares with the technician's sheet. A person types a safety time; no Intelligence Bar tool is granted."
+      }
     },
     {
       "id": "e80cc169a92312e6d4ef249d",
@@ -38699,7 +38742,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "jRW_ZrO8NZ0oAaZWRy0TkSwtPTUK_srJ9udZYXt5U_w",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "13zWDlOknJpZMZUbIgpI9Km8q088_gZvWB-lrQfplw0",
+      "exception": {
+        "review": "2026-12-31 invoices for a technician who handles billing",
+        "reason": "The page reads the one invoice a link names. ?full=1 asks for the page's own copy for a technician; the office's answer is the same."
+      }
     },
     {
       "id": "e893f5072b3287eae13e071f",
@@ -43134,7 +43182,7 @@
       ],
       "exception": {
         "review": "Unsigned agreement pre-visit warning & closeout signing link (owner 2026-12-18 \"both\"): source review, fail-first server guard tests, and client RTL + visual checks.",
-        "reason": "Admin-only 1-tap resend button on VisitAgreementBanner over POST /admin/dispatch/:param/agreement-resend (requireAdmin + window.confirm); no Intelligence Bar parity claim."
+        "reason": "1-tap resend button on VisitAgreementBanner over POST /admin/dispatch/:param/agreement-resend: the office, or the visit's own technician for an agreement the visit shows. A person's tap; no Intelligence Bar parity claim."
       }
     },
     {"id":"13f92430fa1634f9f194c222","module":"shared admin","ui":{"file":"client/src/components/tech/ReviewAiRewriteBar.jsx","line":117,"handler":"fetchAiReviewOptions"},"operation":{"method":"POST","endpoint":"/admin/reviews/compose-ai-options","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"69XLOMV4jhuhRfSyusiaEklMMZdAKcYk9nu79P7DCIM","exception":{"review":"Owner 2026-12-18 (do all + flipoped and go): admin-only Wrap-up 1-call 5-option Haiku 5.5 middle-line review rewriter behind dark GATE_VISIT_FOLLOWUP_AI_REWRITE.","reason":"Interactive field closeout draft button inside Wrap-up composer (never sends a message directly); not an Intelligence Bar action."}},

@@ -25,7 +25,7 @@ const VISIT = {
 };
 const SERVICE = { id: 'svc-m', customerName: 'Pat Sample', serviceType: 'Mosquito Control', address: '100 Sample Street' };
 const PRODUCTS = [
-  { id: 'poly', name: 'Suspend Polyzone', category: 'insecticide' }, { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' },
+  { id: 'poly', name: 'Adjourn SC', category: 'insecticide' }, { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' },
   { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
 ];
 
@@ -80,7 +80,7 @@ test('the bifenthrin visit of a plan: one product, sized from an estimate until 
 test('a visit with no spray says why and completes with nothing applied', async () => {
   const { body } = await open({ mix: 'none', mixNote: 'Bifenthrin went down here on Mar 4, so none before Apr 1.' });
   expect(page()).toContain('Bifenthrin went down here on Mar 4, so none before Apr 1.');
-  expect(screen.queryByRole('group', { name: 'Suspend Polyzone' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Adjourn SC' })).toBeNull();
   await finish();
   expect(body().products).toEqual([]);
 });
@@ -107,7 +107,7 @@ test('a one-time spray with a changed amount and a dunk sends a typed record the
   tapProduct(DUNKS);
   expect(within(productLine(DUNKS)).queryByLabelText('How much?')).toBeNull();
   tapProduct(DUNKS);
-  tapGallons('Suspend Polyzone', 'Other');
+  tapGallons('Adjourn SC', 'Other');
   expect(page()).toContain('How many gallons did you spray?');
   fireEvent.change(screen.getByRole('spinbutton', { name: 'Gallons sprayed' }), { target: { value: '2' } });
   fireEvent.change(amountIn(productLine(DUNKS)), { target: { value: '0' } });
@@ -141,14 +141,14 @@ test('a plan visit whose note says nothing about water is one the server accepts
 test('one tap on the gallons fills the whole tank: 3.7 is the Invatech full', async () => {
   const { body } = await open();
   // A full tank is the last button: 4 gallons does not fit.
-  const buttons = within(within(productLine('Suspend Polyzone')).getByRole('group', { name: 'Gallons sprayed' })).getAllByRole('button').map((button) => button.textContent.trim());
+  const buttons = within(within(productLine('Adjourn SC')).getByRole('group', { name: 'Gallons sprayed' })).getAllByRole('button').map((button) => button.textContent.trim());
   expect(buttons.slice(-3)).toEqual(['3', '3.7', 'Other']);
-  tapGallons('Suspend Polyzone', '3.7');
-  expect(productLine('Suspend Polyzone').textContent).toContain('3.7 gal · 4.07 fl oz');
+  tapGallons('Adjourn SC', '3.7');
+  expect(productLine('Adjourn SC').textContent).toContain('3.7 gal · 4.07 fl oz');
   expect(productLine('Tekko Pro IGR').textContent).toContain('3.7 gal · 3.7 fl oz');
   // Another size moves the plan, not the gallons tapped.
   type('Square feet to spray', '3000');
-  expect(productLine('Suspend Polyzone').textContent).toContain('3.7 gal · 4.07 fl oz');
+  expect(productLine('Adjourn SC').textContent).toContain('3.7 gal · 4.07 fl oz');
   await finish();
   expect(body().products.map((row) => [row.totalAmount, row.rate, row.sprayedGallons, row.areaValue])).toEqual([[4.07, 1.1, 3.7, undefined], [3.7, 1, 3.7, undefined]]);
 });
@@ -156,9 +156,9 @@ test('one tap on the gallons fills the whole tank: 3.7 is the Invatech full', as
 test('another size changes the planned tank, and an amount entered for one product works out the other and the gallons', async () => {
   const { body } = await open();
   type('Square feet to spray', '3000');
-  expect(productLine('Suspend Polyzone').textContent).toContain('2 gal · 2.2 fl oz');
+  expect(productLine('Adjourn SC').textContent).toContain('2 gal · 2.2 fl oz');
   fireEvent.change(amountIn(productLine('Tekko Pro IGR')), { target: { value: '1.5' } });
-  expect(productLine('Suspend Polyzone').textContent).toContain('1½ gal · 1.65 fl oz');
+  expect(productLine('Adjourn SC').textContent).toContain('1½ gal · 1.65 fl oz');
   await finish();
   // Nobody measured the gallons or the feet: neither is recorded as if they had been.
   expect(body().products.map((row) => [row.totalAmount, row.areaValue, row.sprayedGallons, row.sprayEntry])).toEqual([
@@ -170,9 +170,9 @@ test('another size changes the planned tank, and an amount entered for one produ
 test('with no size the tech taps the gallons; a visit with no spray needs none', async () => {
   const { body } = await open({ yardSqft: null });
   expect(page()).toContain('How many gallons did you spray?');
-  tapGallons('Suspend Polyzone', '1');
+  tapGallons('Adjourn SC', '1');
   expect(page()).not.toContain('How many gallons did you spray?');
-  dropProduct('Suspend Polyzone');
+  dropProduct('Adjourn SC');
   dropProduct('Tekko Pro IGR');
   await finish();
   expect(body()).toMatchObject({ products: [], protocolActionsCompleted: ['Inspection and source assessment only'] });
@@ -181,7 +181,7 @@ test('with no size the tech taps the gallons; a visit with no spray needs none',
 test('a product the tech adds shows its picture beside its name', async () => {
   forgetProductPhotos();
   vi.spyOn(globalThis, 'fetch').mockResolvedValue({ ok: true, status: 200, json: async () => ({ photos: { extra: 'https://signed.example/extra' } }) });
-  await open({ products: [...PRODUCTS, { id: 'extra', name: 'Synthetic extra', category: 'insecticide' }] });
+  await open({ products: [...PRODUCTS, { id: 'extra', name: 'Synthetic extra', category: 'insecticide', service_lines: ['mosquito'] }] });
   fireEvent.change(screen.getByLabelText('Search products'), { target: { value: 'Synthetic' } });
   tap(/Synthetic extra/);
   const editor = screen.getByRole('group', { name: 'Synthetic extra' });

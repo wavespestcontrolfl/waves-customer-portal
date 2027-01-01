@@ -60,9 +60,8 @@ Without the variable the project has no card. A project that was generated with 
 for a build without it: the bootstrap stops and says how to regenerate (`git clean -fdX client/ios`).
 
 - GitHub CI (`native-ios`) sets the variable, so the Swift compiles on every mobile change.
-- A release build takes the card when the variable is set in its Xcode Cloud workflow (App Store Connect →
-  Xcode Cloud → the workflow → Environment → Environment Variables). `ci_post_clone.sh` runs the bootstrap
-  with the workflow's environment.
+- Every Xcode Cloud build takes the card: `ci_post_clone.sh` sets the variable to `1` unless the workflow
+  (App Store Connect → Xcode Cloud → the workflow → Environment → Environment Variables) sets it to `0`.
 - The first release build with the card needs an App ID for the extension (automatic signing makes it) and
   Apple's Broadcast Capability on the app's own App ID.
 

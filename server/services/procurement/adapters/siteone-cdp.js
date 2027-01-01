@@ -1158,7 +1158,7 @@ async function defaultConnect(url) {
   return chromium.connectOverCDP(url, { timeout: 10000 });
 }
 
-async function openPageInOwnerChrome(env, connect) {
+async function openPageInOwnerChrome(env, connect = defaultConnect) {
   const url = String(env.SITEONE_CDP_URL).trim();
   if (!isLocalCdpUrl(url)) throw runLevel('siteone cdp: SITEONE_CDP_URL must be a local DevTools address');
   let browser;
@@ -1240,5 +1240,8 @@ module.exports = {
   place,
   quoteOrder,
   RefusedError,
+  // For the look-only order reader (siteone-order-pages.js): a page of our own in this Chrome, and the signed-out check.
+  openPageInOwnerChrome,
+  assertSignedIn,
   _internals: { PRICE_JUMP_LIMIT_PERCENT, SELECTORS, URLS, PATHS, confirmationCodeOf, parseMoney, itemNumberAfterColon, orderNumberIn, numberTokens, hasToken, hasEveryToken, isDryRun, isLocalCdpUrl },
 };

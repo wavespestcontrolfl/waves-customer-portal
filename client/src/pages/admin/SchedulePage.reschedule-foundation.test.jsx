@@ -25,6 +25,7 @@ it('keeps the duration and notification choice when rescheduling through labeled
   expect(screen.getByRole('button', { name: 'Don\u2019t text' })).toHaveAttribute('aria-pressed', 'true');
   fireEvent.change(screen.getByLabelText('Date'), { target: { value: '2035-01-03' } });
   fireEvent.change(screen.getByLabelText('Start time'), { target: { value: '10:00' } });
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule', exact: true })).toBeEnabled()); // the linked jobs are known
   fireEvent.click(screen.getByRole('button', { name: 'Reschedule', exact: true }));
   await waitFor(() => expect(onRescheduled).toHaveBeenCalledOnce());
   const write = fetchMock.mock.calls.find(([, options]) => options?.method === 'POST');
@@ -68,6 +69,7 @@ it('the picker starts at the visit\'s own date and time, and that slot moves not
   render(<RescheduleModal service={{ ...service, windowStart: '13:00', windowEnd: '14:00' }} onClose={vi.fn()} onRescheduled={vi.fn()} />);
   expect(screen.getByLabelText('Date')).toHaveValue('2035-01-02');
   expect(screen.getByLabelText('Start time')).toHaveValue('13:00');
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Reschedule', exact: true })).toBeEnabled()); // the linked jobs are known
   fireEvent.click(screen.getByRole('button', { name: 'Reschedule', exact: true }));
   await screen.findByText('The appointment is already scheduled at that date and time.');
   expect(fetchMock.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);

@@ -1,22 +1,9 @@
 /**
  * The 'pest-insider-monthly' newsletter type at the send gates: the claim
- * rules every send of the type passes through, and the topics-only rule for
- * the flagship writer's seasonal context. The Waves Pest Insider itself is
+ * rules every send of the type passes through. The Waves Insider itself is
  * built by services/pest-insider (pest-insider-*.test.js); the old
  * model-written monthly format was removed.
  */
-
-const { FLAGSHIP_SEASONAL_CONTEXT } = require('../services/newsletter-draft');
-
-describe('flagship seasonal context', () => {
-  // A figure restated in a static prompt outlives the register fact it came
-  // from (a withdrawn or flagged fact would still be prompted). The context
-  // names topics; the figures come only from the register.
-  test('the flagship seasonal context names topics only — no figure, duration, temperature or named-source number (codex round 14 P1)', () => {
-    expect(FLAGSHIP_SEASONAL_CONTEXT.split('\n')).toHaveLength(12);
-    expect(FLAGSHIP_SEASONAL_CONTEXT).not.toMatch(/\d+\s*(?:–|-|to)\s*\d+\s*days|\d+\s*days?\b|\d+\s*°|\bUF\b|\bCDC\b|IFAS|EPA|\d+\s*ft\b|\bJune\s+\d|\bSept\.?\s+\d/);
-  });
-});
 
 describe('pest-insider claim validation at the send gates', () => {
   const { validateNewsletterDraft } = require('../services/newsletter-validator');

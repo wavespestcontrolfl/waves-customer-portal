@@ -169,7 +169,7 @@ describe('RainOutSheet: all of this customer\'s stops', () => {
     await open();
     fireEvent.click(theirStops());
     fireEvent.click(screen.getByRole('button', { name: 'Move 2 stops' }));
-    expect(await screen.findByText('These stops changed. Close Quick Move and open it again.')).toBeInTheDocument();
+    expect(await screen.findByText('These stops changed, so none of them moved. Close Quick Move and open it again.')).toBeInTheDocument();
   });
 
   it('a text that went out without the note keeps the sheet open to say so', async () => {
@@ -231,8 +231,7 @@ describe('RainOutSheet: all of this customer\'s stops', () => {
     const results = [{ id: 'a', ok: true, smsSent: true }];
     const say = (extra) => summarizeQuickMoveResult({ movedCount: 1, failedCount: 0, results, ...extra }, { notify: true, display: 'today' });
     expect(say({ noteLeftOut: true })).toMatchObject({ needsAttention: true, message: expect.stringContaining('The text went out without your note.') });
-    expect(say({ linksStayed: true })).toMatchObject({ needsAttention: true, message: expect.stringContaining('Link them again on the new day.') });
-    expect(say({ linksStayed: false }).needsAttention).toBe(false);
+    expect(say({}).needsAttention).toBe(false);
   });
 
   it.each([

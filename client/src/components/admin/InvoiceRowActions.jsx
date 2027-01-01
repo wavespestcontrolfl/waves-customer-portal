@@ -18,7 +18,9 @@ function paymentItems({ inv, can, busy, on }) {
   ].filter(Boolean);
 }
 
-function isEditable(inv) {
+// A technician's copy says it itself (server/services/tech-invoices.js): some bills hold lines only the office may change.
+function isEditable(inv, isAdmin) {
+  if (!isAdmin) return inv.can_edit;
   return (
     EDITABLE_STATUSES.has(inv.status) &&
     !inv.stripe_payment_intent_id &&
@@ -42,7 +44,7 @@ function takeBackItems({ inv, canCollect, canUndoPayment, isAdmin, busy, on }) {
       onClick: () => on.cancelPlan(inv.id, inv.active_payment_plan.id),
     },
     canUndoPayment && { key: "undo", label: "Undo payment", onClick: () => on.undoPayment(inv) },
-    inv.status === "prepaid" && { key: "reverse", label: "Reverse prepaid", disabled: busy.reverse, onClick: () => on.reversePrepaid(inv.id) },
+    isAdmin && inv.status === "prepaid" && { key: "reverse", label: "Reverse prepaid", disabled: busy.reverse, onClick: () => on.reversePrepaid(inv.id) },
     canCollect && { key: "void", label: "Void", disabled: busy.row, onClick: () => on.void(inv.id) },
   ];
 }
@@ -50,11 +52,11 @@ function takeBackItems({ inv, canCollect, canUndoPayment, isAdmin, busy, on }) {
 function moreItems(props) {
   const { inv, can, isAdmin, on, pdf } = props;
   return [
-    isEditable(inv) && { key: "edit", label: "Edit", onClick: () => on.edit(inv) },
+    isEditable(inv, isAdmin) && { key: "edit", label: "Edit", onClick: () => on.edit(inv) },
     can.copyPayLink && { key: "link", label: "Copy link", onClick: () => on.copyLink(inv) },
     pdf && { key: "pdf", label: "Download PDF", onClick: () => window.open(pdf, "_blank", "noopener,noreferrer") },
     isAdmin && { key: "address", label: "Edit address", onClick: () => on.editAddress(inv) },
-    { key: "prepay", label: inv.annual_prepay_term_id ? "Annual prepay ✓" : "Annual prepay", onClick: () => on.annualPrepay(inv) },
+    isAdmin && { key: "prepay", label: inv.annual_prepay_term_id ? "Annual prepay ✓" : "Annual prepay", onClick: () => on.annualPrepay(inv) },
     ...takeBackItems(props),
   ];
 }
@@ -88,7 +90,7 @@ function VoidedActions(props) {
   return (
     <>
       {isAdmin && <Button disabled={busy.row} onClick={() => on.unvoid(inv.id)}>Unvoid</Button>}
-      {!inv.archived_at && (
+      {isAdmin && !inv.archived_at && (
         <Button variant="ghost" disabled={busy.row} onClick={() => on.archive(inv.id)}>Archive</Button>
       )}
       <RowActionsMenu items={takeBackItems(props)} text="More" title="More" />
@@ -117,13 +119,14 @@ function OpenActions(props) {
   );
 }
 
-// The open invoice's buttons: the main step, Payment, More for the rest, and Add files.
+// The open invoice's buttons: the main step, Payment, More for the rest, and Add files. A technician who handles billing has no
+// prepay, archiving or prepaid reversal.
 export default function InvoiceRowActions(props) {
-  const { inv, busy, on, addFiles } = props;
+  const { inv, isAdmin, busy, on, addFiles } = props;
   return (
     <div role="group" aria-label="Invoice actions" className="u-mobile-slider u-action-row mb-3 flex gap-2 px-4 md:flex-wrap">
       {inv.status === "void" ? <VoidedActions {...props} /> : <OpenActions {...props} />}
-      {inv.archived_at && <Button disabled={busy.row} onClick={() => on.unarchive(inv.id)}>Unarchive</Button>}
+      {isAdmin && inv.archived_at && <Button disabled={busy.row} onClick={() => on.unarchive(inv.id)}>Unarchive</Button>}
       {addFiles && <Button variant="row" {...addFiles}>Add files</Button>}
     </div>
   );

@@ -19,6 +19,7 @@ import { formatETDateOnly } from "../../lib/timezone";
 import AvailabilityStrip, { stripCoversRouteWarning } from "./AvailabilityStrip";
 import SlotConflictNotice from "./SlotConflictNotice";
 import { seriesMoveSummary } from "./seriesMove";
+import { LinkedMoveButtons, LinkedMoveLines, linkedFooter } from "./linkedJobs";
 import { toldBadgeText } from "./dayOnlyPromise";
 import MoveNotificationSection from "./TimePromiseChoice";
 
@@ -131,11 +132,15 @@ export default function RescheduleDialogView({
   manualTime, setManualTime,
   durationMinutes,
   handleManualReschedule,
+  linked,
+  handleMoveBoth,
   manualConflicts,
   manualShiftWarning,
   manualAvailability,
   onClose,
 }) {
+  const blocked = isMoveDisabled(timePromise, sending) || !manualDate || Boolean(seriesConfirm) || Boolean(linked?.hold);
+  const cancel = <Button variant="ghost" onClick={onClose}>Cancel</Button>;
   return (
     <UiSurface density="comfortable">
       <Dialog open className="admin-shell-v2 staff-visit-move" onClose={onClose} layer={1000} aria-label="Reschedule service">
@@ -147,6 +152,7 @@ export default function RescheduleDialogView({
             date={manualDate} setDate={setManualDate} time={manualTime} setTime={setManualTime}
             conflicts={manualConflicts} shiftWarning={manualShiftWarning}
           />
+          <LinkedMoveLines linked={linked} serviceId={service.id} newDay={manualDate !== String(service.scheduledDate || '').split('T')[0]} />
           <Field label="Reason">
             <Select value={reason} onChange={(event) => setReason(event.target.value)}>
               {reasons.map((item) => <option key={item.value} value={item.value}>{item.label}</option>)}
@@ -165,9 +171,12 @@ export default function RescheduleDialogView({
               disabled={isMoveDisabled(timePromise, sending)} onMove={confirmSeriesMove} onBack={clearSeriesConfirm} />
           )}
         </DialogBody>
-        <DialogFooter>
-          <Button variant="ghost" onClick={onClose}>Cancel</Button>
-          <Button onClick={handleManualReschedule} disabled={isMoveDisabled(timePromise, sending) || !manualDate || Boolean(seriesConfirm)}>{manualSubmitLabel(manualConflicts)}</Button>
+        <DialogFooter className={linkedFooter(linked)}>
+          {!linked?.together && cancel}
+          {linked?.together
+            ? <LinkedMoveButtons together={linked.together} serviceId={service.id} disabled={blocked} onBoth={handleMoveBoth} onOne={handleManualReschedule} />
+            : <Button onClick={handleManualReschedule} disabled={blocked}>{manualSubmitLabel(manualConflicts)}</Button>}
+          {linked?.together && cancel}
         </DialogFooter>
       </Dialog>
     </UiSurface>

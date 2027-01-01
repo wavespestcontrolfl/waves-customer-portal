@@ -16,7 +16,11 @@ const optionIn = (group, name) => within(group).getAllByRole('button', { name: n
 /** Adds a product from the Products bar, by its name or a pattern that starts with it. */
 export function pickProduct(name) {
   const text = name instanceof RegExp ? name.source.replace(/^\^/, '').replace(/\\b.*$/, '').replace(/\\/g, '') : name;
-  fireEvent.click(optionIn(searchProducts(text), name));
+  const own = searchProducts(text);
+  // Another service's product waits behind More.
+  const more = own && within(own).queryAllByRole('button', { name: nameRe(name) }).length ? null : screen.queryByRole('button', { name: 'More products' });
+  if (more) fireEvent.click(more);
+  fireEvent.click(optionIn(more ? screen.getByRole('group', { name: 'Matching products' }) : own, name));
 }
 
 export const productLine = (name) => screen.getByRole('group', { name });
@@ -30,8 +34,8 @@ export function openLine(name, { mix = false } = {}) {
   const [tile] = within(line).queryAllByRole('button');
   // A weed mix's product (WeedMixCard) sits open on its card: no line of its own to tap.
   if (tile?.getAttribute('aria-expanded') === 'false') fireEvent.click(tile);
-  // Its exact amount: behind "Different mix", or a tap on the amount itself (AmountTile.jsx).
-  const more = mix && within(line).queryByRole('button', { name: /^(Different mix|Change amount)$/ });
+  // Its exact amount: behind "Change amount", or a tap on the amount itself (AmountTile.jsx).
+  const more = mix && within(line).queryByRole('button', { name: 'Change amount' });
   if (more) fireEvent.click(more);
   return line;
 }
@@ -90,8 +94,6 @@ export function productCard(name) {
   for (const tab of within(screen.getByRole('tablist', { name: 'Products' })).getAllByRole('tab')) {
     if (cardNow(name)) break;
     fireEvent.click(tab);
-    const fold = cardNow(name) ? null : screen.queryByRole('button', { name: /^Not in stock/ });
-    if (fold?.getAttribute('aria-expanded') === 'false') fireEvent.click(fold);
   }
   return cardNow(name);
 }
@@ -107,10 +109,10 @@ export function lawnSizeBox() {
   fireEvent.click(screen.getByRole('tab', { name: /^Fertilizer/ }));
   return screen.getByLabelText('Lawn (sq ft)');
 }
-/** The square feet a product's own tank went on, in its section. */
+/** The square feet asked for a product's own tank, where nothing else gives them; null where they are not asked. */
 export function sqftTreated(name) {
   productCard(name);
-  return screen.getByLabelText(/^Sq ft treated/);
+  return screen.queryByLabelText(/^Sq ft treated/);
 }
 /** The block with a product's amount, in its tab. */
 export function amountBlock(name) {

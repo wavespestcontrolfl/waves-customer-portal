@@ -95,6 +95,8 @@ const OwnerDirect = require('../services/intelligence-bar/owner-direct');
 const LateWords = require('../services/glasses-late-words');
 const PendingActions = require('../services/intelligence-bar/pending-actions');
 const VoiceWaiting = require('../services/intelligence-bar/voice-waiting');
+const CardEdits = require('../services/intelligence-bar/card-edits');
+const { alreadyTrue, clearAlreadyTrue } = require('../services/claude-already-true');
 const ApprovalsBell = require('../services/intelligence-bar/approvals-bell');
 const { isToolFailure, recordToolOutcome, executionOutcome, TRANSIENT_FROZEN_REASONS } = require('../services/intelligence-bar/outcomes');
 const ActionRegistry = require('../services/intelligence-bar/action-registry');
@@ -2932,24 +2934,41 @@ function platformInputRefusal(req, row, input) {
   return ActionRegistry.validateInput(row.tool_name, input, { role: req.techRole, context: row.context || null, fullAccess: ibFullAccess(req) });
 }
 
+// Why the card just made cannot take the first one's place, or null. An edit that can is written on its request.
+async function madeAgainRefusal(row, made, { actor, trx, changed }) {
+  if (!CardEdits.sameRecord(row.tool_name, row.contract, made.contract)) return { error: 'The card no longer matches its record. Nothing was changed.', code: 'other_record' };
+  if (!changed) return null;
+  if (await PendingActions.alsoWaiting(made.id, actor, trx, PendingActions.paramsHash(row.tool_name, changed.edited))) return { error: 'Another card already waits for this same thing.', code: 'already_waiting' };
+  const saved = await trx('ib_tasks').where({ id: row.task_id }).whereRaw("request->'note'->>'id' IS NOT DISTINCT FROM ?", [changed.note ? String(changed.note) : null])
+    .update({ request: trx.raw("(request - 'note') || ?::jsonb", [JSON.stringify({ edited: changed.edited })]) });
+  return saved ? null : { error: 'You asked for something different on this one. Close it and open it once more.', code: 'words_since' };
+}
+
 // Retires the expired card and stores its fresh proposal in ONE transaction:
 // a refusal or an error on the way rolls the retirement back, so the card
 // stays expired and a retry can succeed. The proposal is prepared from `row`
 // (the card as just read) before the transaction opens. Returns { status, body }.
-async function showCardAgain(req, row, spoken = null) {
+// `changed`: the owner's edit of an open card (/waiting/edit), as the card's new `input` and as the request now asks for it (`edited`).
+// That card ends in the same transaction, so a refused edit leaves it open.
+async function showCardAgain(req, row, spoken = null, changed = null) {
   const actor = getAdminActorId(req);
   const rollback = new Error('show again rolled back');
   // A decided card cannot be retired below: nothing to prepare.
-  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, shownAgainInput(row, spoken), spoken) : {};
-  let answer = null;
+  const proposed = row.status === 'pending' ? await prepareShownAgain(req, row, changed?.input || shownAgainInput(row, spoken), spoken) : {};  let answer = null;
   let retired = null;
   try {
     await db.transaction(async (trx) => {
+      if (changed) await PendingActions.endOpenAction(row.id, actor, trx);
       retired = await PendingActions.retireExpiredAction(row.id, actor, { trx, ...(spoken ? { replacesStep: true } : {}) });
       if (!retired) throw rollback;
       const stored = proposed.prepared && sameCard(retired, row) ? await storeProposalCard({ ...proposed.prepared, trx }) : proposed;
       if (stored.failed || !stored.clientPayload) {
         answer = cardRefusal(stored, { error: 'This action could not be shown again.' });
+        throw rollback;
+      }
+      const refused = await madeAgainRefusal(row, stored.clientPayload, { actor, trx, changed });
+      if (refused) {
+        answer = { status: 409, body: refused };
         throw rollback;
       }
       answer = { status: 200, body: { success: true, pendingAction: stored.clientPayload } };
@@ -4103,10 +4122,10 @@ async function commitForClaude(req, { task, actorId, taskContext, card }) {
 // Agents, Needs you (voice-waiting.js), and only the owner's own tap on it commits. `req` is his login, read fresh there.
 // `direct`: he turned "Ask me first" off, so the card is committed at once through the same commit path (its pins, receipt
 // and action row stay) and the answer carries `direct`, what happened.
-async function proposeForClaude(req, { tool, input, why, context, direct = false }) {
+async function proposeForClaude(req, { tool, input, why, context, dueAt = null, direct = false }) {
   const actorId = getAdminActorId(req);
   const taskContext = TaskContext.ownerDirectContext({});
-  const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude' }, pageContext: {} });
+  const { task, error } = await IbTasks.begin({ actorId, sessionId: crypto.randomUUID(), requestKey: crypto.randomUUID(), request: { prompt: why, context, asked_by: 'claude', asked: publicCardInput(input), ...(dueAt ? { due_at: dueAt } : {}), ...(direct ? { direct } : {}) }, pageContext: {} });
   if (error) return { failed: true, modelResult: { error } };
   const proposed = await proposePendingWrite({ req, context, task, taskContext, requestStartedAt: Date.now(),
     ownerDirectVerdict: direct ? () => ({ direct: true }) : null,
@@ -5943,6 +5962,14 @@ router.post('/choose-product', async (req, res, next) => {
   }
 });
 
+// What goes with a card of one of Claude's requests made again: its time, which can differ from the list's, and what he can
+// change on it, read from that card, because another screen may have made it.
+async function besideCard(card, task, actorId) {
+  if (!card) return null;
+  const row = await PendingActions.getPendingRow(card.id, actorId);
+  return { by: VoiceWaiting.deadline(card.contract?.plain, task.request), edit: CardEdits.editable(row.tool_name, row.params) };
+}
+
 // Show again (owner 2026-10-07): stock cards, and since 2026-12-21 the card of
 // any spoken request until 9 PM Eastern that day (voice-waiting.js). An adjust_stock card or
 // its product picker that expired before the operator confirmed or cancelled
@@ -5962,7 +5989,7 @@ router.post('/show-again', async (req, res, next) => {
     const invalid = platformInputRefusal(req, row, shownAgainInput(row, spoken));
     if (invalid) return res.status(409).json({ error: invalid.error || 'This action cannot be shown again.', code: invalid.code });
     const shown = await showCardAgain(req, row, spoken);
-    return res.status(shown.status).json(shown.body);
+    return res.status(shown.status).json({ ...shown.body, ...(VoiceWaiting.fromClaude(spoken) && await besideCard(shown.body.pendingAction, spoken, getAdminActorId(req))) });
   } catch (err) {
     logger.error(`[intelligence-bar] show-again failed (code=${err.code || 'unknown'})`);
     return next(err);
@@ -5976,8 +6003,65 @@ router.get('/waiting', async (req, res, next) => {
   if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
   try {
     res.set('Cache-Control', 'private, no-store');
-    const waiting = await VoiceWaiting.list(getAdminActorId(req), { from: req.query.from === 'claude' ? 'claude' : 'spoken' });
-    return res.json({ waiting: waiting.map(({ row, ...item }) => ({ ...item, card: item.expiresInMs > 0 ? cardPayload(row) : null })) });
+    const actorId = getAdminActorId(req);
+    const from = req.query.from === 'claude' ? 'claude' : 'spoken';
+    if (from === 'claude' && await clearAlreadyTrue(actorId)) await ApprovalsBell.settle(actorId);
+    const waiting = await VoiceWaiting.list(actorId, { from });
+    return res.json({ waiting: waiting.map(({ row, ...item }) => ({ ...item, card: item.expiresInMs > 0 ? cardPayload(row) : null })),
+      ...(from === 'claude' ? { finished: await VoiceWaiting.finished(actorId) } : {}) });
+  } catch (err) { return next(err); }
+});
+
+// Puts back one of Claude's requests that left the list because the records already showed it as done.
+router.post('/waiting/reopen', async (req, res, next) => {
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  const id = String(req.body?.pending_action_id || '');
+  try {
+    if (!UUID_RE.test(id) || !(await VoiceWaiting.reopen(getAdminActorId(req), id))) return res.status(409).json({ error: 'That one cannot be put back.' });
+    // The bell closed when the list emptied.
+    await ApprovalsBell.ring(getAdminActorId(req), `${id}:reopened`);
+    return res.json({ reopened: true });
+  } catch (err) { return next(err); }
+});
+
+// "Ask for something different": his words wait on the request for a chat to read. They approve nothing.
+router.post('/waiting/different', async (req, res, next) => {
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  const id = String(req.body?.pending_action_id || '');
+  try {
+    if (!UUID_RE.test(id) || !(await VoiceWaiting.noteDifferent(getAdminActorId(req), id, req.body?.words))) return res.status(409).json({ error: 'That was not saved. This one may not be open anymore.' });
+    await ApprovalsBell.settle(getAdminActorId(req));
+    return res.json({ saved: true });
+  } catch (err) { return next(err); }
+});
+
+// The owner changed a detail on one of Claude's cards (card-edits.js says which can be). The change is asked for
+// again with his words in it, from the records as they are now, and the old card ends. What he confirms is what the new card shows.
+router.post('/waiting/edit', async (req, res, next) => {
+  if (req.techRole !== 'admin') return res.status(403).json({ error: 'Admin access required' });
+  // `note` is the id of his words that the editor showed, so words he wrote since on another screen stay.
+  const { pending_action_id: id, changes, note } = req.body || {};
+  const actorId = getAdminActorId(req);
+  try {
+    if (ibWritesDisabled()) return res.status(409).json({ error: IB_WRITES_DISABLED_MESSAGE });
+    const row = UUID_RE.test(String(id)) ? await PendingActions.getPendingRow(id, actorId) : null;
+    const task = await VoiceWaiting.requestFor(row, actorId);
+    if (!VoiceWaiting.fromClaude(task) || row.status !== 'pending') return res.status(409).json({ error: 'This one is not open anymore.', code: 'not_open' });
+    const refusal = showAgainRefusal(req, row, task);
+    if (refusal) return res.status(refusal.status).json(refusal.body);
+    const changed = CardEdits.withChanges(row.tool_name, shownAgainInput(row, task), changes);
+    const invalid = changed.error ? changed : platformInputRefusal(req, row, changed.input);
+    if (invalid) return res.status(400).json({ error: invalid.error, code: invalid.code });
+    // Changed to what the records already show, the new card would clear itself while he looks at it.
+    const evidence = (await alreadyTrue([{ id, tool: row.tool_name, input: changed.input }])).get(id);
+    if (evidence) return res.status(409).json({ error: evidence, code: 'already_true' });
+    const edited = CardEdits.nowAsks(row.tool_name, task.request, changes, changed.input);
+    const shown = await showCardAgain(req, row, task, { input: changed.input, edited, note });
+    // Another screen made its own new card from this one: that card does not have his change.
+    if (shown.body.replayed) return res.status(409).json({ error: 'This card was already made again. Close it and open it once more.', code: 'opened_elsewhere' });
+    // It waited for a chat, with its bell closed. Now it needs him again.
+    if (task.request.note && shown.body.pendingAction) await ApprovalsBell.ring(actorId, shown.body.pendingAction.id);
+    return res.status(shown.status).json({ ...shown.body, ...(await besideCard(shown.body.pendingAction, task, actorId)) });
   } catch (err) { return next(err); }
 });
 

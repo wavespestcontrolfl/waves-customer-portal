@@ -38,7 +38,7 @@ function isReadOnlyView(view) {
 
 function readOnlyNotice(view) {
   if (view === "ops-rules") return "Read-only · Tested in code (wiki/*.md)";
-  if (view === "research") return "Read-only · Pest Insider Fact Register";
+  if (view === "research") return "Read-only · Waves Insider Fact Register";
   return "";
 }
 

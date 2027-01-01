@@ -114,6 +114,23 @@ describe('MonthViewV2 drag keeps the stored window', () => {
     expect(body).toMatchObject({ newDate: '2026-07-07', newWindow: '09:00-09:45' });
   });
 
+  it('"both" saves the linked jobs together, and a refusal because they changed reads the month again', async () => {
+    const service = { ...base, windowStart: '09:00', windowEnd: '10:00' };
+    fetch.mockImplementation(async (url, options = {}) => (options.method === 'POST'
+      ? { ok: false, status: 409, json: async () => ({ error: 'These jobs changed. Check the list and try again.', code: 'jobs_changed' }) }
+      : { ok: true, json: async () => monthPayload(service) }));
+    render(<MonthViewV2 date="2026-07-01" onDateClick={vi.fn()} onViewCustomer={vi.fn()} />);
+    const reads = () => fetch.mock.calls.filter(([url]) => String(url).includes('/schedule/month')).length;
+    await waitFor(() => expect(reads()).toBe(1));
+    await act(async () => dnd.props.onDragEnd({ active: { data: { current: { service } } }, over: { data: { current: { date: '2026-07-07' } } } }));
+    await act(async () => modal.props.onConfirm({ notificationType: 'none', scope: 'this_only', stamp: 's' }));
+    const [url, options] = fetch.mock.calls.find(([, sent]) => sent?.method === 'POST');
+    expect(url).toContain('/admin/dispatch/svc-1/move-together');
+    expect(JSON.parse(options.body)).toMatchObject({ stamp: 's', newDate: '2026-07-07', newWindow: '09:00-10:00' });
+    await waitFor(() => expect(reads()).toBe(2));
+    expect(modal.props.open).toBe(false);
+  });
+
   it('keeps a windowless visit windowless', async () => {
     const { body } = await dragToJuly7({ ...base, windowStart: null, windowEnd: null, duration: 30 });
     expect(body).toMatchObject({ newDate: '2026-07-07', newWindow: null });

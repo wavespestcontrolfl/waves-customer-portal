@@ -58,7 +58,6 @@ const planTakenHour = require('../services/scheduling/plan-taken-hour');
 const { invoiceAmountDue, isInvoiceCollectibleStatus } = require('../services/invoice-helpers');
 const { previewText } = require('../utils/visit-notes');
 const { compilePropertyAlerts } = require('../services/nextstop-alerts');
-const { loadPrefsForVisit } = require('../services/call-notes-by-house');
 const {
   serializeScheduleRowNotes,
   toScheduleRowNoteSpread,
@@ -187,7 +186,7 @@ const {
   buildOnSiteLifecycleUpdates,
   buildCompletionLifecycleUpdates,
 } = require('../utils/service-duration-capture');
-const { resolveCompletionProfileForScheduledService } = require('../services/service-completion-profiles');
+const { resolveCompletionProfileForScheduledService, completionProfileReader } = require('../services/service-completion-profiles');
 const { resolveSeriesChildIdentity } = require('../services/service-catalog-names');
 const { detectServiceLine } = require('../services/service-report/service-line-configs');
 const { validateTreeShrubReviewForReport } = require('../services/tree-shrub-assessment');
@@ -1860,12 +1859,13 @@ async function recordOfficeMoveIntent(conn, ids, body) {
 // per fact for the whole payload (time-promise.loadOfficeToldFields), never per row.
 // A technician's feed is the field view and gets only `told`, and only with GATE_BOOKING_ROUTE_OFFERS on (a stop
 // may then start later than the hour its customer was told). Never throws: a failed read leaves the payload as is.
-async function attachOfficeToldFields(req, rows) {
+// `reading`: the same read, started earlier (readOfficeToldFields, the day feed: it is the longest chain of lookups in a day).
+async function attachOfficeToldFields(req, rows, reading) {
   try {
-    if (!Array.isArray(rows) || !rows.length) return;
+    if (!rows.length) return;
     const technician = isTechnicianRequest(req);
     if (technician && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn()) return;
-    const fields = await require('../services/time-promise').loadOfficeToldFields(db, rows);
+    const fields = await (reading || require('../services/time-promise').loadOfficeToldFields(db, rows));
     const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
     for (const row of rows) {
       const found = fields.get(row.id) || {};
@@ -1888,7 +1888,7 @@ async function attachPrepaidYearEnds(rows) {
 async function attachLinkedJobs(rows) {
   try {
     const linked = await require('../services/linked-day-jobs').linkedVisitIds(db, rows.map((row) => dateOnlyString(row.scheduledDate)));
-    for (const row of rows) if (linked.has(String(row.id))) row.linkedJobs = true;
+    for (const row of rows) if (linked.has(String(row.id))) Object.assign(row, { linkedJobs: true, linkedVisit: linked.get(String(row.id)) });
   } catch (err) { logger.warn(`[admin-schedule] linked jobs read failed (${err.code || err.name || 'error'})`); }
 }
 
@@ -1897,12 +1897,22 @@ async function attachLinkedJobs(rows) {
 async function orderFeedStops(rows, lists, rawRows) {
   await attachLinkedJobs(rows);
   lists.forEach((services) => require('../services/schedule-tie-proximity').stampTieProximityDisplayOrder(services, rawRows));
+  for (const row of rows) delete row.linkedVisit; // only for the order: it can name another technician's job
 }
 
-async function attachScheduleFeedExtras(req, rows) {
-  await attachOfficeToldFields(req, rows);
-  await attachPrepaidYearEnds(rows);
-  await require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req);
+function readOfficeToldFields(req, rows) {
+  if (!rows.length || (isTechnicianRequest(req) && !require('../services/scheduling/booking-route-offers').bookingRouteOffersOn())) return null;
+  const reading = require('../services/time-promise').loadOfficeToldFields(db, rows);
+  reading.catch(() => {}); // attachOfficeToldFields reports it
+  return reading;
+}
+
+async function attachScheduleFeedExtras(req, rows, toldReading) {
+  await Promise.all([
+    attachOfficeToldFields(req, rows, toldReading),
+    attachPrepaidYearEnds(rows),
+    require('../services/onsite-contact').attachOnSiteContactsForRequest(db, rows, req),
+  ]);
 }
 
 // GATE_DAY_ONLY_PROMISE part E: { office } for ONE visit (the same fields attachOfficeToldFields stamps on a feed row), or {} for a
@@ -1925,9 +1935,10 @@ async function officeFieldsForVisit(id) {
 // The operator's line for a reschedule text that reached nobody. The email
 // version goes first (GATE_MOVE_NOTICE_EMAIL): an email that went out is said
 // plainly, so staff do not chase a customer who was told.
+const MOVED_BY_EMAIL = 'The text could not be delivered, so the customer got the reschedule notice by email.';
 async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
   if (await require('../services/appointment-reminders').deliverMoveNoticeEmail(emailArgs)) {
-    return 'The text could not be delivered, so the customer got the reschedule notice by email.';
+    return MOVED_BY_EMAIL;
   }
   return noticeOutcome.retryable === true
     ? 'customer was not notified: notification preferences could not be read — send the reschedule notice again'
@@ -1941,6 +1952,66 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 // supersedes every member's own promise from copy about one service — without
 // it, each sibling kept its pre-move window and could raise a false alert
 // against it (codex P1, PR #4403 round 26).
+// The other linked jobs one moved text stands for (services/linked-visits-move.js): `together` = { label, own, others: [{ id, start, label }] }.
+// Each job's reminder closes with the text, or is armed again when it did not go out.
+async function linkedNotice(together, dateStr, leadStart, leadId, noticeAt) {
+  const jobs = together?.others || [];
+  const { spokenArrivalWindow } = require('../utils/sms-time-format');
+  const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
+  const landsAt = (job) => parseETDateTime(`${dateStr}T${job.start}`);
+  // Only a reminder still at this move's own landing: a newer move's is not this text's to close or to arm.
+  const atLanding = (list, landings) => (Array.isArray(list) ? list.filter((guard) => landings.some((job) => job.id === guard.scheduledServiceId && landsAt(job).getTime() === new Date(guard.appointmentTime).getTime())) : list);
+  const guards = jobs.length ? atLanding(await captureReminderGuards(jobs.map((job) => job.id)), jobs) : [];
+  const fallback = (list) => list.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) }));
+  // Hours after the first: the text gives its time too (owner 2026-12-31). One inside the first's two-hour window is covered by it.
+  const hoursLater = (job) => landsAt(job) - landsAt({ start: leadStart }) >= 2 * 60 * 60 * 1000;
+  const range = (spoken) => spoken.replace(/^between (.+) and (.+)$/, '$1-$2');
+  const thenAt = (job) => `, then ${job.label} ${range(spokenArrivalWindow(job.start))}`;
+  return {
+    leadGuards: (list) => (together ? atLanding(list, [{ id: leadId, start: leadStart }]) : list),
+    labels: (own) => ({ ownLabel: together?.own || own, serviceLabel: together?.label || together?.own || own }),
+    // Several starts: the reminders' words for several visits (reminder-day.js), so nobody reads one window as all of them.
+    windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? `first arrival ${range(own)}${jobs.filter(hoursLater).map(thenAt).join('')}` : own),
+    // The visit's link moves that one job alone, so a text about several asks for a reply.
+    lineOr: (readLine) => (jobs.length ? require('../services/reschedule-link').RESCHEDULED_REPLY_LINE : readLine()),
+    // What each job's customer was told (no-show-detector.js): the first arrival for the lead (or the day, when the text gave no hour), their own hour for one at that hour or hours later, the day alone for one in between.
+    meta: (leadId, leadAt, dayOnly) => {
+      if (!jobs.length) return together ? { service_label: together.own } : {};
+      const { buildDigestAuditMeta } = require('../services/same-day-reminder-digest');
+      const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: dayOnly || (job.start !== leadStart && !hoursLater(job)), apptTime: landsAt(job) }))];
+      const { digest_members: digestMembers, digest_service_ids: ids } = buildDigestAuditMeta('24h', members);
+      const labels = [together.own, ...jobs.map((job) => job.label)];
+      const told = { digest_members: digestMembers.map((member, i) => ({ ...member, service_label: labels[i] })), digest_service_ids: ids };
+      const slots = [{ id: leadId, start: leadStart }, ...jobs].map((job) => ({ scheduled_service_id: job.id, slot_scheduled_date: dateStr, slot_window_start: job.start, guard_slot_ms: landsAt(job).getTime() }));
+      // `linked_replay`: what a text held overnight keeps, to check every job before it goes out and to answer for each after.
+      return { ...told, linked_scheduled_service_ids: ids, linked_replay: { ...told, linked_scheduled_service_ids: ids, linked_slots: slots, move_notice_at: noticeAt.toISOString() } };
+    },
+    stillThere: async () => {
+      if (!together) return true;
+      const all = [{ id: leadId, start: leadStart }, ...jobs];
+      const rows = await db('scheduled_services').whereIn('id', all.map((job) => job.id)).whereIn('status', ['pending', 'confirmed']).select('id', 'scheduled_date', 'window_start');
+      return all.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start))
+        && together.sameRecipients(); // contacts can change while the text is on its way
+    },
+    close: async () => {
+      const reminders = require('../services/appointment-reminders');
+      for (const guard of Array.isArray(guards) ? guards : []) await reminders.markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
+    },
+    rearm: async (leadGuards) => {
+      await rearmRescheduleReminderWindows(leadGuards, fallback([{ id: leadId, start: leadStart }]));
+      if (jobs.length) await rearmRescheduleReminderWindows(guards, fallback(jobs));
+    },
+    // No text reached anyone: each job gets its own moved email, with its own home and hour.
+    emailEach: async (send, ownLabel) => {
+      const first = await send(leadId, landsAt({ start: leadStart }), ownLabel, leadStart);
+      const told = [first];
+      for (const job of jobs) told.push(await send(job.id, landsAt(job), job.label, job.start));
+      const missed = told.filter((message) => message !== MOVED_BY_EMAIL).length;
+      return missed && missed < told.length ? `The text could not be delivered. The email went out for ${told.length - missed} of these ${told.length} jobs, so tell the customer about the rest.` : first;
+    },
+  };
+}
+
 async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, options = {}) {
   const { expectedPhone, stopWide } = noticeOptions(options, dateStr, startHHMM);
   // Shared belt for every notice path (update-details, bulk reschedule, IB
@@ -1960,14 +2031,15 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
     return { sent: false, error: 'No arrival time is set for this visit, so no reschedule text was sent' };
   }
   const AppointmentReminders = require('../services/appointment-reminders');
-  const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
+  const { captureReminderGuards } = require('./admin-dispatch');
   const noticeTime = `${dateStr}T${start}`;
   // This notice's own stamp: the key of its email version (deliverMoveNoticeEmail).
   const noticeAt = new Date();
   // Snapshot the just-synced reminder state BEFORE the send — the failure
   // re-arm and the success mark below both guard on it so neither can stomp
   // a newer reschedule that lands during a slow send.
-  const guards = await captureReminderGuards(serviceId);
+  const others = await linkedNotice(options.together, dateStr, start, serviceId, noticeAt);
+  const guards = others.leadGuards(await captureReminderGuards(serviceId));
   const TERMINAL_FOR_NOTICE = ['cancelled', 'completed', 'skipped', 'no_show'];
   let sent = false;
   let error = null;
@@ -2010,7 +2082,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
         .where({ scheduled_service_id: serviceId })
         .first('service_type')
         .catch(() => null);
-      const serviceLabel = AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service';
+      const { ownLabel, serviceLabel } = others.labels(AppointmentReminders.smsServiceLabelStored(reminderRow?.service_type || svc.service_type) || 'service');
       // GATE_DAY_ONLY_PROMISE part B2: a move to another date more than 24.25 h out promises only the new day, unless the
       // office marked "customer asked for this time" (options.customerAskedTime).
       const dayMove = require('../services/day-only-move-notice');
@@ -2021,10 +2093,10 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
       const noticeSlotMs = dayMove.slotMsOf(apptTime);
       // Built once for every recipient, after the move landed, so the link
       // checks see the new slot.
-      const differentTimeLine = await require('../services/reschedule-link').rescheduledTextLine(serviceId, { customerId: customer.id });
+      const differentTimeLine = await others.lineOr(() => require('../services/reschedule-link').rescheduledTextLine(serviceId, { customerId: customer.id }));
       sent = await AppointmentReminders.safeSendAppointment(customer, prefs || {}, async (contact) => {
         const firstName = String(contact?.name || '').trim().split(/\s+/)[0] || customer.first_name || 'there';
-        const dayBody = await dayMove.renderDayRescheduled({ state: dayState, serviceId, customerId: customer.id, firstName, serviceLabel, apptTime });
+        const dayBody = await dayMove.renderDayRescheduled({ state: dayState, serviceId, customerId: customer.id, firstName, serviceLabel, apptTime, line: others.lineOr(() => null), keep: others.meta(serviceId, apptTime, false) });
         if (dayBody) return dayBody;
         return renderRequiredSmsTemplate('appointment_rescheduled', {
           first_name: firstName,
@@ -2033,7 +2105,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
           date: formatETDate(apptTime),
           time: timeText,
           // "between 9:00 AM and 11:00 AM" — the phrase every reminder uses.
-          window: spokenArrivalWindow(start),
+          window: others.windowOr(spokenArrivalWindow(start)),
           different_time_line: differentTimeLine,
         }, {
           workflow: 'schedule_update_reschedule',
@@ -2043,6 +2115,7 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
       }, 'appointment_rescheduled', 'appointment_confirmation', dayMove.withDayMeta({
         scheduled_service_id: serviceId,
         ...stopWide,
+        ...others.meta(serviceId, apptTime, dayState.dayOnly),
         // ABA guard input (codex #3609 r48): the slot this notice quotes —
         // the shared guard accepts either the row's own start or the
         // grouped stop's canonical start, so visitMove.visitStart works.
@@ -2072,17 +2145,17 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
             const stopStart = await require('../services/visit-groups').liveStopStartHHMM(db, row.visit_id).catch(() => null);
             stillStart = !!stopStart && normalizeHHMM(stopStart) === start;
           }
-          return stillDate && stillStart
+          return stillDate && stillStart && await others.stillThere()
             ? { ok: true }
             : { ok: false, code: 'appointment_moved', reason: 'appointment changed again before the reschedule text was sent' };
         },
       });
       if (!sent) {
-        error = await rescheduleTextNotSentError(noticeOutcome, {
-          kind: 'rescheduled', customerId: customer.id, scheduledServiceId: serviceId, apptTime, serviceLabel,
-          arrivalWindow: spokenArrivalWindow(start), notificationEventKey: stopWide.notificationEventKey, noticeAt, sendOutcome: noticeOutcome,
+        error = await others.emailEach((id, at, label, from) => rescheduleTextNotSentError(noticeOutcome, {
+          kind: 'rescheduled', customerId: customer.id, scheduledServiceId: id, apptTime: at, serviceLabel: label,
+          arrivalWindow: spokenArrivalWindow(from), notificationEventKey: stopWide.notificationEventKey, noticeAt, sendOutcome: noticeOutcome,
           ...dayMove.dayOnlyArg(dayState),
-        });
+        }), ownLabel);
       }
     }
   } catch (e) {
@@ -2104,14 +2177,12 @@ async function sendRescheduleNoticeForVisit(serviceId, dateStr, startHHMM, optio
     } else {
       logger.info(`[schedule] reschedule notice sent for ${serviceId} without a guard snapshot — leaving the reminder close to the cron`);
     }
+    await others.close();
   } else {
     // The covered windows must not survive a send that never happened —
     // re-arm them (guarded) so the cron's fallback reminder still delivers
     // the new time.
-    await rearmRescheduleReminderWindows(guards, [{
-      scheduledServiceId: serviceId,
-      appointmentTime: parseETDateTime(noticeTime),
-    }]);
+    await others.rearm(guards);
   }
   return { sent, error };
 }
@@ -6350,21 +6421,20 @@ async function loadProjectCompletionContextByServiceId(services) {
   // Every tech completes Tree & Shrub on the Fast Complete sheet (owner
   // 2026-10-01, no per-tech flag); constant true for pre-deploy client tabs.
   const treeShrubFastCompleteEnabled = true;
-  const linkedProjectsByServiceId = await loadLinkedProjectsByServiceId(rows.map((s) => s.id));
-  const linkedProjectLookupFailed = linkedProjectsByServiceId === null;
-  const addOnVisits = await areaAddOnVisitIdsForFeed(rows);
-  // GATE_REPORT_AFTER_PAY: the visits a payment holds open for the report (invoice-issued-closeout.js reportAfterPayHeldVisitIds;
-  // empty with the gate off). A failed lookup shows no badge.
-  const heldForReport = await require('../services/invoice-issued-closeout').reportAfterPayHeldVisitIds(db, rows.map((s) => s.id))
-    .catch((e) => {
+  const [linkedProjectsByServiceId, addOnVisits, heldForReport, activeStagedHolds, onsiteTreatTodayOffers, profileResults] = await Promise.all([
+    loadLinkedProjectsByServiceId(rows.map((s) => s.id)),
+    areaAddOnVisitIdsForFeed(rows),
+    // GATE_REPORT_AFTER_PAY: the visits a payment holds open for the report (invoice-issued-closeout.js reportAfterPayHeldVisitIds;
+    // empty with the gate off). A failed lookup shows no badge.
+    require('../services/invoice-issued-closeout').reportAfterPayHeldVisitIds(db, rows.map((s) => s.id)).catch((e) => {
       logger.warn(`[schedule] report-after-pay hold lookup failed: ${e.message}`);
       return new Set();
-    });
-  const [activeStagedHolds, onsiteTreatTodayOffers] = await Promise.all([
+    }),
     require('../services/staged-service-completion').loadActiveStagedHoldsByServiceId(db, rows.map((s) => s.id)).catch(() => new Map()),
     require('../services/onsite-assessment-treat-today').loadOnsiteTreatTodayOffersForSchedule(db, rows).catch(() => new Map()),
+    completionProfileReader(rows, (service) => resolveCompletionProfileForScheduledService(service)).then((readProfile) => resolveCompletionProfilesBatched(rows, readProfile, logger, db)),
   ]);
-  const profileResults = await resolveCompletionProfilesBatched(rows, (service) => resolveCompletionProfileForScheduledService(service), logger, db);
+  const linkedProjectLookupFailed = linkedProjectsByServiceId === null;
   const entries = rows.map((service, idx) => {
     const { completionProfile, completionProfileLookupFailed } = profileResults[idx];
     const entry = {
@@ -7289,11 +7359,11 @@ router.post('/:id/hold', async (req, res, next) => {
   }
 });
 
-// POST /api/admin/schedule/:id/hold/release — take one visit off hold (office only).
-router.post('/:id/hold/release', requireAdmin, async (req, res, next) => {
+// POST /api/admin/schedule/:id/hold/release — take one visit off hold: the office, or the visit's own technician.
+router.post('/:id/hold/release', async (req, res, next) => {
   try {
     if (!visitHoldService.visitHoldLive()) return visitHoldOff(res);
-    const result = await visitHoldService.releaseVisitHold({ visitId: req.params.id, conn: db });
+    const result = await visitHoldService.releaseVisitHold({ visitId: req.params.id, scopeReq: req, conn: db });
     if (result.changed) {
       try { await emitDispatchJobUpdate({ jobId: req.params.id, actorId: req.technicianId, verifiedAdminsOnly: true }); } catch {}
     }
@@ -7389,6 +7459,66 @@ async function loadBatchCheckoutInvoices(serviceIds) {
   }
   return map;
 }
+// Customer-sent visit-prep photos chip (customer-visit-photos scope doc
+// §5.4 item 2, PR 3b) — dark unless visitPrepPhotosLive() (gate off
+// keeps the payload byte-identical: the field is omitted below, not
+// sent false). Codex r1 P2 on this PR: the day-view `services` array is
+// ALREADY filtered to live statuses (`.whereNotIn(... 'cancelled',
+// 'rescheduled')`), so grouping off it alone misses a HIDDEN member of
+// a frozen visit (e.g. a cancelled row a regroup left behind) that
+// still carries photos — that member's own stop would read false. This
+// resolves membership with its OWN batched query straight off
+// scheduled_services (every status), one extra query, never per-row:
+// for a row with a visit_id, its members are every scheduled_services
+// row sharing that visit_id with the SAME technician_id (null-safe —
+// two nulls match) AND the SAME calendar date (`dateOnlyString`, since
+// pg returns a DATE column as a JS Date), in ANY status, plus the row
+// itself. This is deliberately the SAME technician+date restriction PR
+// 3a's Visit Brief section uses (its own techStopMemberIds, Codex r1
+// P1 there) — a frozen visit can keep visit_id on a member dispatch
+// reassigned or moved to another day, and that member's photos belong
+// to someone ELSE's stop now; the chip and the brief must always agree
+// on who owns a photo. The ONE photo query then runs over the UNION of
+// every candidate id this membership query found (not just today's
+// `services` ids), so a hidden member's own photos are found too.
+async function loadCustomerSentPhotos(services) {
+  if (!services.length) return new Map();
+  const visitIds = [...new Set(services.map((s) => s.visit_id).filter(Boolean))];
+  const members = visitIds.length
+    ? await db('scheduled_services').whereIn('visit_id', visitIds).select('id', 'visit_id', 'technician_id', 'scheduled_date')
+    : [];
+  const ids = [...new Set([...services, ...members].map((row) => row.id))];
+  const withPhotos = new Set(await db('visit_prep_photos').whereIn('scheduled_service_id', ids).distinct('scheduled_service_id').pluck('scheduled_service_id'));
+  const stopOf = (row) => [row.visit_id, row.technician_id || '', dateOnlyString(row.scheduled_date)].join('|');
+  const stopsWithPhotos = new Set(members.filter((row) => withPhotos.has(row.id)).map(stopOf));
+  return new Map(services.map((s) => [s.id, withPhotos.has(s.id) || (Boolean(s.visit_id) && stopsWithPhotos.has(stopOf(s)))]));
+}
+
+// Requested-date rain chance (office point) + per-zone chances for the
+// zones actually on this day's board. Office and every zone resolve in
+// ONE parallel bounded wave — total added wait is capped by the bounded
+// helper's deadline regardless of zone count, and any NWS failure or
+// deadline leaves rainChance null / zoneRain values null (Codex
+// 2026-07-20: decorative weather must never hold the payload).
+// The per-zone HOURLY outlook rides the same wave and stamps each row's
+// rainAtStop (chance at its window-start hour in its zone) for the day
+// list card — bounded the same way, null when the forecast is late.
+// So does the weather bar: temp, wind and chance for the hour now at the
+// office point (owner 2026-10-30: NWS in place of Open-Meteo, which now
+// answers only when NWS fails); `{}` when the forecast is late. Never throws.
+async function readDayWeather(date, zones, rainOutlookPromise) {
+  const chanceOn = (outlook) => (Number.isFinite(outlook?.[date]?.rainChance) ? outlook[date].rainChance : null);
+  try {
+    const { zoneHourlyOutlooks, weatherNow } = require('../services/scheduling/stop-rain');
+    const [outlook, perZone, hourlyByZone, weather] = await Promise.all([
+      rainOutlookPromise,
+      Promise.all(zones.map(async (z) => [z, chanceOn(await getDailyRainOutlookBounded(ZONE_COORDS[z].lat, ZONE_COORDS[z].lng).catch(() => null))])),
+      zoneHourlyOutlooks(zones, ZONE_COORDS).catch(() => ({})),
+      weatherNow(OFFICE_LAT, OFFICE_LNG).catch(() => ({})),
+    ]);
+    return { rainChance: chanceOn(outlook), zoneRain: perZone.length ? Object.fromEntries(perZone) : undefined, weather, hourlyByZone };
+  } catch { return { rainChance: null, zoneRain: undefined, weather: {}, hourlyByZone: {} }; } // rain outlook is optional
+}
 
 router.get('/', async (req, res, next) => {
   try {
@@ -7471,12 +7601,41 @@ router.get('/', async (req, res, next) => {
       )
       .orderByRaw('COALESCE(route_order, 999), window_start');
 
-    const [addonsByServiceId, lawnNameOf] = [await loadAddonsByServiceId((await require('../services/email-bounce-notice').markBouncedEmails(services)).map((s) => s.id)), await oneTimeLawnNamer(services)];
-    const projectCompletionContextByServiceId = await loadProjectCompletionContextByServiceId(services);
-    // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
+    // From the raw rows: the feed's own rows carry only the display zone.
+    const forecastZoneById = new Map(services.map((s) => [s.id, stopForecastZone(s)]));
+    const weatherReading = readDayWeather(date, [...new Set(forecastZoneById.values())].filter((z) => ZONE_COORDS[z]), rainOutlookPromise);
+    // None of these reads needs another's answer, so they are made together: one after another they were most of the wait.
+    const toldReading = readOfficeToldFields(req, services);
+    const prepPhotosLive = visitPrepPhotosLive();
+    const [
+      addonsByServiceId, lawnNameOf, projectCompletionContextByServiceId,
+      // Neighborhood gate codes, pinned waypoints, and verified entry/exit gate guidance (fail-open).
+      { neighborhoodGateByVisit, gateWaypointByVisit, gateGuidanceByVisit, gateActionVisits },
+      deferredPrepayCustomerIds, gpsOnSite, activeHomesByCustomer, customerSentPhotosByServiceId,
+    ] = await Promise.all([
+      loadAddonsByServiceId(services.map((s) => s.id)), oneTimeLawnNamer(services), loadProjectCompletionContextByServiceId(services),
+      require('../services/community-gates').loadDayGateContext(db, services, logger),
+      // GATE_PAF_PREPAY: which customers have a deferred annual prepay at all
+      // (one query), so the billing card checks only their unstamped visits.
+      require('../services/annual-prepay-renewals').deferredPrepayHoldCustomerIds(db, services.map((s) => s.customer_id)).catch(() => null),
+      // Truck-GPS time on site for the completed visits (one query); the visit card marks its source.
+      loadGpsOnSiteMinutes(db, services.filter((s) => s.status === 'completed').map((s) => s.id)),
+      // For technicians, raw property access codes and away-mode dates follow
+      // access-code-capture.js#listForVisit: only active (non-completed/terminal)
+      // visits in [yesterday..tomorrow] ET at the matching home receive them.
+      loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id)),
+      prepPhotosLive ? loadCustomerSentPhotos(services) : null,
+      require('../services/email-bounce-notice').markBouncedEmails(services),
+    ]);
+    // After the reads above, not with them: one opened day must not hold every database connection (20).
+    const dayNow = new Date();
     const {
-      neighborhoodGateByVisit, gateWaypointByVisit, gateGuidanceByVisit, gateActionVisits,
-    } = await require('../services/community-gates').loadDayGateContext(db, services, logger);
+      lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
+      prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
+      monthlyDuesBatchPromise, dayPreferencesPromise,
+    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date, withCodeSources: isTechnicianRequest(req) });
+    // Here and not with the reads above: its savepoints and the completion profiles' must not overlap on one connection.
+    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
 
     // Trace-eligibility flag for the tech portal's per-row "🛰️ Zone"
     // button (GATE_TRACE_ELIGIBILITY, dark): resolved from the catalog key
@@ -7540,96 +7699,13 @@ router.get('/', async (req, res, next) => {
       }
     }
 
-    // Customer-sent visit-prep photos chip (customer-visit-photos scope doc
-    // §5.4 item 2, PR 3b) — dark unless visitPrepPhotosLive() (gate off
-    // keeps the payload byte-identical: the field is omitted below, not
-    // sent false). Codex r1 P2 on this PR: the day-view `services` array is
-    // ALREADY filtered to live statuses (`.whereNotIn(... 'cancelled',
-    // 'rescheduled')`), so grouping off it alone misses a HIDDEN member of
-    // a frozen visit (e.g. a cancelled row a regroup left behind) that
-    // still carries photos — that member's own stop would read false. This
-    // resolves membership with its OWN batched query straight off
-    // scheduled_services (every status), one extra query, never per-row:
-    // for a row with a visit_id, its members are every scheduled_services
-    // row sharing that visit_id with the SAME technician_id (null-safe —
-    // two nulls match) AND the SAME calendar date (`dateOnlyString`, since
-    // pg returns a DATE column as a JS Date), in ANY status, plus the row
-    // itself. This is deliberately the SAME technician+date restriction PR
-    // 3a's Visit Brief section uses (its own techStopMemberIds, Codex r1
-    // P1 there) — a frozen visit can keep visit_id on a member dispatch
-    // reassigned or moved to another day, and that member's photos belong
-    // to someone ELSE's stop now; the chip and the brief must always agree
-    // on who owns a photo. The ONE photo query then runs over the UNION of
-    // every candidate id this membership query found (not just today's
-    // `services` ids), so a hidden member's own photos are found too.
-    const prepPhotosLive = visitPrepPhotosLive();
-    const customerSentPhotosByServiceId = new Map();
-    if (prepPhotosLive) {
-      const visitIds = [...new Set(services.map((s) => s.visit_id).filter(Boolean))];
-      const visitMemberRows = visitIds.length
-        ? await db('scheduled_services').whereIn('visit_id', visitIds)
-          .select('id', 'visit_id', 'technician_id', 'scheduled_date')
-        : [];
-      const candidatesByVisitId = new Map();
-      for (const row of visitMemberRows) {
-        if (!candidatesByVisitId.has(row.visit_id)) candidatesByVisitId.set(row.visit_id, []);
-        candidatesByVisitId.get(row.visit_id).push(row);
-      }
-      const allCandidateIds = new Set(services.map((s) => s.id));
-      for (const row of visitMemberRows) allCandidateIds.add(row.id);
-      const photoRows = allCandidateIds.size
-        ? await db('visit_prep_photos').whereIn('scheduled_service_id', [...allCandidateIds]).distinct('scheduled_service_id')
-        : [];
-      const serviceIdsWithPhotos = new Set(photoRows.map((r) => r.scheduled_service_id));
-      for (const s of services) {
-        let memberIds;
-        if (s.visit_id) {
-          const sDate = dateOnlyString(s.scheduled_date);
-          memberIds = (candidatesByVisitId.get(s.visit_id) || [])
-            .filter((c) => (c.technician_id || null) === (s.technician_id || null) && dateOnlyString(c.scheduled_date) === sDate)
-            .map((c) => c.id);
-          if (!memberIds.includes(s.id)) memberIds.push(s.id);
-        } else {
-          memberIds = [s.id];
-        }
-        customerSentPhotosByServiceId.set(s.id, memberIds.some((id) => serviceIdsWithPhotos.has(id)));
-      }
-    }
-
     // Enrich with property prefs and last service
-    // GATE_PAF_PREPAY: which customers have a deferred annual prepay at all
-    // (one query), so the billing card checks only their unstamped visits.
-    let deferredPrepayCustomerIds = null;
-    try {
-      deferredPrepayCustomerIds = await require('../services/annual-prepay-renewals')
-        .deferredPrepayHoldCustomerIds(db, services.map((s) => s.customer_id));
-    } catch { deferredPrepayCustomerIds = null; }
-    // Truck-GPS time on site for the completed visits (one query); the visit card marks its source.
-    const gpsOnSite = await loadGpsOnSiteMinutes(db, services.filter((s) => s.status === 'completed').map((s) => s.id));
-    // For technicians, raw property access codes and away-mode dates follow
-    // access-code-capture.js#listForVisit: only active (non-completed/terminal)
-    // visits in [yesterday..tomorrow] ET at the matching home receive them.
-    const activeHomesByCustomer = await loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id));
     const techPrimaryAllowedIds = await loadTechPrimaryAccessIds(db, req, services, activeHomesByCustomer);
     const techRecheckCandidates = [];
-    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
-    const PropertyPrefsStore = require('../services/property-preferences-store');
-    const dayNow = new Date();
-    const {
-      lastServicesBatchPromise, completedVisitsBatchPromise, checkoutInvoicesBatchPromise,
-      prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
-      monthlyDuesBatchPromise,
-    } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date });
 
     const enriched = await Promise.all(services.map(async (s) => {
-      let prefs = null;
-      let effectivePrefs = null;
-      if (s.property_id) {
-        effectivePrefs = await PropertyPrefsStore.readEffectivePreferences(db, s.customer_id, s.property_id);
-        prefs = await loadPrefsForVisit(db, effectivePrefs && !effectivePrefs.error ? effectivePrefs.prefs : null);
-      } else {
-        prefs = await loadPrefsForVisit(db, await db('property_preferences').where({ customer_id: s.customer_id }).first());
-      }
+      // A failed read fails the whole list on purpose: without the stored codes, the notes below could show them.
+      const { effective: effectivePrefs, prefs, codeSources } = (await dayPreferencesPromise).get(s.id);
       // Any-line latest keeps the "Last:" card + new-customer detection
       // semantics; the line-scoped record feeds the service dashboard so a
       // pest visit never shows the customer's lawn notes (multi-service
@@ -7682,8 +7758,7 @@ router.get('/', async (req, res, next) => {
       let knownCodes = null;
       if (isTechnicianRequest(req)) {
         const redactionSet = new Set(collectStoredAccessCodes(prefs, s));
-        const allCodeSources = await PropertyPrefsStore.readAllCustomerAccessCodeSources(db, s.customer_id);
-        for (const src of allCodeSources) {
+        for (const src of codeSources) {
           for (const code of collectStoredAccessCodes(src, null)) redactionSet.add(code);
         }
         knownCodes = [...redactionSet];
@@ -8031,20 +8106,6 @@ router.get('/', async (req, res, next) => {
     }));
     require('../services/visit-groups').visitSummariesForRows(enriched);
     require('../services/community-gates').stampGateGuidance(enriched, gateGuidanceByVisit, { req, rawVisits: services, allowPrimaryIds: techPrimaryAllowedIds });
-    const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
-    const closeouts = visitIds.length
-      ? await db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')
-      : [];
-    const closeoutByVisit = new Map(closeouts.map((packet) => [packet.visit_id, { id: packet.id, status: packet.status }]));
-    const closeoutVisits = visitIds.length
-      ? await db('service_visits').whereIn('id', visitIds).where('behavior_version', '>=', 2).select('id')
-      : [];
-    const closeoutVisitIds = new Set(closeoutVisits.map((visit) => visit.id));
-    const legacyCloseoutEnabled = isEnabled('visitCloseout') && Boolean(process.env.DATA_HYGIENE_VAULT_KEY);
-    for (const service of enriched) {
-      service.visitCloseoutPacket = closeoutByVisit.get(service.visitId) || null;
-      service.visitCloseoutEnabled = Boolean(service.visitCloseoutPacket) || closeoutVisitIds.has(service.visitId) || legacyCloseoutEnabled;
-    }
 
     // Group by technician
     const byTech = {};
@@ -8068,18 +8129,35 @@ router.get('/', async (req, res, next) => {
     // order badge can break a window-start tie by drive-time proximity to
     // the previous stop, instead of booking order. Nothing is written to the DB: `enriched` (and every response field built
     // from it) keeps its DB-query order; only `displayOrder` is added. Linked jobs are read first: they sit together.
-    await orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services));
-
     // Pre-fetch reminder/block/start-point inputs BEFORE the final auth recheck
     // (all awaits stay before applyTechScheduleFeedRecheck; drive legs and
     // planned arrivals are then computed synchronously AFTER recheck pruning so
     // removed visits can never leak customer names into reminder drive labels).
     const legsToday = date === etDateString();
-    const departureMin = await require('../services/scheduling/departure-time').dayDepartureMinutes(db).catch(() => 8 * 60);
     const scheduleFeedReminders = require('../services/scheduling/schedule-feed-reminders');
-    const reminderFeedInputs = await scheduleFeedReminders.loadScheduleDayReminderInputs({
-      conn: db, date, req, byTech, legsToday, loadTechStartPoints,
-    });
+    const visitIds = [...new Set(enriched.map((service) => service.visitId).filter(Boolean))];
+    const ofVisits = (read) => (visitIds.length ? read : []);
+    const [departureMin, reminderFeedInputs, roster, absent, closeouts, closeoutVisits] = await Promise.all([
+      require('../services/scheduling/departure-time').dayDepartureMinutes(db).catch(() => 8 * 60),
+      scheduleFeedReminders.loadScheduleDayReminderInputs({ conn: db, date, req, byTech, legsToday, loadTechStartPoints }),
+      // Assignment picker roster: assignable staff only (technician-eligibility.js).
+      applyAssignable(db('technicians')).select('technicians.id', 'technicians.name').orderBy('technicians.name'),
+      // Marked out for this date (GATE_TECH_OUT_REDISTRIBUTE): the day list
+      // shows no open hours for them, since assertAssignableTechnician would
+      // refuse the booking. An unreadable absence table hides nothing.
+      absentTechDays(db, { dateFrom: date, dateTo: date }).catch(() => new Set()),
+      ofVisits(db('visit_completion_packets').whereIn('visit_id', visitIds).select('id', 'visit_id', 'status')),
+      ofVisits(db('service_visits').whereIn('id', visitIds).where('behavior_version', '>=', 2).select('id')),
+      orderFeedStops(enriched, Object.values(byTech).map((tech) => tech.services)),
+      attachScheduleFeedExtras(req, enriched, toldReading),
+    ]);
+    const closeoutByVisit = new Map(closeouts.map((packet) => [packet.visit_id, { id: packet.id, status: packet.status }]));
+    const closeoutVisitIds = new Set(closeoutVisits.map((visit) => visit.id));
+    const legacyCloseoutEnabled = isEnabled('visitCloseout') && Boolean(process.env.DATA_HYGIENE_VAULT_KEY);
+    for (const service of enriched) {
+      service.visitCloseoutPacket = closeoutByVisit.get(service.visitId) || null;
+      service.visitCloseoutEnabled = Boolean(service.visitCloseoutPacket) || closeoutVisitIds.has(service.visitId) || legacyCloseoutEnabled;
+    }
 
     // Calculate tech summaries
     Object.values(byTech).forEach(tech => {
@@ -8097,68 +8175,28 @@ router.get('/', async (req, res, next) => {
       tech.loadList = Object.keys(materials);
     });
 
-    // Assignment picker roster: assignable staff only (technician-eligibility.js).
-    const roster = await applyAssignable(db('technicians')).select('technicians.id', 'technicians.name').orderBy('technicians.name');
-    // Marked out for this date (GATE_TECH_OUT_REDISTRIBUTE): the day list
-    // shows no open hours for them, since assertAssignableTechnician would
-    // refuse the booking. An unreadable absence table hides nothing.
-    const absent = await absentTechDays(db, { dateFrom: date, dateTo: date }).catch(() => new Set());
     // A technician sees only itself: who else is out today is the office's view.
     const technicians = roster
       .filter((t) => !isTechnicianRequest(req) || t.id === req.technicianId)
       .map((t) => ({ ...t, outToday: absent.has(`${t.id}:${date}`) }));
 
-    // Requested-date rain chance (office point) + per-zone chances for the
-    // zones actually on this day's board. Office and every zone resolve in
-    // ONE parallel bounded wave — total added wait is capped by the bounded
-    // helper's deadline regardless of zone count, and any NWS failure or
-    // deadline leaves rainChance null / zoneRain values null (Codex
-    // 2026-07-20: decorative weather must never hold the payload).
-    // The per-zone HOURLY outlook rides the same wave and stamps each row's
-    // rainAtStop (chance at its window-start hour in its zone) for the day
-    // list card — bounded the same way, null when the forecast is late.
-    // So does the weather bar: temp, wind and chance for the hour now at the
-    // office point (owner 2026-10-30: NWS in place of Open-Meteo, which now
-    // answers only when NWS fails); `{}` when the forecast is late.
-    let rainChance = null;
-    let zoneRain;
-    let weather = {};
-    const { attachStopRain, zoneHourlyOutlooks, weatherNow } = require('../services/scheduling/stop-rain');
-    attachStopRain(enriched, date, {});
-    try {
-      // From the raw rows: `enriched` carries only the display zone.
-      const forecastZoneById = new Map(services.map((s) => [s.id, stopForecastZone(s)]));
-      const forecastZoneOf = (stop) => forecastZoneById.get(stop.id) || null;
-      const zonesPresent = [...new Set(enriched.map(forecastZoneOf))].filter((z) => ZONE_COORDS[z]);
-      const [outlook, perZone, hourlyByZone, officeWeather] = await Promise.all([
-        rainOutlookPromise,
-        Promise.all(zonesPresent.map(async (z) => {
-          const zoneOutlook = await getDailyRainOutlookBounded(ZONE_COORDS[z].lat, ZONE_COORDS[z].lng).catch(() => null);
-          const chance = zoneOutlook?.[date]?.rainChance;
-          return [z, Number.isFinite(chance) ? chance : null];
-        })),
-        zoneHourlyOutlooks(zonesPresent, ZONE_COORDS).catch(() => ({})),
-        weatherNow(OFFICE_LAT, OFFICE_LNG).catch(() => ({})),
-      ]);
-      weather = officeWeather;
-      const officeChance = outlook?.[date]?.rainChance;
-      rainChance = Number.isFinite(officeChance) ? officeChance : null;
-      if (perZone.length > 0) zoneRain = Object.fromEntries(perZone);
-      attachStopRain(enriched, date, hourlyByZone, forecastZoneOf);
-    } catch { /* rain outlook is optional */ }
-
-    await attachScheduleFeedExtras(req, enriched);
+    const { attachStopRain } = require('../services/scheduling/stop-rain');
+    const { rainChance, zoneRain, weather, hourlyByZone } = await weatherReading;
+    attachStopRain(enriched, date, hourlyByZone, (stop) => forecastZoneById.get(stop.id) || null);
     sanitizeTechScheduleRows(req, enriched);
     // Final authorization + access-code recheck runs AFTER all enrichment,
     // closeout, roster, weather, and office-told awaits so reassigned visits
     // are removed and completed/changed stops never serialize raw credentials.
-    await applyTechScheduleFeedRecheck(db, req, techRecheckCandidates, { enriched, byTech, unassigned, date });
+    const [unfinishedPriorVisits] = await Promise.all([
+      loadUnfinishedPriorVisits(req, date).catch(() => []),
+      applyTechScheduleFeedRecheck(db, req, techRecheckCandidates, { enriched, byTech, unassigned, date }),
+    ]);
     const { calendarReminders, scheduleBlocks, dayDriveMinutes } = scheduleFeedReminders.applyScheduleDayReminders({
       inputs: reminderFeedInputs, byTech, legsToday, departureMin, homeFromMap,
     });
 
     res.json({
-      date, services: enriched, unfinishedPriorVisits: await loadUnfinishedPriorVisits(req, date).catch(() => []),
+      date, services: enriched, unfinishedPriorVisits,
       visitCloseout: legacyCloseoutEnabled,
       // GATE_NEW_CALLER_BOOKING: New Appointment's Book saves a new caller's visit by address, no customer yet.
       newCallerBooking: isEnabled('newCallerBooking'),
@@ -12644,7 +12682,7 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                   const ws = updates.window_start || svc.window_start;
                   const we = updates.window_end || svc.window_end;
                   return ws ? (we ? `${ws}-${we}` : String(ws)) : null;
-                })(),
+                })(), occurrence_technician_id: bulkCommittedRows[0].technician_id,
               });
               callFollowUpShiftFrom = svc.scheduled_date;
               // prevDate (the normalized observed date) is hoisted above the
@@ -13253,8 +13291,40 @@ async function assertStillUnsharedForReassign(trx, serviceId, seenVisitId) {
   }
 }
 
+// The per-row edit below must not move, reassign or text: the move after it does.
+const EDIT_MOVE_KEYS = ['scheduledDate', 'windowStart', 'windowEnd', 'technicianId', 'assignmentScope', 'notifyCustomer'];
+
+// What "Move both" cannot carry in the same save: [is it in this save, what staff do instead].
+const linkedEditProblem = (body, changes) => [
+  [!(changes.date || changes.start) || changes.intake.clearBoth, 'Pick a new date or time to move these jobs.'],
+  [changes.length, "Moving the jobs together keeps each one's length. Change the length in its own save."],
+  [body.propertyId !== undefined, 'Change the address in its own save, then move the jobs.'],
+  [changes.technician && normalizeAssignmentScope(body.assignmentScope) !== 'this_only', 'Moving the jobs together changes the technician for these visits only. Change later visits in their own save.'],
+  [changes.date && body.isRecurring === true && body.spawnRecurringChildren === true, "Make this visit recurring in its own save, then move the jobs: the plan is built from the visit's date."],
+].find(([found]) => found)?.[1];
+
+// `linkedStamp`: "Move both" for linked jobs (linked-visits-move.js). Checked before any write; runs after the details save and
+// answers as `comboMove`, like a shared stop's move.
+async function planLinkedEditMove(req) {
+  const { body, params: { id } } = req;
+  const row = await db('scheduled_services').where({ id })
+    .first('id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes', 'technician_id');
+  const changes = row && comboEditChanges(body, row);
+  const problem = changes ? linkedEditProblem(body, changes) : 'Pick a new date or time to move these jobs.';
+  if (problem) throw httpError(422, `${problem} Nothing was changed.`);
+  const newDate = validScheduleDate(changes.date ? body.scheduledDate : dateOnly(row.scheduled_date));
+  if (!newDate) throw httpError(400, 'That date is not a current or future date.');
+  const run = await require('../services/linked-visits-move').planMoveAfterEdit(req, id, {
+    stamp: body.linkedStamp, newDate, newWindow: { start: normalizeHHMM(changes.start ? changes.intake.windowStart : row.window_start) },
+    notifyCustomer: body.notifyCustomer === true, technicianId: changes.technician ? body.technicianId || null : undefined, body: comboAskedTimeBody(body),
+  });
+  for (const key of EDIT_MOVE_KEYS) delete body[key];
+  return { commit: async () => ({ status: 200, body: await run() }) };
+}
+
 async function planComboEditMove(req) {
-  const body = req.body || {};
+  const { body } = req;
+  if (typeof body.linkedStamp === 'string') return planLinkedEditMove(req);
   const choice = body.comboMove;
   if (choice === undefined) {
     await refuseUnchosenComboReassign(req);
@@ -13385,8 +13455,7 @@ async function planComboTogetherMove(req, row, changes, shown) {
   if (!planned.plan) {
     throw Object.assign(httpError(planned.status, `${planned.body.error} Nothing was changed.`), planned.body.code ? { code: planned.body.code } : {});
   }
-  // The per-row edit below must not move, reassign or text: the move does.
-  for (const key of ['scheduledDate', 'windowStart', 'windowEnd', 'technicianId', 'assignmentScope', 'notifyCustomer']) delete req.body[key];
+  for (const key of EDIT_MOVE_KEYS) delete req.body[key];
   return {
     commit: () => runPlannedVisitMove({ plan: planned.plan, serviceId: row.id, newDate, reasonCode: 'admin', notifyCustomer, actor }),
   };
@@ -16955,6 +17024,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
       // The edited visit's add-ons are judged at the destination as the save will leave them (its rows are replaced below).
       // (It rides the plan: `editedVisit`, read by appointment-address assertAreaAddOnLimitsAtDestination.)
       if (addressPlan) addressPlan.editedVisit = { id: req.params.id, ownKey: updates.service_key_snapshot, scheduledDate: updates.scheduled_date, rowKeys: Array.isArray(replaceAddons) ? replaceAddons.map((line) => line && line.serviceKey) : undefined };
+      await require('../services/linked-left-behind').keepOldSlot(trx, req.params.id, updates, req.technicianId);
       if (addressPlan) addressUpdatedIds = await applyAppointmentAddress(trx, addressPlan, req.technicianId);
 
       if (reassignSeenVisitId !== undefined) await assertStillUnsharedForReassign(trx, req.params.id, reassignSeenVisitId);
@@ -17536,9 +17606,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         // visit 1's moves: the reschedule_log row is the marker the parent
         // shift hook reads (call-booking-catalog).
         const pkgDateBefore = updates.scheduled_date
-          ? await trx('scheduled_services').where({ id: req.params.id, source_action: 'package_followup_auto' })
-            .first('customer_id', 'scheduled_date')
-          : null;
+          && await trx('scheduled_services').where({ id: req.params.id, source_action: 'package_followup_auto' }).first('customer_id', 'scheduled_date');
         await assertAreaAddOnEdit(trx, req.params.id, { updates, replaceAddons, addressPlan });
         await assertRefillPropertyCurrent(trx, req.params.id, { replaceAddons, updates });
         await areaAddOnRows.clearOwnAreaAddOnScopeOnServiceChange(trx, req.params.id, updates);
@@ -28264,9 +28332,9 @@ router.get('/:id/card-request', async (req, res, next) => {
       }
     }
     res.json({
-      enabled: await isSecureCardLaneReady(),
+      enabled: (!isTechnicianRequest(req) || require('../config/feature-gates').techQuickLinkTextsLive()) && await isSecureCardLaneReady(),
       autopayActive,
-      cardLinkSentAt: visit.card_link_sent_at || null,
+      cardLinkSentAt: visit.card_link_sent_at,
       // Non-null once the visit can no longer take a card link (tech en route
       // or on site, done, cancelled, or a past date): the panel shows why in
       // place of a send button the funnel would refuse.
@@ -28293,18 +28361,23 @@ router.get('/:id/card-request', async (req, res, next) => {
 // from a saved card, one-text-ever claim, gate + template levers) — this
 // route only resolves the visit and reports the outcome verbatim so the
 // editor can show WHY nothing was sent.
-router.post('/:id/card-request', requireAdmin, async (req, res, next) => {
+router.post('/:id/card-request', async (req, res, next) => {
   try {
-    const visit = await db('scheduled_services')
-      .where({ id: req.params.id })
-      .first('id');
+    const technician = isTechnicianRequest(req);
+    const isTheirs = () => technicianOwnsScheduledService(req, req.params.id, { forMutation: true });
+    if (technician && !require('../config/feature-gates').techQuickLinkTextsLive()) return res.status(403).json({ error: 'Texting a link is off for technicians.' });
+    const visit = await isTheirs() && await db('scheduled_services').where({ id: req.params.id }).first('id');
     if (!visit) return res.status(404).json({ error: 'Scheduled service not found' });
     const { requestCardForAppointment } = require('../services/appointment-card-request');
-    const result = await requestCardForAppointment({ scheduledServiceId: visit.id, trigger: 'admin' });
+    const result = await requestCardForAppointment({
+      scheduledServiceId: visit.id, trigger: 'admin',
+      // A technician's tap asks the customer: it never turns on Auto Pay from a card saved earlier, and is asked again as the text goes.
+      ...(technician ? { skipAutoSecure: true, stillTheirs: isTheirs } : {}),
+    });
     // A skip answers 200 and writes no row, so this line is the only record
     // of why an office tap sent nothing (2026-11-19: read from body size).
     // The code before ':' only: an error or provider suffix is free text.
-    logger.info(`[schedule] office card-link tap for ${visit.id}: ${result.action} (${String(result.reason || '').split(':')[0]})`);
+    logger.info(`[schedule] ${technician ? 'technician' : 'office'} card-link tap for ${visit.id}: ${result.action} (${String(result.reason || '').split(':')[0]})`);
     res.json({ requested: result.requested, action: result.action, reason: result.reason });
   } catch (err) { next(err); }
 });

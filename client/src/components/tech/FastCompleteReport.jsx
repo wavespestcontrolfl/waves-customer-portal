@@ -44,12 +44,10 @@ const SAID_CUSTOMER_HOME = [
   { value: 'customer_not_home', label: 'Not home', writerLabel: 'Customer not home' },
 ];
 const ALL_CUSTOMER_HOME_CHOICES = [...CUSTOMER_HOME_CHOICES, AGENT_CUSTOMER_HOME_CHOICE];
-export const DEFAULT_CUSTOMER_HOME = 'tech_home_spoke_with_them';
 const customerHomeOf = (value) => [...ALL_CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].find((choice) => choice.value === value);
 // An answer one sheet gives that the next sheet at the same stop opens on.
 export const isCarriedCustomerHome = (value) => [...CUSTOMER_HOME_CHOICES, ...SAID_CUSTOMER_HOME].some((choice) => choice.value === value);
 export const customerHomeWriterLabel = (value) => customerHomeOf(value)?.writerLabel || '';
-export const customerHomeLineText = (value) => (customerHomeOf(value)?.label || '').replace(' — ', ', ');
 
 export function CustomerHomeSection({ value, locked, onChange, title = 'Customer', includeAgentChoice = false }) {
   const choices = includeAgentChoice || value === AGENT_CUSTOMER_HOME_CHOICE.value
@@ -1025,6 +1023,7 @@ const SMS_RESULT = {
   no_phone: () => 'No phone on file, so no text or app message went out. The report is in the customer’s portal.',
   skipped_recap_sms_already_sent: () => 'A message already went to the customer for this visit.',
   waiting_linked_jobs: () => 'The text and invoice go out after the last linked job.',
+  waiting_stop_jobs: () => 'The text goes out after the last job here.',
   suppressed_delivery_mode: () => 'Nothing was sent: this visit’s report is not sent to customers.',
   blocked: (reason) => `No text or app message went out: ${reason || 'the customer’s message settings held it'}.`,
   failed: (reason) => `The text or app message did not go out${reason ? ` (${reason})` : ''}. The office can resend it.`,

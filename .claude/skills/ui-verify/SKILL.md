@@ -61,6 +61,7 @@ It opens the real admin app with a made-up login and saves phone and desktop, li
      - Check empty search shows the Waves face, a gray "Search" and an accessible name. Confirm any Filters disclosure preserves the query through clear. Verify yellow mic and light blue recording state with simulated input where applicable.
      - Check Roboto, 14px readable text and card corners, 16px inputs and 44px phone targets. Inspect dark overlays and SVGs, bottom clearance, field contrast and 48px field targets. Keep customer Liquid Glass out of admin.
      - Check the three anti-slop rules at the top of the contract: no explanatory text, fewer clicks, no clutter. Look at the screen empty and with a failed load, not only full.
+   - Every surface: count the requests the page sends as it opens and check [the speed rules](../../../docs/speed-rules.md).
      - Check rows and blocks against rules 14 to 20, then take the five-second test (rule 21). Check [visual polish](../../../docs/design/admin-ui-consistency-contract.md#visual-polish): one thing stands out, spacing groups things, edges line up, and nothing moves while loading.
    - Customer surfaces: glass per `docs/design/customer-doc-style-guide.md`,
      tone per `docs/design/waves-customer-facing-design-brief.md` — do NOT
@@ -84,6 +85,7 @@ It opens the real admin app with a made-up login and saves phone and desktop, li
 ## Additional checks
 
 - **Worst-case data check:** before finishing a UI edit, inspect the surface with realistic extremes — long names/addresses/emails with no spaces, empty/zero-item states, missing optional fields, `99+` or large counts, and `390px` phone width for overflow/clipping — plus error/retry states.
+- **An audit counts screens on the screen.** A count from the code (files that call a helper, uses of a `variant`) says where to look. Before a report says how many screens show a problem, open each one and count what is drawn: a shared wrapper or stylesheet can hide or redraw it, and an overcount sends the next session to fix screens that are right.
 - New `top:0` fixed/sticky headers, bottom bars, or full-screen overlays:
   verify safe-area padding on an iPhone-sized viewport — `viewport-fit=cover`
   is global in the standalone PWA and desktop Chrome emulation does NOT

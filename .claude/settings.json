@@ -41,6 +41,7 @@
       "mcp__claude-code-remote__list_repos",
       "mcp__claude-code-remote__list_triggers",
       "mcp__claude-code-remote__get_trigger",
+      "mcp__claude-code-remote__update_trigger",
       "mcp__claude-code-remote__list_computer_folders",
       "mcp__claude-code-remote__read_documentation"
     ]
@@ -91,7 +92,7 @@
     ],
     "PostToolUse": [
       {
-        "matcher": "Bash|Edit|Write",
+        "matcher": "Bash|Edit|Write|mcp__.*__save_note",
         "hooks": [
           {
             "type": "command",
@@ -107,6 +108,11 @@
           {
             "type": "command",
             "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-finish-check.js\"",
+            "timeout": 10
+          },
+          {
+            "type": "command",
+            "command": "node \"$CLAUDE_PROJECT_DIR/scripts/agent-proof-check.js\"",
             "timeout": 10
           }
         ]

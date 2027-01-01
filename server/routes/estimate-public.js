@@ -67,7 +67,6 @@ const monthlyAverageShared = require('../../shared/estimate-monthly-average.cjs'
 const { isCommercialAutoAcceptEstimate } = require('../services/estimate-commercial-identity');
 const { classifyTermiteScope } = require('../../shared/estimate-termite-scope.cjs');
 const {
-  collapseMirroredRows,
   hasPurchasedTrenchingWarranty,
   includedReentryGuaranteeFields,
   optInTermiteRenewalFields,
@@ -2216,13 +2215,13 @@ const ICON_FAMILY = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" 
 const ICON_CARD = '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="6" width="18" height="12" rx="2.5"/><path d="M3 10h18M6.5 14.5h4"/></svg>';
 
 // SSR top bar — phone on the LEFT, full Waves logo on the RIGHT. The
-// logo is /waves-logo.png served from client/public so the static and
+// logo is /waves-logo-small.png served from client/public so the static and
 // React surfaces share the exact same artwork (and cache line).
 function shellTopBar() {
   return `<header class="top-bar">
     <div class="top-bar-inner">
       <a href="${WAVES_SUPPORT_PHONE_TEL}" class="top-phone">${WAVES_SUPPORT_PHONE_DISPLAY}</a>
-      <img src="/waves-logo.png" alt="Waves" class="top-logo"/>
+      <img src="/waves-logo-small.png" alt="Waves" class="top-logo"/>
     </div>
   </header>`;
 }
@@ -10414,7 +10413,22 @@ async function handleEstimateView(req, res, next) {
 }
 
 // GET /api/estimates/:token — customer views estimate (no auth) — server-rendered HTML
-router.get('/:token', handleEstimateView);
+// A replaced estimate's link opens the estimate that replaced it (owner
+// 2026-12-31). Staff previews and anything else fall through unchanged.
+async function openReplacementEstimate(req, res, next) {
+  try {
+    const old = req.query.adminPreview ? null : await db('estimates')
+      .where({ token: req.params.token }).whereNotNull('archived_at').first('id', 'customer_id', 'archived_at', 'estimate_data');
+    const replacement = old && await require('../services/estimate-replace-on-send').replacementFor(db, old);
+    if (!replacement || !isEstimateCustomerViewable(replacement)) return next();
+    res.set('Cache-Control', 'no-cache, no-store, must-revalidate');
+    return res.redirect(302, `/estimate/${encodeURIComponent(replacement.token)}`);
+  } catch (err) {
+    logger.warn(`[estimate-public] replaced-estimate lookup failed: ${err.message}`);
+    return next();
+  }
+}
+router.get('/:token', openReplacementEstimate, handleEstimateView);
 
 // Auto-priced commercial lawn/tree estimates are approval-only: the canonical
 // classifier (estimate_data.commercialEstimatedPricing marker, estimated-pricing
@@ -25297,10 +25311,12 @@ function estimateHasCommercialRow(estData = {}) {
     const replay = guaranteeReplayForInputsOnly(estData);
     if (replay.result) roots.push(replay.result);
   }
-  return roots.some((root) => collapseMirroredRows([
+  // Mirrored rows are not collapsed first: a copy never changes whether one is commercial, and the staff list asks
+  // this of every row it holds.
+  return roots.some((root) => [
     root.oneTime?.items, root.oneTime?.specItems, root.results?.oneTime?.items, root.results?.oneTime?.specItems,
     root.specItems, root.lineItems, root.recurring?.services, root.results?.recurring?.services,
-  ]).some((row) => row.isCommercial === true));
+  ].some((rows) => Array.isArray(rows) && rows.some((row) => row?.isCommercial === true)));
 }
 
 // An authored proposal is commercial work, as is any engine-marked row.
@@ -34490,6 +34506,7 @@ module.exports.consumeEstimateAskBudget = consumeEstimateAskBudget;
 module.exports.estimateAskIpHash = estimateAskIpHash;
 module.exports.reserveAtomicEstimateAskBudget = reserveAtomicEstimateAskBudget;
 module.exports.handleEstimateView = handleEstimateView;
+module.exports.openReplacementEstimate = openReplacementEstimate;
 module.exports.verifyEstimateAskToken = verifyEstimateAskToken;
 module.exports.buildPricingBundle = buildPricingBundle;
 module.exports.pricingBundleHasLawnTierLadder = pricingBundleHasLawnTierLadder;

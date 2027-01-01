@@ -117,7 +117,7 @@ async function buildFamilyItem(family, savedRows, visits, signFn) {
   };
 }
 
-async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key = signSnapshotUrl } = {}) {
+async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key = signSnapshotUrl, visitScope = (query) => query } = {}) {
   const customer = await knex('customers')
     .where({ id: customerId })
     .first('id', 'first_name', 'last_name', 'address_line1', 'city', 'state', 'zip', 'latitude', 'longitude');
@@ -140,7 +140,8 @@ async function loadCustomerPropertyOutlines(customerId, { knex = db, signS3Key =
     .where({ customer_id: customerId })
     .whereIn('status', TARGET_VISIT_STATUSES);
   applyPropertyScope(visitsQuery, 'property_id', primaryProp, activeProps.length);
-  const rawVisits = await visitsQuery
+  // The visit an outline is drawn on: a technician's own only, as its save demands.
+  const rawVisits = await visitScope(visitsQuery)
     .orderByRaw(TARGET_VISIT_ORDER_SQL)
     .limit(40)
     .select('id', 'property_id', 'service_type', 'status', 'scheduled_date');

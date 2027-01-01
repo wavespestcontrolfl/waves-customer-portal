@@ -45,6 +45,10 @@
  *     was completed, or its day has passed with the visit still live
  *     (2026-10-19 audit: calls fcc1aa1c, 08c56b2a, b0c32964, 714b22a8)
  *
+ *   - quote_promised / not_confirmed → the same promise, tracked in Promises, was
+ *     settled there: kept, not needed, or the customer left (promise_settled,
+ *     owner 2027-01-01)
+ *
  *   RESOLVE ON STAFF WORK (same evidence gate — a person did the work by hand
  *   after the card was filed. The ONLY thing waived against the rules above is
  *   the link to the call; the card's own ask must still be answered. 2026-10-05
@@ -292,6 +296,7 @@ const RULE_NOTES = {
   quote_sent_to_customer: 'Auto-resolved: an estimate covering the promised quote was delivered to this customer after the call (not linked to the call by the system); the promised quote went out.',
   staff_booked_after_card: 'Auto-resolved: staff booked an appointment answering this call\'s request (not linked to the call by the system) after the card was filed.',
   staff_booked_at_account_address: 'Auto-resolved: staff booked an appointment at the account\'s only service address after the call; the address question is answered.',
+  promise_settled: 'Auto-resolved: this promise was settled in Promises.',
   email_engaged: 'Auto-resolved: the email captured on this call opened or clicked a later message; the read-back is moot.',
   // Keyed from the release engine's constant: the ledger tells this approval
   // from an operator's by resolution_rule (codex #4622 r4 P1, gate re-asked
@@ -1247,6 +1252,7 @@ const CLASSIFY_RULES = [
   // caller_not_authorized, commercial, out-of-area or do-not-contact.
   { rule: 'quote_sent_to_customer', action: 'resolve',
     when: (item, ev) => item.reason_code === 'quote_promised' && ev?.estimate_sent_to_customer === true && !item.customer_deleted_at },
+  { rule: 'promise_settled', action: 'resolve', when: (item, ev) => ev?.promise_settled === true },
   { rule: 'email_engaged', action: 'resolve', when: (item, ev) => item.reason_code === 'email_unverified' && ev?.email_engaged === true },
   // GATE_FIRST_TOUCH_AUTO_RELEASE: the read-back question answers itself
   // when the dictation left nothing to read back — see
@@ -1581,6 +1587,34 @@ async function loadEstimateEvidence(conn, items, flag) {
     }
   } catch (err) {
     logger.warn(`[triage-sweep] estimate evidence lookup failed: ${err.message}`);
+  }
+}
+
+// A quote or visit card repeats a promise of ours that Promises tracks with its own rules for what settles it. The card
+// closes once its promise is settled (owner 2027-01-01). `settled` is the promise the card is about; while `blocks` is
+// also open, the card stays. A promise that only ran out of days proves nothing, so its card stays too.
+const CARD_PROMISES = {
+  quote_promised: { settled: 'send_estimate', blocks: [] },
+  not_confirmed: { settled: 'schedule_visit', blocks: ['send_appointment_confirmation'] },
+};
+const promiseSettled = (p) => p.status === 'fulfilled'
+  || (p.status === 'dismissed' && (p.human_state === 'dismissed' || p.basis === 'customer_left_after_promise'));
+
+async function loadPromiseEvidence(conn, items, flag) {
+  const cards = items.filter((i) => CARD_PROMISES[i.reason_code]);
+  if (!cards.length) return;
+  try {
+    const { staleAiRowSql } = require('./call-commitments');
+    const promises = await conn('call_commitments as cc').whereIn('cc.call_log_id', cards.map((i) => i.call_log_id))
+      .where('cc.party', 'waves').whereRaw(`NOT ${staleAiRowSql('cc')}`)
+      .select('cc.call_log_id', 'cc.kind', 'cc.status', 'cc.human_state', conn.raw("cc.fulfillment ->> 'basis' AS basis"));
+    for (const card of cards) {
+      const { settled, blocks } = CARD_PROMISES[card.reason_code];
+      const mine = promises.filter((p) => p.call_log_id === card.call_log_id && [settled, ...blocks].includes(p.kind));
+      if (mine.some((p) => p.kind === settled) && mine.every(promiseSettled)) flag(card.id, 'promise_settled');
+    }
+  } catch (err) {
+    logger.warn(`[triage-sweep] promise lookup failed: ${err.message}`);
   }
 }
 
@@ -2983,6 +3017,7 @@ async function loadEvidence(conn, items, { ignoreGate = false, now = new Date() 
     logger.warn(`[triage-auto-resolve] catalog read for specific-service keys skipped: ${e.message}`);
   }
   await loadEstimateEvidence(conn, candidates, flag);
+  await loadPromiseEvidence(conn, candidates, flag);
   await loadStaffEstimateEvidence(conn, candidates, flag);
   await loadEmailEvidence(conn, candidates, flag);
   await loadUnambiguousEmailEvidence(conn, candidates, flag);

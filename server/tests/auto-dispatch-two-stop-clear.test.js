@@ -4,7 +4,6 @@
  * - full source-day round trip vs tiny individual detours (plus co-visit rejection)
  * - candidate filtering (no Sundays, bounce guard, preference/tech/workload non-regression)
  * - same-destination joint detour, workload overload guard, empty-day guard, and road-leg spec
- * - far-south day compatibility when pairing two visits onto the same destination date
  * - real Google road confirmation (different-day, same-day adjacent 4-leg, same-day disjoint 6-leg, fail-closed)
  */
 jest.mock('../models/db', () => jest.fn());
@@ -18,7 +17,6 @@ const {
     jointDestinationMetrics,
     sameDestRoadSpecFor,
     rankPairs,
-    sameDateSouthCompatible,
     pairNeedsOverlapCheck,
     usesArrivalRouting,
     legacyPairGapOk,
@@ -263,20 +261,6 @@ describe('two-stop-clear pure rules', () => {
     )).toBe(true);
   });
 
-  test('sameDateSouthCompatible blocks mixing far-south and non-far-south stops onto the same destination day', () => {
-    const fleetRule = { dates: new Set(), techDays: null, ownDate: '2026-12-21' };
-    const truckRule = { dates: new Set(), techDays: new Map(), ownDate: '2026-12-21' };
-    // Both non-south (both have rules) -> OK
-    expect(sameDateSouthCompatible(fleetRule, fleetRule, { date: '2026-12-22', technician_id: 't1' }, { date: '2026-12-22', technician_id: 't1' })).toBe(true);
-    // Mixed (one south=null, one non-south=rule) on same date in fleet view -> blocked
-    expect(sameDateSouthCompatible(null, fleetRule, { date: '2026-12-22', technician_id: 't1' }, { date: '2026-12-22', technician_id: 't2' })).toBe(false);
-    // Mixed on same date & same tech in per-truck view -> blocked; different tech -> allowed
-    expect(sameDateSouthCompatible(null, truckRule, { date: '2026-12-22', technician_id: 't1' }, { date: '2026-12-22', technician_id: 't1' })).toBe(false);
-    expect(sameDateSouthCompatible(null, truckRule, { date: '2026-12-22', technician_id: 't1' }, { date: '2026-12-22', technician_id: 't2' })).toBe(true);
-    // Different dates -> allowed
-    expect(sameDateSouthCompatible(null, fleetRule, { date: '2026-12-22', technician_id: 't1' }, { date: '2026-12-23', technician_id: 't1' })).toBe(true);
-  });
-
   test('pairNeedsOverlapCheck enforces cross-tech same-date overlap when occupancy is fleet-wide', () => {
     const prev = process.env.GATE_MULTI_TECH_CONFIRM;
     try {
@@ -518,7 +502,6 @@ describe('runTwoStopClearPass orchestration safety', () => {
 
   const db = require('../models/db');
   const candidateSlots = require('../services/auto-dispatch/candidate-slots');
-  const southDayKept = require('../services/auto-dispatch/south-day-kept');
   const roadCheck = require('../services/auto-dispatch/road-check');
   const { runTwoStopClearPass } = require('../services/auto-dispatch/two-stop-clear');
 
@@ -599,7 +582,6 @@ describe('runTwoStopClearPass orchestration safety', () => {
     jest.spyOn(candidateSlots, 'findValidCandidateSlots')
       .mockResolvedValueOnce({ current: { is_current: true, date: '2026-12-21', start_time: '10:00', technician_id: 'tech-1', detour_minutes: 4, stops_that_day: 2, route_minutes: 180, capability_level: 'qualified' }, candidates: [slotA] })
       .mockResolvedValueOnce({ current: { is_current: true, date: '2026-12-21', start_time: '12:00', technician_id: 'tech-1', detour_minutes: 4, stops_that_day: 2, route_minutes: 180, capability_level: 'qualified' }, candidates: [slotB] });
-    jest.spyOn(southDayKept, 'ruleFor').mockResolvedValue(null);
     jest.spyOn(roadCheck, 'confirmPairOnRoads').mockImplementation(async (pairs) => ({ pair: pairs[0], road: { source_drive_minutes: 38, added_drive_minutes: 8, saving_minutes: 30, source: 'google' } }));
 
     const commitAtomicPair = jest.fn(async () => true);
@@ -643,7 +625,6 @@ describe('runTwoStopClearPass orchestration safety', () => {
     jest.spyOn(candidateSlots, 'findValidCandidateSlots')
       .mockResolvedValueOnce({ current: { is_current: true, date: '2026-12-21', start_time: '10:00', technician_id: 'tech-1', detour_minutes: 4, stops_that_day: 2, route_minutes: 180, capability_level: 'qualified' }, candidates: [slotA] })
       .mockResolvedValueOnce({ current: { is_current: true, date: '2026-12-21', start_time: '12:00', technician_id: 'tech-1', detour_minutes: 4, stops_that_day: 2, route_minutes: 180, capability_level: 'qualified' }, candidates: [slotB] });
-    jest.spyOn(southDayKept, 'ruleFor').mockResolvedValue(null);
     jest.spyOn(roadCheck, 'confirmPairOnRoads').mockImplementation(async (pairs) => ({ pair: pairs[0], road: { source_drive_minutes: 38, added_drive_minutes: 8, saving_minutes: 30, source: 'google' } }));
 
     const commitAtomicPair = jest.fn(async ({ entryA, entryB, run: r }) => {
@@ -673,7 +654,6 @@ describe('runTwoStopClearPass orchestration safety', () => {
     jest.spyOn(candidateSlots, 'findValidCandidateSlots')
       .mockResolvedValueOnce({ current: { is_current: true, date: '2026-12-21', start_time: '10:00', technician_id: 'tech-1', detour_minutes: 4, stops_that_day: 2, route_minutes: 180, capability_level: 'qualified' }, candidates: [slotA] })
       .mockResolvedValueOnce({ current: { is_current: true, date: '2026-12-21', start_time: '12:00', technician_id: 'tech-1', detour_minutes: 4, stops_that_day: 2, route_minutes: 180, capability_level: 'qualified' }, candidates: [slotB] });
-    jest.spyOn(southDayKept, 'ruleFor').mockResolvedValue(null);
     jest.spyOn(roadCheck, 'confirmPairOnRoads').mockImplementation(async (pairs) => ({ pair: pairs[0], road: { source_drive_minutes: 38, added_drive_minutes: 8, saving_minutes: 30, source: 'google' } }));
 
     const logPairSuperseded = jest.fn(async () => {});

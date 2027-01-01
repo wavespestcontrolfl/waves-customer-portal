@@ -554,6 +554,7 @@ jobs:
             tests/lawn-v13-field-rules-round7.db.test.js \
             tests/lawn-v13-field-rules-round9.db.test.js \
             tests/catalog-use-site-rates-migration.db.test.js \
+            tests/epa-na-non-pesticides-migration.db.test.js \
             tests/lawn-v13-field-rules.db.test.js \
             tests/lawn-v13-final-pass-blindside-catalog.db.test.js \
             tests/lawn-v13-final-pass-limits.db.test.js \
@@ -1257,10 +1258,11 @@ jobs:
           pod --version
           xcodeproj --version
       - name: Generate and sync the pinned iOS app
-        # With the Lock Screen visit card, so its plugin and widget extension compile on every mobile
-        # change before a release build takes them on (docs/mobile/live-activity.md). The card step only
-        # adds to the project at the end of the bootstrap.
+        # With the Lock Screen visit card and the alert receipts, so their code compiles on every mobile
+        # change before a release build takes them on (docs/mobile/live-activity.md, alert-receipts.md). They only
+        # add to the project at the end of the bootstrap.
         env:
+          WAVES_IOS_ALERT_RECEIPT: "1"
           WAVES_IOS_VISIT_CARD: "1"
         run: bash scripts/mobile/bootstrap-ios.sh
       - name: Verify iOS push signing setup and release checks

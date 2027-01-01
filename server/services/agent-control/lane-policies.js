@@ -103,6 +103,7 @@ const LANE_RUNTIME = {
   review_wrapup_ai: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M2' },
   // Inbound praise classifier (GATE_REVIEW_PRAISE_CARD): surfaces a 1-tap approval card for staff; never sends automatically.
   review_praise_classifier: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification', maturity: 'M2' },
+  sms_person_check: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification' },
   sms_service_identity: { side_effect_class: 'internal_write', ledger: 'call', fallback_class: 'interactive', eval_family: 'classification' },
   // offline: one bounded Anthropic call; a miss returns null so the durable
   // queue retries later — no cross-provider chain, no deterministic answer.
@@ -344,7 +345,6 @@ const LANE_RUNTIME = {
   // M3 (Codex r19): a scheduled draft whose 'publishing' claim a crash strands can still auto-merge through pages-poll after the preview + Codex gates (normally it waits for an admin's approval).
   // no_call_site: the runs are the autonomous runner's; its models run in the agent_content session, so no call carries this lane.
   blog_draft: { side_effect_class: 'customer_visible', ledger: 'unrecordable', unrecordable_reason: 'no_call_site', fallback_class: 'offline', eval_family: 'high_stakes_copy', maturity: 'M3', ...LONG_BATCH },
-  newsletter: { side_effect_class: 'draft_for_human', ledger: 'call', fallback_class: 'offline', eval_family: 'routine_copy', maturity: 'M2', ...LONG_BATCH },
   // irreversible_external + M3 (Codex r20): generateNewsletterSocialContent feeds publishToAll in the gated newsletter auto-share with no per-post
   // approval, outcome persisted on the newsletter row — the shared lane is classified by its worst-case path.
   content_misc: { side_effect_class: 'irreversible_external', ledger: 'call', fallback_class: 'interactive', eval_family: 'routine_copy', maturity: 'M3' },

@@ -2,15 +2,28 @@
 
 December 28, 2026. Rules: [the phone-first contract](../design/admin-ui-consistency-contract.md) (new admin UI, and its No explanatory text, Fewer clicks and No clutter rules, which this report calls anti-slop). Paths are under `client/src/`. Read-only audit: no screen was changed.
 
+Updated December 31: the fixes of December 28 are marked done wherever they were still listed as open, and two counts are corrected (see [Corrections](#corrections)). No screen was opened again for this update, so everything else stands as checked on December 28, and [findings expire after 14 days](../sweep-notes.md#findings-expire-after-14-days). The same day, the words on staff screens were checked against the screen-wording rule: see [Words on staff screens](#words-on-staff-screens).
+
 ## Answer
 
 1. **No menu section is still on the old look.** All 30 menu sections sit in the new frame: yellow buttons, Roboto, the shared header, text tabs, in light and dark.
 2. **The old code that is still on screen is inside Schedule.** The full Complete service form and Edit appointment come from `pages/admin/SchedulePage.jsx`, a 24,965 line file from before the new admin UI. It was re-colored, not rebuilt. Of the 81 admin files still built by hand, 66 are reached from Schedule.
 3. **The sign-in and two-step pages** match the look but are built by hand, not from the shared parts.
 4. **Seven places need an anti-slop pass:** Schedule's Complete and Edit pop-ups, the Fast Complete sheets, the estimate builder, Dashboard › Business, SEO (Links, Analytics, Sites), Reviews (Incentives, Requests), and Messages › Templates › Deliverability.
-5. **Four leftovers repeat across many sections** and each has one cause: "Unavailable" printed on every chart card, raw server text after a failure line, number tiles and rows of zeros, and icons or long labels on buttons.
+5. **Three leftovers repeat across many sections:** raw server text after a failure line, number tiles and rows of zeros, and icons or long labels on buttons.
 
-Done December 28: Messages › Templates › Deliverability shows its red line and Retry alone when the load fails, with no zeros.
+Done December 28:
+
+- Messages › Templates › Deliverability shows its red line and Retry alone when the load fails, with no zeros (#11753).
+- Quotes › Dashboard and Dashboard › Overview leave out a chart that could not be read; the red line says it once (#11774).
+- Fast Complete sheets: section titles are in sentence case, the red button on the discard step is gone, and Cancel, Skip, Keep, Remove and Discard are plain words (#11808).
+
+### Corrections
+
+Added December 31. Two counts in the first version came from the code scan and were written as counts of screens.
+
+- **"Unavailable" on every chart card of every section Dashboard.** It was listed as a fourth leftover on many screens. On screen it was two: Quotes › Dashboard and Dashboard › Overview. The other section Dashboards already showed one red line alone, because `components/dashboard/ChartsTab.jsx` draws no cards when its read fails. The 19 was a count of the chart builders that call `blankSlide`.
+- **32 white outlined buttons on the Fast Complete sheets.** That was a count of `variant="secondary"` in the code, not of buttons that were wrong on screen. #11808 changed the ways out and the actions. Most of what it left are answer choices, product tiles and on-off buttons. Those are not action buttons: they stay white, and blue when picked (contract rule 2, "Blue identifies navigation, selection and disclosure").
 
 ## How it was checked
 
@@ -38,7 +51,7 @@ Two columns are used below.
 | Schedule: Brief, treatment plan | Yes, hand-built | Small | One failed load is said three ways: a boxed "Could not load: Service protocol.", then "Service protocol unavailable", then "Some of this visit could not load." |
 | Schedule: Cancel, Quick Move, More actions, Block time | Yes | Small | Saved-card warning boxed inside a card. Quick Move shows a failure in a red-tinted box. More actions has an icon on every row. Block time placeholders give examples ("e.g. CareerSource OJT call"). |
 | Schedule: Reschedule, No treatment, Text customer | Yes | Clean | |
-| Schedule: Fast Complete sheets (7 visit kinds) | Yes | **Needs a pass** | See [Fast Complete sheets](#fast-complete-sheets). |
+| Schedule: Fast Complete sheets (7 visit kinds) | Yes | Small | Done December 28: titles and buttons. Graded from what is left on the list, not from a new look at the screen. See [Fast Complete sheets](#fast-complete-sheets). |
 | Schedule: Board, Follow-ups, Truck, SOPs, Gates, Reports | Yes (from code) | Not seen | When the page cannot load, SOPs shows six red lines, each with its own Retry. |
 | Schedule as a technician | Yes | Clean | |
 | Messages | Yes | Small | Email rows carry outlined pills ("Customer", "Lead", "Invoice"). "Invoice — not logged". Card "Email activity 7 unread · 12 today". Filter row All, Unanswered, Unread, Unknown, Spam sits beside search. "Nothing owed." Calls, Routing, text templates and Automations: not seen. |
@@ -140,9 +153,11 @@ Which Complete form staff get depends on the `GATE_FAST_COMPLETE_*` switches. Th
 
 Pest, lawn, termite, inspection, trapping, mosquito, tree and shrub. Built from the shared parts.
 
-- Section titles print in capitals ("LAWN PHOTOS", "TREATMENT ZONE MAP", "NOTICE POSTED?"). Cause: `styles/tech-workflow.css:126`, `:292`, `:448`, `:525`, `:591`.
-- 32 white outlined buttons, the retired `secondary` style, across 17 files, and one retired red one (`components/tech/FastCompleteParts.jsx:201`).
-- Captions: "Draft saved on this device", "Automatic (recommended)", "Outline (optional)". A long explanatory paragraph on the pest sheet for office users.
+- Done December 28 (#11808): section titles are in sentence case. They printed in capitals ("LAWN PHOTOS", "TREATMENT ZONE MAP", "NOTICE POSTED?").
+- Done December 28 (#11808): the red button on the discard step is gone, and Cancel, Skip, Keep, Remove and Discard are plain words. The first version counted 32 white outlined buttons across 17 files: see [Corrections](#corrections). Still `secondary` in the code on December 31 and not a choice: the − and + steppers on the wrap-up step (`components/tech/FastCompleteWrapUp.jsx`). Not checked on screen.
+- Captions: "Draft saved on this device" is still in `components/tech/FastCompleteParts.jsx`. "Automatic (recommended)" and "Outline (optional)" are no longer in the code. The long explanatory paragraph on the pest sheet for office users was not looked at again.
+
+The sheets were not opened again for this update, and they have changed a good deal since December 28.
 
 ### Estimate builder
 
@@ -166,15 +181,15 @@ Pest, lawn, termite, inspection, trapping, mosquito, tree and shrub. Built from 
 
 | Leftover | Where it shows | One cause |
 | --- | --- | --- |
-| "Unavailable" or "No data yet" printed on every chart card | Every section Dashboard: Quotes, Customers, Invoices, Banking, Taxes, Services, Equipment, Assessments, Reviews, PPC, Blog, Newsletter, Referrals, Staff, Dashboard | `pages/admin/dashboard/key-numbers.js:12` (`blankSlide`) and `owner-scorecard.js:15`, used by 19 chart builders |
+| "Unavailable" printed on each chart card when a read failed | Done December 28 (#11774). It was Quotes › Dashboard and Dashboard › Overview, not every section Dashboard: see [Corrections](#corrections). "Loading" and "No data yet" still show on a card with nothing to draw | `pages/admin/dashboard/key-numbers.js` (`blankSlide`, `readable`) |
 | Raw server text after the red line ("HTTP 404", "List failed (404)") | Inventory, Equipment, PPC, Compliance, Documents, Services, Message templates, Schedule pop-ups | Each screen prints the error it was handed |
-| One failure said more than once | Brief (three ways), SOPs (six lines), Quotes Dashboard (a line and nine cards) | |
+| One failure said more than once | Brief (three ways), SOPs (six lines). Done December 28 (#11774): Quotes Dashboard (a line and nine cards) | |
 | Number tiles and rows of zeros | SEO, Reviews, Dashboard › Business, Deliverability, Taxes, Banking, Tool health, Schedule month, filter counts in Inventory, Compliance, Staff | |
 | Icons on action buttons, or outline icons where a brand mark exists | Record check, Refresh, Export, Import, Save, Restore defaults, Change password, Ask a question, More actions; Call, Text, Email in Complete service; Reviews pipeline; contract requests | |
 | Buttons longer than one word, or in Title Case | Schedule pop-ups, estimate builder, Taxes, SEO Agent, Duplicates, Documents | |
 | A row of choices outside Filters | Messages, Dashboard › Business, SEO, Reviews pipeline, contract requests, Prospects, Roster, Settings Usage | |
 | Examples in boxes, "(optional)", dashes, "none yet" fillers | Block time, Settings, estimate builder, Complete service, customer record, Knowledge | |
-| Retired white and red buttons | Fast Complete family: 32 of the 46 uses left in the code. Ten of the rest are on customer booking pages, which this audit does not cover | |
+| Retired white and red buttons | Fast Complete family: done December 28 (#11808). The first count, 32 of the 46 uses left in the code, included answer choices that stay white: see [Corrections](#corrections). Ten of the rest are on customer booking pages, which this audit does not cover | |
 
 Why small text does not show: `components/admin/adminTypography.css` raises anything under 14px to 14px and turns off capitals set by class across the admin app. No screenshot showed text under 14px. The code still asks for smaller text in many files (85 places in the SOPs tab, `pages/admin/ProtocolReferenceTabV2.jsx`), so those files lean on that one stylesheet.
 
@@ -182,15 +197,42 @@ Why small text does not show: `components/admin/adminTypography.css` raises anyt
 
 `pages/admin/EstimatePage.jsx:162` (`FollowUpModal`) and `:306` (`DeclineModal`) are the old-look pop-ups. Nothing imports them; the new ones live in `components/admin/EstimateModalsV2.jsx`.
 
+## Words on staff screens
+
+Checked December 31 against the screen-wording rule (`better-microcopy`, [decision](../design/decisions/2026-12-30-words-match-what-the-code-does.md)): do the words say what the tap does? Office and technician screens only. Read in the code, and in the screen text saved on December 28. Only the one screen that changed was opened again.
+
+**Most staff screens already follow the rule.** Seven wording pull requests merged on December 30 (#12098, #12108, #12109, #12125, #12161, #12165, #12199), with three passes on the screen rules (#12281, #12285, #12292). This check fixed one question, then the leftovers listed below.
+
+| Read | In the code | Result |
+| --- | --- | --- |
+| Questions asked through the shared confirm pop-up | 111 calls | All were read. Most say what else happens. Three that only name the thing were followed into the server: it refuses to delete equipment that has records, or a lead source that has leads. The third, a maintenance entry, did not say enough and is fixed. The other short ones were not followed. |
+| "Something went wrong" | 2 | The screen a staff page shows when it crashes, which also shows the error and a Reload button. And a last-resort line on a hiring offer, shown only when the server gives no reason. |
+| "unknown error" | 12 | Last-resort lines of the same kind. |
+| Lines that say only that something failed, such as "Save failed" or "Action failed" | 153 | Read as lines, not followed. Most are a status word on a row, give the reason after the words, or show only when the server gives no reason. Fourteen on Messages › Triage and Portal were reworded, below. |
+| Delete requests | 84 | A script found a question in the 25 lines above 41 of them; those were not read. About a third of the other 43 were read. Most of those ask in a pop-up or where they are called. Three places that acted at once now ask, below. |
+| Screen text saved on December 28 | 743 captures | Scanned for stored-data words, vague errors, filler and vague buttons. A word in a capture can be my own sample data, so each item below was checked in the code. |
+
+**Fixed.** Equipment › Maintenance: deleting an entry that belongs to a schedule now adds "Its schedule's next due date is worked out again without it." The server counts the schedule again (`deleteMaintenance` in `server/services/equipment-maintenance.js`), and the question did not say so. Technicians cannot edit or delete entries, so their view is the same as before.
+
+**Found, then fixed in a second pass** (owner: "fix the five wording leftovers"):
+
+- **Messages › Triage and Portal:** a press that fails names the press. After a server fault or a lost connection it says "may not have gone through" and where to look, and the list is read again. It no longer asks for a second try. What the server refuses still shows in the server's words. A list that does not load says so once.
+- **Removes that asked nothing first now ask:** a time-off entry, a pay credit, a refund take-back and an X target for backlinks.
+- **Messages › Templates:** Issues shows the template's name, the problem and the kind of record in words. The stored ids are off the screen; they stay in the audit log. Delivery statuses are in words.
+- **Autopilot's review** names each failed check in words, under "Failed" and "Failed, not blocking".
+- **A recap clip that does not come off says so,** in the stop's clip tool and the old Complete form.
+
+Not covered: customer and job applicant screens, where new wording waits for the owner's yes. Whether a message shown after a save matches what the server did (sent, queued, saved) was not traced.
+
 ## Where to start
 
 A suggestion, in order of what staff see most.
 
 1. Complete service and Edit appointment (`SchedulePage.jsx`). Read the Fast Complete switches first: if the sheets are live for every visit kind, the old Complete form may be rarely seen.
-2. The shared chart card wording. One small change clears "Unavailable" from 19 dashboards.
-3. Fast Complete sheets: capitals and white buttons. One stylesheet and about 17 files.
-4. Dashboard › Business onto chart headlines.
-5. SEO and Reviews clutter. The estimate builder's captions and labels.
+2. Dashboard › Business onto chart headlines.
+3. SEO and Reviews clutter. The estimate builder's captions and labels.
+
+Done December 28, and off this list: the chart cards (#11774) and the Fast Complete titles and buttons (#11808).
 
 ## Limits
 
@@ -199,7 +241,7 @@ A suggestion, in order of what staff see most.
 - Not seen with data: Schedule's Board, Follow-ups, Truck, SOPs, Gates, Reports; Messages' Calls, Routing, text templates, Automations; Services; PPC's Routes, Advisor, Services; Bids' Kit, Builders, Restaurants; Agents; Newsletter's Subscribers, Events, Automations; Referrals' Settings; walk-up estimates. Not opened: the commercial proposal page and the mic test.
 - Dark mode was sampled on Schedule's pop-ups, Dashboard, the customer record, the estimate builder, Reviews and SEO. All held up. The technician view was sampled on Schedule and Menu.
 - No real phone was used. Live switch settings were not read.
-- Counts from the code scan are pattern matches. They rank files well; they are not exact.
+- Counts from the code scan are pattern matches. They rank files well; they are not exact, and they are not counts of screens. Two were written up as if they were: see [Corrections](#corrections).
 
 ## Files still built by hand
 

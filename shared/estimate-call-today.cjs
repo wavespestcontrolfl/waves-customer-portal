@@ -102,4 +102,10 @@ function staffFollowedUp(estimate) {
     .map(stampMs).some((ts) => ts != null && ts > since);
 }
 
-module.exports = { staffFollowedUp, HOUR, CALL_OUTCOMES, STILL_DECIDING_HELP, lastEngagementMs, isCallableEstimate, isCallTodayEstimate };
+// What a lost estimate's reason is called on its lead.
+const LEAD_LOST_REASON = {
+  declined_price: 'price', declined_competitor: 'competitor', declined_timing: 'not_ready', not_needed: 'no_need',
+  diy: 'diy', no_response: 'no_response',
+};
+
+module.exports = { LEAD_LOST_REASON, staffFollowedUp, HOUR, CALL_OUTCOMES, STILL_DECIDING_HELP, lastEngagementMs, isCallableEstimate, isCallTodayEstimate };

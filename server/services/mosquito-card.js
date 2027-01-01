@@ -19,7 +19,7 @@ const PICTURES = { dunk: 'Summit Mosquito Dunk Tablets', briquet: 'Altosid 30 Da
 // The days before each product may go down again, for a visit whose home history nobody read too (a one-time job, the library). Tekko
 // Pro's is the program's own note.
 const WAITS = {
-  'Suspend Polyzone': { name: 'PolyZone', days: INTERVALS.polyzone.days },
+  'Adjourn SC': { name: INTERVALS.polyzone.name, days: INTERVALS.polyzone.days },
   'LESCO Crosscheck Plus': { name: 'Any bifenthrin', days: INTERVALS.bifenthrin.days },
   'Tekko Pro IGR': { name: 'Tekko Pro', days: 14 },
 };

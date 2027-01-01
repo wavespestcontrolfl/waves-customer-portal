@@ -13,7 +13,7 @@ afterEach(_resetAdminReadCacheForTests);
 let server;
 const reply = (status, body = {}) => ({ ok: status < 300, status, json: async () => body });
 const area = (id, label, on = true) => ({ id, label, on });
-const KEY = { id: 'k1', name: 'Default', endsAt: '2027-01-27T17:00:00Z', lastUsedAt: null };
+const KEY = { id: 'k1', name: 'Default', cardsOnly: false, endsAt: null, lastUsedAt: null };
 
 beforeEach(() => {
   server = { status: 200, phones: [], access: { on: true, changes: true, asksFirst: true, keys: [], areas: [area('money', 'Money'), area('staff', 'Staff', false)], connections: [area('stripe', 'Stripe'), area('twilio', 'Twilio', false)] }, sent: [] };
@@ -23,10 +23,12 @@ beforeEach(() => {
     if (method !== 'GET' && server.failsToSave) return reply(500);
     if (path === '/glasses/passes') return server.phones ? reply(200, { phones: server.phones }) : reply(404);
     if (path.startsWith('/glasses/passes/')) return reply(200, { ok: true });
-    if (path === '/claude-access/keys') {
+    if (server.old && path.includes('/asking-keys')) return reply(404);
+    if (['/claude-access/keys', '/claude-access/asking-keys'].includes(path)) {
       const { name } = JSON.parse(body);
+      const cardsOnly = path.endsWith('/asking-keys');
       if (server.access.keys.some((key) => key.name === name)) return reply(409);
-      server.access = { ...server.access, keys: [...server.access.keys, { ...KEY, id: `k${server.access.keys.length + 1}`, name }] };
+      server.access = { ...server.access, keys: [...server.access.keys, { ...KEY, id: `k${server.access.keys.length + 1}`, name, cardsOnly }] };
       return reply(200, { key: 'the-secret-key', access: server.access });
     }
     if (path.endsWith('/renew')) return reply(200, { key: 'the-renewed-key', access: server.access });
@@ -54,7 +56,47 @@ it('makes a key, shows it once to copy, and forgets it when closed', async () =>
   expect(writeText).toHaveBeenCalledWith('the-secret-key');
   fireEvent.click(screen.getByRole('button', { name: /close/i }));
   expect(screen.queryByDisplayValue('the-secret-key')).toBeNull();
-  expect(screen.getByText('Ends Jan 27, 2027')).toBeVisible();
+  expect(screen.getByText('No end date')).toBeVisible();
+});
+
+it('keeps the day on a key that ran out, and still shows when each key was last used', async () => {
+  server.access.keys = [{ ...KEY, lastUsedAt: '2026-12-31T17:00:00Z' }, { ...KEY, id: 'k2', name: 'Old', endsAt: '2026-12-30T17:00:00Z' }];
+  render(<AccessCard />);
+  const live = within(await screen.findByRole('group', { name: 'Default' }));
+  expect(live.getByText('No end date')).toBeVisible();
+  expect(live.getByText(/^Dec 31, 12:00/)).toBeVisible();
+  expect(within(screen.getByRole('group', { name: 'Old' })).getByText('Ends Dec 30, 2026')).toBeVisible();
+});
+
+it('makes a key that can only ask, and says so on it', async () => {
+  render(<AccessCard />);
+  fireEvent.change(await screen.findByLabelText('Key name'), { target: { value: 'Answers' } });
+  fireEvent.click(screen.getByRole('switch', { name: 'Can only ask' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(await screen.findByLabelText('Claude key')).toHaveValue('the-secret-key');
+  expect(server.sent).toEqual([['POST', '/claude-access/asking-keys', { name: 'Answers' }]]);
+  fireEvent.click(screen.getByRole('button', { name: /close/i }));
+  expect(within(screen.getByRole('group', { name: 'Answers' })).getByText('Can only ask')).toBeVisible();
+});
+
+it('never shows the full key an older server makes when asked for one that can only ask', async () => {
+  server.old = true;
+  render(<AccessCard />);
+  fireEvent.change(await screen.findByLabelText('Key name'), { target: { value: 'Answers' } });
+  fireEvent.click(screen.getByRole('switch', { name: 'Can only ask' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Create' }));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(screen.queryByDisplayValue('the-secret-key')).toBeNull();
+});
+
+it.each([[true, 1], [undefined, 0]])('nor when it renews one it says is only asking: %s', async (cardsOnly, asked) => {
+  server.old = true;
+  server.access.keys = [{ ...KEY, cardsOnly }];
+  render(<AccessCard />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Renew' }));
+  fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Renew' }));
+  expect(await screen.findByRole('alert')).toBeVisible();
+  expect(server.sent).toHaveLength(asked);
 });
 
 it('turns one area off and leaves the ones already off alone', async () => {

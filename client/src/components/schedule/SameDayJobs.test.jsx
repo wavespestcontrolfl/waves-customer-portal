@@ -40,6 +40,26 @@ it('a technician sees the jobs without buttons, and a job on its own invoice say
   expect(screen.getAllByText('Linked')).toHaveLength(2);
 });
 
+it('a prepaid pair has Unlink on each job and says how it bills; it tells the billing card of no shared invoice', async () => {
+  const prepaid = { price: null, ownInvoice: 'Annual prepay' };
+  serve(reply({ box: { stamp: 's1', jobs: [job(prepaid), job({ ...b, ...prepaid })], count: 0, total: 0, visit: { count: 2, bills: 'Prepaid' } } }));
+  const onLinkedJobs = vi.fn();
+  render(<SameDayJobs visitId="a" onLinkedJobs={onLinkedJobs} />);
+  expect(await screen.findByText('Linked, 2 jobs')).toBeInTheDocument();
+  expect(screen.getByText('Prepaid')).toBeInTheDocument();
+  expect(screen.getAllByRole('button', { name: /^Unlink / })).toHaveLength(2);
+  expect(screen.queryByText(/One invoice/)).toBeNull();
+  expect(onLinkedJobs.mock.calls.flat()).toEqual([0]);
+});
+
+it('when only some of the linked jobs share the invoice, the others say they are billed separately', async () => {
+  const jobs = [job({ sharesInvoice: true }), job({ ...b, sharesInvoice: true }), job({ ...c, linked: true, sharesInvoice: false })];
+  serve(reply({ box: { ...two, jobs, visit: { count: 3, bills: null } } }));
+  render(<SameDayJobs visitId="a" />);
+  expect(await screen.findByText('Quarterly Pest Control · $109.80 · Billed separately')).toBeInTheDocument();
+  expect(screen.getAllByText(/Billed separately/)).toHaveLength(1);
+});
+
 it('one job that day shows no box; a refused change says so and shows the list as it is now', async () => {
   serve(reply({ box: null }));
   const { container, unmount } = render(<SameDayJobs visitId="a" />);
@@ -83,6 +103,15 @@ it('Send promises no invoice when nothing is owed', async () => {
   expect(question).not.toHaveTextContent(/one invoice|\$|Auto Pay/);
 });
 
+it('Send of a waiting finish text names only the text: no bill waits with it', async () => {
+  serve(reply({ box: { ...three, stamp: 's2', send: { textOnly: true, jobs: ['Lawn Care'], left: ['Pest Control'], to: 'Pat Sample' } } }));
+  render(<SameDayJobs visitId="a" />);
+  fireEvent.click(await screen.findByRole('button', { name: 'Send' }));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent(/Pat Sample gets the finish text for:\s*Lawn Care\s*Not finished:\s*Pest Control/);
+  expect(question).not.toHaveTextContent(/invoice|billed|\$|Auto Pay/);
+});
+
 it('Send says the invoice stays a draft when no text can carry it', async () => {
   serve(reply({ box: { ...three, stamp: 's2', send: { jobs: ['12 Palm Ave', '48 Shell St'], left: ['305 Gulf Rd'], invoices: 1, total: 208.8, to: 'Pat Sample', autopay: false, drafts: 1 } } }));
   render(<SameDayJobs visitId="a" />);
@@ -99,4 +128,24 @@ it('Send says which part of several invoices no text will carry', async () => {
   const question = await screen.findByRole('dialog');
   expect(question).toHaveTextContent('Pat Sample gets the reports and one invoice now for:');
   expect(question).toHaveTextContent('1 more invoice stays a draft for you to send: no text was asked for. All 2 invoices: $208.80.');
+});
+
+it('a linked job left on another day: its day, and Bring here after a question', async () => {
+  const pest = { id: 'p', title: 'Pest Control', day: '2035-01-18' };
+  serve(reply({ box: { jobs: [], count: 0, behind: [{ ...pest, bring: { day: '2035-01-15', start: '10:00', end: '11:00', stamp: 's9' } }] } }), reply({ box: two, notes: ['The text could not be sent.'] }));
+  render(<SameDayJobs visitId="a" />);
+  expect(await screen.findByText('Booked Thu, Jan 18')).toBeInTheDocument();
+  fireEvent.click(screen.getByRole('button', { name: 'Bring Pest Control here' }));
+  const question = await screen.findByRole('dialog');
+  expect(question).toHaveTextContent('Pest Control moves to Mon, Jan 15, 10 AM. The customer gets a text.');
+  expect(fetch).toHaveBeenCalledTimes(1);
+  fireEvent.click(within(question).getByRole('button', { name: 'Bring here' }));
+  expect(await screen.findByRole('alert')).toHaveTextContent('The text could not be sent.');
+  expect(fetch.mock.calls[1][0]).toContain('/admin/schedule/a/same-day-jobs/bring');
+  expect(JSON.parse(fetch.mock.calls[1][1].body)).toEqual({ jobId: 'p', stamp: 's9' });
+  cleanup();
+  serve(reply({ box: { jobs: [], count: 0, behind: [pest] } }));
+  render(<SameDayJobs visitId="a" />);
+  expect(await screen.findByText('Booked Thu, Jan 18')).toBeInTheDocument();
+  expect(screen.queryByRole('button')).toBeNull();
 });

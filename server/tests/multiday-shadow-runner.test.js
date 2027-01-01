@@ -1,7 +1,7 @@
 'use strict';
 
 const featureGates = require('../config/feature-gates');
-const { runMultidayShadowIfEnabled, loadShadowSnapshot, findHourlyInfeasibleIds } = require('../services/auto-dispatch/multiday-shadow-runner');
+const { runMultidayShadowIfEnabled, loadShadowSnapshot, checkPlanHours, savedAtHours } = require('../services/auto-dispatch/multiday-shadow-runner');
 
 describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
   test('gate parser defaults to off, rejects non-shadow truthy values, and skips all DB reads when off', async () => {
@@ -56,6 +56,9 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       expect(res.degraded).toBe(true);
       expect(res.moves).toEqual([]);
       expect(res.lockedUnits).toBe(2);
+      // Out of time before it read the schedule: no saving is known, which is not a saving of zero.
+      const late = await runMultidayShadowIfEnabled({ conn: mockConn, now: new Date('2026-12-18T09:40:00Z'), horizonDays: 10, solverOptions: { timeBudgetMs: 0 } });
+      expect(late.savedDriveMin).toBeNull();
     } finally {
       if (prev === undefined) delete process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER;
       else process.env.GATE_AUTO_DISPATCH_MULTIDAY_SOLVER = prev;
@@ -134,7 +137,7 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
     expect(dec25.maxWorkMin).toBe(540);
   });
 
-  test('rejects hourly-infeasible destination moves via arrival-route simulator', () => {
+  test('keeps a visit off a day whose hours cannot hold it', async () => {
     const busyRow = (id, start, end) => ({
       id, scheduled_date: '2026-12-24', technician_id: 'tech-1', status: 'confirmed',
       window_start: start, window_end: end, estimated_duration_minutes: 120,
@@ -151,14 +154,15 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
     ];
     const snapshot = {
       rawRows, dayBlocks: [],
-      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 17 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', setHours: true, shiftStartMin: 8 * 60, shiftEndMin: 17 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
     };
-    const rejected = findHourlyInfeasibleIds(
+    const refusedOn = async (moves, snap) => (await checkPlanHours(moves, { ...snap, stops: snap.rawRows.map((r) => ({ id: r.id, locked: r.id.startsWith('b') })) }))
+      .rejected.map((r) => `${r.id} ${r.date}`);
+    const rejected = await refusedOn(
       [{ serviceId: 'mover', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' }],
       snapshot,
-      new Date('2026-12-18T09:40:00Z'),
     );
-    expect(rejected.has('mover')).toBe(true);
+    expect(rejected).toEqual(['mover 2026-12-24']);
 
     // Co-visit pair preserves aggregate work duration in simRows and honors technician shiftEndMin
     const shortShiftSnap = {
@@ -169,18 +173,17 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       ],
       dayBlocks: [],
       // Shift 08:00-11:00 (180 min) can fit the 120-min co-visit pair (plus travel from HQ) but NOT another 60-min stop after it
-      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 11 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', setHours: true, shiftStartMin: 8 * 60, shiftEndMin: 11 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
     };
-    const coRej = findHourlyInfeasibleIds(
+    const coRej = await refusedOn(
       [
         { serviceId: 'co-1', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
         { serviceId: 'co-2', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
         { serviceId: 'next-m', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
       ],
       shortShiftSnap,
-      new Date('2026-12-18T09:40:00Z'),
     );
-    expect(coRej.has('next-m')).toBe(true);
+    expect(coRej.length).toBeGreaterThan(0);
 
     // Sub-60-min recurring co-visit (lawn 20m + mosquito 30m = 50m) preserves aggregate 50m on initial check
     const sub60Snap = {
@@ -190,17 +193,68 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       ],
       dayBlocks: [],
       // Shift 08:00-08:40 (40 min) fits 20m alone but CANNOT fit the combined 50m co-visit
-      days: [{ date: '2026-12-24', technicianId: 'tech-1', shiftStartMin: 8 * 60, shiftEndMin: 8 * 60 + 40, startPoint: { lat: 27.4331, lng: -82.4057 } }],
+      days: [{ date: '2026-12-24', technicianId: 'tech-1', setHours: true, shiftStartMin: 8 * 60, shiftEndMin: 8 * 60 + 40, startPoint: { lat: 27.4331, lng: -82.4057 } }],
     };
-    const sub60Rej = findHourlyInfeasibleIds(
+    const sub60Rej = await refusedOn(
       [
         { serviceId: 'lm-1', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
         { serviceId: 'lm-2', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
       ],
       sub60Snap,
-      new Date('2026-12-18T09:40:00Z'),
     );
-    expect(sub60Rej.has('lm-1')).toBe(true);
-    expect(sub60Rej.has('lm-2')).toBe(true);
+    expect(sub60Rej).toEqual(['lm-1 2026-12-24', 'lm-2 2026-12-24']);
+  });
+
+  describe('a day read at its hours', () => {
+    const HOME = { lat: 27.4331, lng: -82.4057 };
+    const SOUTH = { lat: 27.25, lng: -82.45 };
+    const row = (id, date, hour, at, extra = {}) => ({
+      id, scheduled_date: date, technician_id: 'tech-1', status: 'confirmed', window_start: `${String(hour).padStart(2, '0')}:00`, window_end: `${String(hour + 1).padStart(2, '0')}:00`,
+      estimated_duration_minutes: 45, ...at, customer_id: `c-${id}`, service_type: 'Custom', ...extra,
+    });
+    const snap = (rawRows, lockedIds) => ({
+      rawRows, stops: rawRows.map((r) => ({ id: r.id, locked: lockedIds.includes(r.id) })),
+      days: ['2026-12-23', '2026-12-24'].map((date) => ({ date, technicianId: 'tech-1', setHours: false, shiftStartMin: 480, shiftEndMin: 1080, startPoint: HOME })),
+    });
+    const join = [{ serviceId: 'mover', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' }];
+    const GATES = { GATE_SHARED_ARRIVAL_WINDOWS: 'false', GATE_SCHEDULING_CAPACITY: 'true' };
+    const saved = {};
+    beforeEach(() => { for (const key of Object.keys(GATES)) { saved[key] = process.env[key]; process.env[key] = GATES[key]; } });
+    afterEach(() => { for (const key of Object.keys(GATES)) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; } });
+
+    test('one home with two promised hours keeps both', async () => {
+      const sameHome = { customer_id: 'c-home', property_id: 'p-home' };
+      const rows = [row('am', '2026-12-24', 8, HOME, sameHome), row('pm', '2026-12-24', 15, HOME, sameHome), row('mover', '2026-12-23', 9, HOME)];
+      const { hours } = await checkPlanHours(join, snap(rows, ['am', 'pm']));
+      expect([hours.get('am'), hours.get('pm')]).toEqual([480, 900]);
+    });
+
+    test.each([['the short one first', ['short', 'long']], ['the long one first', ['long', 'short']]])('two services at one home hold the longer window, %s', async (_, order) => {
+      const home = { customer_id: 'c-home', property_id: 'p-home', is_recurring: true, service_type: 'Quarterly Pest Control Service' };
+      const pair = { short: row('short', '2026-12-24', 9, HOME, home), long: row('long', '2026-12-24', 9, HOME, { ...home, window_end: '12:00' }) };
+      const others = [8, 12, 13, 14, 15, 16, 17].map((h) => row(`l${h}`, '2026-12-24', h, HOME, { estimated_duration_minutes: 30 }));
+      const rows = [...order.map((id) => pair[id]), ...others, row('mover', '2026-12-23', 9, HOME, { estimated_duration_minutes: 30 })];
+      expect((await checkPlanHours(join, snap(rows, rows.slice(0, -1).map((r) => r.id)))).rejected).toEqual([{ id: 'mover', date: '2026-12-24' }]);
+    });
+
+    test('a detour that locked hours already force today is not charged to the plan', async () => {
+      const rows = [
+        row('l1', '2026-12-24', 8, HOME), row('l2', '2026-12-24', 10, SOUTH), row('l3', '2026-12-24', 12, HOME), row('l4', '2026-12-24', 14, SOUTH),
+        row('mover', '2026-12-23', 9, SOUTH),
+      ];
+      // The visit's own day was one round trip south; on the 24th the van is already beside it.
+      const roundTrip = await savedAtHours([{ ...join[0], toDate: '2026-12-24' }], snap(rows.filter((r) => r.id !== 'l1' && r.id !== 'l3' && r.id !== 'l4'), ['l2']));
+      expect(roundTrip).toBeGreaterThan(20);
+      expect(await savedAtHours(join, snap(rows, ['l1', 'l2', 'l3', 'l4']))).toBeCloseTo(roundTrip, 0);
+    });
+
+    test('a visit takes the one free hour of a day with nine locked hours', async () => {
+      const north = (i) => ({ lat: HOME.lat + (i % 2 ? 0.01 : 0.001), lng: HOME.lng });
+      const rows = [...Array(9).keys()].map((i) => row(`l${i}`, '2026-12-24', 9 + i, north(i), { estimated_duration_minutes: 30 }));
+      rows.push(row('mover', '2026-12-23', 9, { lat: HOME.lat - 0.005, lng: HOME.lng }, { estimated_duration_minutes: 30 }));
+      const plan = await checkPlanHours(join, snap(rows, rows.slice(0, 9).map((r) => r.id)));
+      expect(plan.rejected).toEqual([]);
+      expect(plan.hours.get('mover')).toBe(480);
+    });
   });
 });

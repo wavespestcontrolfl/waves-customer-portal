@@ -177,7 +177,7 @@ function collectSnapshot(sel) {
         const size = magentoSizeOf(cfg, pid);
         if (price == null || size == null || !String(size).trim()) return null;
         const salable = salableOf(cfg, pid);
-        return { size: String(size), price: Number(price), availabilityRaw: salable == null ? null : (salable ? 'InStock' : 'OutOfStock') };
+        return { size: String(size), price: Number(price), availabilityRaw: salable == null ? null : (salable ? 'InStock' : 'OutOfStock'), freight: op.freight, of: Object.keys(cfg.optionPrices).length };
       }).filter(Boolean) : [];
       if (out.length) return out;
     }
@@ -217,7 +217,7 @@ function collectSnapshot(sel) {
   // Insecticide", spec row "Packaging: 1 Gallon , Quali-Pro (Mfg. Number: ...)").
   const sizeHint = squash(sel.sizeHintSelector && document.querySelector(sel.sizeHintSelector)).slice(0, 80);
 
-  return { jsonLd, title, priceTexts, availabilityText, bodyText: body.slice(0, 4000), variants, optionCardTexts, sizeHint };
+  return { jsonLd, title, priceTexts, availabilityText, bodyText: body.slice(0, 4000), variants, optionCardTexts, sizeHint, deliveredText: allText(sel.deliveredSelectors, []).join(' | ') };
 }
 
 // Find the first product link on a search-results page. Returns an absolute URL
@@ -468,7 +468,7 @@ function makeAdapter(config) {
       magentoVariants: !!config.magentoVariants, // capture per-variant size+price (Magento jsonConfig)
       optionCardSelector: config.optionCardSelector || null, // capture option-card size+price text (DoMyOwn)
       variantRows: config.variantRows, // capture DOM size rows (Forestry Distributing)
-      sizeHintSelector: config.sizeHintSelector, // spec-table pack size when the title omits it (DIY Pest)
+      sizeHintSelector: config.sizeHintSelector, deliveredSelectors: config.deliveredSelectors, // spec-table pack size when the title omits it (DIY Pest); prices with shipping in them (Solutions)
     };
     const per = basisOf(product);
     const snapshot = applySizeHint(tidySnapshot(await page.evaluate(collectSnapshot, sel)), per);
@@ -507,7 +507,7 @@ function makeAdapter(config) {
     return withOtherPacks({
       price: offer.price,
       currency: offer.currency || 'USD',
-      availability, name, quantity,
+      availability, name, quantity, shipping: offer.shipping, // what the page says delivery costs; without it the store's rule applies (compare.js)
       // Several same-size JSON-LD offers, the winner chosen by price: a page-body EPA alone then verifies nothing,
       // as it might belong to another product on the page.
       competing_same_size: !!offer.competingSameSize,

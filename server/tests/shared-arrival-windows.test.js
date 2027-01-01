@@ -1,9 +1,9 @@
 /**
- * Shared 2-hour arrival windows + `home 6` cutoff (owner 2026-11-29, Phase 1).
+ * Shared 2-hour arrival windows (owner 2026-11-29, Phase 1). Nobody has a home-by time (owner 2026-12-31).
  *
  * Covers every Phase 1 seam under GATE_SHARED_ARRIVAL_WINDOWS ('off' | 'shadow' | 'true'):
- *   - Core pure rules & `home 6` role/shift cutoff (shared-arrival-windows.js)
- *   - Nightly day-replan planner (10-stop packing, coherence, exclusive >60m, home 6)
+ *   - Core pure rules & the set-work-hours cutoff (shared-arrival-windows.js)
+ *   - Nightly day-replan planner (10-stop packing, coherence, exclusive >60m, return cutoff)
  *   - Watch-only shadow logging in day-replan close_gaps (zero live mutations, $0 spend)
  *   - Transactional apply.js assertNoClash (verified shared hour passes; hard clashes fail)
  *   - 4:10 AM vs 4:40 AM anti-ping-pong parity (current-conflict.js + day-quality.js)
@@ -14,7 +14,6 @@ const RouteOptimizer = require('../services/route-optimizer');
 const {
   MAX_STOPS_PER_SHARED_HOUR,
   PACK_CLOSE_MIN,
-  HOME_BY_SIX_MIN,
   sharedArrivalWindowsMode,
   sharedArrivalWindowsLive,
   canShareHour,
@@ -77,7 +76,7 @@ function makeStop(id, start, {
   };
 }
 
-describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
+describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
   const prevGate = process.env.GATE_SHARED_ARRIVAL_WINDOWS;
   const prevCap = process.env.GATE_SCHEDULING_CAPACITY;
 
@@ -88,7 +87,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
     else process.env.GATE_SCHEDULING_CAPACITY = prevCap;
   });
 
-  describe('gate mode reader & packingPolicyForTech (home 6)', () => {
+  describe('gate mode reader & packingPolicyForTech', () => {
     it('reads off / shadow / true strictly at call time', () => {
       delete process.env.GATE_SHARED_ARRIVAL_WINDOWS;
       expect(sharedArrivalWindowsMode()).toBe('off');
@@ -106,31 +105,12 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(sharedArrivalWindowsMode()).toBe('off');
     });
 
-    it('enforces back-at-office by 6:00 PM for hired technicians and stays flexible for admin', () => {
-      const hired = packingPolicyForTech({ role: 'technician', shift: null });
-      expect(hired).toEqual({
-        maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
-        closeMin: PACK_CLOSE_MIN,
-        returnByMin: HOME_BY_SIX_MIN,
-        homeBySixEnforced: true,
-      });
-
-      const unknownRole = packingPolicyForTech({ role: null, shift: null });
-      expect(unknownRole.returnByMin).toBe(HOME_BY_SIX_MIN);
-      expect(unknownRole.homeBySixEnforced).toBe(true);
-
-      const admin = packingPolicyForTech({ role: 'admin', shift: null });
-      expect(admin).toEqual({
-        maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
-        closeMin: PACK_CLOSE_MIN,
-        returnByMin: null,
-        homeBySixEnforced: false,
-      });
-
-      const shifted = packingPolicyForTech({ role: 'admin', shift: { startMin: 8 * 60, endMin: 17 * 60 } });
-      expect(shifted.closeMin).toBe(17 * 60);
-      expect(shifted.returnByMin).toBe(17 * 60);
-      expect(shifted.homeBySixEnforced).toBe(true);
+    it('ends everyone\'s day at 8 PM, drive home included; set work hours close it sooner', () => {
+      expect(packingPolicyForTech()).toEqual({ maxPerHour: MAX_STOPS_PER_SHARED_HOUR, closeMin: PACK_CLOSE_MIN, returnByMin: 20 * 60 });
+      const until = (endMin) => packingPolicyForTech({ shift: { startMin: 8 * 60, endMin } });
+      expect(until(17 * 60)).toMatchObject({ closeMin: 17 * 60, returnByMin: 17 * 60 });
+      expect(until(19 * 60)).toMatchObject({ closeMin: PACK_CLOSE_MIN, returnByMin: 19 * 60 });
+      expect(until(21 * 60)).toMatchObject({ closeMin: PACK_CLOSE_MIN, returnByMin: 20 * 60 });
     });
   });
 
@@ -188,10 +168,10 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       });
     });
 
-    it('enforces returnByMin (home 6) for hired techs while keeping admin flexible', () => {
+    it('enforces returnByMin when one is set', () => {
       // Far south stop starting at 17:00 with 40m work + ~30m drive back to HQ => returns ~18:10
       const lateSouth = makeStop('late', '17:00', { lat: 27.2500, lng: -82.5000, est: 40, routeOrder: 1 });
-      expect(routeFitsSharedHour({ stops: [lateSouth], origin: HQ, departureMin: 8 * 60, returnByMin: HOME_BY_SIX_MIN })).toMatchObject({
+      expect(routeFitsSharedHour({ stops: [lateSouth], origin: HQ, departureMin: 8 * 60, returnByMin: PACK_CLOSE_MIN })).toMatchObject({
         fits: false,
         reason: 'past_return_cutoff',
       });
@@ -199,8 +179,8 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
     });
   });
 
-  describe('day-replan planner: 10-stop packing, coherence, exclusive jobs, and home 6', () => {
-    it('packs 10 nearby homes of ONE customer into shared morning hours when maxPerHour=2, never two customers (owner 2026-12-24)', () => {
+  describe('day-replan planner: 10-stop packing, coherence, exclusive jobs, and the return cutoff', () => {
+    it('packs 10 nearby homes into shared morning hours when maxPerHour=2, whoever the customers are (owner 2026-12-31)', () => {
       // Production runs with GATE_SCHEDULING_CAPACITY=plan (35 min planned work for recurring pest).
       process.env.GATE_SCHEDULING_CAPACITY = 'plan';
       // 10 nearby Bradenton stops spread across 08:00..17:00 (35 min planned work each)
@@ -222,14 +202,14 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         origin: HQ,
         departureMin: 8 * 60,
         legMin,
-        options: { maxPerHour: 2, closeMin: PACK_CLOSE_MIN, returnByMin: HOME_BY_SIX_MIN, packAllowanceMin: 0 },
+        options: { maxPerHour: 2, closeMin: PACK_CLOSE_MIN, returnByMin: PACK_CLOSE_MIN, packAllowanceMin: 0 },
       });
       expect(shared.best).not.toBeNull();
       const strangers = planDay({
         stops: stops.map((s) => ({ ...s, customerId: `cust-${s.id}` })), origin: HQ, departureMin: 8 * 60, legMin,
-        options: { maxPerHour: 2, closeMin: PACK_CLOSE_MIN, returnByMin: HOME_BY_SIX_MIN, packAllowanceMin: 0 },
+        options: { maxPerHour: 2, closeMin: PACK_CLOSE_MIN, returnByMin: PACK_CLOSE_MIN, packAllowanceMin: 0 },
       });
-      expect(new Set(Object.values((strangers.best || strangers.current).slots)).size).toBe(10);
+      expect(strangers.best.slots).toEqual(shared.best.slots);
       // Packed finish should be hours earlier than the 17:35 un-packed finish, freeing afternoon hours!
       expect(shared.best.endMin).toBeLessThan(16 * 60);
 
@@ -258,7 +238,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         origin: HQ,
         departureMin: 8 * 60,
         marginMin: 15,
-        returnByMin: HOME_BY_SIX_MIN,
+        returnByMin: PACK_CLOSE_MIN,
       });
       expect(check.planned.kept).toBe(true);
     });
@@ -307,7 +287,6 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         openMin: 8 * 60,
         closeMin: 17 * 60,
         sharedWindowsMode: 'shadow',
-        techRoles: new Map([['tech-1', 'technician']]),
         shiftOf: () => null,
       };
       const entries = rows.map((row) => ({ row, why: null, pref: null }));
@@ -333,9 +312,8 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       const shadow = replan.computeSharedWindowShadow(runEnv, plan, { techId: 'tech-1', livePacked: null });
       expect(shadow).toBeTruthy();
       expect(shadow.mode).toBe('shadow');
-      expect(shadow.homeBySixEnforced).toBe(true);
-      expect(shadow.sharedHourCount).toBe(0); // four different customers (owner 2026-12-24)
-      expect(shadow.returnAtMin).toBeLessThanOrEqual(HOME_BY_SIX_MIN);
+      expect(shadow.sharedHourCount).toBeGreaterThan(0); // four different customers (owner 2026-12-31)
+      expect(shadow.returnAtMin).toBeLessThanOrEqual(PACK_CLOSE_MIN);
       expect(Number.isFinite(shadow.slotsBeforeClose)).toBe(true);
       expect(Number.isFinite(shadow.extraSlotsBeforeClose)).toBe(true);
       expect(Number.isFinite(shadow.tailExtraSlots)).toBe(true);
@@ -370,7 +348,6 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         openMin: 8 * 60,
         closeMin: 17 * 60,
         sharedWindowsMode: 'shadow',
-        techRoles: new Map([['admin-1', 'admin']]),
         shiftOf: () => null,
       };
       const entries = rows.map((row) => ({ row, why: 'customer_asked_time', pref: null }));
@@ -440,7 +417,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         techId: 'tech-1',
         written: [{ id: 'b', customer_id: 'cust-a', start: '09:00', end: '10:00' }],
         route: { order: ['a', 'b'] },
-        fresh: { origin: HQ, blocks: [], returnByMin: HOME_BY_SIX_MIN },
+        fresh: { origin: HQ, blocks: [], returnByMin: PACK_CLOSE_MIN },
         env: { departureMin: 8 * 60 },
       })).resolves.toBeUndefined();
 
@@ -451,7 +428,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         techId: 'tech-1',
         written: [{ id: 'b', customer_id: 'cust-u1', start: '09:00', end: '10:00' }],
         route: { order: ['a', 'b'] },
-        fresh: { origin: HQ, blocks: [], returnByMin: HOME_BY_SIX_MIN },
+        fresh: { origin: HQ, blocks: [], returnByMin: PACK_CLOSE_MIN },
         env: { departureMin: 8 * 60 },
       })).rejects.toMatchObject({ code: 'SLOT_TAKEN' });
     });
@@ -492,7 +469,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
   });
 
   describe('candidate-slots slotTaken, close-gaps hourFree, and booking-make-room safety', () => {
-    it('allows a verified shared hour for the same customer in candidate-slots slotTaken when gate is ON, and blocks another customer and hard clashes', () => {
+    it('allows a verified shared hour in candidate-slots slotTaken when gate is ON, another customer\'s included, and blocks hard clashes', () => {
       const a = { ...makeStop('a', '09:00', { lat: 27.4989, lng: -82.5748, est: 35, routeOrder: 1, customerId: 'cust-a' }), service_address_line1: '10 Sample Way' };
       const b = { ...makeStop('b', '11:00', { lat: 27.5010, lng: -82.5720, est: 35, routeOrder: 2, customerId: 'cust-a' }), service_address_line1: '20 Sample Way' };
       const placement = { windows: [{ start: '09:00', end: '10:00' }] };
@@ -516,7 +493,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
 
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       expect(candidateSlots.slotTaken(placement, occupied, sharedCtx)).toBe(false);
-      expect(candidateSlots.slotTaken(placement, [{ ...occupied[0], customer_id: 'cust-z' }], sharedCtx)).toBe(true);
+      expect(candidateSlots.slotTaken(placement, [{ ...occupied[0], customer_id: 'cust-z' }], { ...sharedCtx, dayStopList: [{ ...a, customer_id: 'cust-z' }] })).toBe(false);
 
       // Booked interview in 09:00 is STILL taken
       expect(candidateSlots.slotTaken(placement, [{ ...occupied[0], _interview: true }], sharedCtx)).toBe(true);
@@ -535,8 +512,9 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       // Hour 9 has 1 shareable stop -> free under maxPerHour=2, taken under maxPerHour=1
       expect(closeGaps.hourFree({ group: [b], groups: [[a], [b]], rowHours, maxPerHour: 1 }, 9)).toBe(false);
       expect(closeGaps.hourFree({ group: [b], groups: [[a], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(true);
-      // Another customer's hour is not free, unless the two are already booked in it (owner 2026-12-24)
-      expect(closeGaps.hourFree({ group: [b], groups: [[c], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(false);
+      // Another nearby customer's hour is free too (owner 2026-12-31), one out of reach is not
+      expect(closeGaps.hourFree({ group: [b], groups: [[c], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(true);
+      expect(closeGaps.hourFree({ group: [b], groups: [[{ ...c, lat: 27.1, lng: -82.4 }], [b]], rowHours, maxPerHour: 2 }, 9)).toBe(false);
       const paired = makeStop('p', '09:00', { est: 35 });
       const own = [paired];
       expect(closeGaps.hourFree({ group: own, groups: [[c], own], rowHours, maxPerHour: 2 }, 9)).toBe(true);
@@ -615,8 +593,8 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         expect.objectContaining({ allowEqualHourPermutations: false }),
       );
 
-      // Another customer's hour is handed off however near it is (owner 2026-12-24).
-      expect(await takenHourHandoff({}, { ...candidate, customer_id: 'cust-z' }, { now })).toBe(true);
+      // Another customer's hour is shared the same way (owner 2026-12-31).
+      expect(await takenHourHandoff({}, { ...candidate, customer_id: 'cust-z' }, { now })).toBe(false);
 
       verifySpy.mockResolvedValueOnce({ fits: false, reason: 'shared_hour_cap_exceeded' });
       expect(await takenHourHandoff({}, candidate, { now })).toBe(true);
@@ -688,10 +666,10 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       const verdict = await verifyTechDaySharedHours(fakeConn, {
         dateStr: '2026-12-05',
         techId: 'tech-1',
-        enforceReturnBySix: true,
+        enforceShiftReturn: true,
       });
       expect(loadTechShifts).toHaveBeenCalledTimes(1);
-      // Even though role='admin', the 16:00 shift end forces returnAtMin <= 16:00; 15:00 + 45m + ~30m drive > 16:00!
+      // The 16:00 shift end forces returnAtMin <= 16:00; 15:00 + 45m + ~30m drive > 16:00!
       expect(verdict).toMatchObject({ fits: false, reason: 'past_return_cutoff' });
 
       delete process.env.GATE_TECH_SHIFT_HOURS;
@@ -725,7 +703,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
       expect(quality.doubleBookedVisits).toEqual([]);
     });
 
-    it('enforces the return cutoff for non-overlapping 17:00-18:00 candidate placements for hired techs while keeping admin flexible', () => {
+    it('a 17:00 candidate far from home is open until the drive back would end after 8 PM or set work hours', () => {
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       const farSouth = makeStop('late-south', '17:00', { lat: 27.2500, lng: -82.5000, est: 40 });
       const placement = { windows: [{ start: '17:00', end: '18:00' }] };
@@ -738,9 +716,12 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         departureMin: 8 * 60,
         shift: null,
       };
-      // Non-overlapping 17:00-18:00 far south returns ~18:10 -> taken (blocked) for hired tech, allowed for admin!
-      expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, role: 'technician' })).toBe(true);
-      expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, role: 'admin' })).toBe(false);
+      // Back around 18:10.
+      expect(candidateSlots.slotTaken(placement, [], baseCtx)).toBe(false);
+      expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, shift: { startMin: 8 * 60, endMin: 18 * 60 } })).toBe(true);
+      // Far enough that the van is home after 8:00 PM.
+      const tooFar = { lat: 25.9000, lng: -81.7000 };
+      expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, service: { ...farSouth, ...tooFar }, geo: tooFar })).toBe(true);
     });
 
     it('uses bookedVisitOrLiveHold in loadTechDayForSharedCheck so booked visits with expired hold timestamps stay exclusive', async () => {
@@ -1134,13 +1115,6 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1 + home 6', () => {
         { ids: ['ev1', 'ev2'], minutes: 60 },
       ];
       expect(filterVerifiedDoubleBookedPairs({ pairs, stops })).toEqual([{ ids: ['pm1', 'pm2'], minutes: 60 }]);
-    });
-
-    it('an alert-only overlap never forces a visit off its hour', () => {
-      const { mustMove } = require('../services/auto-dispatch/move-rules');
-      const svc = { id: 'svc-1', technician_id: 'tech-a', scheduled_date: '2026-12-22', window_start: '10:00:00' };
-      expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'], alertOnly: true } })).toBe(false);
-      expect(mustMove(svc, { conflict: { kind: 'overlap', date: '2026-12-22', with: ['x'] } })).toBe(true);
     });
 
     it('preserves existing shared-hour stop order when preserveExistingOrder is true', () => {

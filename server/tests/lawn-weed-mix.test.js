@@ -434,14 +434,16 @@ describe('reserviceWeedMix: the month\'s mix for a sheet with no plan', () => {
   });
 });
 
-test('a one-time weed visit taps in the lead and the surfactant; the other member stays its own add-on', () => {
-  const { goToAddOns } = require('../services/lawn-weed-mix');
-  const all = [
-    { product: { id: 'a', name: 'Alpha WG' }, gates: {} }, { product: { id: 'b', name: 'Bravo' }, gates: { tankMixWith: 'Alpha WG' } },
-    { product: { id: 'w', name: 'Wetter' }, gates: { tankMixWith: 'Alpha WG', concentration: '0.25%' } },
-  ];
-  expect(goToAddOns(all).map((item) => item.product.id)).toEqual(['a', 'w']);
-  expect(goToAddOns([all[0]])).toEqual([all[0]]);
+// Owner 2027-01-01: Certainty goes in the tank only where sedge, kyllinga or crowfootgrass is seen, on every visit.
+describe('a member with a trigger of its own is not part of the one tap', () => {
+  const seenOnly = () => addOns().map((row) => (row.product.id === CERT ? item(CERT, 'Bravo Turf Herbicide', { tankMixWith: 'Alpha WG', trigger: 'sedge' }) : row));
+  test('the tap adds the lead and the surfactant, and its limit is not the mix\'s to read', async () => {
+    expect(await run(seenOnly())).toMatchObject({ mode: 'lead', productIds: [LEAD, SURF], groupProductIds: [LEAD, SURF, REPL] });
+    expect(engine.v13VisitLimits.mock.calls[0][2].map((i) => i.product.id)).toEqual([LEAD, SURF, REPL]);
+  });
+  test('with no surfactant in the month the lead is still the mix, alone', async () => {
+    expect(await run(seenOnly().filter((row) => row.product.id !== SURF))).toMatchObject({ mode: 'lead', productIds: [LEAD], surfactant: null });
+  });
 });
 
 // Dec 30 2026: spot sprays were saved with their amount and gallons but no rate, so the application record had no strength.

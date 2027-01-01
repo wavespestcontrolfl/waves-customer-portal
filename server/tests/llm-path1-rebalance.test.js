@@ -123,7 +123,6 @@ describe('models.js Path 1 overflow rebalance policies', () => {
     const lockedPolicies = [
       'reportAsk',
       'reviewAskComms',
-      'newsletterWriter',
       'contentDraft',
       'highStakes',
       'deepAnalysis',

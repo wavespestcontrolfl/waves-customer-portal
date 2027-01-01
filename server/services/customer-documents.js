@@ -120,10 +120,12 @@ function serializeCustomerDocument(row) {
   };
 }
 
-async function listCustomerDocuments(customerId, { limit = 100, offset = 0 } = {}, conn = db) {
+async function listCustomerDocuments(customerId, { limit = 100, offset = 0, types = null } = {}, conn = db) {
   const safeLimit = Math.min(Math.max(Number.parseInt(limit, 10) || 100, 1), 200);
   const safeOffset = Math.max(Number.parseInt(offset, 10) || 0, 0);
-  const rows = await conn('customer_documents').where({ customer_id: customerId })
+  const files = conn('customer_documents').where({ customer_id: customerId });
+  if (types) files.whereIn('document_type', types);
+  const rows = await files
     .orderBy('updated_at', 'desc').orderBy('created_at', 'desc').orderBy('id', 'desc')
     .limit(safeLimit).offset(safeOffset);
   return rows.map(serializeCustomerDocument);
@@ -179,10 +181,10 @@ async function uploadCustomerDocument(customerId, { file, documentType, title, d
   return serializeCustomerDocument(inserted);
 }
 
-async function getCustomerDocumentDownloadUrl(customerId, docId) {
+async function getCustomerDocumentDownloadUrl(customerId, docId, { rename = (name) => name } = {}) {
   const row = await db('customer_documents').where({ id: docId, customer_id: customerId }).first();
   if (!row || !row.s3_key || !String(row.s3_key).trim()) throw docError('Document not found.', 404);
-  const downloadName = safeDocumentFileName(row.document_type, row.file_name, fileExtFromName(row.file_name || row.s3_key));
+  const downloadName = safeDocumentFileName(row.document_type, rename(row.file_name), fileExtFromName(row.file_name || row.s3_key));
   return { url: await PhotoService.getDownloadUrl(row.s3_key, downloadName, SIGNED_URL_SECONDS), expiresInSeconds: SIGNED_URL_SECONDS };
 }
 
@@ -357,11 +359,13 @@ async function handleDispatchFailure(docId, to, err, { handoffStarted, providerA
   throw docError(msg, 502);
 }
 
-async function dispatchDocumentEmail(customerId, doc, to, payload, actorName) {
+async function dispatchDocumentEmail(customerId, doc, to, payload, { actorName, lockCustomer }) {
   await claimDocumentEmailSend(db, customerId, doc.id);
   const state = { handoffStarted: false, providerAccepted: false, acceptedMessageId: null };
   try {
     return await withCustomerCommsLock(db, customerId, async (trx) => {
+      // A technician's send: the customer is still on their route, held until the email is on its way.
+      if (lockCustomer && !await lockCustomer(trx)) throw Object.assign(docError('Customer not found.', 404), { preSendAbort: true });
       await verifyOwnershipAndRecipientUnderLock(trx, customerId, doc, to);
       const sendResult = await sendgrid.sendOne({
         to, fromEmail: 'contact@wavespestcontrol.com', fromName: 'Waves Pest Control', replyTo: 'contact@wavespestcontrol.com',
@@ -385,7 +389,7 @@ async function dispatchDocumentEmail(customerId, doc, to, payload, actorName) {
   }
 }
 
-async function emailCustomerDocument(customerId, docId, { expectedEmail, actorName, adminId } = {}) {
+async function emailCustomerDocument(customerId, docId, { expectedEmail, actorName, adminId, actorType = 'admin', lockCustomer = null } = {}) {
   if (!featureGates.customerDocUploadEmailLive()) throw docError('Customer document emails are turned off.', 403);
   const { customer, doc, to } = await loadValidatedEmailTarget(customerId, docId, expectedEmail);
   await checkSuppressionOrThrow(to, docId);
@@ -393,9 +397,9 @@ async function emailCustomerDocument(customerId, docId, { expectedEmail, actorNa
   const { buffer, mimeType } = await loadAttachmentBuffer(doc.s3_key, docId);
 
   const payload = buildCustomerDocumentEmail(doc, customer, buffer, mimeType);
-  const { sendResult, updated } = await dispatchDocumentEmail(customerId, doc, to, payload, actorName);
+  const { sendResult, updated } = await dispatchDocumentEmail(customerId, doc, to, payload, { actorName, lockCustomer });
   await recordAuditEvent({
-    actor_type: 'admin', actor_id: adminId || null, action: 'customer_document.emailed',
+    actor_type: actorType, actor_id: adminId || null, action: 'customer_document.emailed',
     resource_type: 'customer_documents', resource_id: docId,
     metadata: { customerId, documentType: doc.document_type, providerMessageId: sendResult?.messageId || null },
   }).catch(() => {});

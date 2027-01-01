@@ -19,6 +19,7 @@ const { dateOnlyString } = require('../utils/date-only');
 const { savepointRead } = require('../utils/savepoint-read');
 const { etDateString } = require('../utils/datetime-et');
 const { isOneTimeLawnName } = require('../config/one-time-lawn-names');
+const { isTermiteCheck } = require('./scheduling/service-time-standards');
 
 const BOUNDS = Object.freeze({
   homeSqFt: [200, 200000],
@@ -91,6 +92,9 @@ function quotedPalmTreatmentCount(data, inp, eng, draftEng = {}) {
 function groundFloorSizes(inputs, profiles) {
   const all = [...inputs, ...profiles];
   if (all.some((source) => /condo/i.test(source.propertyType || '') || source.footprintUnknown === true)) return [];
+  const { countyFirstFloorSqFt, resolveGroundFootprint } = require('./pricing-engine/property-calculator');
+  const drawn = all.find((source) => countyFirstFloorSqFt(source) > 0);
+  if (drawn) return [resolveGroundFootprint(drawn)];
   const living = (source) => Number(source.homeSqFt ?? source.livingAreaSqFt);
   // The estimator form saves the lookup's guessed floor count with no mark on it; the profile beside it says it was a guess.
   const guessed = all.filter((source) => source.storiesSource === 'default').map((source) => Number(source.stories) || 1);
@@ -611,12 +615,12 @@ const isPest = (name) => /pest/i.test(name) && !/rodent|re-?service/i.test(name)
 const isBooked = (id) => /^[0-9a-f-]{36}$/i.test(id || '');
 const addFacts = (row, facts) => { row.property_sizing = { ...row.property_sizing, ...facts }; };
 
-// The distance around a home for its pest minutes: measured, else from the ground floor the property lookup has. A condo keeps the
+// The distance around a home for its pest and termite station minutes: measured, else from the ground floor the property lookup has. A condo keeps the
 // flat minutes its quote was costed with, whatever its building measures.
 async function attachGroundSizes(conn, rows, rowMeta) {
   const { addressKey: lookupKey, getStoredGroundSizes } = require('./property-lookup/lookup-cache');
   const whole = ({ address_line1: street, property_type: type }) => street && !/condo/i.test(type || '');
-  const homes = rows.filter((row) => isPest(row.service_type || '') && whole(rowMeta.get(row)?.prop || {})).map((row) => {
+  const homes = rows.filter((row) => (isPest(row.service_type || '') || isTermiteCheck(row.service_type)) && whole(rowMeta.get(row)?.prop || {})).map((row) => {
     const { address_line1: street, address_line2: unit, city, state, zip } = rowMeta.get(row).prop;
     return { row, hash: lookupKey([[street, unit].filter(Boolean).join(' '), city, state || 'FL', zip].filter(Boolean).join(', ')).hash };
   });
@@ -627,6 +631,27 @@ async function attachGroundSizes(conn, rows, rowMeta) {
     const perimeterFt = positiveFeet(rowMeta.get(row).prop.linear_ft_perimeter) ?? row.property_sizing?.visitPerimeterFt ?? found.perimeterFt;
     const groundSqFt = row.property_sizing?.groundSqFt ?? boundedInt(found.groundSqFt, BOUNDS.groundSqFt);
     if (perimeterFt || groundSqFt) addFacts(row, { ...(groundSqFt ? { groundSqFt } : {}), ...(perimeterFt ? { perimeterFt } : {}) });
+  }
+}
+
+// The station map is the main home's: another property of the same customer goes by its own quote and size.
+const isMainHome = (row, place) => (place ? place.prop.is_primary !== false : !row.property_id && !row.service_address_line1);
+
+// A termite check's stations: those on the home's map on the visit's day, else the count a new quote gives the feet of wall around it.
+async function attachTermiteStations(conn, rows, rowMeta) {
+  const checks = rows.filter((row) => row.customer_id && isTermiteCheck(row.service_type));
+  if (!checks.length) return;
+  const { stationRowsOnVisitDay } = require('./termite-stations');
+  const { countNewQuoteStations } = require('./pricing-engine/service-pricing');
+  const { calculatePerimeter } = require('./pricing-engine/property-calculator');
+  const mapped = await savepointRead(conn, (c) => c('termite_stations').whereIn('customer_id', [...new Set(checks.map((row) => row.customer_id))])
+    .where({ program: 'termite' }).select('customer_id', 'is_active', 'created_at', 'retired_at'));
+  for (const row of checks) {
+    const own = isMainHome(row, rowMeta.get(row)) ? mapped.filter((station) => String(station.customer_id) === String(row.customer_id)) : [];
+    const { perimeterFt, visitPerimeterFt, groundSqFt } = row.property_sizing || {};
+    const wallFt = perimeterFt || visitPerimeterFt || (groundSqFt && calculatePerimeter(groundSqFt));
+    const termiteStations = stationRowsOnVisitDay(own, dateOnlyString(row.scheduled_date)).length || (wallFt && countNewQuoteStations(wallFt));
+    if (termiteStations) addFacts(row, { termiteStations });
   }
 }
 
@@ -651,8 +676,7 @@ const CUSTOMER_PLACE = ['address_line1', 'address_line2', 'city', 'zip'].map((co
 
 // A bait visit's minutes: the stations on the home's map on the visit's day (else its quote's), whether the same technician has a pest
 // visit at that home that day, and whether it installs them: no station on the map before that day and no other bait visit there before it. A row may lack
-// its date, technician or address; the stored visit fills those in. The map is the main home's: another property of the same customer
-// goes by its own quote and visits.
+// its date, technician or address; the stored visit fills those in.
 async function attachBaitFacts(conn, rows, rowMeta) {
   const bait = rows.filter((row) => row.customer_id && isRodentBait(row.service_type || ''));
   if (!bait.length) return;
@@ -680,9 +704,7 @@ async function attachBaitFacts(conn, rows, rowMeta) {
     const stored = booked.own.find(({ id }) => String(id) === String(row.id));
     const visit = { ...row, ...stored, technician_id: row.technician_id ?? stored?.technician_id, scheduled_date: row.scheduled_date || stored?.scheduled_date };
     const day = dateOnlyString(visit.scheduled_date);
-    const place = rowMeta.get(row);
-    const mainHome = place ? place.prop.is_primary !== false : !row.property_id && !row.service_address_line1;
-    const own = !mainHome ? [] : stations.filter((station) => String(station.customer_id) === String(row.customer_id));
+    const own = !isMainHome(row, rowMeta.get(row)) ? [] : stations.filter((station) => String(station.customer_id) === String(row.customer_id));
     const baitStations = boundedInt(stationRowsOnVisitDay(own, day).length, BOUNDS.baitStations);
     const here = (other) => String(other.customer_id) === String(visit.customer_id) && samePlace(other, visit);
     const baitWithPest = pest.some((other) => dateOnlyString(other.scheduled_date) === day
@@ -773,6 +795,7 @@ async function attachPropertySizing(conn, rows) {
       await attachHoldEstimateSizing(conn, estimateFallbackPending, customerById, rowMeta);
     }
     await attachGroundSizes(conn, customerPending, rowMeta);
+    await attachTermiteStations(conn, customerPending, rowMeta);
     await attachBaitFacts(conn, customerPending, rowMeta);
     await attachLawnPatterns(conn, [...initialUnsized].filter((r) => r));
   } catch (err) {

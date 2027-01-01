@@ -11,7 +11,7 @@
  * A "versus" card has two such
  * pieces. Besides those, a card shows only fixed parts: a topic tag from a
  * fixed list, the month strip's letters, the fact's source names (the same
- * line the email prints) and the "Waves Pest Insider" name. A "months" card
+ * line the email prints) and the "Waves Insider" name. A "months" card
  * lights the months its big words name, and the check holds the two to each
  * other. Each card is drawn in one of three Waves color sets (SCHEMES; owner
  * 2026-11-19: "the graphics created should be waves brand/colors").
@@ -32,8 +32,8 @@ const crypto = require('crypto');
 const data = require('../../data/pest-insider-cards-v1.json');
 const { factById, sourceLabel } = require('./facts');
 
-/** Bump when the drawing changes: every card gets a new file name. */
-const CARD_DESIGN = 2;
+/** Bump when the drawing changes: every card gets a new file name. 3: the name Waves Insider. */
+const CARD_DESIGN = 3;
 /** Bump when the months card's motion changes: every moving card gets a new file name. */
 const CARD_MOTION_DESIGN = 1;
 const CARD_WIDTH = 582;

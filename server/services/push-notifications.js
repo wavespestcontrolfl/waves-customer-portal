@@ -6,6 +6,7 @@ const fcm = require('./fcm');
 const { accountPropertyIds, resolvePrimaryProfileId, appPropertyScopeEnabled } = require('./account-properties');
 const { gateEnvValue } = require('../config/feature-gates');
 const { qualifyNotificationLink } = require('./notification-links');
+const { withToken, confirmsMark, reachablePhones } = require('./messaging/app-backup-text');
 
 const PUSH_HEARTBEAT_HOURS = 72;
 
@@ -342,7 +343,7 @@ class PushNotificationService {
     const contactPurpose = require('./contact-notification-prefs').contactPushPurpose(opts.messageType);
     try {
       const query = db('push_subscriptions').whereIn('customer_id', context.ids).where({ active: true, role: 'customer' });
-      if (opts.minUpdatedAt) query.where('updated_at', '>=', opts.minUpdatedAt);
+      reachablePhones(query, opts);
       if (opts.nativeOnly) query.whereIn('platform', ['ios', 'android']);
       subs = (await contactDevicesAllowed(await query, contactPurpose, customerId))
         .filter((sub) => !androidChannelDisabled(sub, notification));
@@ -416,7 +417,7 @@ class PushNotificationService {
         results.push({ sent: false, skipped: true, reason: 'send_window_closed' });
         continue;
       }
-      const result = await sendSubscription(sub, notification, { shouldContinue: compositeShouldContinue })
+      const result = await sendSubscription(sub, withToken(notification, sub), { shouldContinue: compositeShouldContinue })
         .catch(() => ({ sent: false, failed: true, reason: 'provider_failure' }));
       results.push({ ...result, ...legMeta(sub) });
       if (claimLost) break;
@@ -425,7 +426,7 @@ class PushNotificationService {
         // later provider crash does not erase an already accepted event.
         await db('notifications').where({ id: opts.notificationId })
           .whereRaw("metadata->>'pushAttemptToken' = ?", [attemptToken])
-          .update({ metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ pushState: 'accepted', pushAcceptedAt: new Date().toISOString() })]) })
+          .update({ metadata: db.raw("COALESCE(metadata, '{}'::jsonb) || ?::jsonb", [JSON.stringify({ pushState: 'accepted', pushAcceptedAt: new Date().toISOString(), ...confirmsMark(sub) })]) })
           .catch((err) => logger.error(`[push] Acceptance persistence failed: ${err.code || 'db_error'}`));
       }
     }

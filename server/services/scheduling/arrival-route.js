@@ -636,12 +636,14 @@ function laterStopTooTight(simulation, order, targetId, rangeForStop, margin, sk
 
 /** Booking route offers (`everyStopMargin`): true when the placed visit, or another stop the visit makes later, arrives
  *  less than `margin` minutes before its window closes. A stop that arrives no later than in the same order without the
- *  visit was that tight before: it does not count. A stop with no promise has no window to keep. */
-function visitLeavesAStopTight(simulation, order, { rangeForStop, everyStopMargin, endsWithout }) {
+ *  visit was that tight before: it does not count. A stop with no promise has no window to keep.
+ *  `rowsBefore` (make room): the stops this booking moves, by id, as they were. Each needs the minutes to spare itself,
+ *  and every other stop is compared with the day before the moves. */
+function visitLeavesAStopTight(simulation, order, { rangeForStop, everyStopMargin, endsWithout, rowsBefore = new Map() }) {
   const tight = simulation.arrivals.filter((arrival, index) => rangeForStop(order[index])?.endMin - arrival.arrivalMin < everyStopMargin);
   if (!tight.length) return false;
-  const before = new Map((endsWithout(order, [])?.arrivals || []).map(arrival => [arrival.id, arrival.arrivalMin]));
-  return tight.some(arrival => !(before.get(arrival.id) >= arrival.arrivalMin));
+  const before = new Map((endsWithout(order.map(row => rowsBefore.get(row.id) || row), [])?.arrivals || []).map(arrival => [arrival.id, arrival.arrivalMin]));
+  return tight.some(arrival => rowsBefore.has(arrival.id) || !(before.get(arrival.id) >= arrival.arrivalMin));
 }
 
 function leavesStopTooTight(simulation, order, { target, marginMinutes, marginSkipIds, ...rules }) {
@@ -728,7 +730,7 @@ function insertsInClockOrder(order, targetId, rangeForStop) {
 }
 
 function selectWinningOrder(orders, { simulate, collectLegs, returnByMin, rows, capacity, target, startMin,
-  marginMinutes = 0, everyStopMargin, rangeForStop, marginSkipIds = null, shiftEndMin, endsWithout }) {
+  marginMinutes = 0, everyStopMargin, rowsBefore, rangeForStop, marginSkipIds = null, shiftEndMin, endsWithout }) {
   let winner = null;
   let returnTooLate = false;
   let tooTight = false;
@@ -758,7 +760,7 @@ function selectWinningOrder(orders, { simulate, collectLegs, returnByMin, rows, 
       return start == null || (simulation.serviceFinishMin < end && simulation.returnFinishMin > start);
     }));
     if (hitsFixed) continue;
-    if (leavesStopTooTight(simulation, order, { target, marginMinutes, marginSkipIds, everyStopMargin, rangeForStop, endsWithout })) {
+    if (leavesStopTooTight(simulation, order, { target, marginMinutes, marginSkipIds, everyStopMargin, rowsBefore, rangeForStop, endsWithout })) {
       tooTight = true;
       continue;
     }
@@ -1130,8 +1132,8 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
   // opts.arrivalInsert): enforce the same INSERTION_MARGIN_MINUTES (15) as
   // placeMovedVisit so search and commit agree on every inserted stop.
   // `everyStopMargin` (booking route offers only) replaces it: the minutes the placed visit, and every
-  // stop it makes later, must have to spare before its window closes (visitLeavesAStopTight).
-  insertionMargin, everyStopMargin,
+  // stop it makes later, must have to spare before its window closes (visitLeavesAStopTight, which also reads `rowsBefore`).
+  insertionMargin, everyStopMargin, rowsBefore,
   // Restrict candidate orders to insertions into the day's currentOrder so
   // auto-dispatch only certifies orders that preserve all existing stops'
   // relative order (keeping road-check's 3-leg detour exact).
@@ -1149,7 +1151,6 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
   // capacityEnabled() alone would silently drop back to the legacy
   // window/estimate rule on a rollback.
   const rows = context.preserveCapacity ? context.rows.map(row => ({ ...row, preserveCapacity: true })) : context.rows;
-  if (capacity) dayEndMin = Math.min(dayEndMin, SHIFT.endMinutes);
   const target = buildPlacementTarget(context, windowStart, windowEnd, durationMinutes);
   const dayOf = () => (target.technician_id ? rows.filter(row => row.technician_id === target.technician_id
     && (capacity || row.reservation_expires_at == null)) : []);
@@ -1245,7 +1246,7 @@ function evaluateArrivalPlacement(context, { windowStart, windowEnd, durationMin
   const endsWithout = (order, usedLegs) => simulate(order.filter(row => row.id !== target.id), usedLegs, { reportLate: true, dayEndMin: Infinity });
   const { winner, returnTooLate, tooTight, pastShiftEnd } = selectWinningOrder(orders,
     { simulate, collectLegs, returnByMin, rows, capacity, target, startMin,
-      marginMinutes: insertionMarginFor(staffInsert, insertionMargin), everyStopMargin, rangeForStop, shiftEndMin, endsWithout });
+      marginMinutes: insertionMarginFor(staffInsert, insertionMargin), everyStopMargin, rowsBefore, rangeForStop, shiftEndMin, endsWithout });
   const fail = {
     feasible: false, target, reason: 'arrival_window',
     warning: `The route on ${date} cannot keep every promised arrival window with the planned service and driving times. Review the stop order or choose another window.`,

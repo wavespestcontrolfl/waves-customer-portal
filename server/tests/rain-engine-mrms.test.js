@@ -10,6 +10,9 @@
 
 // The IEM readers ask through patientFetch (node:https); these tests answer it with global.fetch.
 jest.mock('../utils/patient-fetch', () => ({ patientFetch: (...args) => global.fetch(...args) }));
+// NOAA answers nothing unless a test says so, so every day is asked of the relay.
+jest.mock('../services/mrms-noaa', () => ({ noaaRainInches: jest.fn(async () => null) }));
+const { noaaRainInches } = require('../services/mrms-noaa');
 const { mergeMrmsIntoWeek, rainMrmsMode } = require('../services/service-report/application-conditions');
 const { fetchMrmsDailyRain, _test: mrmsInternals } = require('../services/mrms-qpe');
 
@@ -334,6 +337,42 @@ describe('fetchMrmsDailyRain payload handling', () => {
 // point, and serves the first requester's 1 km cell to every later request
 // there. On 2026-11-02 two neighbors held all three of one home's windows, in
 // the same sweep order every Monday, so that home got no rain and no email.
+describe('fetchMrmsDailyRain with NOAA first', () => {
+  const realFetch = global.fetch;
+  const noaa = (byDay) => noaaRainInches.mockImplementation(async ({ day }) => byDay[day] ?? null);
+  const relay = (data) => { global.fetch = jest.fn(async () => ({ ok: true, json: async () => ({ data }) })); };
+  const ask = () => fetchMrmsDailyRain({ latitude: 27.4, longitude: -82.5, start: '2026-07-28', end: '2026-07-31' });
+  beforeEach(() => mrmsInternals.clearWindowLedger());
+  afterEach(() => { global.fetch = realFetch; noaaRainInches.mockImplementation(async () => null); });
+
+  test('days NOAA has never ask the relay, a measured 0 included', async () => {
+    noaa({ '2026-07-28': 0, '2026-07-29': 0.583, '2026-07-30': 0.001, '2026-07-31': 1.2 });
+    relay([]);
+    expect(await ask()).toEqual({
+      days: [{ date: '2026-07-28', inches: 0 }, { date: '2026-07-29', inches: 0.58 }, { date: '2026-07-30', inches: 0 }, { date: '2026-07-31', inches: 1.2 }],
+      complete: true,
+    });
+    expect(global.fetch).not.toHaveBeenCalled();
+  });
+
+  test('the relay is asked for the missing days only, and never replaces a NOAA reading', async () => {
+    noaa({ '2026-07-28': 0.1, '2026-07-30': 0.3 });
+    relay([{ date: '2026-07-29', mrms_precip_in: 0.2 }, { date: '2026-07-30', mrms_precip_in: 9 }]);
+    const { days, complete } = await ask();
+    expect(global.fetch.mock.calls[0][0]).toContain('/2026-07-29/2026-07-31/');
+    expect(days.map((d) => d.inches)).toEqual([0.1, 0.2, 0.3, null]);
+    expect(complete).toBe(false);
+  });
+
+  test('a silent relay keeps the days NOAA read; with neither there is no answer', async () => {
+    global.fetch = jest.fn(async () => { throw new Error('silent'); });
+    noaa({ '2026-07-28': 0.1 });
+    expect((await ask()).days.map((d) => d.inches)).toEqual([0.1, null, null, null]);
+    noaa({});
+    expect(await ask()).toBeNull();
+  });
+});
+
 describe('fetchMrmsDailyRain window ledger', () => {
   const realFetch = global.fetch;
   afterEach(() => { global.fetch = realFetch; mrmsInternals.clearWindowLedger(); jest.restoreAllMocks(); });

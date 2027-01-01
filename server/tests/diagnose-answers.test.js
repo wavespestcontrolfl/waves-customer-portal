@@ -107,7 +107,7 @@ test('keeps to our own yearly limits where they are tighter than the label', () 
   expect(lawn).toContain('At most 2 applications per lawn per calendar year');
   parts.filter(([, { products }]) => products.includes('Dylox 6.2 G Granular Insecticide')).forEach(([, { limits }]) => expect(limits).toContain('2 a year on a lawn at most'));
   ['large-patch', 'gray-leaf-spot', 'take-all-root-rot'].forEach((slug) => expect(use(slug).repeat).toContain('with a fungicide from another group'));
-  expect(ANSWERS.find(({ slug }) => slug === 'chinch-bug').where).toContain('Do the can count first');
+  expect(ANSWERS.find(({ slug }) => slug === 'chinch-bug').where).toContain('Look for live bugs first');
   // Bermuda removal is a paid step of the lawn program with its own mix, so Diagnose never gives one.
   expect(ANSWERS.find(({ slug }) => slug === 'bermudagrass')).toMatchObject({ answer: 'adam', line: expect.stringContaining('bermuda removal add-on, in April and June') });
   ['doveweed', 'purple-nutsedge', 'yellow-nutsedge', 'crabgrass'].forEach((slug) => expect(use(slug).limits).toContain('No rain or watering for 24 hours after'));

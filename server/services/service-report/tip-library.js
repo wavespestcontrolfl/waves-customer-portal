@@ -90,7 +90,7 @@ const { customerCopyViolations } = require('./technician-report-copy');
 const { detectServiceLine } = require('./service-line-configs');
 const { FACTS: REGISTER_FACTS } = require('../email-division/fact-register-data');
 const { INTERESTING_TIPS } = require('./interesting-tips');
-const { GENERAL_PEST_SERVICES, NATIVE_ROACH_SERVICES } = require('./tip-services');
+const { GENERAL_PEST_SERVICES, MISTING_SERVICES, NATIVE_ROACH_SERVICES } = require('./tip-services');
 const { currentRestrictionPolicy } = require('../../config/irrigation-restrictions');
 
 // Owner 2026-12-21: when IRRIGATION_RESTRICTION_POLICY=none (unrestricted),
@@ -889,14 +889,14 @@ const TIPS = Object.freeze([
     // German roach services only. A Cockroach Treatment treats either roach:
     // roach-kind.js roachTipKey asks for german_roach when it is German and
     // cockroach_control (the native tips) when it is native.
-    id: 'gr_bait_spots', group: 'roaches', label: "Clean around the bait spots",
+    id: 'gr_bait_spots', needsBait: true, group: 'roaches', label: "Clean around the bait spots",
     aftercare: true, keywords: ["bait", "gel", "cabinet", "wipe", "cleaner"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
     sources: [{ fact: 'fact-tip-gr-bait-spots', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1190' }],
     copy: "The small dots of bait in the cabinet corners and hinges are doing the work. UF/IFAS says a repellent product used near bait makes it ineffective, so for the next few weeks clean around those spots instead of over them, and skip the spray can.",
   },
   {
-    id: 'gr_no_store_spray', group: 'roaches', label: "No store-bought roach spray",
+    id: 'gr_no_store_spray', needsBait: true, group: 'roaches', label: "No store-bought roach spray",
     keywords: ["spray", "fogger", "raid", "store", "over the counter"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
     sources: [{ fact: 'fact-tip-gr-no-store-spray', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1190' }],
@@ -904,7 +904,7 @@ const TIPS = Object.freeze([
     copy: "Store sprays and foggers scatter german roaches into the walls and teach them to avoid the bait. If you see one, a paper towel and the trash is the better move while the bait works through the colony.",
   },
   {
-    id: 'gr_dry_at_night', group: 'roaches', label: "Counters and sink dry at bedtime",
+    id: 'gr_dry_at_night', needsBait: true, group: 'roaches', label: "Counters and sink dry at bedtime",
     keywords: ["sink", "counter", "dishes", "water", "night"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
     copy: "German roaches can't go long without water. Wiping the counters and sink dry before bed, with no dishes left soaking, takes away what they come out for at night and leaves the bait as their easiest meal.",
@@ -913,6 +913,7 @@ const TIPS = Object.freeze([
     id: 'gr_hitchhikers', group: 'roaches', label: "Unpack deliveries outside",
     pests: ['Roaches'], keywords: ["delivery", "grocery", "appliance", "secondhand", "moving"], lines: ["pest"], season: 'all',
     services: ["german_roach", "german_roach_initial", "pest_initial_german_knockdown"],
+    blog: { path: '/pest-control/get-rid-of-german-cockroaches/' },
     sources: [{ fact: 'fact-tip-gr-hitchhikers', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN1190' }],
     sourcedCopy: "German roaches don't come in from outdoors. UF/IFAS says they're spread entirely by people, riding in on grocery bags and the other things we carry inside. Unpack deliveries in the garage or outside, and get the cardboard out of the house the same day.",
     copy: "German roaches usually ride in: grocery boxes, used appliances, and secondhand furniture. Unpack deliveries in the garage or outside, and get the cardboard out of the house the same day.",
@@ -981,30 +982,28 @@ const TIPS = Object.freeze([
   // ── Fire ants (service tips, owner-approved 2026-10-02) ───────────────────────────────────────────────────
   {
     id: 'fa_leave_mounds', group: 'fire_ants', label: "Leave the mounds alone",
-    aftercare: true, keywords: ["mound", "dig", "kick", "drench", "bait"], lines: ["pest"], season: 'all',
-    services: ["fire_ant"],
-    sources: [{ fact: 'fact-tip-fa-leave-mounds', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN352' }],
-    sourcedCopy: "After a fire ant treatment, leave the mounds alone. A typical colony holds about 80,000 workers, UF/IFAS says, and digging or drenching a mound mostly makes the colony move. Let the workers carry the bait back to the queen.",
-    copy: "After a fire ant treatment, digging, kicking, or drenching a mound sends the colony to start over a few feet away. Leave the mounds alone and let the workers carry the bait back to the queen; it works through the colony over the next few weeks.",
+    aftercare: true, keywords: ["mound", "dig", "kick", "drench", "how long", "weeks"], lines: ["pest"], season: 'all',
+    services: ["fire_ant", "area_addon_fire_ant_yard"],
+    sources: [{ fact: 'fact-tip-fa-leave-mounds', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/stlucieco/2021/06/10/fire-ants-the-common-enemy/' }],
+    copy: "Digging, kicking or drenching a mound can make the colony move. Leave the mounds alone and let the treatment work. It is slow: full control can take 4 to 10 weeks.",
   },
   {
-    id: 'fa_bait_dry', group: 'fire_ants', label: "Skip the next sprinkler cycle",
-    keywords: ["sprinkler", "irrigation", "rain", "bait", "dry"], lines: ["pest"], season: 'all',
-    services: ["fire_ant"],
-    sources: [{ fact: 'fact-tip-fa-bait-dry', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IG080' }],
-    sourcedCopy: "Fire ant bait only works while it is dry enough for the workers to pick up. UF/IFAS says to bait once dew, rain or irrigation has dried, and to turn the sprinklers off around the treatment, so skip the next morning's cycle.",
-    copy: "Fire ant bait only works while it's dry enough for the workers to pick it up. If your sprinklers are set to run the morning after a treatment, skipping that one cycle gives the bait its chance.",
+    // Topchoice, the granule both fire ant services put down, needs water. This replaced a bait tip that said to skip the sprinklers (owner 2027-01-01).
+    id: 'fa_water_in', group: 'fire_ants', label: "Water the granules in",
+    aftercare: true, keywords: ["sprinkler", "irrigation", "rain", "granules", "water"], lines: ["pest"], season: 'all',
+    services: ["fire_ant", "area_addon_fire_ant_yard"],
+    copy: "Today's granules need water to work. If no rain falls, run the sprinklers lightly within 24 hours.",
   },
   {
     id: 'fa_no_store_products', group: 'fire_ants', label: "Nothing else on the mounds",
-    keywords: ["store", "drench", "dust", "granules", "home depot"], lines: ["pest"], season: 'all',
-    services: ["fire_ant"],
-    copy: "Store-bought drenches and dusts kill the foragers that carry the bait home, so it never reaches the queen. Give the treatment a few weeks before using anything else on the mounds.",
+    aftercare: true, keywords: ["store", "drench", "dust", "granules", "home depot"], lines: ["pest"], season: 'all',
+    services: ["fire_ant", "area_addon_fire_ant_yard"],
+    copy: "Skip store-bought drenches and dusts for now. This treatment works slowly, so give it a few weeks. Call me if you still see active mounds after that.",
   },
   {
     id: 'fa_spot_a_mound', group: 'fire_ants', label: "Show the kids what a mound looks like",
     keywords: ["kids", "stings", "pets", "mound", "yard"], lines: ["pest"], season: 'all',
-    services: ["fire_ant"],
+    services: ["fire_ant", "area_addon_fire_ant_yard"],
     sources: [{ fact: 'fact-fire-ant-mating-flights', label: 'UF/IFAS' }],
     sourcedCopy: "New fire ant mounds pop up after a rain for a reason. UF/IFAS says mating flights happen midday on warm, sunny days after rain, and new queens often land at the edge of a sidewalk, driveway or street. Show the kids what a mound looks like.",
     copy: "A fire ant mound is a loose pile of soil with no opening on top, and new ones pop up after a rain. Showing the kids what one looks like, and keeping pet bowls off the lawn, keeps stings down while the treatment works.",
@@ -1014,7 +1013,7 @@ const TIPS = Object.freeze([
   {
     id: 'bw_dont_seal_active', group: 'stinging', label: "Don't seal a gap bees are using",
     keywords: ["bees", "gap", "wall", "soffit", "seal"], lines: ["pest"], season: 'all',
-    services: ["bee_wasp_removal"],
+    services: ["bee_wasp_removal", "honey_bee_removal"],
     sources: [{ fact: 'fact-tip-bw-dont-seal-active', label: 'Florida Dept. of Agriculture', url: 'https://www.fdacs.gov/Consumer-Resources/Consumer-Rights-and-Responsibilities/Pest-Control/Honey-Bee-Removal-or-Eradication-in-Florida' }, { fact: 'fact-tip-bw-dont-seal-active-2', label: 'UF/IFAS', url: 'https://sfyl.ifas.ufl.edu/natural-resources/africanized-honey-bees/' }],
     sourcedCopy: "If bees are flying in and out of a gap in the wall or soffit, don't seal it or try to remove them. Florida's Department of Agriculture says never to remove a honey bee colony yourself, and UF/IFAS says a large share of wild colonies in South Florida are Africanized. Let me know first.",
     copy: "If bees are flying in and out of a gap in the wall or soffit, sealing it from outside traps them, and they look for another way out, sometimes into the house. Let me know first; the gap gets sealed once the colony is handled.",
@@ -1212,6 +1211,33 @@ const TIPS = Object.freeze([
     copy: "Borate treatment soaks into the wood and stays there as long as the wood stays dry. Where treated wood is open to the weather, a coat of paint or sealant once it's dry keeps rain from washing it back out.",
   },
 
+  // ── Services that had no tip of their own (owner-approved 2027-01-01) ─────────────────────────────────────
+  {
+    id: 'tp_slab_soil', group: 'termite', label: "Call before anyone digs at the slab",
+    aftercare: true, keywords: ["slab", "dig", "fill", "builder", "soil"], lines: ["termite"], season: 'all',
+    services: ["termite_slab_pretreat"],
+    copy: "The soil under this slab is now treated. Tell me before anyone digs, adds fill or moves that soil, because disturbed soil may need treating again.",
+  },
+  {
+    id: 'tr_inspection_gap', group: 'termite', label: "Keep 6 inches of wall showing",
+    keywords: ["mulch", "siding", "gap", "mud tubes", "renewal"], lines: ["termite"], season: 'all',
+    services: ["termite_bond_1yr", "termite_bond_5yr", "termite_bond_10yr", "termite_renewal"],
+    sources: [{ fact: 'fact-termite-mud-tubes-inspection-gap', label: 'UF/IFAS' }],
+    copy: "Keep about 6 inches of wall showing between the mulch or soil and your siding. Termite tubes are easier to spot there.",
+  },
+  {
+    id: 'pb_fresh_powder', group: 'termite', label: "Watch for fresh powder",
+    aftercare: true, keywords: ["powderpost", "beetle", "holes", "powder", "photo"], lines: ["termite"], season: 'all',
+    services: ["powderpost_beetle", "powderpost_beetle_furniture"],
+    copy: "Vacuum up the powder and mark the holes you see now. Fresh powder or new holes later can mean the beetles are still active, so send me a photo.",
+  },
+  {
+    id: 'rd_smell_back', group: 'rodent', label: "If flies or a smell come back",
+    aftercare: true, keywords: ["dead animal", "smell", "odor", "flies", "room"], lines: ["rodent"], season: 'all',
+    services: ["rodent_dead_animal_removal", "rodent_dead_animal_sanitation"],
+    copy: "Flies or a smell that comes back can mean another animal, or something I couldn't reach. Call me and tell me which room it is strongest in.",
+  },
+
   // ── Wildlife trapping (service tips, owner-approved 2026-10-02) ───────────────────────────────────────────
   {
     id: 'wl_trap_hands_off', group: 'wildlife', label: "Leave a trapped animal alone",
@@ -1277,7 +1303,7 @@ const TIPS = Object.freeze([
     copy: "Most of what I put down works over days, not minutes. Insects cross it and carry it back to where they hide, and the activity drops over the next couple of weeks. If you still see steady activity after that, let me know.",
   },
   {
-    id: 'vr_no_food', group: 'roaches', label: "No food in the car for two weeks",
+    id: 'vr_no_food', needsBait: true, group: 'roaches', label: "No food in the car for two weeks",
     aftercare: true, keywords: ["car", "crumbs", "wrappers", "trash", "food"], lines: ["pest"], season: 'all',
     services: ["vehicle_german_roach", "vehicle_roach_addon"],
     copy: "Roaches stay in a car for the crumbs under the seats and the wrappers in the door pockets. For the next two weeks, keep food out of the car and empty the trash at the end of every day, so the bait is the only meal they can find.",
@@ -1289,7 +1315,7 @@ const TIPS = Object.freeze([
     copy: "Roaches usually ride into a car in a box, a grocery bag, or a backpack. Shake bags out before they go in, and do not leave cardboard boxes in the trunk or on the back seat overnight.",
   },
   {
-    id: 'vr_no_fogger', group: 'roaches', label: "Skip the bug bomb",
+    id: 'vr_no_fogger', needsBait: true, group: 'roaches', label: "Skip the bug bomb",
     keywords: ["car", "fogger", "bug bomb", "vacuum", "floor mats"], lines: ["pest"], season: 'all',
     services: ["vehicle_german_roach", "vehicle_roach_addon"],
     copy: "A fogger in a car pushes roaches deeper into the dash and the door panels, where nothing reaches them, and it coats the surfaces you touch. Leave the bait to do the work, and vacuum the seat seams and floor mats every few days.",
@@ -1339,13 +1365,13 @@ const TIPS = Object.freeze([
   {
     id: 'ms_nozzles_clear', group: 'water', label: "Keep the nozzles clear",
     keywords: ["misting", "nozzle", "hedge", "blocked", "trim"], lines: ["mosquito"], season: 'all',
-    services: ["mosquito_misting_system"],
+    services: MISTING_SERVICES,
     copy: "A nozzle that a hedge has grown over sprays into the leaves in front of it and nowhere else. When the landscaping gets trimmed, ask for a hand's width of open space around each nozzle so the mist reaches the yard.",
   },
   {
     id: 'ms_mist_times', group: 'water', label: "Tell me when you use the yard",
     keywords: ["misting", "timer", "schedule", "lanai", "pool"], lines: ["mosquito"], season: 'all',
-    services: ["mosquito_misting_system"],
+    services: MISTING_SERVICES,
     copy: "The system mists on a timer, at the hours mosquitos are most active. If a cycle runs when you are usually out on the lanai or when the kids are in the pool, tell me, and I will move the times.",
   },
   {
@@ -1974,9 +2000,13 @@ function tipsForVisit({ serviceLine, serviceKey = null, serviceKeys = [], date =
   // the customer reads.
   const shown = (tip) => sourcedView(tip, day, { unrestricted });
   const allGroups = forService.length ? [{ ...FOR_SERVICE_GROUP, primary: true, tips: forService }, ...groups] : groups;
+  // A visit sold for one pest (roaches, fleas, bed bugs) starts with that service's own tip and post, never one about
+  // another pest (owner 2026-12-31). A general pest visit covers them all, so it keeps the whole line.
+  const ownTipsOnly = line === 'pest' && forService.length > 0 && Boolean(serviceKey) && !GENERAL_PEST_SERVICES.includes(serviceKey);
   return {
     line,
     season,
+    ...(ownTipsOnly ? { ownTipsOnly: true } : {}),
     groups: allGroups.map((group) => ({ ...group, tips: group.tips.map(shown) })),
     more: TIPS_HERE.filter((tip) => !listed.has(tip)).map(shown),
   };

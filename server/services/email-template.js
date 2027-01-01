@@ -161,7 +161,7 @@ function blockPalette() {
 }
 
 /**
- * Newsletter body palette (newsletter-draft.js). Resolved per call so
+ * Newsletter body palette. Resolved per call so
  * generated newsletter bodies follow the active chrome.
  */
 function newsletterPalette() {
@@ -237,14 +237,16 @@ const GLASS_LOGO_IMG = 'https://portal.wavespestcontrol.com/waves-logo.png';
 // spacer under the H1 — rendered under the 2026 Waves logo. This replaces
 // the short-lived "Fresh This Week" identity (2026-07-17). The
 // beehiiv-hosted masthead IMAGE stays retired — header art must never
-// depend on the old beehiiv account's CDN. Every other lane (Pest Insider,
-// automation drips) keeps the generic publication identity.
+// depend on the old beehiiv account's CDN. Waves Insider
+// carries its own name (owner 2026-12-17); every other lane (automation
+// drips) keeps the generic publication identity.
 const FLAGSHIP_NEWSLETTER_TYPE = 'local-weekly-fresh-events';
 const NEWSLETTER_IDENTITIES = {
   [FLAGSHIP_NEWSLETTER_TYPE]: {
     title: 'Waves Newsletter',
     tagline: '',
   },
+  'pest-insider-monthly': { title: 'Waves Insider', tagline: '' },
   default: { title: 'Waves Newsletter', tagline: '' },
 };
 

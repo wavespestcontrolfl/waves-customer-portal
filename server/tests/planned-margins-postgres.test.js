@@ -15,8 +15,10 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { randomUUID } = require('node:crypto');
 const { getRealMargins } = require('../services/real-margins');
 const { besideMade, plannedServices } = require('../services/planned-margins');
+const { lineOf, marginLines, offeredServices } = require('../services/margin-rows');
 
 jest.setTimeout(60000);
+const { LAWN_V13_VERSION } = require('../services/lawn-program');
 const NOW = new Date('2026-12-28T17:00:00Z');
 const SAVED = ['GATE_LAWN_V13', 'GATE_TECH_COST_RATES'].map((name) => [name, process.env[name]]);
 const MICROS = 'LESCO Nutra-TECH T&O Micronutrient Package'; // the whole-lawn product of January
@@ -75,20 +77,144 @@ postgres('planned margins (live Postgres)', () => {
         total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
     }
   };
-  const row = async (key) => besideMade(await plannedServices(trx, { now: NOW }), (await getRealMargins(trx, { now: NOW })).byName).find((service) => service.key === key);
+  const lines = async () => besideMade(trx, await plannedServices(trx, { now: NOW }), await getRealMargins(trx, { now: NOW }), await offeredServices(trx));
+  const row = async (key) => (await lines()).find((service) => service.key === key);
 
   it('takes every goal from the price, the target minutes, the planned drive and the plan, never from a visit', async () => {
     await pestList();
     const before = await plannedServices(trx, { now: NOW });
     const { should, items } = before.find(({ key }) => key === 'pest_quarterly');
     expect(items).toEqual([expect.objectContaining({ amount: 2, unit: 'fl_oz', cost: expect.closeTo(0.2, 6) })]);
-    expect(should).toMatchObject({ minutes: 29, driveMinutes: 10, products: 0.2 });
+    expect(should).toMatchObject({ minutes: 29, driveMinutes: 12, products: 0.2 });
     expect(should.kept).toBeCloseTo(should.price - should.labor - should.drive - should.products, 1);
-    expect(should.labor / should.minutes).toBeCloseTo(should.drive / 10, 2); // one rate for both
+    expect(should.labor / should.minutes).toBeCloseTo(should.drive / should.driveMinutes, 2); // one rate for both
 
     await visits(12, 300);
     await trx('job_costs').update({ charged_on_job_minutes: 95, charged_drive_minutes: 70, products_cost: 60 });
     expect(await plannedServices(trx, { now: NOW })).toEqual(before);
+  });
+
+  it('holds lawn visits to their own sizes and months, and says how many have no size', async () => {
+    const LAWN = 'Monthly Lawn Care Service';
+    await visits(1, 69, LAWN);
+    await visits(1, 69, LAWN);
+    await visits(1, 69, LAWN);
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
+    const sample = await plan('lawn_12');
+    expect(await row('lawn_12')).toMatchObject({ should: sample.should, planned: null, made: { visits: 3, noGoal: 3 } }); // no lawn size on file yet
+    expect(await row('lawn_12')).not.toHaveProperty('forOwnLawns');
+    const [small, large] = await trx('job_costs').pluck('customer_id');
+    const turf = (customer_id, lawn_sqft) => trx('customer_turf_profiles').insert({ customer_id, lawn_sqft, active: true, grass_type: 'st_augustine' });
+    await turf(small, 8545);
+    const december = sample.months.find(({ month }) => month === 12);
+    const own = await row('lawn_12');
+    expect(own.should).toMatchObject({ price: sample.should.price, minutes: december.minutes, products: december.products });
+    expect(own.made).toMatchObject({ visits: 3, noGoal: 2 });
+    // The shortfall is of that one visit: what the two others kept, and a return one of them caused, are not in it.
+    const { planned } = own;
+    expect(planned).toMatchObject({ visits: 1, returns: 0 });
+    await trx('job_costs').whereNot({ customer_id: small }).update({ revenue: 10 });
+    const comeBack = async (customer_id) => {
+      const { scheduled_service_id } = await trx('job_costs').where({ customer_id }).first('scheduled_service_id');
+      const id = randomUUID();
+      await trx('scheduled_services').insert({ id, customer_id, service_type: 'Lawn Care Re-Service', status: 'completed', scheduled_date: '2026-12-20', is_callback: true, corrects_visit_id: scheduled_service_id, corrects_visit_set_by: 'office' });
+      await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_date: '2026-12-20', service_type: 'Lawn Care Re-Service', revenue: 0, labor_cost: 0, drive_cost: 14, products_cost: 9,
+        total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
+    };
+    await comeBack(large);
+    expect(await row('lawn_12')).toMatchObject({ planned, made: { visits: 3, returns: 1 } });
+    await comeBack(small);
+    expect((await row('lawn_12')).planned).toMatchObject({ visits: 1, returns: 1, price: planned.price });
+    await trx('job_costs').where({ service_type: 'Lawn Care Re-Service' }).del();
+    await turf(large, 17090); // twice the lawn: the whole-lawn products double, the spot spray does not
+    const both = await row('lawn_12');
+    const spot = december.items.at(-1).cost;
+    expect(both.should.products).toBeCloseTo((december.products - spot) * 1.5 + spot, 1);
+    expect(both.should.price).toBeGreaterThan(sample.should.price);
+    expect(both.made.noGoal).toBe(1);
+    expect(both.months).toEqual(sample.months);
+  });
+
+  it('prices lawns of one size once, however many visits they had', async () => {
+    const LAWN = 'Monthly Lawn Care Service';
+    for (let i = 0; i < 4; i += 1) await visits(1, 69, LAWN);
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
+    const customers = [...new Set(await trx('job_costs').pluck('customer_id'))];
+    await trx('customer_turf_profiles').insert(customers.map((customer_id) => ({ customer_id, lawn_sqft: 6123, active: true, grass_type: 'st_augustine' })));
+    const priced = jest.spyOn(require('../services/pricing-engine'), 'generateEstimate');
+    const { made } = await row('lawn_12');
+    const ownSize = priced.mock.calls.filter(([{ lawnSqFt }]) => lawnSqFt === 6123);
+    priced.mockRestore();
+    expect(made).toMatchObject({ visits: 4, noGoal: 0 });
+    expect(ownSize).toHaveLength(1);
+  });
+
+  it('takes the spot spray of a nine-visit lawn from the calendar, not from its round', async () => {
+    const LAWN = 'Every 6 Weeks Lawn Care Service';
+    await visits(1, 69, LAWN);
+    await trx('customer_turf_profiles').insert({ customer_id: (await trx('job_costs').first('customer_id')).customer_id, lawn_sqft: 8545, active: true, grass_type: 'st_augustine' });
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'lawn_rounds_9', scheduled_date: '2026-02-10' });
+    const sample = await plan('lawn_9');
+    const sprayOf = (month) => sample.months.find((visit) => visit.month === month).items.at(-1).cost;
+    const own = async () => (await row('lawn_9')).should.products;
+    const before = await own();
+    const [celsius, arena] = [await idOf('Celsius WG'), await idOf('Arena 50 WDG')];
+    await trx('products_catalog').where({ id: arena }).update({ cost_per_unit: trx.raw('cost_per_unit * 3'), best_price: trx.raw('best_price * 3') }); // April's spray
+    expect(await own()).toBe(before);
+    await trx('products_catalog').where({ id: celsius }).update({ cost_per_unit: trx.raw('cost_per_unit * 3'), best_price: trx.raw('best_price * 3') }); // February's
+    expect(await own()).toBeGreaterThan(before);
+    expect(sprayOf(2)).toBeGreaterThan(0);
+  });
+
+  it('holds a lawn visit to the step it was finished on, also when it moved to another month', async () => {
+    const LAWN = 'Monthly Lawn Care Service';
+    await visits(1, 69, LAWN);
+    const { customer_id, scheduled_service_id, service_record_id } = await trx('job_costs').first();
+    await trx('customer_turf_profiles').insert({ customer_id, lawn_sqft: 8545, active: true, grass_type: 'st_augustine' });
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
+    const sample = await plan('lawn_12');
+    const partsOf = (month) => { const { items } = sample.months.find((visit) => visit.month === month); return [items.slice(0, -1).reduce((total, { cost }) => total + cost, 0), items.at(-1).cost]; };
+    const [december, spot] = partsOf(12);
+    const other = sample.months.map(({ month }) => month).find((month) => Math.abs(partsOf(month)[0] - december) > 0.5);
+    const [another] = partsOf(other);
+    expect((await row('lawn_12')).should.products).toBeCloseTo(december + spot, 1);
+    const step = await trx('lawn_protocol_windows as w').join('lawn_protocols as p', 'p.id', 'w.lawn_protocol_id').where({ 'p.version': LAWN_V13_VERSION, 'w.month': other }).first('w.id', 'w.lawn_protocol_id', 'p.protocol_key');
+    const finish = (protocol_version) => trx('lawn_protocol_service_completions').insert({ customer_id, scheduled_service_id, service_record_id, lawn_protocol_id: step.lawn_protocol_id, lawn_protocol_window_id: step.id, protocol_key: step.protocol_key, protocol_version })
+      .onConflict('service_record_id').merge();
+    await finish('an older program');
+    expect((await row('lawn_12')).should.products).toBeCloseTo(december + spot, 1);
+    await finish(LAWN_V13_VERSION);
+    expect((await row('lawn_12')).should.products).toBeCloseTo(another + spot, 1); // the spot spray is still December's
+  });
+
+  it('puts a return on the row of the service it corrects, also where that has no goal', async () => {
+    const LAWN_PEST = 'One-Time Lawn Pest Control Service';
+    await visits(1, 120, LAWN_PEST);
+    await visits(1, 120);
+    for (const { customer_id } of await trx('job_costs').select('customer_id')) {
+      const id = randomUUID();
+      const { scheduled_service_id } = await trx('job_costs').where({ customer_id }).first('scheduled_service_id');
+      await trx('scheduled_services').insert({ id, customer_id, service_type: 'Pest Control Re-Service', status: 'completed', scheduled_date: '2026-12-20', is_callback: true, corrects_visit_id: scheduled_service_id });
+      await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_date: '2026-12-20', service_type: 'Pest Control Re-Service', revenue: 0, labor_cost: 0, drive_cost: 14, products_cost: 9,
+        total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
+    }
+    const margins = await getRealMargins(trx, { now: NOW });
+    expect(margins.byName[LAWN_PEST]).toMatchObject({ visits: 1, returns: 1 });
+    expect((await lines()).find(({ of }) => of === 'One-time lawn pest control')).toMatchObject({ noPlan: true, made: { visits: 1, returns: 1 } });
+    expect(margins.free.find(({ key }) => key === 'returns')).toMatchObject({ visits: 0 });
+    expect(margins.byName[PEST]).toMatchObject({ visits: 1, returns: 1 });
+    expect(margins.reconciled).toBe(true);
+  });
+
+  it('counts a visit with only a yard sign as missing its products', async () => {
+    await pestList();
+    await visits(2, 300);
+    const [sign] = await trx('products_catalog').insert({ name: 'Made-up yard sign', category: 'Supplies' }).returning('id');
+    const used = (product_id, line) => ({ product_id, qty: 1, unit: 'each', unit_cost: line, line });
+    const [first, second] = await trx('job_costs').pluck('id');
+    await trx('job_costs').where({ id: first }).update({ products_cost: 0.7, products_used: JSON.stringify([used(sign.id, 0.7)]) });
+    await trx('job_costs').where({ id: second }).update({ products_cost: 1.7, products_used: JSON.stringify([used(sign.id, 0.7), used(await idOf('Taurus SC'), 1)]) });
+    expect((await row('pest_quarterly')).made).toMatchObject({ visits: 2, noProducts: 1, products: 1.2 });
   });
 
   it('moves when a price changes and when the list swaps a product', async () => {
@@ -125,7 +251,7 @@ postgres('planned margins (live Postgres)', () => {
     ]);
     const { items, should } = await plan('cockroach');
     expect(new Map(items.map(({ id, amount }) => [id, amount]))).toEqual(new Map([[once, 1], [each, 2]]));
-    expect(should).toMatchObject({ price: 175, minutes: 37.5, driveMinutes: 10 }); // a visit's share of the job
+    expect(should).toMatchObject({ price: 175, minutes: 37.5, driveMinutes: 12 }); // a visit's share of the job
   });
 
   it('counts bait blocks for every station of the quote, by the weight of a block', async () => {
@@ -153,6 +279,45 @@ postgres('planned margins (live Postgres)', () => {
     spies.forEach((spy) => spy.mockRestore());
   });
 
+  it('plans trapping, bed bugs and foam from the quote, the target minutes and the list', async () => {
+    const product_id = await idOf('Taurus SC'); // any product: 320 oz for $32
+    const types = ['Rodent Trapping', 'Bed Bug Treatment'];
+    await trx('products_catalog').where({ name: 'Termidor Foam' }).update({ name: 'Other foam' });
+    await trx('products_catalog').insert({ name: 'Termidor Foam', best_price: 32 });
+    await trx('service_product_usage').whereIn('service_type', types).del();
+    await trx('service_product_usage').insert(types.map((service_type) => ({ service_type, product_id, usage_amount: 10, usage_unit: 'fl_oz' })));
+    const [traps, bedBug, foam] = [await plan('rodent_trapping'), await plan('bed_bug'), await plan('termite_foam')];
+    expect(traps).toMatchObject({ trips: 2, should: { minutes: 32.5, driveMinutes: 12, products: 0.5 } }); // 45 and 20; the traps are for the job
+    expect(bedBug).toMatchObject({ trips: 2, should: { minutes: 45, driveMinutes: 12, products: 1 } }); // 60 and 30; both treatments spray
+    expect(foam).toMatchObject({ trips: 1, should: { minutes: 55, driveMinutes: 12, products: 32 } }); // one can
+    for (const { should } of [traps, bedBug, foam]) expect(should.price).toBeGreaterThan(50);
+  });
+
+  it('plans a one-time pest visit, a Bora-Care job and one sealed hole', async () => {
+    process.env.GATE_BORACARE_ATTIC_V2 = 'true'; // on in the portal
+    await trx('products_catalog').where({ name: 'Bora-Care' }).update({ name: 'Other borate' });
+    await trx('products_catalog').insert({ name: 'Bora-Care', best_price: 100, unit_size_oz: 128, active: true });
+    await trx('service_product_usage').where({ service_type: 'Quarterly Pest Control' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Quarterly Pest Control', product_id: await idOf('Taurus SC'), usage_amount: 10, usage_unit: 'fl_oz' });
+    const [oneTime, quarterly, bora, seal] = [await plan('one_time_pest'), await plan('pest_quarterly'), await plan('bora_care'), await plan('exclusion')];
+    delete process.env.GATE_BORACARE_ATTIC_V2;
+    expect(oneTime.should).toMatchObject({ minutes: 30, products: 1 });
+    expect(quarterly.should.products).toBe(1);
+    expect(oneTime.should.price).toBeGreaterThan(quarterly.should.price);
+    expect(bora.should).toMatchObject({ minutes: 195, products: 700 }); // 7 gallons at 1 to 1
+    expect(seal.should).toMatchObject({ price: 195, minutes: 20, products: 0 }); // the job minimum, no inspection fee
+  });
+
+  it('plans a wasp nest at 2 gallons of mix', async () => {
+    for (const [name, best_price] of [['LESCO Crosscheck Plus', 128], ['LESCO 90/10 Nonionic Surfactant', 256]]) {
+      await trx('products_catalog').where({ name }).update({ name: `Old ${name}` });
+      await trx('products_catalog').insert({ name, best_price, unit_size_oz: 128, active: true });
+    }
+    const nest = await plan('bee_wasp');
+    expect(nest.should).toMatchObject({ minutes: 30, products: 2.25 }); // 2 fl oz at $1 and 0.125 at $2
+    expect(nest.should.price).toBeGreaterThan(100);
+  });
+
   it('gives no figure where a price or a list is missing', async () => {
     await pestList();
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
@@ -160,7 +325,84 @@ postgres('planned margins (live Postgres)', () => {
     expect((await plan('pest_quarterly')).should).toBeUndefined();
     await trx('service_product_usage').where({ service_type: 'Quarterly Pest Control' }).del();
     expect((await plan('pest_quarterly')).waiting).toBe('No product list');
-    expect((await plan('bee_wasp')).waiting).toBe('No product list');
+  });
+
+  it('has a row for every service by its plain name, with only the plans of one service together', async () => {
+    const rows = {};
+    for (const { of, name } of await plannedServices(trx, { now: NOW })) (rows[of] ||= []).push(name);
+    expect(rows).toMatchObject({ Pest: ['Quarterly', 'Bi-monthly', 'Monthly'], Lawn: ['9 visits', '12 visits'] });
+    expect(Object.keys(rows)).toEqual(['Pest', 'One-time pest', 'Lawn', 'Tree and shrub', 'Mosquito', 'Rodent bait stations', 'Termite bait stations', 'Cockroach', 'Flea', 'Rodent trapping', 'Bed bug', 'Termite foam', 'Bora-Care',
+      'Rodent exclusion', 'Bee and wasp', 'WDO inspection']);
+  });
+
+  it.each([
+    ['Semiannual Pest Control Service', 'Pest', 'Semiannual'],
+    ['General Pest Control (Quarterly) Service', 'Pest', 'Quarterly'],
+    ['Lawn Care Visit Service', 'Lawn', 'Lawn care'],
+    ['Pre-Slab Termidor Service', 'Slab pre-treat', 'Slab pre-treat termite'],
+    ['Slab Pre-Treat Termite Service', 'Slab pre-treat', 'Slab pre-treat termite'],
+    ['Termite Installation Setup Service', 'Termite bait stations', 'Termite installation setup'],
+    ['Rodent Trap Check - Additional Service', 'Rodent trapping', 'Rodent trap check - additional'],
+    ['Cockroach Treatment Service (Vehicle) Service', 'Cockroach, vehicle', 'Cockroach treatment (Vehicle)'],
+    ['German Roach Cleanout Service', 'German roach cleanout', 'German roach cleanout'],
+    ['Termite Bond Service (10-Year Term)', 'Termite bond', '10-year'],
+    ['Rodent Sanitation Service — Light', 'Rodent sanitation', 'Light'],
+    ['Termite Pretreatment Service', 'Termite pretreatment', 'Termite pretreatment'],
+    ['One-Time Lawn Weed Control Service', 'One-time lawn weed control', 'One-time lawn weed control'],
+  ])('puts %s on the row %s', (booked, of, name) => {
+    expect(lineOf(booked)).toMatchObject({ of, name });
+  });
+
+  it('shows every visit and every dollar once: on the row of its service, or as a free one', async () => {
+    await visits(3, 100);
+    await visits(2, 350, 'Rodent Trapping Service');
+    await visits(1, 95, 'Rodent Trap Check - Additional');
+    await visits(4, 90, 'Pest Control'); // no schedule: it could be any plan
+    await visits(1, 110, 'General Pest Control');
+    await visits(2, 600, 'Slab Pre-Treat Termite Service');
+    await visits(1, 0, 'Pre-Slab Termidor');
+    await visits(1, 80, 'Gutter Cleaning');
+    await visits(1, 0, 'Waves Assessment');
+    await visits(1, 0, 'Pest Control Re-Service');
+    await visits(1, 0, 'Termite Re-Service'); // this one puts a slab job right, booked under its older name
+    const idOfVisit = (service_type) => trx('job_costs').where({ service_type }).first('scheduled_service_id', 'customer_id');
+    const [caused, slab] = [await idOfVisit('Termite Re-Service'), await idOfVisit('Pre-Slab Termidor')];
+    await trx('scheduled_services').where({ id: caused.scheduled_service_id }).update({ is_callback: true, customer_id: slab.customer_id, corrects_visit_id: slab.scheduled_service_id, corrects_visit_set_by: 'office' });
+    await trx('job_costs').where({ scheduled_service_id: caused.scheduled_service_id }).update({ customer_id: slab.customer_id });
+    const { free, total } = await getRealMargins(trx, { now: NOW });
+    const shown = (await lines()).filter(({ made }) => made);
+    expect(shown.filter(({ noPlan }) => noPlan).map(({ of, made }) => [of, made.visits, made.price]).sort()).toEqual([['Gutter cleaning', 1, 80], ['Pest', 5, 94], ['Rodent trapping', 1, 95], ['Slab pre-treat', 3, 400]]);
+    const add = (valueOf) => shown.reduce((sum, { made }) => sum + valueOf(made), 0);
+    expect(add(({ visits: count }) => count) + add(({ returns }) => returns) + free.reduce((sum, { visits: count }) => sum + count, 0)).toBe(total.visits);
+    expect(total.visits).toBe(18);
+    expect(shown.find(({ of }) => of === 'Slab pre-treat').made).toMatchObject({ visits: 3, returns: 1 });
+    expect(add(({ visits: count, price }) => count * price)).toBeCloseTo(total.billed, 2);
+    expect(add(({ visits: count, kept }) => count * kept) + free.reduce((sum, { buyer }) => sum + buyer.kept, 0)).toBeCloseTo(total.buyer.kept, 1);
+  });
+
+  it('has a new service by itself, no retired one and no second row for one that is there', async () => {
+    const add = (name, over) => trx('services').insert({ service_key: `sample_${randomUUID().slice(0, 8)}`, name, category: 'other', is_active: true, is_archived: false, ...over });
+    await add('Gopher Control Service');
+    await add('Old Sample Service', { is_active: false });
+    await add('Closed Sample Service', { is_archived: true });
+    await trx('services').where({ service_key: 'tick_control' }).del();
+    await add('Tick Control Service', { service_key: 'tick_control' }); // retired in retired-sale-catalog.js
+    await visits(1, 120, 'Honey Bee Removal Service'); // retired too, and somebody had one
+    const shown = await lines();
+    const named = (of) => shown.filter((line) => line.of === of);
+    expect(named('Gopher control')).toEqual([expect.objectContaining({ noPlan: true, made: null })]);
+    for (const of of ['Old sample', 'Closed sample', 'Tick', 'Waves assessment', 'Pest control re-service']) expect(named(of)).toEqual([]);
+    expect(named('Honey bee removal')).toEqual([expect.objectContaining({ made: expect.objectContaining({ visits: 1 }) })]);
+    const idle = shown.filter(({ noPlan, made }) => noPlan && !made).map(({ of }) => of);
+    expect(new Set(idle).size).toBe(idle.length);
+    expect(shown.filter(({ made, should, waiting }) => !made && !should && !waiting).some(({ of }) => ['Pest', 'Lawn', 'Mosquito'].includes(of))).toBe(false);
+  });
+
+  it('puts the visits of a service beside its goal as soon as it has one', async () => {
+    await visits(2, 600, 'Pre-Slab Termidor');
+    const { byName } = await getRealMargins(trx, { now: NOW });
+    const goal = { key: 'slab', of: 'Slab pre-treat', booked: ['Slab Pre-Treat Termite Service'], should: { price: 700 } };
+    expect(marginLines([goal], byName, ['Slab Pre-Treat Termite Service'])).toEqual([{ key: 'slab', of: 'Slab pre-treat', should: { price: 700 }, visitIds: Object.values(byName)[0].visitIds, made: expect.objectContaining({ visits: 2, price: 600 }) }]);
   });
 
   it('counts a visit booked under an older name of the same service', async () => {
@@ -172,6 +414,12 @@ postgres('planned margins (live Postgres)', () => {
     expect((await row('pest_quarterly')).made.visits).toBe(11);
   });
 
+  it('counts the trap check of a trapping job as one of its visits', async () => {
+    await visits(3, 350, 'Rodent Trapping Service');
+    await visits(1, 0, 'Rodent Trapping Follow-Up Visit Service');
+    expect((await row('rodent_trapping')).made).toMatchObject({ visits: 4, unbilled: 1, price: 262.5, minutes: 60, driveMinutes: 12, products: 9 });
+  });
+
   it('counts the visits billed $0 in what was made', async () => {
     await pestList();
     await visits(9, 100);
@@ -179,11 +427,21 @@ postgres('planned margins (live Postgres)', () => {
     const { made } = await row('pest_quarterly');
     // Twelve visits billed $900: $75 each, less 84 minutes at the rate and $9 of products.
     const { labor, drive } = made;
-    expect(made).toMatchObject({ visits: 12, unbilled: 3, price: 75, minutes: 60, driveMinutes: 24, products: 9 });
+    expect(made).toMatchObject({ visits: 12, unbilled: 3, price: 75, minutes: 60, driveMinutes: 12, products: 9 });
     expect(made.kept).toBeCloseTo(75 - labor - drive - 9, 1);
     expect(made.marginPct).toBeCloseTo((made.kept / 75) * 100, 1);
     expect((await row('flea')).made).toBeNull();
+    // A free return adds its cost to what the twelve kept, and is not a thirteenth visit.
+    const { customer_id } = await trx('job_costs').where({ revenue: 100 }).first('customer_id');
+    const id = randomUUID();
+    await trx('scheduled_services').insert({ id, customer_id, service_type: 'Pest Control Re-Service', status: 'completed', scheduled_date: '2026-12-20', is_callback: true });
+    await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_date: '2026-12-20', service_type: 'Pest Control Re-Service', revenue: 0, labor_cost: 0, drive_cost: 14, products_cost: 9,
+      total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
+    const { made: after } = await row('pest_quarterly');
+    expect(after).toMatchObject({ visits: 12, returns: 1, price: 75, minutes: 60, products: 9 });
+    expect(after.returnsCost).toBeGreaterThan(0);
+    expect(after.kept).toBeCloseTo(made.kept - after.returnsCost, 1);
     await trx('scheduled_services').update({ is_callback: true });
-    expect((await row('pest_quarterly')).made.visits).toBe(9); // a free return has a row of its own
+    expect((await row('pest_quarterly')).made.visits).toBe(9); // a return with no known cause has a row of its own
   });
 });

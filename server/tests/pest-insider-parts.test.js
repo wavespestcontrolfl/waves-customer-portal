@@ -1,4 +1,4 @@
-// Waves Pest Insider part pictures (parts.js; owner 2026-11-19: "if we
+// Waves Insider part pictures (parts.js; owner 2026-11-19: "if we
 // mention things like waist or antennae, features, we should show a
 // picture"). Every text with a part word has a reviewed list, and every
 // issue that names a part shows a labeled real photo with its credit line.

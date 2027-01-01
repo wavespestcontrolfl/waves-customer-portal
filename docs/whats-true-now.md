@@ -22,7 +22,7 @@ Every line was checked against `main` on 2026-12-28.
 | Only credit cards carry the card fee. A missed fee is never charged later. | 2026-06-19 | `.claude/skills/waves-billing/SKILL.md` |
 | The Ledger is off every menu. Taxes does that work. Address, code and records stay. | 2026-12-23 | `docs/design/decisions/2026-12-23-ledger-off-the-menu.md` |
 | Costs and EBITDA come from the booked expenses. The six typed monthly costs are gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-costs-come-from-the-books.md` |
-| The monthly score bonus and the stay bonus for technicians are retired. Their gates stay off. | 2026-11-27 | `server/services/gate-list.js` |
+| Technicians' monthly, season and stay bonuses are retired; pay runs cannot add one. | 2026-12-30 | `server/services/tech-rewards-pay-lines.js` |
 
 ## Prices and what is sold
 
@@ -32,7 +32,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | --- | --- | --- |
 | The full list of services no longer sold is `REMOVED_SERVICES` and `RETIRED_SALE_SERVICE_KEYS`. Check there, not a doc. | 2026-12-28 | `server/services/pricing-engine/retired-sale-catalog.js` |
 | Lawn plans are sold at 9 or 12 visits a year. 4 and 6 are retired. | 2026-09-24 | `server/services/pricing-engine/constants.js` |
-| A quote shows every visit count we sell, with or without pest: lawn 9, 12; shrubs 4, 6; pest 4, 6, 12; mosquito 9, 12. The customer portal offers shrubs 4 and 6 too; the phone agent names both, no price. Shrub 9, 12 and Light are retired. | 2026-12-30 | `docs/design/decisions/2026-12-30-a-quote-shows-every-visit-count.md` |
+| Quotes show every visit count, with or without pest: lawn 9, 12; shrubs 4, 6; pest 4, 6, 12; mosquito 9, 12. The portal offers both shrub plans; the phone agent gives no price. Shrub 9, 12 and Light: retired. New plans skip weed barrier. | 2026-12-30 | `docs/design/decisions/2026-12-30-a-quote-shows-every-visit-count.md` |
 | A home buys one Cockroach Treatment for any roach. German Roach Cleanout is not sold to homes. | 2026-12-27 | `docs/design/decisions/2026-12-27-one-cockroach-treatment.md` |
 | Termite Trenching is sold. It came off the list and went back on the same day. Termite Liquid Treatment stays off. | 2026-12-28 | `docs/design/decisions/2026-12-28-termite-trenching-back-on-sale.md` |
 | Termite stations are Trelona. HexPro is not a backup, whatever a 2026-12-28 page says. A quote that says Advance still gets Advance. | 2026-12-29 | `docs/design/decisions/2026-12-29-hexpro-is-not-a-backup.md` |
@@ -74,7 +74,7 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | --- | --- | --- |
 | The Alerts page and the Needs you tab are gone. That work is in Notifications (the bell). | 2026-12-24 | `docs/design/decisions/2026-12-24-alerts-page-retired.md`, `docs/design/decisions/2026-12-23-needs-you-tab-removed.md` |
 | A promise Waves made has a due date and stays open until done, not needed (with a reason) or moved, with no 30-day expiry. A promised visit is done when the visit is. Only Adam clears money, damage or a complaint. | 2026-12-30 | `docs/design/decisions/2026-12-30-what-clears-a-promise.md` |
-| Calls are one list by time. Calls to return are tagged in it and have their own filter, not a section on top. | 2026-12-29 | `docs/design/decisions/2026-12-29-calls-in-the-order-they-came.md` |
+| Calls are one list by time, with filters for calls to return and open checks. The Triage screen is gone. | 2027-01-01 | `docs/design/decisions/2027-01-01-open-checks-are-on-the-call.md` |
 | The production AI phone voice is GPT-Live, behind `GATE_VOICE_GPT_LIVE_PRODUCTION`. The old Sandy is retired, and `docs/sandy-voice-agent.md` describes that old one. | 2026-11-29 | `CLAUDE.md` |
 | Nobody grades the calls the AI routed. CSR Coach scoring and nightly call research are gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-no-grading-of-routed-calls.md`, `server/services/call-recording-processor.js`, PR #10961 |
 | The automatic newsletter, event collecting and new-home mail jobs are retired. A person can still send a newsletter. | 2026-12-15 | `server/services/scheduler.js` |
@@ -88,10 +88,10 @@ Retired for sale means nobody new is offered it. Whoever has one on a sent quote
 | No explaining sentences on admin screens, and no Refresh buttons. | 2026-12-28 | `docs/design/decisions/2026-12-24-no-explanatory-text.md`, `docs/design/decisions/2026-12-28-screens-reload-instead-of-refresh.md` |
 | Technicians have the office's Intelligence Bar, also on the glasses, within what the app lets them do. "Field Coach" is gone. | 2026-12-28 | `docs/design/decisions/2026-12-28-one-intelligence-bar-for-technicians.md` |
 | A technician can cancel or skip their own visit, change its price and take a payment from the Intelligence Bar. The admins are told each time. | 2026-12-30 | `docs/design/decisions/2026-12-30-technicians-change-their-visit-from-the-bar.md` |
-| Agents, Waiting (owner only) is one list: approvals, promises, questions, audits. Wrong taps and staff fixes to what a call saved teach the AI; its fixes are approved there. | 2026-12-30 | `docs/design/decisions/2026-12-30-corrections-teach-the-ai.md` |
+| Agents, Waiting (owner only) has what needs him, calls too. Wrong taps and staff call fixes teach the AI; its fixes wait there. | 2026-12-30 | `docs/design/decisions/2026-12-30-waiting-shows-only-what-needs-him.md` |
 | A staff document's draft can be issued from a card in Agents, Waiting, not only on its page. | 2026-12-30 | `docs/design/decisions/2026-12-30-issue-a-staff-document-from-a-card.md` |
 | A chat that says "I'll check later" saves the check and its answer in the portal; Adam does not reopen finished chats. | 2026-12-30 | `docs/claude-portal-access.md` |
-| Claude's portal key cannot change a staff email, Google sign-in, voice line PIN, hiring, permission switch or vendor password. Only Adam can, on the screen. | 2026-12-30 | `docs/claude-portal-access.md` |
+| Claude's portal keys have no end date (2026-12-31). They cannot change a staff email, Google sign-in, voice line PIN, hiring, permission switch or vendor password. Only Adam can, on the screen. | 2026-12-30 | `docs/claude-portal-access.md` |
 | Send to Claude is gone from the portal. | 2026-12-24 | `docs/design/decisions/2026-12-24-send-to-claude-removed.md` |
 | Knowledge base copies of live data and the lawn wiki writer are retired. | 2026-11-29 | PR #8996 |
 | Hermes is not in use. Its doors into the portal are removed. The files in `docs/hermes/` are history, apart from the uptime check. | 2026-12-28 | PR #11696 |

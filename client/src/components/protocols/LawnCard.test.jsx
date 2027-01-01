@@ -77,13 +77,15 @@ it("mixes weeds for 4 gallons, with Celsius in ounces for its cup", () => {
   expect(screen.getByRole("region", { name: "Check these first" })).toBeInTheDocument();
 });
 
-it("sets a one-time weed visit's add-on apart from its mix, at the same tank", () => {
-  const mix = WEEDS.mix.map((each) => (each.name === "Certainty Turf Herbicide" ? { ...each, addOn: true } : each));
+it("sets Certainty apart from the weed mix, at the same tank, with the weeds it is for", () => {
+  const when = "Only if you see sedge, kyllinga or crowfootgrass";
+  const mix = WEEDS.mix.map((each) => (each.name === "Certainty Turf Herbicide" ? { ...each, addOn: true, when } : each));
   show({ ...JAN, ways: [], whole: [], spots: [], seen: {}, weeds: { ...WEEDS, mix } });
   tab("Spots");
   fireEvent.click(screen.getByRole("button", { name: /Weeds/ }));
   expect(card("FlowZone #1, 4 gal, 2,000 sq ft").getAllByRole("listitem")).toHaveLength(2);
   expect(card("Add-on, same tank").getByText(/Certainty/)).toBeInTheDocument();
+  expect(card("Add-on, same tank").getByText(new RegExp(when))).toBeInTheDocument();
 });
 
 it("mixes a one-time weed visit for the whole lawn from the truck, and for the backpack under Spots", () => {
@@ -130,9 +132,10 @@ it("rounds half of a top rate down", () => {
 
 it("takes a spot's rate from the stop when the program's line has none", () => {
   const spots = [{ see: "Chinch bugs", look: "Damage at sunny edges", uses: [use("LESCO Crosscheck Plus")] }];
-  show({ ...JAN, seen: {}, spots }, { products: [{ name: "LESCO Crosscheck Plus", lawnDose: { rate: { ratePer1000: 1, unit: "fl oz", galPer1000: 2 } } }] });
+  show({ ...JAN, seen: {}, spots, chinch: { steps: ["Part the grass"], photos: [], bigEyed: [] } }, { products: [{ name: "LESCO Crosscheck Plus", lawnDose: { rate: { ratePer1000: 1, unit: "fl oz", galPer1000: 2 } } }] });
+  expect(card("Site").getByText("Plain water")).toBeInTheDocument();
   tab("Check");
-  expect(screen.getByRole("region", { name: "Chinch bug count" })).toBeInTheDocument();
+  expect(card("Chinch bug check").getByText("Part the grass")).toBeInTheDocument();
   tab("Spots");
   fireEvent.click(screen.getByRole("button", { name: /Chinch bugs/ }));
   expect(card("1 gal, 500 sq ft").getByText(/0\.5 fl oz|3 tsp/)).toBeInTheDocument();

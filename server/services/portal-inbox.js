@@ -309,7 +309,9 @@ const ROW_WORDS = {
   message: (r) => [r.unanswered, r.last_answer, r.ai_reply?.body],
 };
 // Card and account details stay with the office, by the one rule texts use.
-const isOfficeRow = (kind, row) => kind !== 'booking' && require('./tech-visit-texts').hasCardCredentials(ROW_WORDS[kind](row).filter(Boolean).join('\n').replace(/_/g, ' '));
+// The appointment id a reschedule request opens with (routes/schedule.js) can read as a card's digits.
+const APPOINTMENT_ID_RE = /^Appointment [0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}:/gm;
+const isOfficeRow = (kind, row) => kind !== 'booking' && require('./tech-visit-texts').hasCardCredentials(ROW_WORDS[kind](row).filter(Boolean).join('\n').replace(APPOINTMENT_ID_RE, '').replace(/_/g, ' '));
 
 // The open rows of one kind with every column their item needs. The caller adds which ones and how many.
 function messageRows(base = openMessages()) {

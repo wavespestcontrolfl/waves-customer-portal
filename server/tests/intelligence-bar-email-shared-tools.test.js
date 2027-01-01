@@ -148,4 +148,43 @@ describe('classifyEmailDeliveryStatus & draft labeling', () => {
     expect(out.messages[1]).toMatchObject({ id: 'e2', is_draft: true, delivery_status: 'draft_snapshot', auto_action: 'outbound_skipped' });
     expect(out.messages[2]).toMatchObject({ id: 'e3', is_draft: false, delivery_status: 'received' });
   });
+
+  const readThread = async (rows) => {
+    db.mockImplementation((table) => (table === 'emails'
+      ? { where: () => ({ orderBy: () => ({ select: async () => rows }) }) }
+      : { whereIn: () => ({ select: async () => [] }) }));
+    return (await executeEmailTool('get_email_thread', { thread_id: 'th-2' }, {})).messages;
+  };
+
+  test('get_email_thread reads the designed version when an email has no plain text', async () => {
+    const [designed, blank] = await readThread([
+      { id: 'h1', body_text: ' ', body_html: '<style>p{color:red}</style><p>Order 1234 is ready</p>', snippet: 'Order' },
+      { id: 'h2', body_text: null, body_html: null, snippet: 'Only a preview' },
+    ]);
+    expect(designed).toMatchObject({ body_text: 'Order 1234 is ready', body_cut: false });
+    expect(designed).not.toHaveProperty('body_html');
+    expect(blank.body_text).toBe('Only a preview');
+  });
+
+  test('get_email_thread says when it cut an email, and a long thread shares the room', async () => {
+    const long = (id) => ({ id, body_text: 'x'.repeat(13000) });
+    const [one] = await readThread([long('l1')]);
+    expect([one.body_text.length, one.body_cut]).toEqual([12000, true]);
+    const ten = await readThread(Array.from({ length: 10 }, (_, n) => long(`t${n}`)));
+    expect(ten.map((m) => m.body_text.length)).toEqual(Array(10).fill(6000));
+    const many = await readThread(Array.from({ length: 50 }, (_, n) => long(`m${n}`)));
+    expect(many[0].body_text).toHaveLength(2000);
+  });
+
+  test('get_email_thread drops long links before it cuts any words', async () => {
+    const link = `https://click.example.com/?qs=${'a1'.repeat(215)}`;
+    const items = Array.from({ length: 40 }, (_, n) => `<p><a href="${link}">Product ${n + 1}</a> $10.00</p>`).join('');
+    const [order] = await readThread([{ id: 'o1', body_text: null, body_html: `${items}<p>Order total $400.00</p>` }]);
+    expect(order.body_text).toContain('Product 40 ([long link removed]');
+    expect(order.body_text).toContain('Order total $400.00');
+    expect(order.body_text).not.toContain('a1a1');
+    expect(order.body_cut).toBe(false);
+    const [short] = await readThread([{ id: 'o2', body_text: `See ${link}` }]);
+    expect(short.body_text).toBe(`See ${link}`);
+  });
 });

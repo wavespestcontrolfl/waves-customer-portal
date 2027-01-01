@@ -683,7 +683,7 @@ function audienceRefusal(send, { flagship = false, legacyPartial = false } = {})
     return refused('UNKNOWN_HOLDOUT', 'the segment filter names a holdout this server does not know');
   }
   if (send.newsletter_type === PEST_INSIDER_TYPE && filter?.holdout !== 'pest-insider') {
-    return refused('UNPLANNED_AUDIENCE', 'a Waves Pest Insider issue goes only to its planned readers, and this one has no plan');
+    return refused('UNPLANNED_AUDIENCE', 'a Waves Insider issue goes only to its planned readers, and this one has no plan');
   }
   const weeklyRefusal = weeklyAudienceRefusal(send, refused, flagship, legacyPartial);
   if (weeklyRefusal) return weeklyRefusal;
@@ -2020,7 +2020,7 @@ const HOLD_ON_RECORD = 'a HOLD reply to its FYI copy is in the mailbox';
  */
 async function pestInsiderDispatchStop(row, now = new Date()) {
   const context = await issueContextForSend(row, { now });
-  if (!context) return 'no planned Waves Pest Insider issue is linked to this send';
+  if (!context) return 'no planned Waves Insider issue is linked to this send';
   if (context.issue.status !== 'scheduled') return `its planned issue is ${context.issue.status}, not scheduled`;
   const target = context.scheduledFor.getTime();
   if (!row.scheduled_for || new Date(row.scheduled_for).getTime() !== target) {
@@ -2077,7 +2077,7 @@ async function processScheduledSends() {
       // it cannot hold a due-queue slot forever even when the proof gate is off.
       if (row.proof_approved_at && pestInsider && !autoQueued) {
         logger.warn(`[newsletter-scheduler] send ${row.id} is a reply-approved Pest Insider issue — returning to draft`);
-        await revertBlockedScheduledSend(row, 'an APPROVED reply does not dispatch a Waves Pest Insider issue; it goes out only through the planned schedule');
+        await revertBlockedScheduledSend(row, 'an APPROVED reply does not dispatch a Waves Insider issue; it goes out only through the planned schedule');
         continue;
       }
       // Proof-approved rows remain governed by the proof kill switch even
@@ -2263,7 +2263,7 @@ function refusedDelivery(q) {
  * unsubscribe, which only a delivered message gets, also when the sender lost
  * SendGrid's acceptance; and not refused (refusedDelivery). Unqualified
  * columns, so it also serves a subquery over newsletter_send_deliveries
- * (newsletter-quiz.js newsletterIssuePolls).
+ * (newsletter-weekly-audience.js).
  */
 function reachedDelivery(q) {
   return q.where((got) => got.whereIn('status', TERMINAL_SUCCESS_STATUSES).orWhereNotNull('sent_at')
@@ -2303,31 +2303,8 @@ async function ledgerProgress(trx, send) {
   return { got, left, refused: refusedCount };
 }
 
-/**
- * A send's spam reports and the copies it delivered, for the Waves Pest Insider spam-report stop
- * (pest-insider/schedule.js). A report is a reader's own (complained_at with no drop reason).
- * SendGrid's drop for an address on its spam-report list also writes complained_at, with
- * SPAM_REPORT_DROP_REASON, so it is never a report, also on a row an earlier attempt delivered.
- * A delivered copy has a delivery signal: delivered, opened or clicked, or the reader's own spam
- * report or unsubscribe, which only a delivered message gets. An accepted copy with no later event
- * is not counted yet. A refused row (refusedDelivery) is neither. One statement reads both counts,
- * so a webhook update between two reads cannot pair a count with a stale other count.
- */
-async function spamReportCounts(db, sendId) {
-  const counts = await db('newsletter_send_deliveries')
-    .where({ send_id: sendId })
-    .whereNot(refusedDelivery)
-    .select(
-      db.raw('count(*) filter (where complained_at is not null and bounce_reason is distinct from ?) as reports', [SPAM_REPORT_DROP_REASON]),
-      db.raw('count(*) filter (where delivered_at is not null or opened_at is not null or clicked_at is not null'
-        + ' or complained_at is not null or unsubscribed_at is not null) as delivered'),
-    )
-    .first();
-  return { reports: Number(counts?.reports) || 0, delivered: Number(counts?.delivered) || 0 };
-}
-
-// A copy delivered by a given time (one binding): the earliest of the stamps that spamReportCounts
-// reads a delivered copy from (least skips a NULL; with none, the copy is not delivered).
+// A copy delivered by a given time (one binding): the earliest of the stamps that show
+// a delivered copy (least skips a NULL; with none, the copy is not delivered).
 const DELIVERED_COPY_BY_SQL = 'least(delivered_at, opened_at, clicked_at, complained_at, unsubscribed_at) <= ?';
 // The mailed address is a Gmail mailbox. A Google Workspace mailbox on its own domain is not one
 // here: nothing in the address tells it apart.
@@ -2348,7 +2325,7 @@ const PERSON_OPENED_COPY_SQL = `exists (select 1 from sendgrid_webhook_events pe
 /**
  * A send's copies delivered by `asOf` and the ones a person opened by then, for Gmail mailboxes
  * and for all other mailboxes, for the newsletter Gmail check (newsletter-gmail-check.js). A
- * delivered copy is the one spamReportCounts counts (never a refused row). A click is not an open:
+ * delivered copy is one with any of those stamps (never a refused row). A click is not an open:
  * a mail scanner follows links, and mostly outside Gmail. One statement reads all four counts.
  * `asOf` (a Date) is required: with a fixed time, a later read counts the same copies and opens. A
  * copy delivered after it is in neither count: its reader had no time to open it.
@@ -2719,4 +2696,4 @@ async function markEventsFeatured(send) {
 module.exports = {
   applyRetryableDeliveryFilter,
   outstandingEligibleDeliveries,
-  hasOutstandingDeliveries, sendCampaign, prepareResumeCampaign, resumeCampaign, processScheduledSends, buildSubscriberQuery, resolveSegmentCustomerIds, countSegmentRecipients, narrowServiceLineFilter, loadPersonalizationContext, sanitizePersonalizationToken, excludeGloballySuppressed, excludeArchivedCustomers, excludeMailboxNotMailable, withMailboxCustomers, SKIPPED_DELIVERY_STATUS, SPAM_REPORT_DROP_REASON, ledgerProgress, reachedDelivery, spamReportCounts, gmailOpenCounts, markEventsFeatured, sendingClaimIsStale, settlePlannedIssues };
+  hasOutstandingDeliveries, sendCampaign, prepareResumeCampaign, resumeCampaign, processScheduledSends, buildSubscriberQuery, resolveSegmentCustomerIds, countSegmentRecipients, narrowServiceLineFilter, loadPersonalizationContext, sanitizePersonalizationToken, excludeGloballySuppressed, excludeArchivedCustomers, excludeMailboxNotMailable, withMailboxCustomers, SKIPPED_DELIVERY_STATUS, SPAM_REPORT_DROP_REASON, ledgerProgress, reachedDelivery, gmailOpenCounts, markEventsFeatured, sendingClaimIsStale, settlePlannedIssues };

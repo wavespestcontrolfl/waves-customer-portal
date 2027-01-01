@@ -59,8 +59,6 @@ const NEWSLETTER_TYPES = {
     sourceRequirements: {
       minVerifiedFreshEvents: 5,
       minSourceDiversity: 2,
-      // Soft-warning thresholds — the autopilot preflight surfaces these on
-      // the draft/skip notification but does NOT hard-block on them yet.
       minCityDiversity: 2,
       minImageCoverage: 0.5,
       maxStaleRecurringEvents: 0,
@@ -78,10 +76,10 @@ const NEWSLETTER_TYPES = {
 
   'pest-insider-monthly': {
     key: 'pest-insider-monthly',
-    label: 'Pest Insider (Monthly)',
+    label: 'Waves Insider (twice a month)',
     flagship: false,
-    // Twice a month: the 1st and 3rd Thursday at 7:00 AM ET. The planner
-    // (services/pest-insider/schedule.js) builds each issue the Wednesday before.
+    // Twice a month: the 1st and 3rd Thursday at 7:00 AM ET, until its
+    // planner was retired 2026-12-15.
     cadence: 'twice-monthly',
     defaultSendDay: 'Thursday',
     voiceProfile: 'waves_phase_3_local',

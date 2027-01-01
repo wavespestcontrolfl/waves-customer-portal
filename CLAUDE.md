@@ -1,36 +1,34 @@
 # CLAUDE.md — Waves Customer Portal
 
-Context for Claude Code sessions working on the waves-customer-portal monorepo.
-
 ## Dev Workflow
 
 - **Read [What's true now](docs/whats-true-now.md) first, whole.** It lists what is retired, what replaced it and the newest rulings, with sources. Before you act on an old doc, issue or code comment, or ask Adam about one, check it there and in current code. Then run `node scripts/ask-first.js <topic or file>`: it finds the rulings (newest first), merges and open PRs on it.
 - Work directly in the main session for routine lookups; follow global model-routing rules for any delegated subagents (no retired Claude build workers or `xhigh`/`max` defaults). For advice, see [Advisors and Adam's Mac](#advisors-and-adams-mac-owner-2026-12-28).
 - **Before you say "live", "on" or "fixed"**, run `node scripts/live-check.js <PR number or GATE_NAME>` and use the words after SAY. Never name a release time.
 - **Finish the whole goal, and leave nothing out (owner 2026-12-30).** Before you say you are done, go through everything Adam asked in the chat, and each item on any list or picture he shared, not only your last PR. Do what he already said yes to. Tell him, without being asked, what is still open, what you chose not to do and why, and what waits on him. This adds no work he did not ask for (rules 1 and 2). `scripts/agent-finish-check.js` sends you back once if you say nothing is left.
-- **When you tell Adam you will check something later,** save it with `promise_check` and its answer with `answer_check` ([how](docs/claude-portal-access.md)). He does not reopen finished chats (owner 2026-12-30). A hook stops a one-time task that does not say `Check: <id>`.
-- Start the app only when the authorized task needs runtime verification.
-  Read-only audits and explanations do not require startup.
-- Before startup, verify the selected checkout, command hooks, database
-  environment, and integration side effects without printing credentials.
-  Follow `docs/development.md`: run `worktree:setup` and the relevant
-  `dev:doctor` preflight before managed startup. Frontend-only verification
-  uses `dev:managed-client` (or standalone `dev:client`). Full startup
-  requires a verified dedicated dev/preview database and isolated integrations.
-  Managed `dev` checks readiness without migrating; `dev:migrate` is explicit.
-- Diagnose task-relevant startup failures. Report unrelated failures and
-  continue independent authorized work; do not expand the task to fix them.
+- **Never sit and wait, and never ask twice (owner 2027-01-01).** While Codex or the tests run on one PR, start the next step Adam already approved, without asking, on its own branch ([how](.claude/skills/waves-ship/SKILL.md#5-merge-and-verify)). Fix a finding on the waiting PR first. If the next step is not approved, ask once, and carry on with what is.
+- **Close a finished chat (owner 2027-01-01).** A chat is finished only when all he asked for is done or he dropped it; what it built is merged and checked live; no question waits on him; and nothing still runs, with no later check or scheduled task of this chat to come. Then write "Finished, safe to archive", say in one line what you checked, and ask once whether to archive, with the Archive button (`WrapUp`, `archive`) if you have it, or point to the chat's menu. If you used his Mac, first remind him to disconnect it. If anything is open, say what, and do not offer to archive. The tap is his: archive a chat yourself only when he asks.
+- **If you tell Adam you will check later,** save it with `promise_check` and its answer with `answer_check` ([how](docs/claude-portal-access.md)). He does not reopen finished chats (owner 2026-12-30). Set its task once: change or delete it only if Adam asks. Repeating jobs go on [the portal's list](docs/claude-jobs.md), not in one account.
+- **When Adam says "continue" some work,** read its note first (`find_notes`). Save yours with `save_note` after each finished step and before a turn ends with work left; mark it finished when done ([how](docs/claude-portal-access.md)). Either of his accounts can then carry it on.
+- **Useful fact?** Save it in the [company brain](docs/company-brain.md). Search it before a blog, post, Brief or protocol.
+- Start the app only when the task needs runtime verification, never for a
+  read-only audit or explanation. First check the checkout, command hooks,
+  database and integration side effects without printing credentials, and follow
+  `docs/development.md`: `worktree:setup`, then `dev:doctor`. Frontend only:
+  `dev:managed-client` (or `dev:client`). Full startup needs a verified dedicated
+  dev/preview database and isolated integrations. `dev` never migrates; `dev:migrate` does.
+- Diagnose startup failures that block the task. Report the others and carry on.
 - **Starting another chat:** give it this repository, or put [Adam's rules for any chat](docs/rules-for-any-chat.md) in its brief. A hook stops one with neither, but **hooks run only when the chat was opened inside this repo, or holds two repos in the `waves-portal-and-astro` cloud environment**. They are on if the chat's start-up notes include "SessionStart hook additional context: Read docs/whats-true-now.md". A notice that the repositories' hooks don't run can appear even then. No such note: check the brief yourself, and run `node scripts/agent-fresh-check.js start` when you begin and `node scripts/agent-fresh-check.js push` before each push. For portal or website code, also give it the `waves-portal-and-astro` cloud environment (`list_environments` has its id): a new chat otherwise takes this one's, and `Default` has no setup script.
 - **Two failed tries at one bug: start a fresh chat (owner 2026-12-30).** A failed try is a fix you ran that did not work. Stop fixing it here. Give the new chat the bug, the raw error, the branch and three lines on what you ruled out, and give Adam its link. The fix is then its job, not yours. If it fails twice too, it asks an advisor and tells Adam; no third chat.
 
 ## Project Overview
 
-Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties). Custom AI-native operations platform: React/Vite frontend + Express/Node.js backend + PostgreSQL, deployed on Railway.
+Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties).
 
 Three interfaces:
 - **Admin portal** (`/admin/*`) — owner/operator dashboard, full business management, and all new field technician UI
 - **Customer portal** (`/`) — customer-facing PWA (service tracking, payments, referrals)
-- **Tech portal** (`/tech/*`) — **deprecated** legacy field UI (owner 2026-10-02): do not build new features here; build new field UI in the admin portal (`/admin/*`)
+- **Tech portal** (`/tech/*`) — **deprecated** (owner 2026-10-02): build all new field UI in `/admin/*`
 
 ## Tech Stack
 
@@ -41,7 +39,7 @@ Three interfaces:
 
 ## Key Team Members
 
-- **Adam Benetti** — Owner-operator: primary admin user and field tech. Build new field UI in `/admin/*` for a multi-tech team (`docs/technician-provisioning-runbook.md`).
+- **Adam Benetti** — Owner-operator: primary admin user and field tech. Field UI is for a multi-tech team (`docs/technician-provisioning-runbook.md`).
 - **Virginia** — Office manager/CSR; uses Communications (`CommunicationsPageV2.jsx`) and Pipeline Leads (`LeadsTabs.jsx`) daily.
 
 ## Rules
@@ -75,12 +73,12 @@ Three interfaces:
 
 ## Always ask Adam (every session, including phone and cloud)
 
-Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are written here (owner 2026-12-23 "share rules").
+Adam's shared rules (owner 2026-12-23 "share rules").
 
 - **Settle small things yourself.** If it costs nothing, touches only staff or our own tools, and can be undone, do it and say so in one line.
 - **One yes covers the whole job** (build, merge, switch on), except anything below that the yes did not name. If the result differs from the yes, ask only about the difference.
 - **Say it back first.** Before you change stock, a price, what we sell or a customer's record because of something Adam said, repeat it in one line, with names and numbers, and wait for his yes. He often dictates, so a word can be wrong. If he already said yes to that exact line, go on. When it meets an earlier ruling, say what the two mean together. His yes stands until he clearly cancels it. A passing remark does not cancel it.
-- **Get access before you ask or guess (owner 2026-12-28).** Never ask Adam for something our systems hold (stock, prices, customers, schedules, settings), and never work around it with a guess or "I can't see it". Look it up. If you are locked out, ask for the access in that same turn, at the start of the job:
+- **Get access before you ask or guess (owner 2026-12-28).** Never ask Adam for something our systems hold (stock, prices, customers, schedules, settings), and never work around it with a guess or "I can't see it". Look it up: `look_up` on the portal names where. If you are locked out, ask for the access in that same turn, at the start of the job:
   - Use the request that puts a yes/no or a secure form on his screen: move to the saved environment that has the key, request a credential, allow a host, add a repository, connect a connector or his computer. For live portal data, follow `docs/claude-portal-access.md`.
   - Say in one line what you need, why, and what it will make better. Ask for everything the job needs together, and only what it needs.
   - Keep working on the rest while you wait. If he says no, do not ask again for that job; say what you could not check.
@@ -98,7 +96,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
   - a new look Adam has not seen (a small change made of parts our screens already have is not new)
   - facts only Adam knows; Adam's standing rules and what agents may do
 - If one of these waits on Adam, say so and finish the rest.
-- **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). After a conflict-free merge of `main`, both carry over: comment `/ready`, start no new run. A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. GitHub shows the result as the `ready to merge` check, whose text says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
+- **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). After a conflict-free merge of `main`, both carry over: comment `/ready`, start no new run. A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. The `ready to merge` check says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
 
 ## Advisors and Adam's Mac (owner 2026-12-28)
 
@@ -129,6 +127,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
 - **Staff admin:** Follow [the phone-first contract](docs/design/admin-ui-consistency-contract.md) for new, refreshed and audited screens, including overlays. Load `waves-design`. Use Waves Admin V2, `components/ui` and `UiSurface`. See [header placement](docs/design/admin-ui-consistency-contract.md#header-placement), [section and action sliders](docs/design/admin-ui-consistency-contract.md#sliders) and [search and dictation](docs/design/admin-ui-consistency-contract.md#search-and-dictation). Keep workflows and role boundaries intact.
 - **Match the other sections (owner 2026-12-22):** Before designing, mocking up or building an admin or technician screen, look at finished sections and reuse their parts. No new icon, pill, menu or control without the owner's yes. Pop-ups close with an X (`CloseButton`), never the word Close (`check:domain-rules`). Keep button labels to one word where clear, rows readable at a glance, each fact shown once, and settings in plain words with units, never as stored data. See rules 2 and 13 to 21 of [the phone-first contract](docs/design/admin-ui-consistency-contract.md#phone-first-standard).
 - **Office and technician views stay the same (owner 2026-12-22):** When both roles have a feature, use one shared component. A change to one view ships for the other in the same PR, checked as an admin and as a technician (Field view). Leave out only what the technician role may not see or do, and say so in the PR body. If one side is out of scope, name it in the PR body.
+- **Speed (every build, owner 2027-01-01):** Follow [the speed rules](docs/speed-rules.md). Put before and after numbers in the PR.
 - **Words on any screen (admin, technician, customer):** Load `better-microcopy` before you write or change a button, question, error or other screen text. New customer or applicant wording waits for Adam's yes.
 - **Charts are McKinsey style, on every surface (owner 2026-12-28):** The point comes first in one full sentence written from the chart's own numbers (fixed rules; on the Dashboard a model writes it each morning and code checks it, [decision](docs/design/decisions/2026-12-28-a-model-writes-the-dashboard-headlines.md)), then the chart that proves it. Never open with a label or a bare total. Admin: rule 24 of [the phone-first contract](docs/design/admin-ui-consistency-contract.md#phone-first-standard). Customers: [Charts](docs/design/customer-doc-style-guide.md#charts-mckinsey-style-owner-2026-12-28).
 - **Mandatory visual check:** For any UI or phone-screen change, load `ui-verify`. Inspect phone (390px) and desktop (1440px) screenshots before pushing. Check both admin themes and match supplied references. Take admin pictures only with `npm run qa:admin-shot`, never from a test page of your own: that shows the old look.

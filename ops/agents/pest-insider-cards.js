@@ -174,7 +174,7 @@ ${fonts}
 <div class="card">${waveBand(c.wave)}
   <div class="top"><span class="tag">${esc(card.tag)}</span><span class="kicker">${esc(KICKER[card.layout])}</span></div>
   <div class="main">${main}${strip}</div>
-  <div class="bottom"><span>${esc(card.source)}</span><span class="brand">Waves Pest Insider</span></div>
+  <div class="bottom"><span>${esc(card.source)}</span><span class="brand">Waves Insider</span></div>
 </div></body></html>`;
 }
 

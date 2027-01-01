@@ -40,7 +40,6 @@ const OFFICE_REQUESTS = [
   'schedule/CalendarRemindersStrip.jsx: POST /api/admin/schedule/reminders/X/approve',
   // Reachable with "Can handle billing": the route tests that in line, and the census reads it as admin only.
   'schedule/MobileAppointmentDetailSheet.jsx: ANY /api/admin/schedule/annual-prepay-availability',
-  'schedule/MobileAppointmentDetailSheet.jsx: POST /api/admin/schedule/X/card-request',
   'schedule/MobileAppointmentDetailSheet.jsx: PUT /api/admin/schedule/new-caller/X/link',
   // A technician's Edit is the price sheet in the same file, with its own route.
   'schedule/MobileServiceEditModal.jsx: PUT /api/admin/schedule/X/update-details',
@@ -52,14 +51,11 @@ const OFFICE_REQUESTS = [
   'schedule/TimeGridDay.jsx: POST /api/admin/visits/X/split',
   'schedule/TimeGridDay.jsx: PUT /api/admin/schedule/X/assign',
   'schedule/TimeGridDays.jsx: PUT /api/admin/schedule/X/assign',
-  'schedule/VisitAgreementBanner.jsx: POST /api/admin/dispatch/X/agreement-resend',
-  'schedule/VisitHoldControls.jsx: ANY /api/admin/schedule/X/hold/release',
   'schedule/useHydratedOfficeService.jsx: ANY /api/admin/schedule/X/visit-summary',
   'tech/CreateProjectModal.jsx: POST /api/admin/projects/X/close',
   'tech/CreateProjectModal.jsx: POST /api/admin/projects/X/send-with-invoice',
   // A page link, not a request, and only for a login that can open it.
   'tech/FastCompleteAssessmentSheet.jsx: ANY /api/admin/estimates',
-  'tech/FastCompleteAssessmentSheet.jsx: ANY /api/admin/photo-assessments/visit/X/photos',
   'tech/FastCompleteAssessmentSheet.jsx: POST /api/admin/photo-assessments/X',
   // The follow-up and review planner: the server offers it to admins only (previewComposerContext).
   'tech/FollowUpVisitCard.jsx: ANY /api/admin/dispatch/X/followup-visit-line',

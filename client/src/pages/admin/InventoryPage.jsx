@@ -27,6 +27,7 @@ import VendorCancellationDialog from "../../components/admin/VendorCancellationD
 import { swipeHold } from "../../components/admin/PageSwipe";
 import AlreadyCountedDialog from "../../components/admin/AlreadyCountedDialog";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
+import { inventoryRowName } from "../../lib/inventory-row-names";
 import { ItemAskList, NO_ASK, useAskToAdd } from "./InventoryItemAsks";
 import ItemLookup from "./InventoryItemLookup";
 import { OrderAddCard } from "./InventoryOrderSection";
@@ -1491,7 +1492,7 @@ function LoadedRows({ what, error, onRetry, loading, held, children }) {
 // ══════════════════════════════════════════════════════════════
 // PRODUCTS TAB
 // ══════════════════════════════════════════════════════════════
-const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents", archived: "&stock=archived" };
+const LIST_FILTERS = { needs_price: "&needsPricing=true", priced: "&needsPricing=false", in_stock: "&stock=in", low_stock: "&stock=low", missing_documents: "&stock=missing_documents", generics: "&stock=generics", archived: "&stock=archived" };
 const EDIT_FIELDS = ["name", "displayName", "category", "activeIngredient", "moaGroup", "containerSize", "formulation", "sku",
   "inventoryOnHand", "inventoryUnit", "lowStockThreshold", "labelUrl", "sdsUrl"];
 const STOCK_AMOUNTS = ["inventoryOnHand", "lowStockThreshold"];
@@ -2566,7 +2567,7 @@ function VendorPriceRow({ vp }) {
 function ProductFacts({ product }) {
   const low = readStock(product, product.lowStockThreshold);
   const facts = [
-    ["Full name", product.displayName && product.name],
+    ["Full name", inventoryRowName(product).title !== product.name && product.name],
     ["Category", product.categoryGroup || product.category],
     ["Formulation", product.formulation],
     ["Size", product.containerSize],

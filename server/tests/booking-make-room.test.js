@@ -238,10 +238,10 @@ describe('the rules a moved customer adds', () => {
     expect(inserted[0].fired).toBe(report.passed.length > 0);
   });
 
-  test('unreadable reminder settings count as off', async () => {
+  test('a customer whose reminder settings cannot be read never moves', async () => {
     const { report } = await check({ deps: makeDeps({ prefs: { 'cust-b': { unavailable: true, smsEnabled: true } } }) });
     expect(starts(report)).not.toContain('09:00');
-    expect(report.byReason.reminders_off).toBeGreaterThanOrEqual(1);
+    expect(report.byReason.prefs_unreadable).toBeGreaterThanOrEqual(1);
   });
 
   test.each([
@@ -737,6 +737,27 @@ describe('the sooner-day pass (log only)', () => {
   // The hours the page's placement rules were asked about, first asked first.
   // A second sooner day: two stops, at 9 AM and 12 PM.
   const daySoon = (date, tag) => [stop(`p${tag}`, 9, 20, { scheduled_date: date }), stop(`q${tag}`, 12, 30, { scheduled_date: date })];
+
+  test('the days are read four at a time, and one at a time inside a transaction', async () => {
+    const mostAtOnce = async (conn) => {
+      const deps = makeDeps();
+      const read = deps.loadDayStops;
+      let open = 0;
+      let most = 0;
+      deps.loadDayStops = jest.fn(async (...args) => {
+        open += 1;
+        most = Math.max(most, open);
+        await new Promise((resolve) => { setTimeout(resolve, 5); });
+        open -= 1;
+        return read(...args);
+      });
+      const { report } = await sooner({ deps, dateTo: '2097-06-17', conn });
+      expect(soonerStarts(report)).toContain(`${DAY} 09:00`);
+      return most;
+    };
+    expect(await mostAtOnce(fakeConn().conn)).toBe(4);
+    expect(await mostAtOnce(Object.assign(fakeConn().conn, { isTransaction: true }))).toBe(1);
+  });
 
   test('firstFreeDay is the earliest date in the list; only days loaded before it are scanned', async () => {
     const deps = makeDeps();

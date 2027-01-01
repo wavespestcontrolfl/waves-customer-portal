@@ -15,3 +15,4 @@ The owner saw the drawing, answered the open questions and said to build it. He 
 - Since 2026-12-30 the attic sprayer has a picture made with ChatGPT (owner: "use ChatGPT", then "Yes" to the picture), until there is a photo of the real one.
 - A finished visit keeps the words saved that day. The PDF keeps the full written steps.
 - Since 2026-12-30 it asks for no moisture reading and lists no moisture meter (owner: "take the moisture reading off").
+- Since 2027-01-01 no plastic goes down in an attic, and the card no longer names ducts or insulation. The owner: "it wouldn't be for an attic ... That'd be way too difficult." The EPA label (64405-1, 2026-12-29) says to cover surfaces below "overhead interior areas of homes, apartment buildings, etc." with "plastic sheeting or other material"; it names neither ducts nor attics, and does not exempt attics. The crawlspace card and the plan (a room or garage) say to put a drop cloth under wood sprayed overhead.

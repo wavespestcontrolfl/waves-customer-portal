@@ -4,7 +4,7 @@
  * approval must never look like a refused one (codex #5414 round 2 P2).
  * With GATE_NEWSLETTER_AUTO_SEND on, Cancel schedule also skips the week, so the
  * 4:30 AM catch-up cannot proof and queue it again (owner 2026-10-30, A).
- * A planned Waves Pest Insider issue is held on Cancel schedule and on a draft
+ * A planned Waves Insider issue is held on Cancel schedule and on a draft
  * delete, so its planner never drafts or queues it again.
  */
 process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
@@ -90,7 +90,7 @@ test('an issue the switch queued skips its week on cancel even with the switch o
   expect(updates.find(([table]) => table === 'newsletter_calendar')[1]).toMatchObject({ status: 'skipped' });
 });
 
-test('a planned Waves Pest Insider issue is held on Cancel schedule, so its planner never queues it again', async () => {
+test('a planned Waves Insider issue is held on Cancel schedule, so its planner never queues it again', async () => {
   scheduledSend = { ...scheduledSend, newsletter_type: 'pest-insider-monthly', proof_approval_email_id: null };
   await postCancel();
   expect(updates.find(([table]) => table === 'pest_insider_issues')[1]).toMatchObject({ status: 'held', reason: 'Cancel schedule in History' });
@@ -99,7 +99,7 @@ test('a planned Waves Pest Insider issue is held on Cancel schedule, so its plan
   expect(updates.map(([table]) => table)).toEqual(['newsletter_sends', 'newsletter_calendar', 'pest_insider_issues']);
 });
 
-test('deleting a planned Waves Pest Insider draft locks the send, holds its issue, then deletes the draft', async () => {
+test('deleting a planned Waves Insider draft locks the send, holds its issue, then deletes the draft', async () => {
   const order = [];
   scheduledSend = { id: SEND_UUID, status: 'draft', newsletter_type: 'pest-insider-monthly' };
   db.transaction = jest.fn(async (work) => work((table) => {

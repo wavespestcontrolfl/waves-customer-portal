@@ -4,8 +4,9 @@
  * Quick Move for one customer's whole day (scope 'customer', GATE_QUICKMOVE_CUSTOMER_DAY, owner 2026-12-30 "Yes."): every
  * stop that customer still has that day moves together and the customer gets ONE moved text.
  *
- *  - Each stop goes through rain-out.js commit() as a single stop, so a plan, a warning and a refusal work as they do today.
- *    The tapped stop books the picked time and the others move by the same number of minutes: order and spacing stay.
+ *  - Both or neither (owner 2026-12-30, linked visits): one transaction saves every stop, and one that cannot move takes the
+ *    others back. A plan moves its later visits along, or stays and rings the office, as when one stop moves. The tapped stop
+ *    books the picked time and the others move by the same number of minutes: order and spacing stay.
  *  - Never across customer_id. Left where they are: a finished stop, another stop already under way, one the office has not
  *    reviewed, and a job the office unlinked (linked-day-jobs.js). A day with an old grouped stop, a stop with no time or two
  *    stops of one plan does not get the choice, nor does a technician when a stop is someone else's.
@@ -13,8 +14,8 @@
  *    ("3 services", "first arrival", owner 2026-12-28), and its link opens the page that lists the new day (day-visits.js).
  *    When that page may not list the day (a service contact, an outside payer, an old grouped stop), each stop sends its own.
  *  - A second tap never texts twice: the sheet sends back the stops it showed, each move is pinned to that date and hour, and
- *    the first stop that does not match, that its technician has started or that the office has unlinked ends the run. The text goes out last and only
- *    counts stops that moved.
+ *    nothing moves when one does not match, its technician has started it or the office has unlinked it. The text goes out after the
+ *    save.
  */
 const db = require('../models/db');
 const logger = require('./logger');
@@ -59,7 +60,7 @@ const notStarted = (v) => (!v.status || ['pending', 'confirmed'].includes(v.stat
 // The jobs of one day the office unlinked, also one that bills on its own anyway.
 async function unlinkedJobs(conn, customerId, day) {
   const found = await require('./first-stop-run').linkedDay(conn, customerId, day);
-  return new Set((found?.jobs || []).filter((job) => job.choice === false).map((job) => String(job.id)));
+  return new Set((found?.jobs || []).filter((job) => job.unlinked).map((job) => String(job.id)));
 }
 
 // May this caller move every one of these stops? The office may; a technician only their own, plans included.
@@ -207,7 +208,7 @@ function movingOrder(stops, landings, isSameDay) {
 // setLink (linked-day-jobs.js) holds that one while its insert waits for the visit's row.
 async function unlinkedSince(trx, row) {
   if (!require('./linked-day-jobs').linkedJobsLive()) return false;
-  return Boolean(await trx('linked_day_choices').where({ scheduled_service_id: row.id, service_date: dateOnlyString(row.scheduled_date), linked: false }).first('linked'));
+  return Boolean(await trx('linked_day_choices').where({ scheduled_service_id: row.id, unlinked: true }).first('unlinked'));
 }
 
 // Does the visit still go to the address the sheet named? The property or the customer may hold it.
@@ -230,55 +231,108 @@ const asShownGuard = (row, { tapped, address }) => async ({ trx }) => {
     !require('./day-visits').toldToCustomer(now || {}) && 'the office has not reviewed this stop',
     await unlinkedSince(trx, row) && 'the office unlinked this stop',
   ].filter(Boolean);
-  if (problem) throw Object.assign(new Error(`Cannot reschedule: ${problem}`), { statusCode: 409, isOperational: true });
+  if (problem) throw notAsShown(`Cannot reschedule: ${problem}`);
 };
 
-// One stop through the ordinary single-stop commit, pinned to where the sheet showed it.
-async function moveOne(row, { pinned, ...args }) {
-  const asShown = {
-    slot: { scheduled_date: row.scheduled_date, window_start: row.window_start, window_end: row.window_end },
-    guard: { moveGuard: asShownGuard(row, pinned) },
+const notAsShown = (reason) => Object.assign(new Error(reason), { statusCode: 409, notAsShown: true });
+const quietly = (what, id, run) => Promise.resolve().then(run).catch((err) => logger.error(`[customer-day-move] ${what} failed for ${id}: ${err.message}`));
+
+// Does this stop take its plan's later visits along? As for one stop (rain-out.js commit).
+const shiftsPlan = (row, date, { requireAssignedTechnicianId: technicianId, allowSeriesForAssignedTechnician: allowed }) => (
+  require('./lawn-rounds').quickMoveShiftsPlan(row, date) && (!technicianId || allowed === true));
+
+// Every visit the move may write, with the day and route it leaves and the ones it lands on: [{ id, techId, from, to }]. Read
+// before the save, so that it can take every lock before its first write.
+async function placesOf({ stops, day, landings, date, who }) {
+  const { planCallFollowUpShift } = require('./call-booking-catalog');
+  const places = stops.map((row) => ({ id: row.id, techId: row.technician_id, from: day, to: date }));
+  for (const row of stops) {
+    const followUps = await planCallFollowUpShift({ conn: db, parentServiceId: row.id, fromDate: day, toDate: date });
+    places.push(...followUps.map((visit) => ({ id: visit.id, techId: visit.technician_id, from: visit.day, to: visit.new_day })));
+    if (!shiftsPlan(row, date, who)) continue;
+    const { occurrences = [] } = await require('./rebooker').previewSeriesMove(row.id, date, landings.get(String(row.id)));
+    const visits = await db('scheduled_services').whereIn('id', occurrences.map((visit) => visit.id)).select('id', 'technician_id');
+    places.push(...occurrences.map((visit) => ({ id: visit.id, techId: visits.find((one) => one.id === visit.id)?.technician_id, from: visit.from_date, to: visit.to_date })));
+  }
+  return places;
+}
+
+// One stop in the shared save, pinned to where the sheet showed it: with its plan, or alone when the plan cannot follow. Any other
+// failure is thrown, and takes every stop back.
+async function moveOne(trx, row, { service, landings, date, addresses, reasonCode, qualityDates, who }) {
+  const rebooker = require('./rebooker');
+  const window = landings.get(String(row.id));
+  const { actorUserId, initiatedBy, requireAssignedTechnicianId, movesWholePlan } = who;
+  const shownAt = {
+    scheduled_date: row.scheduled_date, window_start: row.window_start, window_end: row.window_end,
+    ...(requireAssignedTechnicianId ? { technician_id: requireAssignedTechnicianId } : {}),
   };
-  try {
-    const result = await rainOut().commit({ ...args, serviceId: row.id, scope: 'job', asShown });
-    // A move someone else's tap already made is theirs, and so is its text.
-    if (result.results?.some((r) => r.replayed)) return refuse('stops_changed');
-    return result;
-  } catch (err) {
-    logger.error(`[customer-day-move] stop ${row.id} failed: ${err.message}`);
-    return refuse(err.message);
+  const options = {
+    trx, allowLive: true, overlapAdvisory: true, placeInRoute: true, locationsReady: true, qualityDates, ...(actorUserId ? { actorId: actorUserId } : {}),
+    moveGuard: asShownGuard(row, { tapped: row.id === service.id, address: addresses.get(String(row.id)) }),
+  };
+  let planStayed = null;
+  if (shiftsPlan(row, date, who)) {
+    try {
+      const moved = await rebooker.rescheduleSeries(row.id, date, window, reasonCode, initiatedBy, {
+        ...options, sourceSurface: 'quick_move', expectScope: 'series', movesWholePlan, notifyRequested: false, expectAnchor: shownAt,
+      });
+      // A move someone else's tap already made is theirs, and so is its text.
+      if (moved.replayed) throw notAsShown('this stop had already moved');
+      return { row, window, moved };
+    } catch (err) {
+      if (err.notAsShown || err.code === '40P01') throw err;
+      planStayed = err;
+    }
   }
+  const moved = await rebooker.reschedule(row.id, date, window, reasonCode, initiatedBy, { ...options, excludeServiceIds: [row.id], seriesPolicy: 'single', expect: shownAt });
+  return { row, window, moved, planStayed };
 }
 
-/** Moves the stops one by one and ends at the first that fails: the ones after it stay, and are reported as not moved. */
-async function moveStops(order, argsFor) {
-  const results = [];
-  const qualityDates = new Set();
-  let failure = null;
-  for (const row of order) {
-    const result = failure ? null : await moveOne(row, argsFor(row));
-    (result?.qualityDates || []).forEach((date) => qualityDates.add(date));
-    if (result?.ok) { results.push(...result.results); continue; }
-    failure = failure || result?.results?.[0]?.error || result?.reason || 'nothing_moved';
-    results.push({ id: row.id, ok: false, error: result ? failure : 'not_reached' });
-  }
-  return { results, qualityDates };
-}
-
-// The office's Link and Unlink answers hold for the day they were given on: they go with the stops that moved. Did they?
-async function carryLinkChoices(service, stops, newDay) {
-  const { lockDay } = require('./linked-day-jobs');
-  const day = dateOnlyString(service.scheduled_date);
-  try {
-    await db.transaction(async (trx) => {
-      for (const locked of [day, newDay].sort()) await lockDay(trx, service.customer_id, locked);
-      await trx('linked_day_choices').whereIn('scheduled_service_id', stops.map((r) => r.id)).where({ service_date: day }).update({ service_date: newDay });
+// Every stop lands or none moves: [{ row, window, moved, planStayed }]. Throws with nothing saved.
+async function saveMoves(move) {
+  const { service, stops, day, landings, date } = move;
+  const places = await placesOf(move);
+  if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, places.map(({ id }) => id));
+  const { lockJobs, twice } = require('./linked-visits-move');
+  return twice(() => db.transaction(async (trx) => {
+    await lockJobs(trx, {
+      customerId: service.customer_id, days: [...new Set([day, date])].sort(), ids: [...new Set(places.map(({ id }) => id))], moving: stops.map(({ id }) => id),
+      routes: places.flatMap(({ techId, from, to }) => [{ techId, date: from }, { techId, date: to }]),
     });
-    return true;
-  } catch (err) {
-    logger.error(`[customer-day-move] link choices of customer ${service.customer_id} did not follow to ${newDay}: ${err.message}`);
-    return false;
+    const saved = [];
+    for (const row of movingOrder(stops, landings, date === day)) saved.push(await moveOne(trx, row, move));
+    return saved;
+  }));
+}
+
+// What follows the save, stop by stop: the mover's own follow-through, its plan's later visits, and the office's card when they stayed.
+async function followThrough(saved, { date, reasonCode, qualityDates, who }) {
+  for (const { row, window, moved, planStayed } of saved) {
+    await quietly('follow-through', row.id, moved.postCommit);
+    if (moved.seriesMoveId) {
+      await quietly('later visits', row.id, () => require('../routes/admin-dispatch').applySeriesMoveEffects({
+        result: moved, serviceId: row.id, newDate: date, newWindow: window, notify: false, actorId: who.actorUserId || null, reasonText: null, qualityDates,
+      }));
+    }
+    if (planStayed) {
+      logger.warn(`[customer-day-move] the plan of ${row.id} stayed: ${planStayed.message}`);
+      await quietly('record', row.id, () => planStayed.recordFailedMove?.());
+      await rainOut().ringPlanStayed(row, { date, reasonCode });
+    }
   }
+  return saved.map(({ row, window, moved }) => ({
+    id: row.id, ok: true, newDate: date, newWindow: window, smsSent: false, smsReason: 'not_requested',
+    // applySeriesMoveEffects already told the boards about this stop.
+    ...(moved.seriesMoveId ? { boardBroadcastBySeriesEffects: true, seriesMoveId: moved.seriesMoveId } : {}),
+    ...(moved.warnings?.length ? { warnings: moved.warnings } : {}),
+  }));
+}
+
+// Why none of the stops moved, in the words the sheet knows.
+function whyNoneMoved(err) {
+  if (err.code === 'completing') return 'stop_completing';
+  return err.statusCode === 409 ? 'stops_changed' : 'stops_not_moved';
 }
 
 // What the text told the customer about each stop, for the readers of "what were they told" (no-show-detector.js). A stop
@@ -372,9 +426,9 @@ async function closeSeriesTexts(results) {
 
 // The moved stops as the texts to send, [{ stops, text }]: one about all of them, with the link it was checked with, or one
 // each when that link cannot be made or the day may no longer be listed (another visit landed on it meanwhile).
-async function textsFor(stops, about) {
+async function textsFor(stops, { oneText, ...about }) {
   const each = stops.map((row) => ({ stops: [row] }));
-  if (stops.length < 2 || !await oneTextOn(about.service.customer_id, about.date, stops).catch(() => false)) return each;
+  if (!oneText || stops.length < 2 || !await oneTextOn(about.service.customer_id, about.date, stops).catch(() => false)) return each;
   const text = await textAbout(stops, about);
   return text.link ? [{ stops, text }] : each;
 }
@@ -464,22 +518,26 @@ async function realWarnings(results, stops) {
  * `shownStops` the stops the sheet showed. Each moved stop answers smsSent: true when the one text, which stands for all of
  * them, went out: the routes then close and re-arm its reminders as for a text of its own.
  */
-async function commitCustomerDay({ service, target, reasonCode, notifyCustomer, note, shownStops, ...args }) {
-  const plan = await planMove({ service, target, reasonCode, notifyCustomer, note, shownStops, ...args });
+async function commitCustomerDay({ service, target, reasonCode, notifyCustomer, note, shownStops, ...who }) {
+  const plan = await planMove({ service, target, reasonCode, notifyCustomer, note, shownStops, ...who });
   if (!plan.ok) return plan;
   const { offer: { stops, day, addresses }, date, landings, oneText } = plan;
-  const { results, qualityDates } = await moveStops(movingOrder(stops, landings, date === day), (row) => ({
-    ...args, reasonCode, technicianId: row.technician_id, target: { date, window: landings.get(String(row.id)) }, pinned: { tapped: row.id === service.id, address: addresses.get(String(row.id)) },
-    notifyCustomer: notifyCustomer && !oneText, customerNote: row.id === service.id ? note : null,
-  }));
-  const moved = byLanding(stops.filter((row) => results.some((r) => r.ok && String(r.id) === String(row.id))), landings);
-  const linksStayed = date !== day && !await carryLinkChoices(service, moved, date);
-  const told = oneText && notifyCustomer ? await tellMoved(results, moved, {
-    service, landings, date, note, reasonCode, actorUserId: args.actorUserId, operatorInitiated: args.operatorInitiated,
+  const qualityDates = new Set();
+  const move = { service, stops, day, addresses, landings, date, reasonCode, qualityDates, who };
+  let saved;
+  try {
+    saved = await saveMoves(move);
+  } catch (err) {
+    logger.error(`[customer-day-move] no stop of customer ${service.customer_id} moved: ${err.message}`);
+    return refuse(whyNoneMoved(err));
+  }
+  const results = await followThrough(saved, move);
+  const told = notifyCustomer ? await tellMoved(results, byLanding(stops, landings), {
+    service, landings, date, note, reasonCode, oneText, actorUserId: who.actorUserId, operatorInitiated: who.operatorInitiated,
   }) : { results };
   // expectSchedule: the route syncs each reminder after the whole run, and must not undo a newer move.
-  const answers = (await realWarnings(told.results, moved)).map((r) => (r.ok ? { ...r, expectSchedule: { date, windowStart: r.newWindow.start } } : r));
-  return { ...rainOut().summarizeCommitResults(answers), qualityDates: [...qualityDates], plansStayed: plansThatStayed(results, stops, date), linksStayed, ...(told.noteLeftOut ? { noteLeftOut: true } : {}) };
+  const answers = (await realWarnings(told.results, stops)).map((r) => ({ ...r, expectSchedule: { date, windowStart: r.newWindow.start } }));
+  return { ...rainOut().summarizeCommitResults(answers), qualityDates: [...qualityDates], plansStayed: plansThatStayed(results, stops, date), ...(told.noteLeftOut ? { noteLeftOut: true } : {}) };
 }
 
 // Did the text about this moved stop also stand for its reminder? Asked by the route that syncs the reminders.

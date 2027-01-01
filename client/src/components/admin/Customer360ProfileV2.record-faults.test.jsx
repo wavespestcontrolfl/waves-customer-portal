@@ -143,7 +143,7 @@ describe('Customer record faults (audit 2026-12-19)', () => {
   it('saves the review switch one at a time and clears the last error', async () => {
     let fail = true;
     let release;
-    installFetch({ routes: { 'PUT /customer-a': () => (fail ? response({ error: 'Not saved' }, 500) : new Promise((resolve) => { release = () => resolve(new Response('{}', { status: 200 })); })) } });
+    installFetch({ routes: { 'PUT /google-review': () => (fail ? response({ error: 'Not saved' }, 500) : new Promise((resolve) => { release = () => resolve(new Response('{}', { status: 200 })); })) } });
     await openRecord('contacts');
     const toggle = await screen.findByRole('switch', { name: 'Already left a Google review' });
     fireEvent.click(toggle);

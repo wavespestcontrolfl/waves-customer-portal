@@ -70,7 +70,6 @@ async function buildProofDiagnosticsHtml(send, lineupEvents, scheduledFor) {
     // The REAL eligible pool — same pipeline the autopilot plans from
     // (routine/repeated/featured-history/eligibility filters applied), so
     // the approver never sees an inflated count of usable alternatives.
-    // Lazy require: autopilot requires this module lazily, so no cycle.
     const { buildDigestPlan } = require('./newsletter-autopilot');
     const plan = await buildDigestPlan({ reference: scheduledFor || new Date() });
     const pool = plan.scored || [];
@@ -714,12 +713,12 @@ function autoSendBannerText(recipientCount, warmNote = null) {
 function pestInsiderBannerHtml(recipientCount, issueContext) {
   return `<div class="dm-box" style="border:2px solid #04395E;border-radius:8px;padding:14px 16px;margin:0 0 20px;background:#f4f8fb;font-family:Arial,Helvetica,sans-serif;">
 <p style="margin:0 0 6px;font-size:15px;font-weight:bold;color:#04395E;">Sends by itself — no reply needed</p>
-<p style="margin:0;font-size:14px;color:#1f2937;">This Waves Pest Insider issue goes to <strong>${recipientCount}</strong> readers <strong>${issueSendTimeCopy(issueContext)}</strong>. To skip this issue, reply <strong>HOLD</strong> by 6:30 AM ET that day, or press Cancel schedule in Newsletter → History.</p>
+<p style="margin:0;font-size:14px;color:#1f2937;">This Waves Insider issue goes to <strong>${recipientCount}</strong> readers <strong>${issueSendTimeCopy(issueContext)}</strong>. To skip this issue, reply <strong>HOLD</strong> by 6:30 AM ET that day, or press Cancel schedule in Newsletter → History.</p>
 </div>\n`;
 }
 
 function pestInsiderBannerText(recipientCount, issueContext) {
-  return `SENDS BY ITSELF — NO REPLY NEEDED\nThis Waves Pest Insider issue goes to ${recipientCount} readers ${issueSendTimeCopy(issueContext)}. To skip this issue, reply HOLD by 6:30 AM ET that day, or press Cancel schedule in Newsletter → History.\n\n----------------------------------------\n\n`;
+  return `SENDS BY ITSELF — NO REPLY NEEDED\nThis Waves Insider issue goes to ${recipientCount} readers ${issueSendTimeCopy(issueContext)}. To skip this issue, reply HOLD by 6:30 AM ET that day, or press Cancel schedule in Newsletter → History.\n\n----------------------------------------\n\n`;
 }
 
 // Internal panel for a planned Waves Pest Insider issue (proof email only):
@@ -869,7 +868,7 @@ async function queueAutoSendIssue(send, token, claimedAt, calendarContext, issue
  * Thursday catch-up jobs can call this safely every tick.
  *
  * @returns {{ sent?: boolean, skipped?: boolean, reason?: string, notified?: boolean }} — `notified`
- *   says whether the owner's blocked notice was actually delivered.
+ *   says whether the owner's blocked notice was actually delivered (only the removed Pest Insider planner read it).
  */
 async function sendNewsletterProof(sendId) {
   if (!isProofApprovalEnabled()) return { skipped: true, reason: 'gate_off' };
@@ -927,7 +926,7 @@ async function sendNewsletterProof(sendId) {
     return { skipped: true, reason: 'calendar_target_invalid', errors, notified };
   }
   if (issueContext && !issueContext.valid) {
-    const errors = ['This Waves Pest Insider issue must go out on its own issue Thursday at 7:00 AM ET, and that time has passed.'];
+    const errors = ['This Waves Insider issue must go out on its own issue Thursday at 7:00 AM ET, and that time has passed.'];
     const notified = await notifyProof('newsletter_proof_blocked', { sendId: send.id, subject: send.subject, errors });
     return { skipped: true, reason: 'issue_target_invalid', errors, notified };
   }
@@ -1127,7 +1126,7 @@ async function holdAutoQueuedIssue(send, token, from) {
       .update({ status: 'draft', scheduled_for: null, proof_token: null, proof_approved_at: null, updated_at: new Date() });
     if (!reverted) return false;
     await trx('newsletter_calendar').where({ send_id: send.id }).update({ status: 'skipped', updated_at: new Date() });
-    // A held Waves Pest Insider issue stays held: the planner never proofs or queues it again.
+    // A held Waves Pest Insider issue stays held: nothing proofs or queues it again.
     if (send.newsletter_type === PEST_INSIDER_TYPE) {
       await moveIssueForSend(send.id, ['drafted', 'scheduled'], 'held', { reason: 'HOLD reply from the owner', database: trx });
     }
@@ -1177,7 +1176,7 @@ async function handlePlannedIssueReply(send, token, from, replyText) {
   if (isApprovalReply(replyText)) {
     await notifyProof('newsletter_proof_blocked', { sendId: send.id,
       subject: send.subject,
-      errors: ['Approved, but an APPROVED reply does not send a Waves Pest Insider issue: it sends only by itself, on its Thursday at 7:00 AM ET, once it is queued. Nothing changed.'],
+      errors: ['Approved, but an APPROVED reply does not send a Waves Insider issue: it sends only by itself, on its Thursday at 7:00 AM ET, once it is queued. Nothing changed.'],
     });
   }
   logger.info(`[newsletter-proof] reply for planned issue send ${send.id} is not HOLD — no change`);
@@ -1270,7 +1269,7 @@ async function maybeHandleProofApproval(email) {
     logger.info(`[newsletter-proof] send ${send.id} is a Pest Insider issue — APPROVED reply refused, draft untouched`);
     await notifyProof('newsletter_proof_blocked', { sendId: send.id,
       subject: send.subject,
-      errors: ['Approved, but an APPROVED reply does not send a Waves Pest Insider issue — nothing sent and the draft is unchanged.'],
+      errors: ['Approved, but an APPROVED reply does not send a Waves Insider issue — nothing sent and the draft is unchanged.'],
     });
     return true;
   }

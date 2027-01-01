@@ -16,7 +16,7 @@
  *      403 PAYER_WALLET_LOCKED (and fail closed 503 on payer lookup failure).
  *   5. /api/auth/me never leaks holder's name/phone/email to a full-access
  *      contact; holder email notice fires on billing/grant actions when live.
- *   6. Admin Customer 360 GET/PUT /:id/contact-access is strictly requireAdmin
+ *   6. Admin Customer 360 PUT /:id/contact-access is strictly requireAdmin
  *      (technicians rejected 403), requires callback/primary_email_reply + note,
  *      writes non-PII audit_log + masked activity_log, revokes sessions on
  *      downgrade/revoke, and emails the primary holder on grant.
@@ -816,9 +816,7 @@ describe('Admin Customer 360 contact access update helper', () => {
     const adminToken = jwt.sign({ technicianId: ADMIN_ID, role: 'admin', type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET, { expiresIn: '1h' });
     const techToken = jwt.sign({ technicianId: TECH_ID, role: 'technician', type: 'access', tokenVersion: 1 }, process.env.JWT_SECRET, { expiresIn: '1h' });
 
-    // Technician is rejected 403 on BOTH GET and PUT.
-    const techGet = await callRoute(app, 'GET', `/api/admin/customers/${CUSTOMER_ID}/contact-access`, { token: techToken });
-    expect(techGet.status).toBe(403);
+    // A technician never changes it. What one may read is in tech-customer-page-postgres.test.js.
     const techPut = await callRoute(app, 'PUT', `/api/admin/customers/${CUSTOMER_ID}/contact-access`, {
       token: techToken,
       body: { phone: '+19415550199', accessLevel: 'full_access', verificationMethod: 'call_back', note: 'Called' },

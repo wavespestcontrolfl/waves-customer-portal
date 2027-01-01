@@ -1,5 +1,6 @@
 const db = require('../models/db');
 const { sendCustomerMessage } = require('./messaging/send-customer-message');
+const { classifyAppointmentType } = require('./appointment-type');
 const logger = require('./logger');
 const MODELS = require('../config/models');
 const { dispatchWithFallback } = require('./llm/call');
@@ -57,39 +58,19 @@ const TREATMENT_AUTOMATION_BY_PEST_TYPE = Object.freeze({
 // (rescheduled rows are phantom placeholders kept while staff rebooks).
 const PREP_TERMINAL_STATUSES = new Set(['completed', 'cancelled', 'rescheduled', 'skipped', 'no_show']);
 
-// Ordered: the first matching rule wins, so a narrower rule sits above the
-// broader one it would otherwise fall into.
-// A car job (vehicle_german_roach / vehicle_roach_addon) is not household roach
-// work: prep.cockroach tells the customer to empty kitchen cabinets, and the
-// cockroach sequence is home advice. Its own tag has no automation case in
-// onServiceScheduled, so the car job gets no prep email, prep text or sequence
-// enrollment (codex #6162 r1 P1). Admin Schedule books any active catalog row,
-// and both names carry "vehicle" and "roach".
-const APPOINTMENT_TYPE_RULES = [
-  { tag: 'wdo_inspection', label: 'WDO Inspection', test: (s) => ['wdo', 'wood destroying', 'real estate inspection'].some((k) => s.includes(k)) },
-  { tag: 'termite_inspection', label: 'Termite Inspection', test: (s) => s.includes('termite inspection') },
-  { tag: 'vehicle_roach', label: 'Vehicle Roach Treatment', test: (s) => s.includes('vehicle') && s.includes('roach') },
-  { tag: 'german_roach', label: 'German Roach Treatment', test: (s) => s.includes('german') || (s.includes('roach') && s.includes('interior')) },
-  { tag: 'cockroach', label: 'Cockroach Treatment Service', test: (s) => s.includes('roach') },
-  { tag: 'bed_bug', label: 'Bed Bug Treatment Service', test: (s) => s.includes('bed bug') },
-  { tag: 'flea', label: 'Flea Treatment', test: (s) => s.includes('flea') },
-  { tag: 'tent_fumigation', label: 'Tent Fumigation', test: (s) => s.includes('fumigat') || s.includes('tent') },
-  { tag: 'termite_treatment', label: 'Termite Treatment', test: (s) => s.includes('termite') && !s.includes('inspect') && !s.includes('monitor') },
-  { tag: 'rodent_exclusion', label: 'Rodent Exclusion', test: (s) => s.includes('rodent') && s.includes('exclusion') },
-  { tag: 'mosquito', label: 'Mosquito Treatment', test: (s) => s.includes('mosquito') },
-  { tag: 'lawn', label: 'Lawn Care', test: (s) => s.includes('lawn') || s.includes('turf') },
-  { tag: 'tree_shrub', label: 'Tree & Shrub', test: (s) => s.includes('tree') || s.includes('shrub') },
-  { tag: 'pest_general', label: 'Pest Control', test: (s) => s.includes('pest') },
-];
+const last10 = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
+const samePhone = (a, b) => last10(a).length === 10 && last10(a) === last10(b);
 
 class AppointmentTagger {
 
   // The prep guide a customer gets before a roach, bed bug or flea treatment. Any other visit has none.
-  async sendPrepFor(service, tag) {
+  // textTo: the one number a phone booking may text (null = none); undefined leaves the customer's own number.
+  // holdEmail: the address on file is an unconfirmed guess from a call, so the steps go by text as if there were none.
+  async sendPrepFor(service, tag, { textTo, holdEmail } = {}) {
     switch (tag) {
-      case 'german_roach': case 'cockroach': await this.triggerPestPrep(service, 'cockroach'); break;
-      case 'bed_bug': await this.triggerPestPrep(service, isBedBugHeatServiceType(service.service_type) ? 'bed_bug_heat' : 'bed_bug'); break;
-      case 'flea': await this.triggerPestPrep(service, 'flea'); break;
+      case 'german_roach': case 'cockroach': await this.triggerPestPrep(service, 'cockroach', { textTo, holdEmail }); break;
+      case 'bed_bug': await this.triggerPestPrep(service, isBedBugHeatServiceType(service.service_type) ? 'bed_bug_heat' : 'bed_bug', { textTo, holdEmail }); break;
+      case 'flea': await this.triggerPestPrep(service, 'flea', { textTo, holdEmail }); break;
     }
   }
 
@@ -103,7 +84,7 @@ class AppointmentTagger {
   // just-inserted row. Prep flows carry their own dedupe and always run.
   // opts.prepOnly labels the visit and sends the pest prep, nothing else: no welcome, WDO research or draft estimate (a
   // technician's own booking: the owner approved the reminders and the prep, no other message and no spend).
-  async onServiceScheduled(scheduledServiceId, { suppressWelcome, prepOnly } = {}) {
+  async onServiceScheduled(scheduledServiceId, { suppressWelcome, prepOnly, textTo, holdEmail } = {}) {
     const service = await db('scheduled_services')
       .where('scheduled_services.id', scheduledServiceId)
       .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
@@ -117,7 +98,7 @@ class AppointmentTagger {
 
     const type = this.classifyAppointmentType(service.service_type);
     await db('scheduled_services').where({ id: scheduledServiceId }).update({ appointment_type: type.tag });
-    if (prepOnly) return this.sendPrepFor(service, type.tag);
+    if (prepOnly) return this.sendPrepFor(service, type.tag, { textTo, holdEmail });
 
     // Booking-triggered estimate pre-draft (GATE_ESTIMATOR_BOOKING_PREDRAFTS,
     // default OFF): a Waves Assessment booking seeds a draft estimate so the
@@ -177,9 +158,7 @@ class AppointmentTagger {
   }
 
   classifyAppointmentType(serviceType) {
-    const s = (serviceType || '').toLowerCase();
-    const rule = APPOINTMENT_TYPE_RULES.find((r) => r.test(s));
-    return rule ? { tag: rule.tag, label: rule.label } : { tag: 'general', label: 'General Service' };
+    return classifyAppointmentType(serviceType);
   }
 
   // WDO — AI property search + AI pre-inspection brief
@@ -349,7 +328,7 @@ class AppointmentTagger {
   //     get prep instead of nothing.
   //   • any other non-queue reason (gate off, terminal/past visit, dedupe,
   //     inactive automation, error) → no SMS, matching the email decision.
-  async triggerPestPrep(service, pestType) {
+  async triggerPestPrep(service, pestType, { textTo, holdEmail } = {}) {
     if (await this.hasPriorSameTypeBooking(service, pestType)) return;
 
     // Exactly ONE guide email per first-time booking (owner directive
@@ -365,7 +344,9 @@ class AppointmentTagger {
     // No sequence wired (or the gate off): no guide email is sent, so no prep
     // SMS goes either.
     if (!sequenceWired) return;
-    const emailResult = await this.enrollTreatmentSequence(service, pestType);
+    const emailResult = await this.enrollTreatmentSequence(service, pestType, holdEmail);
+    // The caller may have agreed to texts for their own number only: the email still goes, the text does not.
+    if (textTo !== undefined && !samePhone(textTo, service.phone)) return;
     let smsVariant;
     if (emailResult.queued) {
       smsVariant = 'companion';
@@ -513,8 +494,8 @@ class AppointmentTagger {
   // reports 'no_email' — but only while the sequence is actually sendable
   // (template enabled + real step content); a paused/empty sequence silences
   // BOTH channels.
-  async enrollTreatmentSequence(service, pestType) {
-    const templateKey = TREATMENT_AUTOMATION_BY_PEST_TYPE[pestType] || null;
+  async enrollTreatmentSequence(service, pestType, holdEmail) {
+    const templateKey = TREATMENT_AUTOMATION_BY_PEST_TYPE[pestType];
     if (!templateKey) return { queued: false, reason: 'no_automation' };
     if (!isEnabled('treatmentAutomationEnroll')) return { queued: false, reason: 'gate_off' };
     if (!service.customer_id) return { queued: false, reason: 'not_queued' };
@@ -545,7 +526,7 @@ class AppointmentTagger {
       const recipient = customer
         ? await resolveProjectEmailRecipientForSend(customer)
         : { email: String(service.email || '').trim(), name: String(service.first_name || '').trim() };
-      if (!recipient.email) {
+      if (holdEmail || !recipient.email) {
         logger.info(`[appointment-tagger] No valid email on file; ${templateKey} sequence enrollment skipped for service ${service.id}`);
         // Sequence confirmed sendable above — the phone-only standalone
         // fallback may fire.

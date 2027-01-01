@@ -262,15 +262,13 @@ function monthShares(from, to) {
 // In a month its ad platform told us the spend (syncedAdSpend), what was typed for it does not count. That spend is one budget
 // for all the platform's sources, so only calculateAllSourceROI can add it.
 const SHARED_BUDGET_CATEGORIES = new Set(['ad_spend', 'monthly_fee']);
-async function sourceCosts(source, from, to) {
-  const paid = POOLED_COST_SOURCE_TYPES.has(source.source_type) && (await syncedAdSpend(from, to)).get(source.source_type);
-  const logged = await db('lead_source_costs').where('lead_source_id', source.id)
-    .where('month', '>=', `${from.slice(0, 7)}-01`).where('month', '<=', to);
+function sourceCosts(source, from, to, { costs: loggedCosts, synced: spendByType }) {
+  const paid = POOLED_COST_SOURCE_TYPES.has(source.source_type) && spendByType.get(source.source_type);
   let totalCost = 0;
   let channelSpend = 0;
   for (const [month, share] of monthShares(from, to)) {
     const synced = paid && paid.months.has(month);
-    const costs = logged.filter((cost) => dateOnlyString(cost.month).slice(0, 7) === month
+    const costs = loggedCosts.filter((cost) => dateOnlyString(cost.month).slice(0, 7) === month
       && !(synced && SHARED_BUDGET_CATEGORIES.has(cost.cost_category)));
     const sum = (rows) => rows.reduce((all, row) => all + parseFloat(row.cost_amount || 0), 0);
     const shared = sum(costs.filter((cost) => SHARED_BUDGET_CATEGORIES.has(cost.cost_category)));
@@ -283,8 +281,8 @@ async function sourceCosts(source, from, to) {
 
 // What the ad platforms charged from..to (Eastern days), as their daily syncs saved it: source_type → { spend, months },
 // `months` being those with any spend. A source_type of a paid channel is its ad_campaigns.platform.
-async function syncedAdSpend(from, to) {
-  const rows = await db('ad_performance_daily as apd').join('ad_campaigns as ac', 'ac.id', 'apd.campaign_id')
+async function syncedAdSpend(from, to, conn = db) {
+  const rows = await conn('ad_performance_daily as apd').join('ad_campaigns as ac', 'ac.id', 'apd.campaign_id')
     .whereIn('ac.platform', [...POOLED_COST_SOURCE_TYPES])
     .whereRaw("to_char(apd.date, 'YYYY-MM') BETWEEN ? AND ?", [from.slice(0, 7), to.slice(0, 7)])
     .groupByRaw("ac.platform, to_char(apd.date, 'YYYY-MM')").havingRaw('SUM(apd.cost) > 0')
@@ -297,92 +295,112 @@ async function syncedAdSpend(from, to) {
   return byType;
 }
 
-async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSourceByCustomer, excludeCustomerNames = [] } = {}) {
-  const source = await db('lead_sources').where('id', leadSourceId).first();
-  if (!source) return null;
+// The leads and logged costs of these sources in start..end, and what their won customers were billed in it.
+// One read of each for all of them: the report used to ask all of it again for every source (about 6 look-ups each).
+async function readForSources(sourceIds, start, end, excludeCustomerNames) {
+  const [from, to] = [etDateString(start), etDateString(end)];
+  const [leads, costs, synced] = await Promise.all([
+    // Leads in date range. excludeCustomerNames drops internal/test accounts so a
+    // caller (e.g. the dashboard's excluded_internal_customers contract) measures
+    // ROI over the same population as its lead counts.
+    db('leads')
+      .whereIn('lead_source_id', sourceIds)
+      .whereNull('deleted_at')
+      .where('first_contact_at', '>=', start)
+      .where('first_contact_at', '<=', end)
+      .modify((qb) => applyNameExclusion(qb, excludeCustomerNames))
+      // Same population rule as the leads analytics overview: spam, cancelled
+      // and auto-filed wizard 'duplicate' repeats are not prospects and must
+      // not dilute the source's conversion rate (codex #3834 r6), and a repeat
+      // that took the win beside an already-won original is a second win, not
+      // a second prospect and conversion (scopeToProspects, lead-statuses.js).
+      .modify(scopeToProspects),
+    db('lead_source_costs').whereIn('lead_source_id', sourceIds)
+      .where('month', '>=', `${from.slice(0, 7)}-01`).where('month', '<=', to),
+    syncedAdSpend(from, to),
+  ]);
+  const wonCustomerIds = [...new Set(leads.filter((l) => l.status === 'won').map((l) => l.customer_id).filter(Boolean))];
+  const [invoiceRows, serviceRows] = wonCustomerIds.length ? await readBilling(wonCustomerIds, start, end) : [[], []];
+  return { leads, costs, synced, invoiceRows, serviceRows };
+}
 
-  // Default to the ET month (matches /sources' startOfETMonth) so a row's cost/ROI
-  // describes the same month as its lead/conversion counts, even at the UTC boundary.
-  const start = startDate || startOfETMonth();
-  const end = endDate || new Date();
+// Either read may fail on its own (a table that does not exist or differs): the other still counts.
+function readBilling(customerIds, start, end) {
+  return Promise.all([
+    db('invoices')
+      .whereIn('customer_id', customerIds)
+      // Only billed, non-reversed invoices count as revenue — exclude draft
+      // (never issued), void/cancelled, and refunded (a fully-refunded invoice
+      // is terminalized to 'refunded' by customer-credit.js and is no longer
+      // revenue). Matches the canonical exclusion sets in mrr-breakdown.js /
+      // invoice.js AR. Both 'canceled'/'cancelled' spellings appear in the code.
+      .whereNotIn('status', ['void', 'cancelled', 'canceled', 'draft', 'refunded'])
+      .where('created_at', '>=', start)
+      .where('created_at', '<=', end)
+      .select('id', 'customer_id', 'total', 'created_at').catch(() => []),
+    db('service_records')
+      .whereIn('customer_id', customerIds)
+      // Only completed services are realized revenue (same guard as
+      // revenue-tools.js / tax-tools.js) — an incomplete/cancelled record
+      // carrying revenue must not inflate ROI.
+      .where('status', 'completed')
+      // service_date is a DATE column — bound by ET date strings (like
+      // lead_source_costs.month), or the 04:00-UTC ET month-start timestamp
+      // would drop services on the first ET day of the month.
+      .where('service_date', '>=', etDateString(start))
+      .where('service_date', '<=', etDateString(end))
+      // Job revenue is service_records.revenue (migration 20260401000027); there
+      // is no `price` column — selecting it throws and silently voids this fallback.
+      .select('id', 'customer_id', 'revenue', 'service_date').catch(() => []),
+  ]);
+}
 
-  // Leads in date range. excludeCustomerNames drops internal/test accounts so a
-  // caller (e.g. the dashboard's excluded_internal_customers contract) measures
-  // ROI over the same population as its lead counts.
-  const leads = await db('leads')
-    .where('lead_source_id', leadSourceId)
-    .whereNull('deleted_at')
-    .where('first_contact_at', '>=', start)
-    .where('first_contact_at', '<=', end)
-    .modify((qb) => applyNameExclusion(qb, excludeCustomerNames))
-    // Same population rule as the leads analytics overview: spam, cancelled
-    // and auto-filed wizard 'duplicate' repeats are not prospects and must
-    // not dilute the source's conversion rate (codex #3834 r6), and a repeat
-    // that took the win beside an already-won original is a second win, not
-    // a second prospect and conversion (scopeToProspects, lead-statuses.js).
-    .modify(scopeToProspects);
-
-  const totalLeads = leads.length;
-  const wonLeads = leads.filter(l => l.status === 'won');
-  const conversions = wonLeads.length;
-  const conversionRate = totalLeads > 0 ? (conversions / totalLeads * 100) : 0;
-
-  const { totalCost, channelSpend } = await sourceCosts(source, etDateString(start), etDateString(end));
-
-  // Revenue attributable to THIS source's conversions — per won-lead, strictly
-  // bounded, and de-duplicated:
-  //   • window-bounded [start, end] (the old query had no upper bound, leaking
-  //     post-period revenue while leads/costs were windowed).
-  //   • conversion-bounded — counted only from the lead's converted_at onward,
-  //     so a customer's pre-conversion billing is never credited. converted_at
-  //     when known, else the window start; NEVER updated_at (the admin edit
-  //     route restamps it on any field change, which would mis-date the cutoff).
-  //   • de-duplicated — when a customer has multiple won leads for this source,
-  //     each invoice/service row is attributed to ONE conversion (earliest), so
-  //     repeat/add-on leads never sum the same row twice.
-  // Falls back to the captured monthly_value / initial_service_value only for a
-  // customer with no billing in range AND a conversion on/before the report end.
-  let totalRevenue = 0;
-  const wonCustomerIds = [...new Set(wonLeads.map(l => l.customer_id).filter(Boolean))];
-
-  let invoiceRows = [];
-  let serviceRows = [];
-  if (wonCustomerIds.length > 0) {
-    try {
-      invoiceRows = await db('invoices')
-        .whereIn('customer_id', wonCustomerIds)
-        // Only billed, non-reversed invoices count as revenue — exclude draft
-        // (never issued), void/cancelled, and refunded (a fully-refunded invoice
-        // is terminalized to 'refunded' by customer-credit.js and is no longer
-        // revenue). Matches the canonical exclusion sets in mrr-breakdown.js /
-        // invoice.js AR. Both 'canceled'/'cancelled' spellings appear in the code.
-        .whereNotIn('status', ['void', 'cancelled', 'canceled', 'draft', 'refunded'])
-        .where('created_at', '>=', start)
-        .where('created_at', '<=', end)
-        .select('id', 'customer_id', 'total', 'created_at');
-    } catch (e) {
-      invoiceRows = []; // invoices table may not exist / differ — fall through
-    }
-    try {
-      serviceRows = await db('service_records')
-        .whereIn('customer_id', wonCustomerIds)
-        // Only completed services are realized revenue (same guard as
-        // revenue-tools.js / tax-tools.js) — an incomplete/cancelled record
-        // carrying revenue must not inflate ROI.
-        .where('status', 'completed')
-        // service_date is a DATE column — bound by ET date strings (like
-        // lead_source_costs.month), or the 04:00-UTC ET month-start timestamp
-        // would drop services on the first ET day of the month.
-        .where('service_date', '>=', etDateString(start))
-        .where('service_date', '<=', etDateString(end))
-        // Job revenue is service_records.revenue (migration 20260401000027); there
-        // is no `price` column — selecting it throws and silently voids this fallback.
-        .select('id', 'customer_id', 'revenue', 'service_date');
-    } catch (e) {
-      serviceRows = [];
-    }
+// What this won lead's customer was billed from its conversion on, in rows no earlier lead has claimed.
+function billedSince(lead, convertedAt, { invoiceRows, serviceRows }, usedInvoiceIds, usedServiceIds) {
+  if (!lead.customer_id) return 0;
+  // Conversion cutoff for the DATE-typed service_date: compare ET calendar days
+  // (a same-day service still counts), not the converted_at/start timestamp.
+  const convertedDay = etDateString(convertedAt);
+  const leadInvoices = invoiceRows.filter((r) => r.customer_id === lead.customer_id
+    && new Date(r.created_at) >= convertedAt
+    && !usedInvoiceIds.has(r.id));
+  if (leadInvoices.length) {
+    leadInvoices.forEach((r) => usedInvoiceIds.add(r.id));
+    return leadInvoices.reduce((sum, r) => sum + parseFloat(r.total || 0), 0);
   }
+  const leadServices = serviceRows.filter((r) => r.customer_id === lead.customer_id
+    && new Date(r.service_date).toISOString().slice(0, 10) >= convertedDay
+    && !usedServiceIds.has(r.id));
+  leadServices.forEach((r) => usedServiceIds.add(r.id));
+  return leadServices.reduce((sum, r) => sum + parseFloat(r.revenue || 0), 0);
+}
 
+// What the lead was expected to bring, for a customer with no billing in range.
+function capturedValue(lead, convertedAt, windowEnd) {
+  let value = 0;
+  if (lead.monthly_value) {
+    const monthsSince = Math.max(1, Math.ceil((windowEnd - convertedAt) / (30 * 86400000)));
+    value += parseFloat(lead.monthly_value) * monthsSince;
+  }
+  if (lead.initial_service_value) value += parseFloat(lead.initial_service_value);
+  return value;
+}
+
+// Revenue attributable to THIS source's conversions — per won-lead, strictly
+// bounded, and de-duplicated:
+//   • window-bounded [start, end] (the old query had no upper bound, leaking
+//     post-period revenue while leads/costs were windowed).
+//   • conversion-bounded — counted only from the lead's converted_at onward,
+//     so a customer's pre-conversion billing is never credited. converted_at
+//     when known, else the window start; NEVER updated_at (the admin edit
+//     route restamps it on any field change, which would mis-date the cutoff).
+//   • de-duplicated — when a customer has multiple won leads for this source,
+//     each invoice/service row is attributed to ONE conversion (earliest), so
+//     repeat/add-on leads never sum the same row twice.
+// Falls back to the captured monthly_value / initial_service_value only for a
+// customer with no billing in range AND a conversion on/before the report end.
+function sourceRevenue(leadSourceId, wonLeads, reads, start, end, revenueSourceByCustomer) {
+  let totalRevenue = 0;
   const windowEnd = new Date(end);
   // Within THIS source: a customer's invoice/service row is counted once even
   // across their multiple won leads, and the fallback never re-bills a customer
@@ -405,42 +423,13 @@ async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSou
       continue;
     }
     const convertedAt = new Date(lead.converted_at || start);
-    // Conversion cutoff for the DATE-typed service_date: compare ET calendar days
-    // (a same-day service still counts), not the converted_at/start timestamp.
-    const convertedDay = etDateString(convertedAt);
-    let leadRevenue = 0;
-
-    if (lead.customer_id) {
-      const leadInvoices = invoiceRows.filter(r =>
-        r.customer_id === lead.customer_id
-        && new Date(r.created_at) >= convertedAt
-        && !usedInvoiceIds.has(r.id));
-      if (leadInvoices.length) {
-        leadInvoices.forEach(r => usedInvoiceIds.add(r.id));
-        leadRevenue = leadInvoices.reduce((sum, r) => sum + parseFloat(r.total || 0), 0);
-      } else {
-        const leadServices = serviceRows.filter(r =>
-          r.customer_id === lead.customer_id
-          && new Date(r.service_date).toISOString().slice(0, 10) >= convertedDay
-          && !usedServiceIds.has(r.id));
-        if (leadServices.length) {
-          leadServices.forEach(r => usedServiceIds.add(r.id));
-          leadRevenue = leadServices.reduce((sum, r) => sum + parseFloat(r.revenue || 0), 0);
-        }
-      }
-    }
+    let leadRevenue = billedSince(lead, convertedAt, reads, usedInvoiceIds, usedServiceIds);
 
     // Captured-value fallback — only when this customer has no billing in range
     // and the conversion happened on/before the report end (a lead won AFTER a
     // historical window must not credit revenue to that closed period).
     if (leadRevenue === 0 && convertedAt <= windowEnd && !customersWithBilling.has(lead.customer_id)) {
-      if (lead.monthly_value) {
-        const monthsSince = Math.max(1, Math.ceil((windowEnd - convertedAt) / (30 * 86400000)));
-        leadRevenue += parseFloat(lead.monthly_value) * monthsSince;
-      }
-      if (lead.initial_service_value) {
-        leadRevenue += parseFloat(lead.initial_service_value);
-      }
+      leadRevenue += capturedValue(lead, convertedAt, windowEnd);
     }
 
     // Mark billed AFTER the fallback too, so a customer's second won lead in this
@@ -448,6 +437,28 @@ async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSou
     if (leadRevenue > 0 && lead.customer_id) customersWithBilling.add(lead.customer_id);
     totalRevenue += leadRevenue;
   }
+  return totalRevenue;
+}
+
+// `reads` (optional, set by calculateAllSourceROI): this source's part of one readForSources for every source.
+async function calculateSourceROI(leadSourceId, startDate, endDate, { revenueSourceByCustomer, excludeCustomerNames = [], source: known, reads: given } = {}) {
+  const source = known || await db('lead_sources').where('id', leadSourceId).first();
+  if (!source) return null;
+
+  // Default to the ET month (matches /sources' startOfETMonth) so a row's cost/ROI
+  // describes the same month as its lead/conversion counts, even at the UTC boundary.
+  const start = startDate || startOfETMonth();
+  const end = endDate || new Date();
+
+  const reads = given || await readForSources([leadSourceId], start, end, excludeCustomerNames);
+  const { leads } = reads;
+  const totalLeads = leads.length;
+  const wonLeads = leads.filter(l => l.status === 'won');
+  const conversions = wonLeads.length;
+  const conversionRate = totalLeads > 0 ? (conversions / totalLeads * 100) : 0;
+
+  const { totalCost, channelSpend } = sourceCosts(source, etDateString(start), etDateString(end), reads);
+  const totalRevenue = sourceRevenue(leadSourceId, wonLeads, reads, start, end, revenueSourceByCustomer);
 
   const costPerLead = totalLeads > 0 ? totalCost / totalLeads : 0;
   const costPerAcquisition = conversions > 0 ? totalCost / conversions : 0;
@@ -538,13 +549,15 @@ async function calculateAllSourceROI(startDate, endDate, { includeInactive = fal
   const sourcesToCompute = allSources.filter(
     (s) => returnIds.has(s.id) || POOLED_COST_SOURCE_TYPES.has(s.source_type),
   );
-  const synced = await syncedAdSpend(etDateString(start), etDateString(end));
+  const reads = await readForSources(sourcesToCompute.map((s) => s.id), start, end, excludeCustomerNames);
+  const leadsOf = Map.groupBy(reads.leads, (lead) => lead.lead_source_id);
+  const costsOf = Map.groupBy(reads.costs, (cost) => cost.lead_source_id);
   const results = [];
   for (const source of sourcesToCompute) {
-    const roi = await calculateSourceROI(source.id, start, end, { revenueSourceByCustomer, excludeCustomerNames });
-    if (roi) results.push(roi);
+    const own = { ...reads, leads: leadsOf.get(source.id) || [], costs: costsOf.get(source.id) || [] };
+    results.push(await calculateSourceROI(source.id, start, end, { revenueSourceByCustomer, source, reads: own }));
   }
-  return allocatePooledChannelCost(results, synced).filter((r) => returnIds.has(r.source.id));
+  return allocatePooledChannelCost(results, reads.synced).filter((r) => returnIds.has(r.source.id));
 }
 
 // ---------------------------------------------------------------------------
@@ -639,4 +652,5 @@ module.exports = {
   calculateSourceROI,
   calculateAllSourceROI,
   allocatePooledChannelCost,
+  syncedAdSpend,
 };

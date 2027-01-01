@@ -164,6 +164,10 @@ describeDb('agreement terms migrations (PostgreSQL, rolled back)', () => {
   test.each(bonds.TARGETS.map((t) => [t.template_key, t]))('%s: a new active version with the term wording; second run adds nothing', async (key, target) => {
     const { active } = await activeOf(key);
     if (!active) return; // not seeded on this database
+    // A later migration rewrote the bond (20261231150000: it covers repair): start from the last version with this one's paragraph.
+    const own = await trx('document_template_versions').where({ template_id: active.template_id }).whereRaw('position(? in body) > 0', [target.newParagraph])
+      .orderBy('version_number', 'desc').first();
+    await trx('document_templates').where({ id: active.template_id }).update({ active_version_id: own.id });
     await asBefore(key, (b) => b
       .replace(target.newParagraph, target.oldParagraph)
       .replace('Quarterly station check charge: {{bond.quarterly_price}}\nRenewal amount (next term): {{bond.renewal_price}}', 'Annual renewal: {{bond.renewal_price}}'));

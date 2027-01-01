@@ -161,3 +161,18 @@ describe('filterTreeShrubDefaults holds 13-0-13 in the blackout whatever the car
     expect(open.entries).toHaveLength(1);
   });
 });
+
+test('the 4-visit plan puts no palm food down in winter, and the 6-visit plan still does', async () => {
+  const held = async (recurring_pattern, date) => {
+    const db = fakeDb({ scheduled: { ...visitOn(date), recurring_pattern } });
+    const read = [];
+    const reading = (table) => { const q = db(table); const first = q.first; q.first = (...columns) => { if (table === 'scheduled_services') read.push(...columns); return first(...columns); }; return q; };
+    const { holds } = await resolveCompletionProductDefaults({ db: reading, serviceId: 'svc-1' });
+    expect(read).toContain('recurring_pattern');
+    return holds.some(({ reason }) => reason === 'No palm food at the winter visit on the 4-visit plan.');
+  };
+  for (const winter of ['2028-12-10', '2028-01-10', '2028-02-10']) {
+    expect([winter, await held('quarterly', winter), await held('bimonthly', winter)]).toEqual([winter, true, false]);
+  }
+  for (const fed of ['2028-03-10', '2028-04-10', '2028-07-10', '2028-10-10', '2028-11-10']) expect([fed, await held('quarterly', fed)]).toEqual([fed, false]);
+});

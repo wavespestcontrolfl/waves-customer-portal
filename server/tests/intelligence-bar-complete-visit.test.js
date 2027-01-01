@@ -448,7 +448,7 @@ describe('rodent trapping and mosquito visits', () => {
   };
   const trapping = (more) => visit('rodent_trapping', 'Rodent Trapping Service', 'rodent', { trapsOut: false, ...more });
   const mosquito = (more) => visit('mosquito_monthly', 'Monthly Mosquito Control Service', 'mosquito', { typed: false, mix: 'start', products: [
-    { id: 'm1', name: 'Suspend Polyzone', formulation: 'SC' }, { id: 'm2', name: 'Tekko Pro IGR', inventory_unit: 'fl_oz' },
+    { id: 'm1', name: 'Adjourn SC', formulation: 'SC' }, { id: 'm2', name: 'Tekko Pro IGR', inventory_unit: 'fl_oz' },
     { id: 'm3', name: 'Summit Mosquito Dunk Tablets', formulation: 'tablet' }], ...more });
   const mapped = (created = FROM_BEFORE) => { tables.termite_stations = [1, 2, 3].map((n) => ({ id: `s${n}`, station_number: n, created_at: created })); };
 
@@ -506,7 +506,7 @@ describe('rodent trapping and mosquito visits', () => {
   test('mosquito: the gallons become this visit’s own mix, at the phone form’s rates', async () => {
     mosquito();
     const card = await preview(say({ tank_gallons: 3 }));
-    expect(card.products).toMatchObject([{ name: 'Suspend Polyzone', amount: '3.3 fl oz', method: 'foliar spray in 3 gallons of mix' }, { name: 'Tekko Pro IGR', amount: '3 fl oz' }]);
+    expect(card.products).toMatchObject([{ name: 'Adjourn SC', amount: '3.3 fl oz', method: 'foliar spray in 3 gallons of mix' }, { name: 'Tekko Pro IGR', amount: '3 fl oz' }]);
     expect(card._version.body).toMatchObject({ protocolActionsCompleted: ['Directed barrier treatment'], structuredObservations: [],
       products: [{ productId: 'm1', applicationMethod: 'foliar_spray', totalAmount: 3.3, amountUnit: 'fl_oz', rate: 1.1, rateUnit: 'fl_oz/gal', sprayedGallons: 3, targets: ['Mosquitoes'] }, { productId: 'm2' }] });
     expect((await preview(say({ tank_gallons: 0 }))).missing).toContain('how many gallons were sprayed');
@@ -516,7 +516,7 @@ describe('rodent trapping and mosquito visits', () => {
     mosquito({ mix });
     const dunk = { name: 'dunk', amount: 2, unit: 'each' };
     expect((await preview(say({ tank_gallons: 3, products: [dunk] }))).missing).toEqual(['which product was sprayed, and how much of it']);
-    const body = await bodyOf({ tank_gallons: 3, products: [dunk, { name: 'Polyzone', amount: 3, unit: 'fl oz' }] });
+    const body = await bodyOf({ tank_gallons: 3, products: [dunk, { name: 'Adjourn', amount: 3, unit: 'fl oz' }] });
     expect(body.products.map((p) => [p.productId, p.totalAmount])).toEqual([['m3', 2], ['m1', 3]]);
   });
 

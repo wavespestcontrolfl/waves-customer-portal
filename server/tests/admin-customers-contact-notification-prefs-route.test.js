@@ -232,8 +232,8 @@ describe('PUT /:id/contacts/:slot/tenant-reports', () => {
     expect(mockState.customer.service_preferences).toBeUndefined();
   });
 
-  test('is the office\'s alone', () => {
+  test('is for the office, and a technician whose customer it is', () => {
     const layer = router.stack.find((e) => e.route?.path === '/:id/contacts/:slot/tenant-reports');
-    expect(layer.route.stack.map((s) => s.handle)).toContain(require('../middleware/admin-auth').requireAdmin);
+    expect(layer.route.stack.map((s) => s.handle)).toContain(require('../services/technician-visit-scope').ownCustomerOnly);
   });
 });

@@ -107,8 +107,8 @@ test('large patch has no amount in January, whose lines name no water, and has o
   expect(uses(await card('Feb'), 'Large patch')[0]).toMatchObject({ held: false, rate: { low: 0.5, high: 0.7, unit: 'oz', gal: 2 } });
 });
 
-test('the weed mix is Celsius alone in February and summer, and Blindside is there only when the program has it', async () => {
-  expect((await card('Jan')).weeds).toMatchObject({ alone: false, mix: [{ rate: { low: 0.085, unit: 'oz' } }, { rate: { low: 0.028, unit: 'oz' } }, { rate: { percent: 0.25 } }], blindside: { rate: { low: 0.149, unit: 'oz' } } });
+test('the weed mix is Celsius alone in February and summer, Certainty waits for sedge in the other months, and Blindside is there only when the program has it', async () => {
+  expect((await card('Jan')).weeds).toMatchObject({ alone: false, mix: [{ rate: { low: 0.085, unit: 'oz' } }, { rate: { percent: 0.25 } }, { rate: { low: 0.028, unit: 'oz' }, addOn: true, when: 'Only if you see sedge, kyllinga or crowfootgrass' }], blindside: { rate: { low: 0.149, unit: 'oz' } } });
   expect((await card('Feb')).weeds).toMatchObject({ alone: true, how: ['Light spots only, the lawn is greening up', 'In the morning'], blindside: null });
   expect((await card('Jul')).weeds).toMatchObject({ alone: true, how: ['In the morning', 'Watered lawns only'] });
   expect((await card('Apr')).weeds).toBeNull();
@@ -149,7 +149,7 @@ test('a visit that cannot be read still has the month\'s card', async () => {
 
 test('a stop\'s card is made from its own plan lines, and only for its lawn program', async () => {
   const lawn = { isAddon: false, procedure: { programKey: 'st_augustine', visitMonth: 'Feb' }, lines: [
-    { role: 'base', raw: 'LESCO 24-0-11 with PolyPlus OPTI — 2.1 lb per 1,000 sq ft (0.5 lb N), spreader', product: { name: 'Swapped bag' } },
+    { role: 'base', raw: 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag — 2.1 lb per 1,000 sq ft (0.5 lb N), spreader', product: { name: 'Swapped bag' } },
     { role: 'conditional', raw: split(step('st_augustine', 'Feb').secondary)[0], product: { name: 'Celsius WG' } },
     { role: 'base', bermudaStep: true, raw: 'Fixture removal — 1 fl oz per 1,000 sq ft', product: { name: 'Fixture removal' } }] };
   const pest = { isAddon: true, procedure: { programKey: 'pest', visitMonth: null }, lines: [] };
@@ -172,4 +172,13 @@ test('a plan with a bag in a hose month has both steps and both sets of equipmen
 
 test('any other SOP stays as it is', async () => {
   for (const sop of [{ available: true, service: { programKey: 'pest', month: null } }, { available: false }, null]) expect(await withLawnCard(sop, null)).toBe(sop);
+});
+
+test('the chinch bug check is one spot with no can and no count, with pictures of the bug, its young and the look-alike (owner 2026-12-31)', async () => {
+  const { chinch } = await card('Jun');
+  expect(chinch.steps.join(' ')).toContain('hose or the truck');
+  expect(chinch.steps.join(' ')).not.toMatch(/\b(?:can|count|4 spots)\b/i);
+  expect(chinch.photos.map(({ id }) => id)).toEqual(['chinch-bug-2', 'chinch-bug-4', 'chinch-bug-1', 'chinch-bug-3']);
+  expect(chinch.bigEyed).toHaveLength(1);
+  expect((await card('Jan')).chinch).toBeNull();
 });

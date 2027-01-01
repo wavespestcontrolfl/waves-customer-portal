@@ -8,6 +8,7 @@
  * copied Zelle sentence from the live Zelle facts); an older prompt's reply that mentions Zelle takes the staff-contact path
  * (outgoingAmountsStale with trustOwedAmounts).
  */
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false'; // as live: the hold for a person has its own tests
 jest.mock('../models/db', () => {
   const db = jest.fn((table) => db.trx(table));
   db.transaction = jest.fn(async (work) => work(db.trx));

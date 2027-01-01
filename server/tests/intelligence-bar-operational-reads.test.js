@@ -144,6 +144,20 @@ test('call drill-down returns transcript continuation rather than only the greet
   expect(db.__queries[0].sql).not.toContain('"call_log"."created_at" >=');
 });
 
+test('one call shows its open Needs Review cards, and a list of calls does not look them up', async () => {
+  const card = { id: 'card-1', category: 'address_review', severity: 'blocking', reason_code: 'address_review', status: 'open', summary: 'Check the address', updated_at: '2026-12-30T12:00:00.000Z' };
+  db.__queries.length = 0;
+  db.__rows = q => (q.sql.includes('from "triage_items"') ? [card] : [{ id: 'call-1', transcription: 'hello' }]);
+  const one = await executeCommsTool('get_call_log', { call_id: '00000000-0000-0000-0000-000000000001' });
+  expect(one.calls[0].review_cards).toEqual([card]);
+  const cardQuery = db.__queries.find(q => q.sql.includes('from "triage_items"'));
+  expect(cardQuery.bindings).toEqual(expect.arrayContaining(['00000000-0000-0000-0000-000000000001', 'open', 'in_progress']));
+  db.__queries.length = 0;
+  const list = await executeCommsTool('get_call_log', { days_back: 1 });
+  expect(list.calls[0].review_cards).toBeUndefined();
+  expect(db.__queries.some(q => q.sql.includes('from "triage_items"'))).toBe(false);
+});
+
 test('customer detail exposes saved rentals, linked profiles, units, and coverage', async () => {
   db.__rows = q => {
     if (q.sql.includes('from "customer_properties"')) return [{ id: 'rental', address_line1: '200 Test Street' }];

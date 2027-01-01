@@ -49,7 +49,7 @@ const {
   splitRepackMoves,
 } = require('./nightly-audit-phase1');
 const { summarizeJoins, formatJoinLine, splitJoinNote, buildJoinFailureIssues } = require('./same-home-audit');
-const { loadSharedHours, loadSplitDays, buildSharedHourIssues, pairsTextSection, pairsHtmlSection } = require('./schedule-pairs-audit');
+const { loadSharedHours, loadSplitDays, pairsTextSection, pairsHtmlSection } = require('./schedule-pairs-audit');
 const { loadSkipReasons, formatSkipLine, logSkipReasons } = require('./skip-reasons-audit');
 const { loadStayReasons, formatStayLine, logStayReasons, runPlannerPreview, formatPlannerLine } = require('./stay-reasons-audit');
 const { loadMovePayoff, formatPayoffLine, logMovePayoff } = require('./move-payoff-audit');
@@ -909,7 +909,7 @@ function buildIssuesList(data) {
     ...buildDoubleMoveIssues([...(data.moves || []), ...(data.repackMoves || [])], data.dayReplan),
     ...buildProtectedMoveIssues(data.protectedMoves),
     ...buildFailureIssues(data.failures), ...smsIssues,
-    ...overlapIssues, ...buildSharedHourIssues(data.sharedHours), ...buildSplitIssues(data.splitVisits, data.dayReplan?.joins), ...buildJoinFailureIssues(data.dayReplan?.joins), ...buildRainIssues(data.rainBlocks),
+    ...overlapIssues, ...buildSplitIssues(data.splitVisits, data.dayReplan?.joins), ...buildJoinFailureIssues(data.dayReplan?.joins), ...buildRainIssues(data.rainBlocks),
     ...buildUnsureHoldIssues(data.proofreaderHolds),
   ];
 }

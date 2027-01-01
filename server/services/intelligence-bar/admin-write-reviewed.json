@@ -297,12 +297,13 @@
         }
       },
       "required": [],
-      "reviewed": "Handler read end to end (admin-customers.js PUT /:id/notification-prefs) with adminNotificationPrefsDbUpdates, createDefaultCustomerRows (inserts the default property_preferences and notification_prefs rows only when missing, marketing flags NULL), lockAssignedCustomerEmails (advisory lock keys for the emails in the update; the allow-list carries none) and noteHolderSetNotifyPrimary (stamps caller_choice_at on the customer's recipient_optin row): one transaction, UPDATE of notification_prefs. Nothing is sent. The bar refuses a customer with no saved notification_prefs row: the handler would first seed the default rows (confirmations, reminders, en-route and completed texts, payment confirmations), a far larger change than the card could show. It also refuses appointmentNotifyPrimary (even to its current value) while the customer's recipient_optin row has caller_demoted_at set and caller_choice_at unset, because noteHolderSetNotifyPrimary would then stamp the office's choice (a change in who gets visit texts the card cannot show). billingEmail and billingContactName are left off the allow-list: they change who receives invoices. Re-reviewed 2026-10-30 (Customers audit C12): the transaction now first locks the customers row WHERE deleted_at IS NULL and answers 404 for a missing or archived id before any default row is seeded; writes, signals and unresolved callees are unchanged.",
+      "reviewed": "Handler read end to end (admin-customers.js PUT /:id/notification-prefs) with adminNotificationPrefsDbUpdates, createDefaultCustomerRows (inserts the default property_preferences and notification_prefs rows only when missing, marketing flags NULL), lockAssignedCustomerEmails (advisory lock keys for the emails in the update; the allow-list carries none) and noteHolderSetNotifyPrimary (stamps caller_choice_at on the customer's recipient_optin row): one transaction, UPDATE of notification_prefs. Nothing is sent. The bar refuses a customer with no saved notification_prefs row: the handler would first seed the default rows (confirmations, reminders, en-route and completed texts, payment confirmations), a far larger change than the card could show. It also refuses appointmentNotifyPrimary (even to its current value) while the customer's recipient_optin row has caller_demoted_at set and caller_choice_at unset, because noteHolderSetNotifyPrimary would then stamp the office's choice (a change in who gets visit texts the card cannot show). billingEmail and billingContactName are left off the allow-list: they change who receives invoices. Re-reviewed 2026-10-30 (Customers audit C12): the transaction now first locks the customers row WHERE deleted_at IS NULL and answers 404 for a missing or archived id before any default row is seeded; writes, signals and unresolved callees are unchanged. Re-reviewed 2026-12-30 (technicians, for a customer on their route): the route guard is ownCustomerOnly and the customers row lock is now taken by lockOwnCustomer, which for an admin is the same SELECT ... FOR UPDATE WHERE deleted_at IS NULL and nothing more; for a technician it also selects their visit with a lock. The answer to a technician carries six routing fields. Tables written, and what an owner's edit does, are unchanged. The guard passes an admin at once and, for a technician, also selects the customer so an archived one is 404. A technician's save keeps only the five routing fields (routingOnly). The technician's visit lock is noWait (visitBusy maps a held visit to a 409).Re-read 2026-12-30: a comment-free change in the same file (home preferences for technicians); this write is unchanged.",
       "reason": "Flips one customer's text and report preference flags. The handler only updates notification_prefs; a customer with no saved row is refused by the bar (the handler would seed the defaults first). It sends no confirmation and no text. Marketing flags and the billing recipient are not on the list.",
       "noSend": "Changes which texts and reports this customer gets later. Nothing is sent now, and no opt-in or opt-out message goes out.",
       "waive": {
         "effect_call:lockAssignedCustomerEmails": "Takes advisory lock keys for any email columns in the update; the allow-list carries no email field, so it locks nothing. It reads and writes no row and sends nothing.",
-        "effect_call:noteHolderSetNotifyPrimary": "One UPDATE of recipient_optin.caller_choice_at for the customer when a caller was demoted; it records the choice and sends nothing."
+        "effect_call:noteHolderSetNotifyPrimary": "One UPDATE of recipient_optin.caller_choice_at for the customer when a caller was demoted; it records the choice and sends nothing.",
+        "effect_call:lockOwnCustomer": "Locks the customer's row (and a technician's visit row) with SELECT ... FOR UPDATE for the length of the save; it writes and sends nothing."
       },
       "writes": [
         "notification_prefs",
@@ -310,8 +311,11 @@
         "recipient_optin"
       ],
       "signals": [
+        "credential_table:customers",
+        "credential_table:scheduled_services",
         "effect_call:createDefaultCustomerRows",
         "effect_call:lockAssignedCustomerEmails",
+        "effect_call:lockOwnCustomer",
         "effect_call:noteHolderSetNotifyPrimary",
         "write:insert",
         "write:onConflict",
@@ -327,9 +331,12 @@
         "services/customer-default-rows.js#dbc.insert",
         "services/customer-default-rows.js#dbc.onConflict",
         "services/recipient-optin.js#<dynamic>",
-        "services/recipient-optin.js#update"
+        "services/recipient-optin.js#update",
+        "services/technician-visit-scope.js#technicianCurrentVisitFilter.forUpdate",
+        "services/technician-visit-scope.js#technicianCurrentVisitFilter.noWait",
+        "services/technician-visit-scope.js#trx.forUpdate"
       ],
-      "hash": "6efe3ea3a5114105f171abf0820c933c"
+      "hash": "51c7b53f9638287d525454e3bfd1d430"
     },
     {
       "method": "PATCH",
@@ -349,7 +356,7 @@
       "required": [
         "notes"
       ],
-      "reviewed": "Handler read end to end (admin-dispatch.js PATCH /:serviceId/note) with lockOwnedLiveVisit (technician-visit-scope.js): one transaction, locks the visit row (an admin is unscoped), one UPDATE of scheduled_services (notes, updated_at). The note is capped at 2000 characters by the handler. No status change, reminder, confirmation or text is in the chain. Re-reviewed 2026-11-27 (PR 1A tech isolation): lockOwnedLiveVisit in technician-visit-scope.js now also restricts technician note writes to live visits within the technician's active access window; admin callers stay unscoped, writes/signals/unresolved are identical, and no message or money table is touched. Re-reviewed 2026-12-19 (PR #9738): added optional baseNotes optimistic concurrency guard refusing stale writes with 409 CONFLICT when scheduled_services.notes changed under the FOR UPDATE lock; writes, signals, and unresolved callees are identical. Re-reviewed 2026-12-23 (#10703): the file's import line lost adminOnlyFields, which this handler never used; writes, signals and unresolved callees are identical.",
+      "reviewed": "Handler read end to end (admin-dispatch.js PATCH /:serviceId/note) with lockOwnedLiveVisit (technician-visit-scope.js): one transaction, locks the visit row (an admin is unscoped), one UPDATE of scheduled_services (notes, updated_at). The note is capped at 2000 characters by the handler. No status change, reminder, confirmation or text is in the chain. Re-reviewed 2026-11-27 (PR 1A tech isolation): lockOwnedLiveVisit in technician-visit-scope.js now also restricts technician note writes to live visits within the technician's active access window; admin callers stay unscoped, writes/signals/unresolved are identical, and no message or money table is touched. Re-reviewed 2026-12-19 (PR #9738): added optional baseNotes optimistic concurrency guard refusing stale writes with 409 CONFLICT when scheduled_services.notes changed under the FOR UPDATE lock; writes, signals, and unresolved callees are identical. Re-reviewed 2026-12-23 (#10703): the file's import line lost adminOnlyFields, which this handler never used; writes, signals and unresolved callees are identical. Re-reviewed 2026-12-30 (#12355): readAllCustomerAccessCodeSources in property-preferences-store.js, which the note check reads for a technician, now builds its list in codeSourcesFromRows; the same two reads and the same answer, and writes, signals and unresolved callees are identical. Re-reviewed 2026-12-30 (#12364): the shared :serviceId check for technicians lets POST /:serviceId/cancel-together, sent again, reach an already cancelled visit as PUT /:serviceId/status already could; this route matches neither path, and writes, signals and unresolved callees are identical.",
       "reason": "Saves the staff-facing note on one appointment, as the Schedule screen's note box does. The handler writes only scheduled_services.notes and updated_at.",
       "noSend": "Saves the staff note on one visit. The visit's date, time, status and price are not touched, and no reminder or text is sent.",
       "writes": [
@@ -367,7 +374,7 @@
         "routes/admin-dispatch.js#trx.update",
         "services/technician-visit-scope.js#trx.forUpdate"
       ],
-      "hash": "f8de871f6190509fe1c37d12e567d67b"
+      "hash": "ec434066c69a6ef2b5e558525bd12ec4"
     },
     {
       "method": "PUT",

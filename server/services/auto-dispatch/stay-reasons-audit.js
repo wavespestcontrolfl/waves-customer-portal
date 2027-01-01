@@ -35,6 +35,7 @@ const STAY_TEXT = {
   MAX_CHANGES_REACHED: 'the nightly move limit was reached',
   SUNDAY_CAP_REACHED: 'the Sunday move limit was reached',
   DRY_RUN_RECOMMENDATION: 'would move, but moving is off',
+  ROUTE_ORDER_CHANGED: 'kept in place, because the final route check refused the new time',
   ERROR: 'the move failed',
 };
 const stayText = (code) => STAY_TEXT[code] || REASON_TEXT[code] || reasonText(code);

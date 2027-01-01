@@ -2,7 +2,7 @@
  * Auto-Dispatch orchestrator.
  *
  * Daily (or manually triggered) pass over FUTURE scheduled_services eligible
- * under the active guard mode (flex: 25h / told-time freeze + ±5/±6/±7d band;
+ * under the active guard mode (flex: 25h / told-time freeze + the plan's own band;
  * tiers: days-out ladder; legacy: flat lock window; covering recurring visits,
  * a plan's first visit, and one-time visits — excluding only booster-month
  * rows). For each eligible visit it scores the current placement against
@@ -25,7 +25,6 @@ const {
 } = require('./eligibility');
 const { getCustomerSchedulingPreferences } = require('./preferences');
 const { findValidCandidateSlots, SCORE_CAP } = require('./candidate-slots');
-const southDayKept = require('./south-day-kept');
 const { resolveGeo } = require('./geo');
 const { scoreAppointmentPlacement } = require('./scoring');
 const {
@@ -269,20 +268,7 @@ function noSlotReason(drops, skipped) {
   if (skipped) return skipped;
   const prefDropped = !!drops && (drops.preferred_day > 0 || drops.preferred_time > 0);
   if (prefDropped) return { code: 'NO_SLOT_MATCHING_PREFERENCE', description: 'No candidate slot honored the customer\'s explicit day/time preference' };
-  return southKept(drops)
-    ? { code: southDayKept.CODE, description: `No candidate slot left: ${drops.south_day_kept} slot(s) on dates that hold a far-south stop were not offered (a visit outside the far-south zones stays off those days)` }
-    : { code: 'NO_VALID_SLOT', description: 'No valid candidate slot found' };
-}
-
-// Slots the far-south day rule (south-day-kept.js) kept out of this evaluation's candidates.
-const southKept = (drops) => !!drops && drops.south_day_kept > 0;
-
-// A no-move reason with the far-south day rule's part named: the code stays, since a score or drive reason
-// still says why the best remaining date did not win.
-function withSouthNote(reason, drops) {
-  return southKept(drops)
-    ? { ...reason, reason_description: `${reason.reason_description}; ${drops.south_day_kept} slot(s) on far-south days were not offered (${southDayKept.CODE})` }
-    : reason;
+  return { code: 'NO_VALID_SLOT', description: 'No valid candidate slot found' };
 }
 
 // A flex visit whose window collapsed for a stale anchor and found no same-day
@@ -506,8 +492,6 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
   } = buildPlacementAudit({
     current, currentScore, candidate: best, candidateScore: ranked.bestScore, service, prefs, lockBoundary, ctx, threshold,
   });
-  // Far-south day rule: the audit row names the slots it kept out, move or not (south-day-kept.js).
-  if (southKept(drops)) constraints.south_day_kept = drops.south_day_kept;
   Object.assign(constraints, minutesRuleNote({
     service, current, currentScore, cand: ranked.qualifies ? best : null, candScore: ranked.bestScore, threshold, config,
   }));
@@ -527,7 +511,7 @@ async function evaluatePlacement(service, prefs, ctx, config, lockBoundary) {
 
   if (!ranked.qualifies) {
     return {
-      kind: 'no_change', ...withSouthNote(noMoveReason(ranked, improvement, threshold, routeMetrics, config), drops), conflict: current.conflict || null, current, pairProtected: ranked.pairProtected === true, audit: auditCtx,
+      kind: 'no_change', ...noMoveReason(ranked, improvement, threshold, routeMetrics, config), conflict: current.conflict || null, current, pairProtected: ranked.pairProtected === true, audit: auditCtx,
     };
   }
   return {
@@ -898,7 +882,7 @@ function frozenReminderLabel() {
 // Bulk per-run guard context for the active mode. ROUTE-TIERS needs the
 // reminder freeze (its 24.25h band) + drift-anchor evidence; FLEX-TIER needs
 // the reminder freeze (its own, tighter 25h band) + the SAME drift-anchor
-// evidence (its ±5, ±6 or ±7 days are measured from the durable original date too) +
+// evidence (its days are measured from the durable original date too) +
 // each visit's series neighbors. Both FAIL CLOSED: a failed read must
 // freeze/guard-unknown every visit rather than move without the check.
 // Pulled out of runAutoDispatch to keep its complexity budget (see
@@ -914,7 +898,7 @@ async function loadGuardContext(guardMode, services, nowDate) {
   // ALL ids, not just change_count>0 — the durable move records (not the
   // best-effort stamp) decide whether a visit has spent drift budget.
   const anchorMap = await routeTiers.loadAnchorMap(db, ids);
-  const neighborMap = guardMode === 'flex' ? await flexTier.loadSeriesNeighbors(db, services, { withRadius: true }) : null;
+  const neighborMap = guardMode === 'flex' ? await flexTier.loadSeriesNeighbors(db, services) : null;
   const degraded = (reminderFreeze && reminderFreeze.failed)
     || anchorMap === null
     || (guardMode === 'flex' && neighborMap === null);
@@ -964,8 +948,8 @@ function staleAnchorMeta(window, origDate, anchor, radius = flexTier.FLEX_TIER_R
 // reminder row at all is invisible to that check, and the flex ctx skips
 // eligibility.js's days-out lock entirely, so the 25h cutoff is ALSO
 // enforced directly from the visit's own canonical arrival (Codex pre-push
-// P1; an unreadable arrival throws, and the run records it). The ±5-day (±6 for a
-// 2-month plan, ±7 for 3 months or longer) window is anchored to the durable original date (route-tiers'
+// P1; an unreadable arrival throws, and the run records it). The plan's
+// window (flex-tier.js PLAN_MOVE_RULES) is anchored to the durable original date (route-tiers'
 // resolveAnchor), so it is never reset by an earlier move. A null neighbor
 // map is a failed read — skip.degraded, so the caller folds it into the
 // run's health (Codex #4995 r6 P2); a visit merely missing from the map is
@@ -982,10 +966,10 @@ async function flexWindowFor(service, {
   const neighbors = neighborMap.get(service.id);
   if (!neighbors) return skip('SERIES_NEIGHBORS_UNKNOWN', 'Visit missing from its own series read — no move (fail closed)');
   if (!anchor) return skip('DRIFT_ANCHOR_UNKNOWN', 'Recurrence anchor could not be derived — no move (fail closed)');
-  // The band is this visit's own (±7 for a plan of 3 months or longer, ±6 for 2 months, when its nearest live sibling is 56 days away or more, else ±5),
+  // The band is this visit's own plan's (flex-tier.js PLAN_MOVE_RULES),
   // from the pattern THIS series read saw (`neighbors.radiusDays`), never the pass-1 snapshot: the pass-2 recheck
   // must rank moves by the band the move transaction will enforce (apply.js assertFlexWindows reads the same fact).
-  const radius = flexTier.flexBandRadius({ radiusDays: neighbors.radiusDays, neighbors });
+  const radius = neighbors.radiusDays;
   const window = flexTier.flexTierMoveWindow({
     origDate: service.scheduled_date, anchorDate: anchor, today, neighbors, radiusDays: radius,
   });
@@ -1070,7 +1054,7 @@ async function recheckDayMoveWindow(guardMode, service, meta, nowDate) {
   const todayNow = etDateString(nowDate);
   if (guardMode === 'flex') {
     return flexWindowFor(service, {
-      neighborMap: await flexTier.loadSeriesNeighbors(db, [service], { withRadius: true }), anchor: meta && meta.anchor, today: todayNow, nowDate,
+      neighborMap: await flexTier.loadSeriesNeighbors(db, [service]), anchor: meta && meta.anchor, today: todayNow, nowDate,
     });
   }
   const daysOutNow = routeTiers.daysBetween(todayNow, toDateStr(service.scheduled_date));
@@ -1174,7 +1158,7 @@ async function recheckMoveLimit(pm, run) {
 }
 
 function actionableSourceConflict(current) {
-  return current?.conflict && current.conflict.alertOnly !== true ? current.conflict : null;
+  return current?.conflict || null;
 }
 
 function groupPreviewConfig(evalResult, config, prefs, lockBoundary) {
@@ -1476,8 +1460,6 @@ async function evaluateServiceForRun(service, run) {
     lookaheadDays: config.lookaheadDays,
     dateToleranceDays: config.dateToleranceDays,
     capabilityFor: run.capabilityFor,
-    // Far-south stop dates, read once per run (south-day-kept.js).
-    southDays: run.southDays,
     // GATE_TECH_START_POINTS: the run's technician start points, read once
     // per technician (candidate-slots.js loadStartPoints); unused gate off.
     startPoints: run.startPoints,
@@ -1796,7 +1778,6 @@ async function applyPlannedMove(pm, run, attempt) {
     }),
   });
   totals.changed += result.movedCount || 1;
-  run.southDays.invalidate(); // a move changed which dates hold a far-south stop; the next re-evaluation reads them again
   // A SLOT_TAKEN fallback (Codex pre-push P1) can land on a DIFFERENT
   // candidate than `fresh.best` — re-derive the audit from whichever one
   // `result.applied` says actually moved, never the first-tried placement.
@@ -1825,7 +1806,6 @@ async function applyPlannedMove(pm, run, attempt) {
 async function recordApplyFailure(pm, fresh, applyErr, run) {
   run.totals.failed++;
   run.totals.changed += applyErr.movedCount || 0;
-  if (applyErr.movedCount > 0) run.southDays.invalidate();
   // A partial grouped move onto a Sunday still put rows there.
   if (applyErr.movedCount > 0) run.sundays.note(pm.service, applyErr.lastAttempted || (fresh && fresh.best));
   const failedMembers = Array.isArray(applyErr.failedMembers) ? applyErr.failedMembers : [];
@@ -1844,13 +1824,20 @@ async function preferencesChanged(pm, conn = db) {
   return moveCheck.preferencesPrint(now) !== moveCheck.preferencesPrint(pm.prefs);
 }
 
+// The save's own route check refused the new time: the write rolled back and the visit stays, so the run did not fail
+// (owner 2027-01-01). A grouped visit that moved in part is still a failure.
+function routeCheckRefusal(err) {
+  if (!err || err.code !== 'ROUTE_ORDER_CHANGED' || err.movedCount) return null;
+  return { reason_code: err.code, reason_description: `Kept in place: ${err.message}` };
+}
+
 // A move that the write refused for an ordinary reason, not a failure: the one
 // approved slot was taken (a proofread move has no fallback slot), the visit
 // changed while the model read, a technician's start address changed after
 // the move was scored, or the keep-technician rule would be broken. Nothing
 // moved; the next run tries again.
 function ordinaryRefusal(attempt, err) {
-  return moveCheck.approvedSlotTaken(attempt.checked, err) || startPointRefusal(err) || techChangeRefusal(err);
+  return moveCheck.approvedSlotTaken(attempt.checked, err) || startPointRefusal(err) || techChangeRefusal(err) || routeCheckRefusal(err);
 }
 
 async function logOrdinaryRefusal(pm, attempt, run, reason) {
@@ -2116,7 +2103,6 @@ async function commitAtomicPair({ entryA, evalA, checkedA, entryB, evalB, checke
   }
   const { resultA, resultB } = applied;
   totals.changed += (resultA.movedCount || 1) + (resultB.movedCount || 1);
-  run.southDays.invalidate();
   run.claimedPairIds.add(String(entryA.service.id));
   run.claimedPairIds.add(String(entryB.service.id));
   if (resultA.postCommitError || resultB.postCommitError) run.guardReadDegraded = true;
@@ -2270,7 +2256,6 @@ async function commitAtomicSwap({ entryA, evalA, checkedA, entryB, evalB, checke
   }
   const { resultA, resultB } = applied;
   totals.changed += (resultA.movedCount || 1) + (resultB.movedCount || 1);
-  run.southDays.invalidate();
   run.sundays.note(entryA.service, evalA.best);
   run.sundays.note(entryB.service, evalB.best);
   run.claimedPairIds.add(String(entryA.service.id));
@@ -2394,7 +2379,6 @@ async function commitFullDayRepack({ entry, evalResult, checked, candidate, env,
   }
   const { result } = applied;
   totals.changed += result.movedCount || 1;
-  run.southDays.invalidate();
   run.sundays.note(entry.service, evalResult.best);
   run.claimedPairIds.add(String(entry.service.id));
   if (result.postCommitError) run.guardReadDegraded = true;
@@ -2498,7 +2482,6 @@ async function runAutoDispatch(opts = {}) {
     runId,
     config,
     startPoints: new Map(),
-    southDays: new southDayKept.SouthDays(), // far-south stop dates for the run (south-day-kept.js)
     guardMode: config.guardMode,
     nowDate,
     today,

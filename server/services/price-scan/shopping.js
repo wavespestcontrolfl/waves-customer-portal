@@ -13,8 +13,8 @@ const { packToken, basisOf, isSameProduct } = require('./extract');
 const { rankCandidates } = require('./compare');
 const { keepPrices } = require('./keep-prices');
 const { markAsked, keepNewPrices } = require('./new-products');
+const { GOOGLE: STORE } = require('./google-sellers');
 
-const STORE = 'Google Shopping';
 const MAX_SEARCHES = 240;
 const TASKS_A_CALL = 100;
 const KEPT_A_PRODUCT = 5;

@@ -25,15 +25,7 @@ const { buildSubscriberQuery, excludeGloballySuppressed, excludeArchivedCustomer
 const db = require('../models/db');
 const publicRouter = require('../routes/public-newsletter');
 const sendgridWebhook = require('../routes/webhooks-sendgrid');
-const {
-  lockEventFactsFromDb,
-  markdownToHtml,
-  sanitizeProseFields,
-  safeUrl,
-  assembleWeeklyNewsletter,
-} = require('../services/newsletter-draft');
 const { findHallucinatedClaims, validateNewsletterDraft } = require('../services/newsletter-validator');
-const { preflightDigest } = require('../services/newsletter-autopilot');
 const { computeSendRates } = require('../services/newsletter-analytics');
 const { gbpFallbackByLocation, normalizeGbpByLocation } = require('../services/content-scheduler');
 const { normalizeEventTitle, findDuplicateClusters, rewriteCalendarEventIds } = require('../services/event-duplicates');
@@ -53,15 +45,12 @@ const {
   getNewsletterWeekOf,
   defaultTargetSendAt,
   isFlagshipTargetForWeek,
-  getNewsletterDraftWindowStart,
   isFlagshipScheduledTime,
   isFlagshipDeliveryWindow,
   isCurrentFlagshipTarget,
   cityToZone,
-  weekLockKey,
 } = require('../services/event-freshness');
 const { WAVES_LOCATIONS } = require('../config/locations');
-const { getFlagshipType } = require('../config/newsletter-types');
 const { EMAIL_RE, escapeHtml } = publicRouter;
 const {
   computeNewsletterEventUpdates,
@@ -487,8 +476,6 @@ describe('newsletter Thursday cadence helpers', () => {
     expect(getActiveNewsletterIssueDay(new Date('2026-07-26T16:00:00Z'))).toBe('2026-07-23'); // Sunday
     expect(getActiveNewsletterIssueDay(new Date('2026-07-27T16:00:00Z'))).toBe('2026-07-30'); // Monday: window over
     expect(getActiveNewsletterIssueDay(new Date('2026-07-28T16:00:00Z'))).toBe('2026-07-30'); // Tuesday
-    // the Wednesday draft window opens at 00:00 ET the day before the issue
-    expect(getNewsletterDraftWindowStart('2026-07-23').toISOString()).toBe('2026-07-22T04:00:00.000Z');
   });
 
   test('the event window is Thursday 00:00 through Sunday 23:59:59 ET, across the November DST change', () => {
@@ -528,30 +515,6 @@ describe('newsletter Thursday cadence helpers', () => {
     expect(isFlagshipDeliveryWindow('2026-07-16T10:15:00.000Z')).toBe(false);
     expect(isFlagshipDeliveryWindow('2026-07-15T10:00:00.000Z')).toBe(false);
     expect(isFlagshipDeliveryWindow('2026-07-14T10:00:00.000Z')).toBe(false); // the old Tuesday slot
-  });
-});
-
-describe('event weekLockKey — per-week advisory-lock key', () => {
-  test('distinct weeks produce distinct keys (the old per-year-collision bug)', () => {
-    const k1 = weekLockKey('2026-05-28');
-    const k2 = weekLockKey('2026-06-04');
-    const k3 = weekLockKey('2026-01-01');
-    expect(k1).not.toBe(k2);
-    expect(k1).not.toBe(k3);
-    expect(k2).not.toBe(k3);
-  });
-
-  test('same week is stable (autopilot + draft-from-plan derive the same key)', () => {
-    expect(weekLockKey('2026-05-28')).toBe(weekLockKey('2026-05-28'));
-  });
-
-  test('always a non-negative signed-int4 (valid pg advisory-lock key)', () => {
-    for (const w of ['2026-05-28', '2025-12-31', '2027-03-10', '', null]) {
-      const k = weekLockKey(w);
-      expect(Number.isInteger(k)).toBe(true);
-      expect(k).toBeGreaterThanOrEqual(0);
-      expect(k).toBeLessThan(2147483647);
-    }
   });
 });
 
@@ -1486,75 +1449,6 @@ describe('email template send history webhook updates', () => {
 // shape so a regression here can't silently let AI-fabricated dates or
 // admission strings reach a customer's inbox.
 
-describe('newsletter Beehiiv-parity render devices', () => {
-  const { clockEmojiFor, displayCity, formatLockedLocation, linkifyFirst } = require('../services/newsletter-draft');
-
-  test('clockEmojiFor matches the ET start hour, with half-hour faces', () => {
-    expect(clockEmojiFor(new Date('2026-06-12T20:00:00-04:00'))).toBe('🕗'); // 8:00 PM
-    expect(clockEmojiFor(new Date('2026-06-12T19:30:00-04:00'))).toBe('🕢'); // 7:30 PM
-    expect(clockEmojiFor(new Date('2026-06-13T11:00:00-04:00'))).toBe('🕚'); // 11:00 AM
-    expect(clockEmojiFor(new Date('2026-06-13T09:50:00-04:00'))).toBe('🕙'); // 9:50 → rounds to 10
-  });
-
-  test('displayCity humanizes stored slugs', () => {
-    expect(displayCity('anna-maria')).toBe('Anna Maria');
-    expect(displayCity('north port')).toBe('North Port');
-    expect(displayCity(null)).toBeNull();
-  });
-
-  test('formatLockedLocation never duplicates a city already embedded in the venue string', () => {
-    expect(formatLockedLocation({
-      venue_name: 'Izzy\'s Place, 12012 Cortez Rd W, Cortez, FL, 34215',
-      city: 'cortez',
-    })).toBe('Izzy\'s Place, 12012 Cortez Rd W, Cortez, FL, 34215');
-    expect(formatLockedLocation({ venue_name: 'Riverwalk Pavilion', city: 'Bradenton' }))
-      .toBe('Riverwalk Pavilion, Bradenton');
-    expect(formatLockedLocation({ venue_name: null, city: 'anna-maria' })).toBe('Anna Maria');
-  });
-
-  test('address survives when the venue only shares a number ("Studio 131" vs "131 N Orange Ave")', () => {
-    const { lockEventFactsFromDb } = require('../services/newsletter-draft');
-    const { locked } = lockEventFactsFromDb(
-      [{ eventId: '33333333-3333-3333-3333-333333333333', title: 'x' }],
-      [{
-        id: '33333333-3333-3333-3333-333333333333',
-        title: 'Show',
-        start_at: new Date('2026-06-13T00:00:00Z'),
-        venue_name: 'Studio 131',
-        venue_address: '131 N Orange Ave, Sarasota, FL',
-        city: 'Sarasota',
-        event_url: 'https://example.com',
-        image_url: null,
-      }],
-    );
-    expect(locked[0].address).toBe('131 N Orange Ave, Sarasota, FL');
-    // …but a venue string that embeds the real street IS treated as covering it
-    const { locked: covered } = lockEventFactsFromDb(
-      [{ eventId: '33333333-3333-3333-3333-333333333333', title: 'x' }],
-      [{
-        id: '33333333-3333-3333-3333-333333333333',
-        title: 'Show',
-        start_at: new Date('2026-06-13T00:00:00Z'),
-        venue_name: 'Izzy\'s Place, 12012 Cortez Rd W, Cortez, FL, 34215',
-        venue_address: '12012 Cortez Rd W, Cortez, FL 34215',
-        city: 'cortez',
-        event_url: 'https://example.com',
-        image_url: null,
-      }],
-    );
-    expect(covered[0].address).toBeNull();
-  });
-
-  test('linkifyFirst links only the first case-insensitive occurrence; no match leaves html untouched', () => {
-    const html = 'Go see <strong>the show</strong> — Bradenton Blues is back. bradenton blues forever.';
-    const out = linkifyFirst(html, 'Bradenton Blues', 'https://example.com/blues');
-    expect(out).toContain('<a href="https://example.com/blues"');
-    expect(out.match(/<a /g)).toHaveLength(1);
-    expect(out.indexOf('<a ')).toBeLessThan(out.indexOf('forever'));
-    expect(linkifyFirst(html, 'Sarasota Symphony', 'https://x.co')).toBe(html);
-  });
-});
-
 describe('DB-locked prices vs the hallucinated-claim scan', () => {
   const { findHallucinatedClaims } = require('../services/newsletter-validator');
 
@@ -1586,6 +1480,14 @@ describe('DB-locked prices vs the hallucinated-claim scan', () => {
     expect(findHallucinatedClaims('<p>Win $25 cash at the raffle!</p>', ['$25'])).toEqual(
       expect.arrayContaining([expect.stringContaining('dollar amount in body')]),
     );
+  });
+
+  test("the free subscribe line counts as an issue's CTA", () => {
+    const warningsFor = (line) => validateNewsletterDraft({
+      subject: 'Weekend picks', preview_text: 'p', html_body: `<p>${line}</p>`, text_body: line, newsletter_type: 'local-weekly-fresh-events',
+    }, { recipientCount: 5, lockedPrices: [] }).warnings;
+    expect(warningsFor('Forwarded this? Subscribe free')).not.toContain('No Waves CTA detected');
+    expect(warningsFor('See you out there')).toContain('No Waves CTA detected');
   });
 
   test('text-segment excision binds the event/price pair via the adjacent evclick token', () => {
@@ -1636,54 +1538,10 @@ describe('DB-locked prices vs the hallucinated-claim scan', () => {
     const clean = validateNewsletterDraft({ ...send, subject: 'Weekend chaos incoming' }, { recipientCount: 5, lockedPrices: pairs });
     expect(clean.errors).toEqual([]);
   });
-
-  test('assembled fact-line price validates cleanly via the structural span — no lock list needed for HTML', async () => {
-    const { assembleWeeklyNewsletter } = require('../services/newsletter-draft');
-    const html = await assembleWeeklyNewsletter({
-      selectedSubject: 'T',
-      events: [{
-        eventId: 'a0000001-0000-4000-8000-000000000001',
-        sourceTitle: 'The Show', why: 'The Show is on.',
-        startAt: '2026-11-27T22:00:00Z', eventUrl: 'https://example.com/x',
-        priceText: 'From $25',
-      }],
-    });
-    expect(html).toContain('<span data-db-price="a0000001-0000-4000-8000-000000000001">From $25</span>');
-    expect(findHallucinatedClaims(html, [{ eventId: 'a0000001-0000-4000-8000-000000000001', price: 'From $25' }], 'html')).toEqual([]);
-  });
-});
-
-describe('event order (portfolio rank)', () => {
-  const mk = (n) => ({
-    eventId: `a000000${n}-0000-4000-8000-00000000000${n}`,
-    sourceTitle: `Official Event ${n}`,
-  });
-
-  test('sortByCallerRank re-asserts portfolio order over a reordered model echo', () => {
-    const { sortByCallerRank } = require('../services/newsletter-draft');
-    const ids = [1, 2, 3].map((n) => `a000000${n}-0000-4000-8000-00000000000${n}`);
-    const shuffled = [mk(3), mk(1), mk(2)];
-    const sorted = sortByCallerRank(shuffled, ids);
-    expect(sorted.map((e) => e.sourceTitle)).toEqual(['Official Event 1', 'Official Event 2', 'Official Event 3']);
-  });
 });
 
 describe('newsletter P.S. body + plain-text entity decode helpers', () => {
-  const { psBodyText, decodeEscapedEntities } = require('../services/newsletter-draft');
-
-  test('psBodyText strips the leading P.S./PS marker in its common spellings', () => {
-    expect(psBodyText('P.S. Forward this to a friend. 🎪')).toBe('Forward this to a friend. 🎪');
-    expect(psBodyText('P.S. — blame the clown')).toBe('blame the clown');
-    expect(psBodyText('ps: blame the clown')).toBe('blame the clown');
-    expect(psBodyText('  p.s. blame the clown')).toBe('blame the clown');
-  });
-
-  test('psBodyText leaves prose that merely starts with PS-ish words intact', () => {
-    expect(psBodyText('PSA: bring sunscreen')).toBe('PSA: bring sunscreen');
-    expect(psBodyText('Psst — over here')).toBe('Psst — over here');
-    expect(psBodyText('Forward this to a friend.')).toBe('Forward this to a friend.');
-    expect(psBodyText(null)).toBe('');
-  });
+  const { decodeEscapedEntities } = require('../services/newsletter-draft');
 
   test('decodeEscapedEntities is the exact inverse of escapeHtml', () => {
     expect(decodeEscapedEntities('it&#39;s &amp; &lt;them&gt; &quot;hi&quot;')).toBe('it\'s & <them> "hi"');
@@ -1696,41 +1554,12 @@ describe('newsletter P.S. body + plain-text entity decode helpers', () => {
   });
 });
 
-describe('newsletter closing-checklist checkmark guard', () => {
-  const { checklistItemText } = require('../services/newsletter-draft');
-
-  test('strips a leading model-written checkmark so the renderer marker never doubles', () => {
-    expect(checklistItemText('✔️ Sunscreen before the patio, not after')).toBe('Sunscreen before the patio, not after');
-    expect(checklistItemText('✔ Hydrate like it\'s your job')).toBe('Hydrate like it\'s your job');
-    expect(checklistItemText('✅ Dump standing water after every storm')).toBe('Dump standing water after every storm');
-    expect(checklistItemText('  ✓ Foldable chair = permanent trunk resident')).toBe('Foldable chair = permanent trunk resident');
-    expect(checklistItemText('✔️ ✔️ already doubled in an old draft')).toBe('already doubled in an old draft');
-  });
-
-  test('leaves non-checkmark openers intact — other emoji are content, not markers', () => {
-    expect(checklistItemText('🧴 Sunscreen first')).toBe('🧴 Sunscreen first');
-    expect(checklistItemText('Don\'t underestimate the funnel cake')).toBe('Don\'t underestimate the funnel cake');
-    expect(checklistItemText('Check the radar ✔️ before heading out')).toBe('Check the radar ✔️ before heading out');
-    expect(checklistItemText(null)).toBe('');
-  });
-});
-
 describe('newsletter greeting personalization + render polish', () => {
   const {
     GREETING_NAME_TOKEN,
-    greetingWithNameToken,
     greetingNameValueFor,
-    stripGreetingNameToken,
     stripPersonalizationTokens,
-    plainBulletText,
-    assembleWeeklyNewsletter,
   } = require('../services/newsletter-draft');
-
-  test('greetingWithNameToken slots the token inside the sentence, before trailing punctuation', () => {
-    expect(greetingWithNameToken('Hey there!')).toBe(`Hey there${GREETING_NAME_TOKEN}!`);
-    expect(greetingWithNameToken('What a week?!')).toBe(`What a week${GREETING_NAME_TOKEN}?!`);
-    expect(greetingWithNameToken('Hello')).toBe(`Hello${GREETING_NAME_TOKEN}`);
-  });
 
   test('greetingNameValueFor: ", Name" with no HTML metacharacters, apostrophes kept, empty fallback', () => {
     expect(greetingNameValueFor('Adam')).toBe(', Adam');
@@ -1743,9 +1572,9 @@ describe('newsletter greeting personalization + render polish', () => {
     expect(greetingNameValueFor('x'.repeat(100)).length).toBeLessThanOrEqual(42);
   });
 
-  test('stripGreetingNameToken removes every occurrence (public archive path)', () => {
+  test('stripPersonalizationTokens removes every greeting occurrence (public archive path)', () => {
     const html = `<p>Hey there${GREETING_NAME_TOKEN}!</p><p>bye${GREETING_NAME_TOKEN}</p>`;
-    expect(stripGreetingNameToken(html)).toBe('<p>Hey there!</p><p>bye</p>');
+    expect(stripPersonalizationTokens(html)).toBe('<p>Hey there!</p><p>bye</p>');
   });
 
   test('stripPersonalizationTokens neutralizes city/grass to defaults — no literal merge tags leak to public surfaces', () => {
@@ -1754,30 +1583,6 @@ describe('newsletter greeting personalization + render polish', () => {
     expect(out).toBe('<p>Hi, your St. Augustine lawn in your area looks great.</p>');
     // Every per-recipient token is gone — nothing renders literally in archive/RSS/preview.
     expect(out).not.toMatch(/\{\{(greeting-name|city|grass-type)\}\}/);
-  });
-
-  test('plainBulletText strips leading emojis (incl. VS16/ZWJ sequences) and literal markers', () => {
-    expect(plainBulletText('🤝 Real-human networking (remember those?)')).toBe('Real-human networking (remember those?)');
-    expect(plainBulletText('🗣️ Chamber regulars + curious newcomers')).toBe('Chamber regulars + curious newcomers');
-    expect(plainBulletText('• already bulleted')).toBe('already bulleted');
-    expect(plainBulletText('– dashed lead')).toBe('dashed lead');
-    expect(plainBulletText('Sit-down meal at a Cortez staple')).toBe('Sit-down meal at a Cortez staple');
-  });
-
-  test('assembly: 22px greeting carries the name token; flagship has no divider squiggle', async () => {
-    const html = await assembleWeeklyNewsletter({
-      selectedSubject: 'Test',
-      greeting: 'Hey there!',
-      events: [{
-        eventId: 'a0000000-0000-4000-8000-000000000009',
-        sourceTitle: 'A Show', why: 'Come see it.',
-        startAt: '2026-11-27T22:00:00Z',
-      }],
-    });
-    expect(html).toContain(`Hey there${GREETING_NAME_TOKEN}!`);
-    expect(html).toMatch(/font-size:22px[^>]*><strong>Hey there/);
-    expect(html).not.toContain('waves-divider');
-    expect(html).not.toContain('width="100"');
   });
 
   test('wrapNewsletter local-guide chrome uses the canonical portal Waves logo (masthead, 72px)', () => {
@@ -1789,155 +1594,6 @@ describe('newsletter greeting personalization + render polish', () => {
     expect(html).toContain('/waves-logo.png');
     expect(html).not.toContain('waves-logo-2026.png');
     expect(html).toContain('width="72"');
-  });
-});
-
-describe('newsletter lockEventFactsFromDb', () => {
-  const id1 = '11111111-1111-1111-1111-111111111111';
-  const id2 = '22222222-2222-2222-2222-222222222222';
-
-  const dbRow = (overrides = {}) => ({
-    id: id1,
-    title: 'Bradenton Blues',
-    start_at: new Date('2026-05-30T23:00:00Z'), // Sat May 30 7pm ET
-    venue_name: 'Riverwalk Pavilion',
-    venue_address: '452 3rd Ave W, Bradenton, FL',
-    city: 'Bradenton',
-    event_url: 'https://example.com/blues',
-    image_url: 'https://cdn.example.com/blues.jpg',
-    ...overrides,
-  });
-
-  test('overrides AI date/venue/url with DB-sourced strings', () => {
-    const aiEvents = [{
-      eventId: id1,
-      title: 'AI rewrote this',
-      date: 'AI HALLUCINATED DATE',
-      location: 'AI HALLUCINATED VENUE',
-      address: 'AI HALLUCINATED ADDRESS',
-      admission: 'Free admission!', // hallucination — DB has no admission
-      eventUrl: 'https://malicious.example.com',
-      imageUrl: 'https://malicious.example.com/img.jpg',
-      description: 'AI-written vibe copy',
-    }];
-    const { locked, dropped } = lockEventFactsFromDb(aiEvents, [dbRow()]);
-    expect(dropped).toEqual([]);
-    expect(locked).toHaveLength(1);
-    expect(locked[0].address).toBe('452 3rd Ave W, Bradenton, FL');
-    expect(locked[0].eventUrl).toBe('https://example.com/blues');
-    expect(locked[0].imageUrl).toBe('https://cdn.example.com/blues.jpg');
-    expect(locked[0].location).toBe('Riverwalk Pavilion, Bradenton');
-    expect(locked[0].admission).toBeNull(); // admission is never trusted from AI
-    expect(locked[0].date).toMatch(/Saturday, May 30/);
-    expect(locked[0].description).toBe('AI-written vibe copy'); // commentary preserved
-  });
-
-  test('drops events with no eventId', () => {
-    const { locked, dropped } = lockEventFactsFromDb(
-      [{ title: 'Anonymous Event' }],
-      [dbRow()],
-    );
-    expect(locked).toHaveLength(0);
-    expect(dropped).toEqual([{ index: 0, reason: 'missing eventId', title: 'Anonymous Event' }]);
-  });
-
-  test('drops events whose eventId is not in the approved pool', () => {
-    const { locked, dropped } = lockEventFactsFromDb(
-      [{ eventId: '99999999-9999-9999-9999-999999999999', title: 'Hallucinated Event' }],
-      [dbRow()],
-    );
-    expect(locked).toHaveLength(0);
-    expect(dropped[0].reason).toBe('eventId not in approved list');
-  });
-
-  test('drops duplicate eventIds — keeps first, drops the rest', () => {
-    const { locked, dropped } = lockEventFactsFromDb(
-      [
-        { eventId: id1, title: 'First mention' },
-        { eventId: id1, title: 'Second mention' },
-      ],
-      [dbRow()],
-    );
-    expect(locked).toHaveLength(1);
-    expect(locked[0].title).toBe('First mention');
-    expect(dropped[0].reason).toBe('duplicate eventId in draft');
-  });
-
-  test('matches eventIds case-insensitively', () => {
-    const { locked, dropped } = lockEventFactsFromDb(
-      [{ eventId: id1.toUpperCase(), title: 'Uppercase id from model' }],
-      [dbRow()],
-    );
-    expect(dropped).toEqual([]);
-    expect(locked).toHaveLength(1);
-    expect(locked[0].eventId).toBe(id1);
-  });
-
-  test('handles a mix of valid and invalid events', () => {
-    const { locked, dropped } = lockEventFactsFromDb(
-      [
-        { eventId: id1, title: 'Valid' },
-        { eventId: 'bogus', title: 'Bad' },
-        { eventId: id2, title: 'Also valid' },
-      ],
-      [dbRow({ id: id1 }), dbRow({ id: id2, title: 'Sunday Market', city: 'Sarasota', venue_name: 'Bayfront Park' })],
-    );
-    expect(locked.map((e) => e.title)).toEqual(['Valid', 'Also valid']);
-    expect(dropped).toHaveLength(1);
-    expect(dropped[0].reason).toBe('eventId not in approved list');
-  });
-
-  test('strips URLs the model slips into commentary prose (Codex P2)', () => {
-    const { locked } = lockEventFactsFromDb(
-      [{
-        eventId: id1,
-        title: 'Bradenton Blues',
-        description: 'Grab tickets at https://scammy.example.com before they sell out.',
-        proTip: 'More info at www.evil.example.com',
-        highlights: ['Buy passes here: http://phish.example.com', 'Live music all night'],
-        closingLine: 'See the lineup at [the site](https://bad.example.com).',
-      }],
-      [dbRow()],
-    );
-    const ev = locked[0];
-    // No raw URLs survive in any commentary field
-    const blob = [ev.description, ev.proTip, ev.closingLine, ...ev.highlights].join(' ');
-    expect(blob).not.toMatch(/https?:\/\//i);
-    expect(blob).not.toMatch(/www\./i);
-    // Connector + URL strip cleanly (no dangling "at"/"here:")
-    expect(ev.description).toBe('Grab tickets before they sell out.');
-    // Markdown link keeps its label, drops the URL
-    expect(ev.closingLine).toContain('the site');
-    // Non-URL commentary is preserved
-    expect(ev.highlights).toContain('Live music all night');
-    // The DB-locked eventUrl is untouched and authoritative
-    expect(ev.eventUrl).toBe('https://example.com/blues');
-  });
-
-  test('strips URLs when highlights is a single string, not an array (Codex P2)', () => {
-    const { locked } = lockEventFactsFromDb(
-      [{ eventId: id1, title: 'Bradenton Blues', highlights: 'Buy tickets at https://fake.example' }],
-      [dbRow()],
-    );
-    const ev = locked[0];
-    expect(ev.highlights).not.toMatch(/https?:\/\//i);
-    expect(ev.highlights).toBe('Buy tickets');
-  });
-
-  test('nulls a URL-only string highlight so no blank bullet renders (Codex P3)', () => {
-    const { locked } = lockEventFactsFromDb(
-      [{ eventId: id1, title: 'Bradenton Blues', highlights: 'at https://fake.example' }],
-      [dbRow()],
-    );
-    expect(locked[0].highlights).toBeNull();
-  });
-
-  test('drops URL-only items from an array of highlights', () => {
-    const { locked } = lockEventFactsFromDb(
-      [{ eventId: id1, title: 'Bradenton Blues', highlights: ['at https://fake.example', 'Live music all night'] }],
-      [dbRow()],
-    );
-    expect(locked[0].highlights).toEqual(['Live music all night']);
   });
 });
 
@@ -2014,115 +1670,6 @@ describe('newsletter findHallucinatedClaims', () => {
   });
 });
 
-describe('newsletter assembly — HTML injection defense (markdownToHtml escaping)', () => {
-  test('escapes a raw anchor tag injected via event copy', () => {
-    const out = markdownToHtml('Check this <a href="https://evil.example/phish">free tickets</a> now');
-    expect(out).not.toContain('<a ');
-    expect(out).toContain('&lt;a href=&quot;https://evil.example/phish&quot;&gt;');
-  });
-
-  test('escapes an img onerror payload', () => {
-    const out = markdownToHtml('<img src=x onerror="steal()">');
-    expect(out).toBe('&lt;img src=x onerror=&quot;steal()&quot;&gt;');
-  });
-
-  test('still renders bold/italic markdown after escaping', () => {
-    expect(markdownToHtml('**bold** and _italic_')).toBe('<strong>bold</strong> and <em>italic</em>');
-    expect(markdownToHtml('**_both_**')).toBe('<strong><em>both</em></strong>');
-  });
-
-  test('escapes ampersands and quotes without breaking formatting', () => {
-    expect(markdownToHtml('Tom & Jerry say "hi"')).toBe('Tom &amp; Jerry say &quot;hi&quot;');
-  });
-
-  test('empty/falsy input returns empty string', () => {
-    expect(markdownToHtml('')).toBe('');
-    expect(markdownToHtml(null)).toBe('');
-  });
-});
-
-describe('newsletter safeUrl — href/src validation', () => {
-  test('passes http(s) URLs through (quotes escaped)', () => {
-    expect(safeUrl('https://www.eventbrite.com/e/123')).toBe('https://www.eventbrite.com/e/123');
-  });
-
-  test('rejects javascript: and data: schemes', () => {
-    expect(safeUrl('javascript:alert(1)')).toBeNull();
-    expect(safeUrl('data:text/html,<script>x</script>')).toBeNull();
-  });
-
-  test('rejects malformed/empty input', () => {
-    expect(safeUrl('not a url')).toBeNull();
-    expect(safeUrl('')).toBeNull();
-    expect(safeUrl(null)).toBeNull();
-  });
-
-  test('escapes a double-quote that would break out of the attribute', () => {
-    expect(safeUrl('https://x.test/a"onmouseover="evil')).not.toContain('"onmouseover');
-  });
-});
-
-describe('newsletter sanitizeProseFields — URL strip on free-prose fields', () => {
-  test('strips a bare URL the model slipped into the homeowner minute', () => {
-    const draft = sanitizeProseFields({ homeownerMinute: 'Book now at https://not-waves.example/deal before it ends.' });
-    expect(draft.homeownerMinute).not.toContain('http');
-    expect(draft.homeownerMinute).not.toContain('not-waves');
-  });
-
-  test('keeps the label of a markdown link but drops the URL across all prose fields', () => {
-    const draft = sanitizeProseFields({
-      introText: 'Welcome! [click here](https://evil.example) for more',
-      closingText: 'Visit www.spam.example today',
-      ps: 'P.S. https://x.example',
-      signoff: '— The Waves crew',
-    });
-    expect(draft.introText).toContain('click here');
-    expect(draft.introText).not.toContain('evil.example');
-    expect(draft.closingText).not.toContain('spam.example');
-    expect(draft.ps).not.toContain('http');
-    expect(draft.signoff).toBe('— The Waves crew');
-  });
-
-  test('leaves non-string fields untouched', () => {
-    const draft = sanitizeProseFields({ greeting: null, introText: undefined });
-    expect(draft.greeting).toBeNull();
-    expect(draft.introText).toBeUndefined();
-  });
-});
-
-describe('newsletter assembleWeeklyNewsletter — end-to-end injection + URL locking', () => {
-  // No GIPHY_API_KEY in the test env, so searchGiphy returns null and assembly
-  // is deterministic and network-free.
-  test('a malicious event title/description cannot inject live markup, and a bad eventUrl is dropped', async () => {
-    const draft = {
-      selectedSubject: 'Weekend Lineup',
-      greeting: 'Hey there',
-      introText: 'Big week ahead.',
-      events: [{
-        eventId: 'a0000000-0000-4000-8000-000000000001',
-        emoji: '🎵',
-        title: 'Concert <img src=x onerror="steal()">',
-        description: 'Go see it <a href="https://evil.example">here</a>',
-        date: 'Saturday, May 31 @ 7:00 PM',
-        location: 'The Venue <script>x</script>, Sarasota',
-        address: '123 Main St',
-        eventUrl: 'javascript:alert(1)',
-        imageUrl: null,
-      }],
-      homeownerMinute: 'Seal your foundation.',
-    };
-    const html = await assembleWeeklyNewsletter(draft);
-    // No live tags from model/ingested fields
-    expect(html).not.toContain('onerror="steal()"');
-    expect(html).not.toContain('<a href="https://evil.example">');
-    expect(html).not.toContain('<script>x</script>');
-    // The dangerous scheme never becomes an href
-    expect(html).not.toContain('javascript:alert(1)');
-    // Escaped forms ARE present
-    expect(html).toContain('&lt;img src=x onerror=&quot;steal()&quot;&gt;');
-  });
-});
-
 describe('newsletter validateNewsletterDraft — hallucinated claims hard-block', () => {
   const baseSend = {
     subject: 'Weekend Lineup',
@@ -2187,112 +1734,6 @@ describe('newsletter validateNewsletterDraft — hallucinated claims hard-block'
     };
     const { errors } = validateNewsletterDraft(send, { recipientCount: 100 });
     expect(errors.some((e) => e.includes('Hallucinated claim'))).toBe(true);
-  });
-});
-
-// ── Autopilot preflight gate ─────────────────────────────────────────
-//
-// preflightDigest enforces the flagship type's declared quality contract
-// before the Tuesday auto-draft. Hard-fail (skip) on too few events or
-// too few sources; city diversity + image coverage are soft warnings.
-// A regression here either ships thin newsletters (gate too loose) or
-// silences the autopilot every week (gate too strict).
-
-describe('newsletter preflightDigest', () => {
-  // Minimal scored-event shape — only the fields preflight reads.
-  const ev = (i, { source = `s${i}`, city = `city${i}`, image = true } = {}) => ({
-    id: `e${i}`,
-    source_id: source,
-    city,
-    image_url: image ? `https://img/${i}.jpg` : null,
-  });
-  const plan = (events) => ({ scored: events });
-  // Default thresholds match the flagship config (5 / 2 / 2 / 0.5).
-
-  test('passes a healthy week (6 events, 3 sources, 3 cities, full images)', () => {
-    const events = [0, 1, 2, 3, 4, 5].map((i) => ev(i, { source: `s${i % 3}`, city: `c${i % 3}` }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(true);
-    expect(r.hardFailures).toEqual([]);
-    expect(r.warnings).toEqual([]);
-    expect(r.stats.eligibleCount).toBe(6);
-    expect(r.stats.sourceCount).toBe(3);
-  });
-
-  test('hard-fails when fewer than 5 eligible events', () => {
-    const events = [0, 1, 2, 3].map((i) => ev(i, { source: `s${i % 2}` }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(false);
-    expect(r.hardFailures.some((f) => /Eligible fresh approved events: 4 \/ required 5/.test(f))).toBe(true);
-  });
-
-  test('hard-fails when fewer than 2 distinct sources (single-source week)', () => {
-    const events = [0, 1, 2, 3, 4].map((i) => ev(i, { source: 'only-one' }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(false);
-    expect(r.hardFailures.some((f) => /Source diversity: 1 \/ required 2/.test(f))).toBe(true);
-  });
-
-  test('soft-warns on low city diversity but still passes', () => {
-    const events = [0, 1, 2, 3, 4].map((i) => ev(i, { source: `s${i % 2}`, city: 'sarasota' }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(true);
-    expect(r.hardFailures).toEqual([]);
-    expect(r.warnings.some((w) => /City diversity: 1 \/ recommended 2/.test(w))).toBe(true);
-  });
-
-  test('soft-warns on low image coverage but still passes', () => {
-    const events = [0, 1, 2, 3, 4].map((i) => ev(i, { source: `s${i % 2}`, city: `c${i % 3}`, image: i === 0 }));
-    const r = preflightDigest(plan(events));
-    expect(r.pass).toBe(true);
-    expect(r.warnings.some((w) => /Image coverage: 20% \/ recommended 50%/.test(w))).toBe(true);
-  });
-
-  test('measures diversity over the top-12 lineup, not the whole pool', () => {
-    // 20 events but only from 1 source → still a single-source lineup
-    const events = Array.from({ length: 20 }, (_, i) => ev(i, { source: 'mono' }));
-    const r = preflightDigest(plan(events));
-    expect(r.stats.eligibleCount).toBe(20);
-    expect(r.stats.lineupSize).toBe(12);
-    expect(r.pass).toBe(false); // source diversity 1 < 2
-  });
-
-  test('reads thresholds from the flagship type config', () => {
-    const reqs = getFlagshipType().sourceRequirements;
-    expect(reqs.minVerifiedFreshEvents).toBe(5);
-    expect(reqs.minSourceDiversity).toBe(2);
-    const events = [0, 1, 2, 3].map((i) => ev(i, { source: `s${i % 2}` })); // 4 events
-    const r = preflightDigest(plan(events), reqs);
-    expect(r.thresholds.minVerifiedFreshEvents).toBe(5);
-    expect(r.pass).toBe(false); // 4 < config's 5
-  });
-
-  test('empty plan hard-fails on both gates', () => {
-    const r = preflightDigest(plan([]));
-    expect(r.pass).toBe(false);
-    expect(r.hardFailures).toHaveLength(2);
-  });
-
-  test('dedupes by event id — duplicate ids do not inflate the gate (Codex P2)', () => {
-    // [A, B, A, B, A] — 5 entries but only 2 distinct events / 2 sources.
-    const a = ev(0, { source: 's0', city: 'c0' });
-    const b = ev(1, { source: 's1', city: 'c1' });
-    const r = preflightDigest([a, b, a, b, a]);
-    expect(r.stats.eligibleCount).toBe(2); // not 5
-    expect(r.pass).toBe(false); // 2 distinct < 5 required
-    expect(r.hardFailures.some((f) => /Eligible fresh approved events: 2 \/ required 5/.test(f))).toBe(true);
-  });
-
-  test('dedupes distinct rows that represent the same normalized event identity', () => {
-    const duplicateA = { ...ev(0, { source: 's0' }), title: 'Grasons Shopping Event', event_url: 'https://events.example/grasons?utm_source=a' };
-    const duplicateB = { ...ev(1, { source: 's1' }), title: 'Grasons Shopping Event!', event_url: 'https://www.events.example/grasons#details' };
-    const unique = [2, 3, 4, 5].map((i) => ({
-      ...ev(i, { source: `s${i % 2}` }),
-      title: `Unique Event ${i}`,
-      event_url: `https://events.example/${i}`,
-    }));
-    const r = preflightDigest([duplicateA, duplicateB, ...unique]);
-    expect(r.stats.eligibleCount).toBe(5);
   });
 });
 

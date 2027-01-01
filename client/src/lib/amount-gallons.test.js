@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { afterSaid, amountPatches, gallonsRecord, gallonsShown, onOffPatches, ownMixPatches, strengthPatches, tankGallonsPatches } from './amount-gallons';
+import { afterSaid, amountPatches, gallonsRecord, gallonsShown, onOffPatches, strengthPatches, tankGallonsPatches, typedOver } from './amount-gallons';
 import { eachGallon, shownStrength } from './pest-sheet-rows';
 import { yardPatches } from './mosquito-short-form';
 
@@ -18,10 +18,35 @@ describe('one tank by its amount or its gallons', () => {
     expect(typed.map((row) => gallonsRecord(row, each(row)).sprayEntry)).toEqual([{ entered: 'amount', typed: [], gallons: 2 }, { entered: 'amount', typed: ['amount'], gallons: 2 }]);
   });
 
-  test('the last one entered wins, either way round', () => {
-    const tapped = apply(typed, tankGallonsPatches(typed, typed[0], each(typed[0]), { sprayedGallons: 3, gallonsOther: false }));
-    expect(read(tapped)).toEqual([[1.5, 3, 3], [6, 3, 3]]);
-    expect(read(apply(tapped, amountPatches(tapped, tapped[0], METHOD, '0.5')))).toEqual([[0.5, 1, undefined], [2, 1, undefined]]);
+  test('gallons tapped fill in the amounts nobody typed, and one typed over them stays', () => {
+    const tapped = apply(typed, tankGallonsPatches(typed, typed[0], METHOD, { sprayedGallons: 3, gallonsOther: false }));
+    expect(read(tapped)).toEqual([[1.5, 3, 3], [4, 3, 3]]);
+    const filled = apply(start, tankGallonsPatches(start, start[0], METHOD, { sprayedGallons: 3, gallonsOther: false }));
+    expect(read(filled)).toEqual([[1.5, 3, 3], [6, 3, 3]]);
+    const over = apply(filled, amountPatches(filled, filled[0], METHOD, '0.9'));
+    expect(read(over)).toEqual([[0.9, 3, 3], [6, 3, 3]]);
+    expect(over.map((row) => shownStrength(row, METHOD))).toEqual([{ rate: '0.3', rateUnit: 'fl_oz/gal' }, { rate: '2', rateUnit: 'fl_oz/gal' }]);
+    // "Other" opened and still empty changes no amount; gallons tapped after it fill in the other one.
+    expect(read(apply(over, tankGallonsPatches(over, over[0], METHOD, { sprayedGallons: '', gallonsOther: true })))).toEqual([[0.9, null, undefined], [6, null, undefined]]);
+    const again = apply(over, tankGallonsPatches(over, over[0], METHOD, { sprayedGallons: 2, gallonsOther: false }));
+    expect(read(again)).toEqual([[0.9, 2, 2], [4, 2, 2]]);
+    expect(again.map((row) => gallonsRecord(row, each(row)).sprayEntry.typed)).toEqual([['amount', 'gallons'], ['gallons']]);
+    // Emptied, it goes back to the usual strength with the next gallons.
+    const empty = apply(again, amountPatches(again, again[0], METHOD, ''));
+    const usual = apply(empty, tankGallonsPatches(empty, empty[0], METHOD, { sprayedGallons: 2, gallonsOther: false }));
+    expect([read(usual), usual.every((row) => !row.ownMix)]).toEqual([[[1, 2, 2], [4, 2, 2]], true]);
+  });
+
+  test('an amount typed for each product of a tank: neither changes the other, and gallons tapped after leave both', () => {
+    const both = apply(typed, amountPatches(typed, typed[0], METHOD, '3'));
+    expect(read(both)).toEqual([[3, null, undefined], [4, null, undefined]]);
+    expect(read(apply(both, tankGallonsPatches(both, both[0], METHOD, { sprayedGallons: 5, gallonsOther: false })))).toEqual([[3, 5, 5], [4, 5, 5]]);
+  });
+
+  test('a spray on its own: an amount typed over its gallons keeps both, and one typed with no gallons changes nothing else', () => {
+    const own = spray('A', 2, { sharedTank: false, sprayedGallons: 2, totalAmount: '4' });
+    expect(typedOver(own, { totalAmount: '5' })).toMatchObject({ ownMix: true, totalAmount: '5', sprayedGallons: 2 });
+    expect(typedOver({ ...own, sprayedGallons: '' }, { totalAmount: '5' })).toEqual({ totalAmount: '5' });
   });
 
   test('an amount taken out leaves nothing worked out from it', () => {
@@ -38,17 +63,6 @@ describe('one tank by its amount or its gallons', () => {
     const off = typed.map((row) => (row.productId === 'A' ? { ...row, active: false, totalAmount: '', workedGallons: null } : row));
     expect(read(apply(off, onOffPatches(off, off[0], METHOD)))).toEqual([[1, 2, undefined], [4, 2, undefined]]);
   });
-
-  test('Different mix: neither works out the other, and no strength is claimed for them', () => {
-    const own = apply(typed, ownMixPatches(typed, typed[0], METHOD));
-    const tapped = apply(own, tankGallonsPatches(own, own[0], each(own[0]), { sprayedGallons: 1, gallonsOther: false }));
-    expect(read(tapped)).toEqual([[1, 1, 1], [4, 1, 1]]);
-    const more = apply(tapped, amountPatches(tapped, tapped[0], METHOD, '3'));
-    expect(read(more)).toEqual([[3, 1, 1], [4, 1, 1]]);
-    expect(more.map((row) => shownStrength(row, METHOD))).toEqual([{ rate: '3', rateUnit: 'fl_oz/gal' }, { rate: '4', rateUnit: 'fl_oz/gal' }]);
-    expect(own.map((row) => shownStrength(row, METHOD))).toEqual([{ rate: '', rateUnit: '' }, { rate: '', rateUnit: '' }]);
-    expect(read(apply(more, ownMixPatches(more, more[0], METHOD)))).toEqual([[0.5, 1, 1], [2, 1, 1]]);
-  });
 });
 
 test('a product back in a tank follows its mix, whichever way that was switched while it was off', () => {
@@ -58,21 +72,22 @@ test('a product back in a tank follows its mix, whichever way that was switched 
   expect(Number(back[1].totalAmount)).toBe(4);
 });
 
-test('a surfactant taken off stays off when a different Crosscheck mix is changed, and comes back in it', () => {
+test('a surfactant taken off stays off when Crosscheck gallons are tapped over a typed amount, and comes back at the usual strength', () => {
   const house = (productId, name, extra) => ({ productId, name, product: { name }, methodInput: 'perimeter_spray', dimension: 'liquid', amountUnit: 'fl_oz', plannedGallons: 2, active: true, totalAmount: '1.25', ...extra });
   const rows = [house('c', 'LESCO Crosscheck Plus', { ownMix: true }), house('s', 'LESCO 90/10 Nonionic Surfactant', { active: false, totalAmount: '0.125' })];
-  const tapped = tankGallonsPatches(rows, rows[0], { amount: 0.625, unit: 'fl_oz' }, { sprayedGallons: 1, gallonsOther: false });
+  const tapped = tankGallonsPatches(rows, rows[0], 'perimeter_spray', { sprayedGallons: 1, gallonsOther: false });
   expect(Object.keys(tapped)).toEqual(['c']);
   const next = apply(rows, tapped);
-  expect(onOffPatches(next, next[1], 'perimeter_spray').s).toMatchObject({ active: true, ownMix: true, sprayedGallons: 1 });
+  expect(onOffPatches(next, next[1], 'perimeter_spray').s).toMatchObject({ active: true, sprayedGallons: 1 });
+  expect(onOffPatches(next, next[1], 'perimeter_spray').s).not.toHaveProperty('ownMix', true);
 });
 
 test('Crosscheck taken off and back brings the surfactant back at the gallons its amount says', () => {
   const house = (productId, name, extra) => ({ productId, name, product: { name }, methodInput: 'perimeter_spray', dimension: 'liquid', amountUnit: 'fl_oz', plannedGallons: 2, active: true, ...extra });
-  let rows = [house('c', 'LESCO Crosscheck Plus', { totalAmount: '1.25', sprayedGallons: 2 }), house('s', 'LESCO 90/10 Nonionic Surfactant', { active: false, totalAmount: '0.125', sprayedGallons: 2 })];
+  let rows = [house('c', 'LESCO Crosscheck Plus', { totalAmount: '1.25' }), house('s', 'LESCO 90/10 Nonionic Surfactant', { active: false, totalAmount: '0.125' })];
   const tap = (patches) => { rows = apply(rows, patches); };
   tap(amountPatches(rows, rows[0], 'perimeter_spray', '0.625'));
-  rows = rows.map((row) => (row.productId === 's' ? { ...row, active: false, totalAmount: '0.125', sprayedGallons: 2, workedGallons: null } : row));
+  rows = rows.map((row) => (row.productId === 's' ? { ...row, active: false, totalAmount: '0.125', workedGallons: null } : row));
   tap(onOffPatches(rows, rows[0], 'perimeter_spray'));
   tap(onOffPatches(rows, rows[0], 'perimeter_spray'));
   expect(rows[0]).toMatchObject({ active: true, totalAmount: '0.625', amountTyped: true });
@@ -98,22 +113,10 @@ test('a product back in a planned mosquito tank takes the plan, not the amount o
   expect(back).toMatchObject({ active: true, ownMix: false, totalAmount: '2', amountTyped: false, sprayedGallons: '' });
 });
 
-test('a spoken amount stands when a different mix is switched off', () => {
-  const rows = [spray('A', 0.5, { sharedTank: false, ownMix: true, saidOnLine: true, plannedGallons: 4, totalAmount: '1', amountFilled: '1|fl_oz' })];
-  expect(read(apply(rows, ownMixPatches(rows, rows[0], METHOD)))).toEqual([[1, 2, undefined]]);
-});
-
-test('a house product added at its catalog strength keeps that through a different mix and a typed amount', () => {
+test('a house product added at its catalog strength keeps that through a typed amount', () => {
   const row = { ...spray('t', 0, { sharedTank: false, tapGallons: false }), name: 'Taurus SC', product: { name: 'Taurus SC' }, mixRate: '0.2' };
-  const on = apply([row], ownMixPatches([row], row, METHOD));
-  expect(each(apply(on, ownMixPatches(on, on[0], METHOD))[0]).amount).toBe(0.2);
   const typed = apply([row], amountPatches([row], row, METHOD, '0.4'));
   expect(read(typed)).toEqual([[0.4, 2, undefined]]);
-});
-
-test('an added spray keeps its amount as typed in a different mix', () => {
-  const row = spray('A', 1, { sharedTank: false, tapGallons: false, amountByHand: true, totalAmount: '3' });
-  expect(ownMixPatches([row], row, METHOD).A).toMatchObject({ ownMix: true, amountTyped: true });
 });
 
 describe('an amount a note gave', () => {
@@ -139,7 +142,7 @@ test('another strength replaces the one last saved, and an amount a note gave st
   const typedB = apply(start, amountPatches(start, start[1], METHOD, '1.5'));
   const stronger = apply(typedB, strengthPatches(typedB, typedB[0], 1, METHOD));
   expect(stronger[0].mixedAt).toBeNull();
-  expect(read(apply(stronger, tankGallonsPatches(stronger, stronger[0], each(stronger[0]), { sprayedGallons: 2, gallonsOther: false })))).toEqual([[40, 2, 2], [2, 2, 2]]);
+  expect(read(apply(stronger, tankGallonsPatches(stronger, stronger[0], METHOD, { sprayedGallons: 2, gallonsOther: false })))).toEqual([[40, 2, 2], [1.5, 2, 2]]);
 
   const said = afterSaid(start, start.map((row) => (row.productId === 'A' ? { ...row, mixedAt: null, saidOnLine: true, totalAmount: '25', amountFilled: '25|fl_oz' } : row)));
   expect(read(said)).toEqual([[25, 2.5, undefined], [2.5, 2.5, undefined]]);
@@ -148,7 +151,7 @@ test('another strength replaces the one last saved, and an amount a note gave st
 
 test('gallons picked after a spoken amount are what another strength goes by', () => {
   const row = spray('A', 10, { sharedTank: false, levels: [10, 20], saidOnLine: true, totalAmount: '25', amountFilled: '25|fl_oz' });
-  const [picked] = apply([row], tankGallonsPatches([row], row, each(row), { sprayedGallons: 2, gallonsOther: false }));
+  const [picked] = apply([row], tankGallonsPatches([row], row, METHOD, { sprayedGallons: 2, gallonsOther: false }));
   const [stronger] = apply([picked], strengthPatches([picked], picked, 1, METHOD));
   expect(read([stronger])).toEqual([[40, 2, 2]]);
   // The record takes the row's own rate box.
@@ -158,13 +161,6 @@ test('gallons picked after a spoken amount are what another strength goes by', (
 test('a spoken amount works nothing out for a strength left blank on purpose', () => {
   const row = { ...spray('t', '', { sharedTank: false, saidOnLine: true, tapGallons: false, totalAmount: '0.8', amountFilled: '0.8|fl_oz' }), name: 'Taurus SC', product: { name: 'Taurus SC' } };
   expect(afterSaid([{ ...row, totalAmount: '', amountFilled: '' }], [row])[0]).toMatchObject({ totalAmount: '0.8', tapGallons: false });
-});
-
-test('a worked-out tank stays as it was through a different mix switched on and off', () => {
-  const rows = [spray('A', 1.1, { kind: 'tank', plannedGallons: 2, totalAmount: '1.65', workedGallons: 1.5 })];
-  const on = apply(rows, ownMixPatches(rows, rows[0], METHOD));
-  expect(gallonsRecord(on[0], each(on[0])).sprayEntry).toEqual({ entered: 'mix', typed: [] });
-  expect(apply(on, ownMixPatches(on, on[0], METHOD))[0]).toMatchObject({ totalAmount: '1.65', workedGallons: 1.5, sprayedGallons: '' });
 });
 
 test('a product with no strength on file, in a tank with others, keeps its own amount', () => {
@@ -190,20 +186,6 @@ test('a stronger Taurus mix of its own records how strong it was', () => {
 test('a different mix in teaspoons records its strength in fluid ounces, as its amount is sent', () => {
   const row = spray('A', 1, { ownMix: true, amountUnit: 'tsp', totalAmount: '6', sprayedGallons: 2 });
   expect(shownStrength(row, METHOD)).toEqual({ rate: '0.5', rateUnit: 'fl_oz/gal' });
-});
-
-test('switching to a different mix and back leaves a planned mosquito tank as it was', () => {
-  const start = [spray('A', 0.75, { kind: 'tank', sharedTank: false, plannedGallons: 1.5, totalAmount: '1.12' })];
-  const on = apply(start, ownMixPatches(start, start[0], METHOD));
-  expect(apply(on, ownMixPatches(on, on[0], METHOD))[0]).toMatchObject({ totalAmount: '1.12', ownMix: false });
-});
-
-test('leaving a different mix with no gallons keeps the amount typed last', () => {
-  const start = [spray('A', 0.5), spray('B', 2)];
-  let rows = apply(start, ownMixPatches(start, start[0], METHOD));
-  rows = apply(rows, amountPatches(rows, rows[0], METHOD, '1.1'));
-  rows = apply(rows, amountPatches(rows, rows[1], METHOD, '3'));
-  expect(read(apply(rows, ownMixPatches(rows, rows[0], METHOD)))).toEqual([[0.75, 1.5, undefined], [3, 1.5, undefined]]);
 });
 
 test('the product whose amount was typed comes back with it, and another strength still follows it', () => {

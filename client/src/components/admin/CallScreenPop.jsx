@@ -1,15 +1,21 @@
+import { useEffect, useState } from 'react';
 import { useNavigate } from 'react-router-dom';
+import { adminFetch } from '../../lib/adminFetch';
+import ServiceSearchResults from '../schedule/ServiceSearchResults';
 import useCallScreenPop from '../../hooks/useCallScreenPop';
+import useCallerAddress from '../../hooks/useCallerAddress';
+import { formatPhone } from '../../lib/formatPhone';
 import { confirmLeaveIfGuarded } from '../../lib/navigation-guard';
 import { useTechNavigationLock } from '../tech/TechNavigationLock';
 import { CalendarCheck, HelpCircle, MapPin, Phone, User, X } from 'lucide-react';
-import { Button, Card, cn } from '../ui';
+import AddressAutocomplete from '../AddressAutocomplete';
+import { ActionFeedback, Button, Card, Field, SearchInput, cn, inputStyles } from '../ui';
 import { MapsMark, sourceMark } from './brandMarks';
 import { StatusItem, StatusTicker } from '../schedule/ScheduleStatusTicker';
 import './callScreenPop.css';
 
 // A known customer is the normal case, so only the other callers are named.
-const CALLER_LABELS = { lead: 'Open lead', new: 'New caller' };
+const CALLER_LABELS = { lead: 'Open lead', new: 'New caller', partner: 'Referral partner' };
 // The rest of open_questions is a script for a new caller and notes on a lead: nobody is waiting on an answer.
 const WAITING_KINDS = new Set(['unanswered_text', 'open_commitment']);
 const VISIT_STATUS_LABELS = { en_route: 'En route', on_site: 'On site' };
@@ -34,14 +40,29 @@ function formatHour(hhmm) {
 const formatWindow = (start, end) => (start && end ? `${formatHour(start)} - ${formatHour(end)}` : formatHour(start));
 const barStatusText = (state, sec) => (state === 'ended' ? 'Call ended' : (state === 'ringing' ? 'Incoming call' : `Live call ${formatElapsed(sec)}`));
 
-function buildSlotUrl(slot, customerId, propertyId = null) {
+// A caller with no customer record takes the address picked on the card along.
+function setAddress(p, address) {
+  for (const key of ['line1', 'city', 'state', 'zip', 'lat', 'lng']) if (address?.[key] != null && address[key] !== '') p.set(key, address[key]);
+}
+
+function buildSlotUrl(slot, customerId, propertyId = null, { picked, service } = {}) {
   const p = new URLSearchParams({ tab: 'schedule', book: '1' });
   if (customerId) p.set('customer', customerId);
   if (propertyId) p.set('propertyId', propertyId);
   if (slot.date) p.set('date', slot.date);
   if (slot.window_start) p.set('windowStart', slot.window_start);
-  if (slot.technician_id) p.set('techId', slot.technician_id);
+  // With no customer, the time never pins a technician who may not do the service.
+  if (slot.technician_id && customerId) p.set('techId', slot.technician_id);
+  setAddress(p, picked);
+  if (service && !customerId) p.set('service', service.name);
   return `/admin/dispatch?${p.toString()}`;
+}
+function buildQuoteUrl(detail, addressText) {
+  const p = new URLSearchParams({ tab: 'new' });
+  if (detail.lead) { p.set('leadId', detail.lead.id); p.set('customerName', detail.lead.name); }
+  if (detail.caller_phone) p.set('customerPhone', detail.caller_phone);
+  if (addressText) p.set('address', addressText);
+  return `/admin/pipeline?${p.toString()}`;
 }
 function buildMoveUrl(visit) {
   const p = new URLSearchParams({ tab: 'schedule' });
@@ -118,16 +139,13 @@ function Visits({ visits, onNavigate }) {
 }
 
 // The same dashed "+ Book" row as an open hour on the Schedule day list. Best first, as the server ranks them.
-function OpenTimes({ slots, customerId, propertyId, onNavigate }) {
+function OpenTimes({ slots, onBook }) {
   const severalTechs = new Set(slots.map((slot) => slot.technician_id)).size > 1;
-  if (!slots.length) {
-    return <Button density="comfortable" className="w-full" onClick={() => onNavigate(buildSlotUrl({}, customerId, propertyId))}>Enter address to see 5 best slots</Button>;
-  }
   return (
     <Section title="Best times">
       <div className="call-times">
         {slots.map((slot, i) => (
-          <button key={`${slot.date}-${slot.window_start}-${slot.technician_id || i}`} type="button" data-testid="screen-pop-slot" onClick={() => onNavigate(buildSlotUrl(slot, customerId, propertyId))} className="call-time u-focus-ring">
+          <button key={`${slot.date}-${slot.window_start}-${slot.technician_id || i}`} type="button" data-testid="screen-pop-slot" onClick={() => onBook(slot)} className="call-time u-focus-ring">
             <strong className="u-nums">{formatShortDate(slot.date)}, {formatHour(slot.window_start)}</strong>
             <span className="u-nums">{[severalTechs && slot.technician_name, slot.detour_minutes != null && `+${slot.detour_minutes} min drive`].filter(Boolean).join(' · ')}</span>
             <strong className="call-time__book">+ Book</strong>
@@ -135,6 +153,69 @@ function OpenTimes({ slots, customerId, propertyId, onNavigate }) {
         ))}
       </div>
     </Section>
+  );
+}
+
+// Five empty rows hold the space the times fill, so nothing moves under a thumb when they arrive.
+function WaitingTimes() {
+  return (
+    <Section title="Best times">
+      <div className="call-times" role="status" aria-label="Finding times">
+        {[1, 2, 3, 4, 5].map((row) => <div key={row} className="call-time" aria-hidden="true" />)}
+      </div>
+    </Section>
+  );
+}
+
+function CallerTimes({ caller, onBook }) {
+  const { status, slots } = caller;
+  if (status === 'error') return <ActionFeedback error>Times did not load. <Button density="comfortable" onClick={caller.retry}>Retry</Button></ActionFeedback>;
+  if (slots.length) return <OpenTimes slots={slots} onBook={onBook} />;
+  if (status === 'ready') return <div>No open times</div>;
+  return status === 'loading' ? <WaitingTimes /> : null;
+}
+
+// Not a customer yet: the address is the one thing the route search needs.
+function CallerAddress({ caller }) {
+  return (
+    <Field label="Address" error={caller.status === 'unplaced' ? 'Pick this address from the list.' : undefined}>
+      <AddressAutocomplete appearance="admin" geocodeOnBlur={false} className={inputStyles({ density: 'comfortable' })} placeholder="" value={caller.text} onChange={caller.type} onSelect={caller.pick} />
+    </Field>
+  );
+}
+
+// Optional: the job sets how long a visit the times must fit, and New Appointment opens with it added.
+function CallerService({ caller }) {
+  const [text, setText] = useState('');
+  const [found, setFound] = useState({ loading: false, rows: [] });
+  const query = text.trim();
+  useEffect(() => {
+    if (!query) return undefined;
+    let live = true;
+    setFound({ loading: true, rows: [] });
+    const timer = setTimeout(async () => {
+      const rows = await adminFetch(`/admin/services?${new URLSearchParams({ search: query, is_active: 'true', picker: '1', sellable: 'true', limit: '50' })}`)
+        .then(async (res) => (res.ok ? (await res.json()).services || [] : null)).catch(() => null);
+      if (live) setFound({ loading: false, rows });
+    }, 250);
+    return () => { live = false; clearTimeout(timer); };
+  }, [query]);
+  if (caller.service) {
+    return (
+      <div className="ui-field">
+        <span className="ui-label">Service</span>
+        <Card className="call-card"><div className="call-row !py-1 !pr-1">
+          <div className="call-row__text"><strong>{caller.service.name}</strong></div>
+          <Button density="comfortable" variant="ghost" aria-label="Remove service" onClick={() => caller.setService(null)} className="call-x"><X size={20} aria-hidden="true" /></Button>
+        </div></Card>
+      </div>
+    );
+  }
+  return (
+    <div>
+      <Field label="Service"><SearchInput aria-label="Service" value={text} onChange={(e) => setText(e.target.value)} /></Field>
+      {query && <ServiceSearchResults query={query} results={found.rows} loading={found.loading} onSelect={(svc) => { setText(''); caller.setService(svc); }} />}
+    </div>
   );
 }
 
@@ -195,13 +276,13 @@ function PropertySwitcher({ properties, selectedId, onSelect }) {
   );
 }
 
-function CallActions({ detail, onNavigate }) {
+function CallActions({ detail, caller, onNavigate }) {
   const cid = detail?.customer?.id || null;
   const pid = detail?.selected_property_id || null;
-  const secondaryPath = cid ? `/admin/customers?customerId=${encodeURIComponent(cid)}` : '/admin/pipeline?tab=new';
+  const secondaryPath = cid ? `/admin/customers?customerId=${encodeURIComponent(cid)}` : buildQuoteUrl(detail || {}, caller.text);
   return (
     <div className="call-actions">
-      <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(buildSlotUrl({}, cid, pid))}>Book</Button>
+      <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(buildSlotUrl({}, cid, pid, caller))}>Book</Button>
       <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(secondaryPath)}>{cid ? 'Customer' : 'Quote'}</Button>
     </div>
   );
@@ -227,27 +308,35 @@ function CallHead({ activeCall, elapsedSec, callerName, callerType, source, addr
   );
 }
 
-function CallBody({ detail, onNavigate }) {
+function CustomerTimes({ detail, onBook }) {
+  const slots = detail.best_slots || [];
+  if (slots.length) return <OpenTimes slots={slots} onBook={onBook} />;
+  return <Button density="comfortable" className="w-full" onClick={() => onBook({})}>Enter address to see 5 best slots</Button>;
+}
+
+function CallBody({ detail, caller, onNavigate }) {
+  const customerId = detail.customer?.id || null;
+  const onBook = (slot) => onNavigate(buildSlotUrl(slot, customerId, detail.selected_property_id || null, caller));
   return (
     <>
       <Visits visits={detail.open_visits || []} onNavigate={onNavigate} />
-      <OpenTimes slots={detail.best_slots || []} customerId={detail.customer?.id || null} propertyId={detail.selected_property_id || null} onNavigate={onNavigate} />
+      {customerId ? <CustomerTimes detail={detail} onBook={onBook} /> : <><CallerAddress caller={caller} /><CallerService caller={caller} /><CallerTimes caller={caller} onBook={onBook} /></>}
       <Questions questions={detail.open_questions || []} />
       <History ctx={detail.previous_context || {}} onNavigate={onNavigate} />
     </>
   );
 }
 
-function ScreenPopDrawer({ isMobile, activeCall, elapsedSec, detail, loadingDetail, view, onClose, onSelectProperty, onNavigate }) {
+function ScreenPopDrawer({ isMobile, activeCall, elapsedSec, detail, caller, loadingDetail, view, onClose, onSelectProperty, onNavigate }) {
   return (
     <aside role="dialog" aria-label="Inbound call screen-pop" data-testid="call-screen-pop-drawer" data-phone={isMobile || undefined} className="call-drawer">
       <div className="call-head">
-        <CallHead activeCall={activeCall} elapsedSec={elapsedSec} callerName={view.callerName} callerType={view.callerType} source={view.source} address={view.address} homePeople={detail?.home_people || []} onClose={onClose} />
-        <CallActions detail={detail} onNavigate={onNavigate} />
+        <CallHead activeCall={activeCall} elapsedSec={elapsedSec} callerName={view.callerName} callerType={view.callerType} source={view.source} address={detail?.lead ? null : view.address} homePeople={detail?.home_people || []} onClose={onClose} />
+        <CallActions detail={detail} caller={caller} onNavigate={onNavigate} />
       </div>
       <PropertySwitcher properties={detail?.properties || []} selectedId={detail?.selected_property_id} onSelect={onSelectProperty} />
       <div className="call-body">
-        {detail ? <CallBody detail={detail} onNavigate={onNavigate} /> : <div>{loadingDetail ? 'Loading caller context...' : 'Caller context unavailable.'}</div>}
+        {detail ? <CallBody detail={detail} caller={caller} onNavigate={onNavigate} /> : <div>{loadingDetail ? 'Loading caller context...' : 'Caller context unavailable.'}</div>}
       </div>
     </aside>
   );
@@ -255,7 +344,7 @@ function ScreenPopDrawer({ isMobile, activeCall, elapsedSec, detail, loadingDeta
 
 function deriveCallView(activeCall, detail) {
   return {
-    callerName: detail?.caller_name || activeCall.caller_name || 'Incoming Caller',
+    callerName: formatPhone(detail?.caller_name || activeCall.caller_name) || 'Incoming Caller',
     callerType: detail?.caller_type || activeCall.caller_type || 'new',
     source: detail ? detail.source : activeCall.source,
     address: detail?.customer?.address || detail?.lead?.address || activeCall.address || null,
@@ -268,6 +357,7 @@ export default function CallScreenPop({ isMobile = false }) {
   const navigate = useNavigate();
   const fieldLock = useTechNavigationLock();
   const { activeCall, detail, loadingDetail, open, setOpen, elapsedSec, dismiss, selectProperty } = useCallScreenPop(true);
+  const caller = useCallerAddress(detail);
   if (!activeCall) return null;
 
   const view = deriveCallView(activeCall, detail);
@@ -280,7 +370,7 @@ export default function CallScreenPop({ isMobile = false }) {
   return (
     <div style={{ fontFamily: 'Roboto, sans-serif' }} data-testid="call-screen-pop-root">
       <ThinCallBar isMobile={isMobile} activeCall={activeCall} items={callBarItems(view, barStatusText(activeCall.state, elapsedSec))} open={open} onToggle={() => setOpen((v) => !v)} onDismiss={dismiss} />
-      {open && <ScreenPopDrawer isMobile={isMobile} activeCall={activeCall} elapsedSec={elapsedSec} detail={detail} loadingDetail={loadingDetail} view={view} onClose={() => setOpen(false)} onSelectProperty={selectProperty} onNavigate={onNavigate} />}
+      {open && <ScreenPopDrawer isMobile={isMobile} activeCall={activeCall} elapsedSec={elapsedSec} detail={detail} caller={caller} loadingDetail={loadingDetail} view={view} onClose={() => setOpen(false)} onSelectProperty={selectProperty} onNavigate={onNavigate} />}
     </div>
   );
 }

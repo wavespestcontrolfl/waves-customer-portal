@@ -101,8 +101,7 @@ const {
 const { syncReviewBonusLines } = require('./payroll-review-bonuses');
 const { syncCommissionLines } = require('./payroll-commission');
 const {
-  syncTechRewardLines, readSeasonScores, readSeasonScoresOfRun, dropRewardLinesOfWeek, paidBonusCounting, waitNotes,
-  oldestUnpaidWeek,
+  dropOpenRewardLines, dropRewardLinesOfWeek, paidBonusCounting, oldestUnpaidWeek,
 } = require('./tech-rewards-pay-lines');
 const { familyEmployeeOn, familyExemptIds } = require('./payroll-family-employee');
 const timeOffBank = require('./payroll-time-off-bank');
@@ -718,8 +717,8 @@ async function workedWeeksByTechnician(conn, ids, start, end) {
   return byTech;
 }
 
-// One technician's pay weeks with recorded work in [start, end] (a Monday to a Sunday), oldest first. Tech Rewards asks it to
-// see which weeks a line covers still need a finalized check (tech-rewards-pay-lines.js).
+// One technician's pay weeks with recorded work in [start, end] (a Monday to a Sunday), oldest first. oldestUnpaidWeek
+// (tech-rewards-pay-lines.js) asks it to see which weeks still need a finalized check.
 async function workedWeeks(conn, technicianId, start, end) {
   return [...(await workedWeeksByTechnician(conn, [technicianId], start, end)).get(technicianId)].sort();
 }
@@ -765,17 +764,6 @@ async function lineWeeksUnreviewed(conn, priced) {
     if (weeks.length) heldOn.set(technicianId, weeks[0]);
   }
   return heldOn;
-}
-
-// The oldest week for which the two guards above would make a run wait or hold a check, for ONE pay line of a technician
-// ({ amountCents, earnedWeekStart, coversFrom, coversTo }), or null. Tech Rewards asks before it writes a line
-// (tech-rewards-pay-lines.js waitOf), so a line it writes never holds a pay run.
-async function lineGuardWeek(conn, technicianId, line) {
-  // only the covered weeks are read here, never the premium, so what earlier checks paid is not read
-  const priced = await priceLines(conn, new Map([[technicianId, { lines: [line] }]]), { history: false });
-  const waitingOn = (await lineWeeksWaiting(conn, priced)).get(technicianId);
-  const unreviewed = shiftCloseReviewLive() ? (await lineWeeksUnreviewed(conn, priced)).get(technicianId) : undefined;
-  return [waitingOn, unreviewed].filter(Boolean).sort()[0] || null;
 }
 
 // GATE_PAYROLL_TIME_OFF: paid time off, holiday, and unpaid leave minutes of W-2 technicians
@@ -870,29 +858,13 @@ async function buildFor(conn, run, tech, inputs) {
   });
 }
 
-// Why a check that holds only this pay line ({ kind, amountCents }) and no hours cannot be worked out for the technician on this
-// run, in buildCheck's own words (no pay rate, a rate under the minimum wage, ...), or null when it can. It is the smallest check
-// the technician can get: when it fails, any check of theirs on this run fails. Tech Rewards asks before it writes a line
-// (tech-rewards-pay-lines.js waitOf), so a line it writes never makes a check that blocks the run.
-async function lineOnlyCheckProblem(conn, run, technicianId, line) {
-  const row = await conn('technicians').where({ id: technicianId, employment_type: 'w2' })
-    .first('id', 'name', 'pay_rate', 'pay_method', 'flsa_overtime_covered');
-  if (!row) return 'Not a W-2 employee';
-  const [tech] = await withWeekRates(conn, [{
-    technician_id: row.id, name: row.name, pay_rate: row.pay_rate, pay_method: row.pay_method,
-    flsa_overtime_covered: row.flsa_overtime_covered, regular_minutes: 0, overtime_minutes: 0, pto_minutes: 0, holiday_minutes: 0,
-  }], run.week_start);
-  const built = await buildFor(conn, run, { ...tech, pay_lines: [line] }, await checkInputs(conn, run, [technicianId]));
-  return built.blocked || null;
-}
-
 // A bank payout waits until every earlier week of the technician is paid: Map of technician id -> the reason, for
 // each of `payouts` (applyBank) who has such a week. A payout pays what the bank holds after its week, and the bank
 // is zero after it: a paycheck for an earlier week made final later would earn hours the payout missed. That week
 // is then paid on a later pay date, by a catch-up check that pays those hours out itself (payroll-time-off-bank.js
 // paidOutInLaterWeek), in another pay period. So the run holds the payout's row while such a week is on file, with
-// the oldest one: the weeks are paid in order and one payout holds everything. The test is the one a Tech Rewards line
-// waits on (oldestUnpaidWeek: a timesheet with minutes, recorded work or time off, and no final check or kept
+// the oldest one: the weeks are paid in order and one payout holds everything. The test is oldestUnpaidWeek
+// (a timesheet with minutes, recorded work or time off, and no final check or kept
 // "not paid" decision), less a week whose pay run is final: nothing can pay that week any more, so it never holds a
 // payout. The weeks are asked from the hire date or an earlier stay on (payoutAsksFrom).
 const EVERY_WEEK_FROM = '2000-01-03';
@@ -1261,9 +1233,8 @@ async function buildDraftReadinessWarnings(conn, run, rows) {
   }));
 }
 
-async function runView(conn, runId, { evaluation = null } = {}) {
-  const run = await loadRun(conn, runId);
-  const rows = await loadCheckRows(conn, runId);
+async function runView(conn, runId, { saved = null } = {}) {
+  const { run, rows } = saved || await withChecks(conn, await loadRun(conn, runId));
   const bank = bankMatchOn() && run.status === 'finalized' && rows.length ? await bankStatusByCheck(conn, rows) : null;
   const mercury = mercuryStatusOn() && run.status === 'finalized' && rows.length
     ? await require('./payroll-mercury').viewForChecks(conn, run, rows) : null;
@@ -1293,7 +1264,7 @@ async function runView(conn, runId, { evaluation = null } = {}) {
   // finalize kept them; a draft lists them live below.
   if (run.status !== 'draft') Object.assign(view, bankLists(run.unpaid_time_off, run.bank_payouts));
   if (run.status === 'draft') {
-    const live = evaluation || await evaluate(conn, run);
+    const live = await evaluate(conn, run);
     view.blocked = live.blocked;
     view.waiting = live.waiting;
     view.stale = tokenOf(run, live.checks) !== view.token;
@@ -1303,9 +1274,6 @@ async function runView(conn, runId, { evaluation = null } = {}) {
     Object.assign(view, bankLists(live.unpaidTimeOff, live.bankPayouts));
     view.token = tokenOf(run, rows, live.unpaidTimeOff, live.bankPayouts);
   }
-  // plain notes about a December gift, a stay bonus or a season bonus that waits (tech-rewards-pay-lines.js waitNotes); present only when there is one
-  const notes = run.status === 'voided' ? [] : await waitNotes(conn, runId);
-  if (notes.length) view.techRewardsNotes = notes;
   // Stops that need review in a draft's production shares and setup readiness warnings: read-only, draft only. Present only when non-empty.
   if (run.status === 'draft') {
     const reviewNotes = view.checks.flatMap((check) => [
@@ -1319,15 +1287,27 @@ async function runView(conn, runId, { evaluation = null } = {}) {
   return view;
 }
 
-async function listRuns(conn = db) {
-  const runs = await conn('payroll_runs')
-    .orderBy([{ column: 'week_start', order: 'desc' }, { column: 'created_at', order: 'desc' }])
-    .limit(MAX_RUNS)
-    .select(runColumns(conn));
-  if (!runs.length) return [];
-  const rows = await conn('payroll_checks').whereIn('run_id', runs.map((run) => run.id))
+const withChecks = async (conn, run) => ({ run, rows: await loadCheckRows(conn, run.id) });
+
+/** The live run of a week as saved, { run, rows } for getRun, savedRun and listRuns, or null. `runs`: the list, when it was read. */
+async function liveRunOf(weekStart, conn = db, runs = null) {
+  const run = runs ? runs.find((one) => one.week_start === weekStart && one.status !== 'voided')
+    : await conn('payroll_runs').where({ week_start: weekStart }).whereNot({ status: 'voided' }).first(runColumns(conn));
+  return run ? withChecks(conn, run) : null;
+}
+
+const readRuns = (conn = db) => conn('payroll_runs')
+  .orderBy([{ column: 'week_start', order: 'desc' }, { column: 'created_at', order: 'desc' }])
+  .limit(MAX_RUNS)
+  .select(runColumns(conn));
+
+/** The list with its totals. `live`: a run of it whose checks were read already (liveRunOf). */
+async function listRuns(conn = db, runs = null, live = null) {
+  if (!runs) return listRuns(conn, await readRuns(conn));
+  const others = runs.filter((run) => run !== live?.run);
+  const rows = !others.length ? [] : await conn('payroll_checks').whereIn('run_id', others.map((run) => run.id))
     .select(['run_id', ...MONEY_KEYS, ...(timeOffOn() ? TIME_OFF_PAY_COLUMNS : []), 'minimum_week_minutes', 'minimum_week_pay_cents', 'production_share_cents', 'holiday_work_minutes', 'holiday_work_premium_cents']);
-  const byRun = new Map();
+  const byRun = new Map(live ? [[live.run.id, live.rows]] : []);
   for (const row of rows) {
     if (!byRun.has(row.run_id)) byRun.set(row.run_id, []);
     byRun.get(row.run_id).push(row);
@@ -1345,9 +1325,14 @@ async function listRuns(conn = db) {
   }));
 }
 
-async function getRun(runId, conn = db) {
+async function getRun(runId, conn = db, saved = null) {
   requireUuid(runId, 'Pay run');
-  return runView(conn, runId);
+  return runView(conn, runId, { saved });
+}
+
+// The run as saved (liveRunOf): no draft worked out again, and not how each check was paid. The token names these numbers.
+function savedRun({ run, rows }) {
+  return { id: run.id, payDate: run.pay_date, status: run.status, checks: rows.map((row) => serializeCheck(row)), token: tokenOf(run, rows) };
 }
 
 // ---- Writing
@@ -1381,13 +1366,6 @@ const syncCommission = (trx, weekStart, actorId) => syncCommissionLines(trx, {
   weekEnd: addStaffWorkDays(weekStart, 6), lock: true, actorId,
 });
 
-// Tech Rewards lines (GATE_TECH_REWARDS_MONTHLY_BONUS, GATE_TECH_REWARDS_STAY_BONUS), at the same three points. Takes the run row. It runs after applyDueSteps:
-// it asks whether a check can be worked out for the technician, and a pay rate step that is due changes that answer.
-// `seasonScores`: the Scorecard v2 monthly and busy-season top prize snapshots (readSeasonScores, readSeasonScoresOfRun). Each
-// run write reads them BEFORE its transaction opens, in one snapshot whose connection is given back first, so a pay run never
-// holds the payroll lock while it waits for a second connection. The sync reads each score again under the lock and holds a
-// bonus whose score changed in between. Null, and nothing read, on a run dated for no monthly/top-prize bonus.
-const syncTechRewards = (trx, run, actorId, seasonScores) => syncTechRewardLines(run, trx, { actorId, seasonScores });
 // The Tech Rewards lines a void or a finalize took off (dropRewardLinesOfWeek), for that event's audit row: ids only. The key is
 // absent when there were none, so every other run's event is unchanged.
 const removedRewards = (ids) => (ids.length ? { tech_rewards_line_ids_removed: ids } : {});
@@ -1452,7 +1430,6 @@ async function draftRun(input, actor, conn = db, { whenApproved = false } = {}) 
   const actorId = actorOf(actor);
   const taken = new PayrollError(409, 'That week already has a pay run. Open it, or void it first.');
   const today = etDateString();
-  const seasonScores = await readSeasonScores(conn, payDate);
   const shareInputs = await productionSharePay.readInputs(conn, start);
   let runId;
   // The technicians the successful evaluation drafted a check for: refund bells are raised for them only, and only after the run is saved.
@@ -1467,17 +1444,14 @@ async function draftRun(input, actor, conn = db, { whenApproved = false } = {}) 
       await syncReviewBonuses(trx, start, actorId);
       await syncCommission(trx, start, actorId);
       await applyDueSteps(trx, { today });
-      await syncTechRewards(trx, run, actorId, seasonScores);
+      await dropOpenRewardLines(run, trx, actorId);
       const evaluation = await evaluate(trx, run, { lock: true, shareInputs });
       if (whenApproved && evaluation.waiting.length) throw new PayrollError(409, 'A timesheet is not approved yet.');
       // A week whose time off a time-off bank did not pay still gets a run, also with no paycheck: finalizing it
       // closes the week, so the unpaid decision is kept and those hours stop waiting for a pay run. The same for a
       // week whose only decision is the payout of an empty bank: finalizing it settles the owner's instruction.
       if (!evaluation.checks.length && !evaluation.blocked.length && !evaluation.waiting.length && !decidesWithNoCheck(evaluation)) {
-        // No run is kept (this rolls back), so there is no screen to list a waiting Tech Rewards line on: the message says
-        // each one, with its reason and the last pay date that can add it. Read before the rollback takes the run row.
-        const waitingRewards = await waitNotes(trx, id);
-        throw new PayrollError(409, ['No W-2 hours to pay for that week.', ...waitingRewards.map((note) => `${note}.`)].join(' '));
+        throw new PayrollError(409, 'No W-2 hours to pay for that week.');
       }
       await replaceDraftChecks(trx, id, evaluation.checks);
       await audit(trx, actorId, 'payroll.run_drafted', 'payroll_runs', id, { run_id: id });
@@ -1518,7 +1492,6 @@ async function recomputeRun(runId, actor, conn = db) {
   requireUuid(runId, 'Pay run');
   const actorId = actorOf(actor);
   const today = etDateString();
-  const seasonScores = await readSeasonScoresOfRun(conn, runId);
   const shareInputs = await readShareInputsOfRun(conn, runId);
   let checkedIds = [];
   let weekStart = '';
@@ -1529,7 +1502,7 @@ async function recomputeRun(runId, actor, conn = db) {
     await syncReviewBonuses(trx, run.week_start, actorId);
     await syncCommission(trx, run.week_start, actorId);
     await applyDueSteps(trx, { today });
-    await syncTechRewards(trx, run, actorId, seasonScores);
+    await dropOpenRewardLines(run, trx, actorId);
     const evaluation = await evaluate(trx, run, { lock: true, shareInputs });
     await replaceDraftChecks(trx, runId, evaluation.checks);
     await audit(trx, actorId, 'payroll.run_recomputed', 'payroll_runs', runId, { run_id: runId });
@@ -1579,7 +1552,6 @@ async function finalizeRun(runId, input, actor, conn = db) {
   const v = validate(finalizeSchema, input);
   const actorId = actorOf(actor);
   let changed = false;
-  const seasonScores = await readSeasonScoresOfRun(conn, runId);
   const shareInputs = await readShareInputsOfRun(conn, runId);
   await conn.transaction(async (trx) => {
     await lockPayrollMutations(trx);
@@ -1588,7 +1560,7 @@ async function finalizeRun(runId, input, actor, conn = db) {
     await syncReviewBonuses(trx, run.week_start, actorId);
     await syncCommission(trx, run.week_start, actorId);
     await applyDueSteps(trx);
-    await syncTechRewards(trx, run, actorId, seasonScores);
+    await dropOpenRewardLines(run, trx, actorId);
     // The credit inputs were read before the payroll lock (one snapshot). The pay run may have waited for the lock, so they are
     // read again here, in a snapshot taken after the lock (shareInputsUnderLock), and compared: credits that changed in between
     // are never frozen from the old read. The fresh read is used instead, the checks are saved from it, and the token check
@@ -1663,7 +1635,7 @@ async function finalizeRun(runId, input, actor, conn = db) {
     // The lines this run paid stay locked from the evaluation above; mark them paid with their check.
     if (payLinesOn()) await markLinesPaid(trx, runId, evaluation.lines, actorId);
     // A finalized run keeps no open Tech Rewards line: one this run did not pay (pay lines turned off since it was written)
-    // comes off, so the next run dated for it writes it. Not behind the gate.
+    // comes off. Not behind the gate.
     const droppedRewards = await dropRewardLinesOfWeek(trx, run.week_start);
     await trx('payroll_runs').where({ id: runId }).update({ status: 'finalized', finalized_by: actorId, finalized_at: now });
     await audit(trx, actorId, 'payroll.run_finalized', 'payroll_runs', runId, { run_id: runId, ...removedRewards(droppedRewards) });
@@ -1735,8 +1707,8 @@ async function voidRun(runId, input, actor, conn = db) {
     await trx('payroll_checks').where({ run_id: runId }).whereIn('status', ['draft', 'finalized']).update({ status: 'voided' });
     // Not behind the gate: a line a finalized run paid must reopen even if the gate was turned off since.
     await reopenLinesOfRun(trx, runId);
-    // A Tech Rewards line belongs to the run that wrote it: voiding the run takes it off (open, or reopened from paid), and the next
-    // run dated for it writes it again. Not behind the gate: a voided run must never leave one waiting for another run.
+    // Voiding a run takes its Tech Rewards line off (open, or reopened from paid). Not behind the gate: a voided run must never
+    // leave one waiting for another run.
     const droppedRewards = await dropRewardLinesOfWeek(trx, run.week_start);
     await trx('payroll_runs').where({ id: runId }).update({
       status: 'voided', voided_by: actorId, voided_at: trx.fn.now(), void_reason: v.reason,
@@ -2006,8 +1978,6 @@ async function exportCsv(runId, conn = db) {
 module.exports = {
   workedWeeks,
   weekStartSql,
-  lineGuardWeek,
-  lineOnlyCheckProblem,
   laterFinalCheckExists,
   defaultPayDate,
   validateWeek,
@@ -2017,7 +1987,10 @@ module.exports = {
   ytdBefore,
   tokenOf,
   checksToCsv,
+  liveRunOf,
+  readRuns,
   listRuns,
+  savedRun,
   getRun,
   draftRun,
   draftLastWeek,

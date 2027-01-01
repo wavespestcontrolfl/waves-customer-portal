@@ -105,7 +105,7 @@ const PROJECT_TYPES = {
       { key: 'notice_location', label: 'Notice of Inspection location', type: 'text', section: 'Notice & treatment at inspection', defaultValue: 'Electrical Panel', placeholder: 'Where the notice was affixed to the structure', disableDictation: true },
       { key: 'treated_at_inspection', label: 'Treated at time of inspection', type: 'select', section: 'Notice & treatment at inspection', defaultValue: 'No', options: ['No', 'Yes'] },
       { key: 'organism_treated', label: 'Organism treated', type: 'multi_select', section: 'Notice & treatment at inspection', options: WDO_TARGET_OPTIONS },
-      { key: 'pesticide_used', label: 'Pesticide used', type: 'product_search', section: 'Notice & treatment at inspection', placeholder: 'Search product catalog or type product name' },
+      { key: 'pesticide_used', label: 'Pesticide used', type: 'product_search', lane: 'termite', section: 'Notice & treatment at inspection', placeholder: 'Search product catalog or type product name' },
       { key: 'treatment_terms', label: 'Treatment terms and conditions', type: 'textarea', section: 'Notice & treatment at inspection' },
       { key: 'treatment_method', label: 'Treatment method', type: 'select', section: 'Notice & treatment at inspection', options: ['Whole structure', 'Spot treatment', 'Not applicable'] },
       { key: 'spot_treatment_location', label: 'Spot treatment location / description', type: 'text', section: 'Notice & treatment at inspection', placeholder: 'Describe exact area(s) spot-treated', disableDictation: true },
@@ -601,7 +601,7 @@ const PROJECT_TYPES = {
       { key: 'station_actions', label: 'Station service performed', type: 'chips', section: 'Station inspection', options: [
         'Cleaned', 'Refilled', 'Reset', 'Secured', 'Relocated', 'Replaced', 'New station added',
       ] },
-      { key: 'bait_consumption', label: 'Bait consumption level', type: 'select', section: 'Bait & activity', options: [
+      { key: 'bait_consumption', detail: true, label: 'Bait consumption level', type: 'select', section: 'Bait & activity', options: [
         'None', 'Light', 'Moderate', 'Heavy', 'Empty',
       ] },
       { key: 'bait_replaced', detail: true, label: 'Bait replaced', type: 'select', section: 'Bait & activity', options: ['Yes', 'No'] },
@@ -1068,7 +1068,7 @@ const PROJECT_TYPES = {
         'Previous feeding evidence', 'Favorable moisture / soil conditions',
       ] },
       { key: 'active_station_location', label: 'Active station number / location', type: 'text', section: 'Termite activity', placeholder: 'Station #7, rear exterior wall…' },
-      { key: 'bait_consumption', label: 'Bait consumption', type: 'select', section: 'Bait condition', options: [
+      { key: 'bait_consumption', detail: true, label: 'Bait consumption', type: 'select', section: 'Bait condition', options: [
         'None — bait intact', 'Light feeding', 'Moderate feeding', 'Heavy feeding',
       ] },
       { key: 'bait_actions', detail: true, label: 'Bait service performed', type: 'chips', section: 'Bait condition', options: [
@@ -1183,7 +1183,7 @@ const PROJECT_TYPES = {
       { key: 'treatment_time', label: 'Time of treatment', type: 'time', section: 'Application 1 — product & chemistry' },
       { key: 'treatment_method', label: 'Method of treatment', type: 'select', section: 'Application 1 — product & chemistry', options: ['Soil barrier (chemical)', 'Wood treatment (borate)', 'Bait system'] },
       { key: 'wdo_target', label: 'Wood-destroying organism treated for', type: 'multi_select', section: 'Application 1 — product & chemistry', defaultValue: 'Subterranean termites', options: WDO_TARGET_OPTIONS },
-      { key: 'product_name', label: 'Product used', type: 'product_search', section: 'Application 1 — product & chemistry', placeholder: 'Search product catalog or type product name', options: ['Termidor SC', 'Talstar P', 'LESCO Crosscheck Plus', 'Premise 2', 'Trelona ATBB', 'Bora-Care'] },
+      { key: 'product_name', label: 'Product used', type: 'product_search', section: 'Application 1 — product & chemistry', placeholder: 'Search product catalog or type product name', lane: 'slab', options: ['Taurus SC', 'Navigator SC', 'Termidor SC', 'Bora-Care'] },
       { key: 'epa_registration', label: 'EPA registration #', type: 'text', section: 'Application 1 — product & chemistry', placeholder: 'e.g. 7969-210', disableDictation: true },
       { key: 'active_ingredient', label: 'Active ingredient', type: 'text', section: 'Application 1 — product & chemistry', placeholder: 'e.g. fipronil', disableDictation: true },
       { key: 'concentration_pct', label: 'Concentration (%)', type: 'text', section: 'Application 1 — product & chemistry', placeholder: 'e.g. 0.060', disableDictation: true },
@@ -1210,7 +1210,7 @@ const PROJECT_TYPES = {
         description: 'Applications planned on the scheduled service load here automatically. Add a row only for an extra product applied in the field.',
         fields: [
           { key: 'treatment_method', label: 'Method of treatment', type: 'select', options: ['Soil barrier (chemical)', 'Wood treatment (borate)', 'Bait system'] },
-          { key: 'product_name', label: 'Product used', type: 'product_search', placeholder: 'Search product catalog or type product name', options: ['Termidor SC', 'Talstar P', 'LESCO Crosscheck Plus', 'Premise 2', 'Trelona ATBB', 'Bora-Care'] },
+          { key: 'product_name', label: 'Product used', type: 'product_search', placeholder: 'Search product catalog or type product name', lane: 'slab', options: ['Taurus SC', 'Navigator SC', 'Termidor SC', 'Bora-Care'] },
           { key: 'epa_registration', label: 'EPA registration #', type: 'text', placeholder: 'e.g. 7969-210', disableDictation: true },
           { key: 'active_ingredient', label: 'Active ingredient', type: 'text', placeholder: 'e.g. fipronil', disableDictation: true },
           { key: 'concentration_pct', label: 'Concentration (%)', type: 'text', placeholder: 'e.g. 0.060', disableDictation: true },

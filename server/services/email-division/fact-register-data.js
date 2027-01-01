@@ -42,6 +42,7 @@
  */
 
 const { INTERESTING_TIP_FACTS } = require('./interesting-tip-facts');
+const { CHAT_FACTS } = require('./chat-facts');
 
 const SOURCE = 'email-division-fact-register';
 const VERIFIED_ON = '2026-09-28';
@@ -753,16 +754,6 @@ const FACTS = [
     newsletter: false,
   },
   {
-    slug: 'fact-tip-fa-bait-dry',
-    title: 'Service-report tip source: Skip the next sprinkler cycle',
-    tags: ['tech-tips', 'pest'],
-    sourceUrls: ['https://ask.ifas.ufl.edu/publication/IG080'],
-    quote: '"Bait after the dew, rain, or irrigation has dried." "Also, turn off any irrigation for a few hours before and after baiting."',
-    content: 'What the technician tip "Skip the next sprinkler cycle" on service reports relies on, quoted above from UF/IFAS. Nothing beyond the quoted words is claimed.',
-    verifiedOn: '2026-10-24',
-    newsletter: false,
-  },
-  {
     slug: 'fact-tip-flea-keep-vacuuming',
     title: 'Service-report tip source: Keep vacuuming after the treatment',
     tags: ['tech-tips', 'pest'],
@@ -776,10 +767,10 @@ const FACTS = [
     slug: 'fact-tip-fa-leave-mounds',
     title: 'Service-report tip source: Leave the mounds alone',
     tags: ['tech-tips', 'pest'],
-    sourceUrls: ['https://ask.ifas.ufl.edu/publication/IN352', 'https://sfyl.ifas.ufl.edu/lawn-and-garden/sustainable-fire-ant-control/'],
-    quote: '"Mature RIFA colonies may contain as many as 240,000 workers with a typical colony consisting of 80,000 workers" "the workers will feed the bait to the queen and brood" "Most of the time these treatments just disturb the mound or kill enough ants to cause the colony to relocate."',
+    sourceUrls: ['https://blogs.ifas.ufl.edu/stlucieco/2021/06/10/fire-ants-the-common-enemy/', 'https://sfyl.ifas.ufl.edu/lawn-and-garden/sustainable-fire-ant-control/'],
+    quote: '"A granular insecticide with Fipronil as its active ingredient gives excellent control for fire ants, eliminate ant colonies slowly but have long residual effects. It may take between 4-10 weeks for total control." "Most of the time these treatments just disturb the mound or kill enough ants to cause the colony to relocate."',
     content: 'What the technician tip "Leave the mounds alone" on service reports relies on, quoted above from UF/IFAS. Nothing beyond the quoted words is claimed.',
-    verifiedOn: '2026-10-24',
+    verifiedOn: '2027-01-01',
     newsletter: false,
   },
   {
@@ -1483,6 +1474,7 @@ const FACTS = [
     newsletter: false,
   },
   ...INTERESTING_TIP_FACTS,
+  ...CHAT_FACTS,
 ];
 
 module.exports = { FACTS, SOURCE, VERIFIED_ON };

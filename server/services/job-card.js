@@ -30,12 +30,13 @@ const {
 } = require('../config/lawn-fungicide-equivalents');
 const RESCHEDULE_RULES = require('../config/reschedule-rules');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
+const { planHasBedBarrier } = require('./tree-shrub-completion-defaults');
 const { asInstruction } = require('../config/protocol-step-instructions');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
 const { reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
 const { stopReference } = require('./stop-reference');
 const { labelSections } = require('./protocol-product-documents');
-const { getHourlyRainOutlook } = require('./weather-forecast');
+const { getHourlyRainOutlookForScreen } = require('./weather-forecast');
 const { hourWords, rainWords, dryWords, sentence } = require('./weather-words');
 const { heatSafetyFromRows } = require('./heat-index');
 // The classifier that stamps service_records.service_line — a callback
@@ -69,6 +70,7 @@ const { isServingProtocol } = require('./lawn-program');
 const { getAreaRainfall } = require('./lawn-water-area');
 const { latestComparableGroupApplication, evaluateWaveGuardManagerApprovals } = require('./waveguard-approval-engine');
 const { fertilizerSafetyRules } = require('./lawn-fertilizer-safety');
+const { EVERY_VISIT_SAFETY } = require('../config/every-visit-safety');
 const { resolveProductIn, noProductSentence, governedRateFor, addOnKeyOfVisit } = require('./area-addon-governed-rate');
 const { coveredByBackup, planOnHand } = require('../utils/protocol-backup-product');
 const { labelUseRate, labelRateCarrier, labelRateHoldText, perGallonRate, normalizeEpa } = require('../utils/protocol-label-rate');
@@ -1979,7 +1981,25 @@ const noProductNote = (addOnKey, lines) => (addOnKey && !lines.length && governe
  * has no per-appointment plan of its own (the plan engine keys on the
  * appointment's service type), so it is reported, never dosed.
  */
-async function resolveVisitLines({ facts, protocols, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
+// A new tree & shrub plan has no weed barrier (owner 2027-01-01), so its months are read without one: steps, amounts and products.
+// Not read: the barrier stays, and its own step says whose it is.
+const monthWithoutBarrier = (visit) => ({
+  ...visit,
+  primary: String(visit.primary || '').split('\n').filter((line) => !/^snapshot\b/i.test(line)).join('\n'),
+  ...(visit.fieldGuide && { fieldGuide: { ...visit.fieldGuide, routine: visit.fieldGuide.routine.filter(({ key }) => key !== 'snapshot') } }),
+});
+async function protocolsInPlan(protocols, facts, dbh) {
+  const shrubs = facts.serviceLine === 'tree_shrub' || (facts.addons || []).some((addon) => addonProgramKey(addon.category, addon.name, protocols, addon.serviceKey) === 'tree_shrub');
+  if (!shrubs || !protocols?.tree_shrub) return { protocols };
+  const bedBarrier = await planHasBedBarrier(dbh, { customer_id: facts.customerId }).catch((err) => {
+    logger.warn(`[job-card] weed barrier plan not read for ${facts.serviceId}: ${err?.code || err?.name || 'Error'}`);
+    return true;
+  });
+  return { bedBarrier, protocols: bedBarrier ? protocols : { ...protocols, tree_shrub: { ...protocols.tree_shrub, visits: protocols.tree_shrub.visits.map(monthWithoutBarrier) } } };
+}
+
+async function resolveVisitLines({ facts, protocols: everyPlan, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
+  const { protocols, bedBarrier } = await protocolsInPlan(everyPlan, facts, dbh);
   const primary = treatmentLines(facts.oneTimeLawn, await resolveVisitProducts({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds }));
   const ownKey = ownAddOnKey(facts);
   const lines = primary.lines.map((line) => ownVisitLine(line, ownKey, facts.areaAddOnScope));
@@ -1992,7 +2012,7 @@ async function resolveVisitLines({ facts, protocols, catalog, dbh = db, deps = {
   // The add-on that IS the visit has no product to select: say so plainly in place of the generic "no protocol products".
   const ownNote = noProductNote(ownKey, primary.lines);
   // No lawn plan read (another program, an outage, a non-primary address): no required notes.
-  return { mixRequired: [], bermudaRequired: [], ...primary, lines, addons, ...(ownNote ? { note: ownNote } : {}) };
+  return { mixRequired: [], bermudaRequired: [], ...primary, lines, addons, bedBarrier, ...(ownNote ? { note: ownNote } : {}) };
 }
 
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
@@ -2448,7 +2468,7 @@ async function rotationNote(dbh, facts, product) {
 async function forecastAt({ coords, scheduledDate, now = new Date(), deps = {} }) {
   const isToday = scheduledDate === etDateString(now);
   const hourly = isToday && coords?.lat != null
-    ? await (deps.getHourly || getHourlyRainOutlook)(coords.lat, coords.lng).catch(() => null)
+    ? await (deps.getHourly || getHourlyRainOutlookForScreen)(coords.lat, coords.lng).catch(() => null)
     : null;
   return { isToday, hourly };
 }
@@ -2692,6 +2712,7 @@ function visitProtocolSummary(primaryKey, { visit, note, addons, procedure }) {
     addons: addons.map(({ procedure: addonProcedure, serviceKey: _serviceKey, ...addon }) => addon),
     protocol: {
       enabled: true,
+      everyVisit: EVERY_VISIT_SAFETY,
       procedure: procedure || null,
       serviceKey: primaryKey || undefined,
       addons: addons.map(({ name, serviceKey, procedure: addonProcedure, note: addonNote }) => ({ name, serviceKey: serviceKey || undefined, procedure: addonProcedure || null, note: addonNote || null })),
@@ -2727,7 +2748,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     require('./pest-tank-sizing').pestSizingForCard(facts, dbh, { skip: readinessOnly }),
   ]);
   const { catalog, outlook } = await stockOnTruck(facts.technicianId, companyCatalog, { dbh, deps, stockOutlook });
-  const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass, structured } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
+  const { visit, lines, blocks, addons, note, procedure, carrierGalPer1000, mixingOrder, bermudaMixingOrder, mixRequired, bermudaRequired, lawnGrass, structured, bedBarrier } = await resolveVisitLines({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds });
   const tank = procedureCalibrationTank(calibrations, facts.rig, facts.technicianId, carrierGalPer1000, facts.serviceLine);
   const procedureEntries = [
     { name: facts.serviceType, serviceKey: facts.serviceKey, isAddon: false, procedure, oneTimeLawn: facts.oneTimeLawn, lines: lines.filter((l) => !l.source) },
@@ -2768,7 +2789,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
   const [awayWatch, packSizes, reference] = await Promise.all([
     awayWatchCardLines(dbh, serviceId),
     loadPackSizes(dbh, products.map((p) => p.id)),
-    stopReference(facts, procedure, dbh), require('./step-cards').attachStepCards(procedureEntries, { visitId: serviceId, sizing: pestSizing.pestSizing, conn: dbh }),
+    stopReference(facts, procedure, dbh), require('./step-cards').attachStepCards(procedureEntries, { visitId: serviceId, sizing: pestSizing.pestSizing, bedBarrier, conn: dbh }),
   ]);
   // A chemical area add-on's card also says how many applications of its product the property has had in 12 months.
   const cards = await attachProductFacts(await require('./area-addon-limits').attachLimitUse(
@@ -2804,7 +2825,7 @@ async function buildJobCard(serviceId, { dbh = db, deps = {}, now = new Date(), 
     sprayCheck: { ...sprayCheck, coordsSource: facts.coords.source, window: isToday ? 'today' : 'not_today', heatSafety: heatSafetyAt({ hourly, now: serviceInstant, isToday }) },
     tank: { ...tank, rigs: rigOptions(systems, { serviceLine: facts.serviceLine, assignedSystemId }) },
     products: require('../config/grass-notes').withGrassNotes(cards, lawnGrass), equipment: await require('./visit-gear').gearForCard({ facts, procedure, conn: dbh, products: gearUses(cardLines, procedureEntries) }),
-    ...(await require('./tree-shrub-dose-plan').dosePlanForCard(facts, cards, dbh)), ...pestSizing,
+    ...(await require('./tree-shrub-dose-plan').dosePlanForCard({ ...facts, bedBarrier }, cards, dbh)), ...pestSizing,
     mixingOrder: mixingOrderForCards(mixingOrder, cards),
     bermudaMixingOrder: bermudaMixOrderForCards(bermudaMixingOrder, cards),
     mixRequired,

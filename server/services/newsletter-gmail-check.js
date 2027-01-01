@@ -1,8 +1,7 @@
 /**
  * Gmail check for the newsletters (owner 2026-11-22, "gmail").
  *
- * Gmail sends SendGrid no spam reports, so the spam-report stop (newsletter-sender.js
- * spamReportCounts, read by pest-insider/schedule.js) cannot see an issue that Gmail filed as
+ * Gmail sends SendGrid no spam reports, so a count of spam reports cannot see an issue that Gmail filed as
  * spam. What does show it is who opened: a message in Gmail's Spam folder loads no images, so it
  * records no open. For one issue this check compares the share of delivered copies that Gmail
  * readers opened with the share that all other readers opened (newsletter-sender.js
@@ -114,11 +113,11 @@ const percent = ({ opened, delivered }) => `${Math.round((opened / delivered) * 
 // null when the row could not be written.
 function raiseGmailGap(send, counts) {
   const { raiseAdminAlert } = require('./admin-alert-compose');
-  const name = send.newsletter_type === PEST_INSIDER_TYPE ? 'Waves Pest Insider' : 'Waves Newsletter';
+  const name = send.newsletter_type === PEST_INSIDER_TYPE ? 'Waves Insider' : 'the Waves Newsletter';
   const dedupeKey = alertKey(send.id);
   return raiseAdminAlert('newsletter', {
     area: 'Content',
-    action: `check Gmail delivery of the ${name}`,
+    action: `check Gmail delivery of ${name}`,
     why: `Gmail readers opened ${share(counts.gmail)} copies (${percent(counts.gmail)}); all other readers opened ${share(counts.other)} (${percent(counts.other)}).`,
     severity: 'needs-you',
     link: '/admin/newsletter?tab=history',

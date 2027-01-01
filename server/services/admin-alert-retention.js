@@ -129,7 +129,8 @@ const KEEP_OPEN_CONTACT_CATEGORIES = [
 // alongside new rows filed under 'billing' (owner ruling 2026-12-06).
 // So is "call <customer> to rebook" for a visit on hold (visit-hold.js): it stays until the hold ends (owner 2026-12-28).
 // And the Approvals bell (approvals-bell.js): it stays until every request is decided (owner 2026-12-28).
-const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:', 'approvals:'];
+// And a late order (procurement/late-orders.js): it stays until the order is settled or no longer followed (owner 2027-01-01).
+const KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES = ['unpriced-series:', 'visit-hold-day14:', 'approvals:', 'order-late:'];
 const isKeptMoneyDedupeKey = (meta) => KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
   .some((prefix) => String(meta?.dedupeKey || '').startsWith(prefix));
 const KEPT_MONEY_DEDUPE_SQL = KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES
@@ -210,7 +211,7 @@ const RERING = [
     decision: 'expire: only a new quote form from the same customer raises it again' },
   { emitter: 'customer-quote-form', files: ['routes/lead-webhook.js'], prefixes: ['customer-quote-form:'], kind: 'event',
     decision: 'expire: only a new quote form from the same customer raises it again' },
-  { emitter: 'stock-shortfall', files: ['services/complete-scheduled-service.js', 'services/inventory-operations.js'], prefixes: ['stock-shortfall:'], kind: 'event',
+  { emitter: 'stock-shortfall', files: ['services/complete-scheduled-service.js', 'services/procurement/stock-shortfall-alert.js', 'services/inventory-operations.js'], prefixes: ['stock-shortfall:'], kind: 'event',
     decision: 'expire: only another visit that overdraws the same product raises it again' },
   { emitter: 'unverified-stock-arrival', files: ['services/inventory-operations.js'], prefixes: ['unverified-stock-arrival:'], kind: 'event',
     decision: 'expire: only another 0-to-positive restock while label_verified_at is still null raises it again' },
@@ -218,6 +219,8 @@ const RERING = [
     decision: 'expire: only a new failed model call raises it again (one an hour at most)' },
   { emitter: 'series-price-guard-over-last-paid', files: ['services/series-price-guards.js'], prefixes: ['series-price-guard:over-last-paid:'], kind: 'event',
     decision: 'expire: only a new plan visit added over the last paid price raises it again' },
+  { emitter: 'gate-report', files: ['services/gate-report-bell.js'], prefixes: ['gate-report:'], kind: 'event',
+    decision: 'expire: only a new gate report from a visit in that neighborhood raises it again' },
   { emitter: 'series-price-guard-cancelled-root', files: ['services/series-price-guards.js'], prefixes: ['series-price-guard:cancelled-root:'], kind: 'periodic',
     decision: 'expire, capped: the nightly top-up meets the cancelled first visit again and raises one fresh row' },
   { emitter: 'sms-draft-canary', files: ['services/sms-draft-canary.js'], prefixes: ['sms-draft-canary:'], kind: 'periodic',

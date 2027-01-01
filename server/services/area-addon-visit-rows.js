@@ -132,8 +132,15 @@ function parseScope(value) {
   try { return typeof value === 'string' ? JSON.parse(value) : null; } catch { return null; }
 }
 
+// A column that is there stays there, so each connection asks once. "Not there" is asked again: its migration may still run.
+const scopeColumnSeen = new WeakMap();
 async function hasScopeColumn(trx, table) {
-  try { return !!(await trx.schema.hasColumn(table, 'area_addon_scope')); } catch { return false; }
+  if (scopeColumnSeen.get(trx)?.has(table)) return true;
+  try {
+    if (!(await trx.schema.hasColumn(table, 'area_addon_scope'))) return false;
+    scopeColumnSeen.set(trx, new Set(scopeColumnSeen.get(trx)).add(table));
+    return true;
+  } catch { return false; }
 }
 
 // The stored scopes of a visit's add-on rows, in row order. [] before the migration or when none.

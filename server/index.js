@@ -4,6 +4,8 @@ require('./config/load-env')();
 require("./instrument.js");
 // AI credit key pool (GATE_AI_CREDIT_KEYS, dark): wraps globalThis.fetch once, before any module builds an Anthropic client.
 require('./services/llm/credit-key-pool').installCreditKeyPool();
+// Names what freezes the server, one recording per release: it must start before the rest of the code loads.
+if (process.env.NODE_ENV === 'production' && process.env.GATE_FREEZE_RECORDER !== 'false') require('./services/freeze-recorder').startFreezeRecorder();
 const Sentry = require("@sentry/node");
 
 // Prevent unhandled promise rejections from crashing the process
@@ -918,6 +920,7 @@ app.use(morgan(REDACTED_COMBINED_LOG, {
 // =========================================================================
 
 app.use('/api/auth', authRoutes);
+app.use('/api/home-open', require('./routes/home-open'));
 app.use('/api/services', serviceRoutes);
 app.use('/api/service/records', require('./routes/service-records'));
 app.use('/api/schedule', scheduleRoutes);
@@ -964,6 +967,8 @@ app.use('/api/documents', documentRoutes);
 app.use('/api/program-guides', require('./routes/program-guides'));
 app.use('/api/client-errors', require('./routes/client-errors'));
 app.use('/api/push', require('./routes/push'));
+// A phone says that an alert showed up (GATE_APP_BACKUP_TEXTS, dark) — by the alert's own signed token.
+app.use('/api/alert-arrivals', require('./routes/alert-arrivals-public'));
 // Customer activity beacons — authenticated, writes analytics rows only.
 app.use('/api/customer/activity', require('./routes/customer-activity'));
 // Store rating pop-up claim for the customer app (GATE_APP_RATING_PROMPT, dark) — authenticated.
@@ -1035,7 +1040,7 @@ app.get(['/estimate', '/estimate/', '/quote', '/quote/'], (req, res) => {
 app.get('/estimate/:token', (req, res, next) => {
   const target = estimateMarketingRedirectTarget(`/estimate/${req.params.token}`);
   if (target) return res.redirect(301, preserveOriginalQuery(target, req.originalUrl));
-  return estimatePublicRoutes.handleEstimateView(req, res, next);
+  return estimatePublicRoutes.openReplacementEstimate(req, res, () => estimatePublicRoutes.handleEstimateView(req, res, next));
 });
 app.use('/api/public/quote', paidEstimatorDailyLimiter, publicQuoteRoutes);
 app.use('/api/public/estimator', paidEstimatorDailyLimiter, publicPropertyLookupRoutes);
@@ -1971,9 +1976,9 @@ primeGuardrails.then(() => httpServer.listen(PORT, process.env.WAVES_LOCAL_DEV =
         stagedSweepRunning = true;
         try {
           await require('./services/staged-service-completion').sweepDueStagedCompletions();
-          // Then the linked jobs of a day whose last one just closed (GATE_LINKED_JOBS_ONE_INVOICE). It runs with the
-          // gate off too, so a held job never strands; no rows, no work.
-          await require('./services/linked-day-release').releaseDueGroups();
+          // Then the linked jobs and the finish texts whose last job just closed, with their gates off too: none strands. Last, alerts no phone confirmed.
+          // A failure of one does not keep the next back.
+          await require('./services/linked-day-release').releaseDueGroups().finally(() => require('./services/stop-text-hold').releaseDue()).finally(() => require('./services/messaging/app-backup-text').releaseDue());
         } catch (err) {
           logger.error(`[staged-complete] sweep failed: ${err.message}`);
         } finally {

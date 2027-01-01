@@ -9,6 +9,7 @@
  *
  * The Bora-Care attic sprayer is one we put together, so no shop shows it: its picture was made with ChatGPT until there is a photo of ours
  * (owner 2026-12-30).
+ * A photo or video from the owner says which item it is. The picture itself is the shop's or the maker's, never cut from his (owner 2027-01-01).
  *
  * The van is plain white with no lettering (owner 2026-12-25). It is a photo by Elise240SX, "2023 Ford Transit 250 Medium Roof 130" WB AWD in Oxford
  * White", https://commons.wikimedia.org/wiki/File:2023_Ford_Transit_250_Medium_Roof_130%22_WB_AWD_in_Oxford_White,_front_right,_2025-05-02.jpg,
@@ -180,6 +181,14 @@ const ALSO = {
   'southern-ag-chelated-liquid-iron': ['chelated liquid iron brand tbd'],
   // A look-alike: no shop shows a LENOX pack.
   'oscillating-multi-tool-blades': ['lenox oscillating multi tool blades pack'],
+  // The last blanks (owner 2027-01-01: "let's work on the pictures").
+  'plastic-place-rat-bags': ['plastic place black trash bags 7 10 gal 1 2 mil rat bags'],
+  // Loose pads show the bag (owner 2027-01-01: "you can use the bags of the steel wool").
+  'rhodes-american-steel-wool-grade-3': ['steel wool pads loose'],
+  'jukmo-tactical-work-belt-blue-medium': ['waves uniform belt blue jukmo tactical belt'],
+  'waves-polo-port-authority-k110ls-rich-red': ['waves uniform polo shirt long sleeve rich red l with logo port authority k110ls'],
+  'waves-polo-port-authority-k540ls-red': ['waves uniform polo shirt long sleeve red l with logo port authority k540ls'],
+  'waves-blank-hat-foremost-6526': ['waves blank hat foremost 6526 perforated snapback'],
 };
 
 // The Buy list only (owner 2026-12-28: "they'll need to have pictures"), by the line's whole name. Where no model is picked, a product of

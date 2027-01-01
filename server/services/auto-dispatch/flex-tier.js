@@ -21,10 +21,8 @@
  *                 one-time visit has no series: no neighbors, the ±5 band.
  *                 A booster-month row stays out (eligibility.js).
  *   Flexible tier = everything eligibility.js lets through. May re-time SAME
- *                 DAY, or move up to ±5 days (±6 for a plan that runs every
- *                 2 months, ±7 for one that runs every 3 months or longer,
- *                 with no live occurrence of its series inside 56 days, see
- *                 flexBandRadius), SILENTLY —
+ *                 DAY, or move as many days as its plan allows
+ *                 (PLAN_MOVE_RULES; ±5 for a visit with no plan), SILENTLY —
  *                 no customer comms (apply.js's rebooker call is unchanged;
  *                 it already sends none) — until FLEX_TIER_FREEZE_HOURS
  *                 before the visit (25 h for the night pass, owner 2026-11-03:
@@ -40,7 +38,7 @@
  *                 included, and the cron's own SELECT re-reads the table
  *                 fresh each 15-minute tick) — always carries the FINAL
  *                 window.
- *   Anchor      = the band's allowance (that visit's own radius, 5, 6 or 7) is
+ *   Anchor      = the band's allowance (that visit's own radius) is
  *                 measured from the visit's DURABLE original date as well as
  *                 its current one: route-tiers' cumulative drift anchor
  *                 (loadAnchorMap / resolveAnchor — the earliest
@@ -55,25 +53,33 @@
  *                 never reach or cross any other live occurrence's ACTUAL
  *                 date either, since a rescheduled occurrence (a date
  *                 exception) can sit well inside its cadence slot.
+ *   Gap         = nor may it land closer than the plan's gap to another visit
+ *                 of the plan, the last finished one included (gapBounds).
  */
 const { toDateStr, shiftDateStr } = require('./dates');
 const { MIN_DESTINATION_DAYS_OUT, daysBetween } = require('./route-tiers');
 const { etParts, etDateString } = require('../../utils/datetime-et');
+const { isLawnCareService } = require('./mowing-days');
 
 // Owner-ruled constants (not env-tunable — the gate is the kill switch, the
 // numbers themselves are the approved policy, same convention as
 // route-tiers.js's tier ladder).
 const FLEX_TIER_RADIUS_DAYS = 5;
-// Owner 2026-11-22: "i think we can do safely a 7 day range for recurring
-// services". The wide band is for a visit whose plan runs every 2 months or
-// longer (flexRadiusDaysFor). Monthly stays at 5: ±7 each way could put two
-// neighbouring monthly visits about 16 days apart.
-const FLEX_TIER_WIDE_RADIUS_DAYS = 7;
-// Owner 2026-11-24: "make it 6 for bi monthly". A plan every 2 months (or a custom plan of 56 to 83 days) gets ±6; a plan
-// every 3 months or longer (a custom plan of 84 days or more) keeps ±7.
-const FLEX_TIER_BIMONTHLY_RADIUS_DAYS = 6;
-const FLEX_TIER_WIDE_MIN_INTERVAL_DAYS = 56;
-const FLEX_TIER_WIDEST_MIN_INTERVAL_DAYS = 84;
+// How far one visit may move, and how close it may come to the nearest other visit of its plan, by how often the plan
+// repeats (owner 2026-12-31: "monthly can be 8 days. Bi-monthly 11, quarterly 14"; the rest as proposed to him that day).
+// The first row whose `everyDays` the plan reaches applies. A plan shorter than these, or one that cannot be read, keeps
+// FLEX_TIER_RADIUS_DAYS and no gap of its own (the crossing guard still holds).
+const PLAN_MOVE_RULES = Object.freeze([
+  { everyDays: 84, radiusDays: 14, gapDays: 60 }, // quarterly, semiannual, annual
+  { everyDays: 56, radiusDays: 11, gapDays: 40 }, // bimonthly
+  { everyDays: 42, radiusDays: 7, gapDays: 30 }, // 6-week lawn
+  { everyDays: 28, radiusDays: 8, gapDays: 21 }, // monthly
+]);
+// Some lawn products have a most-per-30-days label limit, so no lawn plan is moved to less than 30 days apart.
+const LAWN_GAP_DAYS = 30;
+const PATTERN_DAYS = Object.freeze({
+  lawn_rounds_9: 42, every_6_weeks: 42, monthly_nth_weekday: 30, seasonal_feb_oct: 30,
+});
 const FLEX_TIER_FREEZE_HOURS = 73;
 // Owner 2026-11-03: the night pass's lock is the 24-hour
 // reminder. 25 = 24 plus the same 1-hour margin 73 has over 72, and it must
@@ -82,80 +88,50 @@ const FLEX_TIER_FREEZE_HOURS = 73;
 // callers that do not pass `lock24h`.
 const FLEX_TIER_FREEZE_HOURS_24H = 25;
 
-/**
- * The band radius (days) for ONE visit, from its OWN row: 7 when
- * `recurring_pattern` is a month-based pattern of 3 months or more
- * (rebooker.js MONTH_RECURRENCE_INTERVALS, the one table) or `custom` with
- * `recurring_interval_days` >= FLEX_TIER_WIDEST_MIN_INTERVAL_DAYS; 6 for a
- * 2-month pattern or `custom` from FLEX_TIER_WIDE_MIN_INTERVAL_DAYS up; 5 for
- * everything else. Unknown, null or malformed reads the narrow band (fail
- * closed). Pure. rebooker is required lazily: it is a large module and
- * apply.js already loads it.
- */
-function flexRadiusDaysFor(service) {
+// Days between visits of the plan, from the visit's OWN row; 0 when the pattern is unknown, null or malformed (fail closed).
+// rebooker is required lazily: it is a large module and apply.js already loads it.
+function planEveryDays(service) {
   const pattern = service && service.recurring_pattern;
-  if (typeof pattern !== 'string') return FLEX_TIER_RADIUS_DAYS;
-  if (pattern === 'custom') {
-    const days = Number(service.recurring_interval_days);
-    if (!Number.isFinite(days)) return FLEX_TIER_RADIUS_DAYS;
-    if (days >= FLEX_TIER_WIDEST_MIN_INTERVAL_DAYS) return FLEX_TIER_WIDE_RADIUS_DAYS;
-    return days >= FLEX_TIER_WIDE_MIN_INTERVAL_DAYS ? FLEX_TIER_BIMONTHLY_RADIUS_DAYS : FLEX_TIER_RADIUS_DAYS;
-  }
-  const { MONTH_RECURRENCE_INTERVALS } = require('../rebooker');
-  const months = Object.prototype.hasOwnProperty.call(MONTH_RECURRENCE_INTERVALS, pattern) ? MONTH_RECURRENCE_INTERVALS[pattern] : 0;
-  if (months >= 3) return FLEX_TIER_WIDE_RADIUS_DAYS;
-  return months === 2 ? FLEX_TIER_BIMONTHLY_RADIUS_DAYS : FLEX_TIER_RADIUS_DAYS;
+  if (typeof pattern !== 'string') return 0;
+  if (pattern === 'custom') return Number(service.recurring_interval_days) || 0;
+  const own = (table) => (Object.prototype.hasOwnProperty.call(table, pattern) ? table[pattern] : 0);
+  return own(PATTERN_DAYS) || own(require('../rebooker').MONTH_RECURRENCE_INTERVALS) * 30;
 }
 
-// A caller's radius is used only when it is exactly one of the approved
-// bands; anything else reads the default.
+/** { radiusDays, gapDays } for one visit. */
+function planMoveRule(service) {
+  const every = planEveryDays(service);
+  const rule = PLAN_MOVE_RULES.find((r) => every >= r.everyDays);
+  if (!rule) return { radiusDays: FLEX_TIER_RADIUS_DAYS, gapDays: 0 };
+  const gapDays = isLawnCareService(service.service_type) ? Math.max(rule.gapDays, LAWN_GAP_DAYS) : rule.gapDays;
+  return { radiusDays: rule.radiusDays, gapDays };
+}
+
+const APPROVED_RADII = new Set(PLAN_MOVE_RULES.map((r) => r.radiusDays));
+// A caller's radius is used only when it is exactly one of the approved ones; anything else reads the default.
 function approvedRadius(radiusDays) {
-  return radiusDays === FLEX_TIER_WIDE_RADIUS_DAYS || radiusDays === FLEX_TIER_BIMONTHLY_RADIUS_DAYS ? radiusDays : FLEX_TIER_RADIUS_DAYS;
+  return APPROVED_RADII.has(radiusDays) ? radiusDays : FLEX_TIER_RADIUS_DAYS;
 }
 
 /**
- * The band radius a visit actually gets. The wide band needs the plan's
- * pattern (`radiusDays`, flexRadiusDaysFor) AND room in the series itself: a
- * pattern can be wrong for the visits it labels (the seeder keeps legacy
- * 9-visit mosquito rows on 'bimonthly'), so the nearest other live occurrence
- * of the series must be FLEX_TIER_WIDE_MIN_INTERVAL_DAYS away or more.
- * `neighbors.nearestDays` is that distance by ACTUAL scheduled date
- * (loadSeriesNeighbors with `withRadius`; nearestActualDays): null = no other
- * live occurrence, which does not narrow the band. A number under the minimum
- * (0 included: a sibling on the visit's own date) reads the narrow band, and so
- * does an entry that does not carry the fact at all (fail closed). The prev /
- * next bounds are NOT used here: they mix cadence positions with actual dates
- * for the crossing guard, and a rescheduled sibling's old cadence date says
- * nothing about where it is now. Pure; the ONE place the band is decided
- * (flexTierMoveWindow calls it too, so a caller cannot widen a window by
- * passing 7 on its own).
+ * The dates a day move of `self` must stay inside so it never lands closer than its plan's gap to another visit of the
+ * plan, by ACTUAL date: { gapFrom, gapTo }, either null when nothing bounds that side. `family` is every row of the series
+ * that is or was a visit, the finished ones included. A skipped, rescheduled or no-show row is no visit and does not count.
+ * Two visits already closer than the gap may not get any closer. An unreadable date pins the visit to its own day
+ * (fail closed).
  */
-function flexBandRadius({ radiusDays, neighbors }) {
-  const radius = approvedRadius(radiusDays);
-  if (radius === FLEX_TIER_RADIUS_DAYS) return FLEX_TIER_RADIUS_DAYS;
-  const nearest = neighbors ? neighbors.nearestDays : undefined;
-  if (nearest === null) return radius;
-  return Number.isFinite(nearest) && nearest >= FLEX_TIER_WIDE_MIN_INTERVAL_DAYS ? radius : FLEX_TIER_RADIUS_DAYS;
-}
-
-/**
- * Days from `self` to the nearest OTHER live row of its series (`family`: every
- * live row the read saw, an unpositioned one included), by actual scheduled
- * date on either side (0 = a sibling on the same date). A skipped,
- * rescheduled or no-show sibling (NO_VISIT_STATUSES) does not count: no visit
- * happens on it (it still holds its cadence slot for the crossing guard,
- * adjacentBounds). null when the series has no other row that counts. A row whose own date, or a sibling's, cannot be read counts as
- * 0: the band stays narrow (fail closed).
- */
-function nearestActualDays(family, self) {
-  let nearest = null;
+function gapBounds(family, self) {
+  let gapFrom = null;
+  let gapTo = null;
   for (const o of family) {
-    if (o.id === self.id || o.noVisit === true) continue;
-    const apart = daysBetween(self.actual, o.actual);
-    const days = apart === null ? 0 : Math.abs(apart);
-    if (nearest === null || days < nearest) nearest = days;
+    if (!self.gapDays || o.id === self.id || o.noVisit) continue;
+    const ahead = daysBetween(self.actual, o.actual);
+    if (ahead === null) return { gapFrom: self.actual, gapTo: self.actual };
+    const keep = Math.min(self.gapDays, Math.abs(ahead));
+    if (ahead < 0) gapFrom = latestDate(gapFrom, shiftDateStr(o.actual, keep));
+    if (ahead > 0) gapTo = earliestDate(gapTo, shiftDateStr(o.actual, -keep));
   }
-  return nearest;
+  return { gapFrom, gapTo };
 }
 
 /** The flex tier's freeze, in hours. The night pass passes `lock24h`
@@ -164,12 +140,8 @@ function flexFreezeHoursFor(lock24h) {
   return lock24h === true ? FLEX_TIER_FREEZE_HOURS_24H : FLEX_TIER_FREEZE_HOURS;
 }
 
-// A sibling occurrence must be live to anchor the guard — mirrors
-// rebooker.js's own TERMINAL exclusion (readSiblings/seriesPosition), so a
-// cancelled/completed occurrence never bounds the window.
-const TERMINAL_STATUSES = ['completed', 'cancelled'];
 // A series row in one of these holds its cadence slot (the crossing guard reads it) but no visit happens on it, so the
-// 56-day room check for the wide band does not count it (candidate-slots and rebooker.js leave the same rows out).
+// plan's gap does not count it (candidate-slots and rebooker.js leave the same rows out).
 const NO_VISIT_STATUSES = new Set(['skipped', 'rescheduled', 'no_show']);
 
 /** One row's position in its series — mirrors rebooker.js's seriesPosition. */
@@ -229,17 +201,15 @@ function joinFamilies(familyRows, rows) {
   }
 }
 
-// One live series row as the neighbor read orders it; `radiusDays` and `noVisit` only when the band facts are asked for.
-function positionedRow(r, withRadius) {
-  const row = { id: String(r.id), position: seriesPosition(r), actual: toDateStr(r.scheduled_date) };
-  return withRadius ? { ...row, radiusDays: flexRadiusDaysFor(r), noVisit: NO_VISIT_STATUSES.has(r.status) } : row;
+// One series row as the neighbor read orders it; the plan's rule and `noVisit` only when the move rule is asked for.
+function positionedRow(r) {
+  return { id: String(r.id), position: seriesPosition(r), actual: toDateStr(r.scheduled_date), done: r.status === 'completed',
+    ...planMoveRule(r), noVisit: NO_VISIT_STATUSES.has(r.status) };
 }
 
-// The map entry for positioned[idx]: its bounds, plus the band facts (its own radius, the distance to its nearest live sibling in `family`) when asked.
-function neighborEntry(positioned, idx, withRadius, family) {
-  const bounds = adjacentBounds(positioned, idx);
-  if (!withRadius) return bounds;
-  return { ...bounds, radiusDays: positioned[idx].radiusDays, nearestDays: nearestActualDays(family, positioned[idx]) };
+// The map entry for positioned[idx]: its bounds, its own radius and its plan's gap bounds in `family`.
+function neighborEntry(positioned, idx, family) {
+  return { ...adjacentBounds(positioned, idx), radiusDays: positioned[idx].radiusDays, ...gapBounds(family, positioned[idx]) };
 }
 
 /**
@@ -255,12 +225,10 @@ function neighborEntry(positioned, idx, withRadius, family) {
  * route-tiers' loadAnchorMap takes). A service missing from its own
  * series' read gets NO entry, which callers treat the same way.
  *
- * `withRadius` (the night run's reads: pass 1 and the apply-time read): each
- * entry also carries the band facts flexBandRadius needs. `radiusDays` is
- * flexRadiusDaysFor of the visit's OWN row as this read saw it (under `lock`
- * at apply time, so the pattern the move commits against, not a pass-1 value).
- * `nearestDays` is the distance to its nearest other live occurrence by actual
- * date (nearestActualDays). Off, entries are exactly {prev, next}.
+ * Each entry also carries the plan's move rule. `radiusDays` is planMoveRule of the
+ * visit's OWN row as this read saw it (under `lock` at apply time, so the
+ * pattern the move commits against, not a pass-1 value). `gapFrom` / `gapTo`
+ * are gapBounds; for them the read also returns the series' finished visits.
  *
  * `lock` (the apply-time authoritative read only): FOR SHARE NOWAIT on every
  * live row read (Codex #4995 P1). The series fence (apply.js
@@ -272,14 +240,14 @@ function neighborEntry(positioned, idx, withRadius, family) {
  * at once (fail closed, retried next run) rather than waiting behind the
  * move's own locks.
  */
-async function loadSeriesNeighbors(db, services, { lock = false, withRadius = false } = {}) {
+async function loadSeriesNeighbors(db, services, { lock = false } = {}) {
   const map = new Map();
   const byParent = new Map();
   for (const s of services || []) {
     if (!s) continue;
     // A one-time visit has no series: nothing to cross, the narrow band (owner 2026-11-26: one-time = ±5).
     if (isOneTimeVisit(s)) {
-      map.set(s.id, withRadius ? { prev: null, next: null, radiusDays: FLEX_TIER_RADIUS_DAYS, nearestDays: null } : { prev: null, next: null });
+      map.set(s.id, { prev: null, next: null, radiusDays: FLEX_TIER_RADIUS_DAYS, gapFrom: null, gapTo: null });
       continue;
     }
     // A plan's first visit (the parent row) is its own series' key: its family is itself and its children.
@@ -297,21 +265,22 @@ async function loadSeriesNeighbors(db, services, { lock = false, withRadius = fa
       const chunk = parentIds.slice(i, i + NEIGHBOR_CHUNK);
       let query = db('scheduled_services')
         .where(function withParentOrChild() { this.whereIn('id', chunk).orWhereIn('recurring_parent_id', chunk); })
-        .whereNotIn('status', TERMINAL_STATUSES);
+        .whereNotIn('status', ['cancelled']);
       if (lock) query = query.forShare().noWait();
       const rows = await query
-        .select('id', 'recurring_parent_id', 'status', 'scheduled_date', 'date_exception', 'date_exception_cadence_date', 'recurring_pattern', 'recurring_interval_days');
+        .select('id', 'recurring_parent_id', 'status', 'scheduled_date', 'date_exception', 'date_exception_cadence_date', 'recurring_pattern', 'recurring_interval_days', 'service_type');
       joinFamilies(familyRows, rows);
     }
     for (const [parentId, members] of byParent) {
-      // Every live row counts for the band's distance (an unpositioned one reads 0, fail closed); only positioned rows bound the crossing guard.
-      const family = familyRows.get(parentId).map((r) => positionedRow(r, withRadius));
+      // Every visit of the series counts for the gap, a finished one included; only live, positioned rows bound the crossing guard.
+      const family = familyRows.get(parentId).map((r) => positionedRow(r));
+      // A finished visit never anchors the crossing guard (as in rebooker.js's readSiblings).
       const positioned = family
-        .filter((r) => r.position)
+        .filter((r) => r.position && !r.done)
         .sort((a, b) => (a.position < b.position ? -1 : (a.position > b.position ? 1 : 0)));
       for (const s of members) {
         const idx = positioned.findIndex((r) => r.id === String(s.id));
-        if (idx > -1) map.set(s.id, neighborEntry(positioned, idx, withRadius, family));
+        if (idx > -1) map.set(s.id, neighborEntry(positioned, idx, family));
       }
     }
     return map;
@@ -340,9 +309,8 @@ async function loadSeriesNeighbors(db, services, { lock = false, withRadius = fa
  * behind its next one — leaves no legal move at all: every day move would
  * cross it (Codex #4995 r7 P1). The lookahead horizon is the caller's
  * (candidate-slots.js caps any ctx.tierWindow).
- * The band is the visit's own radius (flexBandRadius: 7 for a plan of 3 months
- * or longer, 6 for a plan of 2 months, when its nearest live sibling,
- * `neighbors.nearestDays`, is 56 days away or more, else 5); a missing or unapproved `radiusDays` reads 5.
+ * The band is the visit's own radius (planMoveRule; a missing or unapproved `radiusDays` reads 5), and a day move stays
+ * inside the plan's gap bounds (`neighbors.gapFrom` / `gapTo`, gapBounds).
  * Returns {dateFrom, dateTo[, dayMoveFrom][, dayMoveTo]} — the span to
  * generate candidates in — or null when nothing is legal, or the anchor is
  * unknown (fail closed — never guess a budget).
@@ -353,14 +321,14 @@ function flexTierMoveWindow({
   const orig = toDateStr(origDate);
   const anchor = toDateStr(anchorDate);
   if (!orig || !anchor || !today) return null;
-  const { prev, next } = neighbors || {};
+  const { prev, next, gapFrom, gapTo } = neighbors || {};
   if ((prev && prev > orig) || (next && next < orig)) return null;
-  const radius = flexBandRadius({ radiusDays, neighbors });
+  const radius = approvedRadius(radiusDays);
   const prevFloor = prev ? shiftDateStr(prev, 1) : null;
   const nextCeil = next ? shiftDateStr(next, -1) : null;
   const from = latestDate(shiftDateStr(orig, -radius), shiftDateStr(anchor, -radius),
-    shiftDateStr(today, MIN_DESTINATION_DAYS_OUT), prevFloor);
-  const to = earliestDate(shiftDateStr(orig, radius), shiftDateStr(anchor, radius), nextCeil);
+    shiftDateStr(today, MIN_DESTINATION_DAYS_OUT), prevFloor, gapFrom);
+  const to = earliestDate(shiftDateStr(orig, radius), shiftDateStr(anchor, radius), nextCeil, gapTo);
   if (from > to) return { dateFrom: orig, dateTo: orig };
   const window = { dateFrom: earliestDate(from, orig), dateTo: latestDate(to, orig) };
   if (from > shiftDateStr(orig, 1)) window.dayMoveFrom = from;
@@ -517,12 +485,8 @@ function flexCandidateRules(service, ctx) {
 
 module.exports = {
   FLEX_TIER_RADIUS_DAYS,
-  FLEX_TIER_WIDE_RADIUS_DAYS,
-  FLEX_TIER_BIMONTHLY_RADIUS_DAYS,
-  FLEX_TIER_WIDE_MIN_INTERVAL_DAYS,
-  FLEX_TIER_WIDEST_MIN_INTERVAL_DAYS,
-  flexRadiusDaysFor,
-  flexBandRadius,
+  PLAN_MOVE_RULES,
+  planMoveRule,
   FLEX_TIER_FREEZE_HOURS,
   FLEX_TIER_FREEZE_HOURS_24H,
   flexFreezeHoursFor,

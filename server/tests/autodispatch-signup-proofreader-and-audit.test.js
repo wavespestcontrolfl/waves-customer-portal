@@ -249,10 +249,18 @@ describe('2. waves-lesson nightly protected-move audit (protected-move-audit.js 
         city: 'Bradenton',
         old_scheduled_date: '2026-12-19',
         old_window_start: '11:00',
-        new_scheduled_date: '2026-12-19',
+        new_scheduled_date: '2026-12-20',
         pre_move_at: '2026-12-15T09:15:00Z',
         move_source: 'auto_dispatch_repack',
         source_label: 'Auto-dispatch repack',
+      },
+      // A first visit that only changed its hour inside its day is allowed (owner 2027-01-01).
+      {
+        scheduled_service_id: 'svc-first-same-day',
+        is_recurring: true,
+        recurring_parent_id: null,
+        old_scheduled_date: '2026-12-19',
+        new_scheduled_date: '2026-12-19',
       },
     ], 'Auto-dispatch', '2026-12-15T09:10:00Z');
 

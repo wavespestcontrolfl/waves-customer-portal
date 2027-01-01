@@ -1,12 +1,14 @@
 // admin-ui-standard: v1
-// "Same-day jobs" on a visit (owner 2026-12-24): the customer's jobs that day, which ones share one invoice, and the
-// office's Link or Unlink. GET/POST /admin/schedule/:id/same-day-jobs. The server decides what links and who may change
+// "Same-day jobs" on a visit (owner 2026-12-24): the customer's jobs that day, which ones are linked (one visit, owner
+// 2026-12-30), which share one invoice, and the office's Link or Unlink on each. GET/POST /admin/schedule/:id/same-day-jobs. The server decides what links and who may change
 // it; a technician sees the same box without the buttons. A customer with one job that day has no box.
+// A linked job that a move left on another day is listed too, with Bring here (POST .../bring): it moves and texts, so it asks first.
 // Send (POST .../send) lets the finished jobs go out while a linked one is still open. It bills and texts, so it asks first.
 import { useEffect, useState } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
 import { Badge, Button } from '../ui';
+import { formatETDateOnly } from '../../lib/timezone';
 import { formatTimeWindow } from './timeWindow';
 
 const startLabel = (start) => formatTimeWindow(start).replace(':00', '');
@@ -18,8 +20,14 @@ async function request(visitId, options, path = '') {
   const res = await adminFetch(`/admin/schedule/${visitId}/same-day-jobs${path}`, options);
   const data = await res.json().catch(() => ({}));
   if (!res.ok) throw new Error(data.error || 'That did not save. Try again.');
-  return data.box || null;
+  return data;
 }
+
+// Only their finish text waited: no bill goes with it. Not "now": before 8 AM and after 8 PM it waits for the morning.
+const textQuestion = ({ jobs, left, to }) => [
+  `${to || 'The customer'} gets the finish text for:\n${jobs.join('\n')}`,
+  left.length > 0 && `Not finished:\n${left.join('\n')}`,
+].filter(Boolean).join('\n\n');
 
 // What Send does, in full, before it does it: who gets what, the amount, and what is left to bill later.
 function sendQuestion({ jobs, left, invoices, total, to, autopay, drafts }) {
@@ -35,7 +43,7 @@ function sendQuestion({ jobs, left, invoices, total, to, autopay, drafts }) {
   ].filter(Boolean).join('\n\n');
 }
 
-function JobRow({ job, busy, onChange }) {
+function JobRow({ job, apart, busy, onChange }) {
   return (
     <li className="py-3 border-b border-hairline border-zinc-200 flex items-center justify-between gap-3">
       <div className="flex-1 min-w-0">
@@ -43,7 +51,7 @@ function JobRow({ job, busy, onChange }) {
           {[startLabel(job.start), job.title].filter(Boolean).join(' · ')}
         </div>
         <div className="text-ink-secondary break-words" style={{ fontSize: 14, marginTop: 2 }}>
-          {[job.sub, job.ownInvoice || (job.price == null ? 'No price' : usd(job.price))].filter(Boolean).join(' · ')}
+          {[job.sub, job.ownInvoice || (job.price == null ? 'No price' : usd(job.price)), apart && 'Billed separately'].filter(Boolean).join(' · ')}
         </div>
         <div className="flex gap-3">
           {job.done && <Badge density="comfortable">Done</Badge>}
@@ -63,6 +71,23 @@ function JobRow({ job, busy, onChange }) {
   );
 }
 
+const dayLabel = (day) => formatETDateOnly(day, { weekday: 'short', month: 'short', day: 'numeric' });
+
+// A job that was one visit with this one until a move took one of them to another day.
+function BehindRow({ job, busy, onBring }) {
+  return (
+    <li className="py-3 border-b border-hairline border-zinc-200 flex items-center justify-between gap-3">
+      <div className="flex-1 min-w-0">
+        <div className="text-zinc-900 font-medium break-words" style={{ fontSize: 16 }}>{job.title}</div>
+        <div className="text-ink-secondary" style={{ fontSize: 14, marginTop: 2 }}>Booked {dayLabel(job.day)}</div>
+      </div>
+      {job.bring && (
+        <Button variant="ghost" density="comfortable" className={`${LIGHT_BLUE} shrink-0 !min-h-11`} disabled={busy} onClick={() => onBring(job)} aria-label={`Bring ${job.title} here`}>Bring here</Button>
+      )}
+    </li>
+  );
+}
+
 function Box({ visitId, onChanged, onLinkedJobs }) {
   const [box, setBox] = useState(null);
   const [busy, setBusy] = useState(false);
@@ -70,22 +95,24 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
   useEffect(() => {
     let live = true;
     // A failed read shows no box: nothing about the visit itself depends on it.
-    request(visitId).then((found) => { if (live) setBox(found); }).catch(() => {});
+    request(visitId).then((data) => { if (live) setBox(data.box); }).catch(() => {});
     return () => { live = false; };
   }, [visitId]);
   // How many jobs share this visit's invoice: 0 when it bills on its own.
-  const linkedJobs = box?.jobs.some((job) => job.linked && job.id === visitId) ? box.count : 0;
+  const linkedJobs = box?.jobs.some((job) => job.sharesInvoice && job.id === visitId) ? box.count : 0;
   useEffect(() => { onLinkedJobs?.(linkedJobs); }, [linkedJobs, onLinkedJobs]);
   const { ask, dialog } = useAdminDialogs(box);
   const save = async (body, path) => {
     setBusy(true);
     setError('');
     try {
-      setBox(await request(visitId, { method: 'POST', body: { ...body, stamp: box.stamp } }, path));
+      const data = await request(visitId, { method: 'POST', body: { stamp: box.stamp, ...body } }, path);
+      setBox(data.box);
+      if (data.notes?.length) setError(data.notes.join(' ')); // it moved, and staff must know this
       onChanged?.();
     } catch (err) {
       setError(err.message);
-      await request(visitId).then(setBox).catch(() => {}); // the list as it is now
+      await request(visitId).then((data) => setBox(data.box)).catch(() => {}); // the list as it is now
     } finally {
       setBusy(false);
     }
@@ -93,15 +120,29 @@ function Box({ visitId, onChanged, onLinkedJobs }) {
   const change = (job) => save({ jobId: job.id, linked: !job.linked });
   const send = async () => {
     const { jobs } = box.send;
-    if (await ask(sendQuestion(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
+    if (await ask((box.send.textOnly ? textQuestion : sendQuestion)(box.send), { title: jobs.length === 1 ? 'Send 1 finished job?' : `Send ${jobs.length} finished jobs?`, confirmLabel: 'Send' })) await save({}, '/send');
   };
-  if (!box) return null;
+  const bring = async (job) => {
+    const { day, start, stamp } = job.bring;
+    if (await ask(`${job.title} moves to ${dayLabel(day)}, ${startLabel(start)}. The customer gets a text.`, { title: 'Bring here?', confirmLabel: 'Bring here' })) await save({ jobId: job.id, stamp }, '/bring');
+  };
+  if (!box) return error ? <div role="alert" className="text-alert-fg" style={{ fontSize: 14, marginTop: 8 }}>{error}</div> : null;
   return (
     <section aria-label="Same-day jobs" className="mt-4 rounded-[14px] border border-[var(--border-default)] bg-[var(--surface-primary)] p-4">
       <h3 className="text-zinc-900 font-bold m-0" style={{ fontSize: 20, marginBottom: 4 }}>Same-day jobs</h3>
       <ul className="m-0 p-0 list-none">
-        {box.jobs.map((job) => <JobRow key={job.id} job={job} busy={busy} onChange={change} />)}
+        {box.jobs.map((job) => (
+          // Linked, but not on the invoice other linked jobs share: only the row can say which one.
+          <JobRow key={job.id} job={job} busy={busy} onChange={change} apart={box.count > 1 && job.linked && job.sharesInvoice === false && !job.ownInvoice} />
+        ))}
+        {box.behind?.map((job) => <BehindRow key={job.id} job={job} busy={busy} onBring={bring} />)}
       </ul>
+      {box.visit && (
+        <div className="pt-3 flex items-center justify-between gap-3 text-zinc-900 font-bold" style={{ fontSize: 16 }}>
+          <span>Linked, {box.visit.count} jobs</span>
+          {box.visit.bills && <span>{box.visit.bills}</span>}
+        </div>
+      )}
       {box.count > 1 && (
         <div className="pt-3 flex items-center justify-between gap-3 text-zinc-900 font-bold" style={{ fontSize: 16 }}>
           <span>One invoice, {box.count} jobs</span>

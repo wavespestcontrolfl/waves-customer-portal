@@ -58,7 +58,7 @@ describe('the top picture list', () => {
     for (const [id, hero] of Object.entries(HEROES)) {
       expect(hero.title).toBe(factById(id).title);
       expect(hero.tag).toBe(cardFor(id).tag);
-      expect(hero.kicker).toBe('Waves Pest Insider');
+      expect(hero.kicker).toBe('Waves Insider');
       expect(hero.alt).toBe(hero.title);
     }
   });

@@ -701,7 +701,7 @@ async function claimVisitCardLinkSend({ visit, stamp, token, returningBypass, tr
   return ok ? { claimed: true, reason: null } : { claimed: false, reason: 'link_already_sent' };
 }
 
-async function dispatchCardInviteSms({ visit, smsTo, body, trigger, customerInitiated, usedTemplateKey, returningBypass, customerLockHeld }) {
+async function dispatchCardInviteSms({ visit, smsTo, body, trigger, customerInitiated, usedTemplateKey, returningBypass, customerLockHeld, stillTheirs }) {
   const sendNow = () => sendCustomerMessage({
     to: smsTo,
     body,
@@ -712,6 +712,8 @@ async function dispatchCardInviteSms({ visit, smsTo, body, trigger, customerInit
     identityTrustLevel: 'phone_matches_customer',
     ...(trigger === 'admin' ? { operatorInitiated: true } : {}),
     ...(customerInitiated === true ? { customerInitiated: true } : {}),
+    // A technician's text goes only while the visit is still theirs.
+    ...(stillTheirs ? { preSendCheck: async () => (await stillTheirs() ? { ok: true } : { ok: false, code: 'VISIT_REASSIGNED', reason: 'visit_reassigned' }) } : {}),
     metadata: {
       scheduled_service_id: visit.id,
       trigger,
@@ -737,7 +739,7 @@ async function dispatchDisclaimedAniEmailLeg({ visit, secureUrl, planChoice, ret
   return sendEmail();
 }
 
-async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspecified', delivery = 'sms', recipientPhone = null, customerInitiated = false, inPerson = false, customerLockHeld = false, skipAutoSecure = false }) {
+async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspecified', delivery = 'sms', recipientPhone = null, customerInitiated = false, inPerson = false, customerLockHeld = false, skipAutoSecure = false, stillTheirs }) {
   // Owner ruling 2026-09-25 (callback_number_needed / disclaimed caller
   // ID): set below, inside the delivery==='none' branch, when the visit's
   // SMS leg is held for a disclaimed ANI AND an email invitation might
@@ -1302,7 +1304,7 @@ async function requestCardForAppointment({ scheduledServiceId, trigger = 'unspec
     try {
       result = await dispatchCardInviteSms({
         visit, smsTo, body, trigger, customerInitiated, usedTemplateKey,
-        returningBypass: returningOneTimeBypass, customerLockHeld,
+        returningBypass: returningOneTimeBypass, stillTheirs, customerLockHeld,
       });
     } catch (sendErr) {
       const providerOutcome = sendErr?.providerOutcome;
@@ -3336,7 +3338,8 @@ async function handleAppointmentCardCancellation({ scheduledServiceId, serviceSt
     }
     return { handled: false, released: true, reason: skipReason };
   }
-  if (waiveFee) {
+  // Waived, or cancelled together with a job that carries the one fee for both (owner 2026-12-30).
+  if (await require('./linked-visits-cancel').noFeeOn(scheduledServiceId, waiveFee)) {
     const waived = await db('appointment_card_requests').where({ id: request.id }).whereNull('fee_status')
       .update({ fee_status: 'waived', updated_at: new Date() });
     if (waived !== 1) {

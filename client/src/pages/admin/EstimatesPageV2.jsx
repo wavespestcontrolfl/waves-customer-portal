@@ -68,6 +68,7 @@ import {
   STILL_DECIDING_HELP,
   isCallableEstimate,
   isCallTodayEstimate,
+  LEAD_LOST_REASON,
 } from "@estimate-call-today";
 import { etDateString, formatETDate, formatETTime } from "../../lib/timezone";
 import {
@@ -89,21 +90,17 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import {
-  Flag,
   Users,
   Bot,
   Phone,
   MessageSquare,
   Send,
   FilePlus2,
-  Check,
   X,
   Plus,
-  Trash2,
   CalendarCheck,
   ExternalLink,
   FileText,
-  Link as LinkIcon,
   DollarSign,
   Pencil,
 } from "lucide-react";
@@ -118,7 +115,6 @@ import {
   canScheduleEstimate,
   estimateDocumentMenuItems,
   estimateOptionMenuItems,
-  isOpenPlanStartQuote,
   markLostMenuItem,
   priorityMenuItem,
   scheduleMenuItem,
@@ -126,8 +122,20 @@ import {
   canExtendEstimate,
   extendMenuItem,
   useEstimateToggles,
+  canMarkEstimateWon,
+  canTextFollowUp,
+  copyEstimateLink,
+  copyLinkMenuItem,
+  deleteDraftEstimate,
+  deleteDraftMenuItem,
+  followUpMenuItem,
+  markWonMenuItem,
+  extendedNotice,
+  pickReasonMenuItem,
+  useActionLocks,
+  wonQuestion,
 } from "./estimateRowActions";
-import { canFollowUp, estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
+import { estimateStage, isOpenEstimate, isOutWithCustomer } from "./quotes/quote-people";
 import QuotesDashboard from "./quotes/QuotesDashboard";
 import { estimateListWords, estimateSearchFinds, isTypedAmount, readEstimateSearch } from "./quotes/estimateSearch";
 import { requestReason } from "../../lib/requestReason";
@@ -184,12 +192,8 @@ function estimatePipelineFetchPaths(filter, selectedQuote) {
   if (filter === "archived") {
     return [`/admin/estimates?archived=only&${base}`];
   }
-  return [
-    `/admin/estimates?sentOnly=1&${base}`,
-    `/admin/estimates?status=draft&${base}`,
-    `/admin/estimates?status=viewed&${base}`,
-    `/admin/estimates?status=expired&${base}`,
-  ];
+  // One read for the whole list: the open pipeline plus archived wins (won = won forever).
+  return [`/admin/estimates?list=quotes&${base}`];
 }
 async function fetchEstimatePipelineRows(filter, selectedQuote) {
   const responses = await Promise.all(
@@ -208,24 +212,12 @@ async function fetchEstimatePipelineRows(filter, selectedQuote) {
   };
 }
 
-// The rows Leads counts: the open pipeline plus archived wins (won = won forever).
-async function fetchEstimateAnalyticsRows() {
-  const [pipeline, archivedAccepted = {}] = await Promise.all([
-    fetchEstimatePipelineRows("all"),
-    adminFetch("/admin/estimates?archived=only&status=accepted&limit=all"),
-  ]);
-  return {
-    rows: mergeEstimateRows(pipeline.rows, archivedAccepted.estimates || []),
-    truncated: !!pipeline.truncated || !!archivedAccepted.truncated,
-  };
-}
-
 // The rows the Open chart on the Dashboard tab counts.
 const fetchOpenEstimateRows = () => fetchEstimatePipelineRows("open");
 
 // The estimate a link asks for, archived or not, with every live one: its person may have another out.
 async function fetchLinkedEstimateRows(id) {
-  const [linked, live] = await Promise.all([fetchEstimatePipelineRows("all", id), fetchEstimateAnalyticsRows()]);
+  const [linked, live] = await Promise.all([fetchEstimatePipelineRows("all", id), fetchEstimatePipelineRows("all")]);
   return { rows: linked.rows.length ? mergeEstimateRows(linked.rows, live.rows) : [], truncated: linked.truncated };
 }
 
@@ -279,26 +271,6 @@ function DraftsTriageBanner({ filter, rows }) {
     </div>
   );
 }
-async function deleteDraftEstimate({ estimate, actionLocks, performDelete, onDeleted, confirm, notify }) {
-  if (
-    !(await confirm(
-      `Delete draft estimate for ${estimate.customerName || "this customer"}?\n\nThis is permanent.`,
-      { confirmLabel: "Delete draft" },
-    ))
-  ) {
-    return;
-  }
-  const lockKey = `delete:${estimate.id}`;
-  if (!actionLocks.enter(lockKey)) return;
-  try {
-    await performDelete();
-    onDeleted?.();
-  } catch (err) {
-    notify({ error: true, text: "Delete failed: " + err.message });
-  } finally {
-    actionLocks.leave(lockKey);
-  }
-}
 // What a row action came to, in place of the browser's alert: { text, error }. It scrolls into view, as on Leads.
 function ActionNotice({ notice }) {
   const ref = useRef(null);
@@ -311,17 +283,6 @@ function ActionNotice({ notice }) {
       <ActionFeedback error={notice.error}>{notice.text}</ActionFeedback>
     </div>
   );
-}
-// The menus offer this on live sent or viewed quotes only: an archived quote's link no longer opens, and a quote
-// without a token has no customer link (/estimate/<id> 404s for customers).
-async function copyEstimateLink(estimate, notify) {
-  if (!estimate.token) return;
-  try {
-    await navigator.clipboard.writeText(`${window.location.origin}/estimate/${estimate.token}`);
-    notify({ text: "Estimate link copied." });
-  } catch {
-    notify({ error: true, text: "The estimate link could not be copied." });
-  }
 }
 // Naming another list reads its rows again without blanking the page. Archived is its own load.
 function useQuietReloadOnList(filter, refresh) {
@@ -1474,24 +1435,6 @@ function canEditEstimateInPlace(estimate) {
     !estimate.archivedAt
   );
 }
-function canMarkEstimateWon(estimate) {
-  if (estimate.archivedAt) return false;
-  if (!["sent", "viewed"].includes(estimate.status)) return false;
-  if (isOpenPlanStartQuote(estimate)) return false;
-  if (estimate.riskTypeNeedsReview) return false;
-  if (estimate.expiresAt && new Date(estimate.expiresAt).getTime() <= Date.now()) {
-    return false;
-  }
-  // The server rejects any estimate with a one-time option from manual accept
-  // (recurring-vs-one-time must be recorded via the customer link) — proposals
-  // included. Don't offer a Mark Won that always 400s.
-  if (estimate.showOneTimeOption) return false;
-  // Commercial proposals are won manually even with no linked customer or in
-  // invoice mode — the win auto-creates/promotes the customer and (in invoice
-  // mode) builds the first invoice from the proposal lines (#1917).
-  if (estimate.isCommercialProposal) return true;
-  return !!estimate.customerId && !estimate.billByInvoice;
-}
 function isFollowableEstimate(estimate) {
   return (
     !estimate.archivedAt &&
@@ -1547,13 +1490,6 @@ function estimateProblems(e, on) {
   ].filter(Boolean);
 }
 
-const canTextFollowUp = (e) => Boolean(e.customerPhone) && canFollowUp(e);
-const followUpMenuItem = (estimate, onFollow) => canTextFollowUp(estimate) && {
-  key: "follow-up",
-  label: "Follow up",
-  icon: <MessageSquare size={16} strokeWidth={1.75} />,
-  onClick: () => onFollow(estimate),
-};
 
 // Everything that can be done with one estimate. The row of buttons above it holds what is used most.
 function estimateMenuItems(estimate, on, toggles, navigate) {
@@ -1578,31 +1514,15 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
     followUpMenuItem(estimate, on.follow),
     bookingLinkMenuItem(estimate, on.link),
     extendMenuItem(estimate, on.extend),
-    isPickReasonEstimate(estimate) && {
-        key: "pick-reason",
-        label: "Pick reason",
-        icon: <Flag size={16} strokeWidth={1.75} />,
-        onClick: () => on.reason(estimate),
-      },
-    canMarkEstimateWon(estimate) && {
-      key: "mark-won",
-      label: "Mark won",
-      icon: <Check size={16} strokeWidth={1.75} />,
-      onClick: () => on.won(estimate),
-    },
+    pickReasonMenuItem(estimate, on.reason),
+    markWonMenuItem(estimate, on.won),
     canMarkEstimateAnnualPrepay(estimate) && {
       key: "annual-prepay",
       label: "Mark annual prepay",
       icon: <DollarSign size={16} strokeWidth={1.75} />,
       onClick: () => on.prepay(estimate),
     },
-    // No token, no customer link.
-    isOutWithCustomer(estimate) && Boolean(estimate.token) && {
-      key: "copy-link",
-      label: "Copy",
-      icon: <LinkIcon size={16} strokeWidth={1.75} />,
-      onClick: () => on.copy(estimate),
-    },
+    copyLinkMenuItem(estimate, on.copy),
     estimateViewMenuItem(estimate, on.viewError),
     Boolean(estimate.estimatorEngine || estimate.agentDraftReview) && {
       key: "engine-review",
@@ -1624,12 +1544,7 @@ function estimateMenuItems(estimate, on, toggles, navigate) {
     }),
     markLostMenuItem(estimate, on.lost),
     archiveMenuItem(estimate, on),
-    estimate.status === "draft" && {
-      key: "delete",
-      label: "Delete draft",
-      icon: <Trash2 size={16} strokeWidth={1.75} />,
-      onClick: () => on.remove(estimate),
-    },
+    deleteDraftMenuItem(estimate, on.remove),
   ];
 }
 
@@ -1702,10 +1617,6 @@ function useLastEstimates(selectedQuote, filter, loading) {
 }
 
 // The lead's reason for the reason picked on its estimate.
-const LEAD_LOST_REASON = {
-  declined_price: "price", declined_competitor: "competitor", declined_timing: "not_ready", not_needed: "no_need",
-  diy: "diy", no_response: "no_response",
-};
 const markLeadLost = (lead, reason) => adminFetch(`/admin/leads/${lead.id}/lost`, {
   method: "POST",
   body: JSON.stringify({ reason: LEAD_LOST_REASON[reason] || "other", seen_status: lead.status, seen_updated_at: lead.updated_at }),
@@ -1770,8 +1681,7 @@ function useEstimateRows(filter, selectedId) {
       setError(null);
     }
     const loadFilter = activeFilterRef.current;
-    const read = loadFilter === "archived" ? () => fetchEstimatePipelineRows(loadFilter) : fetchEstimateAnalyticsRows;
-    (selectedId ? fetchLinkedEstimateRows(selectedId) : read())
+    (selectedId ? fetchLinkedEstimateRows(selectedId) : fetchEstimatePipelineRows(loadFilter === "archived" ? "archived" : "all"))
       .then(({ rows, truncated: capped }) => {
         if (!current()) return;
         setLoadedKind(loadFilter === "archived" ? "archived" : "open");
@@ -1804,11 +1714,6 @@ function useEstimateRows(filter, selectedId) {
   return { estimates, setEstimates, held, blank, loading, truncated, error, saves, refreshEstimates, retry };
 }
 
-// What Mark won does. A commercial proposal win creates the customer when none is linked. It makes no invoice.
-const wonQuestion = (e) => {
-  const billed = e.isCommercialProposal && e.billByInvoice ? " Each visit is billed when it is done." : "";
-  return `Mark ${e.customerName || "this quote"} won?\n\nTurns on the customer. No text, visit or invoice is made.${billed}`;
-};
 const prepayQuestion = (e) => {
   const annualAmount = e.annualTotal > 0 ? e.annualTotal : (e.monthlyTotal || 0) * 12;
   return `Mark ${e.customerName || "this customer"} as accepted for annual prepay?\n\nThis activates the customer, creates a pending annual prepay invoice${annualAmount > 0 ? ` for about $${annualAmount.toFixed(2)}` : ""}, and creates the renewal term. The customer is NOT texted, NOT emailed, and NOT auto-scheduled.`;
@@ -1909,7 +1814,7 @@ function EstimatePopups({ popup, show, refreshEstimates, onFollowedUp, notify })
       )}
       <AcceptedEstimatePanel estimate={popup.price || null} onTarget={show("price")} onAudit={show("audit")} onCustomer={show("customer")} />
       {popup.review && <EngineReviewModal estimate={popup.review} onClose={() => show("review")(null)} />}
-      {popup.extend && <ExtendEstimateModalV2 estimate={popup.extend} onClose={() => show("extend")(null)} onExtended={saved("extend")} />}
+      {popup.extend && <ExtendEstimateModalV2 estimate={popup.extend} onClose={() => show("extend")(null)} onExtended={(result) => { saved("extend")(); notify(extendedNotice(result)); }} />}
       {popup.reason && <DeclineModalV2 estimate={popup.reason} reasonOnly onClose={() => show("reason")(null)} onSaved={saved("reason")} />}
       {/* A sent text stamps the estimate, which takes the row off Call today (a row a call from the list was holding too). */}
       {popup.follow && (
@@ -1999,22 +1904,6 @@ function useEstimateDesk({ search, selectedId }) {
       </>
     ),
   };
-}
-
-function useActionLocks() {
-  const ref = useRef(new Set());
-  const [keys, setKeys] = useState(() => new Set());
-  const enter = useCallback((key) => {
-    if (ref.current.has(key)) return false;
-    ref.current.add(key);
-    setKeys(new Set(ref.current));
-    return true;
-  }, []);
-  const leave = useCallback((key) => {
-    if (ref.current.delete(key)) setKeys(new Set(ref.current));
-  }, []);
-  const isBusy = useCallback((key) => keys.has(key), [keys]);
-  return useMemo(() => ({ enter, leave, isBusy }), [enter, leave, isBusy]);
 }
 
 function useUnarchiveEstimate(actionLocks, refreshEstimates, notify) {

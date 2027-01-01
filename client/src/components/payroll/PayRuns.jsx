@@ -15,6 +15,7 @@ import { centsToDollars, dayLabel, defaultPayDate, lastFinishedWeekStart, weekLa
 import { addStaffCalendarDays } from '../../lib/staffTimeDate';
 import TimeOffPanel from './TimeOffPanel';
 import PayLinesPanel from './PayLinesPanel';
+import AutoPayCard from './AutoPayCard';
 import { SimpleStubRow } from './SimpleIra';
 import './pay-runs-print.css';
 import './payroll-records.css';
@@ -240,19 +241,6 @@ function CheckNumberCell({ call, check, onSaved }) {
     <Button type="submit" disabled={busy || !value.trim() || value.trim() === (check.checkNumber || '')}>Save number</Button>
     {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
   </form>;
-}
-
-// A Tech Rewards line (monthly score bonus, busy-season top prize, stay bonus) that is due but not on this run
-// (GATE_TECH_REWARDS_MONTHLY_BONUS, GATE_TECH_REWARDS_STAY_BONUS). It holds nothing.
-function WaitingBonuses({ notes = [] }) {
-  if (!notes.length) return null;
-  return <div>
-    <h4 className="m-0 mb-1 text-ui-body font-medium">Bonuses waiting</h4>
-    <p className="m-0 mb-1 text-ui-caption text-ink-secondary">These are not on this pay run. Press Recompute to check again.</p>
-    <ul className="m-0 grid list-none gap-1 p-0" aria-label="Bonuses waiting">
-      {notes.map(note => <li key={note} className="rounded-sm border-hairline border-zinc-200 p-2 text-ui-caption">{note}</li>)}
-    </ul>
-  </div>;
 }
 
 // Production share stops that need review: they pay $0 in the share until fixed. The draft still finalizes; the owner reads this first.
@@ -721,7 +709,6 @@ export function RunDetail({ call, run, unverified, onChanged, onMessage, onRunsC
     <Problems title="Waiting for approval" items={run.waiting} />
     <Problems title="Blocked" items={run.blocked} action={payoutAction} />
     <ReadinessWarnings items={isDraft ? run.readinessWarnings : []} />
-    <WaitingBonuses notes={run.techRewardsNotes} />
     <ProductionShareNotes notes={run.productionShareNotes} />
     <UnpaidTimeOff rows={run.unpaidTimeOff} />
     <BankPayouts rows={run.bankPayouts} />
@@ -798,7 +785,8 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
     const last = lastFinishedWeekStart();
     return Array.from({ length: WEEK_CHOICES }, (_, n) => addStaffCalendarDays(last, -7 * n));
   }, []);
-  const [runs, setRuns] = useState(null);
+  // The list as the server sends it: { runs } and, with GATE_PAYROLL_AUTO_PAY on, { autoPay }. `answered` also after a failed read.
+  const [list, setList] = useState({});
   const [run, setRun] = useState(null);
   const [week, setWeek] = useState(weeks[0]);
   const [payDate, setPayDate] = useState(defaultPayDate(weeks[0]));
@@ -808,7 +796,6 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
   // The last read of the run on screen failed. The list reload clears `error`, so this stays apart from it:
   // the run keeps a line that says so, and Finalize waits until a read of it succeeds.
   const [unverified, setUnverified] = useState(false);
-  const [listAnswered, setListAnswered] = useState(false);
   const runWeek = run ? run.weekStart : week;
   // A run opened from the list shows above it: go up to it.
   const runBox = useRef(null);
@@ -821,10 +808,8 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
 
   const loadList = useCallback(async () => {
     try {
-      const data = await call('/runs');
-      setRuns(data.runs || []); setError('');
-    } catch (failure) { setError(failure.message); }
-    setListAnswered(true);
+      setList({ ...await call('/runs'), answered: true }); setError('');
+    } catch (failure) { setList(now => ({ ...now, answered: true })); setError(failure.message); }
   }, [call]);
   useEffect(() => { loadList(); }, [loadList]);
 
@@ -941,10 +926,14 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
     setBusy(false);
   }
 
+  const openFromList = id => { setMessage(''); goToRun.current = true; open(id); };
+
   return <>
   <section hidden={view !== 'runs'} aria-label="Pay runs"><div className="grid grid-cols-[minmax(0,1fr)] gap-4">
     {message && <p role="status" className="m-0 text-ui-caption text-zinc-900">{message}</p>}
     {error && <p role="alert" className="m-0 text-ui-caption text-alert-fg">{error}</p>}
+
+    <AutoPayCard call={call} autoPay={list.autoPay} onChanged={autoPay => setList(now => ({ ...now, autoPay }))} onOpenRun={openFromList} />
 
     <Card className="p-4">
       <form onSubmit={start} className="grid gap-3 sm:grid-cols-3 sm:items-end" aria-label="New pay run">
@@ -965,10 +954,10 @@ export default function PayRuns({ call, view = 'runs', onRunsChanged, bankKey = 
       onChanged={changed} onMessage={setMessage} onRunsChanged={onRunsChanged}
     /></div>}
 
-    <RunsList runs={runs || []} onOpen={id => { setMessage(''); goToRun.current = true; open(id); }} />
+    <RunsList runs={list.runs || []} onOpen={openFromList} />
 
     {/* After the list, once it has answered, so it never moves down under a finger. */}
-    {listAnswered && <PayLinesPanel
+    {list.answered && <PayLinesPanel
       call={call} weekStart={runWeek}
       // A finalize pays the open lines and a void reopens them: reload when the run's status changes, and
       // when a finalize or a void of another run ends (settledElsewhere).

@@ -708,6 +708,14 @@ describe('the send', () => {
     expect(mockGetTemplate).toHaveBeenCalledWith('secure_appointment_card', expect.objectContaining({ cancel_fee_line: '' }));
   });
 
+  test("a technician's text asks as it goes whether the visit is still theirs, and frees the visit to be asked again when it is not", async () => {
+    mockSendCustomerMessage.mockImplementationOnce(async ({ preSendCheck }) => ({ sent: (await preSendCheck()).ok, blocked: true, deliveryOutcome: 'not_sent', code: 'VISIT_REASSIGNED' }));
+    const res = await requestCardForAppointment({ scheduledServiceId: 'svc-1', trigger: 'admin', stillTheirs: async () => false });
+    expect(res).toMatchObject({ requested: false, reason: 'send_blocked:VISIT_REASSIGNED' });
+    await requestCardForAppointment({ scheduledServiceId: 'svc-1', trigger: 'admin' });
+    expect(mockSendCustomerMessage.mock.calls.at(-1)[0].preSendCheck).toBeUndefined();
+  });
+
   test('customerInitiated rides to the send for an inbound-call booking; absent otherwise (owner ruling 2026-09-30)', async () => {
     // The call pipeline marks the card ask as the caller's own action, so
     // the send-window validator lets it out at night. The marker is an

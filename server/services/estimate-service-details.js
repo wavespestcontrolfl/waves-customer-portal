@@ -180,7 +180,7 @@ const SERVICE_DETAILS_COPY = {
     productImages: {
       heading: 'A few of the products doing the work',
       images: [
-        // Scion is off the mosquito card (owner 2026-11-25, D7); the barrier is Suspend PolyZone, which has no illustration yet.
+        // Scion is off the mosquito card (owner 2026-11-25, D7); the barrier is Adjourn SC, which has no illustration yet.
         { file: 'product-tekko-pro.png', product: 'Tekko', caption: 'Tekko® Pro — insect growth regulator' },
       ],
       note: 'Stylized product illustrations — product selection follows the inspection, the season, and the label, and your service report names the exact products applied at your home.',
@@ -300,7 +300,7 @@ const SERVICE_DETAILS_COPY = {
         ['Signal word', 'CAUTION'],
         ['Standard station checks', '4 per year (quarterly)'],
         ['Required for coverage', 'Annual inspection + current payments'],
-        ['Retreatment', 'As your signed agreement or bond states. New agreements cover retreatment only, with no damage repair'],
+        ['Retreatment and repair', 'As your signed agreement or bond states. A new termite bond, if you add one, covers retreatment and repair of new subterranean termite damage, up to $1,000,000 in total. Without a bond there is no damage repair'],
         // Bond option (owner 2026-07-20): terms are program structure and
         // stable; the per-application price for each term lives on the
         // estimate's bond selector, never in this static guide (rates are
@@ -378,11 +378,11 @@ const SERVICE_DETAILS_COPY = {
       },
       {
         q: 'What exactly does the agreement cover?',
-        a: 'Your signed agreement covers subterranean termites, including Formosan. It does not cover drywood termites, powderpost beetles or old house borers; drywood treatment such as Bora-Care\u00ae is quoted separately. Retreatment terms are the ones in your signed agreement or bond. New agreements cover retreatment only, with no damage repair; a bond signed earlier follows its own terms.',
+        a: 'Your signed agreement covers subterranean termites, including Formosan. It does not cover drywood termites, powderpost beetles or old house borers; drywood treatment such as Bora-Care\u00ae is quoted separately. Retreatment and repair terms are the ones in your signed agreement or bond. A new termite bond, if you add one, covers retreatment and repair of new subterranean termite damage, up to $1,000,000 in total, with limits and conditions. Without a bond there is no damage repair; a bond signed earlier follows its own terms.',
       },
       {
         q: 'What does the agreement NOT cover?',
-        a: 'Drywood termites, powderpost beetles, old house borers and other wood-destroying organisms; damage that existed before coverage began; repair of termite damage on new agreements (a bond signed earlier follows its own terms); detached structures (sheds, fences, decks) unless added in writing; and whole-structure fumigation. Keeping coverage active requires the annual inspection, current payments, and reasonable property conditions \u2014 no wood-to-soil contact, moisture problems addressed, and access for inspections. Your signed agreement is the authority; read it and ask us anything unclear.',
+        a: 'Drywood termites, powderpost beetles, old house borers and other wood-destroying organisms; damage that existed before coverage began; repair of termite damage unless you have a termite bond that includes it (a bond signed earlier follows its own terms); detached structures (sheds, fences, decks) unless added in writing; and whole-structure fumigation. Keeping coverage active requires the annual inspection, current payments, and reasonable property conditions \u2014 no wood-to-soil contact, moisture problems addressed, and access for inspections. Your signed agreement is the authority; read it and ask us anything unclear.',
       },
     ],
     // Termite-specific customer responsibilities (external review): the
@@ -847,7 +847,7 @@ const SERVICE_DETAILS_COPY = {
         ['Watch list', 'Scale, whiteflies, aphids, mealybugs, mites, lace bugs, caterpillars, thrips & other covered ornamental pests'],
         ['Every visit', 'Plant-by-plant inspection first — treatment only where the evidence and the label support it'],
         ['Disease', 'Symptoms evaluated before fungicide — some problems need a sample or lab work, and some are cultural, not chemical'],
-        ['Plant nutrition', 'Slow-release granular feedings: palm fertilizer spread under the canopy, and a bed and shrub feeding in spring and late fall, outside the summer limits. Iron or manganese only where new growth shows a shortage — palms get palm-specific care, never lawn fertilizer pointed at a palm'],
+        ['Plant nutrition', 'Slow-release palm fertilizer spread under the canopy, 3 times a year. Shrubs and beds are fed only when they show a need, outside the summer limits. Iron or manganese only where new growth shows a shortage — palms get palm-specific care, never lawn fertilizer pointed at a palm'],
         ['Pollinators & edibles', 'Blooms, foraging bees, and food plants are checked before treatment — tell us about hives, butterfly gardens, and edibles'],
         ['Documentation', 'Digital report every visit: plants inspected, findings, exact products, photos, watering & re-entry instructions'],
         ['Separate services', 'Pruning, hedge shaping, tree removal, structural tree-risk assessment, irrigation repair, bed weed control, palm trunk injections (own program), plant replacement'],
@@ -892,7 +892,7 @@ const SERVICE_DETAILS_COPY = {
       },
       {
         q: 'How do you feed plants — through the leaves or the roots?',
-        a: 'Mostly through the soil: slow-release palm fertilizer under the canopy, a bed and shrub feeding in spring and late fall, and iron or manganese only where new growth shows a shortage. A yellow plant gets a look before any extra nutrient, because yellow has a dozen causes and most are not hunger.',
+        a: 'Mostly through the soil: slow-release palm fertilizer under the canopy, shrub food only when the plants show a need, and iron or manganese only where new growth shows a shortage. A yellow plant gets a look before any extra nutrient, because yellow has a dozen causes and most are not hunger.',
       },
       {
         q: 'Do you spray every plant at every visit?',
@@ -908,7 +908,7 @@ const SERVICE_DETAILS_COPY = {
       },
       {
         q: 'What about my palms specifically?',
-        a: 'Palms get palm care, not shrub care. Their most common problems in our area are nutritional — potassium, magnesium, manganese, boron — and those deficiencies can mimic disease, which is why palm discoloration should never automatically trigger fungicide. Palms get controlled-release palm fertilizer on the program, about three months apart, using analyses in line with UF/IFAS guidance, not lawn fertilizer. Palms are inspected and coordinated with this program, but trunk injections are their own program: diagnosed first, then quoted by the treatment needed, palm size, and the number of palms — never automatically included. And we are straight about the hard cases: some palm diseases, like Ganoderma butt rot, have no effective treatment — a suspected lethal disease or trunk decay gets documented and referred promptly instead of being dressed up as a treatable condition.',
+        a: 'Palms get palm care, not shrub care. Their most common problems in our area are nutritional — potassium, magnesium, manganese, boron — and those deficiencies can mimic disease, which is why palm discoloration should never automatically trigger fungicide. Palms get controlled-release palm fertilizer on the program, 3 times a year, using analyses in line with UF/IFAS guidance, not lawn fertilizer. Palms are inspected and coordinated with this program, but trunk injections are their own program: diagnosed first, then quoted by the treatment needed, palm size, and the number of palms — never automatically included. And we are straight about the hard cases: some palm diseases, like Ganoderma butt rot, have no effective treatment — a suspected lethal disease or trunk decay gets documented and referred promptly instead of being dressed up as a treatable condition.',
       },
       {
         q: 'Can you save a dying plant?',

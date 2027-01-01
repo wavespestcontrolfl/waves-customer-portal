@@ -14,7 +14,7 @@ import PlannedMargins, { UnderPlan } from "./PlannedMargins";
 import { afterOffice, money, plural, problem, shortProduct } from "./margin-heads";
 import { requestReason } from "../../lib/requestReason";
 
-const PERIODS = [[12, "12 months"], [3, "3 months"]];
+const PERIODS = [[3, "3 months"], [12, "12 months"]];
 const hours = (minutes) => plural(Math.round(minutes / 60), "hour");
 const cents = (n) => `$${n.toFixed(2)}`;
 
@@ -35,7 +35,7 @@ function CostLine({ name, from, yours, buyer, strong }) {
   );
 }
 
-function Costs({ service: { yours, buyer, products, other, onJobMinutes, trips, trackedTrips } }) {
+function Costs({ service: { yours, buyer, products, other, fees, feesUnknown, visits, onJobMinutes, trips, trackedTrips } }) {
   const show = (basis, part) => basis && (basis[part] == null ? "No time" : money(basis[part]));
   const both = (part) => ({ yours: show(yours, part), buyer: show(buyer, part) });
   return (
@@ -45,6 +45,7 @@ function Costs({ service: { yours, buyer, products, other, onJobMinutes, trips, 
       <CostLine name="Van" from="Van cost card" yours={yours && money(yours.van)} buyer="In labor" />
       <CostLine name="Products" from="Amounts logged" yours={money(products)} buyer={money(products)} />
       {other !== 0 && <CostLine name="Other" from="Bills tied to the visit" yours={money(other)} buyer={money(other)} />}
+      {Boolean(fees || feesUnknown) && <CostLine name="Payment fees" from={feesUnknown ? `Not known on ${feesUnknown} of ${plural(visits, "visit")}` : "After card surcharges"} yours={money(fees)} buyer={money(fees)} />}
       <CostLine name="Kept" strong {...both("kept")} />
       <CostLine name="Kept an hour" {...both("keptPerHour")} />
     </div>
@@ -58,7 +59,7 @@ function Basis({ service: { visits, noProducts, noTime, yours, buyer } }) {
   return (
     <div>
       <Heads>Where the costs come from</Heads>
-      <CostLine name="Measured" from="Tracked drives, logged products, bills" {...share((pct) => pct)} />
+      <CostLine name="Measured" from="Tracked time and drives, logged products, bills" {...share((pct) => pct)} />
       <CostLine name="Estimated" from="Standard minutes, untracked drives" {...share((pct) => 100 - pct)} />
       {noProducts > 0 && <CostLine name="Missing products" from={missing(noProducts)} />}
       {noTime > 0 && <CostLine name="Missing time" from={missing(noTime)} />}
@@ -66,7 +67,7 @@ function Basis({ service: { visits, noProducts, noTime, yours, buyer } }) {
   );
 }
 
-/** What the 10-minute drive would cost for these visits, beside what they did, at the buyer's rate. */
+/** What the planned drive would cost for these visits, beside what they did, at the buyer's rate. */
 function BesidePlan({ service: { trips, plan, buyer }, driveMinutes }) {
   if (!trips) return null;
   return (
@@ -144,6 +145,24 @@ function FreeRow({ service, driveMinutes }) {
   return <VisitsRow name={name} visits={service}><Details service={service} driveMinutes={driveMinutes} /></VisitsRow>;
 }
 
+/** What the ad platforms charged. It stays off the services: a charge names none. */
+function Ads({ ads, billed }) {
+  const [open, setOpen] = useState(false);
+  const spent = ads.reduce((sum, ad) => sum + ad.spend, 0);
+  const share = billed > 0 && spent > 0 && (spent / billed) * 100;
+  const figure = <span className="u-nums shrink-0 text-16 font-semibold text-ink-primary">{money(spent)}</span>;
+  if (!spent) return <Card className="flex max-w-[720px] items-center justify-between py-3 pl-4 pr-12"><span className="text-16 font-medium text-ink-primary">Ads</span>{figure}</Card>;
+  return (
+    <Card className="max-w-[720px] overflow-hidden">
+      <PricingRow name="Ads" facts={share && `${share < 1 ? "Under 1" : Math.round(share)}% of sales`} open={open} onToggle={() => setOpen(!open)} figure={figure}>
+        <div className="pb-4 pl-4 pr-12">
+          {ads.map(({ name, spend }) => <div key={name} className="flex justify-between gap-3 py-1 text-14 text-ink-primary"><span>{name}</span><span className="u-nums">{cents(spend)}</span></div>)}
+        </div>
+      </PricingRow>
+    </Card>
+  );
+}
+
 function FreeVisits({ rows, driveMinutes }) {
   return (
     <Card role="group" aria-label="Cost of free visits" className="max-w-[720px] overflow-hidden">
@@ -164,6 +183,7 @@ function Margins({ value, old }) {
         {office && <Exhibit headline={office}><BarRows rows={office.rows} /></Exhibit>}
       </ChartSlides>
       <PlannedMargins services={value.planned} target={value.targetPct} />
+      <Ads ads={value.ads} billed={value.total.billed} />
       <FreeVisits rows={value.free} driveMinutes={value.plannedDriveMinutes} />
     </div>
   );

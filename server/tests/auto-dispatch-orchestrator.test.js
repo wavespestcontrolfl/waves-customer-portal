@@ -159,6 +159,35 @@ test('apply mode moves the visit and logs a changed decision', async () => {
   }
 });
 
+// Owner 2027-01-01: one move the save's own route check refused turned a night of good moves into a failed run.
+describe('apply mode: a move the write did not make', () => {
+  const prev = process.env.AUTO_DISPATCH_ALLOW_APPLY;
+  beforeEach(() => {
+    process.env.AUTO_DISPATCH_ALLOW_APPLY = 'true';
+    candidateSlots.findValidCandidateSlots.mockResolvedValue({ current: CURRENT, candidates: [CAND_BIG] });
+  });
+  afterEach(() => { if (prev === undefined) delete process.env.AUTO_DISPATCH_ALLOW_APPLY; else process.env.AUTO_DISPATCH_ALLOW_APPLY = prev; });
+  const refuseWith = (fields) => apply.applyAutoDispatchMove.mockRejectedValue(Object.assign(new Error('Commit-time route check failed (arrival_window)'), fields));
+
+  test('refused by the final route check: the visit is kept in place and the run stays completed', async () => {
+    refuseWith({ code: 'ROUTE_ORDER_CHANGED' });
+    await expect(runAutoDispatch({ mode: 'apply' })).resolves.toMatchObject({ status: 'completed', changed: 0, failed: 0 });
+    expect(lastDecision('failed')).toBeUndefined();
+    expect(lastDecision('no_change')).toMatchObject({
+      reason_code: 'ROUTE_ORDER_CHANGED', reason_description: 'Kept in place: Commit-time route check failed (arrival_window)',
+    });
+  });
+
+  test.each([
+    ['any other error', {}],
+    ['a refusal after part of a grouped visit moved', { code: 'ROUTE_ORDER_CHANGED', movedCount: 1 }],
+  ])('%s still fails the run', async (_name, fields) => {
+    refuseWith(fields);
+    await expect(runAutoDispatch({ mode: 'apply' })).resolves.toMatchObject({ status: 'completed_with_errors', failed: 1 });
+    expect(lastDecision('failed').reason_code).toBe('ERROR');
+  });
+});
+
 // Owner 2026-11-24 "do whatever you rec": an APPLIED minutes-rule move keeps its audit marker
 // (the audit is rebuilt after apply.js, from the settings the evaluation carried).
 test('apply mode: a second move on minutes logs a changed row with the 15-minute floor', async () => {
@@ -2249,8 +2278,8 @@ describe('run log line words the day-move rule for the guard mode in force', () 
   test('tiers says day moves start 7 days out', () => {
     expect(describeGuardRule('tiers', '2026-11-09', '2026-10-26')).toBe('tiers: day moves from 7 days out, frozen under 24h');
   });
-  test('flex says frozen under 25h and day moves land on or after today + 5', () => {
-    expect(describeGuardRule('flex', '2026-11-09', '2026-10-26')).toBe('flex: frozen under 25h, day moves on or after 2026-10-31');
+  test('flex says frozen under 25h and day moves land on or after today + 4', () => {
+    expect(describeGuardRule('flex', '2026-11-09', '2026-10-26')).toBe('flex: frozen under 25h, day moves on or after 2026-10-30');
   });
 });
 

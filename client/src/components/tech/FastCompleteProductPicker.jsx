@@ -7,15 +7,15 @@
 // popover under the button. The products this service line used most in the
 // last 90 days come first with their usual amount, then every pest product
 // A–Z (the lawn line, `line="lawn"`, lists the lawn categories instead); the rest of the catalog waits behind "Show other products", and
-// search covers all of it. Items never applied to a property (supplies,
-// cleaner, traps, termite monitors) are not listed, but a termite station visit (`line="stations"`) lists the monitors. A product already on the
+// search covers all of it. Each other service (`line`) lists its own products the same way (productGroupFor). Items never applied to a
+// property (supplies, cleaner, traps) are not listed. A product already on the
 // sheet can't be added twice: /complete keeps only the first row per product.
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import useModalFocus from '../../hooks/useModalFocus';
 import { Button, SearchInput, cn } from '../ui';
 import { byName } from '../../lib/by-name';
 import {
-  categoryLabel, lawnProductGroup, productGroup, rankProducts, stationProductGroup, usualAmountText,
+  categoryLabel, productGroupFor, rankProducts, usualAmountText,
 } from '../../lib/fast-complete-products';
 import { ProductPhotoById } from '../ProductPhoto';
 
@@ -53,8 +53,6 @@ function pickerLists(products, commonProducts, groupOf) {
     other: rest.filter((product) => groupOf(product) === 'other'),
   };
 }
-
-const GROUP_OF = { lawn: lawnProductGroup, stations: stationProductGroup };
 
 function optionDetail(product, common) {
   const usual = usualAmountText(product, common);
@@ -106,7 +104,8 @@ function OptionGroup({ title, products, lists, onSheetIds, onPick, revealed = fa
   );
 }
 
-// Section titles: the pest line's (the default) or the lawn line's.
+// Section titles: the pest line's (the default), the lawn line's or any other service's.
+const SERVICE_TITLES = { mostUsed: 'Used most', primary: 'For this service' };
 const LIST_TITLES = {
   pest: { mostUsed: 'Used most on pest visits', primary: 'All pest products' },
   lawn: { mostUsed: 'Used on the last lawn visit', primary: 'Lawn products' },
@@ -125,6 +124,7 @@ function BrowseLists({ lists, showOther, groupProps, titles }) {
 // The lawn sheet's own search (variant "inline"): a box in the Products section.
 // Typing lists the matching catalog products right under it; one tap adds the
 // product and clears the box. No dialog, so nothing to open and nothing to close.
+// It lists the service's own products; any other that matches waits behind More.
 // On the lawn line it searches the lawn products only (lawnProductGroup): a
 // lawn visit never lists a termiticide or a roach bait (owner 2026-10-05).
 // When matches first show for a typed query the list is scrolled into view
@@ -132,10 +132,13 @@ function BrowseLists({ lists, showOther, groupProps, titles }) {
 // `title` and `tools` (ProductsHead): what the bar says at rest, and the section's buttons inside its right end.
 function InlineProductSearch({ line, products, commonProducts, onSheetIds, locked, onPick, title = null, tools = null }) {
   const [query, setQuery] = useState('');
-  const lawn = line === 'lawn';
-  const lists = useMemo(() => pickerLists(products, commonProducts, GROUP_OF[line] || productGroup), [products, commonProducts, line]);
+  const [moreFor, setMoreFor] = useState('');
+  const lists = useMemo(() => pickerLists(products, commonProducts, productGroupFor(line)), [products, commonProducts, line]);
   const q = query.trim().toLowerCase();
-  const results = q ? rankProducts(lawn ? lists.primary : lists.listed, q) : null;
+  const own = q ? rankProducts(lists.primary, q) : null;
+  const others = q && line !== 'lawn' ? rankProducts(lists.listed.filter((product) => !lists.primary.includes(product)), q) : [];
+  const showOthers = others.length > 0 && moreFor === q;
+  const results = showOthers ? [...own, ...others] : own;
   const resultsRef = useRef(null);
   const hasResults = !!results && results.length > 0;
   useEffect(() => {
@@ -169,6 +172,7 @@ function InlineProductSearch({ line, products, commonProducts, onSheetIds, locke
         </div>
       )}
       {results && !hasResults && <p className="tech-visit-muted">No products match.</p>}
+      {others.length > 0 && !showOthers && <Button type="button" variant="ghost" className="w-full" aria-label="More products" disabled={locked} onClick={() => setMoreFor(q)}>More</Button>}
     </div>
   );
 }
@@ -187,8 +191,7 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
   onCloseRef.current = onClose;
   const [query, setQuery] = useState('');
   const [showOther, setShowOther] = useState(false);
-  const lawn = line === 'lawn';
-  const lists = useMemo(() => pickerLists(products, commonProducts, GROUP_OF[line] || productGroup), [products, commonProducts, line]);
+  const lists = useMemo(() => pickerLists(products, commonProducts, productGroupFor(line)), [products, commonProducts, line]);
   const popover = variant === 'popover';
 
   // A popover takes the search box and closes on a press anywhere else. The
@@ -236,7 +239,7 @@ function ProductPickerDialog({ variant, line = 'pest', products, commonProducts,
             {!results.length && <p className="tech-visit-muted">No products match.</p>}
           </>
         ) : (
-          <BrowseLists lists={lists} showOther={showOther} groupProps={groupProps} titles={LIST_TITLES[lawn ? 'lawn' : 'pest']} />
+          <BrowseLists lists={lists} showOther={showOther} groupProps={groupProps} titles={LIST_TITLES[line] || SERVICE_TITLES} />
         )}
       </div>
       {!results && lists.other.length > 0 && (

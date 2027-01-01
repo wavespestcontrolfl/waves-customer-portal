@@ -77,8 +77,9 @@ function blockAround(rows, visitId) {
 function blockWithLinks(rows, visitId, found) {
   const own = blockAround(rows, visitId);
   if (!found) return own;
-  const leftOut = new Set(found.jobs.filter((j) => j.choice === false && !j.billsAlone).map((j) => String(j.id)));
+  const leftOut = new Set(found.jobs.filter((j) => j.unlinked).map((j) => String(j.id)));
   if (leftOut.has(String(visitId))) return own.filter((r) => String(r.id) === String(visitId));
+  // The jobs on one invoice. Homes linked by hand, hours apart, on no shared one keep a text each: one would come hours early.
   const linked = rows.filter((r) => found.linked.has(String(r.id)));
   const joined = own.some((r) => linked.includes(r)) ? [...own, ...linked.flatMap((r) => blockAround(rows, r.id))] : own;
   const ids = new Set(joined.map((r) => String(r.id)).filter((id) => !leftOut.has(id)));

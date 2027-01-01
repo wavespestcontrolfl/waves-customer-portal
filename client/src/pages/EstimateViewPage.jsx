@@ -62,7 +62,7 @@ import WebsiteCallbackButton from '../components/estimate/WebsiteCallbackButton'
 import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimate/WebsiteEstimateFlow';
 import WhatYouPayBox, { whatYouPayForSelection } from '../components/estimate/WhatYouPayBox';
 import PaymentPreferenceButtons, { CARD_SURCHARGE_DISCLOSURE, confirmStepFirstVisitAmount, firstVisitTotalPreview, setupFeeBilledWithFirstVisit, standardInvoiceShape } from '../components/estimate/PaymentPreferenceButtons';
-import ConfirmBookingButton, { confirmNeeds } from '../components/estimate/ConfirmBookingButton';
+import ConfirmBookingButton, { busyWords, confirmNeeds, confirmWords, useWalletBooking } from '../components/estimate/ConfirmBookingButton';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
 import { EXPRESS_WALLET_OPTIONS, runDepositExpressConfirm } from '../lib/expressCheckout';
 import { FUNNEL_EVENTS, track } from '../lib/analytics/events';
@@ -3954,14 +3954,13 @@ export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMet
                 : `Slot: ${slotId}`}
       </div>
       <ConfirmFirstVisitAmount amount={firstVisitAmount} />
-      {autoPaySlot}
       {acceptanceTermsSlot}
+      {autoPaySlot}
       {contactSlot}
       <div style={{ display: 'grid', gap: 12, marginTop: 16 }}>
         <ConfirmBookingButton needs={needs} onConfirm={onConfirm} submitting={submitting} disabled={confirmDisabled} style={estimateCtaStyle}>
           {submitting && submittingLabel ? submittingLabel : confirmLabel}
         </ConfirmBookingButton>
-        {prefSwitch}
         {confirmSub ? (
           <div style={{ fontSize: 14, color: ESTIMATE_BODY, lineHeight: 1.5, textAlign: 'center' }}>
             {confirmSub}
@@ -3972,6 +3971,7 @@ export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMet
             {depositNote}
           </div>
         ) : null}
+        {prefSwitch}
         {!usingExistingAppointment ? (
           // Locked while submitting (Codex #2681 r3 P1): during the inline
           // card confirmation the phase deliberately stays 'review' — a
@@ -5344,6 +5344,13 @@ function sectionPriceWording(section, slug) {
   return dayLines ? { ...wording, dayLineByKey: dayLines } : wording;
 }
 
+// What the bond covers (owner 2026-12-30), as its agreement states it.
+const BOND_COVERAGE_LINE = (
+  <div style={{ fontSize: 14, fontWeight: 400, color: '#3f6584', margin: '2px 0 6px' }}>
+    Re-treatment and repair of new subterranean termite damage, up to $1,000,000 in total, with no deductible. Limits and conditions are in the bond agreement.
+  </div>
+);
+
 export function ServiceSection({
   section,
   servicesLength = 1,
@@ -5638,17 +5645,15 @@ export function ServiceSection({
           </div>
         ) : null}
 
-        {/* Termite bond selector (owner 2026-07-20): optional re-treatment
-            warranty riding the same quarterly station check. Amounts come
-            from the section's quote-time bondOptions snapshot; a pick calls
-            PUT /:token/bond (server-side re-total) and the page reloads
-            server truth — the displayed price and the billed price can never
-            diverge. */}
+        {/* Termite bond selector (owner 2026-07-20): optional warranty riding the same quarterly
+            station check. Amounts come from the section's quote-time bondOptions snapshot; a pick calls
+            PUT /:token/bond (server-side re-total) and the page reloads server truth — the displayed
+            price and the billed price can never diverge. */}
         {sectionSlug === 'termite_bait' && Array.isArray(section.bondOptions)
           && section.bondOptions.length > 0 && onSelectBondTerm && !frozen ? (
           <div style={{ marginTop: 6 }} aria-label="Termite bond options">
             <div style={{ fontSize: 16, fontWeight: 700, color: '#04395E', margin: '10px 0 2px' }}>
-              Termite Bond — optional re-treatment warranty
+              Termite Bond — optional repair and re-treatment warranty{BOND_COVERAGE_LINE}
             </div>
             <GlassFrequencyPills
               frequencies={[
@@ -8971,6 +8976,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     setInlineCardState((prev) => (
       prev.ready === st.ready && prev.agreed === st.agreed && !!prev.loadFailed === !!st.loadFailed
         && (prev.methodType || 'card') === (st.methodType || 'card')
+        && prev.saving === st.saving && prev.savedNow === st.savedNow
         ? prev
         : st
     ));
@@ -9040,6 +9046,9 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     && serviceMode !== 'one_time'
     && !prepayOutsideCardLaneView
     && effectiveRecurringCardPolicy?.required === true;
+  // The inline payment form's state, null while that form is not on screen.
+  const inlineCapture = inlineAutoPayActive && inlineCardIntent ? { ...inlineCardState, saved: !!inlineCardIntent.capturedMethodType || inlineCardState.savedNow } : null;
+  const walletBooks = useWalletBooking({ capture: inlineCapture, onBook: handleConfirm, data, blockers: [paymentPreference === 'prepay_annual', consumerNoticeBlocked, staleQuoteNote] });
 
   // Pre-mint the Auto Pay SetupIntent as the review renders so the Payment
   // Element is interactive by the time the customer reads the card. A mint
@@ -9114,15 +9123,18 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
   // annual-prepay switch. One advance per slot selection: Back from review
   // lands on configure (with the payment buttons visible) instead of
   // bouncing straight back into review.
+  // The customer's own live hold on a fresh load counts as that pick (owner 2026-12-31),
+  // once per hold. A booked visit, or a hold this page made (selectedSlotId), never advances.
+  const advanceKey = useMemo(() => (seamlessAutoPay && serviceMode !== 'one_time' && (existingAppointment
+    ? existingAppointment.isHold && !pdfDocumentMode && !selectedSlotId && existingAppointment.id : selectedSlotId)) || null, [seamlessAutoPay, serviceMode, existingAppointment, pdfDocumentMode, selectedSlotId]);
   useEffect(() => {
-    if (!seamlessAutoPay || serviceMode === 'one_time') return;
-    if (ctaPhase !== 'configure' || !selectedSlotId) return;
-    if (readOnlyPreview || consumerNoticeBlocked || existingAppointment || invoiceOnlyAccept || manualScheduleAccept) return;
+    if (ctaPhase !== 'configure' || !advanceKey) return;
+    if (readOnlyPreview || consumerNoticeBlocked || invoiceOnlyAccept || manualScheduleAccept) return;
     if (data?.estimate?.billByInvoice || data?.estimate?.siteConfirmationHold) return;
-    if (autoAdvancedSlotRef.current === selectedSlotId) return;
-    autoAdvancedSlotRef.current = selectedSlotId;
+    if (autoAdvancedSlotRef.current === advanceKey) return;
+    autoAdvancedSlotRef.current = advanceKey;
     handlePaymentChoice('pay_at_visit');
-  }, [seamlessAutoPay, serviceMode, ctaPhase, selectedSlotId, readOnlyPreview, consumerNoticeBlocked, existingAppointment, invoiceOnlyAccept, manualScheduleAccept, data, handlePaymentChoice]);
+  }, [ctaPhase, advanceKey, readOnlyPreview, consumerNoticeBlocked, invoiceOnlyAccept, manualScheduleAccept, data, handlePaymentChoice]);
 
   const handleAddServiceRequest = useCallback(async () => {
     // Draft preview: don't file a real bundle inquiry (it notifies the team)
@@ -9421,10 +9433,6 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     }
     return Object.keys(map).length ? map : null;
   })();
-  // The whole-plan tier badge and combined summary show the tier only if any
-  // section in the bundle is eligible, so an excluded-only bundle (e.g.
-  // palm + rodent) stays badge-free.
-  const combinedTierEligible = services.some((s) => s?.waveGuardTierEligible === true);
   // Combined card total reflects EVERY service's chosen cadence: when a combo
   // matches the per-section selections, use its authoritative total; otherwise
   // fall back to the pest-cadence entry (single-cadence / legacy bundles).
@@ -10580,7 +10588,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
                 onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
-                prepay={paymentPreference === 'prepay_annual'}
+                prepay={paymentPreference === 'prepay_annual'} billingDetails={{ name: estimate.customerName, email: estimate.customerEmail }} autoSaveBank walletBooks={walletBooks} bankLinkedNote="Bank linked. One step left: check the box, then confirm below."
                 prepayAfterVisit={prepayAfterVisit}
                 {...captureTiming}
               />
@@ -10614,24 +10622,20 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 disabled={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
               />
             ) : null}
-            confirmLabelOverride={inlineAutoPayActive && inlineCardIntent
-              ? (paymentPreference === 'prepay_annual'
-                ? (prepayAfterVisit ? 'Confirm the 12-month plan' : 'Confirm & pay the 12-month plan')
-                : (inlineCardState.methodType === 'us_bank_account' ? 'Confirm booking & save bank account' : 'Confirm booking & save card'))
-              : null}
+            confirmLabelOverride={confirmWords({ capture: inlineCapture, prepay: paymentPreference === 'prepay_annual', prepayAfterVisit })}
             confirmDisabled={consumerNoticeBlocked
               || !!prepayChargeQuote
               // While the exact-total quote card is up, ITS button is the
               // only confirm — the underlying review CTA stays disabled so
               // a plain confirm can't race the payment authorization
               // (pre-push Codex P0 r2).
-              || (inlineAutoPayActive && inlineCardIntent ? !inlineCardState.ready : false)}
+              || (inlineCapture ? !inlineCapture.ready : false)}
             needs={confirmNeeds({
-              capture: inlineAutoPayActive && inlineCardIntent ? { ...inlineCardState, saved: !!inlineCardIntent.capturedMethodType } : null,
+              capture: inlineCapture,
               phoneMissing: contactPhoneGap, firstNameMissing: contactFirstNameMissing,
               lastNameMissing: contactLastNameMissing, emailInvalid: contactEmailInvalid,
             })}
-            submittingLabel={seamlessAutoPay && !invoiceOnlyAccept ? 'Booking your visit…' : null}
+            submittingLabel={seamlessAutoPay && !invoiceOnlyAccept ? busyWords(inlineCapture) : null}
             prefSwitch={seamlessAutoPay && !existingAppointment && serviceMode !== 'one_time'
               && !estimate.billByInvoice && !estimate.siteConfirmationHold
               // Tier-aware: the stored setupFee flag reflects the default

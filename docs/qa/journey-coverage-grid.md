@@ -35,6 +35,8 @@ Tracks every end-to-end journey run by `npm run qa:e2e` (`scripts/qa/e2e.js` + `
 | inbound-customer-text-reaches-staff-and-closes | Comms & SMS | yes | yes (403) | no | yes (duplicate delivery) | UI (1440px: `/admin/communications`) + API | no |
 | office-plan-downgrade-tier-change-and-cancel | Plans & Billing | yes | yes (401, 403, 409) | yes (one service + whole plan) | yes (double click, repeat + retry) | API | no |
 | prepay-at-booking-matches-quoted-total | Booking & Stripe | yes | yes (402 unacknowledged/stale) | no | yes (repeat accept + webhook idempotency) | API | no |
+| screens-open-with-few-requests | Speed (`docs/speed-rules.md`) | yes | yes (signed out, refused or unanswered read fails) | no | no | UI (1440px: every `/admin/*` screen, `/`, `/book`, `/estimate/:token`, `/receipt/:token`) | no |
+| lists-do-not-look-up-row-by-row | Speed (`docs/speed-rules.md`) | yes | yes (a read that stops answering fails) | no | no | API (every read the `/admin/*` screens send) | no |
 
 ## Tracked Blind Spots (Not Yet Covered by `qa:e2e`)
 

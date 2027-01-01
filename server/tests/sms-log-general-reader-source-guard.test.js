@@ -62,6 +62,16 @@ const WINDOW_SPAN = 15;
 // apply. Default is ZERO — every OTHER unwrapped site fails.
 const ALLOWLIST = [
   {
+    file: 'services/estimate-conversion-agent.js',
+    snippet: "return db('sms_log').where({ customer_id: customer.id, direction: 'inbound' })",
+    reason: 'inbound-only (does a person have to answer this customer?); a send reservation is an outbound row',
+  },
+  {
+    file: 'services/estimate-conversion-agent.js',
+    snippet: "return (await db('sms_log').where({ id: smsLogId }).first('person_check'))?.person_check || 'unknown';",
+    reason: 'single-row lookup by id of the inbound text, for its saved verdict only; no message is shown.',
+  },
+  {
     file: 'services/stuck-message-bell-kinds.js',
     snippet: "rows: (conn) => withCustomer(conn('sms_log as k'), 'k.customer_id').where('k.status', 'sending')",
     reason: 'reads only the unresolved claims themselves, to tell the office one was cut off; no row is shown as a message.',

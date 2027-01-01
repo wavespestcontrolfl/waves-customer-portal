@@ -442,14 +442,15 @@ function addedByTechnicianFilter(req, q) {
     .where('customers.created_at', '>=', addETDays(new Date(), -TECH_ACCESS_WINDOW_DAYS)).whereNull('customers.deleted_at');
 }
 
-// Route guard in place of requireAdmin on /:id: an admin, or a technician whose customer it is. A visit outlives an archived
+// Route guard in place of requireAdmin on /:id or /:customerId: an admin, or a technician whose customer it is. A visit outlives an archived
 // customer, so the customer is checked too.
 async function ownCustomerOnly(req, res, next) {
   try {
     if (!isTechnicianRequest(req)) return next();
     const db = require('../models/db');
-    const live = await technicianServicesCustomer(req, req.params.id)
-      && await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first('id');
+    const customerId = req.params.customerId || req.params.id;
+    const live = await technicianServicesCustomer(req, customerId)
+      && await db('customers').where({ id: customerId }).whereNull('deleted_at').first('id');
     if (live) return next();
     return res.status(404).json({ error: 'Customer not found' });
   } catch (err) { return next(err); }
@@ -463,6 +464,22 @@ async function technicianServicesCustomer(req, customerId) {
     db('scheduled_services').where({ customer_id: customerId }),
   ).first('id') || await addedByTechnicianFilter(req, db('customers').where({ 'customers.id': customerId }).select('customers.id')).first();
   return !!assigned;
+}
+
+// The live customer, locked for a write inside `trx`: null when a technician's route no longer has them. Their visit is locked
+// after the customer, as in a merge, so it cannot be given away before the write commits. A visit someone is changing right now
+// is a 409 to try again, never a wait: a change that holds the visit and wants the customer would deadlock with it.
+const visitBusy = (err) => {
+  if (err?.code !== '55P03') throw err;
+  throw Object.assign(new Error('This visit is being changed right now. Try again in a moment.'), { statusCode: 409, isOperational: true, code: 'visit_busy' });
+};
+async function lockOwnCustomer(trx, req, customerId) {
+  const customer = await trx('customers').where({ id: customerId }).whereNull('deleted_at').forUpdate().first();
+  if (!customer || !isTechnicianRequest(req)) return customer || null;
+  const visit = await technicianCurrentVisitFilter(req, trx('scheduled_services').where({ customer_id: customerId }))
+    .forUpdate().noWait().first('scheduled_services.id').catch(visitBusy);
+  const added = visit || await addedByTechnicianFilter(req, trx('customers').where({ 'customers.id': customerId }).select('customers.id')).first();
+  return added ? customer : null;
 }
 
 // A visit of this customer today or tomorrow: when a customer TEXT rings the technician's phone (owner 2026-12-21). On the
@@ -583,15 +600,16 @@ function technicianCardOnFileVisitOk(actor, row) {
 // Card on file charges the booked visit only (Codex security #7587): every positive line must be one
 // the server built from the visit (its primary line, its booked add-ons, its price top-up). A line
 // added at checkout (extraLineItems: free description and price) needs the customer at the door, so
-// it is Tap to Pay or manual card. Discount lines (negative) are fine.
+// it is Tap to Pay or manual card. So does a bill whose lines a technician changed (`off_booking`, tech-invoices.js).
+// Discount lines (negative) are fine.
 function invoiceChargesBookedVisitOnly(invoice) {
   const visitId = String(invoice?.scheduled_service_id || '');
   if (!visitId) return false;
-  const booked = (clientId) => clientId === `scheduled_${visitId}_primary`
+  const isBooked = (clientId) => clientId === `scheduled_${visitId}_primary`
     || clientId.startsWith(`scheduled_${visitId}_addon_`)
     || clientId === `scheduled_price_topup_${visitId}`;
   const lines = invoiceLines(invoice.line_items);
-  return !!lines && lines.every((line) => !(Number(line?.amount) > 0) || booked(String(line?.client_id || '')));
+  return !!lines && lines.every((line) => !(Number(line?.amount) > 0) || (!line.off_booking && isBooked(String(line.client_id || ''))));
 }
 
 // invoices.line_items is jsonb (an array) or, on old rows, JSON text. Missing or unreadable = null,
@@ -628,4 +646,4 @@ async function technicianMayChargeCardOnFile(req, invoice, conn = null) {
   return !(await require('./payment-method-consents').autopayOptedOut(invoice.customer_id, { dbh: database }));
 }
 
-module.exports = { ownCustomerOnly, isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, staffPastVisitFilter, addedByTechnicianFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock, visitStampMatchesHome };
+module.exports = { ownCustomerOnly, lockOwnCustomer, visitBusy, isTechnicianRequest, adminOnlyFields, technicianCustomerIdsSubquery, TECH_DEAD_ASSIGNMENT_STATUSES, TECH_ACCESS_CODE_ENDED_STATUSES, TECH_ACCESS_WINDOW_DAYS, techAccessCutoff, technicianCurrentVisitFilter, staffPastVisitFilter, addedByTechnicianFilter, technicianServicesCustomer, technicianHasVisitSoon, technicianLiveVisitFilter, technicianVisitRowInScope, lockOwnedLiveVisit, technicianCardOnFileVisitOk, technicianMayChargeCardOnFile, invoiceChargesBookedVisitOnly, technicianMayReadVisitAccessCodes, propertyPrefsMatchVisitHome, visitHasDirectPremiseStamp, visitMatchesPrimaryHomeForTechAccess, loadActiveHomesByCustomerIds, loadTechHomesByCustomerIds, loadTechPrimaryAccessIds, recheckTechFeedAccessRows, visitAllowsAccessCodes, isVisitLiveForTechAccess, sameHomeForTechVisitPrefs, collectStoredAccessCodes, redactFreeTextAccessCodes, stripAccessCodePrefs, stripAccessCodesFromBriefBlock, visitStampMatchesHome };

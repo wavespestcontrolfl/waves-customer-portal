@@ -23,6 +23,9 @@ suite('the Claude key', () => {
   const makeKey = async () => (await addKey('Test place')).key;
   const keysNow = async () => (await send('GET', '/api/admin/claude-access', staff())).body.keys;
   const works = async (token) => (await rpc(token, 'ping')).status;
+  const addAskingKey = async (name) => (await send('POST', '/api/admin/claude-access/asking-keys', staff(), { name })).body;
+  // The same key as one made while keys still ended, a minute after its own end.
+  const pastItsEnd = (key, over = {}) => jwt.sign({ ...jwt.decode(key), iat: Math.floor(Date.now() / 1000) - 86400, exp: Math.floor(Date.now() / 1000) - 60, ...over }, process.env.JWT_SECRET);
 
   beforeAll(async () => {
     Object.assign(process.env, { NODE_ENV: 'test', JWT_SECRET: crypto.randomBytes(32).toString('hex'), GATE_MCP_ADMIN_READ: 'true', GATE_IB_PLATFORM: 'true', GATE_IB_GENERAL_READ: 'true', GATE_IB_REFUND_PAYMENT: 'true', GATE_IB_SOCIAL_POST: 'true',
@@ -47,7 +50,7 @@ suite('the Claude key', () => {
   beforeEach(async () => {
     await db('claude_access').where({ technician_id: owner }).del();
     await db('claude_access_keys').where({ technician_id: owner }).del();
-    await db('technicians').where({ id: owner }).update({ auth_token_version: 1, employment_status: 'active' });
+    await db('technicians').where({ id: owner }).update({ auth_token_version: 1, employment_status: 'active', role: 'admin', must_change_password: false });
   });
   afterEach(() => jest.restoreAllMocks());
   afterAll(async () => {
@@ -70,8 +73,11 @@ suite('the Claude key', () => {
     const key = await makeKey();
     const names = await tools(key);
     expect(names).toEqual(expect.arrayContaining(['query_customers', 'search_staff_documents', 'get_truck_status', 'read_admin_data', 'get_pnl']));
-    const asks = ['find_changes', 'suggest_change', 'promise_check', 'answer_check', 'list_checks', 'list_fixes', 'suggest_fix', 'fix_shipped'];
-    expect(names.filter((name) => !asks.includes(name) && (ActionRegistry.actions.get(name).kind !== 'read' || ActionRegistry.actions.get(name).approval !== null))).toEqual([]);
+    const asks = ['find_changes', 'suggest_change', 'promise_check', 'answer_check', 'list_checks', 'save_note', 'find_notes', 'list_fixes', 'suggest_fix', 'fix_shipped', 'start_job'];
+    const own = ['look_up', 'report_missing_fact', 'proof_count'];
+    expect(names).toEqual(expect.arrayContaining(own));
+    expect((await lookUp(key, 'look_up', { question: 'what is the VIN of the truck' })).data.look_ups.map(({ tool }) => tool)).toContain('get_equipment');
+    expect(names.filter((name) => ![...asks, ...own].includes(name) && (ActionRegistry.actions.get(name).kind !== 'read' || ActionRegistry.actions.get(name).approval !== null))).toEqual([]);
     expect(await lookUp(key, 'refund_payment', { payment_id: 'x' })).toEqual({ error: 'unknown tool: refund_payment' });
     expect((await send('GET', '/api/admin/claude-access', key)).status).toBe(401);
   });
@@ -149,10 +155,80 @@ suite('the Claude key', () => {
     expect((await db('claude_access').where({ technician_id: owner }).first()).key_id).toBeNull();
   });
 
-  test('a key past its end date is refused by its row too', async () => {
-    const key = await makeKey();
-    await db('claude_access_keys').where({ technician_id: owner }).update({ key_expires_at: new Date(Date.now() - 1000) });
-    expect(await works(key)).toBe(401);
+  test('new and renewed keys of both kinds have no end date, in the key and on the card', async () => {
+    const made = [await addKey('Full'), await addAskingKey('Asks')];
+    const [asks, full] = await keysNow();
+    const again = [(await send('POST', `/api/admin/claude-access/keys/${full.id}/renew`, staff())).body, (await send('POST', `/api/admin/claude-access/asking-keys/${asks.id}/renew`, staff())).body];
+    for (const { key, access } of [...made, ...again]) {
+      expect(jwt.decode(key)).not.toHaveProperty('exp');
+      expect(access.keys.map((one) => one.endsAt)).toEqual(access.keys.map(() => null));
+    }
+    expect(await Promise.all(again.map(({ key }) => works(key)))).toEqual([200, 200]);
+  });
+
+  test('a key made with a 30-day end works past it while its row has no end date, full or cards-only', async () => {
+    const old = [await addKey('Full'), await addAskingKey('Asks')].map(({ key }) => pastItsEnd(key));
+    expect(await Promise.all(old.map(works))).toEqual([200, 200]);
+    expect(await tools(old[1])).not.toContain('promise_check');
+  });
+
+  test('past its own end, the row decides: an end date, another key or no row refuses it', async () => {
+    const { key } = await addKey('Full');
+    const old = pastItsEnd(key);
+    expect(await works(pastItsEnd(key, { jti: crypto.randomUUID() }))).toBe(401);
+    for (const days of [1, -1]) {
+      await db('claude_access_keys').where({ technician_id: owner }).update({ key_expires_at: new Date(Date.now() + days * 86400000) });
+      expect(await works(old)).toBe(401);
+    }
+    await db('claude_access_keys').where({ technician_id: owner }).del();
+    expect(await works(old)).toBe(401);
+  });
+
+  test('every other token keeps its own end, even with a row that has none', async () => {
+    const { key } = await addKey('Full');
+    expect(await works(pastItsEnd(key))).toBe(200);
+    for (const over of [{ access: undefined }, { access: undefined, type: 'mcp_cards' }, { access: 'other' }, { type: 'access' }]) expect(await works(pastItsEnd(key, over))).toBe(401);
+    expect(await works(jwt.sign({ ...jwt.decode(pastItsEnd(key)) }, 'not-the-secret'))).toBe(401);
+    expect((await send('GET', '/api/admin/claude-access', staff(owner, { iat: 1 }))).status).toBe(401);
+  });
+
+  // Each on a key with no end and on one past the end it was made with.
+  const account = (change) => () => db('technicians').where({ id: owner }).update(change);
+  test.each([
+    ['deleting it', (id) => send('DELETE', `/api/admin/claude-access/keys/${id}`, staff())],
+    ['renewing it', (id) => send('POST', `/api/admin/claude-access/keys/${id}/renew`, staff())],
+    ['turning access off', () => send('PUT', '/api/admin/claude-access', staff(), { on: false })],
+    ['a password change', account({ auth_token_version: 2 })],
+    ['a deactivated account', account({ employment_status: 'inactive' })],
+    ['a forced password change', account({ must_change_password: true })],
+    ['losing the admin role', account({ role: 'technician' })],
+    ['leaving the full-access list', () => { process.env.IB_FULL_ACCESS_EMAILS = 'someone-else@synthetic.test'; }],
+    ['two-step sign-in it was not made with', async () => { process.env.GATE_ADMIN_MFA = 'true'; await account({ mfa_enabled_at: new Date() })(); }],
+  ])('%s stops a key at once', async (_what, stop) => {
+    const { key, access } = await addKey('Full');
+    const both = [key, pastItsEnd(key)];
+    const before = { ...process.env };
+    expect(await Promise.all(both.map(works))).toEqual([200, 200]);
+    try {
+      await stop(access.keys[0].id);
+      expect(await Promise.all(both.map(works))).toEqual([401, 401]);
+    } finally {
+      process.env = before;
+      await account({ mfa_enabled_at: null })();
+    }
+  });
+
+  test('the change clears the end date of a key that still works, and one that ran out stays dead', async () => {
+    const migration = require('../models/migrations/20270101010000_claude_keys_no_end_date');
+    const live = pastItsEnd((await addKey('Live')).key);
+    const dead = pastItsEnd((await addKey('Dead')).key);
+    const end = (name, days) => db('claude_access_keys').where({ technician_id: owner, name }).update({ key_expires_at: new Date(Date.now() + days * 86400000) });
+    await end('Live', 20);
+    await end('Dead', -1);
+    await migration.up(db);
+    await migration.up(db);
+    expect((await keysNow()).map(({ name, endsAt }) => [name, endsAt === null])).toEqual([['Dead', false], ['Live', true]]);
+    expect(await Promise.all([live, dead].map(works))).toEqual([200, 401]);
   });
 
   test('an area that is off is closed through every look-up and screen, and stays off for a new key', async () => {

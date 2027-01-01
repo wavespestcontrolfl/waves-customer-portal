@@ -24,7 +24,7 @@ test('both senders pass {window}', () => {
   const fs = require('fs');
   const path = require('path');
   const read = (f) => fs.readFileSync(path.join(__dirname, '..', f), 'utf8');
-  expect(read('routes/admin-schedule.js')).toMatch(/renderRequiredSmsTemplate\('appointment_rescheduled',[\s\S]{0,500}window: spokenArrivalWindow\(start\)/);
+  expect(read('routes/admin-schedule.js')).toMatch(/renderRequiredSmsTemplate\('appointment_rescheduled',[\s\S]{0,500}window: others\.windowOr\(spokenArrivalWindow\(start\)\)/); // windowOr changes it only for linked jobs at several hours
   // handleReschedule's {window} comes from the one helper its email version also uses (GATE_MOVE_NOTICE_EMAIL).
   expect(read('services/appointment-reminders.js')).toMatch(/renderRequiredTemplate\('appointment_rescheduled',[\s\S]{0,700}window: rescheduleWindowPhrase\(resolved, newApptTime\)/);
 });

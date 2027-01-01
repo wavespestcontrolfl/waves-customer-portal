@@ -270,7 +270,7 @@ moves materially:
 
 ## Drive time + admin overhead
 
-### `DRIVE_TIME = 20 (minutes/visit)` and `ADMIN_ANNUAL = 51 ($/service/yr)`
+### `DRIVE_TIME = 12 (minutes/visit)` and `ADMIN_ANNUAL = 51 ($/service/yr)`
 
 **`DRIVE_TIME`**: average drive time per route stop, measured across the
 operator's actual SWFL routes (Manatee + Sarasota + Charlotte). Used to
@@ -278,7 +278,7 @@ compute the labor cost contribution from drive in
 `service-pricing.js`. This is a fleet average, not a per-property value
 — service zones remain routing/metadata labels and do not change price.
 
-Margin reports use 12 minutes instead (`GLOBAL.REPORTING_DRIVE_MINUTES`); prices keep 20.
+Was 20 until the owner's ruling of 2027-01-01: prices and margins plan the same 12 minutes.
 
 **`ADMIN_ANNUAL`**: $51 per service per year for billing, scheduling,
 CRM, and dispatch overhead. Allocated annually because the underlying
@@ -300,7 +300,9 @@ Re-derive from operator records, update `pricing_config`, and re-run
 
 ### `PEST.base = 112`, `PEST.floor = 89`
 **Meaning.** `base` is the unmodified pest control per-visit price for a
-typical 2,000 sqft footprint. `floor` is the quarterly/property-adjusted base
+typical 2,000 sqft footprint. With `GATE_PEST_GARAGE_PORCH` on (owner
+2027-01-01, dark), a new quote reads the size step from the county's ground
+area with the garage and covered porches. `floor` is the quarterly/property-adjusted base
 floor before cadence and discounts. Post-discount program-floor enforcement
 is disarmed by default, so the discounted candidate may fall below that
 reference and is returned with reporting flags. Explicitly re-arming

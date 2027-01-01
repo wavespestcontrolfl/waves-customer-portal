@@ -222,14 +222,16 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const lawn = async (fields) => loadVisitSop(await visit('lawn_care_recurring', { grass: 'st_augustine', scheduled_date: '2027-02-10', ...fields }));
       const rounds = await lawn({ recurring_pattern: 'lawn_rounds_9' });
       expect(rounds).toMatchObject({ available: true, service: { month: 'Apr' } });
-      expect(rounds.primaryLines.join(' ')).toContain('Dimension 0.21% 18-0-10');
+      expect(rounds.primaryLines.join(' ')).toContain('LESCO Stonewall 0.37% 18-0-10');
       expect((await lawn({ recurring_pattern: 'monthly' })).service.month).toBe('Feb');
       expect((await lawn({ recurring_pattern: 'monthly', grass: 'bermuda' })).grass).toContain('Bermuda');
       // A Bahia lawn has the same steps, under its own name, with what stays off it first among the safety rules.
       const [plain, bahia] = [await lawn({ recurring_pattern: 'monthly' }), await lawn({ recurring_pattern: 'monthly', grass: 'bahia' })];
       expect(bahia.primaryLines).toEqual(plain.primaryLines);
       expect(bahia.grass).toMatch(/Bahia/);
-      expect(bahia.safetyRules).toEqual(['Celsius WG and Blindside: Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.', ...plain.safetyRules]);
+      // The line every visit starts with stays first (config/every-visit-safety.js); the Bahia rule leads the program's own.
+      expect(bahia.safetyRules).toEqual([plain.safetyRules[0], 'Celsius WG and Blindside: Not on Bahia. Use Three-Way for broadleaf weeds, Certainty for sedge.', ...plain.safetyRules.slice(1)]);
+      expect(plain.safetyRules[0]).toMatch(/^Parked on the street/);
       expect(plain.safetyRules.join(' ')).not.toMatch(/Not on Bahia/);
       expect(bahia.revision).not.toBe(plain.revision);
       // A patch of Bahia in another lawn is not a Bahia lawn: Three-Way is not for St. Augustine.
@@ -381,7 +383,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
     const [{ id: recordId }] = await mockPg('service_records').insert({ customer_id: customerId, service_date: '2026-05-25', service_type: 'Mosquito Barrier Treatment' }).returning('id');
     await mockPg('property_application_history').insert({ customer_id: customerId, product_id: productId, service_record_id: recordId, application_date: '2026-05-25' });
     const sop = await loadVisitSop(id);
-    expect(sop).toMatchObject({ service: { visitNumber: 6 }, mosquito: { visit: 6, note: expect.stringMatching(/^PolyZone went down here on May 25/) } });
+    expect(sop).toMatchObject({ service: { visitNumber: 6 }, mosquito: { visit: 6, note: expect.stringMatching(/^Adjourn or PolyZone went down here on May 25/) } });
     expect(logger.warn).not.toHaveBeenCalledWith(expect.stringContaining('[mosquito'));
     await keepRevision(mockPg, sop);
     const { content } = await mockPg('sop_revisions').where({ revision: sop.revision }).first('content');

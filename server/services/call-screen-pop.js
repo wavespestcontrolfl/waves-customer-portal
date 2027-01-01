@@ -28,8 +28,12 @@ const { QUARANTINE_WHERE_SQL } = require('./live-call-transcription');
 const { whereNotSandboxCall } = require('./voice-agent/relay-protocol');
 const { isCollectibleOwnInvoice, invoiceAmountDue } = require('./invoice-helpers');
 const { OPEN_LEAD_STATUSES } = require('./lead-statuses');
+const { partnerLabel, partnerOnCall } = require('./call-referral-partner');
 const { listHomePeople } = require('./home-people');
-const { staleAiRowSql } = require('./call-commitments');
+const { staleAiRowSql, listOpenCommitments, quietCallSql, pagerRows } = require('./call-commitments');
+const { addressKey } = require('./property-lookup/lookup-cache');
+const { serviceDurationMinutes } = require('./service-library');
+const { excludeRecruitingSmsLog, isRecruitingPhone } = require('../utils/recruiting-thread-scope');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { sourceEvidence } = require('./call-log-analytics');
 const { outboundIsAnswer, DRAFT_REPLY_TYPES, NON_ACTIONABLE_INBOUND_TYPES, inboundNeedsResponse } = require('./sms-response-policy');
@@ -45,6 +49,7 @@ const ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
 const POST_HANGUP_GRACE_MS = 15 * 60 * 1000;
 const SLOT_LOOKAHEAD_DAYS = 14;
 const MAX_SCREEN_POP_SLOTS = 5;
+const DEFAULT_JOB_MINUTES = 60;
 const LIVE_VISIT_STATUSES = Object.freeze(['pending', 'confirmed', 'en_route', 'on_site']);
 const OPEN_ESTIMATE_STATUSES = Object.freeze(['draft', 'sent', 'viewed', 'pending']);
 const TERMINAL_SET = new Set(TERMINAL_CALL_STATUSES);
@@ -80,8 +85,18 @@ function isWithinScreenPopWindow(call, nowMs) {
   return Number.isFinite(endedAt) && nowMs - endedAt <= POST_HANGUP_GRACE_MS;
 }
 
+// Some leads carry the whole address in the street field: the city and ZIP come off it, a unit stays.
+function leadPlace(lead) {
+  const parts = String(lead.address || '').split(',').map((part) => part.trim()).filter(Boolean);
+  const city = String(lead.city || '').trim();
+  const tail = parts.findIndex((part, i) => i > 0 && (part.toLowerCase() === city.toLowerCase() || /^(FL|Florida)\b|^\d{5}(-\d{4})?$/i.test(part)));
+  return { line1: (tail > 0 ? parts.slice(0, tail) : parts).join(', '), city, state: 'FL', zip: String(lead.zip || '').trim() };
+}
+
 async function resolveCallerIdentity(call, conn) {
   let customerId = call.customer_id || null;
+  const partner = customerId ? null : partnerLabel(await partnerOnCall(call, conn));
+  if (partner) return { caller_type: 'partner', partner: cleanText(partner, 80), customer: null, properties: [], lead: null };
   if (!customerId && call.from_phone) {
     const known = await safeRead('known_caller', () => findOnlyVoiceKnownCallerCustomer(conn, call.from_phone, ['id']), null);
     customerId = known?.id || null;
@@ -117,14 +132,14 @@ async function resolveCallerIdentity(call, conn) {
       .orderBy('leads.created_at', 'desc')
       .first('leads.id', 'leads.first_name', 'leads.last_name', 'leads.phone', 'leads.email',
         'leads.address', 'leads.city', 'leads.zip', 'leads.service_interest', 'leads.status',
-        'leads.transcript_summary', 'leads.created_at', 'lead_sources.name as source_name'), null);
+        'leads.transcript_summary', 'leads.created_at', 'leads.estimate_id', 'lead_sources.name as source_name'), null);
     if (lead) {
       const name = [lead.first_name, lead.last_name].filter(Boolean).join(' ').trim() || 'Open Lead';
       return {
         caller_type: 'lead',
         customer: null,
         properties: [],
-        lead: { ...lead, display_name: cleanText(name, 80), address: formatAddress(lead) },
+        lead: { ...lead, display_name: cleanText(name, 80), address: formatAddress({ ...lead, address: leadPlace(lead).line1 }) },
       };
     }
   }
@@ -233,7 +248,14 @@ function pickFiveBestSlots(rawSlots) {
   }));
 }
 
-async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
+// How long the picked service runs, and never under the one-hour arrival window.
+async function serviceMinutes(serviceId, conn = defaultDb) {
+  const service = serviceId && await conn('services').where({ id: serviceId })
+    .first('service_key', 'default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'scheduling_duration_policy');
+  return Math.max(DEFAULT_JOB_MINUTES, serviceDurationMinutes(service || null));
+}
+
+async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn, durationMinutes }) {
   const lat = Number(target?.latitude ?? target?.lat);
   const lng = Number(target?.longitude ?? target?.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return [];
@@ -241,7 +263,7 @@ async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
   const dateFrom = etDateString(now);
   const dateTo = etDateString(addETDays(now, SLOT_LOOKAHEAD_DAYS));
   const res = await safeRead('best_slots', () => findSlots({
-    lat, lng, durationMinutes: 60, dateFrom, dateTo, topN: 60,
+    lat, lng, durationMinutes, dateFrom, dateTo, topN: 60,
     providerTravel: false, waterCrossingCalibration: true, techStartPoints: true,
     includeWeekends: true, includeBlackoutDates: false, slotStepMinutes: 60,
   }), null);
@@ -249,12 +271,40 @@ async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
   if (slots.length) {
     const guardFn = guardSlotsFn || require('./scheduling/find-time-hints').guardHintStarts;
     const guarded = await safeRead('slot_guard', () => guardFn(slots, {
-      today: dateFrom, sameDayFloorMin: null, step: 60, spanMin: 60, excluded: [], topN: 60, every: true, perTech: true,
+      today: dateFrom, sameDayFloorMin: null, step: 60, spanMin: durationMinutes, excluded: [], topN: 60, every: true, perTech: true,
     }), null);
     slots = Array.isArray(guarded?.every) ? guarded.every : (Array.isArray(guarded?.ranked) ? guarded.ranked : []);
   }
   return pickFiveBestSlots(slots);
 }
+
+/**
+ * The best times at an open lead's address. The point comes from the property look-up already saved for that address,
+ * so nothing is bought; with none saved, `address` is null and staff pick it on the card.
+ */
+async function findLeadTimes(leadId, { conn = defaultDb, now = new Date(), findSlotsFn, guardSlotsFn, durationMinutes = DEFAULT_JOB_MINUTES } = {}) {
+  const none = { address: null, best_slots: [] };
+  const lead = await conn('leads').where({ id: leadId }).whereNull('deleted_at').first('address', 'city', 'zip');
+  const place = lead && leadPlace(lead);
+  if (!place?.line1) return none;
+  const spellings = [`${place.line1}, ${place.city}, FL ${place.zip}`, lead.address];
+  const pin = await conn('property_lookups').whereIn('address_hash', spellings.map((text) => addressKey(text).hash))
+    .whereNotNull('lat').whereNotNull('lng').orderBy('updated_at', 'desc').first('lat', 'lng');
+  if (!pin) return none;
+  const address = { ...place, lat: Number(pin.lat), lng: Number(pin.lng) };
+  return { address, best_slots: await findFreeBestSlots(address, { now, findSlotsFn, guardSlotsFn, durationMinutes }) };
+}
+
+const promiseQuestions = (rows) => rows.map((c) => ({
+  kind: 'open_commitment',
+  label: c.party === 'customer' ? 'Waiting on customer' : 'Open promise we made',
+  text: cleanText(c.description, 180),
+  due_at: c.due_at || null,
+})).filter((c) => c.text);
+const callSummaries = (rows) => rows.map((c) => ({ id: c.id, summary: cleanText(c.call_summary, 200), at: c.created_at || null })).filter((c) => c.summary);
+const textPreviews = (rows) => rows.slice(0, 2).map((m) => ({ direction: m.direction, text: cleanText(m.message_body, 160), at: m.created_at || null })).filter((m) => m.text);
+const ESTIMATE_COLUMNS = ['id', 'status', 'service_interest', 'onetime_total', 'monthly_total', 'annual_total'];
+const SMS_COLUMNS = ['id', 'direction', 'message_body', 'message_type', 'status', 'metadata', 'created_at'];
 
 async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, now, findSlotsFn, guardSlotsFn }) {
   const today = etDateString(now);
@@ -274,7 +324,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .modify(excludeUnresolvedSendReservations)
       .orderBy('created_at', 'desc')
       .limit(10)
-      .select('id', 'direction', 'message_body', 'message_type', 'status', 'metadata', 'created_at'), []),
+      .select(SMS_COLUMNS), []),
     safeRead('commitments', () => conn('call_commitments as cc')
       .join('call_log as cl', 'cc.call_log_id', 'cl.id')
       .where('cl.customer_id', customer.id)
@@ -298,7 +348,7 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
       .where({ customer_id: customer.id }).whereNull('archived_at')
       .whereIn('status', OPEN_ESTIMATE_STATUSES)
       .orderBy('created_at', 'desc').limit(2)
-      .select('id', 'status', 'service_interest', 'onetime_total', 'monthly_total', 'annual_total'), []),
+      .select(ESTIMATE_COLUMNS), []),
     safeRead('balance', () => conn('invoices')
       .where({ customer_id: customer.id })
       .select('id', 'status', 'total', 'credit_applied', 'amount_paid', 'payer_id', 'scheduled_send_error', 'payer_statement_id'), null),
@@ -309,18 +359,13 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
     safeRead('prefs', () => conn('property_preferences')
       .where({ customer_id: customer.id })
       .first('pets_secured_plan', 'chemical_sensitivities', 'chemical_sensitivity_details', 'special_instructions'), null),
-    findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, guardSlotsFn }),
+    findFreeBestSlots(selectedProp || customer, { now, findSlotsFn, guardSlotsFn, durationMinutes: DEFAULT_JOB_MINUTES }),
   ]);
 
   const draftById = await loadSmsDraftMap(smsRows, conn);
   const openQuestions = [
     ...deriveUnansweredTexts(smsRows, draftById),
-    ...openCommitments.map((c) => ({
-      kind: 'open_commitment',
-      label: c.party === 'customer' ? 'Waiting on customer' : 'Open promise we made',
-      text: cleanText(c.description, 180),
-      due_at: c.due_at || null,
-    })).filter((c) => c.text),
+    ...promiseQuestions(openCommitments),
   ];
   const balanceNum = Array.isArray(invoiceRows)
     ? invoiceRows.filter(isCollectibleOwnInvoice).reduce((sum, inv) => sum + invoiceAmountDue(inv), 0)
@@ -339,8 +384,8 @@ async function loadCustomerPriorityData(customer, { callId, selectedProp, conn, 
     best_slots: bestSlots,
     open_questions: openQuestions,
     previous_context: {
-      recent_calls: recentCalls.map((c) => ({ summary: cleanText(c.call_summary, 200), at: c.created_at || null })).filter((c) => c.summary),
-      recent_texts: smsRows.slice(0, 2).map((m) => ({ direction: m.direction, text: cleanText(m.message_body, 160), at: m.created_at || null })).filter((m) => m.text),
+      recent_calls: callSummaries(recentCalls),
+      recent_texts: textPreviews(smsRows),
       open_estimates: openEstimates.map(formatEstimateSummary),
       balance_due: Number.isFinite(balanceNum) ? Math.round(balanceNum * 100) / 100 : null,
       last_visit: lastVisit ? { date: dateOnlyString(lastVisit.scheduled_date), service_type: cleanText(lastVisit.service_type, 80) } : null,
@@ -354,6 +399,50 @@ async function loadPeopleAtHome(customerId, selectedProp, conn) {
   const people = await safeRead('home_people', () => listHomePeople(customerId, conn), []);
   return people.filter((p) => !selectedProp || !p.addressKey || p.addressKey === selectedProp.address_key)
     .map(({ name, roleLabel, isHome }) => ({ name: cleanText(name, 80), role: roleLabel, is_home: isHome }));
+}
+
+const LAST10_SQL = (column) => `right(regexp_replace(${column}, '\\D', '', 'g'), 10)`;
+
+// What was said with a caller who has no customer record, by their number. Rows on a customer are left out: that number
+// is shared, and the card cannot tell whose they are. A job applicant's texts and calls are the owner's, so a number that
+// ever applied, whatever became of it, shows none, and neither does a hiring, vendor or spam call from any number.
+async function loadProspectHistory(callRow, lead, conn) {
+  const none = { questions: [], calls: [], texts: [], estimates: [] };
+  const last10 = phoneLast10(callRow.from_phone);
+  if (!last10 || await safeRead('recruiting_phone', async () => await isRecruitingPhone(last10, conn)
+    || conn('job_applications').whereRaw(`${LAST10_SQL("contact_snapshot->>'phone'")} = ?`, [last10]).first('id'), true)) return none;
+  const theirs = (query) => query.whereNull('customer_id').where((either) => either
+    .where((q) => q.where('direction', 'inbound').whereRaw(`${LAST10_SQL('from_phone')} = ?`, [last10]))
+    .orWhere((q) => q.whereNot('direction', 'inbound').whereRaw(`${LAST10_SQL('to_phone')} = ?`, [last10])));
+  const [smsRows, promises, calls, estimates] = await Promise.all([
+    safeRead('prospect_sms', () => theirs(excludeRecruitingSmsLog(excludeUnresolvedSendReservations(conn('sms_log'))))
+      .orderBy('created_at', 'desc').limit(10).select(SMS_COLUMNS), []),
+    safeRead('prospect_commitments', () => listOpenCommitments(conn, { ...(lead ? { leadId: lead.id } : { phone: last10 }), limit: 10 }), []),
+    safeRead('prospect_calls', () => theirs(whereNotSandboxCall(conn('call_log'))).whereNot('id', callRow.id)
+      .whereRaw(`NOT ${QUARANTINE_WHERE_SQL}`).whereRaw(`NOT COALESCE(${quietCallSql('call_log')}, false)`)
+      .whereRaw("length(trim(COALESCE(call_summary, ''))) > 0")
+      .orderBy('created_at', 'desc').limit(2).select('id', 'call_summary', 'created_at'), []),
+    // A quote names its lead in one of two places: the lead's own link, or the lead's id inside the quote.
+    lead ? safeRead('lead_estimates', () => conn('estimates').whereNull('archived_at').whereIn('status', OPEN_ESTIMATE_STATUSES)
+      .where((linked) => linked.where({ id: lead.estimate_id || null })
+        .orWhereRaw("COALESCE(estimate_data ->> 'lead_id', estimate_data ->> 'leadId', estimate_data -> 'estimatorEngine' ->> 'leadId') = ?", [String(lead.id)]))
+      .orderBy('created_at', 'desc').limit(2).select(ESTIMATE_COLUMNS), []) : [],
+  ]);
+  const ownPromises = pagerRows(promises).filter((c) => lead || !c.customer_id).slice(0, 3);
+  return {
+    questions: [...deriveUnansweredTexts(smsRows, await loadSmsDraftMap(smsRows, conn)), ...promiseQuestions(ownPromises)],
+    calls: callSummaries(calls),
+    texts: textPreviews(smsRows),
+    estimates: estimates.map(formatEstimateSummary),
+  };
+}
+
+function withHistory(data, history) {
+  return {
+    ...data,
+    open_questions: [...history.questions, ...data.open_questions],
+    previous_context: { ...data.previous_context, recent_calls: history.calls, recent_texts: history.texts, open_estimates: history.estimates },
+  };
 }
 
 function buildLeadPriorityData(lead) {
@@ -380,6 +469,8 @@ function buildLeadPriorityData(lead) {
 }
 
 // The card's address is the picked home's: the people named under it live there.
+const callerNameOf = (id, callRow) => id.customer?.display_name || id.lead?.display_name || id.partner || callRow.from_phone || 'New Caller';
+
 function buildCallerSummary(identity, callRow, selectedProp) {
   const customer = identity.customer ? {
     id: identity.customer.id,
@@ -396,8 +487,7 @@ function buildCallerSummary(identity, callRow, selectedProp) {
     service_interest: identity.lead.service_interest || null,
     address: identity.lead.address,
   } : null;
-  const callerName = customer?.name || lead?.name || callRow.from_phone || 'New Caller';
-  return { customer, lead, callerName };
+  return { customer, lead, callerName: callerNameOf(identity, callRow) };
 }
 
 function buildNewCallerPriorityData() {
@@ -424,6 +514,19 @@ function callerSource(callRow, identity) {
   return { kind, label: [SOURCE_NAMES[kind] || label, town].filter(Boolean).join(', ') };
 }
 
+async function loadPriorityData(identity, { callRow, selectedProp, ...opts }) {
+  const { customer, lead, partner } = identity;
+  if (customer) {
+    const [loaded, homePeople] = await Promise.all([
+      loadCustomerPriorityData(customer, { callId: callRow.id, selectedProp, ...opts }),
+      loadPeopleAtHome(customer.id, selectedProp, opts.conn),
+    ]);
+    return { ...loaded, home_people: homePeople };
+  }
+  if (partner) return buildNewCallerPriorityData();
+  return withHistory(lead ? buildLeadPriorityData(lead) : buildNewCallerPriorityData(), await loadProspectHistory(callRow, lead, opts.conn));
+}
+
 /** Build the full Priority 1 + Priority 2 screen-pop packet for one call_log row. */
 async function buildScreenPopForCall(callRow, { propertyId = null, now = new Date(), db = defaultDb, findSlotsFn, guardSlotsFn } = {}) {
   if (!callRow) return null;
@@ -432,16 +535,7 @@ async function buildScreenPopForCall(callRow, { propertyId = null, now = new Dat
   const selectedProp = (propertyId && identity.properties.find((p) => String(p.id) === String(propertyId)))
     || identity.properties[0] || null;
 
-  let priorityData = buildNewCallerPriorityData();
-  if (identity.customer) {
-    const [loaded, homePeople] = await Promise.all([
-      loadCustomerPriorityData(identity.customer, { callId: callRow.id, selectedProp, conn: db, now, findSlotsFn, guardSlotsFn }),
-      loadPeopleAtHome(identity.customer.id, selectedProp, db),
-    ]);
-    priorityData = { ...loaded, home_people: homePeople };
-  } else if (identity.lead) {
-    priorityData = buildLeadPriorityData(identity.lead);
-  }
+  const priorityData = await loadPriorityData(identity, { callRow, selectedProp, conn: db, now, findSlotsFn, guardSlotsFn });
   const { customer, lead, callerName } = buildCallerSummary(identity, callRow, selectedProp);
   return {
     call_id: callRow.id,
@@ -465,7 +559,7 @@ function buildScreenPopEvent(callRow, id, stage) {
   return {
     call_id: callRow.id, stage, state: stage === 'answered' ? 'live' : 'ringing',
     started_at: callStartedAt(callRow) || new Date(), ended_at: hangupAt(callRow), caller_phone: callRow.from_phone || null,
-    caller_type: id.caller_type, caller_name: id.customer?.display_name || id.lead?.display_name || callRow.from_phone || 'New Caller',
+    caller_type: id.caller_type, caller_name: callerNameOf(id, callRow),
     source: callerSource(callRow, id),
     customer_id: id.customer?.id || null, lead_id: id.lead?.id || null, address: id.customer?.address || id.lead?.address || null,
   };
@@ -474,8 +568,12 @@ function buildScreenPopEvent(callRow, id, stage) {
 function buildAdminPushPayload(callRow, id) {
   if (id.customer) return { title: `Incoming call: ${id.customer.display_name}`, body: `${id.customer.address || 'Active customer'}. Tap to see open visits and 5 slots.` };
   if (id.lead) return { title: `Incoming lead: ${id.lead.display_name}`, body: `${id.lead.service_interest || 'Open lead'}. Tap for context and open slots.` };
+  if (id.partner) return { title: `Incoming call: ${id.partner}`, body: 'Referral partner. Tap to see the call.' };
   return { title: `Answered call: ${callRow.from_phone || 'New caller'}`, body: 'New caller. Tap to enter address and see 5 best open slots.' };
 }
+
+// Shown while it rings; anyone else waits until staff pick up.
+const isKnownCaller = (id) => Boolean(id.customer || id.lead || id.partner);
 
 async function toActiveScreenPopItem(row, nowMs, db) {
   if (!isWithinScreenPopWindow(row, nowMs)) return null;
@@ -483,7 +581,7 @@ async function toActiveScreenPopItem(row, nowMs, db) {
   const state = callStateOf(row, nowMs);
   const meta = parseMeta(row.metadata);
   const staffAccepted = Boolean(meta.forward_acceptance?.accepted_at || meta.conference_path?.accepted_leg_sid || meta.live_transcription?.live_at);
-  if (!id.customer && !id.lead && !staffAccepted) return null;
+  if (!isKnownCaller(id) && !staffAccepted) return null;
   return { ...buildScreenPopEvent(row, id, state === 'live' ? 'answered' : 'ring'), state, office_line: cleanText(meta.location || meta.dialed_label, 60) };
 }
 
@@ -537,7 +635,7 @@ async function notifyInboundCallScreenPop({ callSid, stage = 'ring', db = defaul
   if (!callRow) return { skipped: 'not_found' };
 
   const id = await resolveCallerIdentity(callRow, db);
-  const isKnown = Boolean(id.customer || id.lead);
+  const isKnown = isKnownCaller(id);
   const shouldSurface = isKnown || stage === 'answered';
   const socketIo = shouldSurface ? (io || require('../sockets').getIo?.()) : null;
   if (socketIo) socketIo.to(ADMIN_ROOM).emit(SCREEN_POP_EVENT, buildScreenPopEvent(callRow, id, stage));
@@ -564,9 +662,12 @@ module.exports = {
   SCREEN_POP_CLEAR_EVENT,
   onScreenCalls,
   buildScreenPopForCall,
+  findFreeBestSlots,
+  findLeadTimes,
+  serviceMinutes,
   listActiveScreenPopCalls,
   notifyInboundCallScreenPop,
   notifyInboundCallEnded,
   clearLabeledCall,
-  _test: { deriveUnansweredTexts, pickFiveBestSlots, callStateOf, phoneLast10 },
+  _test: { leadPlace, deriveUnansweredTexts, pickFiveBestSlots, callStateOf, phoneLast10 },
 };

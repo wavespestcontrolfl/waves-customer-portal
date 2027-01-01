@@ -91,7 +91,7 @@ describe('renderIssue', () => {
     expect(hero.url).toMatch(/^https:\/\/portal\.wavespestcontrol\.com\/pest-insider\/heroes\/t03-[0-9a-f]{10}\.jpg$/);
     expect(hero.alt).toBe('Native termites can swarm in winter');
     const at = r.html_body.indexOf(hero.url);
-    expect(at).toBeGreaterThan(r.html_body.indexOf('Waves Pest Insider · '));
+    expect(at).toBeGreaterThan(r.html_body.indexOf('Waves Insider · '));
     // the whole top picture, a moving one's GIF too, comes before the greeting
     expect(r.html_body.lastIndexOf('/pest-insider/heroes/')).toBeLessThan(r.html_body.indexOf('Hey there!'));
     // the blog post's own picture is not in the email, and the plain-text copy has no picture
@@ -145,12 +145,12 @@ describe('renderIssue', () => {
   });
 
   test('the dateline names the edition, the send date and the read time; a date that is not a real YYYY-MM-DD is left out', () => {
-    expect(renderIssue({ ...BASE, sendDate: '2026-12-03' }).text_body.startsWith('Waves Pest Insider · Dec 3, 2026 · 1-min read\n\nHey there!\n')).toBe(true);
-    expect(renderIssue({ ...BASE, sendDate: '2027-01-21' }).html_body).toContain('>Waves Pest Insider · Jan 21, 2027 · 1-min read</p>');
-    expect(renderIssue({ ...BASE, sendDate: '2028-02-29' }).text_body.startsWith('Waves Pest Insider · Feb 29, 2028 · 1-min read\n')).toBe(true);
+    expect(renderIssue({ ...BASE, sendDate: '2026-12-03' }).text_body.startsWith('Waves Insider · Dec 3, 2026 · 1-min read\n\nHey there!\n')).toBe(true);
+    expect(renderIssue({ ...BASE, sendDate: '2027-01-21' }).html_body).toContain('>Waves Insider · Jan 21, 2027 · 1-min read</p>');
+    expect(renderIssue({ ...BASE, sendDate: '2028-02-29' }).text_body.startsWith('Waves Insider · Feb 29, 2028 · 1-min read\n')).toBe(true);
     for (const sendDate of [undefined, '2026-13-03', '2026-12-00', '2027-02-30', '2026-04-31', '2027-02-29', 'Dec 3', '<b>2026-12-03</b>', 20261203]) {
       const r = renderIssue({ ...BASE, sendDate });
-      expect(r.text_body.startsWith('Waves Pest Insider · 1-min read\n')).toBe(true);
+      expect(r.text_body.startsWith('Waves Insider · 1-min read\n')).toBe(true);
     }
   });
 
@@ -180,7 +180,7 @@ describe('renderIssue', () => {
     for (const part of [r.html_body, r.text_body]) {
       const text = words(part);
       expect(text).not.toMatch(/\b(our|the|this) (blog|website|site|newsletter|app)\b/i);
-      const mentions = [...text.matchAll(/(\S+)\s+(?:Pest Insider|blog|website|site|newsletter|app)\b/gi)].map((m) => m[1]);
+      const mentions = [...text.matchAll(/(\S+)\s+(?:Insider|blog|website|site|newsletter|app)\b/gi)].map((m) => m[1]);
       expect(mentions.length).toBeGreaterThan(0);
       mentions.forEach((before) => expect(before).toBe('Waves'));
     }
@@ -374,7 +374,7 @@ describe('renderIssue', () => {
     expect(withCallerInput.text_body).toBe(plain.text_body);
   });
 
-  test('a Waves Pest Insider poll goes after "What\'s this?", once in each part, and the tool block after it', () => {
+  test('a Waves Insider poll goes after "What\'s this?", once in each part, and the tool block after it', () => {
     const poll = 'pi-poll-lizards-v1';
     const r = renderIssue({ ...BASE, pollQuizId: poll });
     const html = r.html_body;

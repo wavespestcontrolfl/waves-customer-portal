@@ -414,7 +414,7 @@ const COUNTY_LAYERS = {
       'LAND_SQFT_CAMA', 'BLDGS_SQFT_LIVING', 'BLDG_R1_STORIES', 'BLDG_R1_YRBUILT',
       'BLDG_C1_SQFTLIVNG', 'BLDG_C1_STORIES', 'BLDG_C1_YRBUILT',
       'BLDGS_LIVINGUNITS', 'CUR_DOR_LUC_CODE', 'CUR_MAN_LUC_DESC',
-      'PAR_SUBDIV_NAME', 'PAR_SWIMPOOL_FLAG', 'CUR_ROLL_YEAR', 'FEATS_SQFT_IMPERV',
+      'PAR_SUBDIV_NAME', 'PAR_SWIMPOOL_FLAG', 'CUR_ROLL_YEAR', 'FEATS_SQFT_IMPERV', 'BLDG_R1_SQFT1STFL',
       ...MANATEE_PERMIT_SLOTS.flatMap((slot) => [`${slot}_TYPE_DESC`, `${slot}_PAOSTATUS`]),
     ],
     parse: (g) => ({
@@ -436,6 +436,7 @@ const COUNTY_LAYERS = {
       subdivision: cleanStr(g('PAR_SUBDIV_NAME')),
       poolFlag: yesNoFlag(g('PAR_SWIMPOOL_FLAG')),
       openPoolPermit: hasOpenPoolPermit(g),
+      firstFloorUnderRoofSqft: positiveOrNull(g('BLDG_R1_SQFT1STFL')), // with the garage and porches; checks county-first-floor.js
       rollYear: positiveOrNull(g('CUR_ROLL_YEAR')),
       // Assessed impervious sqft (driveways, pool decks) — feeds the shadow
       // footprint-turf computation when the GIS layer is the only county hit
@@ -511,6 +512,9 @@ const COUNTY_LAYERS = {
     parseOwners: (g) => [g('ownersname')],
   },
 };
+
+/** The public lot layer of a county ('manatee', 'sarasota' or 'charlotte'). */
+const countyParcelLayerUrl = (county) => COUNTY_LAYERS[county[0].toUpperCase() + county.slice(1)].url;
 
 function cleanStr(value) {
   const text = String(value ?? '').trim();
@@ -1354,6 +1358,7 @@ async function lookupSubdivisionMedianLivingSqft({ county, subdivision, lotSqft 
 }
 
 module.exports = {
+  countyParcelLayerUrl,
   lookupCountyParcelByPoint,
   lookupSarasotaPlatNames,
   lookupCountyParcelsByAddress,

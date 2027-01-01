@@ -120,14 +120,14 @@ const stepOf = (program, number) => protocols[program].visits.find(({ visit }) =
 const mixed = (rates, title = 'Per gallon') => ({ title, rows: rates.filter(({ perGallon }) => perGallon).map(mixRow) });
 const unmixed = (rates) => ({ title: 'Nothing to mix', rows: rates.filter(({ perGallon }) => !perGallon).map(mixRow) });
 
-// A plan's first visit is the barrier step, then bifenthrin and PolyZone take turns (mosquito-rotation.js).
+// A plan's first visit is the barrier step, then bifenthrin, or Adjourn too soon after it (mosquito-rotation.js).
 function mosquitoVisits() {
   const first = stepOf('mosquito', 1);
   const event = stepOf('mosquito', 3);
   const water = stepOf('mosquito', 5) || [];
   const turns = [6, 7].flatMap((visit) => stepOf('mosquito', visit)).filter(({ perGallon }) => perGallon);
   return [
-    { key: 'Barrier', sections: filled([mixed(first, 'First visit, per gallon'), mixed(turns, 'Then in turns, per gallon'), unmixed(first)]) },
+    { key: 'Barrier', sections: filled([mixed(first, 'First visit, per gallon'), mixed(turns, 'Then, per gallon'), unmixed(first)]) },
     { key: 'Event', sections: filled([mixed(event), unmixed(event)]) },
     { key: 'Stations', sections: filled([{ title: 'Each station', rows: [{ name: 'In2Care In2Mix Refill Sachets', note: 'Fresh water and a new insert', value: '1 sachet' }] }, unmixed(water)]) },
   ];

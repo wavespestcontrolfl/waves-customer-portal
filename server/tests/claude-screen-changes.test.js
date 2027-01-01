@@ -26,7 +26,8 @@ test('nothing on the list can sign in, hold a password or a key, flip a gate, co
   expect(listed.length).toBeGreaterThan(900);
   expect(listed.filter((row) => closed(row.endpoint))).toEqual([]);
   for (const path of ['/admin/claude-access', '/admin/Claude-Access/key', '/admin/glasses/passes', '/admin/auth/register', '/admin/credentials/:id', '/admin/settings/gates/:name/commit',
-    '/admin/feature-flags/toggle', '/admin/intelligence-bar/confirm-action', '/admin/inventory/vendors/:id/reveal-password', '/admin/../stripe', '/stripe/webhook', '/admin/x/%2e%2e']) {
+    '/admin/feature-flags/toggle', '/admin/intelligence-bar/confirm-action', '/admin/inventory/vendors/:id/reveal-password',
+    '/admin/agents/checks/:id/answer', '/admin/agents/done/:id/undo', '/admin/agents/saved-answers/:id', '/admin/intelligence-bar/waiting/different', '/admin/intelligence-bar/waiting/edit', '/admin/../stripe', '/stripe/webhook', '/admin/x/%2e%2e']) {
     expect(closed(path)).toBeTruthy();
   }
 });
@@ -40,8 +41,9 @@ test('equipment, vehicles and products are on it, with their field names', () =>
   expect(find({ ...actor, areasOff: ['equipment'] }, { words: 'equipment' }).changes.filter((row) => row.endpoint.includes('equipment'))).toEqual([]);
 });
 
-test('only the owner says he read a promise: that tap is never open to Claude', () => {
+test('only the owner says he read a promise or starts a job again: those taps are never open to Claude', () => {
   expect(closed('/admin/agents/checks/7f1d/done')).toBe('own_taps');
+  expect(closed('/admin/agents/checks/7f1d/retry')).toBe('own_taps');
   expect(listed.filter((one) => one.endpoint.startsWith('/admin/agents/checks/'))).toEqual([]);
 });
 

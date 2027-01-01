@@ -170,7 +170,7 @@ async function commitVerdict(rows, slot, offerGrace, context = contextFor(rows))
 describe('the 4-stop day: find-time vs /book agree (packCapacityEnds checks BOTH neighbours)', () => {
   test('sanity: the simulation certifies every free-ish hour, so the difference is purely the gap rule', () => {
     const slots = enumerateSlots(contextFor(FOUR_STOP_DAY()));
-    expect(starts(slots)).toEqual(['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00']);
+    expect(starts(slots)).toEqual(['09:00', '10:00', '11:00', '12:00', '13:00', '14:00', '15:00', '16:00']);
   });
 
   test('BEFORE: the default pick tests each side against ONE neighbour, so it kept 09:00/11:00/14:00/15:00 — and /book\'s own both-neighbour mirror then dropped every one (an empty day find-time believed had 4)', () => {
@@ -277,7 +277,7 @@ describe('arrival windows of existing stops would break, or the delay passes gra
     stop('x', 12, 27.60, -82.40), stop('y', 13, 27.61, -82.40),
     stop('z', 14, 27.62, -82.40), stop('w', 15, 27.63, -82.40),
   ];
-  const FAR_SOUTH = { lat: 27.0, lng: -82.42 };
+  const FAR_SOUTH = { lat: 26.6, lng: -82.1 };
 
   test('11:00 far south: the simulation refuses it (arrival_window), so find-time never emits it and the commit evaluation refuses it too', async () => {
     const rows = AFTERNOON();

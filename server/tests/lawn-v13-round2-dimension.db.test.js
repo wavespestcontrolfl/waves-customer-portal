@@ -1,13 +1,20 @@
 // Round 2 of the 9-visit plan at Dimension's label rate (migration 20261228070000, owner 2026-12-28), on the migrated database inside a
-// transaction that is rolled back. Skips without DATABASE_URL; CI runs it.
+// transaction that is rolled back. 20270101080000 later put Stonewall in these rows (lawn-v13-cheaper-spring-products.db.test.js), so each
+// test first names them Dimension again. Skips without DATABASE_URL; CI runs it.
 const SKIP = !process.env.DATABASE_URL;
 const migration = require('../models/migrations/20261228070000_lawn_v13_round2_dimension_label_rate');
+const { STONEWALL } = require('../models/migrations/20270101080000_lawn_v13_cheaper_spring_products');
 const { DIMENSION, APRIL_WINDOW } = require('../models/migrations/20261006150000_lawn_v13_april_9x_branch');
 
 (SKIP ? describe.skip : describe)('round 2 Dimension at the label rate', () => {
   const db = require('../models/db');
   let trx;
-  beforeEach(async () => { trx = await db.transaction(); jest.spyOn(console, 'log').mockImplementation(() => {}); });
+  beforeEach(async () => {
+    trx = await db.transaction();
+    jest.spyOn(console, 'log').mockImplementation(() => {});
+    const april = trx('lawn_protocol_windows').where({ window_key: APRIL_WINDOW }).select('id');
+    await trx('lawn_protocol_products').whereIn('lawn_protocol_window_id', april).where({ product_name: STONEWALL }).update({ product_name: DIMENSION });
+  });
   afterEach(async () => { await trx.rollback(); jest.restoreAllMocks(); });
   afterAll(() => db.destroy());
 

@@ -25,7 +25,7 @@ const { isFlagshipSend } = require('../services/newsletter-event-selection');
 const { reachedDelivery } = require('../services/newsletter-sender');
 const {
   WARM_ISSUES, PHASE_WARM, PHASE_ALL, WEEKLY_WARM_PLAN, phaseForSentWarmIssues,
-  planWeeklyAudience, ensureFlagshipAudience, recordFlagshipAudience, warmPhaseNote, sentWarmIssueCount,
+  planWeeklyAudience, ensureFlagshipAudience, warmPhaseNote, sentWarmIssueCount,
 } = require('../services/newsletter-weekly-audience');
 
 const FLAGSHIP = 'local-weekly-fresh-events';
@@ -150,20 +150,12 @@ describe('ensureFlagshipAudience', () => {
   test.each([
     ['a draft that already has a phase', draft({ audience_phase: 'all' })],
     ['a send that is not a draft', draft({ status: 'scheduled' })],
-    ['a Waves Pest Insider send', draft({ newsletter_type: 'pest-insider-monthly' })],
+    ['a Waves Insider send', draft({ newsletter_type: 'pest-insider-monthly' })],
     ['a send with no type and no calendar link', draft({ newsletter_type: null })],
   ])('leaves %s as it is', async (_label, send) => {
     const knex = fakeKnex({ sentWarm: '0' });
     await expect(ensureFlagshipAudience(send, { knex })).resolves.toBe(send);
     expect(knex).not.toHaveBeenCalled();
-  });
-});
-
-describe('recordFlagshipAudience', () => {
-  test('a failed plan is logged and the draft comes back untouched, never thrown', async () => {
-    warm.warmAudienceQuery.mockRejectedValue(new Error('db down'));
-    const send = { id: 'send-1', newsletter_type: FLAGSHIP, status: 'draft', audience_phase: null };
-    await expect(recordFlagshipAudience(send, { knex: fakeKnex({ sentWarm: '0' }) })).resolves.toBe(send);
   });
 });
 

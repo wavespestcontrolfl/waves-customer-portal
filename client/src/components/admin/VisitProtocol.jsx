@@ -96,7 +96,8 @@ export default function VisitProtocol({ card, D, action = null, reference = null
   const lines = [{ name: addons.length ? card.strip?.program || 'Booked service' : 'Good to know', procedure: card.protocol.procedure, note: card.lineNote }, ...addons].map((line) => (shown ? line : { ...line, procedure: withoutRotation(line.procedure) }));
   const products = Array.isArray(card.products) ? card.products : [];
   const onJobTab = (row) => isOnJobTab(card, row);
-  const safety = safetyLines(lines.map((line) => line.procedure));
+  // What every visit starts with (server/config/every-visit-safety.js), then each service's own.
+  const safety = [...new Set([...(card.protocol.everyVisit || []), ...safetyLines(lines.map((line) => line.procedure))])];
   return <div style={{ fontSize: 16, lineHeight: 1.5, color: D.heading, overflowWrap: 'anywhere' }}>
     {safety.length > 0 && <section aria-label="Safety">
       <h3 style={headingStyle}>Safety</h3>

@@ -143,3 +143,64 @@ test('a push is checked in the folder it runs in', () => {
   expect(pushDir('git add a && git push', work)).toBe(work);
   expect(pushDir('git log --grep push', work)).toBeNull();
 });
+
+describe('a cloud machine set up by older files', () => {
+  const PORTAL = path.resolve(__dirname, '../..');
+  const now = (file) => git(PORTAL, 'hash-object', file).trim();
+  const start = (setup, more = {}) => {
+    fs.mkdirSync(path.join(root, '.claude'));
+    if (setup) fs.writeFileSync(path.join(root, '.claude/cloud-setup-version'), setup);
+    return spawnSync('node', [SCRIPT, 'start'], { cwd: work, env: { ...env, HOME: root, WAVES_PORTAL_HOOK: '', ...more }, encoding: 'utf8', input: JSON.stringify({ cwd: work, hook_event_name: 'SessionStart' }) }).stdout;
+  };
+
+  test('is told to run the new script', () => {
+    expect(start('0000 scripts/cloud-setup.sh\n')).toContain('set up by an older scripts/cloud-setup.sh. Before other work, run: cd');
+  });
+
+  test('is told nothing when the files are the same, or when the script never ran', () => {
+    expect(start(`${now('scripts/cloud-setup.sh')} scripts/cloud-setup.sh\n`)).not.toContain('set up by an older');
+    fs.rmSync(path.join(root, '.claude'), { recursive: true });
+    expect(start(null)).toContain('docs/whats-true-now.md');
+  });
+
+  test('hears about old copied hooks only where the copies run', () => {
+    const setup = '0000 .claude/settings.json\n';
+    expect(start(setup)).not.toContain('set up by an older');
+    fs.rmSync(path.join(root, '.claude'), { recursive: true });
+    expect(start(setup, { WAVES_PORTAL_HOOK: '1' })).toContain('set up by an older .claude/settings.json');
+  });
+});
+
+describe('the reminder to save a note', () => {
+  const tool = (more = {}) => spawnSync('node', [SCRIPT, 'tick'], { cwd: work, env: { ...env, TMPDIR: root }, encoding: 'utf8',
+    input: JSON.stringify({ cwd: work, hook_event_name: 'PostToolUse', session_id: 'one', tool_name: 'Bash', tool_input: { command: 'ls' }, ...more }) });
+  const hourLater = () => { const then = new Date(Date.now() - 3600 * 1000); fs.utimesSync(path.join(root, 'agent-note-one'), then, then); };
+
+  test('comes once when a chat with work has saved none for a while, and stops nothing', () => {
+    expect(tool().stdout).not.toContain('save_note');
+    hourLater();
+    const told = tool();
+    expect(told.status).toBe(0);
+    expect(JSON.parse(told.stdout).hookSpecificOutput.additionalContext).toContain('save_note');
+    expect(JSON.parse(told.stdout).decision).toBeUndefined();
+    expect(tool().stdout).toBe('');
+  });
+
+  test.each([
+    ['a shell call', { tool_input: { command: "ask '{\"name\":\"save_note\"}'" } }],
+    ['a portal tool', { tool_name: 'mcp__waves-admin__save_note', tool_input: {} }],
+  ])('starts again when a note is saved by %s', (_, saving) => {
+    tool();
+    hourLater();
+    expect(tool(saving).stdout).toBe('');
+    expect(tool().stdout).toBe('');
+  });
+
+  test('never comes without work, or to a helper agent', () => {
+    tool();
+    hourLater();
+    expect(tool({ agent_id: 'helper' }).stdout).toBe('');
+    git(work, 'reset', '-q', '--hard', 'origin/main');
+    expect(tool().stdout).toBe('');
+  });
+});

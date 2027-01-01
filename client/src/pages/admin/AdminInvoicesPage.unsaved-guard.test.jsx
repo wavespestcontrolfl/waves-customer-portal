@@ -3,7 +3,7 @@ import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { act, cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { BrowserRouter, MemoryRouter, Route, Routes } from "react-router-dom";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { beforeEach, afterEach, describe, expect, it, vi } from "vitest";
 import { confirmLeaveIfGuarded } from "../../lib/navigation-guard";
 import AdminInvoicesPage from "./AdminInvoicesPage";
 
@@ -105,6 +105,7 @@ function fireBeforeUnload() {
   return event;
 }
 
+beforeEach(() => localStorage.setItem("waves_admin_user", JSON.stringify({ role: "admin" })));
 afterEach(() => {
   cleanup();
   vi.restoreAllMocks();

@@ -964,6 +964,27 @@ function slotTaken(slotId) {
   return err;
 }
 
+// A check that could not run (a failed read, its time spent) says nothing about the hour, so it never costs a customer
+// the time they hold. No code: the extend and the accept roll back, the hold stays as it was, and each route answers its
+// ordinary 500, after which the page keeps the time and tries again. Nothing is extended or booked on an unread check.
+const UNREAD_PROOFS = new Set(['timed_out', 'error', 'prefs_unreadable']);
+
+function routeCheckUnread() {
+  return new Error('the route check could not run; the held time stands');
+}
+
+// The refusal for a taken hour, unless the route check that could have allowed it did not run.
+const takenOrUnread = (proof, slotId) => (proof.unread ? routeCheckUnread() : slotTaken(slotId));
+
+function clashOnceRead(proof, clash) {
+  if (clash.length && proof.unread) throw routeCheckUnread();
+  return clash;
+}
+
+function requireMakeRoomRead(proof) {
+  if (UNREAD_PROOFS.has(proof.reason)) throw routeCheckUnread();
+}
+
 function reservationNotFound() {
   return Object.assign(new Error('reservation not found'), { code: 'RESERVATION_NOT_FOUND' });
 }
@@ -1139,6 +1160,7 @@ async function extendMakeRoomState(trx, { row, estimate, rowUnderCapacity, sched
     date: scheduledDate, windowStart, techId: row.technician_id, durationMinutes: heldMinutes,
     candidateExpectedMinutes: await candidateExpectedMinutesFromRow(trx, row, heldMinutes, { estimate }),
   });
+  requireMakeRoomRead(proof);
   if (!proof.moves || await makeRoomChainClash(trx, { payload: proof.payload, excludeId: row.id })) return { makeRoom: null, refused: true };
   return { makeRoom: { payload: proof.payload, moveIds: proof.moves.map((move) => move.id) }, refused: false };
 }
@@ -1245,6 +1267,7 @@ async function moveMakeRoomStops(client, { row, estimate, serviceProfile, effect
   // The moved stops' rows first, in id order, held to the end: nothing changes them between the proof and the writes.
   await require('./scheduling/booking-make-room-accept').lockMakeRoomStops(client, row.make_room_moves);
   const proof = await reproveMakeRoomChain(client, { row, estimate, serviceProfile, effectiveDurationMinutes, scheduledDate });
+  requireMakeRoomRead(proof);
   if (!proof.moves) throw refuseMakeRoomAccept(row, scheduledDate, `proof_${proof.reason}`);
   if (!sameMakeRoomChain(proof.payload, row.make_room_moves)) throw refuseMakeRoomAccept(row, scheduledDate, 'chain_changed');
   if (await makeRoomChainClash(client, { payload: proof.payload, excludeId: row.id })) throw refuseMakeRoomAccept(row, scheduledDate, 'chain_clash');
@@ -2693,7 +2716,7 @@ async function commitReservation({
         .first('id');
 
       if (conflict) {
-        throw slotTaken(`${scheduledDate}_${String(windowStart).slice(0, 5).replace(':', '-')}_${row.technician_id || 'unassigned'}`);
+        throw takenOrUnread(routeProof, `${scheduledDate}_${String(windowStart).slice(0, 5).replace(':', '-')}_${row.technician_id || 'unassigned'}`);
       }
     }
 
@@ -2761,7 +2784,7 @@ async function commitReservation({
       const interviewClash = useCapacity
         ? await findInterviewConflicts({ db: client, date: scheduledDate, windowStart, windowEnd: probeWindowEnd })
         : [];
-      const destinationClash = !committedClash.length && !interviewClash.length
+      const destinationClash = !clashOnceRead(routeProof, committedClash).length && !interviewClash.length
         && await acceptedWindowOnMakeRoomDestination(client, { row, date: scheduledDate, windowStart, windowEnd: probeWindowEnd });
       if (committedClash.length || interviewClash.length || destinationClash) {
         throw slotTaken(`${scheduledDate}_${String(windowStart).slice(0, 5).replace(':', '-')}_${row.technician_id || 'unassigned'}`);
@@ -3421,14 +3444,14 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
     // the hold at the page's first refresh.
     const { makeRoom, refused: makeRoomRefused } = await extendMakeRoomState(trx, { row, estimate, rowUnderCapacity, scheduledDate, windowStart, windowEnd });
     // GATE_BOOKING_ROUTE_OFFERS: the reserve's own route proof again, as at the accept.
-    const probeSkipIds = makeRoom ? makeRoom.moveIds : (await proveHeldHour(trx, { row, estimate, underCapacity: rowUnderCapacity, date: scheduledDate, windowStart, durationMinutes: extendWindowMinutes })).ids;
+    const routeProof = makeRoom ? { ids: makeRoom.moveIds } : await proveHeldHour(trx, { row, estimate, underCapacity: rowUnderCapacity, date: scheduledDate, windowStart, durationMinutes: extendWindowMinutes });
     const clash = rowUnderCapacity ? [] : await findConflictingVisits({
       db: trx,
         includeInterviews: true,
       date: scheduledDate,
       windowStart,
       windowEnd,
-      excludeServiceIds: [row.id, ...probeSkipIds],
+      excludeServiceIds: [row.id, ...routeProof.ids],
       includeHolds: alreadyLapsed,
       technicianId: hourProbeTechnicianId(row.technician_id),
       // Same expected-minutes credit find-time/filterCollidingSlots
@@ -3448,7 +3471,7 @@ async function extendReservation({ estimateId, scheduledServiceId, holdMinutes =
     // The gate read again right before the writes (Codex pre-push P1): a make-room hold whose gate went off while its
     // proof ran is superseded like one that no longer proves (its probes above skipped the stops it would move).
     const makeRoomGateOff = !!makeRoom && !makeRoomHoldsOn();
-    if (clash.length || makeRoomRefused || makeRoomGateOff || southDayTaken) {
+    if (clashOnceRead(routeProof, clash).length || makeRoomRefused || makeRoomGateOff || southDayTaken) {
       // Supersede — same narrow still-uncommitted predicate releaseReservation
       // uses — rather than leave a hold extending is guaranteed to lose at
       // commit occupying the window until it eventually expires.

@@ -102,7 +102,8 @@ function groupEffects(effects) {
   return KIND_ORDER.filter((k) => groups.has(k)).map((k) => [k, groups.get(k)]);
 }
 
-function ContractView({ contract, showApproval = true }) {
+// `open`: nothing in it waits behind a tap.
+function ContractView({ contract, showApproval = true, open }) {
   if (!contract) return null;
   const red = contract.tier === "red";
   const tierClass = `inline-block px-2 py-0.5 rounded-sm text-[14px] font-medium border ${
@@ -138,7 +139,7 @@ function ContractView({ contract, showApproval = true }) {
       {Array.isArray(contract.more_effects) && contract.more_effects.length > 0 && (
         // Complete text of every capped/overflow line — nothing the operator
         // approves is hidden; the summary above is just the short form.
-        <details className="mt-1">
+        <details className="mt-1" open={open}>
           <summary className="text-[14px] text-zinc-700 cursor-pointer underline">
             Show more ({contract.more_effects.length} full detail{contract.more_effects.length > 1 ? "s" : ""})
           </summary>
@@ -162,7 +163,7 @@ const SHOW_AGAIN_TOOLS = new Set(["adjust_stock"]);
 // before its Continue shows. `waiting`: a spoken request still waiting
 // (VoiceWaiting), where every card can be shown again or dropped. Every other
 // card keeps the earlier rule: ask again.
-function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, inTask, waiting }) {
+function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, dropLabel = "Drop it", inTask, waiting }) {
   if (waiting || (!inTask && SHOW_AGAIN_TOOLS.has(tool))) {
     return (
       <div className="mt-2 flex items-center gap-2">
@@ -170,7 +171,7 @@ function ExpiredControls({ tool, reshowing, onShowAgain, onDrop, inTask, waiting
           {reshowing ? "Showing again…" : "Show again"}
         </Button>
         {/* Far from Show again, so a thumb does not drop a request by mistake. */}
-        {waiting && <Button variant="ghost" density="comfortable" type="button" className="ml-auto" disabled={reshowing} onClick={onDrop}>Drop it</Button>}
+        {waiting && <Button variant="ghost" density="comfortable" type="button" className="ml-auto" disabled={reshowing} onClick={onDrop}>{dropLabel}</Button>}
       </div>
     );
   }
@@ -256,7 +257,7 @@ function PickerButtons({ picked, busy, status, onChoose, onCancel }) {
   );
 }
 
-export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false, cancelLabel }) {
+export default function PendingActionsCard({ actions, onResolved, inTask = false, waiting = false, why, cancelLabel, onEdit, onReplaced }) {
   // status per action id: undefined | 'confirming' | 'confirmed' | 'cancelling' | 'cancelled' | 'failed'
   const [statusById, setStatusById] = useState({});
   const [errorById, setErrorById] = useState({});
@@ -422,17 +423,14 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
     }
   };
 
-  // Show again: the server proposes the same action afresh (new numbers, new
-  // card) or answers with the refusal a fresh request would get.
+  // Show again: a new card with new numbers, or the refusal a fresh request would get.
   const showAgain = async (action) => {
     if (inFlightRef.current.has(action.id)) return;
     inFlightRef.current.add(action.id);
     setReshowingById((previous) => ({ ...previous, [action.id]: true }));
     try {
-      const body = await adminFetch("/admin/intelligence-bar/show-again", {
-        method: "POST",
-        body: JSON.stringify({ pending_action_id: action.id }),
-      });
+      const body = await adminFetch("/admin/intelligence-bar/show-again", { method: "POST", body: JSON.stringify({ pending_action_id: action.id }) });
+      if (onReplaced) { onReplaced(body); return; }
       setStatus(action.id, "reshown");
       addFollowUp(action, body.pendingAction);
     } catch (err) {
@@ -496,12 +494,12 @@ export default function PendingActionsCard({ actions, onResolved, inTask = false
         const several = shown.length > 1;
         const titleId = `pending-card-title-${action.id}`;
         if (expired) return <ExpiredCard key={action.id} action={action} number={cardIndex + 1} detail={detail} inTask={inTask} waiting={waiting}
-          reshowing={reshowingById[action.id] === true} onShowAgain={() => showAgain(action)} onDrop={() => decide(action, "cancel")} />;
+          reshowing={reshowingById[action.id] === true} onShowAgain={() => showAgain(action)} dropLabel={cancelLabel} onDrop={() => decide(action, "cancel")} />;
         if (showsPlain(action.contract, status)) {
           return (
             <PlainCard key={action.id} plain={action.contract.plain} status={status} detail={detail} receipt={savedReceipt} titleId={titleId}
               remaining={remaining} number={cardIndex + 1} total={shown.length}
-              cancelLabel={cancelLabel} details={<ContractView contract={action.contract} showApproval={!settled} />}
+              why={why} onEdit={onEdit} noFold={Boolean(cancelLabel)} cancelLabel={cancelLabel} overflow={action.contract.more_effects} details={<ContractView contract={action.contract} showApproval={!settled} open={Boolean(cancelLabel)} />}
               onConfirm={() => decide(action, "confirm")} onCancel={() => decide(action, "cancel")} onCheck={() => checkStatus(action)} />
           );
         }

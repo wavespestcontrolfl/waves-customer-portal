@@ -8,4 +8,6 @@
 
 **After the audit (2026-12-29):** An adviser (Fable) read the code. A route-proven hour now leaves 15 minutes for the new visit and for each stop it makes later. An added hour must share or touch a booked stop's hour. Until a new text goes out, every screen shows the window the customer was told, not the moved hour. A told stop may still slide later. The 15 minutes mean it mostly slides 1 hour: a 2-hour slide leaves no part of the told window.
 
+**After the second audit (2027-01-01):** Two advisers (Fable and Astra) found that a stop moved for a booking was left out of the 15-minute rule, so a told stop could still slide 2 hours and arrive at the last minute. The rule now covers every stop a booking moves, so a told stop slides 1 hour at most. And a route check that could not run no longer deletes the time a customer is holding.
+
 **Revisit if:** arrivals in shared hours run late, or a day's list gets too short for customers to find a time.

@@ -1,5 +1,5 @@
 // admin-ui-standard: v1
-import { useRef, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, Field, Input, Select, UiSurface, cn } from "../../../components/ui";
 import { API_BASE, adminFetch, errMessage } from "./staffShared";
 import { requestReason } from "../../../lib/requestReason";
@@ -29,8 +29,39 @@ const HALF = "col-span-2 sm:col-span-1";
 const WIDE = "col-span-2";
 const ACCEPT = ".pdf,.doc,.docx,.xls,.xlsx,.csv,.txt,.png,.jpg,.jpeg";
 
+// The vehicles in use, read once the category is Insurance.
+const GONE = ["retired", "sold", "lost"];
+function useVehicles() {
+  const [state, setState] = useState({ vehicles: [], error: "" });
+  useEffect(() => {
+    let live = true;
+    adminFetch("/admin/equipment/equipment?category=vehicle")
+      .then(({ equipment }) => live && setState({ vehicles: equipment.filter((v) => !GONE.includes(v.status)), error: "" }))
+      .catch(() => live && setState({ vehicles: [], error: "Could not load vehicles. Close this and open it again." }));
+    return () => { live = false; };
+  }, []);
+  return state;
+}
+
+// `saved`: the vehicle the file already has, which keeps its name when the list does not hold it.
+function VehicleField({ value, onChange, saved }) {
+  const { vehicles, error } = useVehicles();
+  const options = value && value === saved?.id && !vehicles.some((v) => v.id === value) ? [saved, ...vehicles] : vehicles;
+  return (
+    <Field label="Vehicle" className={HALF} error={error}>
+      <Select value={value} onChange={onChange}>
+        <option value="">None</option>
+        {options.map((v) => <option key={v.id} value={v.id}>{v.name}</option>)}
+      </Select>
+    </Field>
+  );
+}
+
+// What the server is sent: a vehicle goes with an insurance file only.
+const sentFields = ({ vehicleId, ...form }) => (form.category === "insurance" ? { ...form, vehicleId } : form);
+
 // The fields the upload and edit dialogs share.
-function DocumentFields({ form, setForm, techs }) {
+function DocumentFields({ form, setForm, techs, savedVehicle }) {
   const set = (key) => (e) => setForm((f) => ({ ...f, [key]: e.target.value }));
   return (
     <>
@@ -48,13 +79,14 @@ function DocumentFields({ form, setForm, techs }) {
       </Field>
       <Field label="Description" className={WIDE}><Input value={form.description} onChange={set("description")} /></Field>
       <Field label="Expires" className={HALF}><Input type="date" value={form.expirationDate} onChange={set("expirationDate")} /></Field>
+      {form.category === "insurance" && <VehicleField value={form.vehicleId} onChange={set("vehicleId")} saved={savedVehicle} />}
     </>
   );
 }
 
 // Upload one file. Picking it fills an empty title with the file's name, less its extension.
 export function UploadDocumentDialog({ techs, onClose, onUploaded, showToast }) {
-  const [form, setForm] = useState({ title: "", category: "general", description: "", technicianId: "", expirationDate: "" });
+  const [form, setForm] = useState({ title: "", category: "general", description: "", technicianId: "", expirationDate: "", vehicleId: "" });
   const [file, setFile] = useState(null);
   const [uploading, setUploading] = useState(false);
   const fileRef = useRef(null);
@@ -77,6 +109,7 @@ export function UploadDocumentDialog({ techs, onClose, onUploaded, showToast }) 
       fd.append("description", form.description);
       if (form.technicianId) fd.append("technicianId", form.technicianId);
       if (form.expirationDate) fd.append("expirationDate", form.expirationDate);
+      if (sentFields(form).vehicleId) fd.append("vehicleId", form.vehicleId);
       const token = localStorage.getItem("waves_admin_token");
       const r = await fetch(`${API_BASE}/admin/timetracking/documents/upload`, {
         method: "POST",
@@ -128,6 +161,7 @@ export function EditDocumentDialog({ doc, techs, onClose, onSaved, showToast }) 
     description: doc.description || "",
     technicianId: doc.technician_id || "",
     expirationDate: doc.expiration_date ? String(doc.expiration_date).split("T")[0] : "",
+    vehicleId: doc.equipment_id || "",
   }));
   const [saving, setSaving] = useState(false);
 
@@ -137,7 +171,7 @@ export function EditDocumentDialog({ doc, techs, onClose, onSaved, showToast }) 
     try {
       await adminFetch(`/admin/timetracking/documents/${doc.id}`, {
         method: "PUT",
-        body: JSON.stringify(form),
+        body: JSON.stringify(sentFields(form)),
       });
       showToast("Document updated");
       onSaved();
@@ -156,7 +190,7 @@ export function EditDocumentDialog({ doc, techs, onClose, onSaved, showToast }) 
           <DialogTitle>Edit document</DialogTitle>
         </DialogHeader>
         <DialogBody className="grid grid-cols-2 content-start gap-4">
-          <DocumentFields form={form} setForm={setForm} techs={techs} />
+          <DocumentFields form={form} setForm={setForm} techs={techs} savedVehicle={{ id: doc.equipment_id, name: doc.vehicle_name }} />
         </DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={close} disabled={saving}>Cancel</Button>

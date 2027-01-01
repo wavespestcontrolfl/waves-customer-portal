@@ -1,9 +1,8 @@
 // The termite bait "Service Details" guide must not promise coverage that the
 // signed termite agreements do not give (owner 2026-10-26, decision D4-A).
 // Bait agreement v2 and Annual Protection v3 exclude drywood termites,
-// powderpost beetles and old house borers; Waves sells no termite damage repair
-// (owner 2026-11-25, retreatment only until insurance confirms a cap); no
-// agreement states a $1,000,000 repair amount.
+// powderpost beetles and old house borers, and repair no damage. Only the termite
+// bond repairs, up to $1,000,000 in total (owner 2026-12-30).
 
 jest.mock('../models/db', () => jest.fn(() => {
   throw new Error('db must not be used by the static guide copy');
@@ -31,14 +30,20 @@ describe('termite bait guide matches the signed agreements', () => {
     expect(rowLabels).not.toContain('Required for guarantee');
   });
 
-  test('retreatment row defers to the signed agreement or bond and offers no damage repair', () => {
-    const row = guide.systemBox.rows.find((r) => r[0] === 'Retreatment');
-    expect(row).toBeDefined();
-    expect(row[1]).toBe('As your signed agreement or bond states. New agreements cover retreatment only, with no damage repair');
+  test('only a termite bond repairs damage, and each $1,000,000 names the bond', () => {
+    const row = guide.systemBox.rows.find((r) => r[0] === 'Retreatment and repair');
+    expect(row[1]).toMatch(/termite bond, if you add one, .* up to \$1,000,000 in total\. Without a bond there is no damage repair$/);
+    const quarterly = JSON.stringify({ ...guide, annualMonitoring: undefined });
+    for (const sentence of quarterly.split(/\. /).filter((s) => s.includes('1,000,000'))) expect(sentence).toMatch(/termite bond, if you add one/);
   });
 
-  test('no text promises a $1,000,000 repair amount or the WDO guarantee', () => {
-    expect(allText).not.toContain('1,000,000');
+  test('the yearly guide, which offers no bond, promises no repair', () => {
+    const yearly = JSON.stringify(guide.annualMonitoring);
+    expect(yearly).not.toContain('1,000,000');
+    expect(yearly).toContain('New agreements cover retreatment only, with no damage repair');
+  });
+
+  test('no text promises the WDO guarantee', () => {
     expect(allText).not.toContain('WDO Guarantee');
     expect(allText).not.toContain('How can it cover drywood');
   });
@@ -50,7 +55,7 @@ describe('termite bait guide matches the signed agreements', () => {
     const notCovers = guide.faq.find((f) => f.q === 'What does the agreement NOT cover?');
     expect(covers.a).toMatch(/does not cover drywood termites, powderpost beetles or old house borers/);
     expect(notCovers.a).toMatch(/Drywood termites, powderpost beetles, old house borers/);
-    expect(notCovers.a).toMatch(/repair of termite damage on new agreements \(a bond signed earlier follows its own terms\);/);
+    expect(notCovers.a).toMatch(/repair of termite damage unless you have a termite bond that includes it \(a bond signed earlier follows its own terms\);/);
     expect(notCovers.a).not.toMatch(/signed repair bond/);
   });
 

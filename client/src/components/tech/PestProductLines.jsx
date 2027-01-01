@@ -8,9 +8,9 @@ import { FieldSwitch } from './FieldSwitch';
 import { houseMixKey } from '../../lib/fast-complete-dosage';
 import { hasAmount } from '../../lib/fast-complete-products';
 import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
-import { amountPatches, gallonsShown, onOffPatches, ownMixPatches, pickerRow, strengthPatches, tankGallonsPatches } from '../../lib/amount-gallons';
+import { amountPatches, gallonsShown, onOffPatches, pickerRow, strengthPatches, tankGallonsPatches } from '../../lib/amount-gallons';
 import { fieldName } from '../../lib/field-names';
-import { PEST_TABS, boxedSurfactant, isOut, openingTab, pestCards, rowTab, stockWords, surfactantText } from '../../lib/pest-product-tabs';
+import { PEST_TABS, boxedSurfactant, isOut, openingTab, pestCards, rowTab, stockWords, tabsShown, surfactantText } from '../../lib/pest-product-tabs';
 import { crosscheckWarning, eachGallon, gallonChoicesOf, pestAmountText, rateText, sharesGallons, tankMates, unitName, visitFeet } from '../../lib/pest-sheet-rows';
 import { needsLabel, overLabelMix } from '../../lib/spray-gallons';
 import AmountTile, { useAmountTap } from './AmountTile';
@@ -21,7 +21,6 @@ import useIsMobile from '../../hooks/useIsMobile';
 import { Tab, TabList, TabPanel, Tabs } from '../ui';
 import { AmountEntry, Chip } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
-import { OwnMix } from './LawnProductTabs';
 import SlideRow from './SlideRow';
 
 const ON = { active: true, waiting: false };
@@ -77,19 +76,13 @@ function SprayAmount({ row, rows, method, locked, onScale }) {
   return <AmountEntry id={id} row={row} locked={locked} oneUnit label={named ? fieldName(row.name) : undefined} onChange={({ totalAmount }) => onScale(amountPatches(rows, row, method, totalAmount))} />;
 }
 
-// Under the last amount of the tank it is for.
-function TankMix({ row, rows, method, locked, onScale }) {
-  if (row.sharedTank && tankMates(rows, row).filter((item) => eachGallon(item, method)).at(-1) !== row) return null;
-  return <OwnMix label="Different mix" name={`Different mix: ${askedNames(rows, row)}`} checked={!!row.ownMix} locked={locked} onChange={() => onScale(ownMixPatches(rows, row, method))} />;
-}
-
 // A spray: its rate, its gallons and its amount. On a phone the question names the product.
 function SprayLine({ row, rows, each, method, locked, onScale }) {
   const phone = useSlides();
   const amount = <SprayAmount row={row} rows={rows} method={method} locked={locked} onScale={onScale} />;
   if (sharesGallons(rows, row)) {
     const strength = !row.ownMix && <p className="tech-visit-muted">{rateText(row, each)}</p>;
-    return <>{!phone && strength}{amount}{phone && strength}{row.sharedTank && <TankMix {...{ row, rows, method, locked, onScale }} />}</>;
+    return <>{!phone && strength}{amount}{phone && strength}</>;
   }
   // A mix of its own has none of the line's strengths.
   const levels = row.ownMix ? null : row.levels;
@@ -102,10 +95,9 @@ function SprayLine({ row, rows, each, method, locked, onScale }) {
       {levels && <LevelPicker row={row} rows={rows} each={each} method={method} locked={locked} onScale={onScale} />}
       <GallonsPicker
         row={pickerRow(row, each, options)} {...asked} options={options} planned={row.plannedGallons || null} showPlan locked={locked}
-        onChange={(patch) => onScale(tankGallonsPatches(rows, row, each, patch))}
+        onChange={(patch) => onScale(tankGallonsPatches(rows, row, method, patch))}
       />
       {amount}
-      <TankMix {...{ row, rows, method, locked, onScale }} />
     </>
   );
 }
@@ -167,14 +159,16 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, card 
 }
 
 // The phone's tabs of cards. A product the technician adds opens its own tab and comes into view.
-function PestTabs({ rows, catalog, picks, request, editingId, materials, locked, onAdd, onScale, line, warningsOf }) {
-  const [{ tab, showId }, show] = useState(() => ({ tab: openingTab(rows), showId: null }));
+function PestTabs({ rows, catalog, picks, rated, request, editingId, materials, locked, onAdd, onScale, line, warningsOf }) {
+  const [{ tab: opened, showId }, show] = useState(() => ({ tab: openingTab(rows), showId: null }));
+  const tabs = tabsShown({ rows, catalog, picks, rated });
+  const tab = tabs.includes(opened) ? opened : tabs[0];
   useEffect(() => {
     const added = rows.find((row) => row.added && row.productId === editingId);
     if (added) show({ tab: rowTab(added), showId: added.productId });
   }, [editingId]);
   const boxed = boxedSurfactant(rows);
-  const { planned, more } = pestCards({ rows, catalog, tab, picks });
+  const { planned, more } = pestCards({ rows, catalog, tab, picks, rated });
   const quick = useQuickOrders(request, [...planned, ...more].filter(isOut).map((row) => row.productId));
   const counted = tab === PEST_TABS[0] ? materials : null;
   const pickedIn = (name) => rows.filter((row) => row.active && row !== boxed && rowTab(row) === name).length;
@@ -197,7 +191,7 @@ function PestTabs({ rows, catalog, picks, request, editingId, materials, locked,
     <>
       <Tabs value={tab} onValueChange={(name) => show({ tab: name, showId: null })} className="tech-product-tabs">
         <TabList aria-label="Products">
-          {PEST_TABS.map((name) => <Tab key={name} value={name}>{name}{pickedIn(name) > 0 && <span className="u-nums tech-product-tab-count"> {pickedIn(name)}</span>}</Tab>)}
+          {tabs.map((name) => <Tab key={name} value={name}>{name}{pickedIn(name) > 0 && <span className="u-nums tech-product-tab-count"> {pickedIn(name)}</span>}</Tab>)}
         </TabList>
         <TabPanel key={tab} value={tab}>
           <ProductSlides rows={[...planned, ...(counted?.rows || []), ...more]} showId={showId}>
@@ -215,7 +209,7 @@ function PestTabs({ rows, catalog, picks, request, editingId, materials, locked,
 
 /** `methodOf(row)`: how it goes down. `how(row)`: the picker for that on a product the technician added. `doseOf(row)`: a suggested amount.
  *  `materials`: what the visit counts that is no product on its report (VisitMaterials `tiles`), last in the same row.
- *  `browse`: `{ catalog, picks, request, onAdd }`, the products a phone's tabs offer besides the visit's own (`picks` first); none on a sheet without tabs. */
+ *  `browse`: `{ catalog, picks, rated, request, onAdd }`, the products a phone's tabs offer besides the visit's own (`picks` first, `rated`: only these, on a one-pest visit); none on a sheet without tabs. */
 export default function PestProductLines({ rows, dosageCtx, editingId, methodOf, how, doseOf, materials = null, browse = null, ...rest }) {
   const phone = useIsMobile();
   const over = dosageCtx.blankStart ? null : crosscheckWarning(rows, visitFeet(dosageCtx));

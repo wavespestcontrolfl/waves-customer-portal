@@ -413,6 +413,9 @@ customer's message by this rule.
    Same-day jobs box has Send. Both close once every finished job of the group has gone out. `linked-jobs-unsent:<invoice id>`
    (`doneWhen: 'invoice_sent'`) rings when a waiting job went out but no text carried its invoice, still a draft. It opens the
    invoice and closes within the hour once that is sent, paid or voided.
+   A waiting finish text bell (`doneWhen: 'finish_text_sent'`, area Comms, `stop-text-hold.js`, `GATE_HOLD_STOP_TEXT`) rings once per
+   customer and day, `stop-text-waiting:<customer id>:<day>`: at 7 AM when a job at the stop was left open, so the text about the
+   finished ones is still waiting, or after three failed tries. It opens the visit, where the Same-day jobs box has Send, and closes once the text is out.
    A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.
@@ -568,7 +571,8 @@ customer's message by this rule.
 | `visit-booked-twice:` | one service is booked twice in one day, more than 7 days out (the 5:30 AM email has the nearer ones) | one visit is left, or the day enters the email's 7 days |
 | `home-saved-twice:` | one customer has the same address on two properties | one property is left |
 | `gate-code-failing:` | a neighborhood gate code was reported wrong on two visits since it was last confirmed; the alert never shows the code | it works again, or the office confirms, changes or retires it |
-| `siteone-ready:` | SiteOne emailed that an order is ready to pick up (`procurement/siteone-ready.js`); one per order number, never past the last day SiteOne keeps it | Picked up is tapped on the Truck tab, its stop there is done, or SiteOne sends the invoice |
+| `siteone-ready:` | SiteOne emailed that an order is ready to pick up (`procurement/siteone-ready.js`); one per order number, never past the last day SiteOne keeps it | Picked up is tapped on the Truck tab, its stop there is done, SiteOne sends the invoice, or SiteOne canceled the order |
+| `order-late:` | a SiteOne order is past the day it was asked for and more than 3 days old with no ready email, or Amazon emailed that an order of a product we stock is late (`procurement/late-orders.js`); a new day changes its words without ringing | the order is ready, ships, comes or is canceled, or is no longer followed (SiteOne: 30 days after it was placed; Amazon: 60 days after its last delay email) |
 | `code-saved-twice:` | the same access code is on a customer twice; two different codes never ring | one code is left |
 | `visit-alert:` | a customer's concern, a product over its limit, a visit status that did not save, or a dispatch alert of a kind added later | the alert is resolved: Done here or in Follow-ups, or by itself |
 | `visit-check:` (list, never rings) | visit photos to check, or a product to rotate next time | the same |
@@ -1065,7 +1069,7 @@ rings once the switch is on again, if it is still open. Category `estimate` with
 `bell: true`, headline "Estimates — check <who>'s estimate" (the why says whether the caller said yes, no yes was heard, or the
 yes is being read again) or "check <who>'s booked visit" once an estimate on the card was accepted and the visit is not linked;
 never "accept": the card's tap decides whether it can accept, checking everything again under its own locks when tapped, and no
-bell can keep that answer true until the office taps. Subject the booking call, link `/admin/communications#tab=triage` (the card and its tap), done-when `phone_yes_card_closed`.
+bell can keep that answer true until the office taps. Subject the booking call, link `/admin/agents` (the card in Waiting and its tap), done-when `phone_yes_card_closed`.
 Keys `call-phone-yes:<card id>` (filed) and `call-phone-yes-due:<card id>` (time short), both without `dedupeOpenOnly`: a closed row
 still holds its key, so each key rings at most once and no `RERING` entry is owed. The filed row closes in the commit that writes the
 time-short row (every pass retries that close, and a raise that wrote no row closes nothing), so a card has one open row; the close also
@@ -1130,8 +1134,8 @@ machine open is marked; a click is not an open). Every hourly run counts the sam
 48 hours (the first run waits 2 more hours for SendGrid's last events), so the runs are one test and not 22. It raises one bell when Gmail's rate is under half of the other readers' rate
 and chance does not explain the gap (under 1 in 100 by Fisher's exact test, which takes neither rate as exact); with fewer than 20
 delivered copies in either group it gives no verdict.
-Category `newsletter` with `bell: true` (newsletter is silenced by default), headline "Content — check Gmail delivery of the
-Waves Pest Insider" (or "the Waves Newsletter"), why "Gmail readers opened 2 of 50 copies (4%); all other readers opened 20 of 40
+Category `newsletter` with `bell: true` (newsletter is silenced by default), headline "Content — check Gmail delivery of
+Waves Insider" (or "the Waves Newsletter"), why "Gmail readers opened 2 of 50 copies (4%); all other readers opened 20 of 40
 (50%).", link `/admin/newsletter?tab=history`, done-when `report_read`, who `person`. dedupeKey `newsletter-gmail-check:<send id>`
 with neither `dedupeOpenOnly` nor `refreshOnDedupe`: one bell per issue, and a person's Done stays done, so no `RERING` entry is
 owed. A failed read or an alert that could not be written throws, so `job_health` shows it. It holds no send and sends nothing to a customer.
@@ -1360,7 +1364,7 @@ visits to bill by hand, stale visits, edited reviews). It stamps no `doneWhen` u
 An item with `derived: true` comes from an older raw `notifyAdmin` call that never stamped
 the eight parts (a dashboard standing condition is not one of these: it is `derived: false`).
 **Claude needs the owner** (owner 2026-12-28 and 2026-12-30; `server/services/intelligence-bar/approvals-bell.js`). It rings for a change Claude asked for and
-for a check a chat answered with something he must do (`server/services/agent-checks.js`). Category `system`, owner login only
+for a check a chat answered with something he must do (`server/services/agent-checks.js`). A repeating job neither Claude account started, or that did not finish in its hours, is answered by the portal and rings the same way (`server/services/claude-jobs.js`). Category `system`, owner login only
 (`ownerOnly`), headline "System — see what Claude needs from you", why "It asked for a change, or a check found something for you.", link `/admin/agents?tab=needs-you`,
 done-when `requests_decided`, who `person`, dedupeKey `approvals:<login id>`. One row for the page, not one per request: each new request rings
 on the same row. It closes when the last request is confirmed or dropped and no check waits on him, and neither the 3-day nor the 30-day rule closes it. The words name no
@@ -1381,6 +1385,14 @@ dedupeKey `home-gate-code-unplaced:<property id>` (a second code at the same hom
 office already decided the home's neighborhood (`neighborhood_source = 'office'`, linked or cleared). The office pick
 (`PUT /admin/neighborhood-access/properties/:propertyId/neighborhood`, a link or a clear) closes it (`closeAdminAlertKeys`); a home the
 county lookup places later keeps its row until a person marks it done. The bell never carries the code.
+
+**A gate reported from a visit** (owner 2026-12-31, one tap marks a gate resident-only for everyone, "with the office told after";
+`server/services/gate-report-bell.js`, raised by `POST /admin/community-gates/visits/:visitId/report` for the outcomes resident only,
+closed and guard turned away, whoever sent it). One bell per neighborhood: category `access_codes`, headline "Schedule — check the
+entrances at Sample Lakes", why "A technician reported a gate there on a visit.", link Gates > Entrances, where the pins are listed by neighborhood
+(`/admin/dispatch?tab=gate-codes&view=entrances`), subject `check` `gate-report:<neighborhood id>`, done-when `entrance_checked`,
+who `person`, dedupeKey `gate-report:<neighborhood id>`, open rows only (a second report dedupes onto the open row; one after the bell closed rings a new one). The office adding, changing or
+removing an entrance in that neighborhood closes it (`closeAdminAlertKeys`). The bell never carries a code, a label, a note or a place.
 
 Its area is inferred from the admin page its link opens, else from the category, its severity is `broken` only for a
 `FIX` digest (for a digest with no stamped kind, the legacy title prefix decides: `FIX:` broken,

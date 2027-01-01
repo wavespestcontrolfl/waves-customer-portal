@@ -388,6 +388,19 @@ describe('the Mac run', () => {
     }
   });
 
+  test('the account is read after the orders, under the same lease, also when an order could not be placed', async () => {
+    withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
+    const order = [];
+    const runExclusive = async (n, fn) => fn().finally(() => order.push('lease ends'));
+    jest.spyOn(require('../services/procurement/tech-auto-buy'), 'settleTechBuys').mockImplementation(async () => { order.push('technicians'); });
+    jest.spyOn(require('../services/procurement/siteone-account-orders'), 'readAccountOrders').mockImplementation(async () => { order.push('account'); });
+    const deps = { adapters: { siteone: {} }, runExclusive, quotes: async () => [] };
+    await macRun({ ...deps, dispatch: async () => ({ results: [] }) });
+    await expect(macRun({ ...deps, dispatch: async () => { throw new Error('Chrome is not reachable'); } })).rejects.toThrow('Chrome is not reachable');
+    expect(order).toEqual(['technicians', 'account', 'lease ends', 'technicians', 'account', 'lease ends']);
+    jest.restoreAllMocks();
+  });
+
   test('orders go first, then what waits for a price at each branch; a price check follows the live switches too', async () => {
     withEnv({ SITEONE_ORDER_RUNNER: 'mac', SITEONE_CDP_URL: 'http://127.0.0.1:9222' });
     const order = [];

@@ -96,10 +96,12 @@
  */
 const logger = require('../logger');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
+const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 
 const MIN_SAVING_MIN = 10;
 const DEFAULT_BUDGET_MS = 4000;
 const MAX_DATES = 21;
+const DAY_READERS = 4;
 const MAX_FULL_CHECKS = 6;
 // The sooner pass is log-only, so it may look at more hours than the offer rule's six.
 const MAX_SOONER_CHECKS = 24;
@@ -520,8 +522,11 @@ async function routeKeepsWindows(candidate, { conn, env, request, caches }) {
     // GATE_TECH_SHIFT_HOURS: the route with the new visit keeps the technician's shift end too (route_shift_end): the
     // visit ends by it when the route reaches it late, and it moves no stop to end after it.
     ...(candidate.shiftEndMin != null ? { shiftEndMin: candidate.shiftEndMin } : {}),
-    // The slack every route-proven hour keeps (booking-route-offers.js).
-    ...(toldWindowOn(env) ? { everyStopMargin: require('./shared-arrival-windows').ARRIVAL_MARGIN_MIN } : {}),
+    // The slack every route-proven hour keeps (booking-route-offers.js), the stops this booking moves included.
+    ...(toldWindowOn(env) ? {
+      everyStopMargin: require('./shared-arrival-windows').ARRIVAL_MARGIN_MIN,
+      rowsBefore: new Map(context.rows.filter((row) => moved.has(String(row.id))).map((row) => [row.id, row])),
+    } : {}),
   });
   if (result?.feasible !== true) return `route_${result?.reason || 'unknown'}`;
   // The engine compares the route with and without the new visit, and both have the moved stops at their new hours.
@@ -596,8 +601,8 @@ async function moveBlockedReason(move, { conn, env, day, techId, budget = NO_LIM
     if (loaded.blocked) return loaded.blocked;
     prefs = loaded.prefs;
     pref = loaded.pref;
-  } catch (err) {
-    return err?.code === 'PREFS_UNAVAILABLE' ? 'reminders_off' : 'prefs_unreadable';
+  } catch {
+    return 'prefs_unreadable';
   }
   void prefs;
   return pref && !(move.toMin >= pref.startMin && move.toMin < pref.endMin) ? 'preference' : null;
@@ -693,19 +698,15 @@ function datesFor({ dateFrom, dateTo, pool }) {
   return [...dates].sort();
 }
 
-// The days, without this estimate's own hold. Null when a day cannot be read in time: a best free time judged on
+// The days, DAY_READERS at a time, without this estimate's own hold. Null when a day cannot be read in time: a best free time judged on
 // part of the list could read a saving that is not there.
 async function loadDays(conn, env, { dates, holdIds, budget, report }) {
-  const days = new Map();
-  for (const dateStr of dates) {
-    const rows = await budget.race(() => env.loadDayStops(conn, dateStr));
-    if (rows === TIMED_OUT) {
-      report.timedOut = true;
-      return null;
-    }
-    days.set(dateStr, (rows || []).filter((row) => !holdIds.has(String(row.id))));
+  const reads = await runBoundedPool(effectivePoolConcurrency(conn, DAY_READERS), dates.map((dateStr) => () => budget.race(() => env.loadDayStops(conn, dateStr))));
+  if (reads.includes(TIMED_OUT)) {
+    report.timedOut = true;
+    return null;
   }
-  return days;
+  return new Map(dates.map((dateStr, i) => [dateStr, (reads[i] || []).filter((row) => !holdIds.has(String(row.id)))]));
 }
 
 // The free-slot finder's own day and technician rules (find-time loadFindTimeContext): assignable technicians only,

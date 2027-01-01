@@ -7,6 +7,7 @@
  * call, refusing the same way the open-times recheck does. The recheck itself
  * (visit changed / today guard / changed label) is tested in sms-label-facts.test.js.
  */
+process.env.AGENT_REVIEW_LLM_DRAFTS = 'false'; // as live: the hold for a person has its own tests
 jest.mock('../services/sms-label-facts', () => ({ labelFactsSendBlockReason: jest.fn(async () => null), factsBlockCarriesProductNotes: jest.fn(() => false) }));
 jest.mock('../models/db', () => {
   const db = jest.fn((table) => db.trx(table));

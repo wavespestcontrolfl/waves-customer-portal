@@ -221,6 +221,57 @@ postgres('admin-community-gates routes and dispatchGateCoverage', () => {
     expect(techPin.body.gate.laneNote).toBeUndefined();
   });
 
+  test('one resident-only tap blocks the gate where the phone stands, not the one the visit was sent to, and rings the office until it looks', async () => {
+    const nb = await seedCommunity('Synthetic Transmitter Bay');
+    const [good] = await trx('community_gates').insert({
+      neighborhood_id: nb, label: 'Visitor Gate', entry_ok: true, exit_ok: true, status: 'verified',
+      access_kind: 'guardhouse', lat: 27.46, lng: -82.42, source: 'office', verified_at: trx.fn.now(),
+    }).returning('*');
+    const [wrong] = await trx('community_gates').insert({
+      neighborhood_id: nb, label: 'Observed visitor gate', entry_ok: true, exit_ok: true, status: 'verified',
+      access_kind: 'unknown', lat: 27.47, lng: -82.43, source: 'bouncie', verified_at: trx.fn.now(),
+    }).returning('*');
+    const v1 = await seedVisit({ neighborhoodId: nb, techId: tech1.id });
+    await trx('property_gate_tracks').insert({
+      property_id: v1.propertyId, address_key: v1.addressKey, entry_gate_id: wrong.id,
+      inside_track: JSON.stringify([[27.47, -82.43], [27.471, -82.431]]), track_source: 'bouncie',
+    });
+    const bells = () => trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`gate-report:${nb}`]);
+    mockStaff = tech1;
+
+    // Standing 20 m from the second gate: that one is blocked, the good one is untouched.
+    const tap = await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'resident_only', lat: 27.4701, lng: -82.4301 });
+    expect(tap.status).toBe(201);
+    expect(tap.body.gate).toEqual({ id: wrong.id, status: 'restricted', source: 'tech' });
+    const after = await trx('community_gates').where({ id: wrong.id }).first('*');
+    expect(after).toMatchObject({ access_kind: 'resident_only', status: 'restricted', entry_ok: false, exit_ok: false, verified_at: null });
+    expect((await trx('community_gates').where({ id: good.id }).first('status')).status).toBe('verified');
+    expect((await trx('property_gate_tracks').where({ property_id: v1.propertyId }).first('entry_gate_id')).entry_gate_id).toBeNull();
+    const rung = await bells();
+    expect(rung).toHaveLength(1);
+    expect(rung[0].title).toBe('Schedule — check the entrances at Synthetic Transmitter Bay');
+    expect(JSON.stringify(rung[0])).not.toMatch(/Visitor Gate|27\.47/);
+
+    // No gate within 75 m: a new resident gate is saved there, and the same bell stays one bell.
+    const fresh = await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'resident_only', lat: 27.48, lng: -82.44 });
+    expect(fresh.status).toBe(201);
+    const made = await trx('community_gates').where({ id: fresh.body.gate.id }).first('*');
+    expect(made).toMatchObject({ access_kind: 'resident_only', status: 'restricted', entry_ok: false, exit_ok: false, source: 'tech', label: 'Resident gate' });
+    expect(await bells()).toHaveLength(1);
+    expect(await trx('gate_observations').where({ neighborhood_id: nb, outcome: 'resident_only' })).toHaveLength(2);
+
+    // The office changes an entrance there: the bell closes.
+    mockStaff = admin;
+    expect((await call('PATCH', `/gates/${made.id}`, { label: 'North resident gate' })).status).toBe(200);
+    const [closed] = await bells();
+    expect(closed.done_at).toBeTruthy();
+
+    // A later report there rings again: the closed bell does not swallow it.
+    mockStaff = tech1;
+    expect((await call('POST', `/visits/${v1.visitId}/report`, { outcome: 'resident_only', lat: 27.49, lng: -82.45 })).status).toBe(201);
+    expect((await bells()).filter((b) => !b.done_at)).toHaveLength(1);
+  });
+
   test('visit track binds address_key, protects office tracks for same address, and refreshes after address move', async () => {
     const nb = await seedCommunity('Synthetic Oaks');
     const [visitorGate] = await trx('community_gates').insert({

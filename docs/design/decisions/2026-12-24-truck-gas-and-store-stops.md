@@ -1,5 +1,7 @@
 # 2026-12-24: A technician can add gas or SiteOne to the day from Truck
 
+**Changed 2026-12-31:** the best station shows by itself, for the gallons the tank needs ([decision](2026-12-31-gas-comes-by-itself.md)).
+
 **Decision:** On the Truck tab, the SiteOne card has Add stop and the gas card has Find gas. The technician chooses; nothing is added by
 itself. A stop is a calendar reminder with a time and a place, so the schedule and every route reader already plan around it. Once
 added, the card says when, with Directions and Remove.

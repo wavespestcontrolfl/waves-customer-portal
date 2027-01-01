@@ -1,5 +1,5 @@
 /**
- * Waves Pest Insider planner crons (server/services/scheduler.js): retired
+ * Waves Insider planner crons (server/services/scheduler.js): retired
  * 2026-12-15 by the owner Core Trim Pack. Verify neither Wednesday slot
  * schedules pest-insider-issue-planner.
  */

@@ -39,7 +39,7 @@ import { ActiveCodeRow, AddCodeForm, FoundCodeCard, phoneLabel } from "./AccessC
 import HomeNoteSection from "../../pages/tech/HomeNoteSection";
 import HomePeopleSection from "./HomePeopleSection";
 import ContactRequestReview from "../visit/ContactRequestReview";
-import Customer360Sections, { customerSectionsFor } from "./Customer360Sections";
+import Customer360Sections, { CUSTOMER_WORKSPACE_SECTIONS } from "./Customer360Sections";
 import Customer360Activity from "./Customer360Activity";
 import PageSwipe, { swipeHold } from "./PageSwipe";
 import CustomerEngagementTimeline from "./CustomerEngagementTimeline";
@@ -48,6 +48,7 @@ import TierShield, { WAVEGUARD_TIERS } from "./TierShield";
 import { CardLabel, GmailMark, MapsMark, PhoneMark } from "./brandMarks";
 import CustomerContactEditor from "./CustomerContactEditor";
 import CustomerDocumentsSection from "./CustomerDocumentsSection";
+import CustomerAgreementRecord, { contractDeliverySteps, contractStatusTone, statusLabel } from "./CustomerAgreementRecord";
 import Customer360Summary, { bookingUrl } from "./Customer360Summary";
 import Customer360Estimates, { technicianHref } from "./Customer360Estimates";
 import MistingRecordsPanel from "./MistingRecordsPanel";
@@ -91,6 +92,7 @@ import { Textarea,
   useConfirmDialog,
   SearchInput,
 } from "../ui";
+import { FieldSwitch, FieldSwitchRow } from "../tech/FieldSwitch";
 
 // Invoice status tone, shared by the Overview list and the Billing table.
 // alert-fg is reserved for overdue (header contract); paid/prepaid read
@@ -703,18 +705,6 @@ function ContractMeta({ label, value }) {
   );
 }
 
-function contractStatusTone(status) {
-  if (status === "signed") return "accent";
-  if (status === "cancelled" || status === "voided") return "alert";
-  return "neutral";
-}
-
-function statusLabel(status) {
-  return String(status || "draft")
-    .replace(/_/g, " ")
-    .replace(/\b\w/g, (char) => char.toUpperCase());
-}
-
 function contractEventLabel(eventType) {
   const labels = {
     created: "Created",
@@ -732,31 +722,6 @@ function contractEventLabel(eventType) {
   return labels[eventType] || statusLabel(eventType || "event");
 }
 
-function isContractExpired(contract) {
-  if (!contract?.shareTokenExpiresAt) return false;
-  if (["signed", "cancelled", "voided"].includes(contract.status)) return false;
-  return new Date(contract.shareTokenExpiresAt).getTime() < Date.now();
-}
-
-function contractDeliverySteps(contract) {
-  if (!contract) return [];
-  const steps = [
-    { key: "created", label: "Created", at: contract.createdAt, done: !!contract.createdAt },
-    { key: "sent", label: "Sent", at: contract.sharedAt, done: !!contract.sharedAt },
-    { key: "viewed", label: "Viewed", at: contract.viewedAt, done: !!contract.viewedAt },
-  ];
-  if (contract.status === "cancelled") {
-    steps.push({ key: "cancelled", label: "Cancelled", at: contract.cancelledAt, done: true });
-  } else if (contract.status === "signed") {
-    steps.push({ key: "signed", label: "Signed", at: contract.signedAt, done: true });
-  } else if (isContractExpired(contract)) {
-    steps.push({ key: "expired", label: "Expired", at: contract.shareTokenExpiresAt, done: true });
-  } else {
-    steps.push({ key: "open", label: "Open", at: contract.shareTokenExpiresAt, done: false });
-  }
-  return steps;
-}
-
 function isNonCustomerContractRow(contract) {
   return Boolean(contract?.recipientType && contract.recipientType !== "customer");
 }
@@ -770,35 +735,6 @@ function canDeliverDocumentContract(contract) {
 function canRegenerateContractLink(contract) {
   return !isNonCustomerContractRow(contract)
     && !["signed", "cancelled", "voided"].includes(contract.status);
-}
-
-const THIRD_PARTY_ROLE_LABELS_360 = {
-  property_manager: "Property manager",
-  landlord: "Landlord",
-  spouse: "Spouse",
-  authorized_agent: "Authorized agent",
-  other: "Other recipient",
-};
-
-function ThirdPartyContractRecipientNote({ contract }) {
-  if (contract?.recipientType === "legacy_unverified") {
-    const sentTo = contract.recipientEmail ? ` (${contract.recipientEmail})` : "";
-    return (
-      <div className="mt-1 flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
-        <Badge tone="alert">Unverified recipient</Badge>
-        <span className="break-words">Quarantined alternate email{sentTo} · Cancel and resend in Contracts</span>
-      </div>
-    );
-  }
-  if (contract?.recipientType !== "third_party") return null;
-  const roleLabel = THIRD_PARTY_ROLE_LABELS_360[String(contract.recipientRole || "").toLowerCase()] || "Authorized representative";
-  const summary = [contract.recipientName, roleLabel, contract.recipientEmail].filter(Boolean).join(" · ");
-  return (
-    <div className="mt-1 flex flex-wrap items-center gap-2 text-14 text-ink-secondary">
-      <Badge tone="neutral">Third party</Badge>
-      <span className="break-words">Sent to: {summary || "Third-party recipient"} · Manage delivery in Contracts</span>
-    </div>
-  );
 }
 
 function ContractSection({ title, description, defaultOpen = false, children, ...rest }) {
@@ -1190,36 +1126,11 @@ function ElectronicAuthorizationContractV2({
             {" "}
             <div className="c360-contract-records">
               {contracts.map((contract) => (
-                <article key={contract.id} className="c360-contract-record">
-                    <div className="c360-contract-record-document">
-                      {contract.contractType === "document_template"
-                        ? contract.title || contract.documentTemplateKey || "Document"
-                        : contract.lastFour ? `Auto Pay · ${paymentMethodLabel(contract)}` : "Auto Pay authorization"}
-                      <ThirdPartyContractRecipientNote contract={contract} />
-                    </div>
-                    <div className="c360-contract-record-status">
-                      {" "}
-                      <Badge tone={contractStatusTone(contract.status)}>
-                        {statusLabel(contract.status)}
-                      </Badge>{" "}
-                    </div>
-                    <div className="c360-contract-record-created"><span className="c360-contract-field-label">Created</span>{fmtDate(contract.createdAt)}</div>
-                    <div className="c360-contract-record-signed"><span className="c360-contract-field-label">Signed</span>
-                      {contract.signedAt ? fmtDate(contract.signedAt) : "—"}
-                    </div>
-                    <div className="c360-contract-record-delivery"><span className="c360-contract-field-label">Recorded events</span>
-                      <div className="flex flex-wrap gap-1">
-                        {contractDeliverySteps(contract).filter((step) => step.done).map((step) => (
-                          <span
-                            key={step.key}
-                            className="px-2 py-1 inline-flex items-center rounded-md border-hairline text-14 bg-surface-sunken border-zinc-200 text-ink-primary"
-                            title={step.at ? fmtDate(step.at) : ""}
-                          >
-                            {step.label}{step.at ? ` · ${fmtDate(step.at)}` : " · Date not recorded"}
-                          </span>
-                        ))}
-                      </div>
-                    </div>
+                <CustomerAgreementRecord
+                  key={contract.id}
+                  contract={contract}
+                  title={contract.contractType === "document_template" ? null : contract.lastFour ? `Auto Pay · ${paymentMethodLabel(contract)}` : "Auto Pay authorization"}
+                >
                     <div className="c360-contract-record-actions">
                       <ActionSlider
                         label="Contract actions"
@@ -1288,7 +1199,7 @@ function ElectronicAuthorizationContractV2({
                       />
                     </div>
                     {answer.card === contract.id && <ContractAnswer {...answer} onCopy={copyAnswerLink} />}
-                </article>
+                </CustomerAgreementRecord>
               ))}
             </div>{" "}
           </div>
@@ -2623,13 +2534,13 @@ function TermiteStationsGate({ customerId }) {
   return <TermiteStationsPanel customerId={customerId} />;
 }
 
-function AdminPropertyTools({ customerId }) {
+function PropertyTools({ customerId, isAdmin }) {
   return (
     <>
       <PropertyZonesPanel customerId={customerId} />
       <TermiteStationsGate customerId={customerId} />
       <Customer360OutlinesSection customerId={customerId} SectionTitle={SectionTitle} />
-      <MistingRecordsPanel customerId={customerId} />
+      {isAdmin && <MistingRecordsPanel customerId={customerId} />}
     </>
   );
 }
@@ -5133,10 +5044,9 @@ function CustomerWorkspaceNavigation({
   );
 }
 // One save at a time, and a good save clears the last error.
-// The review flag is stripped from a technician's copy: the switch would read off for every customer.
 function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActionErr }) {
   const [saving, setSaving] = useState(false);
-  if (!isAdmin) return null;
+  const Toggle = isAdmin ? Switch : FieldSwitch;
   const patch = (fields) =>
     setData((prev) => (prev ? { ...prev, customer: { ...prev.customer, ...fields } } : prev));
   const save = async (val) => {
@@ -5145,7 +5055,7 @@ function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActio
     setProfileActionErr("");
     patch({ hasLeftGoogleReview: val, reviewMarkedAt: val ? new Date().toISOString() : null });
     try {
-      await adminFetch(`/admin/customers/${customerId}`, {
+      await adminFetch(`/admin/customers/${customerId}/google-review`, {
         method: "PUT",
         body: JSON.stringify({ hasLeftGoogleReview: val }),
       });
@@ -5166,7 +5076,7 @@ function CustomerReviewSwitch({ isAdmin, c, customerId, setData, setProfileActio
           <div className="text-14 text-ink-secondary mt-1 u-nums">Marked {fmtDate(c.reviewMarkedAt)}</div>
         )}
       </div>
-      <Switch
+      <Toggle
         id="has-left-review-v2"
         aria-labelledby="has-left-review-v2-label"
         checked={!!c.hasLeftGoogleReview}
@@ -5219,9 +5129,7 @@ function CustomerProfileOverview({
         referral={referral}
       />
       {addressReview}
-      {/* GET/PATCH /admin/requests are owner-only: a technician would only
-          see a 403 here. */}
-      {isAdmin && <CustomerRequestsPanel customerId={customerId} />}
+      <CustomerRequestsPanel customerId={customerId} isAdmin={isAdmin} />
       {accountProperties.length > 0 && (
         <div className="mb-4 pb-3 border-b border-hairline border-zinc-200">
           {" "}
@@ -5364,14 +5272,16 @@ function InvoiceRowFacts({ inv }) {
 
 function InvoiceRow({ inv, customerId }) {
   return (
-    <AdminLink className="c360-invoice-row u-focus-ring flex min-h-[56px] items-center justify-between gap-3 py-2 !no-underline" href={`/admin/invoices?customerId=${encodeURIComponent(customerId)}&invoice=${encodeURIComponent(inv.id)}`}>
+    <AdminLink className="c360-invoice-row u-focus-ring flex min-h-[56px] items-center justify-between gap-3 py-2 !no-underline" href={invoiceHref(inv, customerId)}>
       <InvoiceRowFacts inv={inv} />
     </AdminLink>
   );
 }
 
-// A technician has no Invoices page, so the row opens its own lines in place.
-function InvoiceLinesRow({ inv }) {
+const invoiceHref = (inv, customerId) => `/admin/invoices?customerId=${encodeURIComponent(customerId)}&invoice=${encodeURIComponent(inv.id)}`;
+
+// A technician's row opens its own lines in place. Open goes on to the invoice, for one who handles billing.
+function InvoiceLinesRow({ inv, href }) {
   const totals = [["Tax", inv.tax_amount], ["Credit", -inv.credit_applied], ["Paid", -inv.amount_paid]].filter(([, amount]) => Number(amount));
   const rows = [...inv.line_items.map((line) => [line.description, line.amount ?? line.quantity * line.unit_price]), ...totals];
   return (
@@ -5387,6 +5297,7 @@ function InvoiceLinesRow({ inv }) {
             <span className="u-nums text-ink-primary">{fmtCurrency(amount)}</span>
           </div>
         ))}
+        {href && <AdminLink className={buttonStyles({ density: "comfortable", className: "mt-2 !no-underline" })} href={href}>Open</AdminLink>}
       </div>
     </details>
   );
@@ -5451,16 +5362,16 @@ function SavedCards({ cards, onRemove }) {
   );
 }
 
-// The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund.
+// The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund, or open an invoice.
 function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates, canOpenEstimates }) {
-  const mayRefund = useCanHandleBilling();
+  const mayBill = useCanHandleBilling();
   return (
     <div className="c360-billing-content">
       {balance}
       {plans}
       <SectionTitle>Invoices</SectionTitle>
-      <InvoiceList>{invoices.map((inv) => <InvoiceLinesRow key={inv.id} inv={inv} />)}</InvoiceList>
-      <CustomerPaymentHistory payments={payments} setRefundPayment={mayRefund && setRefundPayment} />
+      <InvoiceList>{invoices.map((inv) => <InvoiceLinesRow key={inv.id} inv={inv} href={mayBill && invoiceHref(inv, c.id)} />)}</InvoiceList>
+      <CustomerPaymentHistory payments={payments} setRefundPayment={mayBill && setRefundPayment} />
       <SavedCards cards={cards} />
       <AdminAutopayPanelV2 customerId={c.id} />
       <AccountCreditPanelV2 customerId={c.id} />
@@ -5934,8 +5845,8 @@ function AccessPrefsField({ label, error, group, children }) {
   const Wrapper = group ? "fieldset" : "label";
   const Title = group ? "legend" : "div";
   return (
-    <Wrapper className="block">
-      <Title className="text-14 text-ink-secondary mb-1">{label}</Title>
+    <Wrapper className="block m-0 min-w-0 border-0 p-0">
+      <Title className="p-0 text-14 text-ink-secondary mb-1">{label}</Title>
       {children}
       {error && (
         <div className="mt-1 text-14 text-alert-fg">{error}</div>
@@ -6059,7 +5970,7 @@ function AccessPrefsSodLines({ sodInfo }) {
   return <AccessPrefsSodHoldLines lines={sodInfo?.holdLines} />;
 }
 
-// The saved new-sod record on the read view (admin only): the record and its hold lines.
+// The saved new-sod record on the read view: the record and its hold lines.
 function AccessPrefsSodReadBlock({ p, sodInfo }) {
   if (!p.sod_laid_on) return null;
   const covers = p.sod_covers === "part" ? `Part of lawn${p.sod_area ? `: ${p.sod_area}` : ""}` : "Whole lawn";
@@ -6075,19 +5986,15 @@ function AccessPrefsSodReadBlock({ p, sodInfo }) {
 }
 
 function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hideNewSod = false }) {
-  const code = (value) =>
-    isAdmin || !value ? value : "Shown in the tech app on service day";
   const dates = (from, to) => (from || to) && `${dateInputValue(from) || "?"} – ${dateInputValue(to) || "?"}`;
   return (
     <div>
       {" "}
       <div className="mb-2 flex items-center justify-between gap-3"><SectionTitle className="!mb-0">Access</SectionTitle>
-      {isAdmin && (
-        <Button onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button>
-      )}</div>
-      {ACCESS_PREFS_SENSITIVE_ROWS.map(([label, key]) => (
-        <AccessPrefRow key={key} label={label} value={code(p[key])} />
-      ))}
+      <Button onClick={onEdit} aria-label="Edit Access &amp; Preferences">Edit</Button></div>
+      {isAdmin
+        ? ACCESS_PREFS_SENSITIVE_ROWS.map(([label, key]) => <AccessPrefRow key={key} label={label} value={p[key]} />)
+        : <p className="text-14 text-ink-secondary">Gate and garage codes show on the visit card on service day.</p>}
 
       <AccessPrefRow label="Pet Count" value={p.pet_count ?? null} />
       <AccessPrefRow label="Pets" value={p.pet_details} />
@@ -6126,7 +6033,7 @@ function AccessPrefsReadView({ p, isAdmin, onEdit, sodInfo, awayWatchEnabled, hi
         ["Mowing Notes", p.mowing_notes],
       ]} />
 
-      {isAdmin && !hideNewSod && <AccessPrefsSodReadBlock p={p} sodInfo={sodInfo} />}
+      {!hideNewSod && <AccessPrefsSodReadBlock p={p} sodInfo={sodInfo} />}
 
       <AccessPrefGroup title="HOA" rows={ACCESS_PREFS_HOA_ROWS.map(([label, key]) => [label, p[key]])} />
 
@@ -6178,10 +6085,11 @@ function AccessPrefsPills({ label, field, options, d, set, fieldErrors }) {
 }
 
 function AccessPrefsSwitchRow({ label, checked, onChange }) {
+  const Toggle = useIsStaffAdmin() ? Switch : FieldSwitch;
   return (
     <div className="flex items-center justify-between py-1">
       <span className="text-14 text-ink-secondary">{label}</span>
-      <Switch aria-label={label} checked={!!checked} onChange={onChange} />
+      <Toggle aria-label={label} checked={!!checked} onChange={onChange} />
     </div>
   );
 }
@@ -6191,7 +6099,7 @@ function AccessPrefsSwitchRow({ label, checked, onChange }) {
 function AccessPrefsSodHoldLines({ lines }) {
   if (!Array.isArray(lines) || !lines.length) return null;
   return (
-    <ul className="mt-1 space-y-1 text-14 text-ink-secondary" data-testid="sod-hold-lines">
+    <ul className="mt-1 pl-5 space-y-1 text-14 text-ink-secondary" data-testid="sod-hold-lines">
       {lines.map((line) => (
         <li key={line.key}>{line.text}</li>
       ))}
@@ -6225,15 +6133,16 @@ function AccessPrefsNewSod({ d, set, setDraft, fieldErrors, sodInfo, hasSavedSod
   const clearRecord = () =>
     setDraft((prev) => ({ ...prev, sodLaidOn: "", sodCovers: "", sodArea: "" }));
   const part = d.sodCovers === "part";
+  const Row = useIsStaffAdmin() ? SwitchRow : FieldSwitchRow;
   return (
     <div className="space-y-3">
       <AccessPrefsSubheading>New sod</AccessPrefsSubheading>
       <AccessPrefsTextInput d={d} set={set} fieldErrors={fieldErrors} label="Sod laid on" field="sodLaidOn" type="date" />
-      <AccessPrefsField group label="Covers" error={fieldErrors.sodCovers}>
+      <AccessPrefsField group label="Covers" error={fieldErrors.sodCovers || (part ? "" : fieldErrors.sodArea)}>
         <div>
           {/* Sod always covers one of the two, so only turning one on does something. */}
           {[["whole", "Whole lawn"], ["part", "Part of lawn"]].map(([value, label]) => (
-            <SwitchRow key={value} label={label} checked={value === "part" ? part : !part} onChange={() => set("sodCovers")(value)} />
+            <Row key={value} label={label} checked={value === "part" ? part : !part} onChange={() => set("sodCovers")(value)} />
           ))}
         </div>
       </AccessPrefsField>
@@ -6286,6 +6195,22 @@ function AccessPrefsTimer({ d, set, setDraft, fieldErrors }) {
   );
 }
 
+// The office's part of the form. A technician reads codes and access notes on the visit.
+function AccessPrefsCodes(f) {
+  return (
+    <>
+      <AccessPrefsSubheading>Access</AccessPrefsSubheading>
+      <AccessPrefsTextInput {...f} label="Property/Yard Gate" field="propertyGateCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Neighborhood Gate" field="neighborhoodGateCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Garage Code" field="garageCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Lockbox Code" field="lockboxCode" maxLength={100} />
+      <AccessPrefsTextInput {...f} label="Side Gate" field="sideGateAccess" maxLength={200} />
+      <AccessPrefsTextInput {...f} multiline label="Parking Notes" field="parkingNotes" />
+      <AccessPrefsTextInput {...f} multiline label="Access Notes" field="accessNotes" />
+    </>
+  );
+}
+
 function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets, isAdmin, sodInfo, hasSavedSod, sodUnchanged, awayWatchEnabled, hideNewSod = false }) {
   const f = { d, set, fieldErrors };
   // Entering sensitivity details turns the flag on — techs only see the
@@ -6298,19 +6223,10 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
     }));
   return (
     <div className="space-y-3">
-      <AccessPrefsSubheading>Access</AccessPrefsSubheading>
-      <AccessPrefsTextInput {...f} label="Property/Yard Gate" field="propertyGateCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Neighborhood Gate" field="neighborhoodGateCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Garage Code" field="garageCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Lockbox Code" field="lockboxCode" maxLength={100} />
-      <AccessPrefsTextInput {...f} label="Side Gate" field="sideGateAccess" maxLength={200} />
-      <AccessPrefsTextInput {...f} multiline label="Parking Notes" field="parkingNotes" />
-      <AccessPrefsTextInput {...f} multiline label="Access Notes" field="accessNotes" />
+      {isAdmin && <AccessPrefsCodes {...f} />}
 
       <AccessPrefsSubheading>Pets</AccessPrefsSubheading>
-      {/* The tech job card prefers the structured pet list over count and
-          details, so while one exists those two stay read-only here —
-          an edit would never reach the technician. */}
+      {/* The job card shows the structured pet list over these two, so an edit would never reach the technician. */}
       {hasStructuredPets && (
         <div className="text-14 text-ink-secondary">
           This customer's pet list comes from their portal and is what the technician sees; pet count and details are locked while it exists.
@@ -6324,10 +6240,10 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsSelect {...f} label="Preferred Day" field="preferredDay" options={ACCESS_PREFS_PREFERRED_DAY_OPTIONS} />
       <AccessPrefsSelect {...f} label="Preferred Time" field="preferredTime" options={ACCESS_PREFS_PREFERRED_TIME_OPTIONS} />
       <AccessPrefsSelect {...f} label="Contact Preference" field="contactPreference" options={ACCESS_PREFS_CONTACT_OPTIONS} />
-      <div className="grid grid-cols-2 gap-2">
+      {isAdmin && (<div className="grid grid-cols-2 gap-2">
         <AccessPrefsTextInput {...f} label="Blackout Start" field="blackoutStart" type="date" />
         <AccessPrefsTextInput {...f} label="Blackout End" field="blackoutEnd" type="date" />
-      </div>
+      </div>)}
       {awayWatchEnabled && (
         <>
           <div className="grid grid-cols-2 gap-2">
@@ -6357,7 +6273,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
       <AccessPrefsSelect {...f} label="Mowing Time" field="mowingTimeOfDay" options={ACCESS_PREFS_MOWING_TIME_OPTIONS} />
       <AccessPrefsTextInput {...f} multiline label="Mowing Notes" field="mowingNotes" />
 
-      {isAdmin && !hideNewSod && (
+      {!hideNewSod && (
         <AccessPrefsNewSod {...f} setDraft={setDraft} sodInfo={sodInfo} hasSavedSod={hasSavedSod} sodUnchanged={sodUnchanged} />
       )}
 
@@ -6384,7 +6300,7 @@ function AccessPrefsEditForm({ d, set, setDraft, fieldErrors, hasStructuredPets,
           onChange={(e) => setSensitivityDetails(e.target.value)}
         />
       </AccessPrefsField>
-      <AccessPrefsTextInput {...f} multiline label="Special Instructions" field="specialInstructions" />
+      {isAdmin && <AccessPrefsTextInput {...f} multiline label="Special Instructions" field="specialInstructions" />}
     </div>
   );
 }
@@ -6573,7 +6489,7 @@ function PropertyNeighborhood({ property, showAddress, onUpdated }) {
   );
 }
 
-export function CustomerNeighborhoodBlock({ customerId }) {
+export function CustomerNeighborhoodBlock({ customerId, canEdit = true }) {
   const [properties, setProperties] = useState(null);
   const [loadError, setLoadError] = useState("");
   const seq = useRef(0);
@@ -6618,6 +6534,12 @@ export function CustomerNeighborhoodBlock({ customerId }) {
     );
   }
   if (!properties || properties.length === 0) return null;
+  // A technician reads the name: the link is the office's, and its codes stay with the visit and the Gates tab.
+  if (!canEdit) {
+    return properties.map((p) => (
+      <AccessPrefRow key={p.id} label={properties.length > 1 ? `Neighborhood, ${p.addressLine1}` : "Neighborhood"} value={p.neighborhood?.name} />
+    ));
+  }
   return (
     <div className="mt-3">
       <AccessPrefsSubheading>Neighborhood</AccessPrefsSubheading>
@@ -6734,13 +6656,13 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   const [saving, setSaving] = useState(false);
   const [err, setErr] = useState("");
   const [fieldErrors, setFieldErrors] = useState({});
-  // Multi-home selector (admin only, shown only when customer has >1 active home).
+  // Multi-home selector, shown only when customer has >1 active home (a technician's list holds the homes on their route).
   const activeHomes = useMemo(() => {
-    if (!isAdmin || !Array.isArray(properties)) return [];
+    if (!Array.isArray(properties)) return [];
     const rows = properties.filter((p) => p && p.active !== false);
     rows.sort((a, b) => Number(Boolean(b.is_primary)) - Number(Boolean(a.is_primary)));
     return rows;
-  }, [isAdmin, properties]);
+  }, [properties]);
   const [selectedPropertyId, setSelectedPropertyId] = useState(null);
   const [scopedPrefs, setScopedPrefs] = useState(null);
   const [scopedInherited, setScopedInherited] = useState(false);
@@ -6755,16 +6677,16 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     setScopedError("");
   }, [customerId]);
 
-  useEffect(() => {
-    setSelectedPropertyId((prev) => {
-      if (!prev) return null;
-      const match = activeHomes.find((h) => h.id === prev);
-      return match && !match.is_primary && activeHomes.length > 1 ? prev : null;
-    });
-  }, [activeHomes]);
-
   const selectedHome = selectedPropertyId ? activeHomes.find((h) => h.id === selectedPropertyId) : null;
   const isSecondarySelected = Boolean(selectedHome && !selectedHome.is_primary && activeHomes.length > 1);
+
+  // The home picked left the list: its open edits go with it, so they are never saved to the main home.
+  useEffect(() => {
+    if (!selectedPropertyId || isSecondarySelected) return;
+    setSelectedPropertyId(null);
+    setDraft(null);
+  }, [selectedPropertyId, isSecondarySelected]);
+
   const effectivePrefs = isSecondarySelected ? (scopedPrefs || {}) : (prefs || {});
 
   const loadScopedPrefs = useCallback((propId) => {
@@ -6818,7 +6740,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
   const sodSeq = useRef(0);
 
   useEffect(() => {
-    if (!isAdmin || isSecondarySelected) return undefined;
+    if (isSecondarySelected) return undefined;
     const mine = ++sodSeq.current;
     // Not loaded yet is its own state: the lines of the last answer (or none) must not stand beside a newer record.
     setSodInfo({ loading: true });
@@ -6832,7 +6754,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
       .catch(() => { if (mine === sodSeq.current) setSodInfo({ failed: true }); });
     return () => { sodSeq.current += 1; };
   }, [
-    customerId, isAdmin, isSecondarySelected,
+    customerId, isSecondarySelected,
     prefs?.sod_laid_on, prefs?.sod_covers, prefs?.sod_area, prefs?.sod_rooted_on,
   ]);
 
@@ -6957,7 +6879,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
     setErr(`${failedCount} field${failedCount > 1 ? "s" : ""} could not be saved. Fix and try again. Everything else was saved.`);
   };
 
-  const homeSelectorBar = isAdmin && activeHomes.length > 1 ? (
+  const homeSelectorBar = activeHomes.length > 1 ? (
     <div className="mb-3" data-testid="admin-multihome-prefs-selector">
       <div className="flex flex-wrap gap-2 mb-2">
         {activeHomes.map((h) => {
@@ -7008,7 +6930,7 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
             hideNewSod={isSecondarySelected}
           />
         )}
-        {isAdmin && <CustomerNeighborhoodBlock customerId={customerId} />}
+        <CustomerNeighborhoodBlock customerId={customerId} canEdit={isAdmin} />
         {isAdmin && <CustomerAccessCodesBlock customerId={customerId} onChanged={() => (isSecondarySelected ? loadScopedPrefs(selectedPropertyId) : onSaved?.())} />}
       </>
     );
@@ -7021,11 +6943,6 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
       <div className="flex items-center justify-between mb-2">
         <SectionTitle className="mb-0">Access &amp; Preferences</SectionTitle>
       </div>
-      {err && (
-        <div className="mb-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
-          {err}
-        </div>
-      )}
       {/* Locked while a save is in flight: edits typed then would miss the
           submitted snapshot and be dropped when the editor closes. */}
       <fieldset disabled={saving} className="contents">
@@ -7043,6 +6960,8 @@ function AccessPreferencesSection({ customerId, isAdmin, prefs, onSaved, awayWat
           hideNewSod={isSecondarySelected}
         />
       </fieldset>
+      {/* Beside Save, at the end of a long form: the top is off the screen when Save is tapped. */}
+      {err && <div role="alert" className="mt-3 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">{err}</div>}
       <div className="grid grid-cols-2 gap-2 mt-3 pt-3 border-t border-hairline border-zinc-200">
         <Button variant="ghost" className="w-full" onClick={closeEditor} disabled={saving}>
           Cancel
@@ -7110,14 +7029,12 @@ function CustomerProfileProperty({
           <HomeNoteSection request={adminFetch} path={`/admin/customers/${customerId}/home-note`} />
         </div>{" "}
       </div>{" "}
-      {/* GET /admin/customers/:id/moves is requireAdmin: the card renders nothing until that read succeeds. */}
-      {isAdmin && <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />}
-      {isAdmin && (
-        <details className="c360-service-records c360-fold">
-          <summary>Maps and tools<ChevronDown size={16} aria-hidden="true" /></summary>
-          <AdminPropertyTools customerId={customerId} />
-        </details>
-      )}
+      {/* A technician sends the link; the new home's estimate and Apply move stay with the office. */}
+      <CustomerMovingCardV2 customerId={customerId} onChanged={reloadCustomer} />
+      <details className="c360-service-records c360-fold">
+        <summary>Maps and tools<ChevronDown size={16} aria-hidden="true" /></summary>
+        <PropertyTools customerId={customerId} isAdmin={isAdmin} />
+      </details>
       {/* A technician reads the homes on their route; the server leaves the others out. */}
       <CustomerPropertiesPanelV2
         key={customerId}
@@ -7807,7 +7724,7 @@ function CustomerBillingSummary({
 // Who pays by default, as a technician reads it. The office picks it below.
 function CustomerPayerName({ name }) {
   return (
-    <div className="p-3 mt-3 bg-surface-sunken border-hairline border-zinc-200 rounded-md">
+    <div className="p-3 mb-3 bg-surface-sunken border-hairline border-zinc-200 rounded-md">
       <div className="text-14 text-ink-secondary mb-1">Default Bill-To (third-party payer)</div>
       <div className="text-14 font-medium text-ink-primary">{name || "Customer pays (self)"}</div>
     </div>
@@ -7953,7 +7870,7 @@ const CONTACT_CHOICE_CHANNELS = [
   { value: "sms", label: "Text" },
   { value: "email", label: "Email" },
 ];
-function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey }) {
+function CustomerContactNotificationChoices({ customerId, refreshKey, Toggle }) {
   const [state, setState] = useState({ loading: true, error: "", data: null });
   const [openSlot, setOpenSlot] = useState(null);
   const [saving, setSaving] = useState(false);
@@ -7974,7 +7891,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
   const contacts = state.data?.contacts || [];
   if (!state.loading && !state.error && !contacts.length) return null;
   const save = async (path, body) => {
-    if (!isAdmin || saving) return;
+    if (saving) return;
     const seq = seqRef.current;
     setSaving(true);
     setSaveErr("");
@@ -8030,14 +7947,14 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                   <div className="text-14 text-ink-secondary">Email-only contact: choices are kept by phone number, so there is nothing to set here.</div>
                 )}
               </div>
-              {isAdmin && contact.phone && (
+              {contact.phone && (
                 <Button variant={look} onClick={() => { setSaveErr(""); setOpenSlot(open ? null : contact.slot); }} aria-label={`${way} notification choices for ${who}`}>{face}</Button>
               )}
             </div>
             {contact.tenantPerson && (
               <div className="flex items-center justify-between gap-2 py-1">
                 <span className="text-14 text-ink-secondary min-w-0">Customer said yes to service reports</span>
-                <Switch aria-label={`Customer said yes to service reports for contact ${contact.slot}`} checked={!contact.reportsWithheld} disabled={!isAdmin || saving}
+                <Toggle aria-label={`Customer said yes to service reports for contact ${contact.slot}`} checked={!contact.reportsWithheld} disabled={saving}
                   onChange={(next) => save(`contacts/${contact.slot}/tenant-reports`, { ok: !!next, expectedPerson: contact.tenantPerson })} />
               </div>
             )}
@@ -8046,7 +7963,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                 {[["Text messages", "smsEnabled"], ["Email messages", "emailEnabled"]].filter(([, key]) => key === "smsEnabled" || contact.emailAvailable).map(([label, key]) => (
                   <div key={key} className="flex items-center justify-between py-1">
                     <span className="text-14 text-ink-secondary">{label}</span>
-                    <Switch aria-label={`${label} for ${who}`} checked={contact.preferences?.[key] !== false} disabled={saving} onChange={(next) => choose({ [key]: !!next })} />
+                    <Toggle aria-label={`${label} for ${who}`} checked={contact.preferences?.[key] !== false} disabled={saving} onChange={(next) => choose({ [key]: !!next })} />
                   </div>
                 ))}
                 {CONTACT_CHOICE_ROWS.filter((row) => row.key !== "serviceCompleted" || !contact.reportsWithheld).map((row) => {
@@ -8065,7 +7982,7 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
                           onChange={(e) => choose({ [row.channelKey]: e.target.value })}>
                           {channels.map((o) => <option key={o.value} value={o.value}>{o.label}</option>)}
                         </Select>
-                        <Switch aria-label={`${row.label} for ${who}`} checked={on} disabled={saving || holderOff}
+                        <Toggle aria-label={`${row.label} for ${who}`} checked={on} disabled={saving || holderOff}
                           onChange={(next) => choose({ [row.key]: !!next })} />
                       </div>
                     </div>
@@ -8086,9 +8003,9 @@ function CustomerContactNotificationChoices({ customerId, isAdmin, refreshKey })
 }
 
 // People named on a call ("text my husband Bob too"): visit texts only, no app
-// login. Staff can stop or restart each one (admin only on the server). Hidden
+// login. Staff can stop or restart each one. Hidden
 // when the list is empty or fails to load.
-function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
+function CustomerReminderContacts({ customerId, refreshKey }) {
   const [list, setList] = useState([]);
   const [loadErr, setLoadErr] = useState("");
   const [busyId, setBusyId] = useState(null);
@@ -8106,7 +8023,7 @@ function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
   }, [customerId, refreshKey]);
   if (!list.length && !loadErr) return null;
   const toggle = async (person) => {
-    if (!isAdmin || busyId) return;
+    if (busyId) return;
     const seq = seqRef.current;
     setBusyId(person.id);
     setErr("");
@@ -8141,14 +8058,12 @@ function CustomerReminderContacts({ customerId, isAdmin, refreshKey }) {
             <div className="flex items-start justify-between gap-2">
               <div className="min-w-0">
                 <div className="text-14 font-medium text-ink-primary">{name}</div>
-                <div className="text-14 text-ink-secondary break-all">{person.phone}</div>
+                <div className="text-14 text-ink-secondary break-all">{phoneLabel(person.phone)}</div>
                 <div className="text-14 text-ink-secondary">{statusFor(person)}</div>
               </div>
-              {isAdmin && (
-                <Button variant={person.stopped ? undefined : "ghost"} disabled={!!busyId} onClick={() => toggle(person)} aria-label={`${person.stopped ? "Restart" : "Stop"} texts for ${name}`}>
-                  {person.stopped ? "Restart" : "Stop"}
-                </Button>
-              )}
+              <Button variant={person.stopped ? undefined : "ghost"} disabled={!!busyId} onClick={() => toggle(person)} aria-label={`${person.stopped ? "Restart" : "Stop"} texts for ${name}`}>
+                {person.stopped ? "Restart" : "Stop"}
+              </Button>
             </div>
           </div>
         );
@@ -8173,20 +8088,11 @@ function CustomerRecipientDetails({
   notificationPrefs,
   updateNotificationPrefs,
 }) {
-  if (!isAdmin)
-    return (
-      <div>
-        <SectionTitle>Contacts &amp; Recipients</SectionTitle>
-        <p className="text-14 text-ink-secondary">
-          Account contact: {[[c.firstName, c.lastName].filter(Boolean).join(" "), c.email].filter(Boolean).join(" · ")}
-        </p>
-        <CustomerPayerName name={c.payerName} />
-      </div>
-    );
+  const Row = isAdmin ? SwitchRow : FieldSwitchRow;
   return (
     <div>
       <SectionTitle>Contacts &amp; Recipients</SectionTitle>
-        <CustomerPayerEditor c={c} isAdmin={isAdmin} payer={payer} />
+        {isAdmin ? <CustomerPayerEditor c={c} isAdmin={isAdmin} payer={payer} /> : <CustomerPayerName name={c.payerName} />}
         <div className="grid grid-cols-1 md:grid-cols-3 gap-2 mb-3">
           {[
             {
@@ -8233,9 +8139,9 @@ function CustomerRecipientDetails({
             </div>
           ))}
         </div>
-        <CustomerContactNotificationChoices customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
+        <CustomerContactNotificationChoices customerId={c.id} refreshKey={profileVersion} Toggle={isAdmin ? Switch : FieldSwitch} />
         <Customer360ContactAccessCard customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
-        <CustomerReminderContacts customerId={c.id} isAdmin={isAdmin} refreshKey={profileVersion} />
+        <CustomerReminderContacts customerId={c.id} refreshKey={profileVersion} />
         <div className="grid grid-cols-1 md:grid-cols-2 gap-2 mb-3">
           <label className="block">
             <span className="text-14 text-ink-secondary block mb-1">
@@ -8245,7 +8151,7 @@ function CustomerRecipientDetails({
               id="c360-billing-contact-name"
               name="billingContactName"
               value={recipientPrefsDraft.billingContactName}
-              disabled={!isAdmin || recipientPrefsSaving}
+              disabled={recipientPrefsSaving}
               onChange={(e) =>
                 setRecipientPrefsDraft((prev) => ({
                   ...prev,
@@ -8263,7 +8169,7 @@ function CustomerRecipientDetails({
               id="c360-billing-recipient-email"
               name="billingEmail"
               value={recipientPrefsDraft.billingEmail}
-              disabled={!isAdmin || recipientPrefsSaving}
+              disabled={recipientPrefsSaving}
               onChange={(e) =>
                 setRecipientPrefsDraft((prev) => ({
                   ...prev,
@@ -8278,7 +8184,7 @@ function CustomerRecipientDetails({
         </div>
         <Button
           onClick={saveRecipientPrefs}
-          disabled={recipientPrefsSaving || !isAdmin || !recipientPrefsDirty}
+          disabled={recipientPrefsSaving || !recipientPrefsDirty}
           className="mb-3 w-full sm:w-auto"
         >
           {recipientPrefsSaving
@@ -8308,18 +8214,14 @@ function CustomerRecipientDetails({
               key: "service_report_notify_billing",
               defaultOn: false,
               title: "Also email service reports to the billing recipient",
-            },
-            {
-              name: "autoFlipEnRoute",
-              key: "auto_flip_en_route",
-              defaultOn: true,
-              title: "Send the on-the-way text automatically",
+              unsaved: recipientPrefsDirty,
             },
           ].map((field) => (
-            <SwitchRow
+            <Row
               key={field.key}
               label={field.title}
-              disabled={!isAdmin || recipientPrefsSaving}
+              // Reports go to the saved address, so a typed one is saved before its switch is offered.
+              disabled={recipientPrefsSaving || field.unsaved}
               checked={
                   field.defaultOn
                     ? notificationPrefs[field.key] !== false
@@ -8896,7 +8798,6 @@ function useCustomerPayer({
 
 function useCustomerRecipientPreferences({
   data,
-  isAdmin,
   setProfileActionErr,
   setData,
   customerId,
@@ -8928,12 +8829,6 @@ function useCustomerRecipientPreferences({
     data?.notificationPrefs?.billing_email,
   ]);
   const updateNotificationPrefs = async (patch) => {
-    if (!isAdmin) {
-      setProfileActionErr(
-        "Admin access is required to change notification routing.",
-      );
-      return;
-    }
     if (preferenceWriteRef.current) return;
     preferenceWriteRef.current = true;
     const seq = ++preferenceWriteSeqRef.current;
@@ -8996,10 +8891,6 @@ function useCustomerRecipientPreferences({
     }
   };
   const saveRecipientPrefs = async () => {
-    if (!isAdmin) {
-      setRecipientPrefsErr("Admin access is required to change recipients");
-      return;
-    }
     if (preferenceWriteRef.current) return;
     if (recipientPrefsDraft.billingContactName.trim() && !recipientPrefsDraft.billingEmail.trim())
       return setRecipientPrefsErr("Add the billing recipient email. A name alone is not saved.");
@@ -9650,7 +9541,7 @@ export default function Customer360ProfileV2({
   const customerIdRef = useRef(customerId);
   customerIdRef.current = customerId;
   const isAdmin = useIsStaffAdmin();
-  const workspaceSections = customerSectionsFor(isAdmin);
+  const workspaceSections = CUSTOMER_WORKSPACE_SECTIONS;
   // B10: read the dispute hold ONCE per customer; the billing summary shows
   // it (with Release) and every manual charge control shows it beside itself.
   const collectionHold = useCollectionHold(customerId, isAdmin);
@@ -9699,7 +9590,6 @@ export default function Customer360ProfileV2({
     updateNotificationPrefs,
   } = useCustomerRecipientPreferences({
     data,
-    isAdmin,
     setProfileActionErr,
     setData,
     customerId,
@@ -10022,10 +9912,9 @@ export default function Customer360ProfileV2({
       />
     ),
     contracts: (
-      <>
-        <CustomerDocumentsSection customer={c} adminOnly={isAdmin} />
+      <CustomerDocumentsSection customer={c} isAdmin={isAdmin}>
         <ElectronicAuthorizationContractV2 customer={c} consents={paymentMethodConsents} cards={cards} contracts={contracts} onRefresh={refreshAfterSave} />
-      </>
+      </CustomerDocumentsSection>
     ),
     activity: (
       <Customer360Activity

@@ -12,6 +12,7 @@ const { renderRowsPdf } = require('./pdf/rows-pdf');
 
 const { labelSections, searchAliases, referenceFor, catalogLabel, archivedReference, safeLink, documentLink } = require('./protocol-product-documents');
 const { asInstruction } = require('../config/protocol-step-instructions');
+const { EVERY_VISIT_SAFETY } = require('../config/every-visit-safety');
 const { pickableStep } = require('./roach-kind');
 const { rotationVisit } = require('./mosquito-rotation');
 
@@ -242,13 +243,13 @@ async function loadFieldServiceDetail(db, protocols, serviceId, options) {
   const body = { service, products, grass: service.isLawn ? program.name : null,
     effectiveDate: step.effective_date || program.effective_date || null, primaryLines: lines(step.primary).map(asInstruction),
     secondaryLines: lines(step.secondary).map(asInstruction),
-    safetyRules: ({ termite: step.safety, specialty_pest: step.safety }[service.programKey] || program.safety_rules || []).map(clean).filter(Boolean), mainGoal: clean(step.main_goal),
+    safetyRules: [...EVERY_VISIT_SAFETY, ...({ termite: step.safety, specialty_pest: step.safety }[service.programKey] || program.safety_rules || []).map(clean).filter(Boolean)], mainGoal: clean(step.main_goal),
     notes: [...lines(step.notes), ...(program.notes || []).map(clean).filter(Boolean)] };
   // The revision is the SOP's own wording. The quoted label directions come and go with EPA's answer, so they are not part of it.
   // Neither are the catalog id and the equipment, which only say what to picture.
   const wording = { ...body, products: products.map(({ id: _id, ...p }) => ({ ...p, directions: [] })) };
   const revision = createHash('sha256').update(JSON.stringify(wording)).digest('hex').slice(0, 10);
-  return { ...body, gear: await sopGear(db, service, sources, catalog), available: true, revision, generatedDate: etDateString(),
+  return { ...body, everyVisit: EVERY_VISIT_SAFETY, gear: await sopGear(db, service, sources, catalog), available: true, revision, generatedDate: etDateString(),
     labels: pdfLabels(service, revision) };
 }
 

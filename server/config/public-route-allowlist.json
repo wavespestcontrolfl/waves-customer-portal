@@ -295,6 +295,14 @@
       ]
     },
     {
+      "router": "server/routes/alert-arrivals-public.js",
+      "mount": "/api/alert-arrivals",
+      "reason": "The customer app says an alert showed up (GATE_APP_BACKUP_TEXTS, off; owner 2026-12-31, \"Yes, add the open address\"): the phone calls it from outside the signed-in app, so it carries only the signed token from inside that alert. It always answers an empty 204, stores only that the alert arrived, and is limited per IP",
+      "routes": [
+        "POST /api/alert-arrivals"
+      ]
+    },
+    {
       "router": "server/routes/client-errors.js",
       "mount": "/api/client-errors",
       "reason": "Browser error beacon from the SPA — must work on pre-auth pages",

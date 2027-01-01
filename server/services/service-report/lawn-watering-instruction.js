@@ -30,6 +30,12 @@
 //      deadline: a window it reaches is still no claim, for review. Hold end
 //      = completion + longest timed hold rounded UP to the clock hour in ET.
 //
+//   M. (owner 2026-12-30) a hold is PRINTED as the first 4 AM after it ends
+//      ("Skip ... until Fri 4 AM"), never as an evening clock time and never
+//      with "and the treatment is dry" beside it: by then it is. Only later
+//      than the hold the rules ask for, never earlier. A water-in whose run
+//      does not fit after that 4 AM keeps the hold's own end (morningHold).
+//
 //   E. (labelFirst only) a water-in whose window the LABEL writes, a
 //      same-day rule (Dylox, water_in_same_day) or a label_window, counts
 //      from the application and never follows a hold (owner 2026-10-24:
@@ -116,7 +122,7 @@
 const { resolveApplicationRate, normalizeRuntimeInputs, OWNER_MINUTES_PER_QUARTER_INCH } = require('@waves/irrigation-runtime');
 // ET wall-clock extraction lives in the one shared module; only the deadline
 // rounding below is specific to this writer.
-const { etParts, etDateString, parseETDateTime } = require('../../utils/datetime-et');
+const { etParts, etDateString, parseETDateTime, addETDays } = require('../../utils/datetime-et');
 
 const HOUR_MS = 3600000;
 // Latest ET wall time a same-day water-in deadline may print ("11 PM tonight"),
@@ -177,6 +183,10 @@ function toDate(value) {
 // Whole-hour rounding on the absolute clock. Every US zone offset is a whole
 // number of hours, so an absolute hour boundary is a wall-clock hour boundary
 // on both sides of a DST change.
+// M: the hour watering starts again after a hold, and the latest start the text
+// recommends: a run is judged to fit from that latest start.
+const MORNING_START = '04:00';
+const MORNING_LATEST_START = '06:00';
 function ceilToHour(date) {
   return new Date(Math.ceil(date.getTime() / HOUR_MS) * HOUR_MS);
 }
@@ -408,7 +418,7 @@ function lateCloseInstruction() {
  * @param {Date|string|null} input.completedAt
  * (Times are always America/New_York; see utils/datetime-et.js.)
  * @param {object|null} [input.runtime] { runMinutes, wateringDays, headTypes,
- *                                    explicitInchesPerWeek, unconfirmed }
+ *                                    explicitInchesPerWeek, zones, unconfirmed }
  * @returns {object}
  */
 // The water-in deadline, or null when no honest one exists.
@@ -457,6 +467,8 @@ function applyWaterIn(out, { waterIns, runtime, plainWhenNoSetup, at, holdEnd, t
     : waterInDeadline(at, waterIns, Math.min(...waterIns.map((r) => finitePositive(r.water_in_by_hours, 24))), holdEnd, { timedEnd });
   if (!by) return null;
   out.minutes = detail.minutes;
+  const allZones = allZonesMinutes(detail.minutes, runtime);
+  if (allZones) out.allZonesMinutes = allZones;
   out.waterInInches = inches;
   out.waterInBy = by.toISOString();
   out.waterInByLabel = formatWhen(by, at);
@@ -585,6 +597,53 @@ function withNoClaim(out, reason, products = [], parts = {}) {
   return out;
 }
 
+// Minutes one run takes: a visit that prints both head types needs at least one
+// zone of each, back to back (0 when the instruction prints no minutes).
+function runMinutes(minutes) {
+  const { measured, spray, rotor } = minutes || {};
+  return Math.max(finitePositive(measured, 0), finitePositive(spray, 0) + finitePositive(rotor, 0));
+}
+
+// Minutes every zone takes in turn, when the zone count is on file (else 0).
+function allZonesMinutes(minutes, runtime) {
+  const { measured, spray, rotor } = minutes || {};
+  return finitePositive(runtime && runtime.zones, 0) * Math.max(finitePositive(measured, 0), finitePositive(spray, 0), finitePositive(rotor, 0));
+}
+
+// When a morning's run is done: one zone may start as late as 6 AM, and every
+// zone on file starts at 4 AM. The text's morning (lawn-watering-short-text.js) reads it too.
+function morningRunEndMs(day, instruction) {
+  const at = (time) => parseETDateTime(`${day}T${time}`).getTime();
+  return Math.max(
+    at(MORNING_LATEST_START) + runMinutes(instruction.minutes) * 60000,
+    at(MORNING_START) + finitePositive(instruction.allZonesMinutes, 0) * 60000,
+  );
+}
+
+// M. The hold as printed: it ends at the first 4 AM at or after its own end,
+// with no drying condition. When a water-in's run would not fit between that
+// morning and its deadline, the hold's own end stays; the drying condition
+// stays with it only when the clock time alone does not cover drying.
+function morningHold(hold, at, { short, long, out }) {
+  if (!hold) return null;
+  const end = hold.effectiveEnd;
+  let day = end;
+  let start = parseETDateTime(`${etDateString(day)}T${MORNING_START}`);
+  if (start.getTime() < end.getTime()) {
+    day = addETDays(end, 1);
+    start = parseETDateTime(`${etDateString(day)}T${MORNING_START}`);
+  }
+  const fits = (!short || morningRunEndMs(etDateString(day), out) <= Date.parse(out.waterInBy))
+    && (!long || start.getTime() < long.by.getTime());
+  // Rain counts from a recorded end only, never from the drying allowance.
+  const ownEnd = hold.timedEnd && hold.timedEnd.getTime() === end.getTime() ? end : null;
+  // A run due the day of the visit cannot wait for a morning: it still waits for the treatment to dry.
+  const sameDay = !!short && etDateString(new Date(out.waterInBy)) === etDateString(at);
+  if (fits && !sameDay) return { timedEnd: start, effectiveEnd: start, waitsForDry: false, ownEnd };
+  const dryByThen = !sameDay && !!hold.timedEnd && hold.timedEnd.getTime() - at.getTime() >= DRY_HOLD_FLOOR_HOURS * HOUR_MS;
+  return { ...hold, waitsForDry: hold.waitsForDry && !dryByThen };
+}
+
 // B. Until-dry + timed hold is ONE hold that keeps both conditions: the clock
 // time, and not before the treatment has dried (never a number beside
 // dry/dried). Fills the hold fields of `out` and returns the label the hold
@@ -597,6 +656,8 @@ function applyHold(out, hold, at) {
   }
   out.holdUntil = hold.timedEnd.toISOString();
   out.holdUntilLabel = formatWhen(hold.timedEnd, at);
+  // Rain counts from the hold's own end, not from the 4 AM printed for it (lawn-watering-forecast.js).
+  if (hold.ownEnd && hold.ownEnd.getTime() < hold.timedEnd.getTime()) out.holdEndsAt = hold.ownEnd.toISOString();
   // The plan overlay ("Not before …:") keeps the drying condition too, or
   // the plan card would release a run at the clock time on a wet treatment.
   out.holdUntilPlanLabel = hold.waitsForDry ? `${out.holdUntilLabel} and ${DRY_PLAN_LABEL}` : out.holdUntilLabel;
@@ -830,10 +891,11 @@ function buildWateringInstruction({ rules, completedAt, runtime = null, plainWhe
   if (decided.noClaim) {
     return withNoClaim(out, decided.noClaim, decided.products, { holdProducts: decided.holdProducts, waterInProducts: decided.waterInProducts });
   }
-  const { hold, short } = decided;
+  const { short } = decided;
   const long = longs.length ? longWaterIn(longs, at) : null;
   // A long water-in due inside the hold cannot be followed. Gate off: as before.
-  if (labelFirst && longInsideHold(long, hold)) return longClash(out, { list, resolved, holds, longs });
+  if (labelFirst && longInsideHold(long, decided.hold)) return longClash(out, { list, resolved, holds, longs });
+  const hold = morningHold(decided.hold, at, { short, long, out });
   Object.assign(out, yieldedField({ list, resolved, yielded, waterIns }));
   out.ruleSource = ruleSourceOf([...holds, ...waterIns, ...longs]);
   if (long && !short) applyLongOnly(out, long);
@@ -906,5 +968,5 @@ module.exports = {
   isValidMowHold,
   GENERIC_MINUTES_PER_QUARTER_INCH,
   LONG_WINDOW_HOURS,
-  _private: { ceilToHour, floorToHour, formatWhen, WEEKDAYS, minutesFor, deadlineAfter, buildMowHold },
+  _private: { ceilToHour, floorToHour, formatWhen, WEEKDAYS, minutesFor, morningRunEndMs, deadlineAfter, buildMowHold, MORNING_START, MORNING_LATEST_START },
 };
