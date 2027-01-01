@@ -28,7 +28,7 @@ describe('constants', () => {
     expect(protocol.includes(SOD_SWAP_BAG.name)).toBe(true);
     // The 2027 October note states the same 2.5 lb / 0.60 lb N figures.
     expect(protocol.includes(`${SOD_SWAP_BAG.name} at ${SOD_SWAP_BAG.lbPer1000} lb per 1,000 sq ft (${SOD_SWAP_BAG.lbN.toFixed(2)} lb N)`)).toBe(true);
-    expect(SOD_SWAP_BAG).toEqual({ name: 'LESCO 24-0-11 with PolyPlus OPTI', lbPer1000: 2.5, lbN: 0.6 });
+    expect(SOD_SWAP_BAG).toEqual({ name: 'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag', lbPer1000: 2.5, lbN: 0.6 });
   });
 });
 

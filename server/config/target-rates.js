@@ -92,7 +92,8 @@ const T_STORM = { ...HOME_LAWN, note: 'Wait 14 days before spraying it again, at
 
 // Seventeen products that had no label rate here (owner 2026-12-28), each read from its own label.
 const FEED = { ...LAWN, unit: 'lb' };
-const POLYPLUS = each(['Lawn'], [2.1, 3.1, 4.17], { ...FEED, start: 'Low', highNote: 'This is 1 lb of nitrogen, the most at one time.', note: 'Water it in soon after.' });
+const POLYPLUS_BAG = { ...FEED, start: 'Low', highNote: 'This is 1 lb of nitrogen, the most at one time.', note: 'Water it in soon after.' };
+const POLYPLUS = each(['Lawn'], [2.1, 3.1, 4.17], POLYPLUS_BAG);
 const HERITAGE_G = 'At most 37 lb per 1,000 sq ft a year.';
 // 0.43% prodiamine (EPA 10404-89), the St. Augustine footnote: 175 to 233 lb an acre first, 349 a calendar year.
 const PREVENT = 'Before the weeds come up only. It needs 1/2 inch of water within 14 days.';
@@ -258,6 +259,8 @@ module.exports = {
   'LESCO Stonewall 0.43% 15-0-15 50% PolyPlus OPTI45 Pre-Emergent Plus Fertilizer': STONEWALL_43,
   'LESCO Stonewall 0.37% 18-0-10': STONEWALL_37,
   'LESCO 24-0-11 with PolyPlus OPTI': POLYPLUS,
+  // The same nitrogen, and the same printed setting for 1 lb of it (4.16 lb).
+  'LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag': each(['Lawn'], [2.1, 3.1, 4.16], POLYPLUS_BAG),
   // EPA 101563-365: 9 to 14.5 fl oz an acre, twice a year.
   'Xonerate 2SC Herbicide': [
     ...each(['Annual bluegrass (Poa annua)', 'Annual broadleaf weeds'], [0.207, 0.27, 0.332], { ...XONERATE, note: `Spray it again in 14 to 21 days. ${TWICE}` }),
