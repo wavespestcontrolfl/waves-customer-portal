@@ -137,6 +137,12 @@ postgres('the Invoices page of a technician who handles billing', () => {
     mockStore.mockReset().mockResolvedValue({});
     const through = (channel, ok) => async (input) => {
       const before = sent.length;
+      // A receipt's text asks its sender just before it is handed over, in place of the handoff.
+      if (!input.withProviderHandoff) {
+        const check = await input.preProviderCheck({ channel });
+        if (check.ok) sent.push(channel);
+        return check.ok ? ok : { sent: false, blocked: true, reason: check.reason };
+      }
       const handed = await input.withProviderHandoff(async (_dispatch, lastCheck) => { if (typeof lastCheck === 'function') await lastCheck(); sent.push(channel); return ok; });
       return sent.length > before ? ok : { sent: false, blocked: true, reason: 'refused at the handoff', ...handed };
     };
@@ -477,6 +483,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
     spy.mockRestore();
     expect(sent).toEqual(['email']);
     expect((await row('invoices', late.id)).receipt_sent_at).toBeNull();
+    const unchanged = await bill(me.id, paid);
+    expect((await call('POST', `/invoices/${unchanged.id}/send-receipt`, { via: 'both' })).body).toMatchObject({ email: { ok: true }, sms: { ok: true } });
+    expect(sent.splice(1)).toEqual(['email', 'text']);
     // By both ways: one that changes after the first message stops the second.
     const both = await bill(me.id, paid);
     mockEmail.mockImplementationOnce(async (input) => {
