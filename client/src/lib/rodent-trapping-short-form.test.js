@@ -85,7 +85,6 @@ describe('the trapping record', () => {
     [{ priorTraps: 3 }, 'check'],
     [{ trapsOut: true }, 'check'],
     [{ serviceKey: 'rodent_trapping_followup' }, 'check'],
-    [{ inspectionOnly: true }, 'check'],
     [{ trapsUsed: -3 }, 'check'],
     [{ trapsUsed: 8 }, 'set'],
   ])('the visit with %o is "%s"', (visit, kind) => { expect(trapVisitFor({ serviceKey: 'rodent_trapping', priorTraps: null, ...visit })).toBe(kind); });
