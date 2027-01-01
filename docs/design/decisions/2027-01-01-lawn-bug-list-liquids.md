@@ -16,6 +16,8 @@ Off the lawn plan: Tetrino, Suprado, Topchoice, Advion Insect Granule and Dylox 
 
 Shown Arena at 0.29 oz per 1,000 sq ft for grubs and the old and new customer lines: "Yeah, reading is fine. Wording is fine. Whatever you want." ("reading" is dictation for the rate.)
 
+**Fire ant mounds are in the lawn plan, at no added price.** Asked if they are free with the plan, with the customer line "We treat the fire ant mounds we find at your visit.", he said: "I mean, there's very few fire ant hills we see, so I just think it needs to be, included, I guess." The lawn outline's three chinch bug answers now end with that line, in place of "Fire ant control is an add-on, on request."
+
 **Limits**
 
 - Dylox 420 SL: 6.9 fl oz per 1,000 sq ft in 2 gal, watered in the same day, 25 ft from water, 7 days apart. Our rule is two a year (the label allows three), and one a year on chinch bugs (the label's yearly total for surface feeders). Never through a hose-end sprayer.

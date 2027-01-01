@@ -249,7 +249,7 @@ const FAQ_ROWS = Object.freeze([
   },
   {
     q: "Are chinch bugs and other lawn insects included?",
-    a: "Yes. In round 4, we scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request.",
+    a: "Yes. In round 4, we scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. We treat the fire ant mounds we find at your visit.",
     links: [
       {
         label: "Southern chinch bug",
@@ -262,8 +262,8 @@ const FAQ_ROWS = Object.freeze([
         source: "Waves blog"
       }
     ],
-    aMonths: "Yes. In May, we scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request.",
-    aUnknown: "Yes. We scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request."
+    aMonths: "Yes. In May, we scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. We treat the fire ant mounds we find at your visit.",
+    aUnknown: "Yes. We scout and record the target and current observations. Insect treatment is only as needed, where we find live insects. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. We treat the fire ant mounds we find at your visit."
   },
   {
     q: "What about fungus and mushrooms?",

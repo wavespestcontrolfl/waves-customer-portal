@@ -9,7 +9,8 @@
  * ONE source for "what was this spot for": the trouble-area type (lawn-trouble-areas.js troubleTypeFor, confirmed by the server's
  * staged sets) decides, and the target follows it. A target is stored only when it agrees with that type:
  *   chinch      the row is a chinch rung the server confirms (Arena or Dylox 420 SL, which are for grubs too, when the chinch entry
- *               opened it): the target is "Southern chinch bugs" with no tap.
+ *               opened it): the target is "Southern chinch bugs" with no tap. A row sent for "White grubs" is no chinch find, whatever card
+ *               opened it (the sheet's "on grubs" switch).
  *   take_all    the month's take-all fungicide: only the optional "Take-all root rot" (the program treats mapped take-all
  *               areas preventively, so this module never sets it on its own).
  *   fungus      a fungicide row: any fungicide target of the vocabulary except take-all.
@@ -26,6 +27,7 @@ const { TARGET_CLASS_BY_NAME, FAMILY } = require('../config/lawn-expectations');
 
 const CHINCH_TARGET = 'Southern chinch bugs';
 const TAKE_ALL_TARGET = 'Take-all root rot';
+const GRUB_TARGET = 'White grubs';
 
 // The vocabulary names of one family that a spot row of that catalog category may carry.
 const namesOf = (family) => Object.entries(TARGET_CLASS_BY_NAME).filter(([, cls]) => cls && cls.family === family).map(([name]) => name);
@@ -96,10 +98,12 @@ function verdictsFor({ candidates, product, sets, found, verdict }) {
   for (const row of candidates) {
     const id = lowerId(row.productId);
     const category = product(row).category;
+    const requested = ownTags(row).find((tag) => typeof tag === 'string');
+    const chinchFind = requested !== GRUB_TARGET && (row.targetFind === 'chinch' || found.has(id));
     const type = !sets ? null : troubleTypeFor({
-      category, hint: row.troubleType || (row.targetFind === 'chinch' || found.has(id) ? 'chinch' : null), takeAll: sets.takeAll.has(id), chinch: sets.chinch.has(id), chinchOnly: sets.chinchOnly.has(id),
+      category, hint: row.troubleType || (chinchFind ? 'chinch' : null), takeAll: sets.takeAll.has(id), chinch: sets.chinch.has(id), chinchOnly: sets.chinchOnly.has(id),
     });
-    verdict.set(id, targetsFor({ category, type, requested: ownTags(row).find((tag) => typeof tag === 'string') }));
+    verdict.set(id, targetsFor({ category, type, requested }));
   }
 }
 
@@ -139,6 +143,7 @@ async function resolveForCompletion({ rows, lawnFast, catalog, canonicalId, infe
 module.exports = {
   CHINCH_TARGET,
   TAKE_ALL_TARGET,
+  GRUB_TARGET,
   FUNGICIDE_NAMES,
   INSECTICIDE_NAMES,
   typeOfTarget,

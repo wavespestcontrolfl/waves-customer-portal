@@ -3433,6 +3433,37 @@ describe('suggested from this lawn', () => {
     expect(completeCalls()[0].body.products.filter((p) => p.productId === P_ARENA)).toHaveLength(1);
   });
 
+  describe('Arena from the chinch bug card, then the grub switch', () => {
+    const targets = { v: 1, fungicide: [], insecticide: ['White grubs', 'Southern chinch bugs'] };
+    const grubItem = { ...ARENA_ITEM, applicationMethod: 'spot_treatment', ratePer1000: 0.22, rateUnit: 'oz', grubRatePer1000: 0.29 };
+    const sendAfter = async (steps) => {
+      answer([{ ...CARDS.chinch(), items: [grubItem] }]);
+      await open(guideContext({ lawnReportTies: true, spotTargets: targets }));
+      await analyze();
+      await suggested();
+      const found = () => fireEvent.click(within(cardGroup('Insects: check for chinch bugs')).getByRole('button', { name: 'Found at the edge. Add it' }));
+      const grubs = () => { fireEvent.click(screen.getByRole('tab', { name: /^Insecticide/ })); fireEvent.click(screen.getByRole('switch', { name: 'Arena on grubs' })); };
+      steps({ found, grubs });
+      typeAmount('Arena 50 WDG', '2');
+      await waitFor(() => expect(completeButton().disabled).toBe(false));
+      await submit();
+      return { sent: completeCalls()[0].body.products.find((p) => p.productId === P_ARENA), card: sentGuide().cards.find((c) => c.kind === 'chinch') };
+    };
+
+    test('on grubs it is sent for white grubs, with no chinch bug find left behind', async () => {
+      const { sent, card } = await sendAfter(({ found, grubs }) => { found(); grubs(); });
+      expect(sent.targets).toEqual(['White grubs']);
+      expect(sent).not.toHaveProperty('targetFind');
+      expect(card.taken).toBe(false);
+    });
+
+    test('switched back, it is the chinch bug find again', async () => {
+      const { sent, card } = await sendAfter(({ found, grubs }) => { found(); grubs(); grubs(); });
+      expect(sent).toMatchObject({ targets: [], targetFind: 'chinch' });
+      expect(card).toMatchObject({ checked: 'found', taken: true, productIds: [P_ARENA] });
+    });
+  });
+
   test('the dry-spot card adds the wetting agent with one tap; no check, no dismiss', async () => {
     answer([CARDS.dry_spots()]);
     await open();

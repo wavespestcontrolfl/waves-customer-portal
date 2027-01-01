@@ -1194,7 +1194,7 @@ export function useProductRows(ctx, catalog, initialDraft = null) {
     touched.current.add(String(product.id).toLowerCase());
     setRows((prev) => (prev.some((row) => row.productId === product.id)
       // Picked before the photo card's check was answered: the answer is that card's.
-      ? prev.map((row) => (guided && row.productId === product.id ? { ...row, guided } : row))
+      ? prev.map((row) => (guided && row.productId === product.id ? { ...row, guided, ...(guided === 'chinch' && { forGrubs: false }) } : row))
       : [...prev, asPicked(productRow(product, { added: true, planned, guided, spotRules, visitId }), ctx.finished)]));
   }, [setRows, spotRules, visitId, ctx.finished]);
   const removeRow = useCallback((productId) => {
@@ -1383,11 +1383,10 @@ function guideRecordCards({ guideCards, guideChecks, rows, on, ctx }) {
   const cards = (guideCards || []).map((card) => guideRecordCard(card, { checks: guideChecks, on }));
   // The row the chinch card opened: a product that is merely on the sheet is no find.
   const standing = ctx.treatmentGuide && ctx.lawnReportTies
-    ? (rows.find((row) => row.guided === 'chinch') || null)
+    ? (rows.find((row) => row.guided === 'chinch' && !row.forGrubs) || null)
     : null;
   if (!standing) return guideCards ? cards : null;
-  const own = cards.find((card) => card.kind === 'chinch');
-  const chinch = { kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: own ? own.productIds : [String(standing.productId).toLowerCase()] };
+  const chinch = { kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: [String(standing.productId).toLowerCase()] };
   return [...cards.filter((card) => card.kind !== 'chinch'), chinch];
 }
 
@@ -1439,7 +1438,9 @@ function completionBody({ newSod = null, form, rows, ctx, assessmentId, gaugeHei
       productName: String(item.name || '').trim().slice(0, 180),
     }))
     .filter((item) => item.productName && UUID_RE.test(item.productId));
-  const recordCards = guideRecordCards({ guideCards, guideChecks, rows, on, ctx });
+  // A product switched to grubs is no chinch bug find.
+  const onForCards = new Set([...on].filter((id) => !rows.some((row) => row.forGrubs && sameId(row.productId, id))));
+  const recordCards = guideRecordCards({ guideCards, guideChecks, rows, on: onForCards, ctx });
   return {
     visitOutcome: 'completed',
     // The context's service object, every key, nulls included.
