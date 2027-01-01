@@ -1725,8 +1725,9 @@ function pricePestControl(property, options = {}) {
     ...poolCageMeta.warnings,
     ...maxFootprintGuard.warnings,
   ]);
+  // The size step reads the garage and covered porches too when the county gave them; everything else stays on the footprint.
   const footprintAdj = pestFootprintAdjustment(
-    footprint,
+    [property.pestGroundSqFt, footprint].find(Boolean),
     effectivePestFootprintBrackets(PEST.footprintBrackets, useLargeHomeBrackets).map(b => [b.sqft, b.adj]),
     options.legacyPestAboveTable === true
   );
@@ -1871,7 +1872,7 @@ function pricePestControl(property, options = {}) {
     margin: Math.round(margin * 1000) / 1000,
     marginFloorOk: margin >= GLOBAL.MARGIN_FLOOR,
     initialFee: PEST.initialFee,
-    footprintUsed: footprint,
+    footprintUsed: footprint, pestGroundSqFt: property.pestGroundSqFt,
     footprintSource: footprintResolution.source,
     footprintWasDefaulted: footprintResolution.wasDefaulted,
     requiresManualReview,
