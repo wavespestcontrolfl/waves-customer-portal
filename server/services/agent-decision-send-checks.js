@@ -36,9 +36,11 @@ function bodyIsStaffEdited(storedDraft, outgoingBody) {
 // sms_log row's body (verifyAgentDecisionForSend's own select, joined at
 // query time); input_snapshot's `sms.body` is the same text stashed at
 // draft time and covers a decision the caller selected without that join.
+// A draft that answers several texts at once (sms-settled-texts.js) is linked to the last one: its words are the snapshot's.
 function resolveInboundMessage(decision) {
-  if (typeof decision?.inbound_message === 'string' && decision.inbound_message) return decision.inbound_message;
-  const fromSnapshot = parseInputSnapshot(decision?.input_snapshot)?.sms?.body;
+  const sms = parseInputSnapshot(decision?.input_snapshot)?.sms;
+  if (!sms?.joined_sms_log_ids?.length && typeof decision?.inbound_message === 'string' && decision.inbound_message) return decision.inbound_message;
+  const fromSnapshot = sms?.body;
   return typeof fromSnapshot === 'string' ? fromSnapshot : null;
 }
 

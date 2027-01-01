@@ -1472,7 +1472,7 @@ router.post('/sms', async (req, res) => {
     });
 
     if (Body && !smsReaction && !staffSender) {
-      void require('../services/estimate-conversion-agent').processInboundSms({
+      void require('../services/sms-settled-texts').suggestWhenSettled({
         customer,
         from: From,
         to: To,
