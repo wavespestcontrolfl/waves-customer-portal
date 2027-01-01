@@ -13,6 +13,8 @@ jest.mock('../models/db', () => {
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
 jest.setTimeout(60000);
+// The quote made before 2026-12-29 was worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 const SKIP = !process.env.DATABASE_URL;
 const CHEMICAL = { key: 'bed_bug_treatment', name: 'Bed Bug Treatment Service' };
 const HEAT = { key: 'bed_bug_heat_treatment', name: 'Bed Bug Heat Treatment Service' };

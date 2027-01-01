@@ -11,6 +11,8 @@ const {
 const { generateEstimate } = require('../services/pricing-engine/estimate-engine');
 const { mapV1ToLegacyShape } = require('../services/pricing-engine/v1-legacy-mapper');
 const { translateV2CallToV1Input } = require('../routes/property-lookup-v2');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 // Rows the deprecated client engine (client/src/lib/estimateEngine.js calculateEstimate) wrote before the bottle swap, frozen from
 // main (a68674a9eb: Talak at $41.57 / 96 oz on both bifenthrin keys, the full trench volume) for a 2,400 sq ft one-story home on a

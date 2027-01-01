@@ -15,7 +15,7 @@ Single source of truth for what this engine prices, how, and with what constants
 | Constant | Value | Purpose |
 |---|---|---|
 | `LABOR_RATE` | $35.00/hr | Loaded wages + benefits + WC + vehicle + insurance |
-| `DRIVE_TIME` | 20 min | Per-visit drive allowance baked into labor cost |
+| `DRIVE_TIME` | 12 min | Per-visit drive allowance baked into labor cost |
 | `ADMIN_ANNUAL` | $51 | Per-service/yr admin overhead (billing, scheduling, CRM) |
 | `MARGIN_FLOOR` | 35% | Margin REPORTING threshold for recurring lines (enforcement removed 2026-07-17 — owner ruling "forget all floors"; lawn enforced it again from 2026-10-26 until the owner removed it on 2026-11-02, "remove this") |
 | `MARGIN_TARGET_TS` | 40% | Tree & Shrub admin-inclusive margin target (45% until the 2026-10-21 owner audit; DB-authoritative via `global_margin_target_ts`); `(annualDirectCost + ADMIN_ANNUAL) / (1 − target)` |
@@ -216,6 +216,8 @@ Retired 2026-12-28 (#11653): all six area add-ons are off new sales (`REMOVED_SE
 
 **Formula:** `cost = material at the tier's top area + labor + drive + $8 admin`; `price = cost / (1 − 0.60)`, rounded up to a price ending in 9. **The knobs are DB-authoritative (Codex round 9):** the target margin, the admin charge and, per add-on, the material cost per 1,000 sq ft, the setup minutes, the minutes per 1,000 sq ft and the area tiers live in `pricing_config` key `area_addon_pricing` (category `one_time`, seeded by migration `20261010110000` with the values in `constants.js AREA_ADDONS`, which stay the code defaults). `db-bridge` rebases `AREA_ADDONS` onto the frozen defaults (`AREA_ADDON_PRICING_DEFAULTS`) on every sync and applies the row only when the WHOLE row passes `normalizeAreaAddOnPricingConfig` (`area-addon-config.js`: margin 0.25 to 0.85, admin 0 to 100, material 0 to 200, setup 0 to 240, minutes 0 to 120, 1 to 6 whole ascending tiers of 100 to 100,000 sq ft; plain JSON numbers only); a malformed row leaves the code defaults and logs, a deleted row restores them. The admin PUT refuses the same and also any label-bound field. `maxPerYear`, `minDaysApart`, `requiresGrassTrack`, `limitProduct`, `serviceKey`, `name`, `category` and `areaLabel` stay in code and no row reaches them. **Replay:** every priced line stamps `pricingKnobs` (the margin, admin, the loaded labor rate and the drive minutes from `global_labor_rate` / `global_drive_time` (Codex round 11), and its own cost knobs and tiers) and the mapped row keeps them (stripped at the public boundary); `estimate-area-addon-knob-replay.js` returns them for the public replay and the server recompute (`areaAddOnPricingKnobs`, a server-owned input a posted copy cannot set), and a stored add-on row with no stamp replays the code defaults (the labor rate and the drive minutes, which were never in the defaults, replay as current at replay), so editing the row or either global never re-prices a stamped sent estimate. Which add-on carries the group's one drive and one admin charge is not stamped: it follows the list being priced, so a revise that removes the carrier moves them to the next add-on. The 60% target is therefore the lowest margin in each tier. **One visit pays its overhead once** (Codex round 7): the 20-minute drive (own visit only) and the $8 booking-and-invoicing cost (`AREA_ADDONS.adminPerJob`, the cost of ONE job) ride on the FIRST priced add-on of the group, which says so with `carriesVisitDrive` and `carriesJobAdmin`. On an own visit the first priced add-on carries both; on a same visit it carries the admin only (the host's price does not include the add-on work's admin); every other add-on prices with neither. A custom-quote add-on never carries them. No recurring-customer perk and no WaveGuard percentage (`discountable: false`). The `price_range_min` / `price_range_max` on the six catalog rows (frozen migration `20261008200000`) are display metadata for the services catalog, not the price: the estimate price comes from this table only.
 
+The own-visit carrier prices below are at 20 minutes of driving. At today's 12 (owner 2027-01-01) each is $10 less, or $20 less for bed weeds at 3,500 and fire ant at 8,000 sq ft.
+
 Price table, "carrier" = the first priced add-on of the group, "other" = every further add-on on that visit:
 
 | Key | Product basis | Area tiers (sq ft) | Own visit, carrier | Own visit, other | Same visit, carrier | Same visit, other | Yearly limit (see below) |
@@ -380,12 +382,12 @@ add-on cost formula is the floor under each price; it is not evaluated at quote 
 
     floor = ((on-site min + drive min) x $35/h / 60 + material + $8 admin) / 0.40,
             rounded UP to the next price ending in 9
-            (drive = GLOBAL.DRIVE_TIME 20 min; admin = AREA_ADDONS.adminPerJob $8)
+            (drive = GLOBAL.DRIVE_TIME 12 min; admin = AREA_ADDONS.adminPerJob $8)
 
 | Tier | On site | Material | Floor -> price |
 |---|---:|---:|---:|
-| `reachable` | 45 min | $12 | (45 + 20) min: $37.92 + $12 + $8 = $57.92 / 0.40 = $144.79 -> $149 -> **$199** |
-| `attic` | 90 min | $15 | (90 + 20) min: $64.17 + $15 + $8 = $87.17 / 0.40 = $217.92 -> $219 -> **$299** |
+| `reachable` | 45 min | $12 | (45 + 12) min: $33.25 + $12 + $8 = $53.25 / 0.40 = $133.13 -> $139 -> **$199** |
+| `attic` | 90 min | $15 | (90 + 12) min: $59.50 + $15 + $8 = $82.50 / 0.40 = $206.25 -> $209 -> **$299** |
 
 **Dead Rodent Removal & Sanitation** (owner 2026-12-24; line key `rodent_dead_animal_sanitation`, same gate and pricer):
 `deadAnimalRemoval: { tier, sanitation: 'light' }` sells the removal plus a light sanitation as ONE line: `reachable`
