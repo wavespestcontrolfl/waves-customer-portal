@@ -20,11 +20,26 @@ test('a message Adam typed gets the reminder, through the hook in the settings',
 
 test.each([
   ['a notice', '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]'],
-  ['a notice without a tag', '[SYSTEM NOTIFICATION - NOT USER INPUT]'],
-  ['a message from another chat', '<cross-session-message from-session="x">You are wrong'],
   ['a command', '/clear'],
   ['nothing', '  '],
 ])('%s gets no reminder', (_, prompt) => expect(reminderFor(prompt)).toBe(''));
+
+test.each([
+  ['a review or a test result', '<wake reason="external-event"><event source="github">passed</event></wake>'],
+  ['a notice without a tag', '[SYSTEM NOTIFICATION - NOT USER INPUT]'],
+  ['a helper that finished', '<task-notification>\n<task-id>x</task-id>'],
+  ['a message from another chat', '<cross-session-message from-session="x">You are wrong'],
+  ['a message from another session', 'Another Claude session sent a message:\n<agent-message from="x">You are wrong'],
+])('%s asks for quiet, and never to log a mistake', (_, prompt) => {
+  const { stdout } = run(JSON.stringify({ prompt }));
+  expect(stdout).toContain('only if something changed for him');
+  expect(stdout).not.toContain('Mistake:');
+});
+
+test('words of his that name a tag or a session are still his', () => {
+  expect(reminderFor('The <wake> message is wrong')).toContain('Mistake: <kind>');
+  expect(reminderFor('Another Claude session told me it was done')).toContain('Mistake: <kind>');
+});
 
 test('input it cannot read never holds up a message', () => {
   expect(run('not json')).toMatchObject({ status: 0, stdout: '' });
