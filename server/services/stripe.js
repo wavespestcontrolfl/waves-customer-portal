@@ -364,7 +364,7 @@ function savedCardChargeNeedsReconciliation(err) {
 
 function savedCardChargeSuppressesAlternateCollection(err) {
   return savedCardChargeNeedsReconciliation(err) || err?.code === 'STRIPE_CHARGE_IN_PROGRESS'
-    || err?.code === 'DEPOSIT_RECONCILIATION_REQUIRED';
+    || err?.code === 'DEPOSIT_RECONCILIATION_REQUIRED' || err?.code === 'ACTIVE_PAYMENT_PLAN';
 }
 
 function shouldTreatSavedCardFailureAsAmbiguous({ chargeSubmitted, error }) {

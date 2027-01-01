@@ -15337,6 +15337,7 @@ async function completeScheduledService(completionInput, packetContext = null, l
     // the owner confirms the copy. The autopay_ entry point routes it
     // through the GATE_AUTOPAY_CUSTOMER_SMS rollout gate like every other
     // automated-charge customer text.
+    payUrl = await require('../services/collections/collection-hold').payLinkUnlessOnPlan(invoice, payUrl);
     // Collections dispute hold: the customer was told on a collections call
     // that all billing follow-up is on hold, so NO completion-time text carries
     // the pay link — the decline notice below and the completion/report SMS
