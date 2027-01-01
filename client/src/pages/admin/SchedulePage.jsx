@@ -59,8 +59,6 @@ import { isCanonicallyMarkedProvenance } from '@pricing-regime-marker';
 //   - ProtocolPanel         — surface the appropriate service protocol
 //                             (lawn / pest / tree-shrub / mosquito) for
 //                             the tech on-site
-//   - MONTH_NAMES, PRODUCT_DESCRIPTIONS, TRACK_SAFETY_RULES,
-//     stripLegacyBoilerplate (consumed by ProtocolReferenceTabV2)
 //
 // Endpoints these helpers are wired against:
 //   GET   /admin/schedule/services?date=…
@@ -182,7 +180,7 @@ import {
   reviewPreviewSubmitVerdict,
   reviewScheduledForOf,
 } from "../../lib/completion-review-timing";
-import { RECONCILE_LABELS, SEND_AS_IS_LABELS } from "../../lib/completionQuestionLabels";
+import { RECONCILE_LABELS, SEND_AS_IS_LABELS, completionReconcilePrompt, completionReportRulesPrompt } from "../../lib/completionQuestionLabels";
 import { completionInvoicePrediction, isCallbackVisit } from "../../lib/completion-invoice-prediction";
 import { FullFormNotBilledNote } from "../../components/schedule/InspectionNotBilledNote";
 import { sprayEvidence, sprayProductFromSelection } from "../../lib/spray-evidence";
@@ -271,7 +269,7 @@ import {
   getCompletionDraft,
   putCompletionDraft,
 } from "../../lib/completion-resume-store";
-import trackSafetyRules from "../../../../shared/lawn-track-safety-rules.json";
+import { stripLegacyBoilerplate } from "../../lib/protocol-reference-text";
 import termiteTreatmentMethods from "../../../../shared/termite-treatment-methods.json";
 import AREA_SCOPES from "../../../../shared/treatment-area-scopes.json";
 import legacyCompletionAreas from "../../../../shared/legacy-completion-areas.json";
@@ -315,7 +313,7 @@ import {
   describeCardRequestResult,
   canSendCardRequest,
 } from "../../components/schedule/cardLinkStatus";
-import { shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
+import { createCompletionIdempotencyKey, shouldResetCompletionIdempotencyKey } from "../../lib/completion-idempotency";
 import { completionInvoiceFields } from "../../lib/completion-invoice-fields";
 import { derivePanelSkipCardState } from "../../lib/fast-complete-wrap-up";
 import { SkipCardChargeSlot } from "../../components/tech/FastCompleteWrapUp";
@@ -865,27 +863,6 @@ const SKIP_REASONS = [
 
 /* ── Helpers ──────────────────────────────────────────── */
 
-// Strips legacy boilerplate from historical imported appointment notes.
-function stripLegacyBoilerplate(notes) {
-  if (!notes) return "";
-  return notes
-    .replace(/\*{3}\s*Please make changes.*?(?:\*{3}|$)/gis, "")
-    .replace(
-      /Please make changes to this appointment in the [\s\S]*?next sync\./gi,
-      "",
-    )
-    .replace(/New customer\s*[-\u2013\u2014]\s*first visit/gi, "")
-    .replace(/New customer\s*[-\u2013\u2014]\s*first time/gi, "")
-    .replace(/First[-\s]time customer/gi, "")
-    .replace(/Booked online/gi, "")
-    .replace(/Any changes made here will be overwritten.*$/gim, "")
-    .replace(/\|\s*$/g, "")
-    .replace(/^\s*\|/g, "")
-    .replace(/\n{3,}/g, "\n\n")
-    .replace(/\s{2,}/g, " ")
-    .trim();
-}
-
 function adminFetch(path, options = {}) {
   return fetch(`${API_BASE}${path}`, {
     headers: {
@@ -1135,14 +1112,6 @@ function lawnDerivedTotal(product, areaSqft) {
   return derivedTotalAmount(product.rate, areaSqft);
 }
 
-export function createCompletionIdempotencyKey(serviceId) {
-  const randomPart =
-    window.crypto?.randomUUID?.() ||
-    `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-  return `complete_${serviceId}_${randomPart}`;
-}
-
-
 // completion_side_effects_running means the completion COMMITTED (the claim
 // only returns it for an attempt that already has a service_record) and the
 // server is still running its post-commit side effects — usually the
@@ -1195,20 +1164,6 @@ export function completionStatusPlan(status) {
   return "wait";
 }
 
-// The completion route's pre-submit reconciliation 409 (code
-// 'report_reconcile'): the server packs the human-readable contradictions into
-// the error string because adminFetch surfaces only message + code. Returns
-// the confirm() text, or null for any other error so the generic handler keeps
-// it. The 409 deliberately does NOT reset the idempotency key
-// (shouldResetCompletionIdempotencyKey), so a confirmed resubmit replays
-// under the same key.
-export function completionReconcilePrompt(error) {
-  if (error?.code !== "report_reconcile") return null;
-  const lead = String(error?.message || "").trim()
-    || "The report disagrees with the recorded values.";
-  return `${lead}\n\nIf you complete it anyway, the recorded values win on the report. To change it, go back and fix the fields or regenerate the AI report.`;
-}
-
 // Whether the notes still carry a generated report's titles: the two-section
 // paragraph or the four-section report (writer rules), each title on its own
 // line or written inline with its text ("WHAT WE FOUND: You mentioned…"),
@@ -1231,22 +1186,9 @@ export function shouldCaptureHandwrittenNotes({ notes, installedText = null, dra
   return text.trim() !== String(installedText || '').trim();
 }
 
-// The completion route's edit heads-up 409 (code 'report_rules_review',
-// four-section report under GATE_REPORT_WRITER_RULES): an edit added
-// something the report leaves out. Returns the confirm() text, or null for
-// any other error. Like the reconciliation 409 it keeps the idempotency key,
-// so the confirmed resubmit replays under the same key.
 // An open photo description (GATE_NOTE_BOX_PHOTOS) may hold typed or
 // dictated words not yet on the photo: Generate and Complete wait for it.
 export const PHOTO_DESCRIPTION_OPEN_ALERT = "Save or cancel the photo description first.";
-
-// This form no longer marks promises (owner 2026-12-24). A stop's packet saved
-// before that can still carry marks, so its 409 still asks (visit-closeout-packet.js).
-export function completionPromiseMarksPrompt(error) {
-  if (error?.code !== "promise_marks_changed") return null;
-  const lead = String(error?.message || "").trim();
-  return lead;
-}
 
 // A dismissed question can lead to the next reason. Leaving the visit ends the sequence.
 async function chooseFirstAskReason(reasons, ask) {
@@ -1256,12 +1198,6 @@ async function chooseFirstAskReason(reasons, ask) {
     if (approved) return code;
   }
   return null;
-}
-
-export function completionReportRulesPrompt(error) {
-  if (error?.code !== "report_rules_review") return null;
-  const lead = String(error?.message || "").trim();
-  return `Heads-up on your edits:\n${lead}`;
 }
 
 const DEFAULT_PEST_RATING_SCALE = ["none", "very low", "low", "moderate", "elevated", "high"];
@@ -23590,146 +23526,6 @@ function TechTipPicker({
   );
 }
 
-/* ── Protocol Reference Tab ────────────────────────────── */
-
-const MONTH_NAMES = [
-  "Jan",
-  "Feb",
-  "Mar",
-  "Apr",
-  "May",
-  "Jun",
-  "Jul",
-  "Aug",
-  "Sep",
-  "Oct",
-  "Nov",
-  "Dec",
-];
-
-/* Product descriptions — plain-language for techs and Virginia */
-const PRODUCT_DESCRIPTIONS = {
-  // Before the generic key: the plain product is the caterpillar product on lawn and tree & shrub lines.
-  "acelepryn insecticide": "chlorantraniliprole for leaf-feeding caterpillars (IRAC 28)",
-  "acelepryn xtra": "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  acelepryn: "prevents chinch bugs, webworms, and grubs for 2-3 months",
-  "speedzone southern": "kills broadleaf weeds, NOT for St. Augustine unless the variety is confirmed; 50-85\u00b0F only",
-  speedzone: "kills broadleaf weeds, NOT for any St. Augustine; 50-85\u00b0F only",
-  "celsius wg": "selective weed killer for warm-season grass (max 3x/year)",
-  celsius: "selective weed killer for warm-season grass (max 3x/year)",
-  "k-flow 0-0-25":
-    "potassium that strengthens roots against drought and disease",
-  "k-flow": "potassium that strengthens roots against drought and disease",
-  "prodiamine 65 wdg":
-    "pre-emergent that stops crabgrass and weeds before they sprout",
-  prodiamine: "pre-emergent that stops crabgrass and weeds before they sprout",
-  "lesco 24-0-11": "slow-release nitrogen fertilizer for steady green-up",
-  "lesco 24-0-10": "slow-release nitrogen fertilizer for steady green-up",
-  "lesco 24-2-11":
-    "slow-release fertilizer with phosphorus for root development",
-  "lesco 0-0-18": "potassium + magnesium for winter root strength",
-  "lesco elite 0-0-28":
-    "premium potassium for winter hardiness and root health",
-  "chelated iron plus":
-    "foliar iron for deep green color without excess growth",
-  "chelated iron": "foliar iron for deep green color without excess growth",
-  "high mn combo": "manganese and micronutrients for stress recovery",
-  "carbonpro-l":
-    "biostimulant that feeds soil biology and improves nutrient uptake",
-  "headway g":
-    "dual-action fungicide for large patch and take-all root rot (FRAC 11+3)",
-  headway:
-    "dual-action fungicide for large patch and take-all root rot (FRAC 11+3)",
-  "medallion sc":
-    "fungicide for large patch, different mode of action (FRAC 12)",
-  medallion: "fungicide for large patch, different mode of action (FRAC 12)",
-  "armada 50 wdg": "fungicide for fall disease prevention (FRAC 3+11)",
-  armada: "fungicide for fall disease prevention (FRAC 3+11)",
-  velista: "fungicide for large patch rescue, SDHI mode of action (FRAC 7)",
-  "sedgehammer plus": "kills nutsedge without damaging turf",
-  sedgehammer: "kills nutsedge without damaging turf",
-  dismiss: "fast-acting sedge control, visible results in days",
-  "primo maxx":
-    "plant growth regulator for denser, thicker turf (Premium only)",
-  "talstar p": "broad-spectrum insecticide for chinch bug rescue treatment",
-  talstar: "broad-spectrum insecticide for chinch bug rescue treatment",
-  "arena 50 wdg":
-    "backup insecticide if Talstar fails, different mode of action (Group 4A)",
-  arena:
-    "backup insecticide if Talstar fails, different mode of action (Group 4A)",
-  hydretain: "moisture manager that reduces watering needs by 50%",
-  "atrazine 4l":
-    "winter broadleaf and grassy weed control (apply under 85F only)",
-  atrazine: "winter broadleaf and grassy weed control (apply under 85F only)",
-  "three-way":
-    "broadleaf weed killer, backup when Atrazine is weather-blocked",
-  "blindside wdg":
-    "broadleaf + sedge control, safe fallback after Celsius cap (Groups 14+2)",
-  blindside:
-    "broadleaf + sedge control, safe fallback after Celsius cap (Groups 14+2)",
-  "pillar sc":
-    "dual fungicide for take-all root rot / low-light stress sites (FRAC 11+3)",
-  pillar:
-    "dual fungicide for take-all root rot / low-light stress sites (FRAC 11+3)",
-  "moisture manager": "wetting agent that helps water penetrate compacted soil",
-  dispatch: "wetting agent that helps water penetrate compacted soil",
-  "green flo 6-0-0": "calcium supplement for summer cation balance",
-  "green flo phyte plus":
-    "phosphite + potassium for disease suppression and root health",
-  "snapshot 2.5tg": "granular bed pre-emergent for long residual weed prevention",
-  snapshot: "granular bed pre-emergent for long residual weed prevention",
-  "8-2-12": "palm fertilizer with potassium and magnesium for palm nutrition",
-  "8-0-12": "LESCO palm fertilizer #511542; dose in pounds from the canopy chart",
-  "0-0-16": "LESCO palm fertilizer #510513; potassium and magnesium without N or P",
-  "13-0-13": "ornamental fertilizer used only where N/P rules allow",
-  "suffoil-x": "horticultural oil for scale, mites, and whitefly crawlers when plant/weather safe",
-  suffoil: "horticultural oil for scale, mites, and whitefly crawlers when plant/weather safe",
-  tritek: "horticultural oil for scale, mites, and whitefly crawlers when plant/weather safe",
-  merit: "imidacloprid systemic; counts as IRAC 4A/neonic pressure",
-  zylam: "fast systemic rescue; counts as IRAC 4A/neonic pressure",
-  kontos: "non-neonic systemic rotation for sucking pests and mites (IRAC 23)",
-  mainspring: "non-neonic option for whiteflies, leafminers, and resistance management (IRAC 28)",
-  "distance igr": "insect growth regulator for whitefly eggs and nymphs (IRAC 7C)",
-  distance: "insect growth regulator for whitefly eggs and nymphs (IRAC 7C)",
-  talus: "insect growth regulator for immature whitefly and scale stages (IRAC 16)",
-  "kphite 7lp": "phosphite support for root/oomycete pressure; FRAC P07",
-  kphite: "phosphite support for root/oomycete pressure; FRAC P07",
-  reliant: "phosphite support for root/oomycete pressure; FRAC P07",
-  conserve: "spinosyn option for caterpillar/thrips-type work where labeled",
-  floramite: "miticide for confirmed mite pressure only",
-  "liquid copper": "contact protectant for labeled leaf or bacterial disease; keep separate from oil",
-  eddha: "iron chelate for high-pH chlorosis situations",
-  shortstop: "plant growth regulator add-on for healthy established hedges",
-};
-
-/* Safety rules per track: shared with the mixing sheet's PDF */
-const TRACK_SAFETY_RULES = trackSafetyRules;
-
-/* Overrides for a lawn payload that carries its own safety_rules (the v13 program,
-   GATE_LAWN_V13): Celsius is limited to 2 applications a year there. The base list above keeps the
-   legacy wording (3) for the gate-off protocol. */
-const PRODUCT_DESCRIPTIONS_V13 = {
-  "celsius wg": "selective weed killer for warm-season grass (max 2x/year)",
-  celsius: "selective weed killer for warm-season grass (max 2x/year)",
-  "lesco 10-0-22":
-    "slow-release fertilizer with extra potassium for winter hardiness",
-  "lesco 44-0-0":
-    "slow-release nitrogen fertilizer that feeds the lawn for 3 to 4 months",
-  "lesco black out 0-0-24":
-    "potassium fertilizer with no nitrogen for winter hardiness",
-  "k-acetate":
-    "potassium that helps the lawn handle summer heat and stress",
-};
-
-/* Named exports for V2 reuse (ProtocolReferenceTabV2) */
-export {
-  MONTH_NAMES,
-  PRODUCT_DESCRIPTIONS,
-  PRODUCT_DESCRIPTIONS_V13,
-  TRACK_SAFETY_RULES,
-  stripLegacyBoilerplate,
-};
-
 // V1 page + render chain retired.
 //
 // /admin/schedule → redirects to /admin/dispatch?tab=schedule
@@ -23738,8 +23534,6 @@ export {
 // This file is retained only as a shared module for V2 consumers:
 //   - CompletionPanel / RescheduleModal / EditServiceModal /
 //     ProtocolPanel → DispatchPageV2
-//   - MONTH_NAMES / PRODUCT_DESCRIPTIONS / TRACK_SAFETY_RULES /
-//     stripLegacyBoilerplate → ProtocolReferenceTabV2
 //
 // Removed in the dead-code cleanup pass:
 //   - StatusBadge / TierBadge / LeadScoreBadge / PropertyAlerts /
@@ -23750,6 +23544,6 @@ export {
 //   - STATUS_CONFIG / TIER_COLORS (only used by the dead badges)
 //   - parseProductLines / TierDot / TierDots / CurrentVisitCard /
 //     ProtocolReferenceTab (V2 sibling ProtocolReferenceTabV2 is the
-//     only consumer; its imports come from the export block above)
+//     only consumer; its words are in lib/protocol-reference-text.js)
 //   - RecurringAlertsBanner (V2 sibling RecurringAlertsBannerV2 in
 //     components/schedule/ replaces it)
