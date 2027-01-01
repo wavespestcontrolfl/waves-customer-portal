@@ -5331,8 +5331,8 @@ function mosquitoPlannedVisit(sprayedSqFt, visits) {
 }
 
 function computeMosquitoAnnualAndMargin({ materialPerVisit, minutes, visits, addOnCost, annual }) {
-  const { driveMinutes, vehicle, callbackReserve } = MOSQUITO.visitCost;
-  const laborPerVisitCost = GLOBAL.LABOR_RATE * (minutes + driveMinutes) / 60;
+  const { vehicle, callbackReserve } = MOSQUITO.visitCost;
+  const laborPerVisitCost = GLOBAL.LABOR_RATE * (minutes + GLOBAL.REPORTING_DRIVE_MINUTES) / 60;
   const annualCostRaw = (materialPerVisit + laborPerVisitCost + vehicle + callbackReserve) * visits + addOnCost + GLOBAL.ADMIN_ANNUAL;
   const margin = annual > 0 ? (annual - annualCostRaw) / annual : 0;
   return {

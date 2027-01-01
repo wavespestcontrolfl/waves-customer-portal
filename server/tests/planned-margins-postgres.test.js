@@ -83,9 +83,9 @@ postgres('planned margins (live Postgres)', () => {
     const before = await plannedServices(trx, { now: NOW });
     const { should, items } = before.find(({ key }) => key === 'pest_quarterly');
     expect(items).toEqual([expect.objectContaining({ amount: 2, unit: 'fl_oz', cost: expect.closeTo(0.2, 6) })]);
-    expect(should).toMatchObject({ minutes: 29, driveMinutes: 10, products: 0.2 });
+    expect(should).toMatchObject({ minutes: 29, driveMinutes: 12, products: 0.2 });
     expect(should.kept).toBeCloseTo(should.price - should.labor - should.drive - should.products, 1);
-    expect(should.labor / should.minutes).toBeCloseTo(should.drive / 10, 2); // one rate for both
+    expect(should.labor / should.minutes).toBeCloseTo(should.drive / should.driveMinutes, 2); // one rate for both
 
     await visits(12, 300);
     await trx('job_costs').update({ charged_on_job_minutes: 95, charged_drive_minutes: 70, products_cost: 60 });
@@ -115,6 +115,20 @@ postgres('planned margins (live Postgres)', () => {
     expect(both.should.price).toBeGreaterThan(sample.should.price);
     expect(both.made.noGoal).toBe(1);
     expect(both.months).toEqual(sample.months);
+  });
+
+  it('prices lawns of one size once, however many visits they had', async () => {
+    const LAWN = 'Monthly Lawn Care Service';
+    for (let i = 0; i < 4; i += 1) await visits(1, 69, LAWN);
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
+    const customers = [...new Set(await trx('job_costs').pluck('customer_id'))];
+    await trx('customer_turf_profiles').insert(customers.map((customer_id) => ({ customer_id, lawn_sqft: 6123, active: true, grass_type: 'st_augustine' })));
+    const priced = jest.spyOn(require('../services/pricing-engine'), 'generateEstimate');
+    const { made } = await row('lawn_12');
+    const ownSize = priced.mock.calls.filter(([{ lawnSqFt }]) => lawnSqFt === 6123);
+    priced.mockRestore();
+    expect(made).toMatchObject({ visits: 4, noGoal: 0 });
+    expect(ownSize).toHaveLength(1);
   });
 
   it('takes the spot spray of a nine-visit lawn from the calendar, not from its round', async () => {
@@ -218,7 +232,7 @@ postgres('planned margins (live Postgres)', () => {
     ]);
     const { items, should } = await plan('cockroach');
     expect(new Map(items.map(({ id, amount }) => [id, amount]))).toEqual(new Map([[once, 1], [each, 2]]));
-    expect(should).toMatchObject({ price: 175, minutes: 37.5, driveMinutes: 10 }); // a visit's share of the job
+    expect(should).toMatchObject({ price: 175, minutes: 37.5, driveMinutes: 12 }); // a visit's share of the job
   });
 
   it('adds the row of every visit and the one of the first visit into one product', async () => {
@@ -282,9 +296,9 @@ postgres('planned margins (live Postgres)', () => {
     await trx('service_product_usage').whereIn('service_type', types).del();
     await trx('service_product_usage').insert(types.map((service_type) => ({ service_type, product_id, usage_amount: 10, usage_unit: 'fl_oz' })));
     const [traps, bedBug, foam] = [await plan('rodent_trapping'), await plan('bed_bug'), await plan('termite_foam')];
-    expect(traps).toMatchObject({ trips: 2, should: { minutes: 32.5, driveMinutes: 10, products: 0.5 } }); // 45 and 20; the traps are for the job
-    expect(bedBug).toMatchObject({ trips: 2, should: { minutes: 45, driveMinutes: 10, products: 1 } }); // 60 and 30; both treatments spray
-    expect(foam).toMatchObject({ trips: 1, should: { minutes: 55, driveMinutes: 10, products: 32 } }); // one can
+    expect(traps).toMatchObject({ trips: 2, should: { minutes: 32.5, driveMinutes: 12, products: 0.5 } }); // 45 and 20; the traps are for the job
+    expect(bedBug).toMatchObject({ trips: 2, should: { minutes: 45, driveMinutes: 12, products: 1 } }); // 60 and 30; both treatments spray
+    expect(foam).toMatchObject({ trips: 1, should: { minutes: 55, driveMinutes: 12, products: 32 } }); // one can
     for (const { should } of [traps, bedBug, foam]) expect(should.price).toBeGreaterThan(50);
   });
 
