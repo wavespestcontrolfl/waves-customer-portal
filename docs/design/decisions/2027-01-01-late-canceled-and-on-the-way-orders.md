@@ -4,7 +4,8 @@
 
 - **Below zero with an order out:** the alert says "Taurus SC is on the way" and which store it comes from, not "restock". An order counts when
   the portal placed it or staff marked it as ordered in the last 30 days, or when the SiteOne account lists it as open.
-- **Late:** one notice for each order, which closes itself once the order is ready, ships, comes or is canceled. SiteOne: past the day it was
+- **Late:** one notice for each order, which closes itself once the order is ready, ships, comes or is canceled. One nobody settles is followed for 30
+  days after it was placed (SiteOne) or 60 days after Amazon's last delay email. SiteOne: past the day it was
   asked for and more than 3 days after it was placed, with no ready email. Amazon: when Amazon emails that it is late. A new day from Amazon
   changes the words of the notice and does not ring again.
 - **Amazon canceled it:** what staff had marked as ordered goes back in the cart, with one notice. SiteOne's canceled orders are in

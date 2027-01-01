@@ -45,7 +45,7 @@ async function loadLate({ conn = db, now = new Date() } = {}) {
 }
 
 // `refresh`: a new date changes the words of the notice that stands, and does not ring again.
-const ORDER_LATE_KIND = { prefix: 'order-late:', category: 'inventory', load: () => loadLate(), done: 'It came, it is ready, or it was canceled', refresh: true };
+const ORDER_LATE_KIND = { prefix: 'order-late:', category: 'inventory', load: () => loadLate(), done: 'It came, it is ready, it was canceled, or it is too old to follow', refresh: true };
 
 /** The store more of this product is coming from, or null. Never fails its caller, which is in a transaction of its own. */
 async function comingFrom(conn, productId, now = new Date()) {
@@ -53,7 +53,8 @@ async function comingFrom(conn, productId, now = new Date()) {
     return await conn.transaction(async (sp) => {
       const ordered = await sp('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').leftJoin('vendors as v', 'v.id', 'vo.vendor_id')
         .where({ 'prr.product_id': productId, 'prr.status': 'ordered' }).where('prr.updated_at', '>=', addETDays(now, -COMING_DAYS))
-        .first(sp.raw("coalesce(v.name, nullif(prr.vendor, ''), 'the store') as store"));
+        // Marked as bought by hand: not from the store an automatic order failed at before it.
+        .first(sp.raw("coalesce(CASE WHEN prr.metadata->'lastManualAction'->>'action' = 'mark_ordered' THEN NULL ELSE v.name END, nullif(prr.vendor, ''), 'the store') as store"));
       if (ordered) return ordered.store;
       const held = [...(await accountOrders(sp, now)).values()].some((order) => order.open && order.items.some((item) => item.productId === String(productId)));
       return held ? 'SiteOne' : null;

@@ -77,6 +77,7 @@ const SKIP = !process.env.DATABASE_URL;
     const [found] = await late();
     expect(found.spec).toMatchObject({ action: `Amazon order ${NUMBER} is late`, why: `${name} should now come by Wed, Nov 18.` });
     expect(() => composeAdminAlert(found.spec)).not.toThrow();
+    expect(await loadLate({ conn: mockTrx, now: ago(-50) })).toHaveLength(1); // Amazon said nothing more
     await shipped(ago(0, 3));
     expect(await late()).toEqual([]);
     await newDay(ago(0, 2));
@@ -147,6 +148,18 @@ const SKIP = !process.env.DATABASE_URL;
     expect((await notices('cart-stopped:')).map(({ body: why }) => why)).toEqual([`${name} is not in the cart, so order again if you still need it.`]);
   });
 
+  test('one marked as bought after an automatic try that failed comes back as a new line, which the cart can show', async () => {
+    const id = await request();
+    const vendorId = await insert('vendors', { name: `Synthetic ${randomUUID()}`, active: true });
+    await insert('vendor_orders', { restock_request_id: id, vendor_id: vendorId, adapter: 'amazon', status: 'failed', error: 'sku_not_found', request_payload: '{}' });
+    await canceled();
+    await returnCanceledAmazonOrders({ conn: mockTrx, now: NOW });
+    const lines = await mockTrx('product_restock_requests').where({ product_id: productId }).select('id', 'status');
+    expect(lines.find((line) => line.id === id).status).toBe('cancelled');
+    expect(lines.filter((line) => line.id !== id)).toMatchObject([{ status: 'open' }]);
+    expect((await notices('cart-stopped:')).map(({ body: why }) => why)).toEqual([`${name} is back in the cart, and nothing was ordered again.`]);
+  });
+
   test('a canceled order of something we do not stock says nothing, and a pass that cannot read never throws', async () => {
     await canceled(ago(0, 1), 'Round Duster Head, 9 Inch');
     await returnCanceledAmazonOrders({ conn: mockTrx, now: NOW });
@@ -164,6 +177,13 @@ const SKIP = !process.env.DATABASE_URL;
     test('with an order out, the alert says it is on the way, and from where', async () => {
       await request({ vendor: 'SiteOne' });
       expect(await shortfall()).toEqual([['Inventory — Taurus SC is on the way', 'Taurus SC went below zero after a tree & shrub visit, and more is coming from SiteOne.']]);
+    });
+
+    test('bought by hand after an automatic try failed: it comes from where staff bought it', async () => {
+      const id = await request({ vendor: 'Amazon' });
+      const vendorId = await insert('vendors', { name: `Synthetic ${randomUUID()}`, active: true });
+      await insert('vendor_orders', { restock_request_id: id, vendor_id: vendorId, adapter: 'siteone', status: 'failed', error: 'sku_not_found', request_payload: '{}' });
+      expect(await comingFrom(mockTrx, productId, NOW)).toBe('Amazon');
     });
 
     test('with nothing out, it still says restock', async () => {

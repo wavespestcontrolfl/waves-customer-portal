@@ -4,7 +4,7 @@
  * SiteOne has no feed. Its emails and the card charge say only that something happened, so they are the signal and the account is
  * what is read: the office Mac opens the orders, look only (siteone-order-pages.js), when
  *   - SiteOne emails about an order, the portal places one, or a SiteOne card charge fits no order we know;
- *   - and every four hours while an order is open.
+ *   - and every four hours while an order is open, or every hour while the page of a canceled one was not read.
  * Never at night, one look at a time, and a look that fails is tried again three times, an hour apart. The Mac's listener asks
  * (scripts/siteone-mac-listener.js) and its order run looks, after the orders (scripts/siteone-mac-order-run.js).
  *
@@ -55,6 +55,8 @@ async function orderReadDue({ conn = db, now = new Date() } = {}) {
   if (signal) return signal;
   const age = now - last.last_started_at;
   if (last.last_status === 'failed') return last.consecutive_failures <= RETRIES && age >= HOUR_MS ? 'retry' : null;
+  if (age < HOUR_MS) return null;
+  if (await conn('siteone_orders').whereNotNull('canceled_at').whereNull('cancel_handled_at').whereNull('items').first('order_number')) return 'canceled';
   if (age < OPEN_EVERY_MS) return null;
   const rows = await conn('siteone_orders').where('placed_on', '>=', since(now, LOOK_BACK_DAYS)).distinct('status').pluck('status');
   return rows.some(isOpen) ? 'open' : null;
@@ -125,17 +127,17 @@ async function productsBySku(conn, rows) {
 function shownItem({ sku, title, quantity }, bySku) {
   const product = bySku.get(sku);
   const size = product && buildOrderSize(product);
-  return { productId: product ? String(product.id) : null, name: product?.name || title, amountText: size?.isPack ? `${quantity} × ${size.label}` : `Quantity ${quantity}`, sku, quantity, sizeKey: size?.key || null };
+  return { productId: product ? String(product.id) : null, name: product?.name || title, amountText: size?.isPack ? `${quantity} × ${size.label}` : `Quantity ${quantity}`, sku, quantity };
 }
 
-/** Our orders of the last 30 days as the account lists them, by number: { number, status, open, canceledAt, poNumber, branchStoreId, placedOn, pickupOn, items }. No price. */
+/** Our orders of the last 30 days as the account lists them, by number: { number, status, open, canceledAt, poNumber, branchStoreId, placedOn, pickupOn, pageRead, items }. No price. */
 async function accountOrders(conn, now = new Date()) {
   const rows = await conn('siteone_orders').where('placed_on', '>=', since(now, LOOK_BACK_DAYS)).orderBy('placed_on')
     .select('order_number', 'status', 'canceled_at', 'po_number', 'branch_store_id', 'placed_on', 'pickup_on', 'items');
   const bySku = await productsBySku(conn, rows);
   return new Map(rows.map((row) => [row.order_number, {
     number: row.order_number, status: row.status, open: isOpen(row.status), canceledAt: row.canceled_at, poNumber: row.po_number, branchStoreId: row.branch_store_id,
-    placedOn: dateOnlyString(row.placed_on), pickupOn: row.pickup_on && dateOnlyString(row.pickup_on),
+    placedOn: dateOnlyString(row.placed_on), pickupOn: row.pickup_on && dateOnlyString(row.pickup_on), pageRead: Boolean(row.items),
     items: (row.items || []).filter(({ quantity }) => quantity > 0 || row.canceled_at).map((item) => shownItem(item, bySku)),
   }]));
 }

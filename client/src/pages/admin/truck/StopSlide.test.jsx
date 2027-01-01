@@ -33,6 +33,14 @@ it('a store says when its stop would go, is added in one tap, and a refusal is s
 
 const card = (errand, technicianId, plan = {}) => <ul><StopSlide errand={errand} technicianId={technicianId} plan={{ date: '2099-01-04', gasPrices: true, onChange: vi.fn(), ...plan }} /></ul>;
 
+it('two orders being made at one branch ask for its time once', async () => {
+  adminFetch.mockResolvedValue({ date: '2099-01-04', time: '09:40', addedMin: 6 });
+  const plan = { date: '2099-01-04', gasPrices: true, onChange: vi.fn(), read: {} };
+  render(<ul>{['M900000001', 'M900000002'].map((number) => <StopSlide key={number} errand={{ ...store, key: number, store: { ...store.store, order: { number, products: [] } } }} technicianId="t1" plan={plan} />)}</ul>);
+  expect(await screen.findAllByText('9:40 AM, adds 6 min')).toHaveLength(2);
+  expect(sent()).toHaveLength(1);
+});
+
 it('a store\'s time is asked again when the day is read again, and goes once it no longer fits', async () => {
   adminFetch.mockResolvedValueOnce({ date: '2099-01-04', time: '09:40', addedMin: 6 }).mockResolvedValueOnce({ date: '2099-01-04', time: '13:00', addedMin: 2 }).mockRejectedValueOnce(new Error('No.'));
   const { rerender } = render(card(store, 't1', { read: {} }));

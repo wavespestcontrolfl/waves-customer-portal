@@ -16,7 +16,7 @@ const { findLiveRestockRequest } = require('./live-restock-request');
 const { addETDays } = require('../../utils/datetime-et');
 
 const LATE_FROM = 'no-reply@amazon.com';
-const LATE_DAYS = 21; // after this, a person knows or nobody waits for it
+const LATE_DAYS = 60; // after this it is no longer followed, and its notice says so
 const CANCEL_DAYS = 3;
 const LATE = /^(Delay in shipping your order|Delivery estimate update for your Amazon order)/i;
 const CANCELED = /^Items? cancell?ed successfully/i;
