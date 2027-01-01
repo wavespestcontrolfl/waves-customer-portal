@@ -707,10 +707,10 @@ async function admitDraft({ customer, smsLogId, body, joinedIds }) {
  * The same hold for the shadow drafter, which can also put a reply in front of staff or send it: a text held here stays a
  * silent shadow row there. Only while these drafts are on. A check that cannot run holds the text.
  */
-async function deliveryModeUnlessHeld(mode, { customer, smsLogId, body }) {
+async function deliveryModeUnlessHeld(mode, { customer, smsLogId, body, joinedIds }) {
   if (mode === 'shadow' || !drafterOwnsReply(customer)) return mode;
   try {
-    if (!(await heldForPerson({ customer, smsLogId, body }))) return mode;
+    if (!(await heldForPerson({ customer, smsLogId, body, joinedIds }))) return mode;
     logger.info(`[estimate-conversion-agent] shadow draft kept silent: held for a person (customer=${customer.id})`);
   } catch (err) {
     logger.warn(`[estimate-conversion-agent] shadow draft kept silent: the hold could not be checked (${err.message})`);

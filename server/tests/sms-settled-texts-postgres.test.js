@@ -19,7 +19,8 @@ jest.mock('../services/sms-person-check', () => ({ personCheck: jest.fn(async ()
 const { randomUUID } = require('node:crypto');
 const agent = require('../services/estimate-conversion-agent');
 const { personCheck } = require('../services/sms-person-check');
-const { suggestWhenSettled, QUIET_MS } = require('../services/sms-settled-texts');
+const drafter = require('../services/sms-shadow-drafter');
+const { suggestWhenSettled, practiceWhenSettled, QUIET_MS } = require('../services/sms-settled-texts');
 const { agentDecisionSendBlockReason } = require('../services/agent-decision-send-checks');
 
 jest.setTimeout(15000);
@@ -128,22 +129,34 @@ postgres('the suggested reply waits for the customer to finish', () => {
   });
 
   test('a new text takes the older suggestion off the screen, and no other conversation\'s', async () => {
-    const card = async (smsLogId) => {
+    const card = async (smsLogId, workflow = 'customer_sms_triage') => {
       const id = randomUUID();
       await mockTrx('agent_decisions').insert({
-        id, workflow: 'customer_sms_triage', agent_name: 'test', decision_version: 'v1', status: 'pending_review', customer_id: customer.id,
+        id, workflow, agent_name: 'test', decision_version: 'v1', status: 'pending_review', customer_id: customer.id,
         sms_log_id: smsLogId, suggested_message: 'Friday works.', idempotency_key: id,
       });
       return id;
     };
     const old = await card(await sms(0, 'Can you come Friday?'));
+    const houseVoice = await card(await sms(5, 'Is it safe for pets?'), 'sms_house_voice_suggest');
     const spouse = await card(await sms(10, 'Is it safe?', { from_phone: '+19415550178' }));
     const b = await sms(300, 'Actually Monday');
     const run = wait(b, 'Actually Monday');
     while (!release.length) await new Promise((r) => { setImmediate(r); });
     const status = async (id) => (await mockTrx('agent_decisions').where({ id }).first('status')).status;
-    await expect(Promise.all([status(old), status(spouse)])).resolves.toEqual(['superseded', 'pending_review']);
+    await expect(Promise.all([status(old), status(houseVoice), status(spouse)])).resolves.toEqual(['superseded', 'superseded', 'pending_review']);
     await settle(run);
+  });
+
+  test('the practice drafter, which can also show a card, waits for the same joined text', async () => {
+    const draft = jest.spyOn(drafter, 'draftShadowReply').mockResolvedValue(null);
+    const a = await sms(0, 'My kitchen has ants', { metadata: JSON.stringify({ media: [{ url: 'x' }] }) });
+    const b = await sms(40, 'Can you come Friday?', { metadata: JSON.stringify({ media: [] }) });
+    const practice = (smsLogId, body) => practiceWhenSettled({ customer, from: PHONE, body, smsLogId, hasMedia: false });
+    await settle(practice(a, 'My kitchen has ants'), practice(b, 'Can you come Friday?'));
+    expect(draft.mock.calls).toEqual([[expect.objectContaining({
+      inboundMessage: 'My kitchen has ants Can you come Friday?', smsLogId: b, joinedIds: [a], schedulingIntent: true, hasMedia: true, source: 'live_webhook',
+    })]]);
   });
 
   describe('the person check reads the texts together', () => {

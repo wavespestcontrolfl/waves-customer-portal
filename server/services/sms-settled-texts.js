@@ -10,14 +10,14 @@
  */
 const db = require('../models/db');
 const logger = require('./logger');
-const { isSmsReaction } = require('./sms-intent');
+const { isSmsReaction, hasSchedulingIntent } = require('./sms-intent');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { excludeRecruitingSmsLog } = require('../utils/recruiting-thread-scope');
 
 const QUIET_MS = 90 * 1000;
 const LOOKBACK_MS = 30 * 60 * 1000;
-// The cards estimate-conversion-agent.js writes. The other lanes retire their own.
-const CARD_WORKFLOWS = ['estimate_conversion_sms', 'service_scheduling_sms', 'customer_sms_triage'];
+// The cards estimate-conversion-agent.js writes, and the house-voice card (sms-suggest-mode.js SUGGEST_WORKFLOW).
+const CARD_WORKFLOWS = ['estimate_conversion_sms', 'service_scheduling_sms', 'customer_sms_triage', 'sms_house_voice_suggest'];
 
 const last10 = (phone) => String(phone || '').replace(/\D/g, '').slice(-10);
 const samePhone = (column) => `RIGHT(REGEXP_REPLACE(COALESCE(${column}, ''), '[^0-9]', '', 'g'), 10) = ?`;
@@ -52,15 +52,17 @@ async function settledText({ from, smsLogId }) {
   const rows = await excludeRecruitingSmsLog(excludeUnresolvedSendReservations(db('sms_log')))
     .where((q) => q.whereRaw(samePhone('from_phone'), [phone]).orWhereRaw(samePhone('to_phone'), [phone]))
     .whereRaw('created_at >= (SELECT created_at FROM sms_log WHERE id = ?) - (? * interval \'1 millisecond\')', [smsLogId, LOOKBACK_MS])
-    .orderBy('created_at').orderBy('id').select('id', 'direction', 'message_body', 'created_at');
+    .orderBy('created_at').orderBy('id').select('id', 'direction', 'message_body', 'metadata', 'created_at');
   const at = rows.findIndex((row) => row.id === smsLogId);
   if (at < 0 || rows.slice(at + 1).some((row) => row.direction === 'inbound' && hasWords(row))) return null;
+  const { mediaCountFromMetadata } = require('./sms-gratitude-context');
   const answer = await require('./sms-suggest-mode').threadHasLiveAnswer(db, { threadLast10: phone, inboundSmsLogId: smsLogId });
   if (answer && answer !== 'newer_inbound') return null; // a newer inbound here can only be a reaction or a photo
   const together = textsTogether(rows, at);
   return {
     body: together.map((row) => String(row.message_body).trim()).join(' '),
     joinedIds: together.slice(0, -1).map((row) => row.id),
+    hasMedia: together.some((row) => mediaCountFromMetadata(row.metadata) !== 0), // unreadable counts as a photo
   };
 }
 
@@ -71,7 +73,29 @@ async function suggestWhenSettled(args) {
   await retireOlderCards(args).catch((err) => logger.warn(`[sms-settled-texts] older suggestions were not retired (${err.message})`));
   await quiet();
   const settled = await settledText(args);
-  return settled ? processInboundSms({ ...args, ...settled }) : null;
+  return settled ? processInboundSms({ ...args, body: settled.body, joinedIds: settled.joinedIds }) : null;
 }
 
-module.exports = { suggestWhenSettled, QUIET_MS };
+/** The webhook's way in to the practice drafter, which can also show staff a card or send (sms-suggest-mode.js, sms-auto-send.js). */
+async function practiceWhenSettled({ customer, from, body, smsLogId, hasMedia }) {
+  let settled = { body, hasMedia: false };
+  if (smsLogId) {
+    await quiet();
+    settled = await settledText({ from, smsLogId });
+  }
+  if (!settled) return null;
+  return require('./sms-shadow-drafter').draftShadowReply({
+    inboundMessage: settled.body,
+    fromPhone: from,
+    customer,
+    smsLogId,
+    joinedIds: settled.joinedIds,
+    // A "no reply needed" text is drafted too: knowing when not to reply is judged as well.
+    intent: require('./estimate-conversion-agent').classifyCustomerSmsTriageIntent(settled.body, { customer }),
+    schedulingIntent: hasSchedulingIntent(settled.body),
+    source: 'live_webhook',
+    hasMedia: hasMedia || settled.hasMedia,
+  });
+}
+
+module.exports = { suggestWhenSettled, practiceWhenSettled, QUIET_MS };
