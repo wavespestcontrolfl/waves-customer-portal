@@ -199,7 +199,7 @@ const SCREEN_PLACES = [
   ['messages twilio', 'call-recordings/stats'],
   ['money', `discounts discounts/stacking discounts/stats invoices/stats kpi-targets pricing-config/discount-rules
     pricing-config/lawn-brackets pricing/offers pricing/upsell-rules revenue/settings`],
-  ['customers schedule', 'customers/:id/latest-scheduled-service'],
+  ['customers schedule', 'customers/:id/latest-scheduled-service dispatch/:serviceId/tech-tips'],
   ['customers messages twilio', 'communications/blocked-numbers'],
   ['customers messages twilio sendgrid gmail', 'customers/:id/comms'],
   ['customers money stripe', 'customers/:id/autopay-state customers/:id/cards'],
