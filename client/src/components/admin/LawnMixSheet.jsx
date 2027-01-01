@@ -1,6 +1,6 @@
 import React, { useContext, useState } from "react";
 import { UiSurface } from "../ui";
-import { amountText, coversText, forThisGrass, isForGrass, spotMixes, spotText } from "../../lib/lawn-doses";
+import { amountText, atPestDose, coversText, forThisGrass, isForGrass, moundMixes, spotMixes, spotText } from "../../lib/lawn-doses";
 import { byProblem, instructionsOf, needsWettingAgent, preventionsIn } from "../../lib/lawn-problems";
 import { ChevronDown } from "lucide-react";
 import { fieldName } from "../../lib/field-names";
@@ -18,10 +18,10 @@ import { IfSeenRow } from "./SeenProducts";
 
 const RIG_GAL = 110;
 const SPOT_TANKS = [1, 4];
-// `dose`: the product at the slider's strength. The card's own answer counts the program's rate, so another strength is asked for.
+// `dose`: the product at the slider's strength. The card's own answer counts the program's rate, so another strength, or a pest's own dose, is asked for.
 function Used({ product, dose = product }) {
   const { ratePer1000, unit } = dose.lawnDose.rate || {};
-  const known = ratePer1000 === product.lawnDose.rate?.ratePer1000 ? product.yearUse || null : undefined;
+  const known = !product.ownDose && ratePer1000 === product.lawnDose.rate?.ratePer1000 ? product.yearUse || null : undefined;
   const yearUse = useYearUse({ visitId: useContext(VisitRatesContext), productId: product.id, rate: ratePer1000, unit, known });
   return <YearUse yearUse={yearUse} red="var(--mix-red)" muted="var(--mix-muted)" />;
 }
@@ -224,9 +224,9 @@ function SpotSection({ title, aside, note, mixes, addOns, others = [], protocol,
   return (
     <Section title={title} aside={aside} above={byTank && <TankPicker tanks={tanks} gallons={gallons} onPick={setGallons} />}>
       {byName
-        ? byProblem(mixes).map(({ problem, mixes: list }) => (
+        ? byProblem([...mixes, ...moundMixes(mixes)]).map(({ problem, mixes: list }) => (
           <ProblemRow key={problem} problem={problem}>
-            {list.map((mix) => <SpotMix key={mix[0].id} lawnSqft={lawnSqft} mix={mix} gallons={gallons} when={list.length > 1 && mix[0].lawnDose.reason !== problem ? mix[0].lawnDose.reason : null} />)}
+            {list.map((mix) => <SpotMix key={mix[0].id} lawnSqft={lawnSqft} mix={mix.map((product) => atPestDose(product, problem))} gallons={gallons} when={list.length > 1 && mix[0].lawnDose.reason !== problem ? mix[0].lawnDose.reason : null} />)}
           </ProblemRow>
         ))
         : mixes.map((mix, i) => <Row key={mix[0].id}><SpotMix addOns={i ? [] : addOns} lawnSqft={lawnSqft} mix={mix} gallons={gallons} when={wholeLawn ? null : mix[0].lawnDose.reason} /></Row>)}

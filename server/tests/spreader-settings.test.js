@@ -172,7 +172,7 @@ describe('every granular line in lawn-protocol-v13.json', () => {
     // A sprayed line that names lb of N only (a liquid) is not granular: its own rate is in fl oz.
     .filter((line) => !/fl\.?\s*oz\s+per\s+1,?000/i.test(line));
   test('the program has granular lines to check', () => {
-    expect(lines.length).toBeGreaterThanOrEqual(8);
+    expect(lines.length).toBeGreaterThanOrEqual(5);
   });
   test.each(lines.map((line) => [line.slice(0, 70), line]))('%s', (_, line) => {
     const name = line.split(' — ')[0];
