@@ -4495,6 +4495,15 @@ function useAgentLists() {
   const held = (list) => !read.known || !last.current.confirmed.includes(list);
   return { ...last.current, read, known: read.known, held, loadError, loadData, setPressError };
 }
+const QUEUE_STATUS_COLOR = {
+  pending: "var(--text-secondary)",
+  processing: "var(--text-primary)",
+  signup_complete: "var(--waves-ring-gold)",
+  verified: "var(--waves-ring-quality)",
+  failed: "var(--waves-ring-alert)",
+  skipped: "var(--text-secondary)",
+};
+
 function BacklinkAgentPanel() {
   const { stats, queue, profiles, targets, read, known, held, loadError, loadData, setPressError } = useAgentLists();
   const { ask, dialog } = useAdminDialogs();
@@ -4591,14 +4600,6 @@ function BacklinkAgentPanel() {
   };
   const handlePoll = () => change(() => adminPost("/admin/backlink-agent/poll", {}));
   const handleVerifyEmails = () => change(() => adminPost("/admin/backlink-agent/verify-emails", {}));
-  const statusColor = {
-    pending: "var(--text-secondary)",
-    processing: "var(--text-primary)",
-    signup_complete: "var(--waves-ring-gold)",
-    verified: "var(--waves-ring-quality)",
-    failed: "var(--waves-ring-alert)",
-    skipped: "var(--text-secondary)",
-  };
   return (
     <div className="flex flex-col [gap:16px]">
       {dialog}
@@ -4846,7 +4847,7 @@ function BacklinkAgentPanel() {
                         <span
                           style={{
                             background:
-                              `color-mix(in srgb, ${statusColor[item.status] || "var(--text-secondary)"} 18%, transparent)`,
+                              `color-mix(in srgb, ${QUEUE_STATUS_COLOR[item.status] || "var(--text-secondary)"} 18%, transparent)`,
                             color: "var(--text-primary)",
                           }}
                           className="text-ui-body font-medium [padding:2px_8px] rounded-sm"
