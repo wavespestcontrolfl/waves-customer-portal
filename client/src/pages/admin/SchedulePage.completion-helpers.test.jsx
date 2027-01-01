@@ -10,8 +10,8 @@ import {
   completionAutoCloseDelay,
   reportShapedNotes,
   shouldCaptureHandwrittenNotes,
-  completionReportRulesPrompt,
 } from "./SchedulePage";
+import { completionReportRulesPrompt } from "../../lib/completionQuestionLabels";
 
 const photo = (n, extra = {}) => ({ data: `data:image/jpeg;base64,${"QUJD".repeat(n)}`, name: `p${n}.jpg`, ...extra });
 
