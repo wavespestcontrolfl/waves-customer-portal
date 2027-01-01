@@ -99,7 +99,7 @@ postgres('previsit billing quote authority (PostgreSQL)', () => {
     await admin.schema.createSchema(schema);
     mockPg = knex({ client: 'pg', connection, searchPath: [schema], pool: { min: 0, max: 5 } });
     writer = knex({ client: 'pg', connection, searchPath: [schema], pool: { min: 0, max: 6 } });
-    for (const table of ['customers', 'scheduled_services', 'invoices', 'payments', 'activity_log', 'invoice_followup_sequences',
+    for (const table of ['customers', 'scheduled_services', 'invoices', 'payments', 'activity_log', 'invoice_followup_sequences', 'payment_plans',
       'collections_flags', 'messaging_suppression', 'collections_contact_ledger', 'call_log', 'notification_prefs', 'sms_log', 'payers',
       // freshOverdueRecurringInvoices reads the customer-level schedule's last touch (dunning consolidation §8)
       'customer_dunning_schedules']) {

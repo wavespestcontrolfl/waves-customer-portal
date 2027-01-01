@@ -4823,6 +4823,7 @@ async function isDunningStopped(invoiceId, database = db) {
 }
 
 module.exports = {
+  TOUCH_CLAIM_TTL_MS,
   voidStopRearmDecision,
   voidStopRearmAnchor,
   isSystemVoidStop,
