@@ -153,14 +153,17 @@ const Plan = ({ quoted }) => <>
     {quoted > 0 && <OpenRow name="Quoted" value={`${quoted} stations`} />}
     <OpenRow name="Between stations" value="18 to 19 ft" />
     <OpenRow name="Most allowed" value="20 ft" />
-    <OpenRow name="From the wall" value="1 to 2 ft" />
+    <OpenRow name="Out from the roof edge" value="1 to 2 ft" />
+    <OpenRow name="Out from the wall" value="About 2 to 4 ft" />
+    <OpenRow name="Go around the outside of the pool cage and deck" />
   </RowCard>
-  <Rows title="Add one within 5 ft of" names={["Termites or mud tubes", "Wood or mulch on the soil", "Damp or shady soil, or roots"]} />
+  <Rows title="Add one within 5 ft of" names={["Termites or mud tubes", "Wood or mulch on the soil", "Damp or shady soil, or roots", "A downspout, but not where water stands"]} />
   <RowCard title="Do not put one">
     <OpenRow name="Where water collects" />
     <OpenRow name="Where rain can wash it into a pond, canal or drain" />
     <OpenRow name="In soil sprayed for termites" note="Keep 2 ft away" />
   </RowCard>
+  <Rows title="Another company's stations" names={["Never put Trelona bait in them", "Put in ours"]} />
   <Rows title="Call the office" names={["Over 30 ft of concrete with no soil"]} />
 </>;
 

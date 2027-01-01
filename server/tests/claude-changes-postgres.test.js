@@ -2015,9 +2015,9 @@ suite('a change Claude asks for', () => {
     const [kept] = await db('equipment').insert({ name: `${tag} A`, category: 'tool', status: 'active', purchase_price: 412.5, purchase_date: '2026-03-01' }).returning('id');
     const [gone] = await db('equipment').insert({ name: `${tag} B`, category: 'tool', status: 'retired' }).returning('id');
     try {
-      await db('maintenance_schedules').insert({ equipment_id: kept.id, task_name: 'Oil change', interval_days: 90, is_active: true });
+      const [due] = await db('maintenance_schedules').insert({ equipment_id: kept.id, task_name: 'Oil change', interval_days: 90, is_active: true }).returning('id');
       await db('maintenance_records').insert({ equipment_id: kept.id, maintenance_type: 'preventive', task_name: 'Oil change', performed_at: '2026-09-01' });
-      expect((await use('get_equipment', { name: tag })).data.equipment).toMatchObject({ name: `${tag} A`, price: '412.50', bought_on: '2026-03-01', service: [{ task_name: 'Oil change' }], maintenance: [{ task_name: 'Oil change' }] });
+      expect((await use('get_equipment', { name: tag })).data.equipment).toMatchObject({ name: `${tag} A`, price: '412.50', bought_on: '2026-03-01', service: [{ id: due.id, task_name: 'Oil change' }], maintenance: [{ task_name: 'Oil change' }] });
       expect((await use('get_equipment', { name: tag, include_gone: true })).data).toMatchObject({ count: 2 });
       expect((await use('get_equipment', { name: '100%_none' })).data).toMatchObject({ count: 0 });
     } finally { await db('equipment').whereIn('id', [kept.id, gone.id]).del(); }

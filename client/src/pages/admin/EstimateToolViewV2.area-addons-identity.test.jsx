@@ -15,7 +15,7 @@ vi.mock("../../components/admin/EstimateSendDialog", () => ({ useEstimateSend: (
 const ADDRESS = "500 Example Court, Venice, FL 34285";
 const OTHER_ADDRESS = "9 Sample Row, Parrish, FL 34219";
 const ITEMS = [
-  { key: "bed_pre_emergent", name: "Bed Pre-Emergent Weed Control", category: "lawn_care", areaLabel: "bed", tiers: [1000, 2000, 3500], limitText: "2 in 12 months", requiresGrassTrack: null },
+  { key: "bed_pre_emergent", name: "One-Time Bed Weed Control", category: "lawn_care", areaLabel: "bed", tiers: [1000, 2000, 3500], limitText: "2 in 12 months", requiresGrassTrack: null },
   { key: "web_sweep", name: "Web Sweep", category: "pest_control", areaLabel: null, tiers: null, limitText: null, requiresGrassTrack: null },
 ];
 const json = (body) => ({ ok: true, status: 200, json: async () => body, clone() { return this; }, text: async () => JSON.stringify(body) });
@@ -49,7 +49,7 @@ async function openGroup() {
   return group;
 }
 async function lookUp() {
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
   await screen.findByRole("region", { name: "Property lookup results" });
 }
 // A property looked up, a bed add-on and the same-visit choice picked.
@@ -57,7 +57,7 @@ async function selectedState() {
   renderNew();
   await openGroup();
   await lookUp();
-  fireEvent.click(box("Bed Pre-Emergent Weed Control"));
+  fireEvent.click(box("One-Time Bed Weed Control"));
   fireEvent.click(box("Web Sweep"));
   fireEvent.change(screen.getByLabelText("Visit"), { target: { value: "sameTripAddOn" } });
   expect(screen.getByText("2 selected")).toBeInTheDocument();
@@ -65,7 +65,7 @@ async function selectedState() {
 }
 function expectCleared() {
   expect(screen.queryByText(/\d+ selected/)).not.toBeInTheDocument();
-  expect(box("Bed Pre-Emergent Weed Control")).not.toBeChecked();
+  expect(box("One-Time Bed Weed Control")).not.toBeChecked();
   expect(box("Web Sweep")).not.toBeChecked();
   // The visit choice went back to its default (it shows again once an add-on is picked).
   fireEvent.click(box("Web Sweep"));
@@ -105,9 +105,9 @@ describe("area add-ons are dropped when the property changes", () => {
     expect(screen.getByText("2 selected")).toBeInTheDocument();
   });
 
-  it("Clear All", async () => {
+  it("Clear all", async () => {
     await selectedState();
-    fireEvent.click(screen.getByRole("button", { name: "Clear All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     await openGroup();
     expectCleared();
   });
@@ -118,16 +118,16 @@ describe("a lookup that reruns", () => {
     renderNew();
     await openGroup();
     await lookUp();
-    fireEvent.click(box("Bed Pre-Emergent Weed Control"));
+    fireEvent.click(box("One-Time Bed Weed Control"));
     expect(screen.getByLabelText("Bed area")).toHaveValue("2000");
     // The bed area the lookup knows changes (a refreshed lookup).
     lookupEnriched = { ...lookupEnriched, estimatedBedAreaSf: 3000 };
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(screen.getByLabelText("Bed area")).toHaveValue("3500"));
     // The rep chooses a tier; a later lookup no longer moves it.
     fireEvent.change(screen.getByLabelText("Bed area"), { target: { value: "1000" } });
     lookupEnriched = { ...lookupEnriched, estimatedBedAreaSf: 450 };
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(screen.getByText(/about 450 sq ft of beds/)).toBeInTheDocument());
     expect(screen.getByLabelText("Bed area")).toHaveValue("1000");
   });

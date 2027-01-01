@@ -64,7 +64,7 @@ const GROUNDS_NAMES = [
   'Bi-Monthly Tree & Shrub Care Service',
   'Palm Injection',
   'Fire Ant Yard Treatment',
-  'Bed Pre-Emergent Weed Control',
+  'One-Time Bed Weed Control',
   'Shell, Rock & Paver Weed Control',
   'Topdressing',
   'Lawn Pest Knockdown Service',

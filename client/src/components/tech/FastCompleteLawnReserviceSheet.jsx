@@ -35,7 +35,7 @@
 // gate is off, 409 when the visit is no longer a lawn re-service: this visit
 // then needs the full form).
 import { atVisitRate, visitRate, visitRateIn } from '../../lib/visit-rates';
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useContext, useEffect, useId, useMemo, useRef, useState } from 'react';
 import { CustomerContact } from './FastCompleteLawnSheet';
 import useVisitPicks from './useVisitPicks';
 import { useQuiet } from '../ProductWarnings';
@@ -44,6 +44,8 @@ import { bahiaStop, mixingOnly, withoutLimit } from '../../lib/quiet-notes';
 import { customerMessagesFromContext } from './CustomerMessages';
 import VisitCapture from './VisitCapture';
 import VisitPhotoReview from './VisitPhotoReview';
+import { SheetEditedContext } from './FastCompleteHeaderParts';
+import { useStopPart } from './useStopPart';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import useLockBodyScroll from '../../hooks/useLockBodyScroll';
@@ -336,7 +338,7 @@ function contextFrom(data, service) {
   };
 }
 
-function useLawnContext({ base, request, service }) {
+export function useLawnReserviceContext({ base, request, service }) {
   const [ctx, setCtx] = useState(EMPTY_CONTEXT);
   // Bumped by Try again: the same read, run once more.
   const [attempt, setAttempt] = useState(0);
@@ -363,6 +365,14 @@ function useLawnContext({ base, request, service }) {
   return { ...ctx, retry, refreshStock };
 }
 
+// What was entered on a row. A last-visit product starts off with last time's answers, so those alone are not work.
+const enteredOn = (row) => JSON.stringify([row.active, row.totalAmount, row.amountUnit, row.method, row.area, row.treatedSqft, row.sprayedGallons]);
+// Nor is a product Diagnose's Use put on by itself (`fromPick`), until someone changes it here.
+function isEdited(rows, start) {
+  const before = new Map(start.map((row) => [row.productId, enteredOn(row)]));
+  return rows.some((row) => !row.fromPick && (before.has(row.productId) ? enteredOn(row) !== before.get(row.productId) : row.active));
+}
+
 // The tech's own taps on the sheet's products. One product, one row.
 function useProductRows(ctx) {
   const lastAmounts = useMemo(() => {
@@ -381,6 +391,7 @@ function useProductRows(ctx) {
       const next = {
         ...row,
         ...patch,
+        fromPick: false,
         // What the tech typed is no longer last time's, nor a fact the sheet filled in.
         ...('totalAmount' in patch || 'amountUnit' in patch ? { fromLast: false, amountByHand: true } : {}),
         ...('area' in patch ? { areaFrom: '' } : {}),
@@ -400,19 +411,17 @@ function useProductRows(ctx) {
   const activate = useCallback((productId) => {
     setRows((prev) => prev.map((row) => (row.productId === productId ? { ...row, active: true } : row)));
   }, []);
-  const addProduct = useCallback((product) => {
-    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: true } : row)) : [
+  const addProduct = useCallback((product, { fromPick = false } = {}) => {
+    setRows((prev) => (prev.some((row) => row.productId === product.id) ? prev.map((row) => (row.productId === product.id ? { ...row, active: true, fromPick } : row)) : [
       ...prev,
-      {
-        ...productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }),
-        active: true,
-      },
+      { ...productRow(product, { last: lastAmounts[String(product.id)] || null, added: true, ctx }), active: true, fromPick },
     ]));
   }, [lastAmounts, ctx]);
+  const addPick = useCallback((product) => addProduct(product, { fromPick: true }), [addProduct]);
   const removeRow = useCallback((productId) => setRows((prev) => prev.filter((row) => row.productId !== productId)), []);
   // A product the note takes back: an added one leaves, a tile turns off and keeps nothing the note filled.
   const takeBack = useCallback((row) => (row.added ? removeRow(row.productId) : updateRow(row.productId, { active: false, totalAmount: '' })), [removeRow, updateRow]);
-  useVisitPicks(ctx.visit?.id, 'lawn', ctx.products, rows, addProduct, removeRow);
+  useVisitPicks(ctx.visit?.id, 'lawn', ctx.products, rows, addPick, removeRow);
   // `productId`: the one the patch is for; every product of the mix without it.
   const addMix = useCallback((mix, patch, productId = null) => setRows((prev) => {
     const key = mixKeyOf(mix.items);
@@ -451,7 +460,7 @@ function useProductRows(ctx) {
   }, []);
   // A spot with no water on file is asked no square feet, so none are worked out for it.
   const shown = useMemo(() => workedRows(rows.map((row) => readRow(row, ctx)), (row) => (row.byGallons || showsSqft(ctx, row) ? strengthRate(row, ctx.visit) : NO_RATE)).map(withGallonsDose), [rows, ctx]);
-  return { rows: shown, updateRow, activate, addProduct, addMix, removeRow, applyStock, makeRow, applyVoiceFill, takeBack };
+  return { rows: shown, edited: isEdited(rows, ctx.rows), updateRow, activate, addProduct, addMix, removeRow, applyStock, makeRow, applyVoiceFill, takeBack };
 }
 
 function amountAskOf(row) {
@@ -541,7 +550,7 @@ export default function FastCompleteLawnReserviceSheet({ service, request, opera
   useLockBodyScroll(true);
   const titleId = useId();
   const base = `/admin/dispatch/${service?.id}`;
-  const ctx = useLawnContext({ base, request, service });
+  const ctx = useLawnReserviceContext({ base, request, service });
   const submission = useFastCompleteSubmit({
     base, request, serviceId: service?.id, operatorId, invoiceFields: completionInvoiceFields(service), undoSend: ctx.undoSend, serviceLine: 'lawn', stageLoading: stageWaitingForContext(ctx, service),
   });
@@ -606,7 +615,50 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
   );
 }
 
-function LawnForm({ ctx, service, request, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled = false, onWrapChecking, noteOutcome }) {
+const isAnswered = ({ answer, reason, text }) => [answer, reason, text].some(Boolean);
+
+/** `stop`: this visit is one page of a stop's sheet (FastCompleteLawnReserviceStopPage.jsx), which has the note, the closeout and the button. */
+// "Update inventory, then tap Check stock": the tech re-reads the stock here
+// instead of closing the sheet and losing the note and taps.
+function useStockCheck({ ctx, products, locked }) {
+  const [checking, setChecking] = useState(false);
+  const held = !ctx.stockAdvisory && products.rows.some((row) => row.active && stockHolds(row.product, submittedAmount(row.totalAmount, row.amountUnit).amountUnit));
+  const check = async () => {
+    setChecking(true);
+    try {
+      products.applyStock(await ctx.refreshStock());
+    } catch {
+      // The hold stays; the tech can check again.
+    }
+    setChecking(false);
+  };
+  return { held, button: held && !locked && <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checking} onClick={check}>Check stock</Button> };
+}
+
+// What the tech did on the visit's page. What was filmed or photographed there is work too; its pictures are saved on the visit.
+function useVisitWork({ products, asks }) {
+  const sheetEdited = useContext(SheetEditedContext);
+  const [filmed, setFilmed] = useState(false);
+  const onFilmed = useCallback(() => { sheetEdited(); setFilmed(true); }, [sheetEdited]);
+  return { onFilmed, touched: products.edited || filmed || Object.values(asks.answers).some(isAnswered) };
+}
+
+// The visit as a page of its stop's sheet, which has the note, the closeout and the button.
+function ReserviceVisit({ picker, locked, told, capture, onFilmed, after, children }) {
+  return (
+    <div {...picker.coverProps}>
+      <fieldset className="tech-visit-form" disabled={locked}>
+        {told}
+        <SheetEditedContext.Provider value={onFilmed}>{capture}</SheetEditedContext.Provider>
+        {children}
+      </fieldset>
+      {after}
+      {picker.sheet}
+    </div>
+  );
+}
+
+export function LawnForm({ stop, ctx, service, request, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled = false, onWrapChecking, noteOutcome }) {
   const products = useProductRows(ctx);
   const { rows } = products;
   // GATE_RESERVICE_ASKS (the schedule row's reserviceAsksEnabled): "They told us" at the top of the sheet. Off, it reads and sends nothing.
@@ -615,7 +667,8 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
   const setField = useCallback((key, value) => setForm((prev) => ({ ...prev, [key]: value })), []);
   useCustomerFromNote({ note: form.note, service, setForm });
   // Each dictated chunk joins what is already in the box.
-  const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), []);
+  const ownNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), []);
+  const appendNote = stop?.onNote || ownNote;
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL, the `voiceFillEnabled` prop): the
   // note's mic goes to our own transcriber, and one tap reads the products out of
   // the note onto the rows, each to confirm. Off, the sheet is as it was.
@@ -638,41 +691,38 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
     onPick: products.addProduct,
   });
 
+  const reading = locked || voice.filling;
   const previewGuard = usePreviewGuardCheck(ctx, locked);
   const missingReason = previewGuard.missingReason(withAsksHold(missingRequirement({
     rows, ctx, dictationPending,
     voice: voice.enabled ? { filling: voice.filling, checks: voice.checks.length } : null,
   }), asks));
-  // "Update inventory, then tap Check stock": the tech re-reads the stock here
-  // instead of closing the sheet and losing the note and taps.
-  const stockRow = !ctx.stockAdvisory && rows.find((row) => row.active && stockHolds(row.product, submittedAmount(row.totalAmount, row.amountUnit).amountUnit));
-  const [checkingStock, setCheckingStock] = useState(false);
-  const checkStock = async () => {
-    setCheckingStock(true);
-    try {
-      products.applyStock(await ctx.refreshStock());
-    } catch {
-      // The hold stays; the tech can check again.
-    }
-    setCheckingStock(false);
-  };
   // The Wrap-up: the full form's bottom section. A re-service asks for a review by default
   // (owner 2026-10-10); this sheet posted no `reviewTiming` before, and its pay link follows the usual
   // will-invoice rule (a free callback does not invoice, so it shows none).
   const wrapUp = useWrapUp({
     gate: ctx.wrapUp, submission, service, request, base: `/admin/dispatch/${service?.id}`, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), reentryByLabel: true, omitAutoTiming: true, reviewMarker: true, spotFlagEnabled: false, onChecking: onWrapChecking,
   });
+  // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
+  const stock = useStockCheck({ ctx, products, locked });
+  const buildBody = () => ({ ...completionBody({ form, rows, ctx, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...asks.field() });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
     // The Wrap-up's review checks (the full form's); a stored attempt replays its body unchanged, so they skip it.
     if (wrapUp.needsCheck() && !(await wrapUp.check())) return;
     const names = rows.filter((row) => row.active).map((row) => row.name).join(', ');
-    submission.submit(
-      // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
-      () => ({ ...completionBody({ form, rows, ctx, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...asks.field() }),
-      names,
-    );
+    submission.submit(buildBody, names);
   };
+
+  // The "They told us" block, when it shows items, already leads with the booking words.
+  const told = <><FastCompleteReserviceAsks asks={asks} locked={locked} />{!asks.shows && <CustomerRequest request={ctx.customerRequest} />}</>;
+  const productsSection = <ProductsSection ctx={ctx} products={products} locked={reading} fullForm={stop ? null : { open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />;
+  const work = useVisitWork({ products, asks });
+  useStopPart(stop, { missing: missingReason, touched: work.touched, barAction: null, buildBody, setForm });
+  if (stop) {
+    const capture = <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} locked={locked} withClip={false} />;
+    return <ReserviceVisit picker={picker} locked={locked} told={told} capture={capture} onFilmed={work.onFilmed} after={<>{previewGuard.control}{stock.button}</>}>{productsSection}</ReserviceVisit>;
+  }
 
   return (
     <div className="tech-visit-form-area">
@@ -680,14 +730,12 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
         <WrapUpClock wrapUp={wrapUp} since={service.onSiteAt} />
         <fieldset className="tech-visit-form" disabled={locked}>
           <HandoffAndMessages enabled={ctx.fastCompletePhase1 === true} ctx={ctx} hideReported={asks.shows} />
-          <FastCompleteReserviceAsks asks={asks} locked={locked} />
-          {/* The "They told us" block, when it shows items, already leads with the booking words. */}
-          {!asks.shows && <CustomerRequest request={ctx.customerRequest} />}
-          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={onDictationPending} serviceId={service?.id} locked={locked || voice.filling} onClip={noteClip.onClip} noteClip={noteClip} micInside />
+          {told}
+          <VisitNote note={form.note} onChange={(value) => setField('note', value)} onDictated={noteClip.onDictated} onDictationPending={onDictationPending} serviceId={service?.id} locked={reading} onClip={noteClip.onClip} noteClip={noteClip} micInside />
           <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} locked={locked} /><VisitPhotoReview visit={service} locked={locked} />
           <NoteProductsFill voice={voice} note={form.note} locked={locked} busy={dictationPending} />
           <VoiceFillReview voice={voice} locked={locked} />
-          <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={{ open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />
+          {productsSection}
           <CloseoutExtras wrapUp={wrapUp} />
         </fieldset>
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
@@ -696,14 +744,12 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
+        warn={stock.held} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker.coverProps}
       >
-        {stockRow && !locked && (
-          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
-        )}
+        {stock.button}
       </CompleteFooter>
       {picker.sheet}
     </div>
@@ -790,7 +836,7 @@ function WeedMixLine({ mix, ctx, products, locked, warningsOf, stopOf }) {
   );
 }
 
-// `fullForm` ({ open, disabled }): leaving drops a dictated note still being taken, so the link waits for it.
+// `fullForm` ({ open, disabled }), none on a stop's sheet: leaving drops a dictated note still being taken, so the link waits for it.
 // An applied product: how much, by any one of its numbers (blank until the tech enters one, or last time's amount, labeled), and its
 // rate. How it went down is asked only when the product can go down more than one way.
 function ProductEditor({ entry, methods, lawnSqft, locked, onChange, fullForm }) {
@@ -802,7 +848,7 @@ function ProductEditor({ entry, methods, lawnSqft, locked, onChange, fullForm })
       {each && <p className="tech-visit-muted">{each}</p>}
       <LawnEntryAsks tank={[entry]} named={row.name} lawnSqft={lawnSqft} locked={locked} onRow={change} onTank={onChange} />
       {row.fromLast && <p className="tech-visit-muted">last time</p>}
-      {(ways.length > 1 || !row.method) && <MethodSection row={row} locked={locked} onChange={onChange} methods={ways} footnote={<>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />}
+      {(ways.length > 1 || !row.method) && <MethodSection row={row} locked={locked} onChange={onChange} methods={ways} footnote={fullForm && <>Perimeter spray? <button type="button" className="tech-visit-header-link" disabled={locked || fullForm.disabled} onClick={fullForm.open}>Full form</button></>} />}
     </>
   );
 }

@@ -1,5 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import { addOnRowPatch, addOnRowsHold, areaTotal, seedAddOnRows } from './area-addon-report-rows';
+import { addOnRowPatch, addOnRowsHold, areaTotal, isAddOnRow, seedAddOnRows, withSpotSprays } from './area-addon-report-rows';
+import { addOnActualsProblem, addOnRecordMissingProblem } from './areaAddOns';
 import { reportFlowFields } from './pest-fast-complete';
 
 const governed = { ratePer1000: 3.45, rateUnit: 'lb', productId: 'snap', productName: 'Snapshot 2.5TG', withheld: null };
@@ -79,4 +80,22 @@ test('the schedule row hands the sheet the add-on only as a lane visit, and an a
   expect(reportFlowFields(visit)).toMatchObject({ reportFlow: true, laneKey: own.key, areaAddOnOwn: own });
   // The server turns the flag off for a visit with add-on rows attached.
   expect(reportFlowFields({ ...visit, fastCompleteReportEnabled: false, areaAddOnRowsAttached: true })).toMatchObject({ reportFlow: false, laneKey: null });
+});
+
+test('a spot spray the bed card allows takes its amount only; the granules still need the area, and must be on the visit', () => {
+  const beds = { ...own, spotSprayIds: ['ranger'] };
+  const service = { serviceKey: beds.key, serviceType: 'Bed Weed Control', areaAddOnOwn: beds };
+  const lane = own.key;
+  const spray = { ...build({ id: 'ranger', name: 'Ranger Pro' }), lane, totalAmount: '2' };
+  const granules = { ...build(products[1]), lane };
+  const rateOf = () => ({ rate: '2', rateUnit: 'fl_oz/gal' });
+  const rows = withSpotSprays(beds, [spray, granules]);
+  expect(rows.map(isAddOnRow)).toEqual([false, true]);
+  expect(addOnRowsHold(lane, [rows[0]], rateOf)).toBe('');
+  expect(addOnRowsHold(lane, rows, () => ({ rate: '4', rateUnit: 'lb' }))).toBe('Enter the treated square feet for Snapshot (renamed): see Area treated.');
+  // The Full form reads the same rule.
+  expect(addOnActualsProblem(service, [spray])).toBeNull();
+  expect(addOnRecordMissingProblem(service, [spray])).toMatch(/no product is recorded/);
+  // An add-on that allows none is as before.
+  expect(withSpotSprays(own, [spray])[0].spotSpray).toBeUndefined();
 });

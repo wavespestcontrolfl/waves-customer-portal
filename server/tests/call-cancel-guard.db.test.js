@@ -28,7 +28,7 @@ jest.mock('../middleware/admin-auth', () => ({
 const knex = require('knex');
 const express = require('express');
 const { randomUUID } = require('crypto');
-const { latestCancelCall } = require('../services/call-cancel-guard');
+const { latestCancelCall, latestCancelCalls } = require('../services/call-cancel-guard');
 
 const describeDb = SKIP ? describe.skip : describe;
 const NOW = new Date('2026-10-30T15:30:00Z');
@@ -133,6 +133,31 @@ describeDb('call cancel guard (PostgreSQL)', () => {
       const plain = await customer();
       await card(await call(plain, '2026-10-30T10:00:00Z'), 'not_confirmed');
       expect(await latestCancelCall(plain, { now: NOW })).toBeNull();
+    });
+
+    test('many callers are read together, each with their own answer', async () => {
+      const phone = '+19415550177';
+      const canceled = await canceledLead();
+      const calledAgain = await canceledLead();
+      await call(calledAgain.customerId, '2026-10-30T13:00:00Z');
+      const unlinked = await call(null, '2026-10-30T12:00:00Z', { from_phone: phone });
+      await card(unlinked, 'cancellation_request', { summary: 'Canceled from the same number.' });
+      const people = [{ customerId: canceled.customerId }, { customerId: calledAgain.customerId }, { phone }, {}, { customerId: canceled.customerId, phone }];
+      let queries = 0;
+      const onQuery = () => { queries += 1; };
+      trx.on('query', onQuery);
+      const together = await latestCancelCalls(people, { now: NOW });
+      const used = queries;
+      expect(used).toBeGreaterThan(0);
+      const many = [...people, ...await Promise.all(Array.from({ length: 6 }, async () => ({ customerId: (await canceledLead()).customerId })))];
+      queries = 0;
+      await latestCancelCalls(many, { now: NOW });
+      expect(queries).toBe(used);
+      trx.removeListener('query', onQuery);
+      expect(together.map((notice) => notice?.callId ?? null)).toEqual([canceled.cancelCall, null, unlinked, null, unlinked]);
+      for (const [i, { customerId, phone: number }] of people.entries()) {
+        expect(await latestCancelCall(customerId, { now: NOW, phone: number })).toEqual(together[i]);
+      }
     });
 
     test('route: answers the call, a bad id is a 400', async () => {

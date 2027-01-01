@@ -213,7 +213,7 @@ describe("ScheduleBlockModal", () => {
 
     it("the bin asks first", async () => {
       await openIt();
-      fireEvent.click(screen.getByRole("button", { name: "Remove Dentist" }));
+      fireEvent.click(screen.getByRole("button", { name: "Delete Dentist" }));
       expect(await screen.findByText("Delete “Dentist”?")).toBeTruthy();
       expect(sent("DELETE")).toHaveLength(0);
       fireEvent.click(screen.getByRole("button", { name: "Delete" }));
@@ -255,11 +255,12 @@ describe("ScheduleBlockModal", () => {
     );
 
     expect(await screen.findByText("Callback: Pat Sample")).toBeTruthy();
+    expect(screen.getByText(/^Mon, Dec 21 · 8:00 AM/)).toBeTruthy();
     expect(screen.getByText("Reminder only · Callback alert 15m before")).toBeTruthy();
     expect(screen.queryByText("No alert")).toBeNull();
     expect(screen.getByText("Booked lead callback · (941) 555-0100 · Auto-rings at 8:00 AM")).toBeTruthy();
 
-    fireEvent.click(screen.getByRole("button", { name: "Remove Callback: Pat Sample" }));
+    fireEvent.click(screen.getByRole("button", { name: "Delete Callback: Pat Sample" }));
     // The callback itself is changed on its lead.
     expect(screen.queryByRole("button", { name: "Edit Callback: Pat Sample" })).toBeNull();
     fireEvent.click(await screen.findByRole("button", { name: "Delete" }));

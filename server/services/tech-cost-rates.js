@@ -38,7 +38,7 @@
  * card: callers fall back to company_financials, never to the oldest card.
  */
 const { RATES } = require('./payroll-calc');
-const { payRatesOn } = require('./payroll-rate-steps');
+const { loadRateSteps, payRatesOn } = require('./payroll-rate-steps');
 const { payrollUnits } = require('../utils/payroll-units');
 
 const WEEKS_PER_YEAR = 52;
@@ -183,12 +183,17 @@ const CARD_ORDER = [
 
 /**
  * Every cost card, newest first, for a reader that asks about many technicians or days (open time, Margins): the
- * lookups below then answer from these rows and do not ask again for each one. The two tables hold a few rows.
+ * lookups below then answer from these rows and do not ask again for each one. The tables hold a few rows. The pay rates
+ * are for the cards that leave the wage to the profile.
  */
 async function loadCardBook(conn) {
+  const technicianCards = await conn('technician_cost_cards').orderBy(CARD_ORDER);
+  const ids = [...new Set(technicianCards.map((card) => card.technician_id))];
   return {
-    technician_cost_cards: await conn('technician_cost_cards').orderBy(CARD_ORDER),
+    technician_cost_cards: technicianCards,
     vehicle_cost_cards: await conn('vehicle_cost_cards').orderBy(CARD_ORDER),
+    technicians: await conn('technicians').whereIn('id', ids).select('id', 'pay_rate'),
+    rateSteps: await loadRateSteps(conn, ids),
   };
 }
 
@@ -237,9 +242,9 @@ async function loadVisitRates(conn, technicianId, onDate, book = null) {
     if (!card) return null;
     let payRate = null;
     if (card.kind === 'w2' && !(Number(card.hourly_wage) > 0)) {
-      const tech = await conn('technicians').where({ id: technicianId }).first('pay_rate');
+      const tech = book ? book.technicians.find(({ id }) => id === technicianId) : await conn('technicians').where({ id: technicianId }).first('pay_rate');
       // The rate of the visit's own pay week: a pay rate step applied later must not re-price this visit.
-      const dated = tech && await payRatesOn(conn, [{ id: technicianId, pay_rate: tech.pay_rate }], dateString(onDate));
+      const dated = tech && await payRatesOn(conn, [{ id: technicianId, pay_rate: tech.pay_rate }], dateString(onDate), book?.rateSteps);
       payRate = dated ? dated.get(technicianId) : null;
     }
     const labor = computeTechnicianRate(card, payRate);

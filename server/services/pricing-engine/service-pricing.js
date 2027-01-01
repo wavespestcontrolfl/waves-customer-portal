@@ -10712,6 +10712,13 @@ function roundUpToNine(value) {
   return Math.ceil((value - 9) / 10) * 10 + 9;
 }
 
+// An add-on's price: the owner's set price for the size (bed weeds), else its cost at the target margin. The own-trip price goes with
+// the visit's one drive, so a second add-on on that visit pays the added one.
+function areaAddOnPrice(knobs, { tierSqFt, isOwnTrip, cost }) {
+  const setPrices = isOwnTrip ? knobs.ownVisitPrices : knobs.addedPrices;
+  return setPrices ? setPrices[knobs.tiers.indexOf(tierSqFt)] : roundUpToNine(cost / (1 - knobs.targetMargin));
+}
+
 // Plain data only: a class instance, array, Date or null is not an add-on
 // entry or options bag.
 function isPlainAreaAddOnObject(value) {
@@ -10851,11 +10858,12 @@ function priceAreaAddOn(addOnKey, options = {}) {
   const tierK = (tierSqFt || 0) / 1000;
   const materialCost = tierK * knobs.materialPer1000;
   const onSiteMin = knobs.setupMin + knobs.minPer1000 * tierK;
-  const driveMin = visitContext === 'standalone' && carriesDrive ? knobs.driveMinutes : 0;
+  const isOwnTrip = visitContext === 'standalone' && carriesDrive;
+  const driveMin = isOwnTrip ? knobs.driveMinutes : 0;
   const laborCost = (onSiteMin + driveMin) * knobs.laborRate / 60;
   const adminCost = carriesAdmin ? knobs.adminPerJob : 0;
   const cost = materialCost + laborCost + adminCost;
-  const price = roundUpToNine(cost / (1 - knobs.targetMargin));
+  const price = areaAddOnPrice(knobs, { tierSqFt, isOwnTrip, cost });
 
   const detailParts = [];
   if (tierSqFt) detailParts.push(`Up to ${tierSqFt.toLocaleString()} sq ft ${cfg.areaLabel} area`);
@@ -11814,10 +11822,10 @@ function priceRodentExclusionV2(options = {}) {
     stdPts * standardPointRate +
     advPts * advancedPointRate;
 
-  const birdBoxSubtotal =
-    stdBoxes * cfg.birdBoxes.standard +
-    tileBoxes * cfg.birdBoxes.tileHighAccess +
-    custBoxes * cfg.birdBoxes.customOversized;
+  const boxRates = require('./bird-box-prices').birdBoxRates({ legacy: options.legacyBirdBoxPrices });
+  const birdBoxSubtotal = stdBoxes * boxRates.standard +
+    tileBoxes * boxRates.tileHighAccess +
+    custBoxes * boxRates.customOversized;
 
   const linearMeshSubtotal =
     softLF * cfg.linearMesh.softRatePerLF +
@@ -11971,9 +11979,9 @@ function priceRodentExclusionV2(options = {}) {
   if (birdBoxSubtotal > 0) {
     pushComponent('bird_boxes', 'Rodent Exclusion — Bird Boxes', birdBoxSubtotal,
       unitParts([
-        [stdBoxes, `standard @ $${cfg.birdBoxes.standard}`],
-        [tileBoxes, `tile/high @ $${cfg.birdBoxes.tileHighAccess}`],
-        [custBoxes, `custom @ $${cfg.birdBoxes.customOversized}+`],
+        [stdBoxes, `standard @ $${boxRates.standard}`],
+        [tileBoxes, `tile/high @ $${boxRates.tileHighAccess}`],
+        [custBoxes, `custom @ $${boxRates.customOversized}+`],
       ]));
   }
   if (linearMeshSubtotal > 0) {

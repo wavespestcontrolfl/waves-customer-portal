@@ -39,13 +39,13 @@ const open = (props = { initialAddress: ADDRESS, initialCustomerId: 'cust-1' }) 
 const pick = (name) => fireEvent.click(screen.getByRole('switch', { name, exact: true }));
 async function lookUp() {
   const before = callsTo('/property-lookup').length;
-  fireEvent.click(screen.getByRole('button', { name: 'Property Lookup', exact: true }));
+  fireEvent.click(screen.getByRole('button', { name: 'Property lookup', exact: true }));
   await waitFor(() => expect(callsTo('/property-lookup').length).toBe(before + 1));
-  await waitFor(() => expect(screen.getByRole('button', { name: 'Property Lookup', exact: true })).toBeEnabled());
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Property lookup', exact: true })).toBeEnabled());
 }
 async function price() {
   const before = callsTo('/calculate-estimate').length;
-  fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+  fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
   await waitFor(() => expect(callsTo('/calculate-estimate').length).toBe(before + 1));
   return callsTo('/calculate-estimate').at(-1);
 }
@@ -78,7 +78,7 @@ it.each([
 ])('a restored draft %s', async (_what, _manualFields, grass) => {
   saveQuoteDraft(quoteDraftStaffScope(), { address: ADDRESS, customerId: 'cust-1', svcLawn: true, grassType: 'bermuda', _manualFields });
   open({});
-  await waitFor(() => expect(screen.getByLabelText('Confirmed Sq Ft')).toHaveValue(4321));
+  await waitFor(() => expect(screen.getByLabelText('Confirmed sq ft')).toHaveValue(4321));
   expect((await price()).options.grassType).toBe(grass);
 });
 
@@ -86,7 +86,7 @@ it('a size typed on this estimate stays, also after another lookup', async () =>
   open();
   pick('Lawn Care');
   await lookUp();
-  fireEvent.change(screen.getByLabelText('Confirmed Sq Ft'), { target: { value: '3900' } });
+  fireEvent.change(screen.getByLabelText('Confirmed sq ft'), { target: { value: '3900' } });
   await lookUp();
   expect((await price()).profile.measuredTurfSf).toBe(3900);
 });
@@ -108,7 +108,7 @@ it('keeps the sizes on file when the lookup finds nothing', async () => {
   open();
   pick('Lawn Care');
   await lookUp();
-  expect(screen.getByLabelText('Confirmed Sq Ft')).toHaveValue(4321);
+  expect(screen.getByLabelText('Confirmed sq ft')).toHaveValue(4321);
 });
 
 it('shows the lawn size by the plugging box and never fills the box in', async () => {
@@ -129,7 +129,7 @@ it('asks again when a customer is linked after the lookup', async () => {
   await lookUp();
   answer = { ...answer, savedFacts: FACTS };
   fireEvent.click(await screen.findByRole('button', { name: 'Link' }));
-  await waitFor(() => expect(screen.getByLabelText('Confirmed Sq Ft')).toHaveValue(4321));
+  await waitFor(() => expect(screen.getByLabelText('Confirmed sq ft')).toHaveValue(4321));
   expect(callsTo('/property-lookup').map((body) => body.customerId)).toEqual(['', 'cust-2']);
 });
 
@@ -141,7 +141,7 @@ it('leaves a saved estimate on its own sizes', async () => {
   };
   answer = { enriched: { ...HOUSE, estimatedPalmCount: 6 }, errors: [] };
   open({ editEstimateId: 'est-1' });
-  await waitFor(() => expect(screen.getByLabelText('Confirmed Sq Ft')).toHaveValue(4100));
+  await waitFor(() => expect(screen.getByLabelText('Confirmed sq ft')).toHaveValue(4100));
   await lookUp();
   expect(callsTo('/property-lookup')[0]).not.toHaveProperty('savedSizes');
   const { profile } = await price();

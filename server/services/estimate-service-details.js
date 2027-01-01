@@ -540,7 +540,7 @@ const SERVICE_DETAILS_COPY = {
         ['Visits', 'The count on your estimate, timed to turf growth, pest season, weather, and local fertilizer rules — not a fixed monthly date'],
         ['Built for your lawn', 'We inspect your lawn before anything goes down and use only products labeled for it'],
         ['Every visit', 'Inspect first. Then the month’s step for your turf (a feeding, a weed barrier, micronutrients or an insect pass), plus weed, insect or disease treatment when the evidence supports it'],
-        ['Covered insects', 'Chinch bugs, sod webworms, armyworms, white grubs, mole crickets — checked every visit, treated on evidence. Fire ants only when your proposal includes them'],
+        ['Covered insects', 'Chinch bugs, sod webworms, armyworms, white grubs, mole crickets — checked every visit, treated on evidence. Fire ant mounds are treated when we find them at your visit.'],
         ['Disease', 'Scouted every visit. Fungicide is applied when disease is present or the risk is documented, on comprehensive plans; fertilization-only and weed-only plans quote it separately'],
         ['Re-service', 'Covered issues are re-serviced at no charge while your plan is active. Report a concern any time. Grass lost to a plant virus (sugarcane mosaic virus) is not covered, because no treatment cures it'],
         ['Documentation', 'A digital report every visit: findings, photos, exact products, watering and mowing instructions, and your lawn-health trend in the Waves app'],

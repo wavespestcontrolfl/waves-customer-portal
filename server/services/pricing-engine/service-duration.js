@@ -68,6 +68,7 @@ const SERVICE_TEXT_RULES = [
   [/bed bug/, 'bed_bug'],
   [/plugging/, 'plugging'],
   [/misting/, 'mosquito_misting'],
+  [/^bed weed control/, 'bed_weed_control'],
   [/mosquito/, 'mosquito'],
   [/tree|shrub/, 'tree_shrub'],
   [/lawn/, 'lawn_care'],
@@ -75,7 +76,7 @@ const SERVICE_TEXT_RULES = [
 ];
 
 const RECURRING_SERVICE_KEYS = new Set([
-  'termite_bait', 'foam_recurring', 'mosquito_misting',
+  'termite_bait', 'foam_recurring', 'mosquito_misting', 'bed_weed_control',
   'pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'rodent_bait', 'palm_injection',
 ]);
 
@@ -503,6 +504,7 @@ const SERVICE_DURATION_HANDLERS = Object.freeze({
   plugging: (line) => pluggingOnSiteMinutes(line),
   foam_drill: (line) => foamOnSiteMinutes(line),
   foam_recurring: (line) => foamOnSiteMinutes(line),
+  bed_weed_control: (line) => explicitLineMinutes(line),
   cockroach_control: fixedOrExplicitMinutes(45),
   pest_initial_roach: fixedOrExplicitMinutes(45),
   german_roach: fixedOrExplicitMinutes(45),
@@ -1184,7 +1186,7 @@ const RECURRING_CATALOG_PREFIXES = [
   'pest_general_', 'pest_quarterly', 'pest_bimonthly', 'pest_monthly',
   'lawn_care_', 'lawn_program', 'lawn_6week', 'lawn_monthly',
   'tree_shrub_', 'mosquito_seasonal', 'mosquito_monthly', 'mosquito_misting_service',
-  'termite_bait', 'termite_active_', 'rodent_bait', 'palm_injection', 'foam_recurring',
+  'termite_bait', 'termite_active_', 'rodent_bait', 'palm_injection', 'foam_recurring', 'bed_weed_control',
   'commercial_pest', 'commercial_lawn', 'commercial_tree', 'commercial_mosquito', 'commercial_termite', 'commercial_rodent',
 ];
 

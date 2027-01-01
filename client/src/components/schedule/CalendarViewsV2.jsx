@@ -3,7 +3,7 @@ import VisitDetailsButton from './VisitDetailsButton';
 import { showScheduleSaveNotice } from './ScheduleSaveNotice';
 import { statusBlockClasses, statusBlockFill } from './visitBlockColors';
 import { useState, useLayoutEffect, useCallback, useMemo } from 'react';
-import { Button, Card, CardBody, cn } from '../ui';
+import { Button, Card, cn } from '../ui';
 import { BarRows, Exhibit } from '../dashboard/exhibits';
 import { workloadHeadline } from '../../lib/teamHeadlines';
 import {
@@ -371,29 +371,9 @@ export function MonthViewV2({ date, onDateClick, onViewCustomer, refreshKey = 0 
   const DOW = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
   const { summary } = viewData;
 
-  const SUMMARY_STATS = [
-    { label: 'Total Services', value: summary.totalServices },
-    { label: 'Completed', value: summary.completed },
-    { label: 'Pending', value: summary.pending },
-    { label: 'Unique Customers', value: summary.uniqueCustomers },
-  ];
-
   return (
     <div>
       <GridHold held={held} blank={viewData === blank}>
-      <div className="mb-4 grid grid-cols-4 gap-3">
-        {SUMMARY_STATS.map((stat) => (
-          <Card key={stat.label}>
-            <CardBody className="p-4 text-center">
-              <div className="u-nums text-22 font-medium tracking-tight text-[color:var(--text-primary)] leading-none">
-                {stat.value}
-              </div>
-              <div className="text-14 font-medium text-[color:var(--text-secondary)] mt-2">{stat.label}</div>
-            </CardBody>
-          </Card>
-        ))}
-      </div>
-
       {/* Category breakdown */}
       <KeptRoom id="schedule-month-types" waiting={viewData === blank}>
       {Object.keys(summary.byCategory || {}).length > 0 && (

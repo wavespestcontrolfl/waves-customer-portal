@@ -99,6 +99,13 @@ test('catalog rows add the short label, stock unit, formulation and a numeric st
   ]);
 });
 
+test('the columns a lawn page of the same stop needs join the one product read', async () => {
+  const { knex, seen } = contextDb({ catalog: [{ id: 'p-celsius', name: 'Celsius WG', inventory_on_hand: '2.5' }] });
+  await buildRecapContext(visit.id, knex, { productColumns: ['target_pests', 'analysis_n'] });
+  expect(seen.catalogColumns).toEqual(expect.arrayContaining(['id', 'application_method', 'target_pests', 'analysis_n']));
+  expect(knex.mock.calls.filter(([table]) => table === 'products_catalog')).toHaveLength(1);
+});
+
 // Only the Fast Complete sheet asks for the most-used list
 // (?include=common_products on the route).
 const WITH_COMMON = { includeCommonProducts: true };

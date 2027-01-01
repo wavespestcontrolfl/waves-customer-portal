@@ -12,7 +12,7 @@ const {
 } = require('./write-gates');
 const { threadsEnabled } = require('./threads');
 const { mergeCustomersEnabled, deleteDuplicateCustomerEnabled } = require('./customer-lifecycle-tools');
-const { gateEnvValue, ibAddVisitServiceLive, ibLabelPhotoLive, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibStaffLoginsLive, ibStoreOrdersLive, ibNewsletterHoldLive, ibBlogPublishLive, ibSocialPostLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibNewContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
+const { gateEnvValue, ibAddVisitServiceLive, ibLabelPhotoLive, ibAcceptEstimateLive, ibBookPlanVisitsLive, ibQuickMoveLive, linkedVisitsTogetherLive, ibSendEstimateLive, ibLeadConvertLive, ibRecordPaymentLive, ibVoidInvoiceLive, ibRefundPaymentLive, ibChargeSavedCardLive, ibApplyCreditLive, ibInvoiceAmountsLive, ibPayoutsLive, ibStaffLoginsLive, ibStoreOrdersLive, ibNewsletterHoldLive, ibBlogPublishLive, ibSocialPostLive, ibEnRouteLive, ibSplitVisitLive, ibCompleteVisitLive, ibPlaceCallLive, ibSendContractLive, ibNewContractLive, ibEnterExpenseLive, ibPrepaySwitchLive, ibScheduleSmsLive, ibInvoiceEditsLive, ibInvoiceRemindersLive, ibPaymentPlanLive, ibComposeEmailLive, ibSetBillToLive, ibUnblockSenderLive, ibAgentReviewDraftsLive } = require('../../config/feature-gates');
 const { invoiceActionsLive } = require('./invoice-action-tools');
 const { repriceVisitsLive } = require('./reprice-visits-tools');
 const { adminReadLive, ADMIN_READ_FIND_TOOL, ADMIN_READ_DATA_TOOL } = require('./admin-read-tools');
@@ -34,6 +34,7 @@ const MODULES = [
   ['reprice-visits-tools', 'REPRICE_VISITS_TOOLS', 'executeRepriceVisitsTool'],
   ['book-plan-visits-tools', 'BOOK_PLAN_VISITS_TOOLS', 'executeBookPlanVisitsTool'],
   ['quick-move-tools', 'QUICK_MOVE_TOOLS', 'executeQuickMoveTool'],
+  ['linked-visits-tools', 'LINKED_VISITS_TOOLS', 'executeLinkedVisitsTool'],
   ['dashboard-tools', 'DASHBOARD_TOOLS', 'executeDashboardTool'],
   ['seo-tools', 'SEO_TOOLS', 'executeSeoTool'],
   ['procurement-tools', 'PROCUREMENT_TOOLS', 'executeProcurementTool'],
@@ -201,6 +202,7 @@ const GATED_ACTIONS = {
   accept_estimate: () => ibAcceptEstimateLive(),
   book_plan_visits: () => ibBookPlanVisitsLive(),
   quick_move: () => ibQuickMoveLive(),
+  change_linked_visits: () => linkedVisitsTogetherLive(),
   send_estimate: () => ibSendEstimateLive(),
   record_payment: () => ibRecordPaymentLive(),
   convert_lead: () => ibLeadConvertLive(),
@@ -312,12 +314,18 @@ function validateInput(name, input, scope) {
     return { error: 'Your current role or feature access does not permit this capability', code: 'permission_denied' };
   }
   const validate = name === DISCOVERY_TOOL.name ? validateDiscovery : action.validate;
-  if (!validate(input)) return {
+  return inputProblem(validate, input);
+}
+
+function inputProblem(validate, input) {
+  return validate(input) ? null : {
     error: 'Tool arguments do not match the required inputs', code: 'invalid_input',
     fields: (validate.errors || []).map(e => ({ path: e.instancePath, rule: e.keyword })),
   };
-  return null;
 }
+
+/** The same check for a tool that is not in this registry (the portal's own tools for Claude, routes/mcp-admin.js). */
+const schemaProblem = (schema, input) => inputProblem(ajv.compile(schema), input);
 
 // Full definitions one search may load, how far down the ranking it looks for them, and how many more names it lists.
 // A loaded definition is new text the next model turn has to read: 12 of them, with every description repeated in
@@ -410,7 +418,7 @@ const EVERY_PAGE_TOOL_NAMES = Object.freeze([
   // appointment-creation tool" (booking is filed under customers, and its
   // schedule-domain search missed it), and a "fix the address from the last
   // call" ask spent its rounds discovering the call log and the customer edit.
-  'create_appointment', 'reschedule_appointment', 'cancel_appointment',
+  'create_appointment', 'reschedule_appointment', 'cancel_appointment', 'change_linked_visits',
   'update_customer', 'get_call_log',
   // The general admin read (owner ruling 2026-10-12): the finder AND the read,
   // so a request on any page can search the reviewed read list and call the
@@ -492,4 +500,4 @@ function execute(name, input, { role, context, techContext, actionContext = {} }
   return action.executor(name, executionInput, ...(TECH_MODULES.has(action.module) ? [{ ...techContext }, actionContext] : [actionContext]));
 }
 
-module.exports = { actions, policyErrors, rankCapabilities, DISCOVERY_TOOL, EVERY_PAGE_TOOL_NAMES, initialTools, discover, validateInput, allowed, execute };
+module.exports = { actions, policyErrors, rankCapabilities, DISCOVERY_TOOL, EVERY_PAGE_TOOL_NAMES, initialTools, discover, validateInput, schemaProblem, allowed, execute };

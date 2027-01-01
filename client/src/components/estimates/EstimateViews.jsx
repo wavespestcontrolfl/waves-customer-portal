@@ -11,11 +11,10 @@ import { RestoredQuoteDraftNotice } from './QuotePhoneControls';
 
 const VIEWS = [{ key: 'quick', label: 'Quick' }, { key: 'details', label: 'Details' }];
 
-function statusText({ saving, generating, dirty, editMode }) {
+function statusText({ saving, generating, dirty }) {
   if (saving) return 'Saving…';
   if (generating) return 'Recalculating pricing…';
-  if (dirty) return 'Unsaved changes';
-  return editMode ? 'Saved estimate loaded' : 'New estimate';
+  return dirty ? 'Unsaved changes' : '';
 }
 
 // What the quick view reads and calls. It changes the same form and calls the same Generate, Save and Send as Details.
@@ -77,7 +76,7 @@ export default function EstimateViews({ sayIt, startOnDetails, opensSaved, build
       {quick && opening && <OpeningEstimate error={builder.loadError} onRetry={builder.retryLoad} />}
       {quick && !opening && <EstimateTalkPanel tool={quickTool(builder, openDetails)} />}
       <div hidden={quick}>
-        <span role="status" className="mb-3 block text-14 text-ink-secondary">{statusText(builder)}</span>
+        <span role="status" className="mb-3 block text-14 text-ink-secondary empty:mb-0">{statusText(builder)}</span>
         {children}
       </div>
     </>

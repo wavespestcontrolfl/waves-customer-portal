@@ -458,6 +458,7 @@ const ACTION_LABELS = {
   reprice_future_visits: 'Change the price of upcoming visits',
   book_plan_visits: 'Book a plan\'s visits',
   quick_move: 'Quick Move a visit',
+  change_linked_visits: 'Move or cancel linked visits',
   add_visit_service: 'Add a service to a booked visit',
 };
 
@@ -466,6 +467,7 @@ const ACTION_LABELS = {
 CURATED_PREVIEW_TOOL_NAMES.add('reprice_future_visits');
 CURATED_PREVIEW_TOOL_NAMES.add('book_plan_visits');
 CURATED_PREVIEW_TOOL_NAMES.add('quick_move');
+CURATED_PREVIEW_TOOL_NAMES.add('change_linked_visits');
 CURATED_PREVIEW_TOOL_NAMES.add('add_visit_service');
 
 // Tools whose card lines are their own module's cardLines(preview), once the preview is a full card.
@@ -476,6 +478,11 @@ const OWN_CARD_LINES = {
   // The old and new slot, the technician, each overlap, the later plan visits, and the text with its words or
   // "No text to the customer".
   quick_move: (p) => (p?.quick_move === true ? require('./quick-move-tools').cardLines(p) : []),
+  // The jobs linked with this one that a one-job change leaves.
+  reschedule_appointment: (p) => require('./linked-visits-tools').staysCardLines(p),
+  cancel_appointment: (p) => require('./linked-visits-tools').staysCardLines(p),
+  // Every linked job that changes, where each lands, what goes with a cancel, and the text.
+  change_linked_visits: (p) => (p?.linked_visits === true ? require('./linked-visits-tools').cardLines(p) : []),
   // The visit, the added service and its price, the old and new total, who it bills, and any bill that may already cover it.
   add_visit_service: (p) => (p?.preview === true && p.visit ? require('./add-visit-service-tools').cardLines(p) : []),
   // Who gets the money, how much and what stays collected (the refund email is in PREVIEW_CONTACT_LABELS).
@@ -552,6 +559,7 @@ const PREVIEW_CONTACT_LABELS = {
   take_visit_payment: 'Customer will get a receipt',
   // Only when the operator asked (the card quotes the text).
   quick_move: 'Customer will be texted that the visit moved',
+  change_linked_visits: 'Customer will be texted about these visits',
 };
 
 // A preview whose combined-payment disclosure cancels a PaymentIntent in

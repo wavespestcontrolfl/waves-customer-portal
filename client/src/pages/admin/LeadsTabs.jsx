@@ -431,11 +431,8 @@ function LeadField({
 function LeadDialog({ title, onClose, size, error, action, children }) {
   return (
     <Dialog open onClose={onClose} size={size}>
-      <DialogHeader className="flex items-center justify-between gap-3">
+      <DialogHeader onClose={onClose}>
         <DialogTitle className="m-0">{title}</DialogTitle>
-        <Button variant="ghost" onClick={onClose} aria-label="Close" className="min-w-11">
-          ×
-        </Button>
       </DialogHeader>
       <DialogBody>
         {children}
@@ -1612,7 +1609,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             {" "}
             <div className="flex-[1_1_45%]">
               <LeadField
-                label="First Name"
+                label="First name"
                 value={formData.first_name}
                 onChange={(v) =>
                   setFormData((f) => ({
@@ -1624,7 +1621,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             </div>{" "}
             <div className="flex-[1_1_45%]">
               <LeadField
-                label="Last Name"
+                label="Last name"
                 value={formData.last_name}
                 onChange={(v) =>
                   setFormData((f) => ({
@@ -1659,7 +1656,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             <Card className="mb-[12px] p-[12px]">
               <p className="m-0 mb-[8px] text-ui-body">
                 Possible existing leads with this contact (
-                {contactMatches.total}). Review before creating another record.
+                {contactMatches.total}). Check before creating another.
               </p>
               {contactMatches.matches.map((match) => (
                 <Button
@@ -1676,19 +1673,19 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
                   {[match.first_name, match.last_name]
                     .filter(Boolean)
                     .join(" ") || "Open lead"}{" "}
-                  · {match.status}
+                  · {stageWord(match.status)}
                 </Button>
               ))}
             </Card>
           )}
           {contactMatches?.error && (
             <p role="status" className="text-ui-body">
-              Existing-contact check unavailable. Search the queue before
-              creating another record.
+              The check for existing leads did not load. Search Leads before
+              creating another.
             </p>
           )}
           <LeadField
-            label="Service Interest"
+            label="Service interest"
             value={formData.service_interest}
             onChange={(v) =>
               setFormData((f) => ({
@@ -1698,7 +1695,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             }
           />{" "}
           <LeadField
-            label="Lead Source"
+            label="Lead source"
             value={formData.lead_source_id}
             onChange={(v) =>
               setFormData((f) => ({
@@ -1724,7 +1721,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
           />
           <details className="mb-[16px]">
             <summary className="min-h-[44px] cursor-pointer text-ui-body">
-              Property and intake details (optional)
+              Property and intake details
             </summary>
             <LeadField
               label="Address"
@@ -1764,7 +1761,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
               </div>{" "}
             </div>{" "}
             <LeadField
-              label="Lead Type"
+              label="Lead type"
               value={formData.lead_type}
               onChange={(v) =>
                 setFormData((f) => ({
@@ -1774,14 +1771,14 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
               }
               options={LEAD_TYPES.map((t) => ({
                 value: t,
-                label: t.replace(/_/g, " "),
+                label: activityLabel(t),
               }))}
             />{" "}
             <div className="flex gap-[12px] flex-wrap">
               {" "}
-              <div className="flex-[1_1_55%]">
+              <div className="flex-[1_1_100%]">
                 <LeadField
-                  label="Builder Termite Warranty (provider)"
+                  label="Builder termite warranty provider"
                   value={formData.builder_warranty_provider}
                   onChange={(v) =>
                     setFormData((f) => ({
@@ -1793,7 +1790,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
               </div>{" "}
               <div className="flex-[1_1_35%]">
                 <LeadField
-                  label="Warranty Expires"
+                  label="Warranty expires"
                   type="date"
                   value={formData.builder_warranty_expires_on}
                   onChange={(v) =>
@@ -1862,7 +1859,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             Add appointment
           </Button>
           <LeadField
-            label="Monthly Value ($)"
+            label="Monthly value ($)"
             value={formData.monthly_value}
             onChange={(v) =>
               setFormData((f) => ({
@@ -1873,7 +1870,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             type="number"
           />{" "}
           <LeadField
-            label="Initial Service Value ($)"
+            label="Initial service value ($)"
             value={formData.initial_service_value}
             onChange={(v) =>
               setFormData((f) => ({
@@ -1884,7 +1881,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
             type="number"
           />{" "}
           <LeadField
-            label="WaveGuard Tier"
+            label="WaveGuard tier"
             value={formData.waveguard_tier}
             onChange={(v) =>
               setFormData((f) => ({
@@ -1914,7 +1911,7 @@ export function LeadsSection({ newLeadRequest, desk, selectedEstimateId }) {
           />
           {formData.reason === "competitor" && (
             <LeadField
-              label="Competitor Name"
+              label="Competitor"
               value={formData.competitor}
               onChange={(v) =>
                 setFormData((f) => ({

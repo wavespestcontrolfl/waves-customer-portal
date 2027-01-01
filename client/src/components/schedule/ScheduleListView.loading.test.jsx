@@ -30,11 +30,18 @@ it('distinguishes failed search from zero matches and retries the same filter', 
   expect(screen.queryByRole('alert')).not.toBeInTheDocument();
 });
 
+it('names a visit nobody has and leaves the other blanks empty', async () => {
+  render(<ScheduleListView />);
+  const visit = (await screen.findByText('Synthetic Alpha')).closest('tr');
+  expect(visit).toHaveTextContent('Unassigned');
+  expect(visit).not.toHaveTextContent('—');
+});
+
 it('keeps successful empty results distinct', async () => {
   load.mockResolvedValue(response([]));
   render(<ScheduleListView />);
   await screen.findByText('No appointments match your filters');
-  expect(screen.getByText('0 results')).toBeInTheDocument();
+  expect(screen.queryByText('0 results')).not.toBeInTheDocument();
   expect(screen.queryByRole('button', { name: 'Retry' })).not.toBeInTheDocument();
 });
 

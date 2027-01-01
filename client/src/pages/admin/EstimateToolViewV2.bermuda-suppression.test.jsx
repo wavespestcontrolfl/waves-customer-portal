@@ -8,7 +8,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import EstimateToolViewV2 from "./EstimateToolViewV2";
 
@@ -137,9 +137,7 @@ describe("bermudagrass suppression add-on checkbox", () => {
     });
     if (bsAgain.getAttribute('aria-checked') !== 'true') fireEvent.click(bsAgain);
     expect(bsAgain).toHaveAttribute('aria-checked', 'true');
-    const addressInput = Array.from(container.querySelectorAll("input")).find(
-      (el) => /^Start typing an address/.test(el.placeholder || ""),
-    );
+    const addressInput = screen.getByLabelText("Service address");
     expect(addressInput).toBeTruthy();
     fireEvent.change(addressInput, { target: { value: "123 Different Property Ln" } });
     await waitFor(() => {

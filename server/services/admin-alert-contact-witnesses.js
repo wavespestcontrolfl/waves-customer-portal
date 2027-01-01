@@ -27,10 +27,10 @@
  *   - a visit that moved after a voicemail (visitsMovedAfter, owner 2026-12-27 "en route should
  *     clear voicemail alerts too"): the voicemail's customer, by customer id and never by phone,
  *     had En route pressed, or was arrived at or completed, after the call's start on the same Eastern day.
- *   - a visit done after a text-note bell (text_note_checked class, customer items): the
+ *   - a visit done after a morning visit text (morning-ops-reply-audit.js): the
  *     customer's own visit (by customer id, never by phone) with completed_at after the bell,
  *     in a status that ran, on ANY Eastern day (visitsCompletedAfterBell, which shares the
- *     predicate above; read-only, called by the relevance loader for that class only).
+ *     predicate above; read-only).
  *   - a staff action after a text (sms items only): a visit
  *     a person booked in the admin, or a payment a person recorded, for the text's customer
  *     (by customer id, never by phone) within 24 hours after the text
@@ -376,7 +376,7 @@ async function completedVisitRows(conn, withCustomer) {
     .select('ss.customer_id', 'ss.completed_at');
 }
 
-// A visit done after a bell (the text_note_checked class): the customer's own visit (by customer
+// A visit done after a bell or a text (morning-ops-reply-audit.js): the customer's own visit (by customer
 // id only) that completed after the bell, in a status that ran, on ANY Eastern day (no same-day
 // rule: the text note is about the property, and the next visit may be days away). The same
 // statuses as visitsMovedAfter, read-only. Items are { id, customerId, bellAt }; answers

@@ -53,7 +53,7 @@ suite('notes about a piece of work', () => {
   test('a note saved with one key is read whole with the other, by the words he says', async () => {
     expect(await save(NOTE)).toMatchObject({ saved: true, version: 1 });
     for (const words of ['continue the kite page work', 'KITES', 'order form']) {
-      expect((await find({ words })).notes).toEqual([{ ...NOTE, version: 1, saved_at: expect.any(String) }]);
+      expect((await find({ words })).notes).toEqual([{ ...NOTE, asks: [], version: 1, saved_at: expect.any(String) }]);
     }
     expect((await find({})).open_work).toEqual([expect.objectContaining({ name: 'Kite page' })]);
   });
@@ -107,6 +107,58 @@ suite('notes about a piece of work', () => {
     expect(await save({ name: NOTE.name, goal: NOTE.goal, finished: true, version: 1 })).toMatchObject({ saved: true });
     expect((await find({})).open_work).toEqual([]);
     expect((await find({ words: 'kite' })).notes[0].finished).toBe(true);
+  });
+
+  const asked = (what, state = 'open', said = '') => ({ kind: 'asked_for', what, state, said });
+  const question = (what, state = 'open', said = '') => ({ kind: 'question', what, state, said });
+
+  test('each thing he asked for stays on the list, also when a save leaves it out', async () => {
+    await save({ ...NOTE, asks: [asked('A red kite'), asked('A free string')] });
+    expect(await save({ ...NOTE, version: 1, asks: [asked('a red  kite!', 'live', 'Saw it on the page')] })).toMatchObject({ saved: true, version: 2 });
+    await save({ ...NOTE, version: 2 });
+    expect((await find({ name: 'Kite page' })).notes[0].asks).toEqual([asked('a red  kite!', 'live', 'Saw it on the page'), asked('A free string')]);
+    expect(names(await find({ words: 'free string' }))).toEqual(['Kite page']);
+  });
+
+  test('work is not finished while a line is open or only built', async () => {
+    await save({ ...NOTE, asks: [asked('A red kite'), question('Which blue for the kite tail?')] });
+    const early = await save({ ...NOTE, finished: true, version: 1, asks: [asked('A red kite', 'built')] });
+    expect(early).toMatchObject({ saved: false, still_open: [asked('A red kite', 'built'), question('Which blue for the kite tail?')] });
+    expect((await find({ name: 'Kite page' })).notes[0]).toMatchObject({ version: 1, finished: false, asks: [asked('A red kite'), expect.anything()] });
+    expect(await save({ ...NOTE, finished: true, version: 1, asks: [asked('A red kite', 'dropped', 'Forget the red one'), question('Which blue for the kite tail?', 'answered', 'Navy')] })).toMatchObject({ saved: true, version: 2 });
+  });
+
+  test('a question he had in another chat comes back with his words, and never one of another owner', async () => {
+    await save({ ...NOTE, asks: [question('Which blue do you want for the kite tail?', 'answered', 'Navy'), question('Should the shop open on Sunday mornings?')] });
+    const again = await save({ ...NOTE, name: 'Kite flyer', links: [], asks: [question('Which blue should the tail of the kite be?')] }, second);
+    expect(again).toMatchObject({ saved: true, asked_before: [{ question: 'Which blue do you want for the kite tail?', state: 'answered', his_words: 'Navy', note: 'Kite page', links: NOTE.links }] });
+    expect(again.asked_before).toHaveLength(1);
+    expect((await save({ ...NOTE, name: 'Kite price', asks: [question('What does a kite cost?')] })).asked_before).toBeUndefined();
+    expect((await save({ ...NOTE, name: 'Kite flyer', asks: [question('Which blue should the tail of the kite be?')] }, stranger)).asked_before).toBeUndefined();
+  });
+
+  test("the chat he answered in is kept as its id", async () => {
+    await save({ ...NOTE, asks: [question('Which blue?', 'answered', `Navy, in https://claude.ai/code/${CHAT}`)] });
+    expect((await find({ name: 'Kite page' })).notes[0].asks).toEqual([question('Which blue?', 'answered', `Navy, in ${CHAT}`)]);
+  });
+
+  test('five full notes still fit in one answer, and a list that grows too long is refused until it is shortened', async () => {
+    const lines = (from, count) => Array.from({ length: count }, (_, i) => asked(`Kite ${from + i} ${'w'.repeat(280)}`, 'live', 's'.repeat(600)));
+    const full = { ...NOTE, goal: 'g'.repeat(600), done: 'd'.repeat(4000), next: 'n'.repeat(2000), waits_on_him: 'w'.repeat(1000), links: Array.from({ length: 12 }, () => 'l'.repeat(300)) };
+    for (const one of ['a', 'b', 'c', 'd', 'e']) expect(await save({ ...full, name: `Kite ${one}`, asks: lines(0, 30) })).toMatchObject({ saved: true });
+    expect((await find({ words: 'kite' })).notes).toHaveLength(5);
+    expect(await use(first, 'save_note', { ...full, name: 'Kite a', version: 1, asks: lines(30, 10) })).toMatchObject({ code: 'invalid_input' });
+    expect((await find({ name: 'Kite a' })).notes[0]).toMatchObject({ version: 1, asks: { length: 30 } });
+    expect(await save({ ...full, name: 'Kite a', version: 1, asks: lines(0, 30).map((line) => ({ ...line, said: 'Seen' })) })).toMatchObject({ saved: true, version: 2 });
+    expect(await save({ ...full, name: 'Kite a', version: 2, asks: lines(30, 10) })).toMatchObject({ saved: true, version: 3 });
+  });
+
+  test.each([
+    [{ kind: 'asked_for', what: 'A kite', state: 'answered', said: 'x' }], [{ kind: 'asked_for', what: 'A kite', state: 'live' }], [{ kind: 'question', what: '?!', state: 'open' }],
+    [{ kind: 'question', what: 'A kite?', state: 'answered', said: ' ' }], [{ kind: 'wish', what: 'A kite', state: 'open' }], [{ kind: 'asked_for', what: 'x'.repeat(301), state: 'open' }],
+  ])('a line that is not said right is refused: %j', async (line) => {
+    expect((await use(first, 'save_note', { ...NOTE, asks: [line] })).code).toBe('invalid_input');
+    expect(await db('chat_notes').where({ technician_id: owner })).toEqual([]);
   });
 
   test('a note that is not said right is refused and nothing is kept', async () => {
