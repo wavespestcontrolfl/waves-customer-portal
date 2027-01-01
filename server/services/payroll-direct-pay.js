@@ -13,10 +13,8 @@ const { dispatch } = require('./payroll-mercury');
 
 const ENV_CEILINGS = { check: 'PAYROLL_AUTO_PAY_MAX_CHECK_DOLLARS', week: 'PAYROLL_AUTO_PAY_MAX_WEEK_DOLLARS' };
 
-const autoPayMode = () => {
-  const gates = require('../config/feature-gates');
-  return typeof gates.payrollAutoPayMode === 'function' ? gates.payrollAutoPayMode() : 'off';
-};
+// Required at call time, like every gate read here: a flip needs no restart.
+const autoPayMode = () => require('../config/feature-gates').payrollAutoPayMode();
 
 // The most one paycheck and one week may pay, in cents: the lower of the owner's saved limit and the server ceiling.
 // Null while any of the four is missing, and then nothing is sent.

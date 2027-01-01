@@ -16,6 +16,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const { randomUUID } = require('node:crypto');
 const { MercuryError } = require('../services/mercury-client');
 const autoPay = require('../services/payroll-auto-pay');
+const { sendDirectPayment } = require('../services/payroll-direct-pay');
 const poller = require('../services/payroll-mercury-poller');
 const payrollRuns = require('../services/payroll-runs');
 const mercury = require('../services/payroll-mercury');
@@ -225,6 +226,7 @@ postgres('automatic paychecks', () => {
       const [row] = await payments();
       // As the crash leaves it: claimed, still queued, no answer saved.
       await trx('payroll_payments').where({ id: row.id }).update({ state: 'queued', mercury_transaction_id: null, updated_at: WED });
+      expect(await sendDirectPayment(row.id, { sendClient: send, readClient: read, now: WED })).toEqual({ reason: 'already_taken' });
       await poll(at('2026-09-23T08:26'));
       expect((await payments())[0].state).toBe('unknown');
       await tick(at('2026-09-23T08:26'));
@@ -247,6 +249,11 @@ postgres('automatic paychecks', () => {
       read.listTransactions.mockResolvedValue([transaction({ note: 'waves-pay:other' })]);
       await poll(now);
       expect((await payments())[0].state).toBe('unknown');
+      // One with no note may be ours: a person looks, and a day later it still is not called failed.
+      read.listTransactions.mockResolvedValue([transaction({ note: null })]);
+      await poll(now);
+      await poll(at('2026-09-24T09:11'));
+      expect((await payments())[0].state).toBe('unknown');
       read.listTransactions.mockResolvedValue([transaction()]);
       await poll(now);
       expect((await payments())[0]).toMatchObject({ state: 'approved', mercury_transaction_id: 'tx-found' });
@@ -265,8 +272,10 @@ postgres('automatic paychecks', () => {
       expect(row.state).toBe('failed');
       await tick(at('2026-09-24T08:41'));
       expect(send.sendPayment).toHaveBeenCalledTimes(1);
-      await expect(mercury.sendAgain(row.check_id, {}, ADMIN, { client: read })).resolves.toBeDefined().catch(() => {});
-      read.requestSendMoney.mockClear();
+      // No Send again on a direct payment: a paper check is the way.
+      expect(mercury.canSendAgainOf(row)).toBeNull();
+      await mercury.recordPaper(row.check_id, { checkNumber: '1042' }, ADMIN);
+      expect((await payments()).map((one) => one.state)).toEqual(['failed', 'paper']);
     });
 
     it('the poller never takes another person\'s transaction for a direct payment with no request id', async () => {
@@ -329,7 +338,10 @@ postgres('automatic paychecks', () => {
 
     it('hours changed after the notice', async () => {
       const [id] = await staff();
-      await expectHeld(await noticeThen(() => trx('time_weekly_summary').where({ technician_id: id }).update({ regular_minutes: '2460.00' })), 'changed');
+      const problems = await noticeThen(() => trx('time_weekly_summary').where({ technician_id: id }).update({ regular_minutes: '2460.00' }));
+      await expectHeld(problems, 'changed');
+      // Seen before the run is made final; finalizeRun would refuse the old numbers too.
+      expect(problems[0].action).toBe('check the new pay numbers');
     });
 
     it.each([

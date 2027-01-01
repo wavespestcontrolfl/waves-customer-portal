@@ -1285,7 +1285,7 @@ async function runPayrollMercuryTick() {
   }
   // Automatic paychecks (owner 2027-01-01; GATE_PAYROLL_AUTO_PAY, off by default), after the poll so each pass sees
   // what Mercury already answered. 8 AM ET from the notice day to pay day; any other time it reads nothing.
-  if (!(typeof gates.payrollAutoPayMode === 'function' && gates.payrollAutoPayMode() !== 'off')) return;
+  if (gates.payrollAutoPayMode() === 'off') return;
   try {
     await runExclusive('payroll-auto-pay', () => require('./payroll-auto-pay').runTick());
   } catch (err) {
@@ -1305,7 +1305,7 @@ async function runDaytimeHourlyAlertsTick() {
   }
   const gates = require('../config/feature-gates');
   // The second check on automatic paychecks: a job of its own, so a stuck pay job cannot silence it.
-  if (typeof gates.payrollAutoPayMode === 'function' && gates.payrollAutoPayMode() !== 'off') {
+  if (gates.payrollAutoPayMode() !== 'off') {
     try { await runExclusive('payroll-auto-pay-watchdog', () => require('./payroll-auto-pay').runWatchdog()); } catch (err) { logger.error(`[payroll-auto-pay] watchdog failed: ${err.message}`); }
   }
   if (gates.techRewardsScoreboardLive()) {
