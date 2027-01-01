@@ -1,12 +1,12 @@
 // client/src/components/tech/LawnProductTabs.jsx
 //
 // The lawn sheet's products (owner 2026-12-30): sections A to Z that slide, each a list with pictures and small photos of what a product
-// treats. On a phone each heading's products are cards in a row that slides (the stylesheet alone does it). This month's come first, then what is in stock (weed killers by the kind of weed), then what is not, folded. A tap on a row saves
+// treats. On a phone each heading's products are cards in a row that slides (the stylesheet alone does it). This month's come first, then what is in stock (weed killers by the kind of weed). A tap on a row saves
 // the product, a second takes it off, and it stays when the section changes: its amount is on its row and its section counts it. Under the
-// list, only what the section's own products ask: the square feet treated, the gallons each tank sprayed and each product's amount (any one
-// works out the others), and how one the plan did not bring went down. Every rule and number is the sheet's (FastCompleteLawnSheet.jsx); this file draws them.
+// list, only what the section's own products ask: the gallons each tank sprayed and each product's amount (either
+// works out the other), and how one the plan did not bring went down. Every rule and number is the sheet's (FastCompleteLawnSheet.jsx); this file draws them.
 import React, { useId, useState } from 'react';
-import { FieldSwitch } from './FieldSwitch';
+import { FieldSwitch, FieldSwitchRow } from './FieldSwitch';
 import { Tab, TabList, TabPanel, Tabs, cn } from '../ui';
 import { AmountEntry, MethodSection, ProductTileButton } from './FastCompleteParts';
 import GallonsPicker from './GallonsPicker';
@@ -23,11 +23,11 @@ const sameId = (a, b) => String(a ?? '').toLowerCase() === String(b ?? '').toLow
 const noteText = ({ name }, note) => ([name, fieldName(name)].some((said) => note.toLowerCase().startsWith(said.toLowerCase())) ? note : `${fieldName(name)}: ${note}`);
 
 // `stop`: why the product stays off this lawn, once it is on the visit. A warning: the tap still works.
-function ProductRow({ product, entry, stop, underOut = false, surfactant, locked, quick, onTap, onSurfactant }) {
+function ProductRow({ product, entry, stop, surfactant, locked, quick, onTap, onSurfactant }) {
   const stock = stockState(product);
   const name = fieldName(product.name);
   const on = !!entry;
-  const said = STOCK[underOut ? '' : stock];
+  const said = STOCK[stock];
   return (
     <div className={cn('tech-product-row', on && 'tech-product-row--on', notInStock(product) && 'tech-product-row--out')}>
       <ProductTileButton
@@ -59,40 +59,20 @@ function ProductRows({ title, products, draw }) {
   );
 }
 
-// What is not in stock, folded to one line. One that is on the visit stays in sight.
-function NotInStock({ products, isOn, draw }) {
-  const [open, setOpen] = useState(false);
-  if (!products.length) return null;
-  const shown = open ? products : products.filter(isOn);
-  return (
-    <div className="tech-product-list tech-product-list--out">
-      <button type="button" className="u-focus-ring tech-product-fold" aria-expanded={open} onClick={() => setOpen(!open)}>
-        <span>Not in stock</span>
-        <span className="u-nums">{products.length} <span aria-hidden="true" className="tech-product-fold-mark">›</span></span>
-      </button>
-      {shown.length > 0 && <div className="tech-product-list-rows">{shown.map((product) => draw(product, true))}</div>}
-    </div>
-  );
-}
-
-// More than the whole lawn is a slip somewhere, and every amount follows it. Worked-out feet stand in the empty box, to type over.
-export function SqftTreated({ label = 'Sq ft treated', place = 'lawn is', sqft: { value, about, over }, lawnSqft, locked, onChange }) {
+// The square feet are worked out and recorded without asking (owner 2027-01-01). The box stands only where nothing else gives them (`ask`).
+// More than the whole lawn is a slip somewhere, and every amount follows it.
+export function SqftTreated({ label = 'Sq ft treated', place = 'lawn is', sqft: { value, ask, over }, lawnSqft, locked, onChange }) {
   return (
     <>
-      <ValueRow label={label} min="1" disabled={locked} value={value} placeholder={about} onChange={(e) => onChange(e.target.value)} />
+      {ask && <ValueRow label={label} min="1" disabled={locked} value={value} onChange={(e) => onChange(e.target.value)} />}
       {over && <p className="tech-visit-warning" role="status">The {place} {lawnSqft.toLocaleString('en-US')} sq ft.</p>}
     </>
   );
 }
 
-// It went down at another strength than its rate: what was put down and the size are entered apart, and neither works out the other.
-export const OwnMix = ({ label, name = label, checked, locked, onChange }) => (
-  <div className="field-switch-row tech-tank-mix"><span className="field-switch-words">{label}</span><FieldSwitch aria-label={name} checked={checked} disabled={locked} onChange={onChange} /></div>
-);
-
 // One product's amount on one line. One that shares no tank has its rate and its own square feet too. The rate also shows when the amount is
 // more than the whole lawn takes: it is then what the lawn got.
-export function Amount({ entry, label, lawnSqft, locked, onArea, onAmount, onOwnMix }) {
+export function Amount({ entry, label, lawnSqft, locked, onArea, onAmount }) {
   const id = useId();
   const { row, rate, byGallons, sqft } = entry;
   // Worked-out grams read as they do on the card; the record keeps the whole number.
@@ -102,17 +82,15 @@ export function Amount({ entry, label, lawnSqft, locked, onArea, onAmount, onOwn
       <AmountEntry id={id} label={label || fieldName(row.name)} row={shown} locked={locked} oneUnit onChange={(patch) => onAmount(entry, patch)} />
       {(!byGallons || sqft?.over) && rate && <p className="tech-visit-muted">{rate}</p>}
       {!byGallons && sqft && <SqftTreated sqft={sqft} lawnSqft={lawnSqft} locked={locked} onChange={(text) => onArea(entry, text)} />}
-      {!tankKeyOf(row) && sqft && entry.strong && <OwnMix label="Different rate" name={`Different rate: ${fieldName(row.name)}`} checked={row.tankEntry === 'mix'} locked={locked} onChange={() => onOwnMix(entry, !row.ownMix)} />}
     </div>
   );
 }
 
 // What one tank asks: the square feet, the gallons or an amount, whichever the technician knows. An answer is every product's in it.
 // `names`: said when there are more tanks. `boxed`, the surfactant the boxes add, goes by the gallons: one line, unless the mix is its own.
-function TankAsks({ tank, names, boxed, lawnSqft, locked, onArea, onGallons, onAmount, onOwnMix }) {
+function TankAsks({ tank, names, boxed, lawnSqft, locked, onArea, onGallons, onAmount }) {
   const [first] = tank;
-  const ownMix = first.row.tankEntry === 'mix';
-  const quiet = tank.includes(boxed) && !ownMix && tank.length > 1;
+  const quiet = tank.includes(boxed) && first.row.tankEntry !== 'mix' && tank.length > 1;
   const ask = (words) => (names ? `${words}: ${names}` : words);
   return (
     <>
@@ -123,7 +101,6 @@ function TankAsks({ tank, names, boxed, lawnSqft, locked, onArea, onGallons, onA
       />
       {tank.filter((entry) => !quiet || entry !== boxed).map((entry) => <Amount key={entry.row.productId} entry={entry} locked={locked} onAmount={onAmount} />)}
       {quiet && hasAmount(boxed.shown) && <p className="tech-tank-surfactant">Surfactant <strong>{boxed.detail}</strong></p>}
-      <OwnMix label="Different mix" name={ask('Different mix')} checked={ownMix} locked={locked} onChange={() => onOwnMix(first, !ownMix)} />
     </>
   );
 }
@@ -140,7 +117,7 @@ function TabAsks({ entries: all, isHere, boxed, onChange, onMounds, onGrubs, ...
         <ValueRow key={entry.row.productId} label="Fire ant mounds" min="1" disabled={asks.locked} value={entry.row.mounds ?? ''} onChange={(e) => onMounds(entry, e.target.value)} />
       ))}
       {entries.filter(({ row }) => row.plannedGrubRatePer1000).map((entry) => (
-        <OwnMix key={entry.row.productId} label={`${fieldName(entry.row.name)} on grubs`} checked={!!entry.row.forGrubs} locked={asks.locked} onChange={() => onGrubs(entry)} />
+        <FieldSwitchRow key={entry.row.productId} label={`${fieldName(entry.row.name)} on grubs`} checked={!!entry.row.forGrubs} disabled={asks.locked} onChange={() => onGrubs(entry)} />
       ))}
       {tanks.map((tank) => <TankAsks key={tankKeyOf(tank[0].row)} tank={tank} names={tanks.length > 1 && namesOf(tank)} boxed={boxed} {...asks} />)}
       {entries.filter((entry) => !entry.byGallons).map((entry) => <Amount key={entry.row.productId} entry={entry} {...asks} />)}
@@ -156,9 +133,9 @@ function TabAsks({ entries: all, isHere, boxed, onChange, onMounds, onGrubs, ...
  * `heldIds`: what this lawn is held from, or for mapped take-all areas only. `lawnSize`: the lawn's own square feet, asked with the fertilizers only.
  * `notesOf(row)`: what must stay in sight while a product is on the visit, whichever tab is open.
  * `stopOf(product)`: why a product stays off this lawn, said on its own card (`ProductRow`).
- * `onOwnMix(entry, on)`, `onToggle(product)`, `onSurfactant()`, `onArea(entry, text)`, `onGallons(entry, patch)`, `onAmount(entry, patch)`, `onMounds(entry, text)`, `onGrubs(entry)`, `onChange(entry, patch)`.
+ * `onToggle(product)`, `onSurfactant()`, `onArea(entry, text)`, `onGallons(entry, patch)`, `onAmount(entry, patch)`, `onMounds(entry, text)`, `onGrubs(entry)`, `onChange(entry, patch)`.
  */
-export default function LawnProductTabs({ request, catalog, monthIds, heldIds, entries, surfactant, lawnSqft, lawnSize, notesOf, stopOf, locked, onToggle, onSurfactant, onArea, onGallons, onAmount, onMounds, onGrubs, onOwnMix, onChange }) {
+export default function LawnProductTabs({ request, catalog, monthIds, heldIds, entries, surfactant, lawnSqft, lawnSize, notesOf, stopOf, locked, onToggle, onSurfactant, onArea, onGallons, onAmount, onMounds, onGrubs, onChange }) {
   const [tab, setTab] = useState('Herbicide');
   // The boxes' surfactant, while a product on the visit has its box. One that no box shows has a row, to take it off by.
   const boxed = entries.some(({ row }) => takesSurfactant(row)) && entries.find(({ row }) => sameId(row.productId, surfactant?.id));
@@ -168,9 +145,11 @@ export default function LawnProductTabs({ request, catalog, monthIds, heldIds, e
   const quick = useQuickOrders(request, products.filter((product) => stockState(product) === 'out').map((product) => product.id));
   const sections = productSections(tab, products, monthIds);
   const entryFor = (product) => own.find(({ row }) => sameId(row.productId, product.id));
-  const draw = (product, underOut) => (
+  // What is not in stock is found by search (owner 2027-01-01). One that is on the visit stays in sight.
+  const out = sections.out.filter(entryFor);
+  const draw = (product) => (
     <ProductRow
-      key={product.id} product={product} entry={entryFor(product)} stop={stopOf(product)} underOut={underOut} locked={locked} quick={quick} onTap={() => onToggle(product)}
+      key={product.id} product={product} entry={entryFor(product)} stop={stopOf(product)} locked={locked} quick={quick} onTap={() => onToggle(product)}
       surfactant={{ id: surfactant?.id, on: !!boxed }} onSurfactant={onSurfactant}
     />
   );
@@ -183,8 +162,8 @@ export default function LawnProductTabs({ request, catalog, monthIds, heldIds, e
         <TabPanel key={tab} value={tab}>
           {tab === 'Fertilizer' && lawnSize}
           {sections.lists.map(([title, list]) => <ProductRows key={title} title={title} products={list} draw={draw} />)}
-          <NotInStock products={sections.out} isOn={(product) => !!entryFor(product)} draw={draw} />
-          <TabAsks entries={entries} isHere={({ row }) => tabOf(row.product || row) === tab} boxed={boxed} lawnSqft={lawnSqft} locked={locked} onArea={onArea} onGallons={onGallons} onAmount={onAmount} onMounds={onMounds} onGrubs={onGrubs} onOwnMix={onOwnMix} onChange={onChange} />
+          {out.length > 0 && <div className="tech-product-list tech-product-list--out">{out.map(draw)}</div>}
+          <TabAsks entries={entries} isHere={({ row }) => tabOf(row.product || row) === tab} boxed={boxed} lawnSqft={lawnSqft} locked={locked} onArea={onArea} onGallons={onGallons} onAmount={onAmount} onMounds={onMounds} onGrubs={onGrubs} onChange={onChange} />
         </TabPanel>
       </Tabs>
       {entries.flatMap(({ row }) => notesOf(row).map((note) => <p key={`${row.productId}:${note}`} className="tech-visit-muted" role="status">{noteText(row, note)}</p>))}

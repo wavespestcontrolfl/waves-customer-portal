@@ -10,6 +10,7 @@
 - **Close a finished chat (owner 2027-01-01).** A chat is finished only when all he asked for is done or he dropped it; what it built is merged and checked live; no question waits on him; and nothing still runs, with no later check or scheduled task of this chat to come. Then write "Finished, safe to archive", say in one line what you checked, and ask once whether to archive, with the Archive button (`WrapUp`, `archive`) if you have it, or point to the chat's menu. If you used his Mac, first remind him to disconnect it. If anything is open, say what, and do not offer to archive. The tap is his: archive a chat yourself only when he asks.
 - **If you tell Adam you will check later,** save it with `promise_check` and its answer with `answer_check` ([how](docs/claude-portal-access.md)). He does not reopen finished chats (owner 2026-12-30). Set its task once: change or delete it only if Adam asks. Repeating jobs go on [the portal's list](docs/claude-jobs.md), not in one account.
 - **When Adam says "continue" some work,** read its note first (`find_notes`). Save yours with `save_note` after each finished step and before a turn ends with work left; mark it finished when done ([how](docs/claude-portal-access.md)). Either of his accounts can then carry it on.
+- **Useful fact?** Save it in the [company brain](docs/company-brain.md). Search it before a blog, post, Brief or protocol.
 - Start the app only when the task needs runtime verification, never for a
   read-only audit or explanation. First check the checkout, command hooks,
   database and integration side effects without printing credentials, and follow
@@ -22,7 +23,7 @@
 
 ## Project Overview
 
-Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties). Custom AI-native operations platform.
+Waves Pest Control — family-owned, SW Florida (Manatee / Sarasota / Charlotte counties).
 
 Three interfaces:
 - **Admin portal** (`/admin/*`) — owner/operator dashboard, full business management, and all new field technician UI
@@ -72,7 +73,7 @@ Three interfaces:
 
 ## Always ask Adam (every session, including phone and cloud)
 
-Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are written here (owner 2026-12-23 "share rules").
+Adam's shared rules (owner 2026-12-23 "share rules").
 
 - **Settle small things yourself.** If it costs nothing, touches only staff or our own tools, and can be undone, do it and say so in one line.
 - **One yes covers the whole job** (build, merge, switch on), except anything below that the yes did not name. If the result differs from the yes, ask only about the difference.
@@ -95,7 +96,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
   - a new look Adam has not seen (a small change made of parts our screens already have is not new)
   - facts only Adam knows; Adam's standing rules and what agents may do
 - If one of these waits on Adam, say so and finish the rest.
-- **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). After a conflict-free merge of `main`, both carry over: comment `/ready`, start no new run. A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. GitHub shows the result as the `ready to merge` check, whose text says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
+- **Full tests before every merge.** The `tests` workflow must finish green on the PR's final commit, and Codex must have passed it (`waves-ship` §4). After a conflict-free merge of `main`, both carry over: comment `/ready`, start no new run. A green `related tests` check (`push-tests`) is not enough. A push does not start `tests`: once Codex passes, add the `run-ci` label, or remove it if it is already there (either one starts a run), and wait for the result. If you cannot start or read that run, do not merge; say so on the PR. The `ready to merge` check says what is missing; comment `/ready` to check again. The `owner-exception` label skips the Codex half: add it only when Adam says so for that PR, and quote him there. See [the merge lock](docs/merge-lock.md).
 
 ## Advisors and Adam's Mac (owner 2026-12-28)
 

@@ -12,7 +12,7 @@ When a product, a rate, a step or a rule for the field changes, change every pla
 | Product catalog, stock and buy list | `products_catalog` (a migration), `server/config/target-rates.js`, `server/config/label-rate-steps.js` | No |
 | Customer's service report | `server/config/report-product-copy.js`, `server/services/service-report/` | No |
 | Knowledge base: protocols | Read from the plan | Yes |
-| Knowledge base: facts | `server/services/email-division/fact-register-data.js` | No. The same test fails when a fact names a product Waves applies that is not on the plan |
+| Knowledge base: facts | `server/services/email-division/fact-register-data.js`, `chat-facts.js` beside it | No. The same test fails when a fact names a product Waves applies that is not on the plan |
 | Knowledge base: field rules and guides | `knowledge_base` articles (a migration), `server/services/film-visit-guide.js` | No |
 | Staff documents (handbook, safety rules, offer letter) | Issued in the portal | No. Read them first with `search_staff_documents`: they win over a guide. A change to one is Adam's |
 | The ruling | `docs/design/decisions/`, one file each | No |
