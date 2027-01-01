@@ -6,6 +6,7 @@ import { Package } from "lucide-react";
 import { formatFlOzRange } from "../../lib/mix-amount";
 import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
 import { flOzIn, gallonsText, pestHomeSize, pickedFeetByStop, tankFills } from "../../lib/pest-tanks";
+import { genericFirst } from "@generic-first";
 import { visitRate, watchVisitRates } from "../../lib/visit-rates";
 import ProductPhoto from "../ProductPhoto";
 import { ProductWarning } from "../ProductWarnings";
@@ -32,8 +33,8 @@ function waterText(gallons) {
 
 // The two tanks for this home, at the strength slid to on the visit's mix sheet. In the library there is no home: the rates alone.
 function tanksOf({ visitId, sizing, mixRates }) {
-  const rows = (tank) => mixRates.filter((row) => !/antapex|gentrol/i.test(row.product) && (pictureKey(row) === "taurus") === (tank === "Taurus"));
-  if (!visitId) return { tanks: ["Taurus", "Crosscheck"].map((name) => ({ name, products: rows(name) })), skip: [] };
+  const rows = (tank) => mixRates.filter((row) => !/antapex|gentrol/i.test(row.product) && (pictureKey(row) === "taurus") === (tank === "Foundation"));
+  if (!visitId) return { tanks: ["Foundation", "Crosscheck"].map((name) => ({ name, products: rows(name) })), skip: [] };
   const plan = pestTankPlan({ serviceLine: "pest", protocol: { procedure: { mixRates } }, pestSizing: sizing }, pickedFeetByStop.get(visitId) ?? null);
   const atStrength = (tank) => (row) => {
     const label = row.product === tank.lead && visitRate(visitId, row.productId)?.label;
@@ -49,7 +50,7 @@ const totalOf = (row, gallons) => gallons && formatFlOzRange(flOzIn(row.perGallo
 function Bring({ card, plan, layer, labels }) {
   const { pictures } = card;
   const [opens, page] = useEquipmentSteps(card.steps, layer);
-  const nameOf = ({ product, generic }) => (/taurus/i.test(product) ? `${product} or ${generic}` : SHORT[product]);
+  const nameOf = ({ product, generic }) => (generic && /taurus/i.test(product) ? `${generic} or ${product}` : SHORT[product]);
   return <>
     <RowCard title="Spray">
       <Item url={pictures.flowzone} name="FlowZone #2 or #3" note="Outside" onOpen={opens("flowzone", "FlowZone #2 or #3")} />
@@ -78,15 +79,15 @@ function Bring({ card, plan, layer, labels }) {
   </>;
 }
 
-// The label's year is 4 at the usual strength. One stronger treatment leaves room for fewer, so then only the count shows.
-const taurusCount = ({ count, high }) => (high ? `${count} so far` : `${count} of 4`);
+// The year is 2 at our strength. A weaker treatment changes what still fits, so then only the count shows.
+const yearCount = ({ count, low }) => (low ? `${count} so far` : `${count} of 2`);
 
 function ThisHome({ card, plan }) {
   const { taurusYearly } = card.sizing;
   const { known, size } = pestHomeSize(card.sizing);
   return <RowCard title="This home">
     <OpenRow name="Around the home" note={!known && size} value={`${plan.feet} ft`} />
-    <OpenRow name="Taurus this year" value={taurusYearly ? taurusCount(taurusYearly) : "Not read"} />
+    <OpenRow name="Navigator and Taurus this year" value={taurusYearly ? yearCount(taurusYearly) : "Not read"} />
     {card.stations !== false && <OpenRow name="Termite bait stations" value={card.stations ? "Yes" : "Not read"} />}
   </RowCard>;
 }
@@ -104,14 +105,14 @@ const Check = ({ card, plan }) => <>
 
 const Tank = ({ title, tank, pictures, where, pin }) => (
   <RowCard title={title}>
-    {tank.products.map((row) => <Item key={row.product} url={pictures[pictureKey(row)]} name={SHORT[row.product] || row.product} note={row.note || (!tank.gallons && pictureKey(row) === "taurus" && "4 times a year at most")} value={tank.gallons ? once(fillAmounts(row, tank.gallons)) : perGallon(row)} />)}
+    {tank.products.map((row) => <Item key={row.product} url={pictures[pictureKey(row)]} name={SHORT[row.product] || genericFirst(row.product, row.generic).name + genericFirst(row.product, row.generic).tag} note={row.note || (!tank.gallons && pictureKey(row) === "taurus" && "Twice a year at most, then Crosscheck alone")} value={tank.gallons ? once(fillAmounts(row, tank.gallons)) : perGallon(row)} />)}
     <OpenRow name="Water" note={!tank.gallons && tank.products[0].sprayVolume} value={tank.gallons && waterText(tank.gallons)} />
     <OpenRow name="Spray" note={`${pin}: ${PIN}`} value={where} />
   </RowCard>
 );
 
 function Outside({ card, plan }) {
-  const taurus = plan.tanks.find(({ name }) => name === "Taurus");
+  const taurus = plan.tanks.find(({ name }) => name === "Foundation");
   const crosscheck = plan.tanks.find(({ name }) => name === "Crosscheck");
   return <>
     <SheetRows title="1. Sweep" lines={["Eaves, windows, doors and lanai", "Webs and empty nests only"]} />
@@ -127,7 +128,7 @@ function Outside({ card, plan }) {
       <OpenRow name="Blooming plants with bees" />
       <OpenRow name="Homes sprayed with it in the last 7 days" />
     </RowCard>
-    {taurus && <RowCard title="Keep Taurus off">
+    {taurus && <RowCard title="Keep Navigator and Taurus off">
       <OpenRow name="Fresh water" value="15 ft" />
       <OpenRow name="Bays and salt marsh" value="60 ft" />
       <OpenRow name="Blooming plants with bees" />

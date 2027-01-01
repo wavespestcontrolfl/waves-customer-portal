@@ -4343,7 +4343,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       scheduled_service_addons: [],
     });
     const taurusCalc = await jobCard.mixForProduct('taurus', 4, { serviceId: 'svc6', dbh: pestDb, deps: { buildPlan: jest.fn() }, now: new Date('2028-03-10T15:00:00Z') });
-    expect(taurusCalc).toMatchObject({ rateSource: 'protocol', amount: 1.6, amountMax: null, unit: 'fl_oz' });
+    expect(taurusCalc).toMatchObject({ rateSource: 'protocol', amount: 3.2, amountMax: null, unit: 'fl_oz' });
     expect(taurusCalc.warnings.join(' ')).toContain('2 qt per 160 linear ft');
 
     // Multi-use products keep spray-volume limits scoped to each use: DiPel's shrub-and-bed 50 gal/acre minimum does not warn on its foliar tree dilution,

@@ -2,14 +2,15 @@
 // When GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL is OFF: helpers return 1-tap
 // suggestion objects ({ amount, unit, label }) without auto-filling inputs.
 // When GATE_PROPERTY_SIZED_PRODUCT_AUTOFILL is ON (owner 2026-12-08 "all rec",
-// reversing 2026-12-03 no-autofill rule): General Pest opens on the home's own Taurus tank and
-// Crosscheck tank (pest-tanks.js; Taurus SC stamped 0.4 fl oz/gal = 0.03%, Crosscheck Plus
+// reversing 2026-12-03 no-autofill rule): General Pest opens on the home's own Navigator tank and
+// Crosscheck tank (pest-tanks.js; Navigator SC stamped 0.8 fl oz/gal = 0.06%, Crosscheck Plus
 // 0.625 fl oz/gal), and Mosquito / Fire Ant / Tick open
 // pre-filled from verified/estimated treatable area while failing closed on
 // TopChoice 1x/12-month cap and never auto-filling bait station
 // cartridges. Every pre-filled input stays 1-tap editable.
 
 import { flOzAmount } from '@taurus-concentration';
+import { fieldName } from './field-names';
 import { TSP_PER_FL_OZ } from './measure-units';
 import { gallonsOf } from './lawn-weed-gallons';
 import { mosquitoMixFor } from './mosquito-short-form';
@@ -25,7 +26,7 @@ const fmtNum = (value) => String(round1(value));
 const fmtSqft = (sqft) => `${Math.round(sqft).toLocaleString('en-US')} sq ft`;
 
 const HOUSE_MIX_SPECS = [
-  { key: 'taurus', match: /^taurus\s*sc\b/i, isTaurus: true },
+  { key: 'taurus', match: /^(?:navigator|taurus)\s*sc\b/i, isTaurus: true },
   { key: 'crosscheck', match: /^lesco\s*cross-?check\s*plus\b/i, isCrosscheck: true },
   { key: 'surfactant', match: /^lesco\s*90\s*\/?\s*10\b/i },
 ];
@@ -100,7 +101,7 @@ export function suggestedSpecialtyDose(row, {
 const rowFlOz = (row) => flOzAmount(row?.totalAmount, row?.amountUnit, { nullUnitIsFlOz: true });
 
 const taurusAtStandardRate = ({ spec, row }) => (
-  !spec.isTaurus || row.rateInput == null || Number(row.rateInput) === row.mixedAt?.amount || Math.abs(Number(row.rateInput) - 0.4) < 0.01
+  !spec.isTaurus || row.rateInput == null || Number(row.rateInput) === row.mixedAt?.amount || Math.abs(Number(row.rateInput) - PER_GALLON.taurus) < 0.01
 );
 
 // The house amount for each palm size, the same as the visit card (server/services/tree-shrub-dose-plan.js).
@@ -207,7 +208,11 @@ function formatMixAmountForUnit(flOz, amountUnit) {
   return String(Math.round(flOz * (amountUnit === 'tsp' ? TSP_PER_FL_OZ : 1) * 1000) / 1000);
 }
 
-const houseMixRow = (rows, spec) => (Array.isArray(rows) ? rows : []).find((row) => row && spec.match.test(String(row.name || '').trim()));
+// The one on the visit first: a technician can swap Navigator for the Taurus that is left.
+const houseMixRow = (rows, spec) => {
+  const mine = (Array.isArray(rows) ? rows : []).filter((row) => row && spec.match.test(String(row.name || '').trim()));
+  return mine.find((row) => row.active) || mine[0];
+};
 
 // The strength this visit's mix sheet was slid to (visit-rates.js), in fluid ounces a gallon.
 const mixedFlOz = (row) => (row.mixedAt?.unit === 'fl_oz' ? row.mixedAt.amount : null);
@@ -413,7 +418,7 @@ function tanksText(rows, feet, band) {
   const { taurusGal, crosscheckGal } = pestTanks(feet, band);
   const uses = (spec) => houseMixRow(rows, spec)?.active;
   return HOUSE_MIX_SPECS.flatMap((spec) => {
-    if (spec.isTaurus && uses(spec)) return [`Taurus ${gallonsText(taurusGal)}`];
+    if (spec.isTaurus && uses(spec)) return [`${fieldName(houseMixRow(rows, spec).name)} ${gallonsText(taurusGal)}`];
     return spec.isCrosscheck && uses(spec) ? [`Crosscheck ${gallonsText(crosscheckGal)}`] : [];
   }).join(', then ');
 }

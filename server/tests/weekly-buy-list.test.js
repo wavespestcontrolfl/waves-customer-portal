@@ -155,7 +155,7 @@ describe('demand per technician', () => {
 
   test('pest mix: each booked general-pest visit adds the three-product mix, in each product\'s stock unit', () => {
     const catalog = [
-      { id: 'taurus', name: 'Taurus SC', inventory_unit: 'gal' },
+      { id: 'navigator', name: 'Navigator SC', inventory_unit: 'gal' },
       { id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' },
       { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', inventory_unit: 'fl_oz' },
     ];
@@ -163,7 +163,7 @@ describe('demand per technician', () => {
     const groups = deriveDemand({ visits: pest, forecast: { products: [], serviceIds: [] }, mix: resolveHouseMix(catalog), kit: [] });
     expect(groups.get('a').demand.get('cross')).toMatchObject({ qty: 2.5, unit: 'fl_oz' });
     expect(groups.get('a').demand.get('surf').qty).toBe(0.25);
-    expect(groups.get('a').demand.get('taurus').qty).toBeCloseTo((0.3 * 2) / 128, 10);
+    expect(groups.get('a').demand.get('navigator').qty).toBeCloseTo((0.6 * 2) / 128, 10);
     expect(groups.get('b').demand.get('cross').qty).toBe(1.25);
     expect([...groups.get('a').demand.get('cross').reasons]).toEqual(['pest_mix']);
     // A roach job is not planned: it only shows as a count.
@@ -196,9 +196,9 @@ describe('demand per technician', () => {
     expect(groups.get('a').unplanned).toBe(1);
   });
 
-  test('Taurus SC is left off the visits whose home has no label room, and the list says so', () => {
+  test('Navigator SC is left off the visits whose home has no label room, and the list says so', () => {
     const mix = resolveHouseMix([
-      { id: 'taurus', name: 'Taurus SC', inventory_unit: 'fl_oz' }, { id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' },
+      { id: 'navigator', name: 'Navigator SC', inventory_unit: 'fl_oz' }, { id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' },
       { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', inventory_unit: 'fl_oz' },
     ]);
     const visitsTaurus = [
@@ -207,11 +207,11 @@ describe('demand per technician', () => {
       visit('t3', 'b', 'Quarterly Pest Control', '2026-12-08', { taurus_ok: false }),
     ];
     const groups = deriveDemand({ visits: visitsTaurus, forecast: { products: [], serviceIds: [] }, mix, kit: [] });
-    expect(groups.get('a').demand.get('taurus').qty).toBe(0.3); // one visit of two
+    expect(groups.get('a').demand.get('navigator').qty).toBe(0.6); // one visit of two
     expect(groups.get('a').demand.get('cross').qty).toBe(2.5);
-    expect(groups.get('b').demand.has('taurus')).toBe(false);
+    expect(groups.get('b').demand.has('navigator')).toBe(false);
     const out = planGroups({ groups, products: new Map(), techs }); // the note rides the plan loop, whatever the catalog holds
-    expect(out.get('a').notes.join(' ')).toMatch(/Taurus SC is left out of 1 visit: the home reached the label's yearly limit, or its count is unavailable/);
+    expect(out.get('a').notes.join(' ')).toMatch(/Navigator SC is left out of 1 visit: the home reached the label's yearly limit, or its count is unavailable/);
     expect(out.get('b').notes.join(' ')).toMatch(/left out of 1 visit/);
   });
 
@@ -333,7 +333,7 @@ describe('demand per technician', () => {
       forecast: { products: [], serviceIds: ['p2'] }, mix, kit: [],
     });
     const out = planGroups({ groups, products: new Map(), techs });
-    expect(out.get('a').warnings).toEqual(['The pest house mix is missing from the catalog (surfactant, taurus sc), so it is left out']);
+    expect(out.get('a').warnings).toEqual(['The pest house mix is missing from the catalog (navigator sc, surfactant), so it is left out']);
     expect(out.get('b').warnings).toEqual([]); // no pest visit, no mix needed
   });
 
@@ -777,11 +777,11 @@ describe('buildWeeklyBuyList read wiring', () => {
     expect(holdFilter).toHaveLength(2);
   });
 
-  test('the pest mix asks for Taurus once for the whole week, and an unknown answer leaves it off with a warning', async () => {
+  test('the pest mix asks for the yearly count once for the whole week, and an unknown answer leaves it off with a warning', async () => {
     forecastModule.buildWaveGuardInventoryForecast.mockResolvedValue({ serviceIds: [], serviceCount: 0, errors: [], skippedNonProgram: [], products: [] });
     taurusModule.projectTaurusEligibility.mockResolvedValue({ fits: new Map([['q1', true], ['q2', false]]), failed: true });
     const mixRows = [
-      { id: 'taurus', name: 'Taurus SC', inventory_unit: 'fl_oz' }, { id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' },
+      { id: 'navigator', name: 'Navigator SC', inventory_unit: 'fl_oz' }, { id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' },
       { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', inventory_unit: 'fl_oz' },
     ];
     const knex = fakeKnex({
@@ -793,15 +793,15 @@ describe('buildWeeklyBuyList read wiring', () => {
       technicians: [[{ id: 'a', name: 'Alex Sample', supply_store: null }]],
       products_catalog: [mixRows, []],
       'products_catalog as pc': [mixRows.map((r) => ({ ...r, inventory_on_hand: 0 }))],
-      vendor_pricing: [['taurus', 'cross'].map((id) => ({ product_id: id, vendor_id: 'v', vendor_name: 'Synthetic Supply', quantity: '1 gal', is_best_price: true, price: '90', price_amount: '90', tax_rate: null }))],
+      vendor_pricing: [['navigator', 'cross'].map((id) => ({ product_id: id, vendor_id: 'v', vendor_name: 'Synthetic Supply', quantity: '1 gal', is_best_price: true, price: '90', price_amount: '90', tax_rate: null }))],
     });
     const list = await buildWeeklyBuyList({ knex, now: new Date('2026-12-09T12:00:00Z') });
     // only the general-pest visits are asked about, once
     expect(taurusModule.projectTaurusEligibility).toHaveBeenCalledTimes(1);
     expect(taurusModule.projectTaurusEligibility.mock.calls[0][0].map((v) => v.id)).toEqual(['q1', 'q2']);
-    expect(list.warnings).toEqual(['Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.']);
-    const taurus = list.technicians[0].items.find((i) => i.productId === 'taurus');
-    expect(taurus.needQty).toBe(0.3); // q1 fits, q2 does not
+    expect(list.warnings).toEqual(['Navigator SC yearly counts could not be read, so Navigator is left out of every pest visit this week.']);
+    const taurus = list.technicians[0].items.find((i) => i.productId === 'navigator');
+    expect(taurus.needQty).toBe(0.6); // q1 fits, q2 does not
   });
 
   test('an order already placed or marked ordered is read once for the week and shown on the line', async () => {
@@ -861,7 +861,7 @@ describe('buildWeeklyBuyList read wiring', () => {
     taurusModule.projectTaurusEligibility.mockResolvedValue({ fits: new Map([['w1', false]]), failed: true });
     forecastModule.buildWaveGuardInventoryForecast.mockResolvedValue({ serviceIds: [], serviceCount: 300, errors: [], skippedNonProgram: [], products: [] });
     const mixRows = [
-      { id: 'taurus', name: 'Taurus SC', inventory_unit: 'fl_oz' }, { id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' },
+      { id: 'navigator', name: 'Navigator SC', inventory_unit: 'fl_oz' }, { id: 'cross', name: 'LESCO CrossCheck Plus', inventory_unit: 'fl_oz' },
       { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', inventory_unit: 'fl_oz' },
     ];
     const knex = fakeKnex({
@@ -876,11 +876,11 @@ describe('buildWeeklyBuyList read wiring', () => {
     });
     const list = await buildWeeklyBuyList({ knex, now: new Date('2026-12-09T12:00:00Z') });
     const warningsOf = (id) => list.technicians.find((t) => t.technicianId === id).warnings;
-    expect(warningsOf('a')).toContain('Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.');
-    expect(warningsOf('c')).toContain('Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.');
+    expect(warningsOf('a')).toContain('Navigator SC yearly counts could not be read, so Navigator is left out of every pest visit this week.');
+    expect(warningsOf('c')).toContain('Navigator SC yearly counts could not be read, so Navigator is left out of every pest visit this week.');
     expect(list.technicians.find((t) => t.technicianId === 'c').items).toEqual([]); // nothing short, and still an alert's worth of content
     expect(warningsOf('b')).toContain('The lawn forecast stopped at 300 visits, so lawn needs may read low.');
-    expect(warningsOf('b')).not.toContain('Taurus SC yearly counts could not be read, so Taurus is left out of every pest visit this week.'); // no pest visit
+    expect(warningsOf('b')).not.toContain('Navigator SC yearly counts could not be read, so Navigator is left out of every pest visit this week.'); // no pest visit
     expect(warningsOf('a')).not.toContain('The lawn forecast stopped at 300 visits, so lawn needs may read low.'); // no lawn visit
   });
 

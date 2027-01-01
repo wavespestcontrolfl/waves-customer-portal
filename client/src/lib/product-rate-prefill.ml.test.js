@@ -97,14 +97,14 @@ describe('resolveRatePrefill for every other product', () => {
       usePestSprayDefault: false, perBasisUnit: true, defaultUnit: 'fl_oz/gal',
     });
     expect(resolveRatePrefill(TAURUS, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' })).toEqual({
-      rate: 0.3, labelMaxRate: 0.8, rateUnit: 'oz', amountUnit: 'oz',
+      rate: 0.6, labelMaxRate: 0.8, rateUnit: 'oz', amountUnit: 'oz',
       usePestSprayDefault: true, perBasisUnit: true, defaultUnit: 'fl_oz/gal',
     });
   });
 
-  it('starts Termidor SC at the Taurus amount, and Navigator SC and every other spray blank', () => {
+  it('starts Navigator SC, Taurus SC and Termidor SC at the house amount, and every other spray blank', () => {
     const start = (name) => resolveRatePrefill({ name, category: 'termiticide / insecticide', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal' }, { applicationMethod: 'perimeter_spray', serviceLine: 'pest' }).rate;
-    expect(['Taurus SC', 'Navigator SC', 'Termidor SC'].map(start)).toEqual([0.3, '', 0.3]);
+    expect(['Taurus SC', 'Navigator SC', 'Termidor SC'].map(start)).toEqual([0.6, 0.6, 0.6]);
     expect(['Termidor Foam', 'Termidor HE', 'Example Spray'].map(start)).toEqual(['', '', '']);
     const termidor = { name: 'Termidor SC', default_rate: '0.8', default_unit: 'fl_oz/gal' };
     for (const applicationMethod of ['spot_treatment', 'crack_crevice']) {

@@ -5,7 +5,7 @@ import {
   applyTaurusYearlyLimit,
   isHighTaurusRate,
   isHouseTaurusAmount,
-  isTaurusProduct,
+  isFoundationProduct,
   isTermiteTaurusExempt,
   productForVisit,
   taurusLeftOutLine,
@@ -16,22 +16,32 @@ import {
 } from './taurus-yearly-limit';
 
 const CATALOG = [
-  { id: 't', name: 'Taurus SC' },
+  { id: 'n', name: 'Navigator SC', inventory_on_hand: 78 },
+  { id: 't', name: 'Taurus SC', inventory_on_hand: 40 },
   { id: 'c', name: 'LESCO Crosscheck Plus' },
   { id: 's', name: 'LESCO 90/10 Nonionic Surfactant' },
 ];
 const names = (selections) => selections.map(({ product }) => product.name);
-const ROOM = { high: 0, low: 3, count: 3, eligible: true, year: 2026 };
-const FULL = { high: 0, low: 4, count: 4, eligible: false, year: 2026 };
-const TWO_HIGH = { high: 2, low: 0, count: 2, eligible: false, year: 2026 };
+const ROOM = { high: 1, low: 0, count: 1, eligible: true, eligibleHigh: true, year: 2027 };
+const FULL = { high: 0, low: 4, count: 4, eligible: false, eligibleHigh: false, year: 2026 };
+const TWO_HIGH = { high: 2, low: 0, count: 2, eligible: false, eligibleHigh: false, year: 2026 };
+// A weaker mix would still fit, but ours is 0.06%.
+const LOW_ONLY = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2027 };
 const WITHOUT_TAURUS = ['LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'];
-const UNKNOWN_LINE = 'Skip Taurus: yearly count unavailable.';
+const UNKNOWN_LINE = 'Skip Navigator and Taurus: yearly count unavailable.';
 
 describe('applyTaurusYearlyLimit', () => {
   const mix = pestDefaultMixSelections(CATALOG);
 
   it('keeps the whole mix only when the home has room under the label', () => {
-    expect(names(applyTaurusYearlyLimit(mix, ROOM))).toEqual(['Taurus SC', ...WITHOUT_TAURUS]);
+    expect(names(applyTaurusYearlyLimit(mix, ROOM))).toEqual(['Navigator SC', ...WITHOUT_TAURUS]);
+  });
+
+  it('leaves Navigator out when only a weaker application would fit, and the Taurus that is left the same way', () => {
+    expect(names(applyTaurusYearlyLimit(mix, LOW_ONLY))).toEqual(WITHOUT_TAURUS);
+    const taurusLeft = pestDefaultMixSelections(CATALOG.slice(1));
+    expect(names(applyTaurusYearlyLimit(taurusLeft, ROOM))).toEqual(['Taurus SC', ...WITHOUT_TAURUS]);
+    expect(names(applyTaurusYearlyLimit(taurusLeft, TWO_HIGH))).toEqual(WITHOUT_TAURUS);
   });
 
   it('leaves Taurus out when no application fits (4 at 0.03%, or the 0.06% scenarios), keeping Crosscheck and the surfactant', () => {
@@ -63,8 +73,8 @@ describe('taurusYearlyOf', () => {
 
 describe('notes', () => {
   it('names the count in the left-out line when the home has no room', () => {
-    expect(taurusLeftOutLine(FULL)).toBe("Skip Taurus: yearly label limit reached (4 this year).");
-    expect(taurusLeftOutLine(TWO_HIGH)).toBe("Skip Taurus: yearly label limit reached (2 this year).");
+    expect(taurusLeftOutLine(FULL)).toBe("Skip Navigator and Taurus: yearly label limit reached (4 this year).");
+    expect(taurusLeftOutLine(TWO_HIGH)).toBe("Skip Navigator and Taurus: yearly label limit reached (2 this year).");
     expect(taurusLeftOutLine(ROOM)).toBeNull();
   });
 
@@ -74,51 +84,49 @@ describe('notes', () => {
   });
 
   it('warns on a manual Taurus when no application fits', () => {
-    expect(taurusOverLimitWarning(FULL, [{ name: 'Taurus SC' }])).toBe("Over the label's yearly Taurus limit at this home.");
-    expect(taurusOverLimitWarning(TWO_HIGH, [{ name: 'Taurus SC' }])).toBe("Over the label's yearly Taurus limit at this home.");
+    expect(taurusOverLimitWarning(FULL, [{ name: 'Navigator SC' }])).toBe("Over the label's yearly Navigator limit at this home.");
+    expect(taurusOverLimitWarning(TWO_HIGH, [{ name: 'Navigator SC' }])).toBe("Over the label's yearly Navigator limit at this home.");
   });
 
   it('judges a manual Taurus row mixed above 0.4 fl_oz/gal (0.06%) by whether another 0.06% application fits', () => {
     // Three at 0.03%: another 0.03% fits, another 0.06% does not.
     const THREE_LOW = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
-    const strong = { name: 'Taurus SC', rate: '0.8', rateUnit: 'fl_oz/gal' };
-    expect(taurusOverLimitWarning(THREE_LOW, [strong])).toBe("Over the label's yearly Taurus limit at this home.");
-    expect(taurusOverLimitWarning(THREE_LOW, [{ name: 'Taurus SC', rate: '0.4', rateUnit: 'fl_oz/gal' }])).toBeNull();
-    expect(taurusOverLimitWarning(THREE_LOW, [{ name: 'Taurus SC', rate: '1.6', rateUnit: 'oz' }])).toBeNull();
-    expect(taurusOverLimitWarning(THREE_LOW, [{ name: 'Taurus SC' }])).toBeNull();
+    const strong = { name: 'Navigator SC', rate: '0.8', rateUnit: 'fl_oz/gal' };
+    expect(taurusOverLimitWarning(THREE_LOW, [strong])).toBe("Over the label's yearly Navigator limit at this home.");
+    expect(taurusOverLimitWarning(THREE_LOW, [{ name: 'Navigator SC', rate: '0.4', rateUnit: 'fl_oz/gal' }])).toBeNull();
+    expect(taurusOverLimitWarning(THREE_LOW, [{ name: 'Navigator SC', rate: '1.6', rateUnit: 'oz' }])).toBeNull();
+    expect(taurusOverLimitWarning(THREE_LOW, [{ name: 'Navigator SC' }])).toBeNull();
     // Room for a 0.06% application (none at 0.03%, one 0.06%): the strong row is fine too.
     const ONE_HIGH = { high: 1, low: 0, count: 1, eligible: true, eligibleHigh: true, year: 2026 };
     expect(taurusOverLimitWarning(ONE_HIGH, [strong])).toBeNull();
-    // An older server without eligibleHigh falls back to `eligible`.
     expect(taurusOverLimitWarning(ROOM, [strong])).toBeNull();
-    expect(taurusOverLimitWarning(FULL, [strong])).toBe("Over the label's yearly Taurus limit at this home.");
-    // The left-out line and the house-mix filter still follow the low-rate answer.
-    expect(taurusLeftOutLine(THREE_LOW)).toBeNull();
-    expect(names(applyTaurusYearlyLimit(pestDefaultMixSelections(CATALOG), THREE_LOW))).toEqual(['Taurus SC', ...WITHOUT_TAURUS]);
+    expect(taurusOverLimitWarning(FULL, [strong])).toBe("Over the label's yearly Navigator limit at this home.");
+    // The left-out line and the house-mix filter follow our own 0.06%.
+    expect(taurusLeftOutLine(THREE_LOW)).toBe('Skip Navigator and Taurus: yearly label limit reached (3 this year).');
   });
 
   it('does not warn without Taurus selected, with room under the label, or with an unknown answer', () => {
     expect(taurusOverLimitWarning(FULL, [{ name: 'LESCO Crosscheck Plus' }])).toBeNull();
-    expect(taurusOverLimitWarning(ROOM, [{ name: 'Taurus SC' }])).toBeNull();
-    expect(taurusOverLimitWarning(null, [{ name: 'Taurus SC' }])).toBeNull();
+    expect(taurusOverLimitWarning(ROOM, [{ name: 'Navigator SC' }])).toBeNull();
+    expect(taurusOverLimitWarning(null, [{ name: 'Navigator SC' }])).toBeNull();
     expect(taurusOverLimitWarning(FULL, undefined)).toBeNull();
   });
 
   it('shows the warning in place of the left-out line once Taurus is back on the list', () => {
-    expect(taurusYearlyNote(FULL, [], { mixVisit: true })).toMatch(/^Skip Taurus: yearly label limit reached/);
-    expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { mixVisit: true })).toMatch(/^Over the label's yearly Taurus limit/);
+    expect(taurusYearlyNote(FULL, [], { mixVisit: true })).toMatch(/^Skip Navigator and Taurus: yearly label limit reached/);
+    expect(taurusYearlyNote(FULL, [{ name: 'Navigator SC' }], { mixVisit: true })).toMatch(/^Over the label's yearly Navigator limit/);
   });
 
   it('shows the left-out line on a house-mix visit with Taurus off the list, and keeps an unknown-history warning when Taurus is added manually', () => {
     expect(taurusYearlyNote(FULL, [])).toBeNull();
     expect(taurusYearlyNote(null, [], { mixVisit: true })).toBe(UNKNOWN_LINE);
     // Added by hand while the answer is unknown: keep a warn-only notice instead of silently clearing it.
-    expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }], { mixVisit: true })).toBe(UNKNOWN_SELECTED_WARNING);
-    expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }])).toBe(UNKNOWN_SELECTED_WARNING);
-    expect(taurusYearlyNote(null, [{ name: 'Taurus SC' }], { countChecked: false })).toBeNull();
-    expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { service: { serviceKey: 'termite_liquid_perimeter', serviceType: 'Subterranean Termite Liquid Treatment' } })).toBeNull();
+    expect(taurusYearlyNote(null, [{ name: 'Navigator SC' }], { mixVisit: true })).toBe(UNKNOWN_SELECTED_WARNING);
+    expect(taurusYearlyNote(null, [{ name: 'Navigator SC' }])).toBe(UNKNOWN_SELECTED_WARNING);
+    expect(taurusYearlyNote(null, [{ name: 'Navigator SC' }], { countChecked: false })).toBeNull();
+    expect(taurusYearlyNote(FULL, [{ name: 'Navigator SC' }], { service: { serviceKey: 'termite_liquid_perimeter', serviceType: 'Subterranean Termite Liquid Treatment' } })).toBeNull();
     // Combined pest + termite bait monitoring visits still enforce the perimeter pest warning.
-    expect(taurusYearlyNote(FULL, [{ name: 'Taurus SC' }], { service: { serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' } })).toMatch(/^Over the label's yearly Taurus limit/);
+    expect(taurusYearlyNote(FULL, [{ name: 'Navigator SC' }], { service: { serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' } })).toMatch(/^Over the label's yearly Navigator limit/);
     expect(isTermiteTaurusExempt({ serviceKey: 'termite_slab_pretreat', serviceType: 'Termite Pre-Slab Treatment' })).toBe(true);
     expect(isTermiteTaurusExempt({ serviceKey: 'pest_termite_bait_quarterly', serviceType: 'Pest Control + Termite Bait Monitoring (Quarterly)' })).toBe(false);
     expect(isTermiteTaurusExempt({ serviceKey: 'termite_spot_treatment', serviceType: 'Termite Spot Treatment Service' })).toBe(true);
@@ -138,28 +146,28 @@ describe('notes', () => {
     expect(taurusYearlyNote(FULL, row('spot_treatment'), { service })).toBeNull();
     expect(taurusYearlyNote(null, row('spot_treatment'), { service })).toBeNull();
     expect(taurusYearlyNote(FULL, [], { service, mixVisit: true })).toBeNull();
-    expect(taurusYearlyNote(FULL, row('perimeter_spray'), { service })).toMatch(/^Over the label's yearly Taurus limit/);
+    expect(taurusYearlyNote(FULL, row('perimeter_spray'), { service })).toMatch(/^Over the label's yearly Navigator limit/);
     expect(taurusYearlyNote(null, row('perimeter_spray'), { service })).toMatch(/count is unavailable/);
   });
 });
 
-describe('Navigator SC and Termidor SC share the yearly count', () => {
-  const SHARED = 'Taurus, Navigator and Termidor SC share one yearly count.';
-  const OVER = "Over the label's yearly Taurus limit at this home.";
+describe('Taurus SC and Termidor SC share the yearly count', () => {
+  const SHARED = 'Navigator, Taurus and Termidor SC share one yearly count.';
+  const OVER = "Over the label's yearly Navigator limit at this home.";
 
   it.each([
-    [{ name: 'Navigator SC' }], [{ name: 'Termidor SC' }], [{ name: 'Renamed row', epaRegNumber: '93182-23' }], [{ name: 'Renamed row', epaRegNumber: '7969-210' }],
-  ])('warns about %j over the limit and says why; none is the house Taurus row', (product) => {
+    [{ name: 'Taurus SC' }, true], [{ name: 'Termidor SC' }, false], [{ name: 'Renamed row', epaRegNumber: '7969-210' }, false],
+  ])('warns about %j over the limit and says why; only Taurus also stands in for Navigator', (product, standsIn) => {
     expect(taurusYearlyNote(FULL, [product], { mixVisit: true })).toBe(`${OVER} ${SHARED}`);
     expect(taurusYearlyNote(null, [product], { mixVisit: true })).toBe(`${UNKNOWN_SELECTED_WARNING} ${SHARED}`);
     expect(taurusYearlyNote(ROOM, [product], { mixVisit: true })).toBeNull();
-    expect(isTaurusProduct(product)).toBe(false);
+    expect(isFoundationProduct(product)).toBe(standsIn);
   });
 
   it('judges 0.06% Navigator by the 0.06% room, and leaves termite soil work alone', () => {
     const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
     expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.4', rateUnit: 'fl_oz/gal' }])).toBeNull();
-    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.8', rateUnit: 'fl_oz/gal' }])).toBe(`${OVER} ${SHARED}`);
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '0.8', rateUnit: 'fl_oz/gal' }])).toBe(OVER);
     expect(taurusYearlyNote(FULL, [{ name: 'Termidor SC' }], { service: { serviceKey: 'termite_liquid_perimeter', serviceType: 'Subterranean Termite Liquid Treatment' } })).toBeNull();
   });
 
@@ -170,14 +178,16 @@ describe('Navigator SC and Termidor SC share the yearly count', () => {
   });
 });
 
-describe('isTaurusProduct', () => {
-  it('matches EPA 53883-279 as well as the catalog name, and not other products', () => {
-    expect(isTaurusProduct({ name: ' Taurus SC ' })).toBe(true);
-    expect(isTaurusProduct({ productName: 'taurus sc' })).toBe(true);
-    expect(isTaurusProduct({ name: 'CSI Fipronil 9.1 SC', epa_reg_number: '53883-279' })).toBe(true);
-    expect(isTaurusProduct({ name: 'Renamed Fipronil', epaRegNumber: 'EPA 53883-279' })).toBe(true);
-    expect(isTaurusProduct({ name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120' })).toBe(false);
-    expect(isTaurusProduct(null)).toBe(false);
+describe('isFoundationProduct', () => {
+  it('matches Navigator and Taurus by catalog name or EPA number, and not other products', () => {
+    expect(isFoundationProduct({ name: 'Navigator SC' })).toBe(true);
+    expect(isFoundationProduct({ name: 'Renamed row', epaRegNumber: '93182-23' })).toBe(true);
+    expect(isFoundationProduct({ name: ' Taurus SC ' })).toBe(true);
+    expect(isFoundationProduct({ productName: 'taurus sc' })).toBe(true);
+    expect(isFoundationProduct({ name: 'CSI Fipronil 9.1 SC', epa_reg_number: '53883-279' })).toBe(true);
+    expect(isFoundationProduct({ name: 'Renamed Fipronil', epaRegNumber: 'EPA 53883-279' })).toBe(true);
+    expect(isFoundationProduct({ name: 'LESCO Crosscheck Plus', epa_reg_number: '10404-120' })).toBe(false);
+    expect(isFoundationProduct(null)).toBe(false);
   });
 });
 
@@ -212,9 +222,9 @@ describe('isHighTaurusRate (the same rule the server applies to a saved ledger r
     expect(isHighTaurusRate({ rate: '23.7', rateUnit: 'ml/gal' })).toBe(true); // 0.8 fl oz/gal
     // 0.0125 gal entered is saved as 0.013 gal (the ledger keeps 3 decimals): both read as the house mix.
     expect(isHighTaurusRate({ totalAmount: 0.013, amountUnit: 'gal' })).toBe(false);
-    expect(isHouseTaurusAmount(0.0125, 'gal')).toBe(true);
-    expect(isHouseTaurusAmount(9.6, 'tsp')).toBe(true);
-    expect(isHouseTaurusAmount(1.6)).toBe(true);
+    expect(isHouseTaurusAmount(3.6, 'tsp')).toBe(true);
+    expect(isHouseTaurusAmount(0.6)).toBe(true);
+    expect(isHouseTaurusAmount(0.3, 'fl_oz')).toBe(false);
     expect(isHouseTaurusAmount(3.2, 'fl_oz')).toBe(false);
   });
 
@@ -231,19 +241,23 @@ describe('isHighTaurusRate (the same rule the server applies to a saved ledger r
     expect(isHighTaurusRate({ rate: '1.6', rateUnit: 'oz', applicationDate: '2026-10-01' })).toBe(true);
     expect(isHighTaurusRate({ rate: '1.6', rateUnit: 'oz', applicationDate: '2026-11-20' })).toBe(false);
     expect(isHighTaurusRate({ rate: '0.4', rateUnit: 'fl_oz/gal', totalAmount: 1.6, amountUnit: 'fl_oz', applicationDate: '2026-11-19' })).toBe(false);
+    // The house mix is 0.06% again from 2027-01-02, so 0.6 fl oz with no strength on it is a 0.06% application.
+    expect(isHighTaurusRate({ totalAmount: 0.6, amountUnit: 'fl_oz', applicationDate: '2027-01-01' })).toBe(false);
+    expect(isHighTaurusRate({ totalAmount: 0.6, amountUnit: 'fl_oz', applicationDate: '2027-01-02' })).toBe(true);
+    expect(isHighTaurusRate({ rate: '0.4', rateUnit: 'fl_oz/gal', applicationDate: '2027-01-02' })).toBe(false);
   });
 
-  it("dates a row being entered by the server's beforeRuling; a ledger row's own date wins", () => {
-    expect(isHighTaurusRate({ rate: '1.6', rateUnit: 'oz' }, { beforeRuling: true })).toBe(true);
+  it("dates a row being entered by the server's strongHouseMix; a ledger row's own date wins", () => {
+    expect(isHighTaurusRate({ rate: '1.6', rateUnit: 'oz' }, { strongHouseMix: true })).toBe(true);
     expect(isHighTaurusRate({ rate: '1.6', rateUnit: 'oz' })).toBe(false);
-    expect(isHighTaurusRate({ rate: '1.6', rateUnit: 'oz', applicationDate: '2026-11-20' }, { beforeRuling: true })).toBe(false);
+    expect(isHighTaurusRate({ rate: '1.6', rateUnit: 'oz', applicationDate: '2026-11-20' }, { strongHouseMix: true })).toBe(false);
     // A visit dated before the ruling at 1.6 oz, after three 0.03% applications: the count will read 0.06%, so it warns.
     const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
-    const row = [{ name: 'Taurus SC', rate: '1.6', rateUnit: 'oz' }];
-    expect(taurusOverLimitWarning({ ...threeLow, beforeRuling: true }, row)).toBe("Over the label's yearly Taurus limit at this home.");
-    expect(taurusOverLimitWarning({ ...threeLow, beforeRuling: false }, row)).toBeNull();
+    const row = [{ name: 'Navigator SC', rate: '1.6', rateUnit: 'oz' }];
+    expect(taurusOverLimitWarning({ ...threeLow, strongHouseMix: true }, row)).toBe("Over the label's yearly Navigator limit at this home.");
+    expect(taurusOverLimitWarning({ ...threeLow, strongHouseMix: false }, row)).toBeNull();
     // The house mix's 0.4 fl oz/gal row stays 0.03% on that day too.
-    expect(taurusOverLimitWarning({ ...threeLow, beforeRuling: true }, [{ name: 'Taurus SC', rate: '0.4', rateUnit: 'fl_oz/gal', totalAmount: 1.6, amountUnit: 'fl_oz' }])).toBeNull();
+    expect(taurusOverLimitWarning({ ...threeLow, strongHouseMix: true }, [{ name: 'Navigator SC', rate: '0.4', rateUnit: 'fl_oz/gal', totalAmount: 1.6, amountUnit: 'fl_oz' }])).toBeNull();
   });
 
   it('reads a per-100-gallon rate as fl oz per gallon, as the server does', () => {
@@ -254,8 +268,8 @@ describe('isHighTaurusRate (the same rule the server applies to a saved ledger r
 
   it('warns when a 3.2 oz edit is made after three 0.03% applications (no 0.06% slot left after them)', () => {
     const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
-    expect(taurusOverLimitWarning(threeLow, [{ name: 'Taurus SC', rate: '1.6', rateUnit: 'oz' }])).toBeNull();
-    expect(taurusOverLimitWarning(threeLow, [{ name: 'Taurus SC', rate: '3.2', rateUnit: 'oz' }])).toBe("Over the label's yearly Taurus limit at this home.");
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '1.6', rateUnit: 'oz' }])).toBeNull();
+    expect(taurusOverLimitWarning(threeLow, [{ name: 'Navigator SC', rate: '3.2', rateUnit: 'oz' }])).toBe("Over the label's yearly Navigator limit at this home.");
   });
 });
 

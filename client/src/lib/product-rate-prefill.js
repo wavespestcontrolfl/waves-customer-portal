@@ -271,14 +271,11 @@ export function prefillRateCeiling(resolved, product = {}) {
   return Number.isFinite(raw) && raw > 0 ? raw : null;
 }
 
-// The pest perimeter house default's rate: a product in the house mix starts at that mix's own amount (Taurus 0.3, Crosscheck
-// 1.25) so its rate and total agree. Termidor SC is Taurus under another label, so it starts at Taurus's amount. Navigator is too,
-// but its foundation directions name only the 0.06% mix, so it opens blank until its maker answers (owner 2026-12-24). Null for
+// The pest perimeter house default's rate: a product in the house mix starts at that mix's own amount (Navigator 0.6, Crosscheck
+// 1.25) so its rate and total agree. Taurus and Termidor SC are Navigator under other labels, so they start at its amount. Null for
 // every other product: outside-spray-rules.js, or blank. Nothing opens at a flat 4 fl oz any more.
-const NAVIGATOR_RE = /^navigator\s*sc\b/i;
 function pestHouseRate(product) {
   const name = String(product?.name || "").trim();
-  if (NAVIGATOR_RE.test(name)) return null;
   const entry = PEST_DEFAULT_MIX.find((e) => (isCountedFipronil(product) ? e.key === "taurus" : e.pattern.test(name)));
   return product?.houseAmount ?? entry?.totalAmount ?? null;
 }

@@ -7,7 +7,7 @@ describe('pest tanks', () => {
     for (let feet = 80; feet <= 1200; feet += 5) {
       const { taurusGal, crosscheckGal, taurus, crosscheck } = pestTanks(feet);
       expect(taurusGal).toBeLessThanOrEqual(feet / 320); // 2 qt per 160 ft
-      expect(taurus / taurusGal).toBeLessThanOrEqual(0.4 + 1e-9);
+      expect(taurus / taurusGal).toBeCloseTo(0.8, 9);
       expect(crosscheck / crosscheckGal).toBeLessThanOrEqual(0.64);
       expect(crosscheck / ((feet * 6) / 1000)).toBeLessThanOrEqual(1); // 1 fl oz per 1,000 sq ft
       expect(tankFills(crosscheckGal).reduce((sum, fill) => sum + fill, 0)).toBe(crosscheckGal);
@@ -16,14 +16,14 @@ describe('pest tanks', () => {
   });
 
   it('works out each tank from the feet around the home, in exact fluid ounces', () => {
-    expect(pestTanks(200)).toEqual({ taurusGal: 0.5, crosscheckGal: 1.75, taurus: 0.2, crosscheck: 1.093, surfactant: 0.109 });
+    expect(pestTanks(200)).toEqual({ taurusGal: 0.5, crosscheckGal: 1.75, taurus: 0.4, crosscheck: 1.093, surfactant: 0.109 });
     expect(pestTanks(500)).toMatchObject({ taurusGal: 1.5, crosscheckGal: 4.5, crosscheck: 2.812 });
   });
 
-  it("follows a tested sprayer's own output and mix on the band, and leaves Taurus alone", () => {
+  it("follows a tested sprayer's own output and mix on the band, and leaves the foundation alone", () => {
     const band = { status: 'tested', galPer1000: 2, crosscheckPerGal: 0.5 };
     // 200 ft x 6 ft at 2 gal per 1,000 sq ft is 2.4 gal; 2¼ gal at 0.5 fl oz.
-    expect(pestTanks(200, band)).toMatchObject({ taurusGal: 0.5, taurus: 0.2, crosscheckGal: 2.25, crosscheck: 1.125 });
+    expect(pestTanks(200, band)).toMatchObject({ taurusGal: 0.5, taurus: 0.4, crosscheckGal: 2.25, crosscheck: 1.125 });
     for (let feet = 80; feet <= 1200; feet += 5) expect(pestTanks(feet, band).crosscheck / ((feet * 6) / 1000)).toBeLessThanOrEqual(1);
     // The full form with no feet known: a typical home at the tested mix; untested, its own standing amounts.
     expect(shownTanks('stop-1', { pestBand: band })).toEqual(pestTanks(240, band));

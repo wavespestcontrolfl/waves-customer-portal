@@ -17,6 +17,10 @@
 // label's 0.4 fl oz/gal rate (EPA 53883-279: 0.03% up to 4 times a calendar
 // year). The surfactant (0.25) is unchanged.
 //
+// Owner ruling 2027-01-01: Navigator SC replaces Taurus SC, and the foundation goes back to 0.06% (0.8 fl oz/gal): two
+// treatments a calendar year, Crosscheck alone on the other visits (taurus-yearly-limit.js). Until Navigator has stock on
+// hand the mix opens on the Taurus that is left, at the same strength.
+//
 // Owner 2026-11-25 (protocols page, D21 "fix the label failures"): Crosscheck
 // Plus goes from 4 fl oz to 2.5 fl oz per 4-gal tank. Its label (EPA 10404-120)
 // allows at most 1 fl oz per 1,000 sq ft. The shared tank goes out at the
@@ -42,7 +46,7 @@
 // broad /surfactant/ fallback could silently auto-record the LESCO lawn
 // surfactant as the applied chemical at the pest total).
 export const PEST_DEFAULT_MIX = [
-  { key: "taurus", pattern: /^taurus\s*sc\b/i, totalAmount: 0.3 },
+  { key: "taurus", pattern: /^navigator\s*sc\b/i, untilStocked: /^taurus\s*sc\b/i, totalAmount: 0.6 },
   { key: "crosscheck", pattern: /^lesco\s*cross-?check\s*plus\b/i, totalAmount: 1.25 },
   { key: "surfactant", pattern: /^lesco\s*90\s*\/?\s*10\s*non-?ionic\s+surfactant$/i, totalAmount: 0.125 },
 ];
@@ -127,6 +131,13 @@ export function isPestDefaultMixVisit(service) {
   return key === "one_time_pest_control";
 }
 
+// Navigator SC once some is on the shelf; until then the Taurus SC that is left.
+export function findStocked(rows, { pattern, untilStocked }) {
+  const named = (re) => rows.find((row) => re.test(String(row?.name || "").trim()));
+  const match = named(pattern);
+  return untilStocked && !(Number(match?.inventory_on_hand) > 0) ? named(untilStocked) || match : match;
+}
+
 // Resolve the mix against the loaded catalog: first row matching each
 // entry's identity wins, no row claimed twice, missing entries skipped.
 // `tanks` (pestTanks): amounts for that home; houseAmount starts the row's rate on the same number.
@@ -135,9 +146,7 @@ export function pestDefaultMixSelections(products, tanks = null) {
   const used = new Set();
   const selections = [];
   for (const entry of PEST_DEFAULT_MIX) {
-    const match = rows.find(
-      (p) => p && !used.has(p.id) && entry.pattern.test(String(p.name || "").trim()),
-    );
+    const match = findStocked(rows.filter((p) => p && !used.has(p.id)), entry);
     if (match) {
       used.add(match.id);
       const totalAmount = tanks ? Math.round(tanks[entry.key] * 1000) / 1000 : entry.totalAmount;
