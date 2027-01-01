@@ -1179,7 +1179,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
             onSeek={(ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000)} />
         </DisclosureRow>
       )}
-      {!technician && <div className="px-4 py-3 empty:hidden"><TriageInboxTabV2 isAdmin callId={c.id} /></div>}
+      {!technician && <div className="px-4 py-3 empty:hidden"><TriageInboxTabV2 isAdmin callId={c.id} onSettled={checks.reload} /></div>}
       <DisclosureRow title="Details" open={opened.has(`${c.id}:details`)} onToggle={() => toggleOpen(`${c.id}:details`)}>{renderDetails(c, callNotes(c, processResult, callbackResult).details)}</DisclosureRow>
     </div>
   );

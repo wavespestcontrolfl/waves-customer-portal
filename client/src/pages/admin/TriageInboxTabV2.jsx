@@ -1173,7 +1173,7 @@ function AdminNeeded({ email, hold }) {
 // absent/falsy so a caller that forgets it fails closed.
 // callId: that call's open cards, drawn inside the call (CallLogTabV2). Without one: the open cards that came from
 // no call, such as a property named in a text, and the held lines, both under the Check filter.
-export default function TriageInboxTabV2({ isAdmin, callId = null }) {
+export default function TriageInboxTabV2({ isAdmin, callId = null, onSettled }) {
   const [items, setItems] = useState([]);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
@@ -1212,6 +1212,12 @@ export default function TriageInboxTabV2({ isAdmin, callId = null }) {
     load();
     return () => { loadSeqRef.current += 1; };
   }, [load]);
+  // A card that leaves was answered: the list this call is in reads again.
+  const shownRef = useRef([]);
+  useEffect(() => {
+    if (shownRef.current.some((id) => !items.some((item) => item.id === id))) onSettled?.();
+    shownRef.current = items.map((item) => item.id);
+  }, [items]);
 
   // A press that failed. The server's own refusal wins. After a server fault or a lost connection the change may have been
   // saved, so the list is read again and the line says where to look instead of asking for a second try.

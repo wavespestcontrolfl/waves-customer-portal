@@ -90,3 +90,17 @@ it("says so when the opened call does not load, and tries again", async () => {
   fireEvent.click(screen.getByRole("button", { name: /Retry|Try again/ }));
   expect(await screen.findByText("The email bounced.")).toBeInTheDocument();
 });
+
+it("takes the call off the list once its last check is answered", async () => {
+  const answer = fetch.getMockImplementation();
+  let settled = false;
+  fetch.mockImplementation(async (url, options) => {
+    if (options?.method && options.method !== "GET") settled = true;
+    if (settled && /checks=1|admin\/triage\?/.test(String(url))) return { ok: true, status: 200, headers: new Headers(), json: async () => ({ calls: [], items: [] }) };
+    return answer(url, options);
+  });
+  await openCheck();
+  fireEvent.click(await screen.findByRole("button", { name: "Resolve" }));
+  expect(await screen.findByText("No calls to check")).toBeInTheDocument();
+  expect(screen.queryByText("Nora Older")).not.toBeInTheDocument();
+});
