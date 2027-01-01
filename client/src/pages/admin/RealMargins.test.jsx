@@ -161,19 +161,30 @@ it("opens a service to both costs, its free visits and what its records miss", a
   expect(screen.getByText("6 of 40 without products")).not.toHaveClass("text-alert-fg");
 });
 
+it("shows the free returns a service caused, with their cost a visit", async () => {
+  const [pest] = fixture.planned;
+  adminFetch.mockImplementation(() => answer({ ...fixture, planned: [{ ...pest, made: { ...pest.made, returns: 3, returnsCost: 1.35 } }] }));
+  show();
+  const row = await screen.findByRole("button", { name: /^Pest/ });
+  fireEvent.click(row);
+  expect(row.parentElement).toHaveTextContent("3 free returns$1.35Kept");
+});
+
 it("opens a lawn plan to its months, the lowest in the headline", async () => {
   show();
   const lawn = await screen.findByRole("button", { name: /^Lawn/ });
   fireEvent.click(lawn);
   expect(screen.getByText("October should keep the least, 37%")).toBeInTheDocument();
+  expect(screen.getByText("Planned margin by month, 8,545 sq ft lawn")).toBeInTheDocument();
+  expect(lawn.parentElement).toHaveTextContent("3 of 20 without a lawn size or plan, not in Should");
   expect(lawn.parentElement).toHaveTextContent("JanuarySample-TECH, Sample Spot$10.00, 39 min");
   expect(screen.getAllByText("37%").at(-1)).toHaveClass("text-alert-fg");
 });
 
 it("opens the free visits to their costs", async () => {
   show();
-  const free = await screen.findByRole("button", { name: /^Free return visits/ });
-  expect(free).toHaveTextContent("Free return visits12 visits5 of 12 without products$130$240");
+  const free = await screen.findByRole("button", { name: /^Returns, cause unknown/ });
+  expect(free).toHaveTextContent("Returns, cause unknown12 visits5 of 12 without products$130$240");
   fireEvent.click(free);
   expect(screen.getByText("4 hours on the job")).toBeInTheDocument();
   expect(free.parentElement).toHaveTextContent("Driving10 minutes a trip planned$70$70");
@@ -190,7 +201,7 @@ const freeWith = (change = (product) => product, lines) => {
 
 it("says what is out of date, and what cost $0, on a product of the free visits", async () => {
   freeWith((product) => ({ ...product, stale: true, previousPrice: null }));
-  fireEvent.click(await screen.findByRole("button", { name: /^Free return visits/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Returns, cause unknown/ }));
   expect(screen.getByText("$30.00 for 50 lb, out of date, checked Dec 2")).toHaveClass("text-alert-fg");
   expect(screen.getByRole("link", { name: /Sample spray/ })).toHaveTextContent("No price");
   expect(screen.getByText("4 of 10 uses cost $0")).toHaveClass("text-alert-fg");
@@ -200,7 +211,7 @@ it("says what is out of date, and what cost $0, on a product of the free visits"
 
 it("shows the five costliest products of the free visits, then the rest on Load", async () => {
   freeWith(undefined, Array.from({ length: 7 }, (_, i) => ({ ...fixture.services[1].productLines[0], id: `p${i}`, name: `Sample feed ${i}` })));
-  fireEvent.click(await screen.findByRole("button", { name: /^Free return visits/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Returns, cause unknown/ }));
   expect(screen.getAllByRole("link", { name: /Sample feed/ })).toHaveLength(5);
   fireEvent.click(screen.getByRole("button", { name: "Load" }));
   expect(screen.getAllByRole("link", { name: /Sample feed/ })).toHaveLength(7);
@@ -208,7 +219,7 @@ it("shows the five costliest products of the free visits, then the rest on Load"
 
 it("opens a month of the free visits to its own costs and products", async () => {
   freeWith();
-  fireEvent.click(await screen.findByRole("button", { name: /^Free return visits/ }));
+  fireEvent.click(await screen.findByRole("button", { name: /^Returns, cause unknown/ }));
   const month = screen.getByRole("button", { name: /^December ?10 visits/ });
   expect(screen.queryByText("8 of 10 trips tracked")).not.toBeInTheDocument();
   fireEvent.click(month);

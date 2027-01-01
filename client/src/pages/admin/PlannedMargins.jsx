@@ -33,6 +33,7 @@ function Costs({ should, made, trips }) {
   return (
     <div>
       <Line name={trips > 1 ? "Price a visit" : "Price"} {...both("price", cents)} />
+      <Count of={made} part="noGoal" what="without a lawn size or plan, not in Should" />
       <Count of={made} part="unbilled" what="visits billed $0" alert={!(trips > 1)} />
       <Line name="Time on site" {...both("minutes", minutes)} />
       <Count of={made} part="estimatedTime" what="estimated" alert={false} />
@@ -43,6 +44,9 @@ function Costs({ should, made, trips }) {
       <Line name="Products" {...both("products", cents)} />
       <Count of={made} part="noProducts" what="without products" />
       {made?.other > 0 && <Line name="Other bills" made={cents(made.other)} />}
+      {made?.returns > 0 && <Line name={plural(made.returns, "free return")} made={cents(made.returnsCost)} />}
+      {Boolean(made?.fees || made?.feesUnknown) && <Line name="Payment fees" made={cents(made.fees)} />}
+      <Count of={made} part="feesUnknown" what="with a fee not known" alert={false} />
       <Line name="Kept" strong {...both("kept", cents)} />
       {made && <Line name="Visits" made={made.visits.toLocaleString("en-US")} />}
     </div>
@@ -77,13 +81,13 @@ const Month = ({ month: { month, items, products, minutes: spent, marginPct }, t
   </div>
 );
 
-function Months({ months, target }) {
+function Months({ months, lawn, target }) {
   const low = months.reduce((least, month) => (month.marginPct < least.marginPct ? month : least));
   const text = ({ marginPct }) => `${Math.round(marginPct)}%`;
   const points = months.map((month) => ({ key: String(month.month), name: monthName(month.month), label: monthName(month.month).slice(0, 3), value: month.marginPct, text: text(month) }));
   return (
     <>
-      <Exhibit card={false} className="px-4 pt-3" headline={{ say: `${monthName(low.month)} should keep the least, ${text(low)}`, sub: "Planned margin by month" }}>
+      <Exhibit card={false} className="px-4 pt-3" headline={{ say: `${monthName(low.month)} should keep the least, ${text(low)}`, sub: `Planned margin by month, ${lawn.toLocaleString("en-US")} sq ft lawn` }}>
         <SmoothLine label="Planned margin by month" points={points} />
       </Exhibit>
       <div>{months.map((month) => <Month key={month.month} month={month} target={target} />)}</div>
@@ -130,7 +134,7 @@ const Why = ({ why }) => why && <Exhibit card={false} className="px-4 pb-3 pt-3"
 const Goal = ({ service: { should, size, trips = 1 } }) => should && size && <p className="u-nums m-0 px-4 pb-1 text-14 text-ink-secondary">{`Goal: ${money(should.price * trips)}, ${size}`}</p>;
 
 function Service({ service, target }) {
-  const { name, single, should, made, months, items, trips = 1 } = service;
+  const { name, single, should, made, months, sampleLawn, items, trips = 1 } = service;
   const [open, setOpen] = useState(false);
   return (
     <PricingRow name={name} facts={<Facts service={service} price={!single} />} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={service} target={target} />}>
@@ -138,7 +142,7 @@ function Service({ service, target }) {
         {single && <Why why={whyUnder(service)} />}
         <Goal service={service} />
         <Costs should={should} made={made} trips={trips} />
-        {months && <Months months={months} target={target} />}
+        {months && <Months months={months} lawn={sampleLawn} target={target} />}
         {items?.length > 0 && <div>{items.map((product) => <Product key={product.id} product={product} />)}</div>}
       </div>
     </PricingRow>

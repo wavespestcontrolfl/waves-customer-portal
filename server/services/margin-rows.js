@@ -71,19 +71,21 @@ function lineOf(booked) {
 
 const round = (value) => Math.round(value * 100) / 100;
 
-/** What the average visit made, those billed $0 included, at the buyer's rate as in the rest of the screen (real-margins.js `byName`). */
-function madeOf({ visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer }) {
+/** What the average visit made, those billed $0 included, at the buyer's rate as in the rest of the screen (real-margins.js `byName`). A free
+ * return is no visit here: its cost is spread over the visits that caused it. */
+function madeOf({ visits, returns, unbilled, noProducts, noTime, estimatedTime, feesUnknown, billed, products, other, fees, onJobMinutes, driveMinutes, buyer }) {
   const each = (total) => round(total / visits);
   return {
-    visits, unbilled, noProducts, noTime, estimatedTime, price: each(billed), minutes: each(onJobMinutes), labor: each(buyer.labor), driveMinutes: each(driveMinutes), drive: each(buyer.drive),
-    products: each(products), other: each(other), kept: each(buyer.kept), marginPct: billed > 0 ? round((buyer.kept / billed) * 100) : null,
+    visits, returns, unbilled, noProducts, noTime, estimatedTime, feesUnknown, price: each(billed), minutes: each(onJobMinutes), labor: each(buyer.labor), driveMinutes: each(driveMinutes), drive: each(buyer.drive),
+    products: each(products), other: each(other), fees: each(fees), returnsCost: each(buyer.returns), kept: each(buyer.kept), marginPct: billed > 0 ? round((buyer.kept / billed) * 100) : null,
   };
 }
 
-const COUNTED = ['visits', 'unbilled', 'noProducts', 'noTime', 'estimatedTime', 'billed', 'products', 'other', 'onJobMinutes', 'driveMinutes'];
+const COUNTED = ['visits', 'returns', 'unbilled', 'noProducts', 'noTime', 'estimatedTime', 'feesUnknown', 'billed', 'products', 'other', 'fees', 'onJobMinutes', 'driveMinutes'];
 const added = (one, two) => ({
   ...Object.fromEntries(COUNTED.map((part) => [part, one[part] + two[part]])),
-  buyer: Object.fromEntries(['labor', 'drive', 'kept'].map((part) => [part, one.buyer[part] + two.buyer[part]])),
+  buyer: Object.fromEntries(['labor', 'drive', 'returns', 'kept'].map((part) => [part, one.buyer[part] + two.buyer[part]])),
+  visitIds: [...one.visitIds, ...two.visitIds],
 });
 
 /** The lines of the screen: every goal beside its own visits, then the visits with no goal, then the services nobody had. Each visit is on one line. */
@@ -99,7 +101,7 @@ function marginLines(planned, byName, offered) {
       made.delete(work);
       return visits;
     });
-    return { ...line, made: own.length ? madeOf(own.reduce(added)) : null };
+    return { ...line, visitIds: own.flatMap(({ visitIds }) => visitIds), made: own.length ? madeOf(own.reduce(added)) : null };
   });
   for (const [booked, own] of made) lines.push({ key: booked, ...lineOf(booked), noPlan: true, made: madeOf(own) });
   const rows = new Set(lines.map(({ of }) => of));

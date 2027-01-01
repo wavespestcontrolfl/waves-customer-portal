@@ -4,6 +4,8 @@
  * Should is the live quote price of the sample home, the target minutes, the planned drive, the pricing labor rate and the planned
  * amount of each product at today's catalog price. Nothing in plannedServices comes from a visit: no logged minute, drive, product or
  * bill. A price match, a price change or a product swapped in the program moves it. Before office costs, as on the rest of the screen.
+ * A lawn is the exception once it has visits: lawns differ too much for one home, so Should is then those same lawns, each at its own size
+ * and month (besideMade). The months listed under it stay the sample home.
  *
  * Lawn follows a swap in the program by itself. Pest, mosquito, roach, flea and rodent bait read the amounts stored for one visit
  * (service_product_usage), because their protocol cards give a strength and not how much a visit uses. protocol-list-watch.js raises
@@ -16,11 +18,12 @@ const jobCosting = require('./job-costing');
 const featureGates = require('../config/feature-gates');
 const { marginHour } = require('./margin-goals');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
-const { lineOf } = require('./margin-rows');
-const { PLANNED_DRIVE_MINUTES, quotedProducts } = require('./planned-costs');
+const { lineOf, marginLines } = require('./margin-rows');
+const { PLANNED_DRIVE_MINUTES, lawnSteps, pricedLawnProgram, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { detectServiceLine } = require('./service-report/service-line-configs');
 const { readUsageRows } = require('./tech-scorecard-siteone-use');
+const { mapInTurns } = require('../utils/yield-to-loop');
 
 // The home every row is for (owner 2026-12-30). It has no trees or palms: how many a usual home has is not on file.
 const HOME = Object.freeze({ home: 2150, lot: 12000, lawn: 8545, beds: 1400 });
@@ -136,7 +139,7 @@ function lawnVisits(count, year, serviceType) {
   });
 }
 
-const minutesOf = (visit) => jobCosting.standardLaborMinutesFor({ ...visit, property_sizing: SIZING });
+const minutesOf = (visit, lawn = HOME.lawn) => jobCosting.standardLaborMinutesFor({ ...visit, property_sizing: { ...SIZING, turfSqFt: lawn } });
 
 /** The month's spot spray as one product: the surfactant is in its cost. */
 function spotOf(catalog, month) {
@@ -145,9 +148,9 @@ function spotOf(catalog, month) {
 }
 
 /** The lawn plan visit by visit, each with its own products and minutes. */
-async function lawnYear(service, { db, catalog, year }) {
+async function lawnYear(service, { db, catalog, year, lawnProgram }) {
   const booked = lawnVisits(service.lawnFreq, year, service.booked);
-  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear: service.lawnFreq, sizes: HOME });
+  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear: service.lawnFreq, sizes: HOME, priced: lawnProgram });
   if (!program) return null;
   const thousands = HOME.lawn / 1000;
   return booked.map((visit, i) => ({
@@ -161,8 +164,8 @@ const minutesOfTrips = ({ booked, secondBooked = booked, trips = 1, minutesOn },
   ? minutesOn(line) : Array.from({ length: trips }, (_, i) => minutesOf({ service_type: i ? secondBooked : booked, followup_included: i > 0 })));
 
 /** The price of one row in the live engine: a visit of a plan, or the whole job. */
-function quoted({ services, lawnFreq, everyLine }) {
-  const { lineItems = [] } = pricingEngine.generateEstimate({ ...ENGINE_HOME, services, ...(lawnFreq && { lawnFreq }) });
+function quoted({ services, lawnFreq, everyLine }, lawn = HOME.lawn) {
+  const { lineItems = [] } = pricingEngine.generateEstimate({ ...ENGINE_HOME, lawnSqFt: lawn, measuredTurfSf: lawn, services, ...(lawnFreq && { lawnFreq }) });
   const [line] = lineItems;
   return { line, price: everyLine ? sum(lineItems, ({ price }) => price) : Number(line?.perVisit ?? line?.perApp ?? line?.price ?? line?.total) };
 }
@@ -189,6 +192,9 @@ async function plannedLawn(service, price, context) {
   const cost = ({ products }) => sum([...products, ...sign], (product) => product.cost);
   return {
     items: sign,
+    sampleLawn: HOME.lawn,
+    // What besideMade needs to hold the real lawns to, so that it reads nothing twice. It is not sent to the screen.
+    forOwnLawns: { rate: context.rate, sign: sum(sign, (product) => product.cost), program: context.lawnProgram, spots: new Map(Array.from({ length: 12 }, (_, i) => [i + 1, spotOf(context.catalog, i + 1).cost])) },
     should: basis({ price, minutes: sum(year, ({ minutes }) => minutes) / year.length, products: sum(year, cost) / year.length }, context.rate),
     months: year.map((visit) => ({ month: visit.month, items: visit.products, ...basis({ price, minutes: visit.minutes, products: cost(visit) }, context.rate) })),
   };
@@ -213,15 +219,21 @@ async function plannedService(service, context) {
   return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : plannedJob(service, quote, context)) };
 }
 
-async function readPlanned(db, now) {
+/** The products the program names itself, by name. */
+async function namedCatalog(db) {
   const products = [SIGN, CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
   const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
+  return new Map(rows.map((row) => [row.name, row]));
+}
+
+async function readPlanned(db, now) {
   const context = {
     db,
     year: Number(etDateString(now).slice(0, 4)),
     rate: await marginHour(db),
     usage: await readUsageRows(db),
-    catalog: new Map(rows.map((row) => [row.name, row])),
+    lawnProgram: await pricedLawnProgram(db),
+    catalog: await namedCatalog(db),
   };
   const planned = [];
   for (const service of SERVICES) planned.push(await plannedService(service, context));
@@ -244,4 +256,33 @@ async function plannedServices(db, { now = new Date() } = {}) {
   return db.transaction((trx) => readPlanned(trx, now), { isolationLevel: 'repeatable read', readOnly: true });
 }
 
-module.exports = { plannedServices, spotSpray };
+/** The goal of a lawn plan over the lawns it was done on: each visit's price, minutes and products at its own size, in its own month. Null with none.
+ * The spot spray goes by the calendar, the whole-lawn products by the step the visit was finished on.
+ * Each size is priced once, and other requests get their turn in between. */
+async function ownLawnsGoal(service, steps, { rate, spots, sign }) {
+  const sizes = [...new Set(steps.map(({ lawn_sqft: lawn }) => lawn))];
+  const prices = new Map(await mapInTurns(sizes, (lawn) => [lawn, quoted(service, lawn).price]));
+  const visits = steps.map(({ lawn_sqft: lawn, cents, ...visit }) => ({
+    price: prices.get(lawn), minutes: minutesOf(visit, lawn), spot: spots.get(visit.calendarMonth), cents,
+  })).filter(({ price, minutes, spot, cents }) => price > 0 && minutes != null && spot != null && cents != null);
+  if (!visits.length) return null;
+  const each = (valueOf) => sum(visits, valueOf) / visits.length;
+  return { lawns: visits.length, should: basis({ price: each(({ price }) => price), minutes: each(({ minutes }) => minutes), products: each(({ cents, spot }) => cents / 100 + spot + sign) }, rate) };
+}
+
+/** The lines of the screen (margin-rows.js), each lawn plan held to the lawns it was done on. `noGoal` counts its visits with no size or plan on file, which its goal leaves out. */
+async function besideMade(db, planned, byName, offered) {
+  const lines = marginLines(planned, byName, offered);
+  const plans = new Map(SERVICES.filter(({ lawnFreq }) => lawnFreq).map((service) => [service.key, service]));
+  const yearly = new Map(lines.filter(({ forOwnLawns }) => forOwnLawns).flatMap(({ key, visitIds }) => visitIds.map((id) => [id, plans.get(key).lawnFreq])));
+  const program = lines.find(({ forOwnLawns }) => forOwnLawns)?.forOwnLawns.program;
+  const steps = program ? await lawnSteps(db, [...yearly.keys()], yearly, program) : [];
+  return mapInTurns(lines, async ({ forOwnLawns, visitIds, ...line }) => {
+    if (!line.made || !forOwnLawns) return line;
+    const ids = new Set(visitIds);
+    const goal = await ownLawnsGoal(plans.get(line.key), steps.filter(({ id }) => ids.has(id)), forOwnLawns);
+    return { ...line, should: goal?.should || line.should, made: { ...line.made, noGoal: line.made.visits - (goal?.lawns || 0) } };
+  });
+}
+
+module.exports = { besideMade, plannedServices, spotSpray };
