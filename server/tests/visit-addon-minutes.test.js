@@ -53,7 +53,7 @@ describe('a service booked inside a visit', () => {
     const alone = [PEST, 'Seasonal Mosquito Control Service'].map((name) => plannedWorkMinutes(visit(name, { sizing })));
     expect(alone).toEqual([35, 38]);
     expect(plannedWorkMinutes(visit(PEST, { sizing, addOns: ['Seasonal Mosquito Control Service'] }))).toBe(73);
-    expect(plannedWorkMinutes(visit(PEST, { addOns: [TERMITE] }))).toBe(60);
+    expect(plannedWorkMinutes(visit(PEST, { addOns: [TERMITE] }))).toBe(90);
     expect(plannedWorkMinutes(visit(PEST, { addOns: ['WDO Inspection Service'] }))).toBe(75);
   });
 
@@ -87,12 +87,12 @@ describe('a service booked inside a visit', () => {
     const target = visit(PEST, { addOns: [TERMITE], technician_id: 't1' });
     const minutes = (hour, day = '2027-01-26') => workDuration(buildPlacementTarget(
       { target, date: day, placedAt: { date: '2027-01-26', technicianId: 't1', windowStart: '09:00' } }, hour, `${hour.slice(0, 2)}:59`, 60));
-    expect([minutes('09:00'), minutes('11:00'), minutes('09:00', '2027-01-27')]).toEqual([30, 60, 60]);
+    expect([minutes('09:00'), minutes('11:00'), minutes('09:00', '2027-01-27')]).toEqual([30, 90, 90]);
   });
 
   test('two separate bookings at one house still add up as before', () => {
     const [pest, termite] = [visit(PEST), visit(TERMITE)];
-    expect(advanceCoVisit({ clock: 0, arrivalMin: 0, ...startCoVisitChain(pest) }, termite).coMerged).toBe(60);
+    expect(advanceCoVisit({ clock: 0, arrivalMin: 0, ...startCoVisitChain(pest) }, termite).coMerged).toBe(90);
   });
 
   test('planning off: no minutes from the table', () => {

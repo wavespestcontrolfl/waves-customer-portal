@@ -149,6 +149,10 @@ async function syncGroup(kind, ids) {
   }, { refreshOnDedupe: true, ringOnRefresh: ringOnNewWork(kind, ids), metadata: { itemKeys: [...ids].sort() } });
 }
 
+async function refreshStanding(kind, items) {
+  for (const { id, spec, metadata } of items) await raiseBell(kind.category, `${kind.prefix}${id}`, spec, { metadata, refreshOnDedupe: true, ringOnRefresh: false });
+}
+
 async function reconcileKind(kind, backlog) {
   const live = kind.load ? await kind.load() : null;
   const standing = await episodes.openAdminAlertKeys(db, kind.prefix);
@@ -157,6 +161,7 @@ async function reconcileKind(kind, backlog) {
   if (!live) return result;
 
   const rung = new Set(standing);
+  if (kind.refresh) await refreshStanding(kind, live.filter(({ id }) => rung.has(`${kind.prefix}${id}`)));
   const unrung = live.filter(({ id }) => !rung.has(`${kind.prefix}${id}`));
   const grouped = backlogFor(kind, await stillCounted(kind, backlog[kind.prefix], liveIds), live, unrung);
   // Saved before anything rings: a run cut short never rings its backlog by name on the next one.
