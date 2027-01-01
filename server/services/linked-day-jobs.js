@@ -388,10 +388,13 @@ function boxOf(req, visitId, found) {
   };
 }
 
-/** The "Same-day jobs" box: null when the visit is not the caller's, { box: null } when there is only one job that day. */
+/** The "Same-day jobs" box: null when the visit is not the caller's, { box: null } when there is only one job that day and none was left behind (`behind`). */
 async function readBox(req, visitId, conn = db) {
   const day = await dayOf(req, visitId, conn);
-  return day && { box: day.found ? boxOf(req, visitId, day.found) : null };
+  if (!day) return null;
+  const box = day.found ? boxOf(req, visitId, day.found) : null;
+  const behind = await require('./linked-left-behind').behindRows(req, visitId, conn);
+  return { box: behind.length ? { jobs: [], count: 0, ...box, behind } : box };
 }
 
 // The jobs that share the invoice once `jobId` is linked or unlinked, or null when that cannot be done. With nothing

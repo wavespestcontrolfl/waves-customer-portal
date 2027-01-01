@@ -982,25 +982,23 @@ const TIPS = Object.freeze([
   // ── Fire ants (service tips, owner-approved 2026-10-02) ───────────────────────────────────────────────────
   {
     id: 'fa_leave_mounds', group: 'fire_ants', label: "Leave the mounds alone",
-    aftercare: true, keywords: ["mound", "dig", "kick", "drench", "bait"], lines: ["pest"], season: 'all',
-    services: ["fire_ant"],
-    sources: [{ fact: 'fact-tip-fa-leave-mounds', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN352' }],
-    sourcedCopy: "After a fire ant treatment, leave the mounds alone. A typical colony holds about 80,000 workers, UF/IFAS says, and digging or drenching a mound mostly makes the colony move. Let the workers carry the bait back to the queen.",
-    copy: "After a fire ant treatment, digging, kicking, or drenching a mound sends the colony to start over a few feet away. Leave the mounds alone and let the workers carry the bait back to the queen; it works through the colony over the next few weeks.",
+    aftercare: true, keywords: ["mound", "dig", "kick", "drench", "how long", "weeks"], lines: ["pest"], season: 'all',
+    services: ["fire_ant", "area_addon_fire_ant_yard"],
+    sources: [{ fact: 'fact-tip-fa-leave-mounds', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/stlucieco/2021/06/10/fire-ants-the-common-enemy/' }],
+    copy: "Digging, kicking or drenching a mound can make the colony move. Leave the mounds alone and let the treatment work. It is slow: full control can take 4 to 10 weeks.",
   },
   {
-    id: 'fa_bait_dry', group: 'fire_ants', label: "Skip the next sprinkler cycle",
-    keywords: ["sprinkler", "irrigation", "rain", "bait", "dry"], lines: ["pest"], season: 'all',
-    services: ["fire_ant"],
-    sources: [{ fact: 'fact-tip-fa-bait-dry', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IG080' }],
-    sourcedCopy: "Fire ant bait only works while it is dry enough for the workers to pick up. UF/IFAS says to bait once dew, rain or irrigation has dried, and to turn the sprinklers off around the treatment, so skip the next morning's cycle.",
-    copy: "Fire ant bait only works while it's dry enough for the workers to pick it up. If your sprinklers are set to run the morning after a treatment, skipping that one cycle gives the bait its chance.",
+    // Topchoice, the granule both fire ant services put down, needs water. This replaced a bait tip that said to skip the sprinklers (owner 2027-01-01).
+    id: 'fa_water_in', group: 'fire_ants', label: "Water the granules in",
+    aftercare: true, keywords: ["sprinkler", "irrigation", "rain", "granules", "water"], lines: ["pest"], season: 'all',
+    services: ["fire_ant", "area_addon_fire_ant_yard"],
+    copy: "Today's granules need water to work. If no rain falls, run the sprinklers lightly within 24 hours.",
   },
   {
     id: 'fa_no_store_products', group: 'fire_ants', label: "Nothing else on the mounds",
-    keywords: ["store", "drench", "dust", "granules", "home depot"], lines: ["pest"], season: 'all',
-    services: ["fire_ant"],
-    copy: "Store-bought drenches and dusts kill the foragers that carry the bait home, so it never reaches the queen. Give the treatment a few weeks before using anything else on the mounds.",
+    aftercare: true, keywords: ["store", "drench", "dust", "granules", "home depot"], lines: ["pest"], season: 'all',
+    services: ["fire_ant", "area_addon_fire_ant_yard"],
+    copy: "Skip store-bought drenches and dusts for now. This treatment works slowly, so give it a few weeks. Call me if you still see active mounds after that.",
   },
   {
     id: 'fa_spot_a_mound', group: 'fire_ants', label: "Show the kids what a mound looks like",
@@ -1211,6 +1209,33 @@ const TIPS = Object.freeze([
     keywords: ["borate", "wood", "rain", "paint", "sealant"], lines: ["termite"], season: 'all',
     services: ["bora_care"],
     copy: "Borate treatment soaks into the wood and stays there as long as the wood stays dry. Where treated wood is open to the weather, a coat of paint or sealant once it's dry keeps rain from washing it back out.",
+  },
+
+  // ── Services that had no tip of their own (owner-approved 2027-01-01) ─────────────────────────────────────
+  {
+    id: 'tp_slab_soil', group: 'termite', label: "Call before anyone digs at the slab",
+    aftercare: true, keywords: ["slab", "dig", "fill", "builder", "soil"], lines: ["termite"], season: 'all',
+    services: ["termite_slab_pretreat"],
+    copy: "The soil under this slab is now treated. Tell me before anyone digs, adds fill or moves that soil, because disturbed soil may need treating again.",
+  },
+  {
+    id: 'tr_inspection_gap', group: 'termite', label: "Keep 6 inches of wall showing",
+    keywords: ["mulch", "siding", "gap", "mud tubes", "renewal"], lines: ["termite"], season: 'all',
+    services: ["termite_bond_1yr", "termite_bond_5yr", "termite_bond_10yr", "termite_renewal"],
+    sources: [{ fact: 'fact-termite-mud-tubes-inspection-gap', label: 'UF/IFAS' }],
+    copy: "Keep about 6 inches of wall showing between the mulch or soil and your siding. Termite tubes are easier to spot there.",
+  },
+  {
+    id: 'pb_fresh_powder', group: 'termite', label: "Watch for fresh powder",
+    aftercare: true, keywords: ["powderpost", "beetle", "holes", "powder", "photo"], lines: ["termite"], season: 'all',
+    services: ["powderpost_beetle", "powderpost_beetle_furniture"],
+    copy: "Vacuum up the powder and mark the holes you see now. Fresh powder or new holes later can mean the beetles are still active, so send me a photo.",
+  },
+  {
+    id: 'rd_smell_back', group: 'rodent', label: "If flies or a smell come back",
+    aftercare: true, keywords: ["dead animal", "smell", "odor", "flies", "room"], lines: ["rodent"], season: 'all',
+    services: ["rodent_dead_animal_removal", "rodent_dead_animal_sanitation"],
+    copy: "Flies or a smell that comes back can mean another animal, or something I couldn't reach. Call me and tell me which room it is strongest in.",
   },
 
   // ── Wildlife trapping (service tips, owner-approved 2026-10-02) ───────────────────────────────────────────

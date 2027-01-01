@@ -15,7 +15,7 @@
 - Tide Paclo is never for home lawns.
 - Hexamite's label asks for barrier laminate or Viton gloves. Hexygon IQ's also allows 14 mil nitrile.
 - A snap trap holds no chemical, so Inventory no longer asks for its safety sheet.
-- Dylox, Heritage G and Pillar G have no generic we can use.
+- Dylox and Pillar G have no generic we can use. Heritage G had none either until [Endow G2 joined on 2027-01-01](2027-01-01-generics-tab-and-endow-g2.md).
 - The state's registration look-up could not be read. Florida was checked on the makers' and Greenbook's state lists.
 
 **Left out:**

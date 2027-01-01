@@ -420,7 +420,7 @@ test.each([
   'LESCO 80 lb broadcast spreader', 'Quali-Pro MSM 25 OD', 'Quali-Pro Prodiamine 65 WDG', 'Quali-Pro Abamectin',
   'Biokleen Laundry Liquid', 'PGF 16-0-8', 'Harris 20% Vinegar', 'Sodium hypochlorite 10%', 'JT Eaton Bait Block Peanut Butter',
   'LESCO Spectator Ultra', 'LESCO Prosecutor',
-  'TriStar 30 SG', 'AzProp G Select', 'Azoxy D Select', 'Surf-AC 820', 'Turflon Ester', 'Alligare Triclopyr 3', 'DiPel DF', 'Vulcan Black Nitrile Gloves (box)',
+  'TriStar 30 SG', 'Azoxy D Select', 'Surf-AC 820', 'Turflon Ester', 'Alligare Triclopyr 3', 'DiPel DF', 'Vulcan Black Nitrile Gloves (box)',
 ])('%s stays without a picture', (name) => { expect(productThumb(name)).toBeNull(); });
 
 // What was still blank in Equipment and Inventory (owner 2026-12-27: "ok lets get pictures").
@@ -438,6 +438,21 @@ test.each([
   ['Milwaukee INKZALL marker, black, fine point', 'milwaukee-inkzall-marker-black-fine-point'],
   ['Ferroxx Slug & Snail Bait', 'ferroxx-slug-snail-bait'], ['Avenue South Broadleaf Herbicide', 'avenue-south-broadleaf-herbicide'],
  
+])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
+
+// The last blanks (owner 2027-01-01: "let's work on the pictures"). The patches, the iron-on print and the pants wait for a photo of ours.
+test.each([
+  ['AzProp G Select', 'azprop-g-select'], ['DominAnt 1% Liquid Ant Bait', 'dominant-1-liquid-ant-bait'], ['Empero Herbicide', 'empero'],
+  ['Hexamite 1AQ Select', 'hexamite-1aq-select'], ['Quali-Pro Chlorothalonil 720 SFT', 'quali-pro-chlorothalonil-720-sft'],
+  ['Strobe 50WG', 'strobe-50wg'], ['Tide Paclo 2SC', 'tide-paclo-2sc'],
+  ['Plastic Place black trash bags, 7-10 gal, 1.2 mil (rat bags)', 'plastic-place-rat-bags'],
+  ['Pro-Pest Pantry Moth & Beetle Trap (2-pack)', 'pro-pest-pantry-moth-beetle-trap'],
+  ['Rhodes American steel wool, grade #0000', 'rhodes-american-steel-wool-grade-0000'],
+  ['Rhodes American steel wool, grade #3', 'rhodes-american-steel-wool-grade-3'], ['Steel wool pads, loose', 'steel-wool-pad-loose'],
+  ['Waves uniform belt, blue (JUKMO Tactical Belt)', 'jukmo-tactical-work-belt-blue-medium'],
+  ['Waves uniform polo shirt, long sleeve, Rich Red, L, with logo (Port Authority K110LS)', 'waves-polo-port-authority-k110ls-rich-red'],
+  ['Waves uniform polo shirt, long sleeve, Red, L, with logo (Port Authority K540LS)', 'waves-polo-port-authority-k540ls-red'],
+  ['Waves blank hat, Foremost 6526 perforated snapback', 'waves-blank-hat-foremost-6526'],
 ])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 test.each(['Acelepryn G', 'Dismiss South', 'Termidor HE', '', null])('%s has no picture', (name) => {

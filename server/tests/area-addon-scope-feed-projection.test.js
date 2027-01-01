@@ -10,7 +10,7 @@ const read = (file) => fs.readFileSync(path.join(__dirname, '..', file), 'utf8')
 // The route handlers of admin-schedule.js whose rows feed the completion context (areaAddOnFeed, job card, tech home,
 // Dispatch all read the rows that context is built from), and the ones among them that project neither
 // `scheduled_services.*` nor the scope column.
-const FEEDS_COMPLETION_CONTEXT = /(?:await\s+loadProjectCompletionContextByServiceId\(|loadWeekViewBatches\(\{[\s\S]*?\bloadProjectCompletionContextByServiceId\b)/;
+const FEEDS_COMPLETION_CONTEXT = /(?:(?:await|,)\s+loadProjectCompletionContextByServiceId\(|loadWeekViewBatches\(\{[\s\S]*?\bloadProjectCompletionContextByServiceId\b)/;
 
 function feedHandlersMissingScope(source) {
   const handlers = source.split(/\nrouter\.(?=(?:get|post|put|patch|delete)\()/);

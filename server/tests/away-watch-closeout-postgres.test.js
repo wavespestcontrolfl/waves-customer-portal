@@ -43,6 +43,8 @@ jest.mock('../services/tree-shrub-assessment', () => ({
   ...jest.requireActual('../services/tree-shrub-assessment'),
   scoreAndStoreTreeShrubAssessment: jest.fn(async () => null),
 }));
+// Costing runs in the background after the visit closes: left real, it can still be reading when this suite ends, and jest fails the lane.
+jest.mock('../services/job-costing', () => ({ calculateJobCost: jest.fn(async () => {}) }));
 jest.mock('../services/referral-engine', () => ({ creditReferralOnFirstService: jest.fn(async () => {}) }));
 jest.mock('../services/new-recurring-welcome-sms', () => ({
   isNewRecurringSignupCandidate: jest.fn(async () => false), sendNewRecurringWelcome: jest.fn(async () => {}),

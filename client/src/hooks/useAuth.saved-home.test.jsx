@@ -21,6 +21,7 @@ vi.mock('../utils/api', () => ({
     token: null,
     refreshToken: null,
     getMe: vi.fn(),
+    startHomeOpening: vi.fn(),
     getAuthProperties: vi.fn(),
     selectAuthProperty: vi.fn(),
     verifyCode: vi.fn(),
@@ -79,6 +80,28 @@ beforeEach(() => {
   api.getAuthProperties.mockReset().mockResolvedValue(PROPS);
 });
 afterEach(() => { cleanup(); vi.useRealTimers(); vi.clearAllMocks(); });
+
+describe('one request opens Home', () => {
+  afterEach(() => window.history.replaceState(null, '', '/'));
+  const opened = async (address, token = TOKEN) => {
+    window.history.replaceState(null, '', address);
+    if (token) localStorage.setItem('waves_token', token);
+    pendingForever();
+    await mount();
+    return api.startHomeOpening.mock.calls.length;
+  };
+  it('starts before the account is read', async () => {
+    expect(await opened('/')).toBe(1);
+    expect(api.startHomeOpening.mock.invocationCallOrder[0]).toBeLessThan(api.getMe.mock.invocationCallOrder[0]);
+  });
+  it.each([
+    ['another tab', '/?tab=billing', TOKEN],
+    ['a contact of the account, who sees less', '/', makeToken({ customerId: 'cust-1', sessionId: 'fam-1', contactKey: '9415550100' })],
+    ['nobody signed in', '/', null],
+  ])('does not start for %s', async (_who, address, token) => {
+    expect(await opened(address, token)).toBe(0);
+  });
+});
 
 describe('saved home screen at launch', () => {
   it('paints the saved account at once with no money, then replaces it with the fresh account', async () => {

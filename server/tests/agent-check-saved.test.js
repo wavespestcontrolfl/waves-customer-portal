@@ -4,25 +4,29 @@ const path = require('path');
 
 const ROOT = path.resolve(__dirname, '../..');
 const SCRIPT = path.join(ROOT, 'scripts/agent-check-saved.js');
-const { needsLabel } = require(SCRIPT);
+const { sendBack, SEND_BACK, REPEATING } = require(SCRIPT);
 const run = (input) => spawnSync('node', [SCRIPT], { encoding: 'utf8', input });
 const ID = '00000000-0000-4000-8000-000000000001';
 
 test('a one-time task must say whether its check is saved', () => {
-  expect(needsLabel({ message: 'Check whether it is live and tell Adam.', delay_minutes: 60 })).toBe(true);
-  expect(needsLabel({ prompt: `Check order ${ID}.`, run_once_at: '2027-01-05T11:00:00Z' })).toBe(true);
-  expect(needsLabel({ message: 'Check: <id>' })).toBe(true);
-  expect(needsLabel({ message: `**Check:** \`${ID}\`` })).toBe(false);
-  expect(needsLabel({ message: `Is it live?\nCheck: ${ID}` })).toBe(false);
-  expect(needsLabel({ prompt: `Check: ${ID}`, run_once_at: '2027-01-05T11:00:00Z' })).toBe(false);
+  expect(sendBack({ message: 'Check whether it is live and tell Adam.', delay_minutes: 60 })).toBe(SEND_BACK);
+  expect(sendBack({ prompt: `Check order ${ID}.`, run_once_at: '2027-01-05T11:00:00Z' })).toBe(SEND_BACK);
+  expect(sendBack({ message: 'Check: <id>' })).toBe(SEND_BACK);
+  expect(sendBack({ message: `**Check:** \`${ID}\`` })).toBeNull();
+  expect(sendBack({ message: `Is it live?\nCheck: ${ID}` })).toBeNull();
+  expect(sendBack({ prompt: `Check: ${ID}`, run_once_at: '2027-01-05T11:00:00Z' })).toBeNull();
 });
 
 test.each(['own follow-up', 'not saved', 'not a check'])('"Check: %s" lets it through', (label) => {
-  expect(needsLabel({ message: `Look again. Check: ${label}` })).toBe(false);
+  expect(sendBack({ message: `Look again. Check: ${label}` })).toBeNull();
 });
 
-test('a repeating task is a standing job, not a promised check', () => {
-  expect(needsLabel({ prompt: 'Weekly cleanup.', cron_expression: '17 2 * * 2' })).toBe(false);
+test('a repeating job is sent to the portal\'s list, whatever its check says', () => {
+  const weekly = (prompt) => sendBack({ prompt, cron_expression: '17 2 * * 2' });
+  expect(weekly('Weekly cleanup.')).toBe(REPEATING);
+  expect(weekly(`Weekly cleanup. Check: ${ID}`)).toBe(REPEATING);
+  expect(weekly('Watch pull request 12. Repeats: one watch')).toBeNull();
+  expect(weekly('Monday reminder. Repeats: Adam asked')).toBeNull();
 });
 
 test('the hook stops the task and says how to save the check, and an error lets it through', () => {

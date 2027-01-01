@@ -9,9 +9,9 @@
  * notifications OFF (the move itself is silent — comms are a separate, gated
  * step). The day-move guard (guardMode) is one of three: 'legacy' = the flat
  * lock window (lockWindowDays, 14 days by default); 'tiers' (GATE_ROUTE_TIERS) =
- * the days-out tier ladder with a 5-day destination floor; 'flex'
+ * the days-out tier ladder with a 4-day destination floor; 'flex'
  * (GATE_AUTO_DISPATCH_FLEX_TIER, wins over tiers) = a 73-hour freeze and a
- * 5-day destination floor. Since owner 2026-11-03 that freeze is 24 hours
+ * 4-day destination floor. Since owner 2026-11-03 that freeze is 24 hours
  * (25 in flex) for both modes.
  */
 

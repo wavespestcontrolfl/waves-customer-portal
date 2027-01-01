@@ -509,11 +509,12 @@ describe('destination freeze — the DESTINATION instant must clear 73h, not jus
     await expect(checkFlexOwnBounds(trx, row, { date: '2026-10-10', start_time: '08:00' }, 'flex', refuseFactory(), { date: '2026-10-10', windowStart: '08:00' })).resolves.toBeUndefined();
   });
 
-  test('a day move below the 5-day destination floor is refused; only the current date is exempt (Codex #4995 r3 P1)', async () => {
-    // Today is 10-05, so the floor is 10-10: Fri 10-09 sits between the
-    // visit's own date (10-08) and the floor.
-    const trx = seriesTrx({ p1: [{ id: 's1', scheduled_date: '2026-10-08' }] });
-    await expect(checkFlexOwnBounds(trx, row, { date: '2026-10-09', start_time: '09:00' }, 'flex', refuseFactory(), { date: '2026-10-09', windowStart: '09:00' }))
+  test('a day move below the 4-day destination floor is refused; only the current date is exempt (Codex #4995 r3 P1)', async () => {
+    // Today is 10-05, so the floor is 10-09: a visit on Mon 10-12 may not move
+    // up to Thu 10-08, past the 73h freeze but under the floor.
+    const later = { ...row, scheduled_date: '2026-10-12' };
+    const trx = seriesTrx({ p1: [{ id: 's1', scheduled_date: '2026-10-12' }] });
+    await expect(checkFlexOwnBounds(trx, later, { date: '2026-10-08', start_time: '17:00' }, 'flex', refuseFactory(), { date: '2026-10-08', windowStart: '17:00' }))
       .rejects.toMatchObject({ id: 's1', why: expect.stringContaining('destination floor') });
   });
 

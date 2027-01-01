@@ -75,7 +75,7 @@ describe('the evidence catalog', () => {
 
   test('a high-confidence finding needs no on-site check; anything lower names one when the condition has one', () => {
     expect(publicFindingEvidence('chinch bug activity', 'high').confirm).toBeNull();
-    expect(publicFindingEvidence('chinch bug activity', 'moderate').confirm).toMatch(/float test/);
+    expect(publicFindingEvidence('chinch bug activity', 'moderate').confirm).toBe('What would settle it: a quick look for live bugs at the edge of the patch.');
     expect(publicFindingEvidence('weed pressure', 'low').confirm).toBeNull();
   });
 

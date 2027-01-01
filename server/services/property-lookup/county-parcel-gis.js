@@ -513,6 +513,9 @@ const COUNTY_LAYERS = {
   },
 };
 
+/** The public lot layer of a county ('manatee', 'sarasota' or 'charlotte'). */
+const countyParcelLayerUrl = (county) => COUNTY_LAYERS[county[0].toUpperCase() + county.slice(1)].url;
+
 function cleanStr(value) {
   const text = String(value ?? '').trim();
   return text || null;
@@ -1355,6 +1358,7 @@ async function lookupSubdivisionMedianLivingSqft({ county, subdivision, lotSqft 
 }
 
 module.exports = {
+  countyParcelLayerUrl,
   lookupCountyParcelByPoint,
   lookupSarasotaPlatNames,
   lookupCountyParcelsByAddress,

@@ -74,7 +74,7 @@ describe('1. Recurring first-visit lock (owner 2026-12-15)', () => {
     })).rejects.toMatchObject({ statusCode: 409, code: 'VISIT_AUTO_DISPATCH_CAPABILITY_GUARD' });
   });
 
-  test('day-replan fixedReason locks recurring Visit 1 across unifiedNightLocks, dayTold, and quick make-room context', () => {
+  test('day-replan: a first visit told only the day may change its hour (owner 2027-01-01)', () => {
     const ctx = {
       dateStr: '2026-12-19',
       now: NOW,
@@ -89,9 +89,8 @@ describe('1. Recurring first-visit lock (owner 2026-12-15)', () => {
       toldStart: new Map([[baseService.id, 16 * 60]]),
       toldCap: new Map([[baseService.id, 16 * 60]]),
     };
-    expect(dayReplanInternals.fixedReason(baseService, ctx)).toBe('recurring_first_visit');
-    // Quick context (booking-make-room first pass, toldLock: false) also locks Visit 1.
-    expect(dayReplanInternals.fixedReason(baseService, { ...ctx, toldLock: false })).toBe('recurring_first_visit');
+    expect(dayReplanInternals.fixedReason(baseService, ctx)).toBeNull();
+    expect(dayReplanInternals.fixedReason(baseService, { ...ctx, told: new Set([baseService.id]), toldStart: new Map() })).toBe('time_told');
     // Recurring child stays movable under the same unified context.
     expect(dayReplanInternals.fixedReason({ ...baseService, recurring_parent_id: 'parent-1' }, ctx)).toBeNull();
   });

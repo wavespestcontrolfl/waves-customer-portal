@@ -137,7 +137,7 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
     expect(dec25.maxWorkMin).toBe(540);
   });
 
-  test('keeps a visit off a day whose hours cannot hold it', () => {
+  test('keeps a visit off a day whose hours cannot hold it', async () => {
     const busyRow = (id, start, end) => ({
       id, scheduled_date: '2026-12-24', technician_id: 'tech-1', status: 'confirmed',
       window_start: start, window_end: end, estimated_duration_minutes: 120,
@@ -156,9 +156,9 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       rawRows, dayBlocks: [],
       days: [{ date: '2026-12-24', technicianId: 'tech-1', setHours: true, shiftStartMin: 8 * 60, shiftEndMin: 17 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
     };
-    const refusedOn = (moves, snap) => checkPlanHours(moves, { ...snap, stops: snap.rawRows.map((r) => ({ id: r.id, locked: r.id.startsWith('b') })) })
+    const refusedOn = async (moves, snap) => (await checkPlanHours(moves, { ...snap, stops: snap.rawRows.map((r) => ({ id: r.id, locked: r.id.startsWith('b') })) }))
       .rejected.map((r) => `${r.id} ${r.date}`);
-    const rejected = refusedOn(
+    const rejected = await refusedOn(
       [{ serviceId: 'mover', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' }],
       snapshot,
     );
@@ -175,7 +175,7 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       // Shift 08:00-11:00 (180 min) can fit the 120-min co-visit pair (plus travel from HQ) but NOT another 60-min stop after it
       days: [{ date: '2026-12-24', technicianId: 'tech-1', setHours: true, shiftStartMin: 8 * 60, shiftEndMin: 11 * 60, startPoint: { lat: 27.4331, lng: -82.4057 } }],
     };
-    const coRej = refusedOn(
+    const coRej = await refusedOn(
       [
         { serviceId: 'co-1', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
         { serviceId: 'co-2', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
@@ -195,7 +195,7 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
       // Shift 08:00-08:40 (40 min) fits 20m alone but CANNOT fit the combined 50m co-visit
       days: [{ date: '2026-12-24', technicianId: 'tech-1', setHours: true, shiftStartMin: 8 * 60, shiftEndMin: 8 * 60 + 40, startPoint: { lat: 27.4331, lng: -82.4057 } }],
     };
-    const sub60Rej = refusedOn(
+    const sub60Rej = await refusedOn(
       [
         { serviceId: 'lm-1', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
         { serviceId: 'lm-2', fromDate: '2026-12-23', toDate: '2026-12-24', fromTechId: 'tech-1', toTechId: 'tech-1' },
@@ -222,37 +222,37 @@ describe('Multi-Day Group Solver Shadow Runner (Phase 2a-2)', () => {
     beforeEach(() => { for (const key of Object.keys(GATES)) { saved[key] = process.env[key]; process.env[key] = GATES[key]; } });
     afterEach(() => { for (const key of Object.keys(GATES)) { if (saved[key] === undefined) delete process.env[key]; else process.env[key] = saved[key]; } });
 
-    test('one home with two promised hours keeps both', () => {
+    test('one home with two promised hours keeps both', async () => {
       const sameHome = { customer_id: 'c-home', property_id: 'p-home' };
       const rows = [row('am', '2026-12-24', 8, HOME, sameHome), row('pm', '2026-12-24', 15, HOME, sameHome), row('mover', '2026-12-23', 9, HOME)];
-      const { hours } = checkPlanHours(join, snap(rows, ['am', 'pm']));
+      const { hours } = await checkPlanHours(join, snap(rows, ['am', 'pm']));
       expect([hours.get('am'), hours.get('pm')]).toEqual([480, 900]);
     });
 
-    test.each([['the short one first', ['short', 'long']], ['the long one first', ['long', 'short']]])('two services at one home hold the longer window, %s', (_, order) => {
+    test.each([['the short one first', ['short', 'long']], ['the long one first', ['long', 'short']]])('two services at one home hold the longer window, %s', async (_, order) => {
       const home = { customer_id: 'c-home', property_id: 'p-home', is_recurring: true, service_type: 'Quarterly Pest Control Service' };
       const pair = { short: row('short', '2026-12-24', 9, HOME, home), long: row('long', '2026-12-24', 9, HOME, { ...home, window_end: '12:00' }) };
       const others = [8, 12, 13, 14, 15, 16, 17].map((h) => row(`l${h}`, '2026-12-24', h, HOME, { estimated_duration_minutes: 30 }));
       const rows = [...order.map((id) => pair[id]), ...others, row('mover', '2026-12-23', 9, HOME, { estimated_duration_minutes: 30 })];
-      expect(checkPlanHours(join, snap(rows, rows.slice(0, -1).map((r) => r.id))).rejected).toEqual([{ id: 'mover', date: '2026-12-24' }]);
+      expect((await checkPlanHours(join, snap(rows, rows.slice(0, -1).map((r) => r.id)))).rejected).toEqual([{ id: 'mover', date: '2026-12-24' }]);
     });
 
-    test('a detour that locked hours already force today is not charged to the plan', () => {
+    test('a detour that locked hours already force today is not charged to the plan', async () => {
       const rows = [
         row('l1', '2026-12-24', 8, HOME), row('l2', '2026-12-24', 10, SOUTH), row('l3', '2026-12-24', 12, HOME), row('l4', '2026-12-24', 14, SOUTH),
         row('mover', '2026-12-23', 9, SOUTH),
       ];
       // The visit's own day was one round trip south; on the 24th the van is already beside it.
-      const roundTrip = savedAtHours([{ ...join[0], toDate: '2026-12-24' }], snap(rows.filter((r) => r.id !== 'l1' && r.id !== 'l3' && r.id !== 'l4'), ['l2']));
+      const roundTrip = await savedAtHours([{ ...join[0], toDate: '2026-12-24' }], snap(rows.filter((r) => r.id !== 'l1' && r.id !== 'l3' && r.id !== 'l4'), ['l2']));
       expect(roundTrip).toBeGreaterThan(20);
-      expect(savedAtHours(join, snap(rows, ['l1', 'l2', 'l3', 'l4']))).toBeCloseTo(roundTrip, 0);
+      expect(await savedAtHours(join, snap(rows, ['l1', 'l2', 'l3', 'l4']))).toBeCloseTo(roundTrip, 0);
     });
 
-    test('a visit takes the one free hour of a day with nine locked hours', () => {
+    test('a visit takes the one free hour of a day with nine locked hours', async () => {
       const north = (i) => ({ lat: HOME.lat + (i % 2 ? 0.01 : 0.001), lng: HOME.lng });
       const rows = [...Array(9).keys()].map((i) => row(`l${i}`, '2026-12-24', 9 + i, north(i), { estimated_duration_minutes: 30 }));
       rows.push(row('mover', '2026-12-23', 9, { lat: HOME.lat - 0.005, lng: HOME.lng }, { estimated_duration_minutes: 30 }));
-      const plan = checkPlanHours(join, snap(rows, rows.slice(0, 9).map((r) => r.id)));
+      const plan = await checkPlanHours(join, snap(rows, rows.slice(0, 9).map((r) => r.id)));
       expect(plan.rejected).toEqual([]);
       expect(plan.hours.get('mover')).toBe(480);
     });

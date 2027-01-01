@@ -99,7 +99,8 @@ function isRecurringFirstVisit(service) {
 // Series-position rule (owner 2026-12-15, partially superseding 2026-11-26):
 //   - A plan's FIRST visit (is_recurring=true, recurring_parent_id=null) is
 //     fixed and cannot be auto-dispatched: the customer accepted and was told
-//     that initial slot on signup. Standing conflict alerts still fire for it.
+//     that initial slot on signup. Standing conflict alerts still fire for it. Its
+//     hour may still change inside its day in the 4:40 AM re-plan (owner 2027-01-01).
 //   - A booster-month row (is_recurring=false WITH a recurring_parent_id) is
 //     not part of the series cadence and stays out.
 //   - Recurring child visits (Visit 2+) and un-told one-time visits remain
@@ -212,7 +213,8 @@ async function lapsedPlanKeys(services, db, { strict = false } = {}) {
  *   - staff locked or excluded it ("Keep auto-dispatch off this visit"): MANUALLY_LOCKED;
  *   - the customer asked for this time (customer_asked_time, the office's box or a customer surface), while that intent
  *     still holds for the current slot (time-promise.currentIntent, THE one read rule): CUSTOMER_ASKED_TIME;
- *   - a Waves Assessment (assessment-booking.js isAssessmentBooking): WAVES_ASSESSMENT_FIXED (owner 2026-11-26).
+ *   - a Waves Assessment (assessment-booking.js isAssessmentBooking): WAVES_ASSESSMENT_FIXED (owner 2026-11-26). Not
+ *     with opts.sameDay, which the same-day re-timers pass (owner 2027-01-01).
  *   A pair the office put in one hour is no longer held (owner 2026-12-31, "I'm going to remove the all restrictions";
  *   it replaced the 2026-12-24 hold).
  *   A customer's own reschedule no longer holds a visit (owner 2026-11-26: "even reservices or reschedules by customers
@@ -399,9 +401,10 @@ async function isPersonPlacedVisit(input, db, opts = {}) {
     if (service.auto_dispatch_locked === true || service.auto_dispatch_excluded === true) {
       return { placed: true, reason_code: 'MANUALLY_LOCKED', reason_description: 'Locked from auto-dispatch by staff' };
     }
-    // A Waves Assessment never moves (owner 2026-11-26: "lock waves assessments, but clear the rest"). The canonical
+    // A Waves Assessment keeps its day (owner 2026-11-26: "lock waves assessments, but clear the rest"). Its hour may
+    // change inside that day like any other visit's (opts.sameDay; owner 2027-01-01, "use the same rule"). The canonical
     // identity read (name, else the catalog row), on the caller's connection: the apply-time refresh reads it on `trx`.
-    if (await require('../assessment-booking').isAssessmentBooking(service, db)) {
+    if (opts.sameDay !== true && await require('../assessment-booking').isAssessmentBooking(service, db)) {
       return { placed: true, reason_code: 'WAVES_ASSESSMENT_FIXED', reason_description: 'A Waves Assessment keeps its booked time' };
     }
     const withIntent = asked(service);

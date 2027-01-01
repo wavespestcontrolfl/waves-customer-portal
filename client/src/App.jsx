@@ -508,7 +508,8 @@ const AdminForgotPasswordPage = lazyWithRetry(() => import('./pages/AdminForgotP
 const AdminResetPasswordPage = lazyWithRetry(() => import('./pages/AdminResetPasswordPage'));
 const InstallPrompt = lazyWithRetry(() => import('./components/InstallPrompt'));
 const WavesShell = lazyWithRetry(() => import('./components/brand/WavesShell'));
-const PortalPage = lazyWithRetry(() => import('./pages/PortalPage'));
+const loadPortalPage = () => import('./pages/PortalPage');
+const PortalPage = lazyWithRetry(loadPortalPage);
 const ReportViewPage = lazyWithRetry(() => import('./pages/ReportViewPage'));
 const InspectorReportPage = lazyWithRetry(() => import('./pages/InspectorReportPage'));
 const ReportPreviewPage = lazyWithRetry(() => import('./pages/ReportViewPage').then((m) => ({ default: m.ReportPreviewPage })));
@@ -673,6 +674,8 @@ export function resolveNotificationTarget({ search, customer, properties, select
 export function ProtectedRoute({ children }) {
   const { isAuthenticated, loading, error, customer, properties, propertiesError, switchProperty, refreshProperties, selectedProperty = null } = useAuth();
   const location = useLocation();
+  // The page's code comes down while the sign-in is checked, not after it.
+  useEffect(() => { if (localStorage.getItem('waves_token')) loadPortalPage().catch(() => {}); }, []);
   const { targetProperty, resolvedTargetPropertyId, propertyScopedDestination, currentProfileEntries, primaryUnknown, pending } = resolveNotificationTarget({
     search: location.search, customer, properties, selectedProperty,
   });

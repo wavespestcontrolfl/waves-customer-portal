@@ -32,6 +32,8 @@ const JOBS = [
   { id: 'docs-daily-check', title: 'Docs: daily check', time: '04:45', hours: 6 },
   { id: 'late-checks', title: 'Late checks: each morning', time: '04:52', hours: 3 },
   { id: 'morning-list', title: 'Morning list: waiting on you', time: '06:38', hours: 2 },
+  // After the 5:30 AM email and the 7:45 AM alert agent, so it judges what those two left.
+  { id: 'alerts-daily-audit', title: 'Alerts: daily check', time: '08:11', hours: 3 },
   { id: 'weekly-ai-mistakes', title: 'Weekly fixes for repeated AI mistakes', weekday: 0, time: '05:23', hours: 12 },
   { id: 'weekly-agent-health', title: 'Weekly: full agent health check', weekday: 1, time: '05:34', hours: 3 },
   { id: 'docs-monday-score', title: 'Docs: Monday score', weekday: 1, time: '06:44', hours: 2 },
