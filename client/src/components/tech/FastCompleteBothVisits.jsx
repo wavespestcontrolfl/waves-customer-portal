@@ -5,20 +5,25 @@
 // one button, two or three visits (lib/finish-with-pest.js). `service.alsoFinish` lists the bait station visits; without
 // it every part here does nothing. Each service has its own page (FastCompleteServicePages.jsx, owner 2027-01-01): a bait
 // station visit is finished when something on its page was tapped or the note names it, and stays open otherwise.
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useFastCompleteSubmit, { completionFailureOutcome } from '../../hooks/useFastCompleteSubmit';
 import { genIdempotencyKey } from '../../lib/completion-idempotency';
 import { putFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
-import { FORM_VISIT_TYPES, formWord, isFormVisit, isStationProduct, LAWN, noteNamesVisit, splitBothBodies, STATION_VISIT_TYPES, stationObservations, stationWord, TREE_SHRUB } from '../../lib/finish-with-pest';
+import { ASSESSMENT, FORM_VISIT_TYPES, formWord, isFormVisit, isStationProduct, LAWN, noteNamesVisit, sentAsOf, splitBothBodies, STATION_VISIT_TYPES, stationObservations, stationWord } from '../../lib/finish-with-pest';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { wrapUpBilling } from '../../lib/fast-complete-wrap-up';
 import { collectibleBill, finishedVisitNeeds } from '../../lib/finished-visit-needs';
 import { rodentBaitNoPesticideExtra } from '../../lib/typed-findings-rules';
+import { lazyPanel } from '../LazyPanel';
 import { ActionFeedback, Button } from '../ui';
 import { GuidedQueueClearer } from './FastCompletePhotoSlots';
 import { CollectPayment, SentSummary } from './FastCompleteReport';
+import useVisitAssessment from './useVisitAssessment';
 import { useClearLawnDraftOnSave } from './useLawnFastDraft';
+import { NO_PART } from './useStopPart';
+
+const SendAssessment = lazyPanel(() => import('./FastCompleteAssessmentStopPage').then((m) => ({ default: m.SendAssessment })));
 
 const nameOf = (visit) => visit?.serviceType || 'Bait Stations';
 // One visit, a list, or none: a completion saved on the device before the sheet took two holds just the one.
@@ -27,10 +32,8 @@ const listOf = (value) => [].concat(value || []);
 const PLACES = [...STATION_VISIT_TYPES, ...FORM_VISIT_TYPES];
 const placeOf = (visit) => Math.max(0, PLACES.indexOf(visit.typedType));
 const hasForm = (visit) => isFormVisit(visit?.typedType);
-// Such a page reads its own visit (LawnStopPage, TreeShrubStopPage), so nothing of it is read here.
+// Such a page reads its own visit (FORM_PAGES), so nothing of it is read here.
 const FORM_CONTEXT = { loading: false };
-// Sent as its own sheet would: what a saved copy is opened and refused by.
-const SENT_AS = { [LAWN]: { sheet: 'lawn_visit', serviceLine: 'lawn' }, [TREE_SHRUB]: { serviceLine: 'tree_shrub' } };
 
 // Why the bait station visit cannot be finished here, or ''.
 const whyNot = (ctx, submission) => ctx.loadError || ctx.blockedReason
@@ -87,13 +90,15 @@ function useBaitPlace(bait, { request, operatorId, useContext }) {
   const visit = saved || bait;
   const submission = useFastCompleteSubmit({
     base: `/admin/dispatch/${visit?.id}`, request, serviceId: visit?.id, operatorId, confirmable: !hasForm(visit),
-    ...SENT_AS[visit?.typedType],
+    ...sentAsOf(visit?.typedType),
     invoiceFields: visit && completionInvoiceFields(visit),
   });
   useClearLawnDraftOnSave(visit?.typedType === LAWN ? visit : null, submission);
+  // Held here, above its page and the finished screen: an assessment still building when its page goes is the same paid build after.
+  const assessment = useVisitAssessment(visit?.id, request);
   // Its completion, once the pest visit's send holds one.
   const bodyRef = useRef(null);
-  return { bait, ctx, choice, setChoice, visit, setSaved, submission, bodyRef };
+  return { bait, ctx, choice, setChoice, visit, setSaved, submission: { ...submission, assessment }, bodyRef };
 }
 
 /** The sheet's context for every visit, and each bait station visit's own send. */
@@ -102,11 +107,8 @@ export function useBothVisits({ service, request, operatorId, useContext }) {
   const [offered] = useState(() => PLACES.map((_, place) => listOf(service?.alsoFinish).find((visit) => placeOf(visit) === place) || null));
   const own = useContext(service, request);
   const options = { request, operatorId, useContext };
-  const rodent = useBaitPlace(offered[0], options);
-  const termite = useBaitPlace(offered[1], options);
-  const treeShrub = useBaitPlace(offered[2], options);
-  const lawn = useBaitPlace(offered[3], options);
-  const places = [rodent, termite, treeShrub, lawn];
+  // PLACES never changes, so each render calls the same hooks in the same order.
+  const places = offered.map((visit) => useBaitPlace(visit, options));
   const placesRef = useRef(places);
   placesRef.current = places;
   const closedRef = useRef(false);
@@ -127,7 +129,7 @@ export function useBothVisits({ service, request, operatorId, useContext }) {
     }
     const keep = async () => {
       if (!operatorId) return true;
-      const kept = await Promise.all(extras.map((extra) => putFastCompletionAttempt(extra.visit.id, operatorId, { body: extra.body, summary: '', expectedBody: null })));
+      const kept = await Promise.all(extras.map((extra) => putFastCompletionAttempt(extra.visit.id, operatorId, { body: extra.body, summary: '', expectedBody: null, sheet: sentAsOf(extra.visit.typedType)?.sheet })));
       return !kept.includes(false);
     };
     return sendPest(() => request(path, { ...sent, body: JSON.stringify(body) }), keep, () => closedRef.current);
@@ -155,11 +157,7 @@ function useBaitSend({ submission, bodyRef }, turn) {
 
 /** The pest visit's submission, which then sends each bait station visit in turn; one that fails stops no other. */
 export function useBothSubmissions({ places }, own) {
-  const [rodent, termite, treeShrub, lawn] = places;
-  useBaitSend(rodent, !!own.done);
-  useBaitSend(termite, !!own.done && isSettled(rodent));
-  useBaitSend(treeShrub, !!own.done && [rodent, termite].every(isSettled));
-  useBaitSend(lawn, !!own.done && [rodent, termite, treeShrub].every(isSettled));
+  places.forEach((place, i) => useBaitSend(place, !!own.done && places.slice(0, i).every(isSettled)));
   const known = places.filter(({ visit }) => visit);
   if (!known.length) return own;
   const extraOf = (visit, body) => ({ visit: savedVisit(visit), body: { idempotencyKey: genIdempotencyKey(), ...body, ...completionInvoiceFields(visit) } });
@@ -175,7 +173,7 @@ export function useBothSubmissions({ places }, own) {
       FORM_VISIT_TYPES.filter((type) => forms[type]).forEach((type) => extras.push(extraOf(places[PLACES.indexOf(type)].visit, forms[type])));
       return extras.length ? { ...pest, alsoFinish: extras } : pest;
     }, ...rest),
-    forms: { [TREE_SHRUB]: treeShrub.submission, [LAWN]: lawn.submission },
+    forms: Object.fromEntries(FORM_VISIT_TYPES.map((type) => [type, places[PLACES.indexOf(type)].submission])),
     baits: known.map(({ visit, submission, bodyRef }) => ({ visit, submission, sent: !!bodyRef.current })),
   };
 }
@@ -195,9 +193,8 @@ export const noPayLinkOn = (ctx, isReservice) => isReservice && !baitVisitsOn(ct
 
 /** The visit the Wrap-up asks about: its pay link and saved-card choices cover whichever visits would use them. */
 export function useWrapUpService(ctx, service) {
-  const [first = null, second = null, third = null, fourth = null] = baitVisitsOn(ctx).map(({ bait }) => bait);
+  const baits = baitVisitsOn(ctx).map(({ bait }) => bait);
   return useMemo(() => {
-    const baits = [first, second, third, fourth].filter(Boolean);
     if (!baits.length) return service;
     const lane = service.billingLane || {};
     return {
@@ -209,12 +206,13 @@ export function useWrapUpService(ctx, service) {
         canSkipCardCharge: [service, ...baits].some(canSkipCard),
       },
     };
-  }, [first, second, third, fourth, service]);
+  }, [baits.map(({ id }) => id).join(), service]); // the visits themselves are as the sheet opened
 }
 
-// Each bait station visit's rows marked with its kind; bait its stations added goes when that visit does.
+// Each bait station visit's rows marked with its kind; bait its stations added goes when that visit does. A bait station visit that
+// leads the stop has its own bait (`true`), which stays.
 function markRows(claims, rows) {
-  return rows.filter((row) => !row.forStations || claims.some(({ type }) => type === row.forStations)).map((row) => {
+  return rows.filter((row) => !row.forStations || row.forStations === true || claims.some(({ type }) => type === row.forStations)).map((row) => {
     const claim = claims.find(({ type, baitId }) => row.forStations === type || String(row.productId) === baitId || isStationProduct(type, row.product));
     return claim ? { ...row, forBaitVisit: claim.type } : row;
   });
@@ -276,7 +274,7 @@ function stationReadOf(parts, { request, factsOf }) {
 
 const hasBait = (rows) => rows.some((row) => Number(row.totalAmount) > 0);
 const isDone = ({ visit, state }, rows, note) => visit.chosen || state.stationsTapped || hasBait(rows) || noteNamesVisit(visit.type, note);
-// The context with only the station visits that are done left on; a lawn's or tree and shrub's page answers for itself (useFormPage).
+// The context with only the station visits that are done left on; a page with its own form answers for itself (useFormPage).
 function stopOf(ctx, done) {
   const on = new Set(done.map(({ visit }) => visit.type));
   return { ...ctx, both: { visits: ctx.both.visits.map((visit) => (isFormVisit(visit.type) ? visit : { ...visit, on: on.has(visit.type) })) } };
@@ -285,11 +283,8 @@ function stopOf(ctx, done) {
 /** The pest visit's side of a stop sent together. */
 const hostFields = (service, ctx) => ({ hostId: service.id, hostPayLinkOff: isReserviceVisit(ctx.visit), canSkipCard: canSkipCard(service), visits: [] });
 
-// Until the page's form is up there is no completion to send, so Done waits for it.
-const NO_PART = { missing: 'Loading…', touched: false, action: null, cannot: false };
-
 /**
- * The stop's lawn or tree and shrub visit, beside `stop` and `pages` (those before it). Its page is its own sheet's form (`render`). It is
+ * A visit of the stop that has its own form, beside `stop` and `pages` (those before it). Its page is its own sheet's form (`render`). It is
  * finished once anything on it was touched or the note names it. `bodyRef` gives its completion when Send is tapped.
  */
 function useFormPage(type, { ctx, service, note, render, ...before }) {
@@ -299,7 +294,7 @@ function useFormPage(type, { ctx, service, note, render, ...before }) {
   const [part, setPart] = useState(NO_PART);
   const bodyRef = useRef(null);
   if (!visits.some((one) => one.type === type)) return before;
-  const done = !!visit && !part.cannot && [visit.chosen, part.touched, noteNamesVisit(type, note)].some(Boolean);
+  const done = !!visit && !part.cannot && [visit.chosen, part.touched, noteNamesVisit(type, note, visits.map((one) => one.type))].some(Boolean);
   const nextStop = { ...stop, both: { visits: stop.both.visits.map((one) => (one.type === type ? { ...one, on: done } : one)) } };
   if (!visit) return { ...before, stop: nextStop };
   const page = { key: type, label: formWord(type), cards: (locked) => render({ type, visit: visit.bait, locked, bodyRef, onPart: setPart }) };
@@ -317,10 +312,10 @@ function useFormPage(type, { ctx, service, note, render, ...before }) {
   };
 }
 
-/** The pages of the stop's tree and shrub and lawn visits, after the station visits'. `hold`: what one still needs before Done. */
+/** The pages of the stop's visits that have their own form, after the station visits'. `hold`: what one still needs before Done. */
 export function useFormPages({ stop, pages, ...shared }) {
-  const treeShrub = useFormPage(TREE_SHRUB, { ...shared, stop, pages, hold: '', action: null, field: (fields) => fields });
-  return useFormPage(LAWN, { ...shared, ...treeShrub });
+  const none = { stop, pages, hold: '', action: null, field: (fields) => fields };
+  return FORM_VISIT_TYPES.reduce((before, type) => useFormPage(type, { ...shared, ...before }), none);
 }
 
 const cardsOf = (parts, render) => <>{parts.map((part) => <React.Fragment key={part.visit.type}>{render(part)}</React.Fragment>)}</>;
@@ -405,9 +400,9 @@ function BaitVisitProblem({ name, submission }) {
   );
 }
 
-/** The finished screen waits for the bait station visits: one still sending, not finished, or with something left to do. */
+/** The finished screen waits for the bait station visits: one still sending, not finished, or with something left to do. An assessment is sent from there. */
 export const baitVisitsWait = (baits) => (baits || []).some(({ visit, submission, sent }) => sent
-  && (!submission.done || !!finishedVisitNeeds(submission.done.response, { visitId: visit.id, collects: !collectibleBill(submission.done.response)?.linkWent })));
+  && (!submission.done || visit.typedType === ASSESSMENT || !!finishedVisitNeeds(submission.done.response, { visitId: visit.id, collects: !collectibleBill(submission.done.response)?.linkWent })));
 
 function BaitVisitResult({ bait: { visit, submission, sent }, onPaymentOpen }) {
   const name = nameOf(visit);
@@ -415,9 +410,10 @@ function BaitVisitResult({ bait: { visit, submission, sent }, onPaymentOpen }) {
   if (submission.done) {
     return (
       <>
-        {visit.typedType === TREE_SHRUB && <GuidedQueueClearer serviceId={visit.id} response={submission.done.response} />}
+        {hasForm(visit) && visit.typedType !== LAWN && <GuidedQueueClearer serviceId={visit.id} response={submission.done.response} />}
         <SentSummary result={submission.done.response} />
         <CollectPayment result={submission.done.response} service={visit} onPaymentOpen={onPaymentOpen} opens={false} />
+        {visit.typedType === ASSESSMENT && <Suspense fallback={null}><SendAssessment submission={submission} /></Suspense>}
       </>
     );
   }

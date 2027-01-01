@@ -364,7 +364,8 @@ function fakeConn(rowsByTable) {
   const calls = [];
   const queues = {};
   const conn = (table) => {
-    const name = String(table).split(' ')[0];
+    // The estimates read starts from the cohort's own estimates, as a subquery named e.
+    const name = String(table).startsWith('(SELECT own.') ? 'estimates' : String(table).split(' ')[0];
     calls.push(name);
     const scripted = rowsByTable[name];
     const rows = Array.isArray(scripted?.queue) ? (scripted.queue[(queues[name] = (queues[name] ?? -1) + 1)] || []) : (scripted || []);

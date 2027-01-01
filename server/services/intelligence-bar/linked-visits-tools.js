@@ -42,7 +42,8 @@ const refusal = (error, code, extra = {}) => ({ error, code, ...extra });
 const OUTDATED = refusal('These jobs changed after the card was shown. Nothing was changed. Ask again for a new card.', 'preview_changed', { preview_changed: true });
 const UNKNOWN = refusal('It is not clear if this saved. Check the visits before you try again.', 'execution_interrupted', { outcome_unknown: true });
 const NOT_LINKED = refusal('No other open job goes with this visit now. Change it alone.', 'not_linked');
-const staffOf = (actionContext) => ({ techRole: 'admin', technicianId: actionContext?.technicianId || null, body: {} });
+// `staff`: a technician asking about their own visits (tech-visit-actions.js); the office otherwise.
+const staffOf = (actionContext) => actionContext?.staff || ({ techRole: 'admin', technicianId: actionContext?.technicianId || null, body: {} });
 const clock = (time) => require('./tools').clockLabel(time);
 const ids = (jobs) => jobs.map((job) => job.id);
 const howMany = (jobs) => (jobs.length === 2 ? 'both' : `all ${jobs.length}`);
@@ -50,21 +51,23 @@ const howMany = (jobs) => (jobs.length === 2 ? 'both' : `all ${jobs.length}`);
 const offerFor = (action, staff, id) => (action === 'cancel'
   ? require('../linked-visits-cancel').cancelOffer(staff, id) : require('../linked-visits-move').moveOffer(staff, id));
 
+const ASK_OFFICE = (all) => `Ask which with offer_choices, these answers word for word. ${all} = change_linked_visits; only one = the same call with only_this_one true.`;
+
 /**
  * For a tool that changes one job. { ask } = the question to put first; { stays } = the linked jobs its card says stay; {} = the
  * visit goes alone.
  */
-async function linkedQuestion(action, id, { onlyThisOne, actionContext }) {
+async function linkedQuestion(action, id, { onlyThisOne, actionContext, ask = ASK_OFFICE }) {
   if (!linkedVisitsTogetherLive()) return {};
   try {
-    return await answerFor(action, id, onlyThisOne === true, staffOf(actionContext));
+    return await answerFor(action, id, onlyThisOne === true, staffOf(actionContext), ask);
   } catch (err) {
     logger.error(`[intelligence-bar:linked-visits] links of ${id} could not be read: ${err.message}`);
     return { ask: refusal('It could not be checked if another job goes with this visit. Nothing was changed. Try again.', 'linked_check_failed') };
   }
 }
 
-async function answerFor(action, id, onlyThisOne, staff) {
+async function answerFor(action, id, onlyThisOne, staff, ask) {
   const jobs = await require('../linked-visits-cancel').openLinkedJobs(db, id);
   const others = jobs.filter((job) => String(job.id) !== String(id)).map((job) => ({ appointment_id: job.id, service: job.service_type, start: clock(job.window_start) }));
   if (!others.length) return {};
@@ -78,7 +81,7 @@ async function answerFor(action, id, onlyThisOne, staff) {
   const whose = `for ${await customerOf(id)}`;
   const { service_type: own } = jobs.find((job) => String(job.id) === String(id));
   // One of them can be on hold or without a time: then only the one job can move.
-  const choice = await offerFor(action, staff, id) ? { say: `Ask which with offer_choices, these answers word for word. ${all} = change_linked_visits; only one = the same call with only_this_one true.`, answers: [`${all === 'both' ? 'Both' : 'All'} visits ${whose}`, `Only this visit ${whose}`] }
+  const choice = await offerFor(action, staff, id) ? { say: ask(all), answers: [`${all === 'both' ? 'Both' : 'All'} visits ${whose}`, `Only this visit ${whose}`] }
     : { say: `They can't ${action} together now. Ask if they want to ${action} only this one; then the same call with only_this_one true.` };
   return { ask: refusal(`This visit (${own}) is linked with ${named}. Nothing was changed. ${choice.say}`, 'linked_choice_needed', { linked_jobs: others, answers: choice.answers }) };
 }
@@ -264,4 +267,4 @@ function cardLines(card) {
   return [...operational.filter(Boolean).map((text) => ({ kind: 'operational', text })), { kind: 'comms', text: textLine(card) }];
 }
 
-module.exports = { LINKED_VISITS_TOOLS, executeLinkedVisitsTool, linkedQuestion, questionFor, linksChanged, staysLines, staysCardLines, cardLines, howMany };
+module.exports = { textWarning, LINKED_VISITS_TOOLS, executeLinkedVisitsTool, linkedQuestion, questionFor, linksChanged, staysLines, staysCardLines, cardLines, howMany };

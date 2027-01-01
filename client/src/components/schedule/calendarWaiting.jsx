@@ -19,7 +19,6 @@ function blankDay(start, index) {
 
 export const blankWeek = (monday) => Array.from({ length: 7 }, (_, index) => blankDay(monday, index));
 
-const NOT_READ = '–';
 export function blankMonth(yearMonth) {
   const [year, month] = yearMonth.split('-').map(Number);
   const before = new Date(Date.UTC(year, month - 1, 1)).getUTCDay();
@@ -31,7 +30,7 @@ export function blankMonth(yearMonth) {
   });
   return {
     weeks: Array.from({ length: Math.ceil((before + length) / 7) }, (_, row) => week(row)),
-    summary: { totalServices: NOT_READ, completed: NOT_READ, pending: NOT_READ, uniqueCustomers: NOT_READ, byCategory: {}, byTech: {} },
+    summary: { byCategory: {}, byTech: {} },
   };
 }
 
