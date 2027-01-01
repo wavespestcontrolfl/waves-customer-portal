@@ -433,7 +433,7 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
     const person = (id, first_name, address_key, home_id = 'cust-1') => ({ id, first_name, last_name: 'Fixture', home_id, role: 'tenant', source: 'person', address_key });
     const tables = {
       customers: { id: 'cust-1', first_name: 'Tom', last_name: 'Miller', address_line1: '1240 Palm Ct' },
-      customer_properties: [{ id: 'prop-1', address_line1: '1240 Palm Ct', address_key: 'palm' }, { id: 'prop-2', address_line1: '810 Bayview Dr', address_line2: 'Unit 4', address_key: 'bay' }],
+      customer_properties: [{ id: 'prop-1', address_line1: '1240 Palm Ct', address_key: 'palm', latitude: '27.5', longitude: '-82.5' }, { id: 'prop-2', address_line1: '810 Bayview Dr', address_line2: 'Unit 4', address_key: 'bay', latitude: '27.6', longitude: '-82.6' }],
       'home_people as h': [person('a', 'Ann', 'palm'), person('b', 'Bob', 'bay'), person('c', 'Cy', null), person('d', 'Dee', 'palm', 'd')],
     };
     const fakeDb = jest.fn((table) => makeChain(tables[table] || []));
@@ -443,6 +443,7 @@ describe('Priority 1 & Priority 2 pure logic and builder', () => {
       { now: new Date('2035-01-02T15:10:00Z'), db: fakeDb, propertyId: 'prop-2', findSlotsFn: async () => ({ slots: [] }), guardSlotsFn: async () => ({ every: [], ranked: [] }) },
     );
     expect(detail.selected_property_id).toBe('prop-2');
+    expect(detail.place).toEqual({ lat: 27.6, lng: -82.6 });
     expect(detail.customer.address).toBe('810 Bayview Dr, Unit 4');
     expect(detail.home_people.map(({ name }) => name)).toEqual(['Bob Fixture', 'Cy Fixture']);
   });

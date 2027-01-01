@@ -814,6 +814,65 @@ describe('CallScreenPop (admin-only global inbound call screen-pop)', () => {
     expect(booked.get('techId')).toBeNull();
   });
 
+  describe('the service box on a customer card', () => {
+    const service = { id: 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', name: 'Termite Trenching Service' };
+    const HOMES = { 'prop-1': { lat: 27.5, lng: -82.5 }, 'prop-2': { lat: 27.6, lng: -82.6 } };
+    const LONG = [{ date: '2035-01-09', window_start: '13:00', window_end: '14:00', detour_minutes: 6, technician_id: 't1', technician_name: 'Adam' }];
+    const open = async (place = HOMES['prop-1']) => {
+      const searches = [];
+      global.fetch = vi.fn(async (url) => {
+        const query = new URLSearchParams(url.split('?')[1]);
+        if (url.includes('/admin/services?')) return { ok: true, json: async () => ({ services: [service] }) };
+        if (url.includes('/times?')) { searches.push(Object.fromEntries(query)); return { ok: true, json: async () => ({ best_slots: LONG }) }; }
+        if (url.endsWith('/active')) return { ok: true, json: async () => ({ enabled: true, calls: [EXISTING_DETAIL] }) };
+        const home = query.get('propertyId') || 'prop-1';
+        return { ok: true, json: async () => ({ enabled: true, call: { ...EXISTING_DETAIL, selected_property_id: home, place: place && HOMES[home] } }) };
+      });
+      renderPop();
+      fireEvent.change(await screen.findByLabelText('Service'), { target: { value: 'termite' } });
+      expect(await screen.findAllByTestId('screen-pop-slot')).toHaveLength(2);
+      expect(searches).toEqual([]);
+      fireEvent.click(await screen.findByRole('button', { name: service.name }));
+      return searches;
+    };
+    const booked = () => Object.fromEntries(new URLSearchParams(screen.getByTestId('current-url').textContent.split('?')[1]));
+
+    it('searches once for the picked service and books the customer with it', async () => {
+      const searches = await open();
+      fireEvent.click(await screen.findByText('Tue, Jan 9, 1 PM'));
+      expect(searches).toEqual([{ lat: '27.5', lng: '-82.5', serviceId: service.id }]);
+      expect(booked()).toMatchObject({ customer: 'cust-1', propertyId: 'prop-1', date: '2035-01-09', windowStart: '13:00', service: service.name });
+      expect(booked().techId).toBeUndefined();
+    });
+
+    it('goes back to the card times with the X, without another search', async () => {
+      const searches = await open();
+      await screen.findByText('Tue, Jan 9, 1 PM');
+      fireEvent.click(screen.getByRole('button', { name: 'Remove service' }));
+      const slots = screen.getAllByTestId('screen-pop-slot');
+      expect(slots).toHaveLength(2);
+      expect(searches).toHaveLength(1);
+      fireEvent.click(slots[0]);
+      expect(booked()).toMatchObject({ customer: 'cust-1', techId: 't1' });
+      expect(booked().service).toBeUndefined();
+    });
+
+    it('keeps the service at another home and searches there', async () => {
+      const searches = await open();
+      await screen.findByText('Tue, Jan 9, 1 PM');
+      fireEvent.click(screen.getByRole('button', { name: 'Rental Condo' }));
+      await waitFor(() => expect(searches.at(-1)).toEqual({ lat: '27.6', lng: '-82.6', serviceId: service.id }));
+      expect(searches).toHaveLength(2);
+    });
+
+    it('with no place on the map, searches nothing and still books with the service', async () => {
+      const searches = await open(null);
+      fireEvent.click(screen.getByRole('button', { name: 'Book' }));
+      expect(searches).toEqual([]);
+      expect(booked()).toMatchObject({ customer: 'cust-1', service: service.name });
+    });
+  });
+
   it('says so when services do not load', async () => {
     const call = { ...LEAD_CALL, lead: null, caller_type: 'new' };
     global.fetch = vi.fn(async (url) => {

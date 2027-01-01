@@ -255,15 +255,21 @@ async function serviceMinutes(serviceId, conn = defaultDb) {
   return Math.max(DEFAULT_JOB_MINUTES, serviceDurationMinutes(service || null));
 }
 
-async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn, durationMinutes }) {
+// Where a home is on the map, or null.
+function pointOf(target) {
   const lat = Number(target?.latitude ?? target?.lat);
   const lng = Number(target?.longitude ?? target?.lng);
-  if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return [];
+  return Number.isFinite(lat) && Number.isFinite(lng) && !(lat === 0 && lng === 0) ? { lat, lng } : null;
+}
+
+async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn, durationMinutes }) {
+  const point = pointOf(target);
+  if (!point) return [];
   const findSlots = findSlotsFn || require('./scheduling/find-time').findAvailableSlots;
   const dateFrom = etDateString(now);
   const dateTo = etDateString(addETDays(now, SLOT_LOOKAHEAD_DAYS));
   const res = await safeRead('best_slots', () => findSlots({
-    lat, lng, durationMinutes, dateFrom, dateTo, topN: 60,
+    ...point, durationMinutes, dateFrom, dateTo, topN: 60,
     providerTravel: false, waterCrossingCalibration: true, techStartPoints: true,
     includeWeekends: true, includeBlackoutDates: false, slotStepMinutes: 60,
   }), null);
@@ -521,7 +527,8 @@ async function loadPriorityData(identity, { callRow, selectedProp, ...opts }) {
       loadCustomerPriorityData(customer, { callId: callRow.id, selectedProp, ...opts }),
       loadPeopleAtHome(customer.id, selectedProp, opts.conn),
     ]);
-    return { ...loaded, home_people: homePeople };
+    // Where the card's times were searched, so a picked service is searched at the same home.
+    return { ...loaded, place: pointOf(selectedProp || customer), home_people: homePeople };
   }
   if (partner) return buildNewCallerPriorityData();
   return withHistory(lead ? buildLeadPriorityData(lead) : buildNewCallerPriorityData(), await loadProspectHistory(callRow, lead, opts.conn));

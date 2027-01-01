@@ -6,4 +6,6 @@
 
 **Reasoning:** The length is the one New Appointment uses, from Services, so both screens agree. The times still show with no service picked, because most services fit in an hour.
 
-**Revisit if:** the office wants the same box on a customer's card, whose times are also for one hour.
+**Revisit if:** most services stop fitting in an hour.
+
+**Later on 2027-01-01, the customer's card too:** The owner saw the same box on a customer's card, under Visits and above Best times, and said it looks good. The card still opens with its one-hour times. Picking a service searches the same home again, at another home if staff pick one, and the X brings the one-hour times back.
