@@ -148,7 +148,7 @@ it('stays for one contract form while the other gets its link', async () => {
   const [autopayName, documentName] = await screen.findAllByLabelText(/^Service name/i);
   fireEvent.change(autopayName, { target: { value: 'Lawn agreement' } });
   fireEvent.change(documentName, { target: { value: 'Lawn service' } });
-  const create = screen.getAllByRole('button', { name: 'Create Link', hidden: true }).at(-1);
+  const create = screen.getAllByRole('button', { name: 'Create link', hidden: true }).at(-1);
   await waitFor(() => expect(create).toBeEnabled());
   fireEvent.click(create);
   await screen.findByText('Document link created.');
@@ -173,7 +173,7 @@ it('goes on from a document whose link was made', async () => {
   swipe(150);
   await settle();
   await open('Documents');
-  const create = screen.getAllByRole('button', { name: 'Create Link', hidden: true }).at(-1);
+  const create = screen.getAllByRole('button', { name: 'Create link', hidden: true }).at(-1);
   await waitFor(() => expect(create).toBeEnabled());
   fireEvent.click(create);
   await screen.findByText('Document link created.');

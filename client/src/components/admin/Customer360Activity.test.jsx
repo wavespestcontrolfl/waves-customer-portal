@@ -81,11 +81,23 @@ describe("Customer 360 activity", () => {
     expect(screen.getByRole("button", { name: "Account activity" })).toBeInTheDocument();
   });
 
+  it("says an empty history once, and draws the bottom row only when there is more to load", () => {
+    const onLoadOlder = vi.fn();
+    const show = (props) => <Customer360Activity timeline={[]} filter="all" onFilter={vi.fn()} error={false} onLoadOlder={onLoadOlder} {...props} />;
+    const { container, rerender } = render(show());
+    expect(screen.getByText("No activity")).toBeInTheDocument();
+    expect(container.querySelector(".c360-activity-footer")).toBeNull();
+    rerender(show({ timeline: [{ id: "n", type: "interaction", title: "Note added" }], hasMore: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Load older activity" }));
+    expect(onLoadOlder).toHaveBeenCalledOnce();
+    expect(screen.queryByText(/loaded/)).not.toBeInTheDocument();
+  });
+
   it("shows a retryable history failure without presenting it as an empty account", () => {
     const onRetry = vi.fn();
     render(<Customer360Activity timeline={[]} filter="all" onFilter={vi.fn()} error retrying={false} onRetry={onRetry} />);
     expect(screen.getByRole("alert")).toHaveTextContent("Could not load customer history");
-    expect(screen.queryByText("No activity in this category.")).not.toBeInTheDocument();
+    expect(screen.queryByText("No activity")).not.toBeInTheDocument();
     fireEvent.click(screen.getByRole("button", { name: "Retry customer history" }));
     expect(onRetry).toHaveBeenCalledOnce();
   });
