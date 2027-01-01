@@ -592,8 +592,7 @@ async function findCapacitySlots(opts) {
       // set hours = the shared shift, and the loop below admits what it did.
       const shift = shiftOf(tech.id, date);
       const day = shiftBounds(shift, SHIFT.startMinutes, SHIFT.endMinutes);
-      const floor = Math.max(day.openMin, startFloorFor(date, opts.earliestStartMin, opts.startFloorByDate),
-        date === today ? parts.hour * 60 + parts.minute + 30 : 0);
+      const floor = Math.max(day.openMin, startFloorFor(date, opts.earliestStartMin, opts.startFloorByDate), date === today ? parts.hour * 60 + parts.minute + 30 : 0);
       // Enumerate every on-the-hour start through the shift close and let
       // placementFitsShift (scheduling/policy.js) decide admission from the
       // real (start, start+durationMinutes) window — the loop used to stop
