@@ -210,7 +210,7 @@ const RERING = [
     decision: 'expire: only a new quote form from the same customer raises it again' },
   { emitter: 'customer-quote-form', files: ['routes/lead-webhook.js'], prefixes: ['customer-quote-form:'], kind: 'event',
     decision: 'expire: only a new quote form from the same customer raises it again' },
-  { emitter: 'stock-shortfall', files: ['services/complete-scheduled-service.js', 'services/inventory-operations.js'], prefixes: ['stock-shortfall:'], kind: 'event',
+  { emitter: 'stock-shortfall', files: ['services/complete-scheduled-service.js', 'services/procurement/stock-shortfall-alert.js', 'services/inventory-operations.js'], prefixes: ['stock-shortfall:'], kind: 'event',
     decision: 'expire: only another visit that overdraws the same product raises it again' },
   { emitter: 'unverified-stock-arrival', files: ['services/inventory-operations.js'], prefixes: ['unverified-stock-arrival:'], kind: 'event',
     decision: 'expire: only another 0-to-positive restock while label_verified_at is still null raises it again' },

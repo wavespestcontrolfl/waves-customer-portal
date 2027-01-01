@@ -10,7 +10,7 @@ const logger = require('../logger');
 const { hasAlignedAuth } = require('../email/inbox-hygiene');
 const { domainFromAddress } = require('../email/spam-blocker');
 const { extractText, parseAmazonOrder, AMAZON_SHIPPED_FROM, AMAZON_DELIVERY_FROM } = require('../purchase-receipts/amazon-delivery-parser');
-const { matchTitleToProduct } = require('../purchase-receipts/product-matcher');
+const { matchTitleInCatalog, loadMatchCatalog } = require('../purchase-receipts/product-matcher');
 const { reopenByHand, tellOffice } = require('./siteone-canceled');
 const { findLiveRestockRequest } = require('./live-restock-request');
 const { addETDays } = require('../../utils/datetime-et');
@@ -35,23 +35,21 @@ async function amazonEmails(conn, { days, now }) {
   return rows.filter((email) => hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
 }
 
-async function stocked(items, conn) {
-  const matches = await Promise.all(items.map(({ title }) => matchTitleToProduct(title, conn)));
-  return matches.filter(({ matched }) => matched).map(({ product }) => product);
-}
+// The products we stock that an email names. `catalog`: loadMatchCatalog, read once in a pass.
+const stocked = (items, catalog) => items.map(({ title }) => matchTitleInCatalog(title, catalog)).filter(({ matched }) => matched).map(({ product }) => product);
 
 const saysLate = (email) => LATE.test(email.subject) && /Your Shipment is Delayed/i.test(extractText(email));
 
 // What is still late in one order, product by product: its boxes ship apart. An email that names no product cannot say which box it is
 // about, so it counts for all of them.
-async function stillLate(emails, conn) {
+function stillLate(emails, catalog) {
   const late = new Map();
   for (const email of emails) {
     const { items } = parseAmazonOrder(email);
     const by = arrivesBy(extractText(email));
     const isLate = saysLate(email);
     if (!isLate && !items.length) late.clear();
-    for (const { id, name } of await stocked(items, conn)) {
+    for (const { id, name } of stocked(items, catalog)) {
       if (isLate) late.set(id, { name, by });
       else late.delete(id);
     }
@@ -63,20 +61,22 @@ async function stillLate(emails, conn) {
 async function lateAmazonOrders({ conn = db, now = new Date() } = {}) {
   const emails = (await amazonEmails(conn, { days: LATE_DAYS, now })).map((email) => ({ ...email, number: parseAmazonOrder(email).orderNumber }));
   const numbers = [...new Set(emails.filter(saysLate).map(({ number }) => number).filter(Boolean))];
-  const orders = await Promise.all(numbers.map(async (number) => {
-    const late = await stillLate(emails.filter((email) => email.number === number), conn);
+  if (!numbers.length) return [];
+  const catalog = await loadMatchCatalog(conn);
+  const orders = numbers.map((number) => {
+    const late = stillLate(emails.filter((email) => email.number === number), catalog);
     const days = late.map(({ by }) => by);
     return { number, by: days.includes(null) ? null : days.sort().pop(), names: late.map(({ name }) => name) };
-  }));
+  });
   return orders.filter(({ names }) => names.length);
 }
 
 // The one staff marked as ordered before Amazon canceled it. One bought since, or from another store, is a need already met.
 const isFor = (email) => (live) => (!live.vendor || /amazon/i.test(live.vendor)) && new Date(live.metadata.lastManualAction.recordedAt) < email.received_at;
 
-async function returnCanceled(email, { conn, now }) {
+async function returnCanceled(email, { conn, now, catalog }) {
   const { orderNumber, items } = parseAmazonOrder(email);
-  const products = orderNumber ? await stocked(items, conn) : [];
+  const products = orderNumber ? stocked(items, catalog) : [];
   if (!products.length) return;
   const key = `amazon-${email.id}`;
   await conn.transaction(async (trx) => {
@@ -94,8 +94,11 @@ async function returnCanceled(email, { conn, now }) {
 /** Each order Amazon canceled: what staff marked as ordered goes back in the cart, with one notice. Never throws: one that fails is tried again on the next pass. */
 async function returnCanceledAmazonOrders({ conn = db, now = new Date() } = {}) {
   try {
-    for (const email of (await amazonEmails(conn, { days: CANCEL_DAYS, now })).filter(({ subject }) => CANCELED.test(subject))) {
-      await returnCanceled(email, { conn, now }).catch((err) => logger.error(`[amazon-order-emails] canceled order in email ${email.id} not handled: ${err.message}`));
+    const emails = (await amazonEmails(conn, { days: CANCEL_DAYS, now })).filter(({ subject }) => CANCELED.test(subject));
+    if (!emails.length) return;
+    const catalog = await loadMatchCatalog(conn);
+    for (const email of emails) {
+      await returnCanceled(email, { conn, now, catalog }).catch((err) => logger.error(`[amazon-order-emails] canceled order in email ${email.id} not handled: ${err.message}`));
     }
   } catch (err) {
     logger.warn(`[amazon-order-emails] canceled orders not read: ${err.message}`);

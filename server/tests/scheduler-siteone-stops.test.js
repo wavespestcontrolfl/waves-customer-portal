@@ -23,12 +23,14 @@ jest.mock('../services/attention-bells', () => ({ runAttentionBells: jest.fn(asy
 jest.mock('../services/procurement/siteone-ready', () => ({ endCollectedStops: jest.fn(async () => {}) }));
 jest.mock('../services/procurement/siteone-canceled', () => ({ returnCanceledOrders: jest.fn(async () => {}) }));
 jest.mock('../services/procurement/amazon-order-emails', () => ({ returnCanceledAmazonOrders: jest.fn(async () => {}) }));
+jest.mock('../services/procurement/stock-shortfall-alert', () => ({ refreshShortfalls: jest.fn(async () => {}) }));
 
 const cron = require('../utils/scheduled-cron');
 const { runAttentionBells } = require('../services/attention-bells');
 const { endCollectedStops } = require('../services/procurement/siteone-ready');
 const { returnCanceledOrders } = require('../services/procurement/siteone-canceled');
 const { returnCanceledAmazonOrders } = require('../services/procurement/amazon-order-emails');
+const { refreshShortfalls } = require('../services/procurement/stock-shortfall-alert');
 const { initScheduledJobs } = require('../services/scheduler');
 
 test('once in every tick, after the bells', async () => {
@@ -37,6 +39,6 @@ test('once in every tick, after the bells', async () => {
   expect([expression, more]).toEqual(['*/5 * * * *', []]);
   await tick();
   expect([runAttentionBells.mock.calls.length, endCollectedStops.mock.calls.length]).toEqual([1, 1]);
-  expect([returnCanceledOrders.mock.calls.length, returnCanceledAmazonOrders.mock.calls.length]).toEqual([1, 1]);
+  expect([returnCanceledOrders.mock.calls.length, returnCanceledAmazonOrders.mock.calls.length, refreshShortfalls.mock.calls.length]).toEqual([1, 1, 1]);
   expect(runAttentionBells.mock.invocationCallOrder[0]).toBeLessThan(endCollectedStops.mock.invocationCallOrder[0]);
 });

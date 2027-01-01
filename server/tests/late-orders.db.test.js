@@ -16,6 +16,7 @@ const { loadLate, ORDER_LATE_KIND, comingFrom } = require('../services/procureme
 const { returnCanceledAmazonOrders } = require('../services/procurement/amazon-order-emails');
 const { returnCanceledOrders } = require('../services/procurement/siteone-canceled');
 const { runAttentionBells } = require('../services/attention-bells');
+const { refreshShortfalls } = require('../services/procurement/stock-shortfall-alert');
 const { notifyOfficeOfStockShortfalls } = require('../services/complete-scheduled-service');
 
 jest.setTimeout(60000);
@@ -184,6 +185,23 @@ const SKIP = !process.env.DATABASE_URL;
       const vendorId = await insert('vendors', { name: `Synthetic ${randomUUID()}`, active: true });
       await insert('vendor_orders', { restock_request_id: id, vendor_id: vendorId, adapter: 'siteone', status: 'failed', error: 'sku_not_found', request_payload: '{}' });
       expect(await comingFrom(mockTrx, productId, NOW)).toBe('Amazon');
+    });
+
+    test('its words follow the order: one placed since is on the way, quietly; one that came and was not enough rings as restock', async () => {
+      const standing = async () => (await notices('stock-shortfall:')).map(({ title, read_at: read }) => [title, Boolean(read)]);
+      const seen = () => mockTrx('notifications').whereRaw("metadata->>'dedupeKey' like 'stock-shortfall:%'").update({ read_at: NOW });
+      await shortfall();
+      await seen();
+      const id = await request({ vendor: 'SiteOne' });
+      await refreshShortfalls({ conn: mockTrx });
+      expect(await standing()).toEqual([['Inventory — Taurus SC is on the way', true]]);
+      await refreshShortfalls({ conn: mockTrx });
+      await mockTrx('product_restock_requests').where({ id }).update({ status: 'received' });
+      await refreshShortfalls({ conn: mockTrx });
+      expect(await standing()).toEqual([['Inventory — restock Taurus SC', false]]);
+      await seen();
+      await refreshShortfalls({ conn: mockTrx });
+      expect(await standing()).toEqual([['Inventory — restock Taurus SC', true]]);
     });
 
     test('with nothing out, it still says restock', async () => {
