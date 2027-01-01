@@ -2304,6 +2304,9 @@ function useStationBaitAutoAdd({ recordState, ctx, autoAddBaitRow }) {
   return { stationBaits, baitAutoAdded: autoAdded };
 }
 
+// Bait is counted, so it has no rate to ask for.
+const NO_RATE = {};
+
 // `blank`: the row shown before anything is typed. It is on no record until it has an amount.
 function ReportStationBaitCard({ rows, title = 'Bait used', stationBait, count, locked, quickAmounts, onUpdate, onRemove, blank = null }) {
   const titleId = useId();
@@ -2323,11 +2326,11 @@ function ReportStationBaitCard({ rows, title = 'Bait used', stationBait, count, 
       <fieldset className="tech-visit-form" disabled={locked}>
         <AmountRow
           row={baitRow}
-          rate={rowRate(baitRow, DEFAULT_METHOD)}
+          rate={NO_RATE}
           quickAmounts={quickAmounts}
           disabled={locked}
           suggestedDose={suggestedStationBaitDose(baitRow, stationBait, count)}
-          onChange={(patch) => onUpdate(baitRow.productId, 'rateInput' in patch ? { ...patch, rateMethod: rowMethod(baitRow, DEFAULT_METHOD) } : patch)}
+          onChange={(patch) => onUpdate(baitRow.productId, patch)}
         />
       </fieldset>
     </section>

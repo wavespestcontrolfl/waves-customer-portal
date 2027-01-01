@@ -132,7 +132,7 @@ const fullFormBody = (stations, statuses, program) => ({
 });
 
 describe('the bait used', () => {
-  const BAIT = { id: 'contrac', name: 'Contrac Blox', category: 'rodenticide', default_unit: 'each', inventory_unit: 'lb' };
+  const BAIT = { id: 'contrac', name: 'Contrac Blox', category: 'rodenticide', default_unit: 'each', inventory_unit: 'lb', unit_weight_oz: 1 };
   const open = async () => {
     const plain = makeRequest({ registry: { ...TERMITE_REGISTRY, stations: [1, 2, 3, 4].map((n) => station(n, 'rodent')) }, typedType: 'rodent_bait_station', typedFacts: { ...TERMITE_READ, type: 'rodent_bait_station', values: {}, stationExceptions: [] } });
     const request = Object.assign(async (path, options) => {
@@ -148,9 +148,10 @@ describe('the bait used', () => {
   test('has its line as the sheet opens, and the number typed is what is recorded', async () => {
     const request = await open();
     expect(box().value).toBe('');
+    expect([screen.getByLabelText('Unit for Contrac Blox').selectedOptions[0].textContent, screen.queryByLabelText('Contrac Blox rate')]).toEqual(['blocks', null]);
     type('4');
     await generate('Checked the stations.');
-    expect((await send(request)).products).toMatchObject([{ productId: 'contrac', totalAmount: 4, applicationMethod: 'bait_placement' }]);
+    expect((await send(request)).products).toMatchObject([{ productId: 'contrac', totalAmount: 4, amountUnit: 'each', applicationMethod: 'bait_placement' }]);
   }, 20000);
 
   test('left blank, or emptied again, no bait is recorded', async () => {
