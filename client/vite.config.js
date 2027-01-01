@@ -1,5 +1,6 @@
 import { defineConfig } from 'vite';
 import react from '@vitejs/plugin-react';
+import { precompressAssetsPlugin } from './src/lib/precompressAssets.js';
 import { fieldViewAssetsPlugin, adminCoreBuildAssetsPlugin } from './src/lib/fieldViewAssets.js';
 import { customerBuildAssetsPlugin } from './src/lib/customerBuildAssets.js';
 import { stylesheetRetryPlugin } from './src/lib/stylesheetRetry.js';
@@ -88,7 +89,7 @@ export default defineConfig({
         this.emitFile({ type: 'asset', fileName: `assets/pdfjs-${version}/${name}`, source: readFileSync(from.resolve(`pdfjs-dist/wasm/${name}`)) });
       }
     },
-  }, customerBuildAssetsPlugin(), adminCoreBuildAssetsPlugin(), fieldViewAssetsPlugin(), {
+  }, customerBuildAssetsPlugin(), adminCoreBuildAssetsPlugin(), fieldViewAssetsPlugin(), precompressAssetsPlugin(), {
     // Every production build names itself in index.html: a short hash of the
     // page as built, which lists the hashed entry files, so any code change
     // moves it. The server stamps the live name on each staff API answer
