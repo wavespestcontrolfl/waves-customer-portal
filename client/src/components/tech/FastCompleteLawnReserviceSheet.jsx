@@ -618,6 +618,46 @@ function SheetBody({ service, request, ctx, submission, locked, dictationPending
 const isAnswered = ({ answer, reason, text }) => [answer, reason, text].some(Boolean);
 
 /** `stop`: this visit is one page of a stop's sheet (FastCompleteLawnReserviceStopPage.jsx), which has the note, the closeout and the button. */
+// "Update inventory, then tap Check stock": the tech re-reads the stock here
+// instead of closing the sheet and losing the note and taps.
+function useStockCheck({ ctx, products, locked }) {
+  const [checking, setChecking] = useState(false);
+  const held = !ctx.stockAdvisory && products.rows.some((row) => row.active && stockHolds(row.product, submittedAmount(row.totalAmount, row.amountUnit).amountUnit));
+  const check = async () => {
+    setChecking(true);
+    try {
+      products.applyStock(await ctx.refreshStock());
+    } catch {
+      // The hold stays; the tech can check again.
+    }
+    setChecking(false);
+  };
+  return { held, button: held && !locked && <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checking} onClick={check}>Check stock</Button> };
+}
+
+// What the tech did on the visit's page. What was filmed or photographed there is work too; its pictures are saved on the visit.
+function useVisitWork({ products, asks }) {
+  const sheetEdited = useContext(SheetEditedContext);
+  const [filmed, setFilmed] = useState(false);
+  const onFilmed = useCallback(() => { sheetEdited(); setFilmed(true); }, [sheetEdited]);
+  return { onFilmed, touched: products.edited || filmed || Object.values(asks.answers).some(isAnswered) };
+}
+
+// The visit as a page of its stop's sheet, which has the note, the closeout and the button.
+function ReserviceVisit({ picker, locked, told, capture, onFilmed, after, children }) {
+  return (
+    <div {...picker.coverProps}>
+      <fieldset className="tech-visit-form" disabled={locked}>
+        {told}
+        <SheetEditedContext.Provider value={onFilmed}>{capture}</SheetEditedContext.Provider>
+        {children}
+      </fieldset>
+      {after}
+      {picker.sheet}
+    </div>
+  );
+}
+
 export function LawnForm({ stop, ctx, service, request, submission, locked, dictationPending, onDictationPending, onFullForm, isMobile, voiceFillEnabled = false, onWrapChecking, noteOutcome }) {
   const products = useProductRows(ctx);
   const { rows } = products;
@@ -656,19 +696,6 @@ export function LawnForm({ stop, ctx, service, request, submission, locked, dict
     rows, ctx, dictationPending,
     voice: voice.enabled ? { filling: voice.filling, checks: voice.checks.length } : null,
   }), asks));
-  // "Update inventory, then tap Check stock": the tech re-reads the stock here
-  // instead of closing the sheet and losing the note and taps.
-  const stockRow = !ctx.stockAdvisory && rows.find((row) => row.active && stockHolds(row.product, submittedAmount(row.totalAmount, row.amountUnit).amountUnit));
-  const [checkingStock, setCheckingStock] = useState(false);
-  const checkStock = async () => {
-    setCheckingStock(true);
-    try {
-      products.applyStock(await ctx.refreshStock());
-    } catch {
-      // The hold stays; the tech can check again.
-    }
-    setCheckingStock(false);
-  };
   // The Wrap-up: the full form's bottom section. A re-service asks for a review by default
   // (owner 2026-10-10); this sheet posted no `reviewTiming` before, and its pay link follows the usual
   // will-invoice rule (a free callback does not invoice, so it shows none).
@@ -676,6 +703,7 @@ export function LawnForm({ stop, ctx, service, request, submission, locked, dict
     gate: ctx.wrapUp, submission, service, request, base: `/admin/dispatch/${service?.id}`, applicationsRecorded: rowsShowSpray(rows.filter((row) => row.active), (row) => row.method), reentryProducts: reentryProductsOf(rows.filter((row) => row.active)), reentryByLabel: true, omitAutoTiming: true, reviewMarker: true, spotFlagEnabled: false, onChecking: onWrapChecking,
   });
   // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
+  const stock = useStockCheck({ ctx, products, locked });
   const buildBody = () => ({ ...completionBody({ form, rows, ctx, customerText: wrapUp.fields(CUSTOMER_TEXT_FLAGS) }), ...asks.field() });
   const submit = async () => {
     if (missingReason && !submission.hasPendingBody()) return;
@@ -693,30 +721,11 @@ export function LawnForm({ stop, ctx, service, request, submission, locked, dict
     </>
   );
   const productsSection = <ProductsSection ctx={ctx} products={products} locked={locked || voice.filling} fullForm={stop ? null : { open: onFullForm, disabled: dictationPending }} other={picker.button} popover={picker.popover} search={picker.inlineSearch} />;
-  const stockCheck = stockRow && !locked && (
-    <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
-  );
-  // What was filmed or photographed here is work too; its pictures are saved on the visit.
-  const sheetEdited = useContext(SheetEditedContext);
-  const [filmed, setFilmed] = useState(false);
-  const onFilmed = useCallback(() => { sheetEdited(); setFilmed(true); }, [sheetEdited]);
-  const touched = products.edited || filmed || Object.values(asks.answers).some(isAnswered);
-  useStopPart(stop, { missing: missingReason, touched, barAction: null, buildBody, setForm });
+  const work = useVisitWork({ products, asks });
+  useStopPart(stop, { missing: missingReason, touched: work.touched, barAction: null, buildBody, setForm });
   if (stop) {
-    return (
-      <div {...picker.coverProps}>
-        <fieldset className="tech-visit-form" disabled={locked}>
-          {told}
-          <SheetEditedContext.Provider value={onFilmed}>
-            <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} locked={locked} withClip={false} />
-          </SheetEditedContext.Provider>
-          {productsSection}
-        </fieldset>
-        {previewGuard.control}
-        {stockCheck}
-        {picker.sheet}
-      </div>
-    );
+    const capture = <VisitCapture service={service} request={request} work="lawn" onNote={appendNote} locked={locked} withClip={false} />;
+    return <ReserviceVisit picker={picker} locked={locked} told={told} capture={capture} onFilmed={work.onFilmed} after={<>{previewGuard.control}{stock.button}</>}>{productsSection}</ReserviceVisit>;
   }
 
   return (
@@ -739,12 +748,12 @@ export function LawnForm({ stop, ctx, service, request, submission, locked, dict
       <CompleteFooter
         submission={wrapUp.lock(submission)}
         missingReason={missingReason}
-        warn={!!stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
+        warn={stock.held} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         label={SEND_LABEL}
         onSubmit={submit}
         coverProps={picker.coverProps}
       >
-        {stockCheck}
+        {stock.button}
       </CompleteFooter>
       {picker.sheet}
     </div>
