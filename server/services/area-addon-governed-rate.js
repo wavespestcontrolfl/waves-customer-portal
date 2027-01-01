@@ -52,11 +52,11 @@ function governedVisit(serviceKey) {
 
 // The ids of the sprays an add-on's card allows beside its governed product (bed weeds: the spot spray of weeds already up).
 // Such a row is a plain application: no governed rate, and never the add-on's own record. Reads only for an add-on that lists any.
-async function spotSprayIds(knex, serviceKeys) {
+async function spotSprayIds(knex, serviceKeys, { catalog = null } = {}) {
   const names = serviceKeys.flatMap((key) => governedVisit(key)?.facts.spotSprayProducts || []);
   if (!names.length) return new Set();
-  const catalog = await loadProductCatalog(knex);
-  return new Set(names.flatMap((name) => resolveProductIn(name, catalog).ids).map(String));
+  const rows = catalog || await loadProductCatalog(knex);
+  return new Set(names.flatMap((name) => resolveProductIn(name, rows).ids).map(String));
 }
 
 // The catalog service key of the add-on a matched protocol visit belongs to (a booking whose snapshot carries no key), or null.
@@ -186,8 +186,9 @@ async function areaAddOnFeed(knex, byVisit, serviceRows = []) {
   let resolved = null;
   let sprays = new Set();
   try {
-    sprays = await spotSprayIds(knex, ownRows.map(([, key]) => key));
-    resolved = await resolveGovernedProducts(knex, [...ownRows.map(([, key]) => key), ...attached.map((entry) => entry.key)]);
+    const catalog = await loadProductCatalog(knex);
+    sprays = await spotSprayIds(knex, ownRows.map(([, key]) => key), { catalog });
+    resolved = await resolveGovernedProducts(knex, [...ownRows.map(([, key]) => key), ...attached.map((entry) => entry.key)], { catalog });
   } catch (err) {
     logger.warn(`[area-addon-governed-rate] governed product lookup failed: ${err.message}`);
   }

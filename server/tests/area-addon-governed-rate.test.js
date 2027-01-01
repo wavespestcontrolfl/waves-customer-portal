@@ -212,9 +212,11 @@ describe('which add-on each application row belongs to', () => {
     const sprayed = await governed.resolveApplicationAddOnTags(knex, visit, [{ productId: 'p-ranger' }, { productId: 'p-ranger', areaAddOnKey: SNAP }, { productId: 'p-snap' }, { productId: 'p-other' }]);
     expect(Object.fromEntries(sprayed)).toEqual({ 'p-snap|': SNAP, 'p-other|': SNAP });
     // The sheet is told which ones, so it asks for their amount only. Another add-on lists none.
-    const own = await governed.areaAddOnFeed(knex, new Map(), [{ id: 'v-beds', service_key_snapshot: SNAP }, { id: 'v-arena', service_key_snapshot: ARENA }]);
+    const reads = [];
+    const own = await governed.areaAddOnFeed((table) => { reads.push(table); return knex(table); }, new Map(), [{ id: 'v-beds', service_key_snapshot: SNAP }, { id: 'v-arena', service_key_snapshot: ARENA }]);
     expect(own.get('v-beds').spotSprayIds).toEqual(['p-ranger']);
     expect(own.get('v-arena')).not.toHaveProperty('spotSprayIds');
+    expect(reads).toEqual(['products_catalog', 'product_aliases']); // one catalog read for the whole feed
     const only = await governed.resolveApplicationAddOnTags(knex, visit, [{ productId: 'p-ranger' }]);
     await expect(governed.requireEveryChemicalAddOnRecorded(knex, SNAP, only)).rejects.toMatchObject({ code: 'area_addon_application_required' });
   });
