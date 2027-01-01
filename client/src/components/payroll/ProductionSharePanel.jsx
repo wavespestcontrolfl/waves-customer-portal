@@ -2,6 +2,7 @@
 import { useRef, useState } from 'react';
 import { Button } from '../ui/Button';
 import { Card } from '../ui/Card';
+import { useConfirmDialog } from '../ui/ConfirmDialog';
 import { Field } from '../ui/Field';
 import { Input } from '../ui/Input';
 import { Select } from '../ui/Select';
@@ -251,6 +252,7 @@ function StopCreditForm({ call, technicianId, weekStart, stop, generation, onCha
   const [reason, setReason] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [confirm, confirmDialog] = useConfirmDialog();
   const cents = dollarsToCents(credit);
   const body = { technicianId, visitId: stop.visitId, weekStart };
   // A clear names the credit the page is showing: the server refuses it when that credit changed meanwhile.
@@ -266,11 +268,18 @@ function StopCreditForm({ call, technicianId, weekStart, stop, generation, onCha
     } catch (failure) { setError(failure.message); }
     setBusy(false);
   }
+  async function clear() {
+    const question = stop.kind === 'owner_set'
+      ? 'Clear the credit you set for this stop? The rules work its credit out again.'
+      : 'Clear the old credit for this stop? The rules already leave it out.';
+    if (await confirm(question, { confirmLabel: 'Clear' })) run('DELETE', clearBody);
+  }
   if (CLEARABLE.has(stop.kind)) {
     return <>
+      {confirmDialog}
       <VisitReference stop={stop} />
       <div className="mt-1 flex flex-wrap items-center gap-2">
-        <Button type="button" variant="ghost" disabled={busy} onClick={() => run('DELETE', clearBody)}>
+        <Button type="button" variant="ghost" disabled={busy} onClick={clear}>
           {stop.kind === 'owner_set' ? 'Clear the credit I set' : 'Clear the old credit'}
         </Button>
         {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
@@ -328,6 +337,7 @@ function RefundTakeBackRow({ call, row, generation, onChanged }) {
   const [text, setText] = useState(row.cents == null || row.isNew ? '' : centsToPlain(row.cents));
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
+  const [confirm, confirmDialog] = useConfirmDialog();
   const cents = dollarsToCents(text);
   const tooMuch = cents != null && cents > row.creditCents;
 
@@ -341,8 +351,14 @@ function RefundTakeBackRow({ call, row, generation, onChanged }) {
     } catch (failure) { setError(failure.message); }
     setBusy(false);
   }
+  // clearRefundTakeBack (server/services/production-share-refunds.js) gives back what a later week already took.
+  async function clear() {
+    const question = `Clear the ${centsToDollars(row.cents)} take-back? Anything a pay run already took for it is given back.`;
+    if (await confirm(question, { confirmLabel: 'Clear' })) run('DELETE', { checkId: row.checkId, visitId: row.visitId, signalRevision: row.signalRevision, answerRevision: row.answerRevision || 'none' });
+  }
   return <TR>
     <TD>
+      {confirmDialog}
       {dayLabel(row.workDate)}
       <PaidVisitReference row={row} />
     </TD>
@@ -363,7 +379,7 @@ function RefundTakeBackRow({ call, row, generation, onChanged }) {
           <Input inputMode="decimal" autoComplete="off" value={text} onChange={event => setText(event.target.value)} />
         </Field>
         <Button type="submit" disabled={busy || cents == null || tooMuch}>Save</Button>
-        {row.cents != null && <Button type="button" variant="ghost" disabled={busy} onClick={() => run('DELETE', { checkId: row.checkId, visitId: row.visitId, signalRevision: row.signalRevision, answerRevision: row.answerRevision || 'none' })}>Clear</Button>}
+        {row.cents != null && <Button type="button" variant="ghost" disabled={busy} onClick={clear}>Clear</Button>}
         {tooMuch && <span role="alert" className="text-ui-caption text-alert-fg">More than the {centsToDollars(row.creditCents)} paid.</span>}
         {error && <span role="alert" className="text-ui-caption text-alert-fg">{error}</span>}
       </form>

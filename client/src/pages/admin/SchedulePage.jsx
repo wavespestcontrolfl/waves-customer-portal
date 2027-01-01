@@ -225,7 +225,7 @@ import {
 } from "../../lib/tree-shrub-pest-check";
 import { AREA_ADDONS_LOOKUP_FAILED_MESSAGE, addOnActualsProblem, addOnRecordMissingProblem, areaAddOnRowServiceType, isAddOnRecordRow, isAreaAddOnVisit, withGovernedAddOnRate } from "../../lib/areaAddOns";
 import AreaAddOnFields from "../../components/admin/AreaAddOnFields";
-import { holdForRecapUpload } from "../../lib/recapUploads";
+import { clipRemoveError, holdForRecapUpload } from "../../lib/recapUploads";
 import { productDimension } from "../../lib/fast-complete-products";
 import { DOSE_UNITS, doseText, injectionBasis, injectionLabelRate, injectionLabelText, injectionRecordView, parseDose, quantityOf, pickedBand, recordForProduct, recordWithBand, trunkInchesText, typedDraft } from "../../lib/injection-dose";
 import {
@@ -11225,7 +11225,7 @@ export function StationMarkingStep({
 }
 
 // onChange: the host card reads the recap again after a clip is added or removed (either re-renders it).
-function RecapCapture({ serviceId, onChange }) {
+function RecapCapture({ serviceId }) {
   const [items, setItems] = useState([]);
   const [pendingFile, setPendingFile] = useState(null);
   // A picked clip waiting for its tag is only in this page: it holds the
@@ -11267,7 +11267,6 @@ function RecapCapture({ serviceId, onChange }) {
         method: "POST", body: JSON.stringify({ bytes: file.size, durationMs }),
       });
       await refresh();
-      if (onChange) onChange();
     } catch (e) {
       // Surface the server reason (e.g. unsupported iPhone HEVC/MOV or HEIC) instead of
       // silently dropping the clip; closeout stays unblocked either way.
@@ -11276,7 +11275,8 @@ function RecapCapture({ serviceId, onChange }) {
   };
 
   const remove = async (id) => {
-    try { await adminFetch(`/admin/dispatch/${serviceId}/recap-media/${id}`, { method: "DELETE" }); await refresh(); if (onChange) onChange(); } catch { /* ignore */ }
+    setErr(await adminFetch(`/admin/dispatch/${serviceId}/recap-media/${id}`, { method: "DELETE" }).then(() => null, clipRemoveError));
+    await refresh();
   };
 
   const wrap = { background: CP_M.card, border: `1px solid ${CP_M.hairline}`, borderRadius: 12, padding: 14, margin: "0 0 12px" };
@@ -11307,7 +11307,7 @@ function RecapCapture({ serviceId, onChange }) {
         </div>
       )}
 
-      {err && <div style={{ fontSize: 14, color: CP_M.err, margin: "0 0 8px", lineHeight: 1.4 }}>{err}</div>}
+      {err && <div role="alert" style={{ fontSize: 14, color: CP_M.err, margin: "0 0 8px", lineHeight: 1.4 }}>{err}</div>}
       <div style={{ display: "flex", gap: 8 }}>
         <button onClick={() => fileRef.current && fileRef.current.click()} style={{ flex: 1, minHeight: 44, padding: "12px", borderRadius: 10, border: "none", background: CP_M.actionBg, color: CP_M.actionFg, fontWeight: 500, fontSize: 14, cursor: "pointer", fontFamily: "'Roboto', Arial, sans-serif" }}>
           {uploading ? `Uploading… (${uploading})` : "+ Capture clip"}
