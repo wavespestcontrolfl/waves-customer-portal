@@ -83,7 +83,7 @@ Cloud sessions cannot read the rules on Adam's Mac, so the shared ones are writt
   - Keep working on the rest while you wait. If he says no, do not ask again for that job; say what you could not check.
   - Asking is your job; granting is his. Never go around a block, take a key in chat, or widen access without his yes.
 - **A missing EPA number is yours to add (owner 2026-12-30).** Look it up on the label or EPA's site, check that name, active and strength match, and add it to the catalog in a migration. Do not ask Adam for it.
-- **Look at the shared list first.** Before you ask Adam something or start a job, check [the list of questions and work](docs/questions-for-adam.md). Ask each question once. Record his answer only in his own words, with the message it came from.
+- **Look at the shared list first.** Before you ask Adam something or start a job, search [the portal's list](docs/questions-for-adam.md) (`find_notes`). Save each thing he asks for there. Ask each question once. Record his answer only in his own words, with the message it came from.
 - **Always Adam's decision, even partway through a job:**
   - money or anything paid; prices and bills
   - staff pay, hiring and new duties
