@@ -1823,10 +1823,6 @@ const REGISTRY = {
           [meta.scheduled_service_id],
           { expectSchedule },
         );
-        // The linked jobs the same text named, each only while it is still where the text put it.
-        for (const { id, date, start } of meta.alone_body ? meta.told_members : []) {
-          if (id !== meta.scheduled_service_id) await require('../appointment-reminders').markRescheduleNoticeSent([id], { expectSchedule: { date, windowStart: start } });
-        }
       } catch (err) {
         logger.warn(`[deferred-replay] rain-out-batch reminder mark failed for ${meta.scheduled_service_id}: ${err.message}`);
       }

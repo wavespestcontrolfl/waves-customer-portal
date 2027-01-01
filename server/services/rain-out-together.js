@@ -7,12 +7,14 @@
  * them had its turn. Those that are one visit where they landed get one text, about the first arrival; every other job its own.
  *  - Sent now: the first job sends it under a key of its own (`noticeKey`), saved on every claim first, so a retry after a
  *    crash sees that all of them were told.
+ *    What it told them about each job is recorded for the readers of promises (no-show-detector.js).
  *  - Held until 7:30: each job still queues its own text. The first one's names them all and goes out that way only while all
  *    of them are where the customer is told; the others then stay unsent. If one changed overnight, each sends its own.
  */
 const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
+const { parseETDateTime } = require('../utils/datetime-et');
 
 const SAME_ARRIVAL_MIN = 120;
 // The first job's held text leaves before the others ask whether it did.
@@ -48,15 +50,25 @@ async function visitsOf(entries, { conn, loadLinkedFn }) {
   return visits;
 }
 
+// What one text told the customer about each job: the first arrival for the first, its own hour for one that starts then too, and
+// the day alone for a later one.
+function promisesOf(visit, dayOnly) {
+  const members = visit.map((entry) => ({
+    r: { scheduled_service_id: entry.id }, dayOnly: dayOnly || startOf(entry) !== startOf(visit[0]),
+    apptTime: parseETDateTime(`${entry.moved.newDate}T${clock(entry.moved.newWindow.start)}`),
+  }));
+  const { digest_members: told, digest_service_ids: ids } = require('./same-day-reminder-digest').buildDigestAuditMeta('24h', members);
+  return { digest_members: told, digest_service_ids: ids, linked_scheduled_service_ids: ids };
+}
+
 /** What rain-out-batch.js needs to text about the whole visit, for its first job and for the others. */
-function oneTextAbout(visit, { label, noticeKey, firstKey }) {
+function oneTextAbout(visit, { label, noticeKey, shared }) {
   const [{ job }] = visit;
   const ids = visit.map(({ id }) => id);
   const send = {
     job: { ...job, service_type: label, dayText: { ids, link: null } },
-    day: { stamp: () => ({ linked_scheduled_service_ids: ids }) },
+    day: { stamp: ({ dayOnly }) => promisesOf(visit, dayOnly) },
   };
-  const members = membersOf(visit);
   let held = true;
   const first = {
     send: { ...send, notificationEventKey: noticeKey },
@@ -66,15 +78,25 @@ function oneTextAbout(visit, { label, noticeKey, firstKey }) {
       // One text cannot promise a day while the other promises an hour: then each job keeps its own.
       const promise = (text) => Boolean(text.dayRungSendArgs?.promisedWindowUnknown);
       held = Boolean(all?.rendered && all.body) && promise(all) === promise(own);
-      return held ? { body: all.body, meta: { told_members: members, alone_body: own.body } } : { body: own.body };
+      return held ? { body: all.body, meta: { told_members: shared.told_members, told_promises: promisesOf(visit, promise(all)), alone_body: own.body } } : { body: own.body };
     },
   };
-  const other = {
-    async heldText(_render, own) {
-      return held ? { body: own.body, meta: { told_members: members, told_with_key: firstKey }, delayMs: AFTER_FIRST_MS } : { body: own.body };
-    },
-  };
-  return { first, other, isHeld: () => held };
+  return { first, other: behindFirst(shared, () => held), isHeld: () => held };
+}
+
+// A job whose own held text goes only when the first one's did not tell about it.
+const behindFirst = (shared, isHeld = () => true) => ({
+  async heldText(_render, own) {
+    return isHeld() ? { body: own.body, meta: shared, delayMs: AFTER_FIRST_MS } : { body: own.body };
+  },
+});
+
+/** A retry after the run died with the first one's text queued or sent: how this job's own text goes now. `shared`: from its claim. */
+async function resumedText(shared, { conn, sendsNow }) {
+  const first = shared ? await toldByFirst(shared, conn) : null;
+  if (!first) return {};
+  if (!first.retryable) return { told: { smsSent: true, smsDeferred: false, smsReason: null } };
+  return sendsNow ? { told: { smsSent: false, smsDeferred: false, smsReason: first.reason, _keepRetryable: true } } : { together: behindFirst(shared) };
 }
 
 /**
@@ -100,8 +122,9 @@ function createTeller({ requestedIds, liveById, notifyCustomer, conn, finish, ho
     if (!label) return eachAlone(visit);
     const noticeKey = keyOf(ids.join('+'));
     // Somebody else took one of them over meanwhile: that run tells the customer about it.
-    for (const entry of visit) if (!await hold(entry, noticeKey)) return eachAlone(visit);
-    const text = oneTextAbout(visit, { label, noticeKey, firstKey: keyOf(ids[0]) });
+    const shared = { told_members: membersOf(visit), told_with_key: keyOf(ids[0]) };
+    for (const entry of visit) if (!await hold(entry, { noticeKey, ...(entry === visit[0] ? {} : { shared }) })) return eachAlone(visit);
+    const text = oneTextAbout(visit, { label, noticeKey, shared });
     const at = readNow();
     const [first, ...others] = visit;
     const told = await finish({ ...first, together: text.first, at });
@@ -147,12 +170,20 @@ async function allStand(members, conn) {
   return members.every((member) => rows.some((row) => same(row.id, member.id) && same(row.customer_id, member.customer_id) && standsAt(row, member)));
 }
 
-/** The held text as it leaves: { body, metadata }. Throws when the jobs cannot be read. */
+/** The held text as it leaves: { body, metadata, others }, `others` the further jobs it tells about. Throws when the jobs cannot be read. */
 async function heldBodyNow(meta, conn) {
-  if (!meta.alone_body) return { body: meta.message_body, metadata: {} };
+  if (!meta.alone_body) return { body: meta.message_body, metadata: {}, others: [] };
   return await allStand(meta.told_members, conn)
-    ? { body: meta.message_body, metadata: { linked_scheduled_service_ids: meta.told_members.map(({ id }) => id) } }
-    : { body: meta.alone_body, metadata: {} };
+    ? { body: meta.message_body, metadata: meta.told_promises, others: meta.told_members.slice(1) }
+    : { body: meta.alone_body, metadata: {}, others: [] };
+}
+
+/** Once that text went out (`sent`) the others' reminders close too, each only while it is still where the text put it. */
+async function closeOthers(sent, others) {
+  for (const { id, date, start } of sent?.sent === true ? others : []) {
+    await require('./appointment-reminders').markRescheduleNoticeSent([id], { expectSchedule: { date, windowStart: start } })
+      .catch((err) => logger.warn(`[rain-out-together] reminder of ${id} not closed: ${err.message}`));
+  }
 }
 
 /** For the 7:30 sender: why this job's own held text must not go (now), or null. */
@@ -160,7 +191,7 @@ async function toldByFirst(meta, conn) {
   if (!meta.told_with_key) return null;
   try {
     if (!await allStand(meta.told_members, conn)) return null;
-    const statuses = await conn('sms_log').whereRaw("metadata->>'notificationEventKey' = ?", [meta.told_with_key]).pluck('status');
+    const statuses = await conn('sms_log').whereRaw("metadata->>'notificationEventKey' = ? AND jsonb_exists(metadata, 'told_members')", [meta.told_with_key]).pluck('status');
     if (statuses.some((status) => TOLD.includes(status))) return { eligible: false, reason: 'told-with-linked-job' };
     return statuses.some((status) => PENDING.includes(status)) ? { eligible: false, reason: 'linked-job-text-pending', retryable: true } : null;
   } catch (err) {
@@ -169,4 +200,4 @@ async function toldByFirst(meta, conn) {
   }
 }
 
-module.exports = { createTeller, heldBodyNow, toldByFirst };
+module.exports = { createTeller, resumedText, heldBodyNow, closeOthers, toldByFirst };

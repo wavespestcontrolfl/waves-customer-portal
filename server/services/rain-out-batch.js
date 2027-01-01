@@ -49,7 +49,7 @@ const { last10 } = require('./messaging/deferred-recipient-identity');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { promiseMetaOf } = require('./time-promise');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
-const { createTeller, heldBodyNow } = require('./rain-out-together');
+const { createTeller, resumedText, heldBodyNow, closeOthers } = require('./rain-out-together');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { addDateOnlyDays, dateOnlyString, validDateOnly } = require('../utils/date-only');
 
@@ -1390,7 +1390,7 @@ async function replayDeferredBatchSms(meta, {
   if (!slotGuard.ok) return slotGuard.result;
   const text = await heldBodyNow(meta, conn).catch(() => null);
   if (!text) return { sent: false, blocked: true, code: 'SLOT_GUARD_LOOKUP_FAILED', retryable: true };
-  return sendFn({
+  const sent = await sendFn({
     to: verified.toPhone,
     body: text.body,
     channel: 'sms',
@@ -1405,6 +1405,8 @@ async function replayDeferredBatchSms(meta, {
     operatorInitiated: true,
     metadata: { ...buildReplaySmsMetadata(meta, dayPromise), ...text.metadata },
   });
+  await closeOthers(sent, text.others);
+  return sent;
 }
 
 // ── Per-stop commit executors ──────────────────────────────────────────────
@@ -2425,7 +2427,7 @@ async function finalizeMovedStopClaim({
         notifyCustomer,
         jobSnapshot: jobNotifySnapshot(job),
         target,
-        noticeKey: claim.existing?.noticeKey,
+        noticeKey: claim.existing?.noticeKey, shared: claim.existing?.shared,
       },
       { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: finishNow, claimLeaseMs: 0 },
     );
@@ -2730,6 +2732,7 @@ async function resumeMovedStop(id, claim, ex, ctx) {
     claim,
     ctx: { ...ctx, date: ex.sourceDate || date, reasonCode: ex.reasonCode || reasonCode, notifyCustomer: ex.notifyCustomer !== false && notifyCustomer },
     recovered: true,
+    ...await resumedText(ex.shared, { conn: ctx.conn, sendsNow: isInsideBatchTextWindow(ctx.getNow()) }),
   });
 }
 
@@ -3170,11 +3173,11 @@ async function prepareCommitStopContext({
   };
 }
 
-// Linked jobs share one text (rain-out-together.js). `hold` renews a waiting job's claim and saves that text's key on it.
+// Linked jobs share one text (rain-out-together.js). `hold` renews a waiting job's claim and saves on it what a retry needs to know of that text.
 function tellerFor(ctx, requestedIds, d) {
   const { cleanBatchKey, conn, claimLeaseMs, getNow: readNow } = ctx;
-  const hold = async ({ id, claim }, noticeKey) => {
-    const saved = await updateBatchStopRecord(conn, cleanBatchKey, id, { ...parseStopClaim(claim.raw), noticeKey }, {
+  const hold = async ({ id, claim }, text) => {
+    const saved = await updateBatchStopRecord(conn, cleanBatchKey, id, { ...parseStopClaim(claim.raw), ...text }, {
       expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: readNow(), claimLeaseMs,
     });
     if (saved.updated) claim.raw = saved.raw;
