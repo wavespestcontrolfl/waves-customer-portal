@@ -167,6 +167,20 @@ postgres('the fee of a visit (live Postgres)', () => {
     expect(await read()).toEqual([150, 300, 262]);
   });
 
+  it.each([
+    ['stamped with the first bill shares its fee too', true, [150, 388]],
+    ['not stamped with it, on the same day, keeps to its own bill', false, [450, 88]],
+  ])('a visit that also has a bill of its own and is %s', async (_name, stamped, expected) => {
+    const [{ id: estimate }] = await trx('estimates').insert({ customer_id: customerId, token: next('est'), status: 'accepted' }).returning('id');
+    const sold = { source_estimate_id: estimate, is_recurring: true };
+    const [first, beside] = [await visit('2026-12-02', 50, sold), await visit('2026-12-02', 100, sold)];
+    const shared = await bill({ scheduled_service_id: first, title: 'First application', notes: 'Auto-generated from accepted estimate #1. Customer selected pay per application.' });
+    if (stamped) await trx('scheduled_services').whereIn('id', [first, beside]).update({ first_application_invoice_id: shared.id });
+    await pay([[shared, 150]], { fee: 4.5 });
+    await pay([[await bill({ scheduled_service_id: beside }), 20]], { fee: 0.88 });
+    expect(await read()).toEqual(expected);
+  });
+
   it('finds the first bill of many visits in rows already read, and the same one the lookup of a single visit finds', async () => {
     const { findFirstApplicationInvoiceForEstimateService: one, findFirstApplicationInvoicesForVisits: many } = require('../services/estimate-first-application-invoice');
     const accepted = { title: 'First application', notes: 'Auto-generated from accepted estimate #1. Customer selected pay per application.' };
