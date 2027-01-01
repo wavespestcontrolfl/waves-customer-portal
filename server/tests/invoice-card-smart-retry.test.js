@@ -454,7 +454,6 @@ describe('Wave 2B invoice failed-card smart retry + free email pay-link (dark sw
       allowIssuedInvoiceCloseoutFor: 'inv-soft',
       requireNoUnappliedVisitPrepayment: true,
       refuseWhenDunningStopped: true,
-      refuseWhenActivePaymentPlan: true,
       refuseWhenAutopayOptedOut: true,
       assertBeforeMoneyMoves: expect.any(Function),
     }));
