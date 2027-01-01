@@ -4404,7 +4404,8 @@ function AnnualPrepayModal({
   // A service type with no valid visit count is incomplete coverage: the server
   // would store the service type but skip stamping (which needs both), leaving
   // an invoice that still re-bills its visits. Block the save in that state.
-  const coverageInvalid = trimmedService ? !coverageVisitsValid : !office && !existing;
+  const mayBeBlank = [office, existing, loading, readError].some(Boolean);
+  const coverageInvalid = trimmedService ? !coverageVisitsValid : !mayBeBlank;
   const handleSave = async () => {
     if (loading || readError) return;
     if (savingRef.current) return;
@@ -4571,7 +4572,7 @@ function AnnualPrepayModal({
             </Field>
           </div>
         </div>
-        {coverageInvalid && !loading && (
+        {coverageInvalid && (
           <div
             style={{
               marginTop: 4,
