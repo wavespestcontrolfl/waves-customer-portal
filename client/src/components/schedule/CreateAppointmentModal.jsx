@@ -73,6 +73,7 @@ import AutoDispatchLockSwitch from './AutoDispatchLockSwitch';
 import { askedTimeCreateFields } from './dayOnlyPromise';
 import { openEstimateLinkNotice } from './openEstimateLink';
 import { useLinkedEstimate } from './useLinkedEstimate';
+import { useHomeMinutes } from './useHomeMinutes';
 import { ReminderModalPanel } from './CalendarRemindersStrip';
 import { midSentence, requestReason } from '../../lib/requestReason';
 
@@ -2359,6 +2360,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
   const [scheduleEstimatesLoading, setScheduleEstimatesLoading] = useState(false);
   const [scheduleEstimateError, setScheduleEstimateError] = useState('');
   const [linkedEstimate, setLinkedEstimate] = useLinkedEstimate(setServices);
+  useHomeMinutes(services, setServices, selectedCustomer?.id, selectedBookingProperty?.id);
   const autoAppliedScheduleEstimateRef = useRef(null);
   const autoLinkedOpenQuoteRef = useRef(null);
 

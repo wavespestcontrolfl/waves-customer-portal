@@ -130,6 +130,8 @@ describe('GATE_CALL_SCREEN_POP dark-by-default and admin-only isolation', () => 
     expect((await getJson(`${at}?lat=abc&lng=-82.42`)).status).toBe(400);
     expect((await getJson(`${at}?leadId=1`)).status).toBe(400);
     expect((await getJson(`${at}?lat=27.58&lng=-82.42&serviceId=1`)).status).toBe(400);
+    expect((await getJson(`${at}?lat=27.58&lng=-82.42&customerId=1`)).status).toBe(400);
+    expect((await getJson(`${at}?lat=27.58&lng=-82.42&propertyId=1`)).status).toBe(400);
     expect(await getJson(`${at}?lat=0&lng=0`)).toEqual({ status: 200, body: { ok: true, best_slots: [] } });
     mockRole.role = 'technician';
     expect((await getJson(`${at}?lat=27.58&lng=-82.42`)).status).toBe(403);

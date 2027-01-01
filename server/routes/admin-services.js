@@ -24,11 +24,15 @@
 const express = require('express');
 const router = express.Router();
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
+const db = require('../models/db');
 const serviceLibrary = require('../services/service-library');
+const { homeServiceMinutes } = require('../services/scheduling/home-minutes');
 const { closeoutRulesInForce, shouldInferRequirements } = require('../services/service-closeout-requirements');
 const trackTransitions = require('../services/track-transitions');
 const { sendCharts } = require('../services/chart-window');
 const { ipFromReq, uaFromReq } = require('../services/audit-log');
+
+const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 router.use(adminAuthenticate, requireAdmin);
 
@@ -84,6 +88,17 @@ router.get('/packages', async (req, res, next) => {
   try {
     const packages = await serviceLibrary.getPackages();
     res.json(packages);
+  } catch (err) { next(err); }
+});
+
+// GET /:id/minutes?customerId=&propertyId= — how long it runs at that home
+router.get('/:id/minutes', async (req, res, next) => {
+  try {
+    const { customerId, propertyId } = req.query;
+    if ([req.params.id, customerId, propertyId].some((id) => id !== undefined && !UUID_RE.test(String(id)))) return res.status(400).json({ error: 'id, customerId and propertyId must be valid UUIDs' });
+    const service = await db('services').where({ id: req.params.id }).first();
+    if (!service) return res.status(404).json({ error: 'Service not found' });
+    res.json({ minutes: await homeServiceMinutes(db, service, { customerId, propertyId }) });
   } catch (err) { next(err); }
 });
 

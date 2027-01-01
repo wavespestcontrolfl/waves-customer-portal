@@ -32,7 +32,7 @@ const { partnerLabel, partnerOnCall } = require('./call-referral-partner');
 const { listHomePeople } = require('./home-people');
 const { staleAiRowSql, listOpenCommitments, quietCallSql, pagerRows } = require('./call-commitments');
 const { addressKey } = require('./property-lookup/lookup-cache');
-const { serviceDurationMinutes } = require('./service-library');
+const { homeServiceMinutes } = require('./scheduling/home-minutes');
 const { excludeRecruitingSmsLog, isRecruitingPhone } = require('../utils/recruiting-thread-scope');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { sourceEvidence } = require('./call-log-analytics');
@@ -248,11 +248,11 @@ function pickFiveBestSlots(rawSlots) {
   }));
 }
 
-// How long the picked service runs, and never under the one-hour arrival window.
-async function serviceMinutes(serviceId, conn = defaultDb) {
+// How long the picked service runs at this home, and never under the one-hour arrival window.
+async function serviceMinutes(serviceId, conn = defaultDb, home = {}) {
   const service = serviceId && await conn('services').where({ id: serviceId })
-    .first('service_key', 'default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'scheduling_duration_policy');
-  return Math.max(DEFAULT_JOB_MINUTES, serviceDurationMinutes(service || null));
+    .first('name', 'service_key', 'default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'scheduling_duration_policy');
+  return Math.max(DEFAULT_JOB_MINUTES, await homeServiceMinutes(conn, service, home));
 }
 
 // Where a home is on the map, or null.
