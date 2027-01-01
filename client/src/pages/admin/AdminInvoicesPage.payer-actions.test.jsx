@@ -243,6 +243,19 @@ describe("invoice row bar", () => {
       await waitFor(() => expect(screen.queryByText(/WPC-QA-001/)).not.toBeInTheDocument());
     });
 
+    it("asks before another customer's page closes an invoice that is not saved", async () => {
+      const asked = vi.spyOn(window, "confirm").mockReturnValue(false);
+      render(<MemoryRouter initialEntries={[THEIRS]}><Link to="/admin/invoices?customerId=someone-else">Next customer</Link><Link to={`${THEIRS}&status=paid`}>Same customer</Link><AdminInvoicesPage /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole("button", { name: "Invoice" }));
+      fireEvent.change(await screen.findByLabelText("Price ($)"), { target: { value: "45" } });
+      fireEvent.click(screen.getByText("Same customer"));
+      expect(asked).not.toHaveBeenCalled();
+      fireEvent.click(screen.getByText("Next customer"));
+      expect(asked).toHaveBeenCalledTimes(1);
+      expect(screen.getByLabelText("Price ($)")).toHaveValue(45);
+      asked.mockRestore();
+    });
+
     it("needs a customer: without one it opens Customers", async () => {
       render(<MemoryRouter initialEntries={["/admin/invoices"]}><Routes><Route path="/admin/invoices" element={<AdminInvoicesPage />} /><Route path="/admin/customers" element={<p>Customers page</p>} /></Routes></MemoryRouter>);
       expect(await screen.findByText("Customers page")).toBeInTheDocument();

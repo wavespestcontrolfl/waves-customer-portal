@@ -680,6 +680,47 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(await bells(3)).toHaveLength(2);
   });
 
+  test('a change cannot empty a bill, touch its tie to an estimate, or charge a home off the route', async () => {
+    const change = (invoice, body) => call('PUT', `/invoices/${invoice.id}`, body);
+    const kept = async (invoice) => { const { total, notes, line_items: lines } = await row('invoices', invoice.id); return { total, notes, lines }; };
+    const mine = await draft();
+    const tied = await draft({ notes: `Setup fee from accepted estimate #${randomUUID()}` });
+    const before = [await kept(mine), await kept(tied)];
+    for (const lines of [null, [], '[]', {}]) expect((await change(mine, { line_items: lines })).status).toBe(409);
+    expect((await change(mine, { notes: `accepted estimate #${randomUUID()}` })).status).toBe(409);
+    for (const notes of ['Changed', null]) expect((await change(tied, { notes })).status).toBe(409);
+    expect([await kept(mine), await kept(tied)]).toEqual(before);
+    expect((await change(tied, { notes: tied.notes, due_date: '2030-01-05' })).status).toBe(200);
+
+    // A bill the office made for a home they do not visit: that line stays, and is neither changed nor used for another charge.
+    const [, other] = await db('customer_properties').insert([
+      { customer_id: mine.customer_id, label: 'Main', is_primary: true, active: true, address_line1: '1 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
+      { customer_id: mine.customer_id, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
+    ]).returning('id');
+    const away = { ...LINE, property_id: other.id };
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([away]) });
+    const extra = { ...LINE, client_id: 'li_2', description: 'Ant treatment', quantity: 1, amount: 45 };
+    for (const lines of [[away, { ...extra, property_id: other.id }], [away, away], [{ ...away, unit_price: 60, amount: 120 }]]) expect((await change(mine, { line_items: lines })).status).toBe(409);
+    expect((await change(mine, { line_items: [away, extra] })).status).toBe(200);
+    expect((await row('invoices', mine.id)).total).toBe('135.00');
+    // Changed by the office since it was judged.
+    const late = await draft();
+    const invoices = require('../services/invoice');
+    const update = invoices.update;
+    const spy = jest.spyOn(invoices, 'update').mockImplementationOnce(async (...args) => { await db('invoices').where({ id: late.id }).update({ notes: 'From the office', updated_at: new Date() }); return update.apply(invoices, args); });
+    expect((await change(late, { notes: 'Changed' })).status).toBe(409);
+    spy.mockRestore();
+    expect((await row('invoices', late.id)).notes).toBe('From the office');
+  });
+
+  test('a business\'s bill carries its tax to the form, and one on a payment plan is not offered for editing', async () => {
+    const mine = await draft({ tax_rate: 0.07, tax_amount: 6.3, total: 96.3 }, { property_type: 'commercial' });
+    const copies = async () => [(await call('GET', `/invoices/${mine.id}?full=1`)).body, (await call('GET', `/invoices?customerId=${mine.customer_id}`)).body.invoices[0]];
+    for (const copy of await copies()) expect(copy).toMatchObject({ property_type: 'commercial', tax_rate: '0.0700', can_edit: true });
+    await db('payment_plans').insert({ customer_id: mine.customer_id, invoice_id: mine.id, total_balance: 96.3, payment_amount: 30, payment_frequency: 'monthly', plan_start_date: etDateString(), next_payment_date: etDateString(), status: 'active' });
+    for (const copy of await copies()) expect(copy.can_edit).toBe(false);
+  });
+
   test('a send set for later: their invoice, with something left to pay, and no review request', async () => {
     const mine = await draft();
     const schedule = (invoice, body = {}) => call('POST', `/invoices/${invoice.id}/schedule-send`, { scheduledFor: tomorrow(), ...body });

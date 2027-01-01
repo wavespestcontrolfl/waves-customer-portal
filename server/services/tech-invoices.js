@@ -23,7 +23,7 @@ const INVOICE_KEYS = [
   'id', 'customer_id', 'invoice_number', 'title', 'status', 'total', 'credit_applied', 'amount_paid', 'service_date', 'due_date',
   'created_at', 'updated_at', 'archived_at', 'sent_at', 'sms_sent_at', 'email_sent_at', 'viewed_at', 'view_count', 'last_reminder_at',
   'sms_reminder_count', 'scheduled_send_at', 'scheduled_send_attempts', 'paid_at', 'payment_method', 'card_brand', 'card_last_four',
-  'receipt_sent_at', 'annual_prepay_status', 'annual_prepay_term_end', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file',
+  'receipt_sent_at', 'tax_rate', 'annual_prepay_status', 'annual_prepay_term_end', 'first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file', 'property_type',
 ];
 // What the page's form reads and sends back for a line. The server keeps the last two itself, so a technician is not sent them; a
 // line with anything else on it cannot be saved without losing it, so that invoice is the office's to edit.
@@ -41,7 +41,7 @@ const canEdit = (invoice) => EDITABLE.includes(invoice.status) && !invoice.strip
 function techInvoice(invoice, payerBilled, readOnly) {
   const { customer, active_payment_plan: plan, scheduled_send_error: sendError } = invoice;
   return {
-    ...pick(customer, ['first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file']),
+    ...pick(customer, ['first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file', 'property_type']),
     ...pick(invoice, INVOICE_KEYS),
     // How a third party paid is not theirs to see, as on the customer's page.
     ...(payerBilled ? { payment_method: null, card_brand: null, card_last_four: null } : {}),
@@ -50,8 +50,9 @@ function techInvoice(invoice, payerBilled, readOnly) {
     // Billed to a third party, or not known: yes or no, never who.
     payer_billed: payerBilled,
     read_only: readOnly,
-    can_edit: canEdit(invoice),
-    // What the customer reads on the bill and in its email. The note that ties a bill to its estimate is not for them.
+    can_edit: !plan && canEdit(invoice),
+    // What the customer reads on the bill and in its email: invoices.notes is printed on both, it is no private note. The one that
+    // ties a bill to its estimate is a record for our own code, so neither of them is shown it.
     notes: customerVisibleInvoiceNotes(invoice.notes), email_message: invoice.email_message,
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),
@@ -249,13 +250,32 @@ function answerSaved(req, res, { what, did }) {
   };
 }
 
-// A line may name a home the technician may see (their customer's main one, or one on their route), or the one it already names.
-async function refuseOtherHomes(req, customerId, lines, stored = []) {
-  const named = lines.map((line) => line.property_id).filter((id) => id && !stored.some((line) => line.property_id === id));
-  if (!named.length) return;
-  const homes = await require('./customers/tech-customer-home').homesOnRoute(req, customerId, await db('customer_properties').where({ customer_id: customerId, active: true }));
-  if (!named.every((id) => homes.some((home) => home.id === id))) throw refused('That home is not on your route. Ask the office.');
+// The form's lines, each with only the form's fields.
+function formLines(value) {
+  const lines = linesOf(value);
+  if (!Array.isArray(lines) || !lines.length) throw refused('An invoice needs at least one line.');
+  return lines.map((line) => pick(line, LINE_KEYS));
 }
+
+// A line may name a home the technician may see: their customer's main one, or one on their route. One already on the bill for
+// another home stays as it is; it cannot be changed, and its home cannot be put on another line. Asked inside the save.
+const sameLine = (a) => (b) => a.property_id === b.property_id && a.description === b.description
+  && Number(a.quantity) === Number(b.quantity) && Number(a.unit_price) === Number(b.unit_price);
+async function refuseOtherHomes(trx, req, customerId, lines, stored = []) {
+  const kept = [...stored];
+  const named = lines.filter((line) => {
+    const at = line.property_id ? kept.findIndex(sameLine(line)) : 0;
+    if (line.property_id && at >= 0) kept.splice(at, 1);
+    return at < 0;
+  });
+  if (!named.length) return;
+  const homes = await require('./customers/tech-customer-home').homesOnRoute(req, customerId, await trx('customer_properties').where({ customer_id: customerId, active: true }), trx, { lock: true });
+  if (!named.every((line) => homes.some((home) => home.id === line.property_id))) throw refused('That home is not on your route. Ask the office.');
+}
+
+// A note that names an accepted estimate says its charges are on this bill: only our own code and the office write or change one.
+const namesEstimate = (notes) => Boolean(require('./setup-fee-alert-reconcile').acceptedEstimateIdFromNotes(notes));
+const ESTIMATE_NOTE = 'That note ties this bill to an estimate. Ask the office to change it.';
 
 async function techInvoiceCreate(req, res, next) {
   try {
@@ -263,11 +283,13 @@ async function techInvoiceCreate(req, res, next) {
     if (!tech) return next();
     const { customerId, serviceRecordId, notes } = req.body;
     if (serviceRecordId && !await db('service_records').where({ id: serviceRecordId, customer_id: customerId }).first('id')) return res.status(404).json({ error: 'Not found' });
-    // That note says an estimate's charges are on this bill.
-    if (require('./setup-fee-alert-reconcile').acceptedEstimateIdFromNotes(notes)) throw refused('That note is for the office\'s own bills. Take it out.');
-    req.body = { ...pick(req.body, CREATE_BODY), lineItems: linesOf(req.body.lineItems).map((line) => pick(line, LINE_KEYS)) };
-    await refuseOtherHomes(req, customerId, req.body.lineItems);
-    req.techHold = (trx, { id }) => holdTheirs(trx, tech, id, 'create');
+    if (namesEstimate(notes)) throw refused(ESTIMATE_NOTE);
+    const lineItems = formLines(req.body.lineItems);
+    req.body = { ...pick(req.body, CREATE_BODY), lineItems };
+    req.techHold = async (trx, { id }) => {
+      await holdTheirs(trx, tech, id, 'create');
+      await refuseOtherHomes(trx, req, customerId, lineItems);
+    };
     answerSaved(req, res, { what: 'created invoice', did: () => 'created it' });
     return next();
   } catch (err) { return next(err); }
@@ -281,13 +303,16 @@ async function techInvoiceEdit(req, res, next) {
     req.body = pick(req.body, EDIT_BODY);
     const stored = await invoiceRow(id);
     if (isAcceptMintNote(stored.notes)) delete req.body.notes;
-    if (req.body.line_items) {
-      req.body.line_items = linesOf(req.body.line_items).map((line) => pick(line, LINE_KEYS));
-      await refuseOtherHomes(req, stored.customer_id, req.body.line_items, linesOf(stored.line_items));
-    }
+    const { notes = stored.notes } = req.body;
+    if (notes !== stored.notes && [notes, stored.notes].some(namesEstimate)) throw refused(ESTIMATE_NOTE);
+    if (req.body.line_items !== undefined) req.body.line_items = formLines(req.body.line_items);
     req.techHold = async (trx) => {
       await holdTheirs(trx, tech, id, 'edit');
-      if (!canEdit(await invoiceRow(id, trx))) throw refused('This invoice is the office\'s to edit.');
+      const now = await invoiceRow(id, trx);
+      // What was judged above is what is being changed.
+      if (now.updated_at.getTime() !== stored.updated_at.getTime()) throw refused('This invoice changed. Open it again.');
+      if (!canEdit(now)) throw refused('This invoice is the office\'s to edit.');
+      await refuseOtherHomes(trx, req, stored.customer_id, req.body.line_items || [], linesOf(stored.line_items));
     };
     answerSaved(req, res, { what: 'changed invoice', did: () => 'changed it' });
     return next();
@@ -301,6 +326,8 @@ const techInvoiceSchedule = (req, res, next) => {
   return next();
 };
 // The schedule itself, on the locked invoice. It is not theirs when nothing would be left to ask for, as with a send.
+// When its time comes it is the business's send, like one the office set: the sender checks again who pays, a dispute, a hold and
+// what is still owed, and it goes out whoever the customer's technician is by then. The admins heard of it when it was set.
 const scheduleTheirs = (req, update) => onTheirInvoice(req, 'schedule', async (trx) => {
   const refusal = trx && await refuseSend(trx, billingTech(req), await invoiceRow(req.params.id, trx));
   if (refusal) throw refused(refusal);

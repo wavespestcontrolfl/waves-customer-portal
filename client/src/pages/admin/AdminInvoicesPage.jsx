@@ -1209,8 +1209,10 @@ function AdminInvoicesPage({ office, sections }) {
   };
   useEffect(() => () => clearTimeout(toastTimerRef.current), []);
   const [newFor, openNew] = useNewInvoice({ office, showToast, open: () => setTab("create") });
-  // Another URL of this page keeps the form mounted, so only leaving the page asks.
-  useUnsavedLeaveGuard(builderDirty, DISCARD_WORK, { samePageKeepsWork: true });
+  // Another URL of this page keeps the form mounted, so only leaving the page asks. A technician's page is one customer's: another
+  // customer's URL closes the form.
+  const customerId = useSearchParams()[0].get("customerId");
+  useUnsavedLeaveGuard(builderDirty, DISCARD_WORK, { samePageKeepsWork: office || ((url) => url.searchParams.get("customerId") === customerId) });
   return (
     <PageSwipe sections={sections.map(({ key }) => key)} active={section} onSelect={setSection} disabled={tab !== "list"} className="min-h-[calc(100%-5rem)]">
     <UiSurface

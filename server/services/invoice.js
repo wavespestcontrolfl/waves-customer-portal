@@ -11310,6 +11310,7 @@ const InvoiceService = {
         "phone",
         "email",
         "waveguard_tier",
+        "property_type", // the edit form taxes a business, as on the list
         // Saved-card state rides along so a deep-linked invoice row keeps
         // its card badge and Charge-card action (Codex PR #3476 r20 P2).
         // customers has NO card_on_file column — it is the default
