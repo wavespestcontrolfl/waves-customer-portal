@@ -6,6 +6,8 @@
  * GATE_TERMITE_SARASOTA_WALLS (owner 2026-12-28).
  *
  * The same drawing gives the first floor's size (`enriched.firstFloor`, owner 2027-01-01, GATE_COUNTY_FIRST_FLOOR; county-first-floor.js).
+ * Beside it, `firstFloor.underRoofSqFt` is the county's own ground area with the garage and covered porches, for pest prices
+ * (owner 2027-01-01, GATE_PEST_GARAGE_PORCH). It comes with the parcel: no drawing, no request.
  *
  * Free sources only: the county's drawing and one roof outline per home, both kept on the cached lookup row by
  * parcel. A measurement that outlasts its caller's deadline still finishes, for the home's next lookup.
@@ -243,7 +245,7 @@ function floorStamp(home, walls, { enriched }) {
   // The slab, attic and perimeter prefills were worked out from the even split; they stand on the same floor.
   const split = positive(enriched.estimatedSlabSqFt);
   return {
-    firstFloor: { sqFt, livingSqFt, stories: positive(enriched.stories) || 1 },
+    firstFloor: { ...enriched.firstFloor, sqFt, livingSqFt, stories: positive(enriched.stories) || 1 },
     ...(split ? {
       estimatedSlabSqFt: sqFt, estimatedAtticSqFt: sqFt,
       estimatedPerimeterLF: Math.round(enriched.estimatedPerimeterLF * Math.sqrt(sqFt / split)),
@@ -251,23 +253,46 @@ function floorStamp(home, walls, { enriched }) {
   };
 }
 
+// Manatee gives the first floor under roof. Sarasota gives every floor together, so only a home its record says has one floor counts.
+function groundUnderRoofSqFt(home, { propertyRecord: record, enriched }) {
+  if (home.county === 'Manatee') return home.firstFloorUnderRoofSqFt;
+  const { storiesSourceForPricing } = require('../estimator-engine/draft-builder');
+  const oneFloor = Number(enriched.stories) === 1 && enriched.storiesSource !== 'default'
+    && storiesSourceForPricing({ stories: enriched.stories, storiesEvidence: record._storiesEvidence || null }) === 'lookup';
+  return oneFloor ? positive(record._parcel.groundAreaSqft) : null;
+}
+
+// The result with the garage and covered porches on its profile, or the result as it was.
+function withUnderRoof(home, result) {
+  const underRoofSqFt = groundUnderRoofSqFt(home, result);
+  if (!underRoofSqFt) return result;
+  const { enriched } = result;
+  const firstFloor = { livingSqFt: positive(enriched.homeSqFt), stories: positive(enriched.stories) || 1, underRoofSqFt };
+  return { ...result, enriched: { ...enriched, firstFloor } };
+}
+
 // What this caller declared, with the gates as they are now.
 function wantedFrom(options, home, result) {
+  const gates = require('../../config/feature-gates');
+  // A home sized from anything but the county's living area keeps the split: the county's sizes add up to another home.
+  const countySized = options.countyFirstFloor === true
+    && Math.abs(Number(result.enriched.homeSqFt) - home.livingSqFt) <= home.livingSqFt * 0.02;
   return {
-    // A home sized from anything but the county's living area keeps the split: the drawing adds up to another size.
-    wantsFloor: options.countyFirstFloor === true && require('../../config/feature-gates').countyFirstFloorLive()
-      && Math.abs(Number(result.enriched.homeSqFt) - home.livingSqFt) <= home.livingSqFt * 0.02,
+    wantsFloor: countySized && gates.countyFirstFloorLive(),
+    wantsRoof: countySized && gates.pestGaragePorchLive(),
     wantsBait: options.termiteBaitWalls === true && COUNTIES[home.county].canQuote(result),
   };
 }
 
 /** The lookup result with the stamps its caller declared on its profile, or the result untouched. Never throws. `deadline`: epoch ms, or null for no limit. */
-async function withCountyDrawing(address, result, options = {}, deadline = null) {
+async function withCountyDrawing(address, lookup, options = {}, deadline = null) {
+  let result = lookup;
   if (options.termiteBaitWalls !== true && options.countyFirstFloor !== true) return result;
   try {
     const home = eligibleHome(address, result || {});
     if (!home) return result;
-    const { wantsFloor, wantsBait } = wantedFrom(options, home, result);
+    const { wantsFloor, wantsBait, wantsRoof } = wantedFrom(options, home, result);
+    if (wantsRoof) result = withUnderRoof(home, result); // before the drawing: a county that is down never costs it
     if (!wantsBait && !wantsFloor) return result;
     const walls = await readOrMeasure(address, result, home, { options, wantsBait, wantsFloor }, deadline);
     if (!walls) return result;
