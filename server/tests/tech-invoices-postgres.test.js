@@ -622,6 +622,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     for (const customerIds of [theirs.customer_id, [customerId], undefined]) expect((await call('POST', '/invoices', newBill(customerIds))).status).toBe(404);
     expect((await call('POST', '/invoices', newBill(customerId, { notes: `accepted estimate #${randomUUID()}` }))).status).toBe(409);
     expect((await call('POST', '/invoices', newBill(customerId, { notes: 'x Auto-generated from accepted estimate #x' }))).status).toBe(409);
+    for (const lineItems of [[{ ...LINE, unit_price: 0.001, amount: 0 }], [LINE, { ...LINE, client_id: 'li_3', unit_price: -45, amount: -90 }]]) expect((await call('POST', '/invoices', newBill(customerId, { lineItems }))).status).toBe(409);
     const homes = await db('customer_properties').insert([
       { customer_id: customerId, label: 'Main', is_primary: true, active: true, address_line1: '1 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
       { customer_id: customerId, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
