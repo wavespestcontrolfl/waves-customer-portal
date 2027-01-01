@@ -83,7 +83,7 @@ describe('rodent trapping short form', () => {
   test('a first visit asks only for the traps, and the record is one the server accepts', async () => {
     const { body } = await open({ maps: NO_MAP });
     for (const gone of ['Traps', 'Which rodent?', 'How active?']) expect(screen.queryByRole('heading', { name: gone })).toBeNull();
-    for (const gone of ['Customer declined', 'Add Anything else photo']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
+    for (const gone of ['Completed', 'Inspection only', 'Customer declined', 'Add Anything else photo']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
     expect(page()).toContain('Signs or way in');
     note('Roof rat droppings in the attic. Reset the garage door. Set traps in the attic. Recommend sealing the roof gap.');
     expect(footer().disabled).toBe(true);
@@ -214,33 +214,11 @@ describe('Victor traps and inventory', () => {
     expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check' });
   });
 
-  test('a setup sends its count on the record only, and an inspection only has no box', async () => {
+  test('a setup sends its count on the record only', async () => {
     const { body } = await open({ maps: NO_MAP });
     type('Traps set', '8');
-    tap('Inspection only');
-    expect(screen.queryByRole('button', { name: 'One less trap' })).toBeNull();
-    tap('Completed');
     await finish();
     expect(body()).not.toHaveProperty('trapsUsed');
     expect(values(body())).toMatchObject({ trap_visit_type: 'Initial setup', traps_checked: '8' });
   });
-});
-
-test('Inspection only needs no photo, sets no traps, and sends just the traps tapped', async () => {
-  const { body } = await open({ maps: [mapWith(1, 2, 3)] });
-  tap('Inspection only');
-  expect(page()).toContain('0 of 3 traps checked');
-  tap('Trap 2');
-  expect(page()).toContain('1 of 3 traps checked');
-  await finish();
-  expect(body()).toMatchObject({ visitOutcome: 'inspection_only', termiteStations: [{ id: 't2', status: 'ok', touched: true }] });
-  expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check', traps_checked: '1' });
-});
-
-test('Inspection only on a first visit is not a setup', async () => {
-  const { body } = await open({ maps: [mapWith()] });
-  tap('Inspection only');
-  await finish();
-  expect(values(body())).toEqual({ species: 'Unknown', trap_visit_type: 'Follow-up check' });
-  expect(accepted(values(body()))).toEqual({ ok: true, errors: [], missing: [] });
 });
