@@ -1868,7 +1868,7 @@ function readOfficeToldFields(req, rows) {
 }
 async function attachOfficeToldFields(req, rows, reading = null) {
   try {
-    if (!Array.isArray(rows) || !rows.length || !officeToldFieldsWanted(req)) return;
+    if (!Array.isArray(rows) || !rows.length) return;
     const technician = isTechnicianRequest(req);
     const fields = await (reading || readOfficeToldFields(req, rows));
     const guard = !technician && require('../config/feature-gates').saveTimePromiseGuardLive?.() === true ? { saveTimePromiseGuard: true } : {};
