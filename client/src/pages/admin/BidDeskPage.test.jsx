@@ -482,7 +482,7 @@ it("quotes the line a due date was read from only while the date needs a check",
     route({ "GET /admin/bid-desk/": () => reply({ bids: [row] }), "GET /admin/bid-desk/b1": () => reply({ bid: row, emails: [] }) });
     renderPage("/?bid=b1");
     await screen.findByText("Due:");
-    expect(screen.queryAllByText("Read from the email:")).toHaveLength(shown ? 1 : 0);
+    expect(screen.queryAllByText("Read from the bid:")).toHaveLength(shown ? 1 : 0);
     cleanup();
   }
 });

@@ -10,6 +10,8 @@
  * a run (Chrome closed, signed out, another order in the way) is tried again after 1, 5, 15, then 60 minutes. A test run or
  * a stopped order is back in the cart, so it is not waiting and never starts another run.
  *
+ * The same run reads our orders on the SiteOne account when it is time to (siteone-account-orders.js says when), so it starts for that too.
+ *
  * Each minute it also stamps job_health (`siteone-mac-listener`), which the office's cart reads to say the Mac is not
  * running. Any database trouble ends the process, and the Mac's LaunchAgent (KeepAlive) starts it again.
  *
@@ -85,7 +87,10 @@ async function main(argv = process.argv.slice(2)) {
   const { waitingQuotes } = require('../services/procurement/cart-quote');
   const { answeredTaps } = require('../services/procurement/tech-auto-buy');
   const { answeredQuickOrders } = require('../services/procurement/quick-order');
-  const waiting = async () => [...await waitingCartOrders(db), ...(await waitingQuotes(db)).map(({ quote }) => quote.id), ...(await answeredTaps(db)).map(({ rows }) => `answered:${rows[0].id}`), ...(await answeredQuickOrders(db)).map(({ row }) => `answered:${row.id}`)];
+  const { orderReadDue } = require('../services/procurement/siteone-account-orders');
+  // Never stops the listener: orders do not depend on it.
+  const toRead = () => orderReadDue({ conn: db }).then((why) => (why ? [`read:${why}`] : []), (err) => { console.error(`siteone-mac-listener: orders to read not known: ${err.message}`); return []; });
+  const waiting = async () => [...await toRead(), ...await waitingCartOrders(db), ...(await waitingQuotes(db)).map(({ quote }) => quote.id), ...(await answeredTaps(db)).map(({ rows }) => `answered:${rows[0].id}`), ...(await answeredQuickOrders(db)).map(({ row }) => `answered:${row.id}`)];
   const stop = (err) => { console.error(`siteone-mac-listener stopped: ${err.message}`); process.exit(1); };
   const listener = createListener({ waiting, runOnce: () => runCommand(command) });
   const check = () => listener.check().catch(stop);

@@ -6,8 +6,8 @@
  *
  * It leaves a commercial draft quote linked to the bid, with no totals and requiresCustomQuote, so it cannot be sent. Every
  * line waits for review, so "Generate from estimate" gives a rough number at most and a person types the price. Each site
- * has its own lines, and one-time work has its own. Nothing the model wrote goes into a field a customer can see, except
- * who, where and the name of one-time work, which staff check like any typed ones.
+ * has its own lines, and one-time work has its own: the agency's own price lines when it has a price form for that work.
+ * Nothing the model wrote goes into a field a customer can see, except who, where, the name of one-time work and the agency's price lines, which staff check like any typed ones.
  */
 const crypto = require('crypto');
 const { endOfETDayAfterDays } = require('../../utils/datetime-et');
@@ -85,19 +85,24 @@ function estimateRow(bid, scope, rows) {
   const sites = sitesOf(scope);
   const only = sites.length === 1 ? sites[0] : {};
   const oneTime = scope.one_time || [];
-  const byHand = [...oneTime.slice(MAX_ONE_TIME).map(workLabel), ...scope.other_work];
+  // The agency prices one-time work its own way, so its lines stand in for ours and the work they cover is a staff note.
+  const form = scope.price_form || [];
+  const byHand = form.length ? scope.other_work : [...oneTime.slice(MAX_ONE_TIME).map(workLabel), ...scope.other_work];
   return {
     estimate_data: JSON.stringify({
       requiresCustomQuote: true, // the send gate refuses until a person prices and saves the proposal
       bidRequest: {
         bidId: bid.id, readAt: new Date().toISOString(),
-        oneTime: oneTime.slice(0, MAX_ONE_TIME).map((line) => ({ family: line.family, label: workLabel(line) })),
+        formLines: form, ...(sites.length > 1 ? { formSite: 'One-time work' } : {}),
+        oneTime: form.length ? [] : oneTime.slice(0, MAX_ONE_TIME).map((line) => ({ family: line.family, label: workLabel(line) })),
       },
       result: { recurring: { services: rows } },
       commercialProspect: {
+        bidId: bid.id, // the builder fills the lines in when it opens a quote that has it
         propertyProfile: { units: positive(only.homes), buildings: positive(only.buildings), footprintSqft: positive(only.building_sqft) },
         openQuestions: [
           ...(rows.some((row) => /_bait$/.test(row.service)) ? ['Station setup is a separate one-time price. Add it to the proposal.'] : []),
+          ...(form.length && oneTime.length ? [`One-time work asked for. Check that the agency’s price lines cover it: ${oneTime.map(workLabel).join('; ')}.`] : []),
           ...(byHand.length ? [`Also asked for. Add it by hand: ${byHand.join('; ')}.`] : []),
           ...(scope.not_our_work.length ? [`They also ask for work we do not do: ${scope.not_our_work.join(', ')}.`] : []),
         ],
@@ -115,7 +120,7 @@ function estimateRow(bid, scope, rows) {
 
 /** Starts the bid's quote from a saved read. Null when the bid is decided, already has one, or asks for none of our work. */
 async function startQuote(conn, bidId, scope) {
-  if (!scope || !(scope.one_time?.length || sitesOf(scope).some((site) => site.services.length))) return null;
+  if (!scope || !(scope.one_time?.length || scope.price_form?.length || sitesOf(scope).some((site) => site.services.length))) return null;
   return conn.transaction(async (trx) => {
     const bid = await trx('bid_opportunities').where({ id: bidId }).forUpdate().first();
     if (!bid || !OPEN.includes(bid.status) || bid.estimate_id) return null;
