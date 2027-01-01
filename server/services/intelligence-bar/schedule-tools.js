@@ -2414,7 +2414,8 @@ async function resolveVisitLength(serviceName, statedMinutes, { customer_id, add
   const choice = (row) => ({ name: row.name, duration_minutes: serviceDurationMinutes(row, 60) });
   if (matches.length === 1) {
     const { name, service_key } = matches[0];
-    return { service: { name, service_key }, serviceType: name, durationMinutes: await require('../scheduling/home-minutes').homeServiceMinutes(db, matches[0], { customerId: address || lat ? null : customer_id }), durationSource: 'catalog' };
+    const [durationMinutes] = await require('../scheduling/home-minutes').homeServiceMinutes(db, matches, { customerId: address || lat ? null : customer_id });
+    return { service: { name, service_key }, serviceType: name, durationMinutes, durationSource: 'catalog' };
   }
   if (!matches.length) {
     return { error: `No active catalog service matches "${serviceName}". Ask the operator which service, or pass duration_minutes they state.`, code: 'service_not_found' };

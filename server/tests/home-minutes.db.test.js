@@ -27,7 +27,7 @@ describePg('minutes at the home being booked (PostgreSQL)', () => {
   const stations = (count) => trx('termite_stations').insert(Array.from({ length: count }, (_, i) => ({
     customer_id: customerId, station_number: 100 + i, program: 'termite', geometry_image: '{}', created_at: '2020-01-01',
   })));
-  const at = (home, service = check) => homeServiceMinutes(trx, service, home);
+  const at = async (home, service = check) => (await homeServiceMinutes(trx, [service], home))[0];
 
   test('no count for the home keeps the length in Services', async () => {
     expect(await at({ customerId, propertyId: main })).toBe(60);
@@ -44,6 +44,17 @@ describePg('minutes at the home being booked (PostgreSQL)', () => {
     expect(await at({ customerId })).toBe(80);
     expect(await at({ customerId, propertyId: rental })).toBe(75);
     expect(await at({ customerId: randomUUID(), propertyId: main })).toBe(60);
+  });
+
+  test('several services at one home are answered together, and the home is read once', async () => {
+    const reads = [];
+    const note = ({ sql }) => reads.push(sql);
+    trx.on('query', note);
+    const pest = { name: 'Quarterly Pest Control Service', default_duration_minutes: 45 };
+    const yearly = { ...check, name: 'Annual Termite Active Bait Station Service' };
+    expect(await homeServiceMinutes(trx, [check, pest, yearly], { customerId, propertyId: main })).toEqual([80, 45, 80]);
+    trx.off('query', note);
+    expect(reads.filter((sql) => sql.includes('"termite_stations"'))).toHaveLength(1);
   });
 
   test('a small home keeps the hour, and no other service changes', async () => {

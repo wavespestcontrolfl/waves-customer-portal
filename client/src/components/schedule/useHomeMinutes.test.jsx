@@ -1,38 +1,54 @@
 // @vitest-environment jsdom
 import { useState } from 'react';
 import { afterEach, expect, it, vi } from 'vitest';
-import { cleanup, renderHook, waitFor } from '@testing-library/react';
+import { act, cleanup, renderHook, waitFor } from '@testing-library/react';
 import { useHomeMinutes } from './useHomeMinutes';
 
 const CHECK = { id: 'svc-t', name: 'Termite Bait Station Service', duration: 60 };
-const PEST = { id: 'svc-p', name: 'Quarterly Pest Control', duration: 30 };
+const YEARLY = { id: 'svc-y', name: 'Annual Termite Active Bait Station Service', duration: 60 };
+const TRENCH = { id: 'svc-r', name: 'Termite Trenching Service', duration: 270 };
+const SETUP = { id: 'svc-s', name: 'Termite Bait Station Installation', duration: 90 };
 const QUOTED = { ...CHECK, sourceEstimateId: 'est-1', duration: 120 };
 
 afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
-function book(lines, home, answer = (url) => ({ minutes: url.includes('propertyId=big') ? 80 : 60 })) {
+function book(lines, home, ok = true) {
   const asked = [];
-  vi.stubGlobal('fetch', vi.fn(async (url) => { asked.push(String(url)); return { ok: answer(url) !== null, status: 200, json: async () => answer(url) }; }));
+  vi.stubGlobal('fetch', vi.fn(async (url) => {
+    const query = new URL(String(url), 'http://x').searchParams;
+    asked.push(query.get('ids'));
+    const length = query.get('propertyId') === 'big' ? 80 : 60;
+    return { ok, status: 200, json: async () => ({ minutes: Object.fromEntries(query.get('ids').split(',').map((id) => [id, length])) }) };
+  }));
   const view = renderHook(({ customerId, propertyId }) => {
     const [services, setServices] = useState(lines);
     useHomeMinutes(services, setServices, customerId && { id: customerId }, propertyId && { id: propertyId });
-    return services.map((line) => line.duration);
+    return { lengths: services.map((line) => line.duration), add: (line) => setServices((all) => [...all, line]) };
   }, { initialProps: home });
   return { asked, view };
 }
 
-it('a termite check takes the minutes of the home, and again at the next home', async () => {
-  const { asked, view } = book([CHECK, PEST, QUOTED], { customerId: 'c1', propertyId: 'big' });
-  await waitFor(() => expect(view.result.current).toEqual([80, 30, 120]));
-  expect(asked).toHaveLength(1);
+it('asks once for every termite check, leaves the rest, and asks again at the next home', async () => {
+  const { asked, view } = book([CHECK, YEARLY, TRENCH, SETUP, QUOTED], { customerId: 'c1', propertyId: 'big' });
+  await waitFor(() => expect(view.result.current.lengths).toEqual([80, 80, 270, 90, 120]));
+  expect(asked).toEqual(['svc-t,svc-y']);
   view.rerender({ customerId: 'c1', propertyId: 'small' });
-  await waitFor(() => expect(view.result.current).toEqual([60, 30, 120]));
+  await waitFor(() => expect(view.result.current.lengths).toEqual([60, 60, 270, 90, 120]));
+  expect(asked).toHaveLength(2);
 });
 
-it('asks nothing with no customer or no termite check, and keeps the length when the answer fails', async () => {
+it('a check added later does not ask again for the first', async () => {
+  const { asked, view } = book([CHECK], { customerId: 'c1', propertyId: 'big' });
+  await waitFor(() => expect(view.result.current.lengths).toEqual([80]));
+  act(() => view.result.current.add(YEARLY));
+  await waitFor(() => expect(view.result.current.lengths).toEqual([80, 80]));
+  expect(asked).toEqual(['svc-t', 'svc-y']);
+});
+
+it('asks nothing with no customer or no check, and keeps the length when the answer fails', async () => {
   expect(book([CHECK], {}).asked).toEqual([]);
-  expect(book([PEST, QUOTED], { customerId: 'c1' }).asked).toEqual([]);
-  const { asked, view } = book([CHECK], { customerId: 'c1' }, () => null);
+  expect(book([TRENCH, SETUP, QUOTED], { customerId: 'c1' }).asked).toEqual([]);
+  const { asked, view } = book([CHECK], { customerId: 'c1' }, false);
   await waitFor(() => expect(asked).toHaveLength(1));
-  expect(view.result.current).toEqual([60]);
+  expect(view.result.current.lengths).toEqual([60]);
 });

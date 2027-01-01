@@ -175,6 +175,7 @@ const ALSO = {
   // The last blanks (owner 2026-12-26). The two LESCO jugs show their own printed label: SiteOne's photos are of another jug and a tote.
   'lesco-chelated-am': ['lesco chelated am micros turf ornamental liquid micronutrient'],
   'kobalt-trenching-spade': ['shovel blue handle orange blade'],
+  'anvil-post-hole-digger': ['anvil 47 in post hole digger'],
   'sskzchh-trailer-ladder-rack': ['sskzchh trailer ladder rack steel side mount pair 400 lb'],
   // Its Amazon listing in Inventory is this jug (owner 2026-12-26).
   'southern-ag-chelated-liquid-iron': ['chelated liquid iron brand tbd'],

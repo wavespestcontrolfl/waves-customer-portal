@@ -1,24 +1,24 @@
 import { useEffect } from 'react';
 import { adminFetch } from '../../lib/adminFetch';
 
-// Only a termite station check's length depends on the home; the server decides the minutes.
-const needsHome = (line) => line.id && !line.sourceEstimateId && /termite/i.test(line.name || '');
+// The termite station checks (isTermiteCheck on the server, which decides the minutes). No other length depends on the home.
+const CHECK = /^(?!.*(?:cartridge|install|set-?up)).*termite.*(?:bait|station|monitor)/i;
 
 // A termite check picked from the catalog takes the length of the home it is booked at, and again when the home changes.
 export function useHomeMinutes(services, setServices, customer, property) {
   const customerId = customer?.id;
-  const propertyId = property?.id;
-  const ids = [...new Set(services.filter(needsHome).map((line) => line.id))].join(',');
+  const home = new URLSearchParams({ customerId, ...(property && { propertyId: property.id }) }).toString();
+  const waits = (line) => line.id && !line.sourceEstimateId && CHECK.test(line.name || '') && line.minutesAt !== home;
+  const ids = [...new Set(services.filter(waits).map((line) => line.id))].join(',');
   useEffect(() => {
     if (!customerId || !ids) return undefined;
     let live = true;
-    const home = new URLSearchParams({ customerId, ...(propertyId && { propertyId }) });
-    ids.split(',').forEach(async (id) => {
-      const res = await adminFetch(`/admin/services/${id}/minutes?${home}`).catch(() => null);
+    (async () => {
+      const res = await adminFetch(`/admin/services/minutes?ids=${ids}&${home}`).catch(() => null);
       const { minutes } = res?.ok ? await res.json() : {};
-      if (!live || !minutes) return; // it keeps the length in Services
-      setServices((lines) => lines.map((line) => (line.id === id && needsHome(line) ? { ...line, duration: minutes } : line)));
-    });
+      if (!live || !minutes) return; // they keep the length in Services
+      setServices((lines) => lines.map((line) => (waits(line) && minutes[line.id] ? { ...line, duration: minutes[line.id], minutesAt: home } : line)));
+    })();
     return () => { live = false; };
-  }, [ids, customerId, propertyId, setServices]);
+  }, [ids, customerId, home, setServices]);
 }

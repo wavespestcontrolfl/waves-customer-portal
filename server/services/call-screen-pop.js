@@ -252,7 +252,7 @@ function pickFiveBestSlots(rawSlots) {
 async function serviceMinutes(serviceId, conn = defaultDb, home = {}) {
   const service = serviceId && await conn('services').where({ id: serviceId })
     .first('name', 'service_key', 'default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'scheduling_duration_policy');
-  return Math.max(DEFAULT_JOB_MINUTES, await homeServiceMinutes(conn, service, home));
+  return Math.max(DEFAULT_JOB_MINUTES, ...await homeServiceMinutes(conn, [service], home));
 }
 
 // Where a home is on the map, or null.

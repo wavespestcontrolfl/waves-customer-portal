@@ -91,14 +91,15 @@ router.get('/packages', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET /:id/minutes?customerId=&propertyId= — how long it runs at that home
-router.get('/:id/minutes', async (req, res, next) => {
+// GET /minutes?ids=&customerId=&propertyId= — how long each runs at that home, by id
+router.get('/minutes', async (req, res, next) => {
   try {
     const { customerId, propertyId } = req.query;
-    if ([req.params.id, customerId, propertyId].some((id) => id !== undefined && !UUID_RE.test(String(id)))) return res.status(400).json({ error: 'id, customerId and propertyId must be valid UUIDs' });
-    const service = await db('services').where({ id: req.params.id }).first();
-    if (!service) return res.status(404).json({ error: 'Service not found' });
-    res.json({ minutes: await homeServiceMinutes(db, service, { customerId, propertyId }) });
+    const ids = [...new Set(String(req.query.ids || '').split(','))];
+    if (ids.length > 50 || [...ids, customerId, propertyId].some((id) => id !== undefined && !UUID_RE.test(String(id)))) return res.status(400).json({ error: 'ids, customerId and propertyId must be valid UUIDs' });
+    const services = await db('services').whereIn('id', ids);
+    const minutes = await homeServiceMinutes(db, services, { customerId, propertyId });
+    res.json({ minutes: Object.fromEntries(services.map(({ id }, i) => [id, minutes[i]])) });
   } catch (err) { next(err); }
 });
 
