@@ -146,6 +146,7 @@ const ALSO = {
   'aidy-pro-hardware-case': ['aidy pro hardware case screws and anchors'],
   'channellock-tongue-and-groove-pliers': ['channellock tongue and groove pliers blue grips'],
   'commercial-electric-8-in-mounting-cable-ties': ['commercial electric 8 in mounting cable ties natural 10 pack'],
+  'dap-drydex-spackling': ['dap drydex spackling tub'],
   'dap-alex-plus-white': ['dap alex plus acrylic latex caulk white 10 1 oz'],
   'dap-concrete-sealant-gray': ['dap concrete sealant gray tube'],
   'drain-cleaning-water-bladder': ['drain cleaning water bladder hose attachment'],

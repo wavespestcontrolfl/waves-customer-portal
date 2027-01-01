@@ -56,6 +56,7 @@ it("finishes with the holes to plug, the log and the 30-day look", () => {
   show();
   go("Finish");
   expect(screen.getByText("Plug every hole in rooms people use")).toBeInTheDocument();
+  expect(screen.getByText("Fill drywall holes with DAP DryDex spackling")).toBeInTheDocument();
   expect(section("Log").getByText("8")).toBeInTheDocument();
   expect(section("Log").getByText("499-563")).toBeInTheDocument();
   expect(section("Next visit").getByText("In 30 days")).toBeInTheDocument();
