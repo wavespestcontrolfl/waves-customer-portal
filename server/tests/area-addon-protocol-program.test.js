@@ -177,7 +177,7 @@ describe('Codex round 8: "Once a year (April)" was declared but never enforced -
 
   test('the technician-instruction lines are worded as instructions, not as limits the system claims to enforce', () => {
     const byProduct = Object.fromEntries(program.visits.map((v) => [Object.values(v.lineMeta)[0].catalogProductHints[0], v]));
-    expect(byProduct['FreeHand 1.75G'].labelFacts.safety).toMatch(/^Technician instruction: clear existing weeds/);
+    expect(byProduct['FreeHand 1.75G'].labelFacts.safety).toMatch(/^Technician instruction: spot spray weeds already up/);
     expect(byProduct['Arena 50 WDG'].labelFacts.safety).toBe('Keep it off blooming plants. Children and pets off until the spray has dried.');
     expect(byProduct['Roundup QuikPro SC'].labelFacts.safety).toContain('Technician instruction: apply to hard surfaces and bare ground only');
     expect(byProduct['Roundup QuikPro SC'].notes).toMatch(/^Technician instruction: apply to hard surfaces/);

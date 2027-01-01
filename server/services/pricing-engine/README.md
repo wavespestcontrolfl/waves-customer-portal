@@ -249,7 +249,7 @@ An area above the largest tier returns an unpriced custom-quote line. Labor minu
 | Key | Declared in the governed text | Where it holds |
 |---|---|---|
 | `bed_pre_emergent` | 2 in 12 months, 112 days apart | Enforced: `AREA_ADDONS` `maxPerYear` / `minDaysApart` at quote, accept, reserve, Mark Won and booking (`area-addon-limits.js`); not at completion |
-| `bed_pre_emergent` | "Technician instruction: clear existing weeds from the beds before you apply" | Technician instruction on the job card; not checked |
+| `bed_pre_emergent` | "Technician instruction: spot spray weeds already up before you apply" | Technician instruction on the job card; not checked |
 | `lawn_insect_spot` | 1 in 12 months | Enforced at the same points (and the v13 lawn program's own Arena cap at completion) |
 | `lawn_insect_spot` | St. Augustine only | Enforced: custom quote for any other or unknown grass; the job card withholds the rate unless the grass on the estimate is St. Augustine; the completion form prefills no rate then |
 | `fire_ant_yard` | 1 in 12 months | Enforced at the same points |

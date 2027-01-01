@@ -56,6 +56,7 @@ test.each([
   ['PT Wasp-Freeze II', 'pt-wasp-freeze-ii'], ['CimeXa Insecticide Dust', 'cimexa'], ['Extinguish Plus', 'extinguish-plus'],
   ['Maxforce Complete Granular Insect Bait', 'maxforce-complete'], ['PT Alpine Fly Bait', 'pt-alpine-fly-bait'],
   ['Xonerate 2SC Herbicide', 'xonerate-2sc'], ['DYNOMYCO Mycorrhizae (granular)', 'dynomyco'],
+  ['FreeHand 1.75G', 'freehand-1-75g'],
 ])('%s shows its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 // Owner 2026-12-27: "everything with a product needs to have the picture".
