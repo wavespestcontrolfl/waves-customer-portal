@@ -1,0 +1,356 @@
+/**
+ * What a visit was billed. One rule (owner 2027-01-01, docs/design/decisions/2027-01-01-a-visit-counts-its-own-bill.md):
+ *
+ *   Every live bill's service cents are split once over every visit on it, and a visit's amount is the sum of its shares.
+ *
+ * Who is on a bill, and who each line is for, is read from the bill, never from the visit that asks, so every visit on it
+ * sees the same split and the shares add up to the bill to the cent. A bill that does not say whose line is whose is split
+ * for nobody: no visit on it counts a part of it, and nothing is guessed (splitBill returns null).
+ *
+ * A paid year's bill is left out: job-costing.js counts its share (loadPrepayVisitShare).
+ */
+const logger = require('./logger');
+const { etCalendarDayOf } = require('../utils/datetime-et');
+const { dateOnlyString } = require('../utils/date-only');
+const { firstApplicationVisits } = require('./estimate-first-application-invoice');
+
+// Invoice statuses that bill nothing (annual-prepay-invoice-statuses.js).
+const INVOICE_NO_REVENUE_STATUSES = ['void', 'voided', 'cancelled', 'canceled', 'refunded'];
+// A one-time setup, membership or onboarding fee is not the visit's service revenue. Real descriptions:
+// "WaveGuard Membership — one-time setup", "One-time setup fee", "setup fee — waived ...". Tax is never a line.
+const INVOICE_NON_SERVICE_LINE_RE = /set[- ]?up|onboarding|membership fee|enrollment fee|\btax\b/i;
+const NOT_DONE = ['cancelled', 'no_show', 'skipped'];
+
+const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
+
+// One invoice's lines, read as invoice.js reads them (amount, else unit_price x quantity): the positive total,
+// and the net of its setup, membership and onboarding fee lines (a fee, less any waiver line). A deposit
+// credit (category deposit_credit) is a prior payment and counts in neither.
+function invoiceLineTotals(rawLineItems) {
+  let items = rawLineItems;
+  if (typeof items === 'string') {
+    try { items = JSON.parse(items); } catch { items = []; }
+  }
+  const totals = { positive: 0, feeNet: 0 };
+  for (const li of Array.isArray(items) ? items : []) {
+    const line = li || {};
+    const qty = line.quantity != null ? Number(line.quantity) : 1;
+    const amount = line.amount != null ? Number(line.amount) : Number(line.unit_price) * qty;
+    if (line.category === 'deposit_credit' || !Number.isFinite(amount)) continue;
+    if (amount > 0) totals.positive += amount;
+    if (INVOICE_NON_SERVICE_LINE_RE.test(`${line.description || ''} ${line.category || ''}`)) totals.feeNet += amount;
+  }
+  return totals;
+}
+
+// The service money on one invoice, from the totals invoice.js keeps (calculateUpdateFinancials): subtotal
+// (the positive lines) less discount_amount (every discount, line-backed or document-level, once) less the
+// fee lines' net, which discount_amount has already reduced by any waiver. Tax and the card fee sit outside
+// these totals. A legacy invoice with no subtotal uses its positive lines.
+function invoiceServiceRevenue(invoice) {
+  const { positive, feeNet } = invoiceLineTotals(invoice.line_items);
+  const storedSubtotal = invoice.subtotal == null ? NaN : Number(invoice.subtotal);
+  const subtotal = Number.isFinite(storedSubtotal) ? storedSubtotal : positive;
+  return Math.max(0, round2(subtotal - (Number(invoice.discount_amount) || 0) - feeNet));
+}
+
+const CLIENT_VISIT_ID_PATTERNS = [/^scheduled_price_topup_(.+)$/i, /^discount_scheduled_price_(.+)$/i, /^scheduled_(.+?)(?:_(?:primary|addon_.*))?$/i];
+const scheduledServiceKey = (row) => row?.service_key_snapshot || row?.service_key || null;
+
+function extractClientScheduledVisitId(clientId) {
+  const raw = String(clientId || '').trim();
+  for (const re of CLIENT_VISIT_ID_PATTERNS) {
+    const m = raw && raw.match(re);
+    if (m?.[1]) return m[1];
+  }
+  return null;
+}
+
+function parseInvoiceLines(invoice) {
+  let items = invoice?.line_items;
+  if (typeof items === 'string') { try { items = JSON.parse(items); } catch { items = []; } }
+  return Array.isArray(items) ? items : [];
+}
+
+const usableServiceLines = (items) => items.filter(
+  (li) => li && li.category !== 'deposit_credit' && !INVOICE_NON_SERVICE_LINE_RE.test(`${li.description || ''} ${li.category || ''}`),
+);
+
+function signedLineAmount(li) {
+  const amt = li.amount != null ? Number(li.amount) : Number(li.unit_price) * (li.quantity != null ? Number(li.quantity) : 1);
+  return Number.isFinite(amt) ? amt : 0;
+}
+
+function hasInternalVisitIdConflict(line) {
+  const ids = [line.scheduled_service_id, extractClientScheduledVisitId(line.client_id), extractClientScheduledVisitId(line.discount_for)].filter(Boolean);
+  return new Set(ids).size > 1;
+}
+
+function lineOwnVisitId(line, bucketMap = null) {
+  if (hasInternalVisitIdConflict(line)) return null;
+  const direct = line.scheduled_service_id || extractClientScheduledVisitId(line.client_id) || extractClientScheduledVisitId(line.discount_for);
+  if (direct) return direct;
+  const parent = line.discount_for && bucketMap?.get(String(line.discount_for));
+  return parent?.startsWith('svc:') ? parent.slice(4) : null;
+}
+
+function lineOwnerBucketKey(li, index, bucketMap = null) {
+  if (hasInternalVisitIdConflict(li)) return `conflict:${index}`;
+  const parent = li.discount_for && bucketMap?.get(String(li.discount_for));
+  if (parent) return parent;
+  const visitId = lineOwnVisitId(li, bucketMap);
+  if (visitId) return `svc:${visitId}`;
+  return li.service_record_id ? `rec:${li.service_record_id}` : `line:${index}`;
+}
+
+function buildClientIdBucketMap(usable) {
+  const map = new Map();
+  usable.forEach((li, index) => { if (li.client_id && !li.discount_for) map.set(String(li.client_id), lineOwnerBucketKey(li, index)); });
+  return map;
+}
+
+function lineMatchesServiceIdentity(line, svc) {
+  const svcKey = scheduledServiceKey(svc);
+  if (svcKey && line.service_key) return line.service_key === svcKey;
+  const norm = (v) => String(v || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+  const svcName = norm(svc.service_type);
+  if (!svcName) return false;
+  const lineText = norm(`${line.category || ''} ${line.description || ''}`);
+  return lineText === svcName || (svcName.length >= 6 && lineText.includes(svcName));
+}
+
+function bucketMatchesDocumentScope(bucket, disc) {
+  const scopeKey = disc.document_scope_service_key || null;
+  const scopeCat = disc.document_scope_service_category || null;
+  return bucket.lines.some((line) => (
+    (!scopeKey || String(line.service_key || '') === String(scopeKey))
+    && (!scopeCat || String(line.service_category || line.category || '') === String(scopeCat))
+  ));
+}
+
+function applyScopedDocumentDiscounts(buckets, scopedDiscounts) {
+  for (const disc of scopedDiscounts) {
+    const credit = Math.abs(signedLineAmount(disc));
+    const eligible = buckets.filter((b) => b.net > 0 && bucketMatchesDocumentScope(b, disc));
+    const eligTotal = eligible.reduce((sum, b) => sum + b.net, 0);
+    if (!(eligTotal > 0)) continue;
+    for (const b of eligible) b.net = Math.max(0, b.net - (credit * (b.net / eligTotal)));
+  }
+}
+
+// Whole cents split by weight, adding up to the total: the spare cents go to the largest fractions, the earliest first.
+function splitCents(totalCents, weights) {
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  const shares = weights.map((w, index) => {
+    const exact = (w * totalCents) / totalWeight;
+    return { index, floor: Math.floor(exact), frac: exact - Math.floor(exact) };
+  });
+  const remainder = totalCents - shares.reduce((sum, s) => sum + s.floor, 0);
+  [...shares].sort((a, b) => (b.frac - a.frac) || (a.index - b.index)).slice(0, remainder).forEach((s) => { s.floor += 1; });
+  return shares.map((s) => s.floor);
+}
+
+function serviceFamilyForCosting(svc) {
+  const s = svc || {};
+  const pattern = String(s.recurring_pattern || '').trim().toLowerCase();
+  if (['one_time', 'once', 'single'].includes(pattern)) return null;
+  if (s.is_recurring === false && !pattern && !s.recurring_parent_id) return null;
+  const serviceKey = s.service_key || s.service_key_snapshot;
+  const hay = [serviceKey, s.category, s.service_type].filter(Boolean).join(' ').toLowerCase().replace(/_/g, ' ');
+  if (!pattern && /\bone[\s_-]*time\b|\bsingle\b|\bknockdown\b|\bfire[\s_]*ant\b/.test(hay)) return null;
+  const { serviceFamilyKeyForAdoption } = require('../routes/estimate-public');
+  const { boundedFamilyKey } = require('./plan-rate-ledger');
+  const family = serviceFamilyKeyForAdoption({ service_key: serviceKey, service_type: s.service_type, name: s.service_type });
+  return family ? boundedFamilyKey(family) : null;
+}
+
+// The lines of a bill in groups, one a charge: a line and the discounts that name it, or every line of one visit or record.
+function billBuckets(bill) {
+  const usable = usableServiceLines(parseInvoiceLines(bill));
+  const bucketMap = buildClientIdBucketMap(usable);
+  const byKey = new Map();
+  const scopedDiscounts = [];
+  usable.forEach((li, index) => {
+    const amt = signedLineAmount(li);
+    const isScopedDocDisc = amt < 0 && (li.document_scope_service_key || li.document_scope_service_category)
+      && !lineOwnVisitId(li, bucketMap) && !li.service_record_id && !li.discount_for;
+    if (isScopedDocDisc) { scopedDiscounts.push(li); return; }
+    const key = lineOwnerBucketKey(li, index, bucketMap);
+    const bucket = byKey.get(key) || { key, net: 0, lines: [] };
+    byKey.set(key, bucket);
+    bucket.net += amt;
+    if (amt > 0) bucket.lines.push(li);
+  });
+  const buckets = [...byKey.values()];
+  applyScopedDocumentDiscounts(buckets, scopedDiscounts);
+  return buckets.filter((bucket) => bucket.net > 0);
+}
+
+const isUntagged = ({ key }) => key.startsWith('line:');
+
+function lineIsForService(line, visit) {
+  if (lineMatchesServiceIdentity(line, visit)) return true;
+  const family = serviceFamilyForCosting(visit);
+  return Boolean(family) && serviceFamilyForCosting({ service_type: line.description, recurring_pattern: visit.recurring_pattern }) === family;
+}
+
+// Untagged charges of one service for several visits of it (several homes): one charge a visit, split by the visits' own prices.
+function partsByPrice({ visits, buckets }) {
+  const prices = visits.map((visit) => Number(visit.estimated_price) || 0);
+  if (buckets.length !== visits.length || prices.some((price) => !(price > 0))) return null;
+  const net = buckets.reduce((sum, bucket) => sum + bucket.net, 0);
+  const all = prices.reduce((sum, price) => sum + price, 0);
+  return visits.map((visit, index) => [visit.id, (net * prices[index]) / all]);
+}
+
+// The charges that carry no visit id, as [visit id, dollars], or null when the bill does not say. Each goes to the one visit of its
+// service (one that has no charge of its own yet comes first). A charge that names no service on the bill goes to the one visit
+// still without a charge, else to the visit the bill is linked to.
+function partsOfUntagged(buckets, visits, tagged, owner) {
+  if (visits.length === 1) return buckets.map((bucket) => [visits[0].id, bucket.net]);
+  const groups = new Map();
+  for (const bucket of buckets) {
+    const alike = visits.filter((visit) => bucket.lines.some((line) => lineIsForService(line, visit)));
+    const open = alike.filter((visit) => !tagged.has(visit.id));
+    const forWhom = open.length ? open : alike;
+    const key = forWhom.map((visit) => visit.id).join();
+    groups.set(key, { visits: forWhom, buckets: [...(groups.get(key)?.buckets || []), bucket] });
+  }
+  const loose = groups.get('')?.buckets || [];
+  groups.delete('');
+  const parts = [...groups.values()].map((group) => (group.visits.length === 1
+    ? group.buckets.map((bucket) => [group.visits[0].id, bucket.net]) : partsByPrice(group)));
+  if (parts.includes(null)) return null;
+  const charged = new Set([...tagged, ...parts.flat().map(([id]) => id)]);
+  const waiting = visits.filter((visit) => !charged.has(visit.id)).map((visit) => visit.id);
+  const last = waiting.length ? waiting : [owner].filter(Boolean);
+  if (loose.length && last.length !== 1) return null;
+  return [...parts.flat(), ...loose.map((bucket) => [last[0], bucket.net])];
+}
+
+/**
+ * Pure: one bill's service cents over every visit on it, adding up to the bill. on = { owner, visits, visitOfRecord }:
+ * the visit the bill is linked to, every visit on it in one fixed order, and the visit of each service record.
+ * @returns {Map<string, number>|null} cents by visit id ($0 = on the bill, charged nothing), or null when the bill does not say.
+ */
+function splitBill(bill, { owner, visits, visitOfRecord }) {
+  const total = Math.max(0, Math.round(invoiceServiceRevenue(bill) * 100));
+  const found = billBuckets(bill);
+  const buckets = found.length ? found : [{ key: 'line:0', net: 1, lines: [] }]; // an old bill with a total and no lines
+  const visitOf = ({ key }) => (key.startsWith('svc:') ? key.slice(4) : visitOfRecord.get(key.slice(4)) || key);
+  if (total > 0 && buckets.some(({ key }) => key.startsWith('conflict:'))) return null;
+  const tagged = buckets.filter((bucket) => !isUntagged(bucket)).map((bucket) => [visitOf(bucket), bucket.net]);
+  const taggedIds = new Set(tagged.map(([id]) => id));
+  const everyone = [...visits, ...[...taggedIds].filter((id) => !visits.some((visit) => visit.id === id)).map((id) => ({ id }))];
+  const cents = new Map(everyone.map((visit) => [visit.id, 0]));
+  if (!everyone.length || total === 0) return cents;
+  const rest = partsOfUntagged(buckets.filter(isUntagged), everyone, taggedIds, owner);
+  if (!rest) return null;
+  const weights = new Map();
+  for (const [id, net] of [...tagged, ...rest]) weights.set(id, (weights.get(id) || 0) + net);
+  const shares = splitCents(total, [...weights.values()]);
+  [...weights.keys()].forEach((id, index) => cents.set(id, shares[index]));
+  return cents;
+}
+
+const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i; // a line's ids are free text
+
+// Who is on each bill: the visit it is linked to (itself or through its service record), the ones the office named on it in
+// Billing Recovery, the ones its plan's first bill covers, and the ones its lines name.
+async function visitsOnBills(db, bills, svc, record) {
+  const ids = bills.map((bill) => bill.id);
+  const lines = new Map(bills.map((bill) => [bill.id, usableServiceLines(parseInvoiceLines(bill))]));
+  const recordIds = [...bills.map((bill) => bill.service_record_id), ...[...lines.values()].flat().map((li) => li.service_record_id).filter((id) => UUID.test(id))].filter(Boolean);
+  const records = recordIds.length ? await db('service_records').whereIn('id', [...new Set(recordIds)]).select('id', 'scheduled_service_id') : [];
+  const visitOfRecord = new Map([...records.map((row) => [row.id, row.scheduled_service_id]), ...(record?.id ? [[record.id, svc.id]] : [])]);
+  const named = await db('visit_billing_dispositions').whereIn('invoice_id', ids).select('invoice_id', 'scheduled_service_id');
+  const first = await firstApplicationVisits(db, bills);
+  const on = new Map(bills.map((bill) => {
+    const owner = bill.scheduled_service_id || visitOfRecord.get(bill.service_record_id) || (bill.service_record_id ? `rec:${bill.service_record_id}` : null);
+    const bucketMap = buildClientIdBucketMap(lines.get(bill.id));
+    const tagged = lines.get(bill.id).map((li) => lineOwnVisitId(li, bucketMap) || visitOfRecord.get(li.service_record_id));
+    const others = [named, first].flatMap((rows) => rows.filter((row) => row.invoice_id === bill.id).map((row) => row.scheduled_service_id));
+    return [bill.id, { owner, linked: [owner, visitOfRecord.get(bill.service_record_id), ...others].filter(Boolean), tagged: tagged.filter(Boolean) }];
+  }));
+  const wanted = [...new Set([...on.values()].flatMap(({ linked, tagged }) => [...linked, ...tagged]))].filter((id) => id !== svc.id && UUID.test(id));
+  const rows = wanted.length ? await db('scheduled_services').whereIn('id', wanted).select('*') : [];
+  return { on, visitOfRecord, known: new Map([...rows, svc].map((visit) => [visit.id, visit])) };
+}
+
+const sameDay = (bill, day) => {
+  if (!bill.service_date) return false;
+  try { return etCalendarDayOf(bill.service_date) === day; } catch { return false; }
+};
+
+// A bill linked to no visit, of the visit's own day: each untagged line that only one visit of that day answers to is that visit's.
+async function addSameDayVisits(db, bills, svc, { on, known }) {
+  const day = dateOnlyString(svc.scheduled_date);
+  const open = bills.filter((bill) => !on.get(bill.id).linked.length && sameDay(bill, day) && billBuckets(bill).some(isUntagged));
+  if (!open.length || !svc.customer_id) return;
+  const visits = await db('scheduled_services').where({ customer_id: svc.customer_id, scheduled_date: day }).whereNotIn('status', NOT_DONE).select('*');
+  for (const bill of open) {
+    for (const line of billBuckets(bill).filter(isUntagged).flatMap((bucket) => bucket.lines)) {
+      const alike = visits.filter((visit) => lineMatchesServiceIdentity(line, visit));
+      if (alike.length === 1) { on.get(bill.id).sameDay = [...(on.get(bill.id).sameDay || []), alike[0].id]; known.set(alike[0].id, alike[0]); }
+    }
+  }
+}
+
+// Every live bill that could be the visit's, oldest first: its customer's, and any other linked to it, its record or its name.
+async function liveBillsAround(db, svc, record) {
+  const terms = svc.customer_id
+    ? await db('annual_prepay_terms').where({ customer_id: svc.customer_id }).whereNotNull('prepay_invoice_id').select('prepay_invoice_id') : [];
+  const live = () => db('invoices').whereNotIn('status', INVOICE_NO_REVENUE_STATUSES).whereNull('annual_prepay_term_id')
+    .whereNotIn('id', terms.map((term) => term.prepay_invoice_id).filter(Boolean)).orderBy('created_at', 'asc');
+  const columns = ['id', 'customer_id', 'scheduled_service_id', 'service_record_id', 'service_date', 'title', 'notes', 'line_items', 'subtotal', 'discount_amount', 'created_at'];
+  const named = await db('visit_billing_dispositions').where({ scheduled_service_id: svc.id }).whereNotNull('invoice_id').select('invoice_id');
+  const found = [
+    svc.customer_id ? await live().where({ customer_id: svc.customer_id }).select(...columns) : [],
+    svc.id ? await live().where({ scheduled_service_id: svc.id }).select(...columns) : [],
+    record?.id ? await live().where({ service_record_id: record.id }).select(...columns) : [],
+    named.length ? await live().whereIn('id', named.map((row) => row.invoice_id)).select(...columns) : [],
+  ];
+  return [...new Map(found.flat().map((bill) => [bill.id, bill])).values()];
+}
+
+// The same charge billed twice (one visit, one service, one amount) is one charge. Two bills for other amounts both count,
+// and the office hears that the visit may be billed twice (duplicate-bell-kinds.js loadBilledTwice).
+const chargeKey = (bill, cents, svc) => {
+  const own = billBuckets(bill).some((bucket) => bucket.lines.some((line) => lineIsForService(line, svc)));
+  const text = own ? 'its own service' : billBuckets(bill).flatMap((bucket) => bucket.lines.map((line) => String(line.description || '').trim().toLowerCase())).join('|');
+  return `${cents}:${text}`;
+};
+
+const NO_BILL = { total: null, othersCharged: false };
+
+/**
+ * What the visit was billed: the sum of its shares of every live bill it is on. A bill found only by its day and its words
+ * (addSameDayVisits) counts when no other bill is the visit's.
+ * @returns {Promise<{total:number|null, othersCharged:boolean}>} dollars (null = no bill), and whether its bills charged only other visits
+ */
+async function loadVisitBilled(db, svc, record) {
+  try {
+    const bills = await liveBillsAround(db, svc, record);
+    const around = await visitsOnBills(db, bills, svc, record);
+    await addSameDayVisits(db, bills, svc, around);
+    const isOn = (key) => bills.filter((bill) => around.on.get(bill.id)[key]?.includes(svc.id));
+    const sure = [...new Set([...isOn('linked'), ...isOn('tagged')])];
+    const charges = new Map();
+    let othersCharged = false;
+    for (const bill of sure.length ? sure : isOn('sameDay')) {
+      const { owner, linked, tagged, sameDay: guessed = [] } = around.on.get(bill.id);
+      const visits = [...new Set([...linked, ...tagged, ...guessed])].sort().map((id) => around.known.get(id) || { id });
+      const cents = splitBill(bill, { owner, visits, visitOfRecord: around.visitOfRecord });
+      if (!cents?.has(svc.id)) continue;
+      charges.set(chargeKey(bill, cents.get(svc.id), svc), cents.get(svc.id));
+      othersCharged ||= [...cents.values()].some((part) => part > 0);
+    }
+    const total = [...charges.values()].reduce((sum, part) => sum + part, 0);
+    return charges.size ? { total: total / 100, othersCharged: othersCharged && total === 0 } : NO_BILL;
+  } catch (err) {
+    logger.warn(`[visit-bills] bills not read: ${err.message}`);
+    return NO_BILL;
+  }
+}
+
+module.exports = { loadVisitBilled, splitBill, scheduledServiceKey, serviceFamilyForCosting };

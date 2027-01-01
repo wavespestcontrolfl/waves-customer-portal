@@ -139,6 +139,77 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
     expect([await counted(homes[0]), await counted(homes[1]), await counted(homes[2])]).toEqual(shares);
   });
 
+  test('a bill with a tagged line for its own visit and an untagged one for a sibling is counted once', async () => {
+    const [pest, lawn] = [await visit(PEST, 100), await visit(LAWN, 50)];
+    const invoice = await bill(pest, []);
+    await trx('invoices').where({ id: invoice }).update({ subtotal: 150, total: 150, line_items: JSON.stringify([{ description: PEST, amount: 100, scheduled_service_id: pest }, { description: LAWN, amount: 50 }]) });
+    await trx('scheduled_services').whereIn('id', [pest, lawn]).update({ first_application_invoice_id: invoice });
+    expect([await counted(pest), await counted(lawn)]).toEqual([100, 50]);
+  });
+
+  test('a visit named on a bill that charges only the other visit counts $0, not its price', async () => {
+    const [pest, lawn] = [await visit(PEST, 100), await visit(LAWN, 50)];
+    await settle(lawn, 'billed_elsewhere', await bill(pest, [[PEST, 100]]));
+    // The only line is the pest visit's, so the lawn visit is on the bill and charged nothing.
+    expect([await counted(pest), await counted(lawn)]).toEqual([100, 0]);
+  });
+
+  test('a second live bill counts too, a void one does not, and the same charge billed twice counts once', async () => {
+    const id = await visit(PEST, 100);
+    await record(id, PEST, { revenue: 100 });
+    const { id: service_record_id } = await trx('service_records').where({ scheduled_service_id: id }).first('id');
+    await bill(id, [[PEST, 100]], { service_record_id });
+    const extra = await bill(id, [['Wasp nest', 25]], { service_record_id });
+    expect(await counted(id)).toBe(125);
+    await trx('invoices').where({ id: extra }).update({ status: 'void' });
+    expect(await counted(id)).toBe(100);
+    await bill(id, [['Pest Control (Quarterly)', 100]]);
+    expect(await counted(id)).toBe(100);
+  });
+
+  test('whatever the mix of lines, links, discounts and siblings, the visits add up to the bills to the cent', async () => {
+    let seed = 20270101;
+    const random = (n) => { seed = (seed * 1103515245 + 12345) % 2147483648; return Math.floor((seed / 2147483648) * n); };
+    const SERVICES = [PEST, LAWN, 'Quarterly Rodent Bait Station Service', 'Bi-Monthly Tree & Shrub Care Service', PEST];
+    const seen = new Set();
+    for (let round = 0; round < 80; round += 1) {
+      const visits = [];
+      for (let n = 0; n <= random(4); n += 1) {
+        const type = SERVICES[random(SERVICES.length)];
+        const id = await visit(type, 40 + random(9000) / 100);
+        await record(id, type);
+        visits.push({ id, type });
+      }
+      const ids = visits.map(({ id }) => id);
+      let billed = 0;
+      for (let n = 0; n <= random(2); n += 1) {
+        const lines = visits.map(({ id, type }, index) => {
+          const tag = random(3);
+          const amount = (3000 + random(20000)) / 100;
+          return [{ description: type, client_id: `charge_${index}` }, { description: 'Service', scheduled_service_id: id }, { description: 'Service', client_id: `scheduled_${id}_primary` }].map((line) => ({ ...line, quantity: 1, unit_price: amount, amount }))[tag];
+        });
+        const discounts = [];
+        if (random(2)) discounts.push({ description: 'Discount', amount: -(1 + random(1500)) / 100 });
+        if (random(2)) discounts.push({ description: 'Promo', amount: -(1 + random(1500)) / 100, discount_for: lines[0].client_id });
+        const addOn = random(3) ? [] : [{ description: 'Wasp nest', amount: (100 + random(5000)) / 100 }];
+        const fee = random(3) ? [] : [{ description: 'One-time setup fee', amount: 99 }];
+        const charged = [...lines, ...addOn].reduce((sum, line) => sum + Math.round(line.amount * 100), 0);
+        const off = discounts.reduce((sum, line) => sum - Math.round(line.amount * 100), 0);
+        const link = random(2); // to the visit, or only to its service record
+        const { id: service_record_id } = await trx('service_records').where({ scheduled_service_id: ids[0] }).first('id');
+        const invoice = await bill(link ? ids[0] : null, [], { ...(link ? {} : { service_record_id }), subtotal: (charged + (fee.length ? 9900 : 0)) / 100, discount_amount: off / 100, line_items: JSON.stringify([...fee, ...lines, ...addOn, ...discounts]) });
+        if (n) await trx('scheduled_services').whereIn('id', ids).update({ first_application_invoice_id: invoice });
+        else for (const id of ids.slice(1)) await settle(id, 'billed_elsewhere', invoice);
+        billed += charged - off;
+        seen.add(`${visits.length} visits, ${link ? 'visit' : 'record'}, bill ${n + 1}`);
+      }
+      const shares = [];
+      for (const id of ids) shares.push(Math.round(await counted(id) * 100));
+      expect({ round, counted: shares.reduce((sum, cents) => sum + cents, 0) }).toEqual({ round, counted: billed });
+    }
+    expect(seen.size).toBe(16); // every size, link and number of bills came up
+  });
+
   describe('a visit before January 1, 2027 that already counts an amount', () => {
     const DAY = { scheduled_date: '2026-12-31' };
     const older = async (price, revenue) => {

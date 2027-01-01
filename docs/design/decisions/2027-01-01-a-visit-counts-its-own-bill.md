@@ -10,11 +10,14 @@
 5. A visit closed by hand skips the step that writes its costs.
 
 **Reasoning:**
-- A bill several visits share gives each visit only its part: the lines with its id, else the one line of its service, else the bill split by the visits' own prices when there is one line a visit and all are the same service. If the bill does not say, the visit keeps its price. The whole bill is never put on one visit.
+- **The rule, in one place (`server/services/visit-bills.js`): every live bill's service cents are split once over every visit on it, and a visit's amount is the sum of its shares.** Who is on a bill, and whose each line is, is read from the bill and not from the visit that asks, so the shares always add up to the bill to the cent. A test mixes lines, links, discounts and siblings at random to hold this.
+- On a bill: the visit it is linked to (itself or through its service record), the ones the office named on it, the ones a first bill covers, and the ones its lines name. A line goes to the visit it names, else to the one visit of its service, else (one line a visit, all of one service) it is split by the visits' own prices. A line of no service on the bill goes to the one visit still without a line, else to the visit the bill is linked to.
+- If a bill does not say whose line is whose, no visit counts a part of it and each keeps its price. Nothing is guessed.
+- A visit on a bill that charges only the other visits counts $0.
+- Two live bills for one visit both count. The same service for the same amount billed twice counts once. Either way the office already gets "may be billed twice".
 - A visit its record says nobody performed (inspection only, or declined) counts its bill, else $0.
 - A bill of only a setup fee does not make a priced visit $0.
 - A visit before January 1, 2027 that already counts an amount keeps it, whatever costs it again: the nightly run, an expense, Recalculate or a corrected time (`BILL_FIRST_FROM` in `job-costing.js`). The owner reads the list of older visits before any of them changes. Marking a visit free still makes it $0.
 - The daily check "Visits against their bills" and the nightly run read the same list (`visitsAgainstBills` in `number-costs.js`), so what one names the other fixes. The check allows the $1 two screens can differ by rounding; the nightly run fixes a difference of a cent.
-- A bill split by price is split in whole cents, so the visits together count exactly the bill.
 
 **Revisit if:** the owner approves the older visits. Then move `BILL_FIRST_FROM` back, or count those visits again once.
