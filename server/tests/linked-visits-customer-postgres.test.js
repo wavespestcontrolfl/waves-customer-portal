@@ -162,6 +162,22 @@ postgres('a customer moves linked jobs on the reschedule page', () => {
     expect((await call(lawn, pick('13:00', { linked_choice: 'one' }))).status).toBe(200);
   });
 
+  // The open-hours list names only the hours beside another stop: the second job's hour is not on it.
+  test.each([['after', '09:00', '11:00', '12:00'], ['before', '15:00', '12:00', '13:00']])('both fit right %s another stop', async (_where, stop, first, second) => {
+    await neighbor(stop);
+    expect((await both(lawn, first)).status).toBe(200);
+    expect(await places()).toEqual([`${next} ${first}`, `${next} ${second}`]);
+  });
+
+  test('a job that would start after its own two-hour window moves neither', async () => {
+    const [{ id: far }] = await trx('customer_properties').insert({ customer_id: customerId, address_line1: '90 Test Pine Rd', city: 'Parrish', state: 'FL', zip: '34219', active: true, latitude: 27.5900, longitude: -82.4200 }).returning('id');
+    await trx('linked_day_choices').insert([lawn, pest].map(({ id }) => ({ scheduled_service_id: id, service_date: day, visit_group: customerId })));
+    await trx('scheduled_services').where({ id: pest.id }).update({ property_id: far, lat: 27.5900, lng: -82.4200, window_start: '09:00', window_end: '10:00' });
+    await trx('scheduled_services').whereIn('id', [lawn.id, pest.id]).update({ estimated_duration_minutes: 120 });
+    expect(await both(lawn, '10:00')).toMatchObject({ status: 409, body: { code: 'LINKED_NO_FIT' } });
+    expect(await places()).toEqual([STAYED[0], STAYED[0]]);
+  });
+
   test('two jobs at one hour need room for both', async () => {
     await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00' });
     await neighbor('15:00');
