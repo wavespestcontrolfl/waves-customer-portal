@@ -17,6 +17,7 @@ const { getRealMargins } = require('../services/real-margins');
 const { besideMade, plannedServices } = require('../services/planned-margins');
 
 jest.setTimeout(60000);
+const { LAWN_V13_VERSION } = require('../services/lawn-program');
 const NOW = new Date('2026-12-28T17:00:00Z');
 const SAVED = ['GATE_LAWN_V13', 'GATE_TECH_COST_RATES'].map((name) => [name, process.env[name]]);
 const MICROS = 'LESCO Nutra-TECH T&O Micronutrient Package'; // the whole-lawn product of January
@@ -131,6 +132,45 @@ postgres('planned margins (live Postgres)', () => {
     await trx('products_catalog').where({ id: celsius }).update({ cost_per_unit: trx.raw('cost_per_unit * 3'), best_price: trx.raw('best_price * 3') }); // February's
     expect(await own()).toBeGreaterThan(before);
     expect(sprayOf(2)).toBeGreaterThan(0);
+  });
+
+  it('holds a lawn visit to the step it was finished on, also when it moved to another month', async () => {
+    const LAWN = 'Monthly Lawn Care Service';
+    await visits(1, 69, LAWN);
+    const { customer_id, scheduled_service_id, service_record_id } = await trx('job_costs').first();
+    await trx('customer_turf_profiles').insert({ customer_id, lawn_sqft: 8545, active: true, grass_type: 'st_augustine' });
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
+    const sample = await plan('lawn_12');
+    const partsOf = (month) => { const { items } = sample.months.find((visit) => visit.month === month); return [items.slice(0, -1).reduce((total, { cost }) => total + cost, 0), items.at(-1).cost]; };
+    const [december, spot] = partsOf(12);
+    const other = sample.months.map(({ month }) => month).find((month) => Math.abs(partsOf(month)[0] - december) > 0.5);
+    const [another] = partsOf(other);
+    expect((await row('lawn_12')).should.products).toBeCloseTo(december + spot, 1);
+    const step = await trx('lawn_protocol_windows as w').join('lawn_protocols as p', 'p.id', 'w.lawn_protocol_id').where({ 'p.version': LAWN_V13_VERSION, 'w.month': other }).first('w.id', 'w.lawn_protocol_id', 'p.protocol_key');
+    const finish = (protocol_version) => trx('lawn_protocol_service_completions').insert({ customer_id, scheduled_service_id, service_record_id, lawn_protocol_id: step.lawn_protocol_id, lawn_protocol_window_id: step.id, protocol_key: step.protocol_key, protocol_version })
+      .onConflict('service_record_id').merge();
+    await finish('an older program');
+    expect((await row('lawn_12')).should.products).toBeCloseTo(december + spot, 1);
+    await finish(LAWN_V13_VERSION);
+    expect((await row('lawn_12')).should.products).toBeCloseTo(another + spot, 1); // the spot spray is still December's
+  });
+
+  it('a return stays in the row of its own when the service it corrects has no row here', async () => {
+    const LAWN_PEST = 'One-Time Lawn Pest Control Service';
+    await visits(1, 120, LAWN_PEST);
+    await visits(1, 120);
+    for (const { customer_id } of await trx('job_costs').select('customer_id')) {
+      const id = randomUUID();
+      const { scheduled_service_id } = await trx('job_costs').where({ customer_id }).first('scheduled_service_id');
+      await trx('scheduled_services').insert({ id, customer_id, service_type: 'Pest Control Re-Service', status: 'completed', scheduled_date: '2026-12-20', is_callback: true, corrects_visit_id: scheduled_service_id });
+      await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_date: '2026-12-20', service_type: 'Pest Control Re-Service', revenue: 0, labor_cost: 0, drive_cost: 14, products_cost: 9,
+        total_cost: 23, products_used: '[]', charged_on_job_minutes: 60, charged_drive_minutes: 24 });
+    }
+    const margins = await getRealMargins(trx, { now: NOW });
+    expect(margins.byName[LAWN_PEST]).toMatchObject({ visits: 1, returns: 0 });
+    expect(margins.free.find(({ key }) => key === 'returns')).toMatchObject({ visits: 1 });
+    expect(margins.byName[PEST]).toMatchObject({ visits: 1, returns: 1 });
+    expect(margins.reconciled).toBe(true);
   });
 
   it('counts a visit with only a yard sign as missing its products', async () => {

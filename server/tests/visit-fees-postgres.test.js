@@ -150,6 +150,103 @@ postgres('the fee of a visit (live Postgres)', () => {
     expect(await read()).toEqual([150, 300, 262]);
   });
 
+  it('finds the first bill of many visits in two reads, and the same one the lookup of a single visit finds', async () => {
+    const { findFirstApplicationInvoiceForEstimateService: one, findFirstApplicationInvoicesForVisits: many } = require('../services/estimate-first-application-invoice');
+    const accepted = { title: 'First application', notes: 'Auto-generated from accepted estimate #1. Customer selected pay per application.' };
+    const estimateOf = async () => (await trx('estimates').insert({ customer_id: customerId, token: next('est'), status: 'accepted' }).returning('id'))[0].id;
+    const stamp = (ids, invoice) => trx('scheduled_services').whereIn('id', ids).update({ first_application_invoice_id: invoice.id });
+    const pair = async (date, besideDate = date) => {
+      const sold = { source_estimate_id: await estimateOf(), is_recurring: true };
+      return [await visit(date, 50, sold), await visit(besideDate, 100, sold)];
+    };
+    const [byDay] = await pair('2026-12-02');
+    await bill({ scheduled_service_id: byDay, ...accepted });
+    const [plain] = await pair('2026-12-03');
+    await bill({ scheduled_service_id: plain }); // not the bill of an accepted estimate
+    const [moved, movedBeside] = await pair('2026-12-04', '2026-12-09');
+    await stamp([moved, movedBeside], await bill({ scheduled_service_id: moved }));
+    const [voided, voidedBeside] = await pair('2026-12-05', '2026-12-10');
+    await stamp([voided, voidedBeside], await bill({ scheduled_service_id: voided, status: 'void' }));
+    await bill({ scheduled_service_id: voided, ...accepted }); // its replacement
+    const [refunded] = await pair('2026-12-06');
+    await bill({ scheduled_service_id: refunded, status: 'refunded', ...accepted, created_at: '2026-12-06T12:00:00Z' });
+    await bill({ scheduled_service_id: refunded, ...accepted, created_at: '2026-12-07T12:00:00Z' });
+    const [cancelled] = await pair('2026-12-07');
+    await bill({ scheduled_service_id: cancelled, status: 'cancelled', ...accepted, line_items: [{ description: 'One-time setup fee', amount: 99, quantity: 1 }] });
+    await pair('2026-12-08'); // no bill at all
+    await visit('2026-12-02', 70); // no estimate
+
+    const visits = await trx('scheduled_services').where({ customer_id: customerId }).orderBy(['scheduled_date', 'id']);
+    const queries = [];
+    const count = ({ sql }) => queries.push(sql);
+    trx.on('query', count);
+    const found = await many(visits.map(({ id }) => id), trx);
+    trx.removeListener('query', count);
+    expect(queries).toHaveLength(2);
+    const idsOf = (result) => result && [result.invoice, result.liveBeside, result.canceledSetupFee].map((invoice) => invoice?.id || null);
+    const nothing = { invoice: null, liveBeside: null };
+    for (const row of visits) expect(idsOf(found.get(row.id) || nothing)).toEqual(idsOf(await one(row, trx)));
+    expect(visits.filter((row) => found.get(row.id)?.invoice)).toHaveLength(8); // by day, moved, voided and refunded, two visits each
+  });
+
+  it('asks no more of the database when there are more visits to match', async () => {
+    const reads = async () => {
+      let count = 0;
+      const add = () => { count += 1; };
+      trx.on('query', add);
+      await feesByVisit(trx, rows);
+      trx.removeListener('query', add);
+      return count;
+    };
+    const [{ id: estimate }] = await trx('estimates').insert({ customer_id: customerId, token: next('est'), status: 'accepted' }).returning('id');
+    const sold = { source_estimate_id: estimate, is_recurring: true };
+    await visit('2026-12-02', 50, sold);
+    const few = await reads();
+    for (let day = 10; day < 30; day += 1) await visit(`2026-12-${day}`, 50, sold);
+    expect(await reads()).toBe(few);
+  });
+
+  describe('a bill paid through a payer statement', () => {
+    const statement = async (method) => {
+      const [{ id: payer }] = await trx('payers').insert({ display_name: 'Sample Payer' }).returning('id');
+      const [{ id }] = await trx('payer_statements').insert({ payer_id: payer, token: next('stmt'), period_start: '2026-12-01', period_end: '2026-12-31', terms_snapshot: 30, status: 'paid', payment_method: method }).returning('id');
+      const on = (scheduled_service_id, total, over = {}) => bill({ scheduled_service_id, total, payer_statement_id: id, payment_method: null, ...over });
+      const payment = async ({ amount, fee, linked = true, surcharge = 0, type = 'charge' }) => {
+        const paymentId = randomUUID();
+        await trx('payments').insert({ id: paymentId, customer_id: null, payer_id: payer, statement_id: id, payment_date: '2026-12-10', amount, status: 'paid', description: 'Test', processor: 'stripe', stripe_payment_intent_id: next('pi'), surcharge_amount_cents: surcharge });
+        if (fee != null) await trx('stripe_payout_transactions').insert({ stripe_txn_id: next('txn'), type, amount, fee, payment_id: linked ? paymentId : null, description: `Waves statement S-${id}` });
+      };
+      return { on, payment };
+    };
+
+    it('has its share of the fee by total, whoever the other bills are for', async () => {
+      const { on, payment } = await statement('card');
+      await on(await visit('2026-12-01', 50), 50);
+      const [{ id: other }] = await trx('customers').insert({ first_name: 'Other', last_name: 'Synthetic', phone: '+15550100178' }).returning('id');
+      await on(null, 150, { customer_id: other });
+      await payment({ amount: 206, fee: 10, surcharge: 600 });
+      expect(await read()).toEqual([100]); // $4 over $200 of bills
+    });
+
+    it('is found by the number of the statement when a bank payment has no link', async () => {
+      const { on, payment } = await statement('us_bank_account');
+      await on(await visit('2026-12-01', 50), 50);
+      await payment({ amount: 50, fee: 0.4, linked: false, type: 'payment' });
+      expect(await read()).toEqual([40]);
+    });
+
+    it.each([
+      ['not known while Stripe has not reported it', 'card', { amount: 50, fee: null }, 'not known'],
+      ['not known with no charge on file', 'card', null, 'not known'],
+      ['nothing when it was paid by check', 'check', null, 0],
+    ])('is %s', async (_why, method, paid, expected) => {
+      const { on, payment } = await statement(method);
+      await on(await visit('2026-12-01', 50), 50);
+      if (paid) await payment(paid);
+      expect(await read()).toEqual([expected]);
+    });
+  });
+
   it('a cost that names only the record of its visit has the fee, once', async () => {
     const id = await visit('2026-12-01', 100);
     const [{ id: record }] = await trx('service_records').insert({ customer_id: customerId, scheduled_service_id: id, service_date: '2026-12-01', service_type: PEST, status: 'completed' }).returning('id');

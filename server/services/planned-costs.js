@@ -100,17 +100,19 @@ async function lawnPlans(db, recordIds) {
   return plans;
 }
 
-/** Each lawn visit with a lawn size on file and a plan, at the step of its round, else its month: whole cents of products for that lawn, or
+/** Each lawn visit with a lawn size on file and a plan, at the step it was finished on, else the one of its round, else its month: whole cents of products for that lawn, or
  * null when one of them cannot be priced. `plans` tells the visits a year of a visit's plan where the caller knows them. */
 async function lawnSteps(db, visitIds, plans = new Map(), priced = null) {
   const program = visitIds.length ? priced || await pricedLawnProgram(db) : null;
   if (!program) return [];
-  const lawns = await db('scheduled_services as ss').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', visitIds)
+  const finished = db('lawn_protocol_service_completions as c').join('lawn_protocol_windows as step', 'step.id', 'c.lawn_protocol_window_id').whereIn('c.scheduled_service_id', visitIds)
+    .where('c.protocol_version', LAWN_V13_VERSION).distinctOn('c.scheduled_service_id').orderBy(['c.scheduled_service_id', { column: 'c.created_at', order: 'desc' }]).select('c.scheduled_service_id', 'step.month');
+  const lawns = await db('scheduled_services as ss').leftJoin(finished.as('finished'), 'finished.scheduled_service_id', 'ss.id').join('customer_turf_profiles as turf', 'turf.customer_id', 'ss.customer_id').whereIn('ss.id', visitIds)
     .where('turf.active', true).where('turf.lawn_sqft', '>', 0).whereNotNull('ss.recurring_pattern')
-    .select('ss.id', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
+    .select('ss.id', 'finished.month as finished_step', db.raw('EXTRACT(MONTH FROM ss.scheduled_date)::int AS month'), 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
   const visits = [];
   for (const row of lawns) {
-    const month = engine.roundRouting(row, TRACK)?.month || row.month;
+    const month = row.finished_step || engine.roundRouting(row, TRACK)?.month || row.month;
     const { visit: step } = await engine.visitForPlan(db, program.visits[month - 1], row, plans.get(row.id) || null, { trackKey: TRACK });
     const { per1000, missing } = program.steps.get(stepKey(step));
     visits.push({ ...row, month, calendarMonth: row.month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });

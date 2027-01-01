@@ -78,6 +78,9 @@ const SERVICES = [
   { key: 'wdo', name: 'WDO inspection', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
 ];
 
+/** The names whose visits have a row here: a cost put on any other name would not be on the screen. */
+const SHOWN_NAMES = new Set(SERVICES.flatMap(({ booked, secondBooked }) => [booked, secondBooked]).filter(Boolean));
+
 /** Services with a fact only the owner has. Each says which one, never a guess. */
 const WAITING = [
   ['trenching', 'Trenching', 'No jobs yet'],
@@ -270,7 +273,7 @@ const partsOf = ({ visits, returns, unbilled, noProducts, noTime, estimatedTime,
   { visits, returns, unbilled, noProducts, noTime, estimatedTime, feesUnknown, billed, products, other, fees, onJobMinutes, driveMinutes, buyer: { labor, drive, returns: returnsCost, kept } });
 
 /** The goal of a lawn plan over the lawns it was done on: each visit's price, minutes and products at its own size, in its own month. Null with none.
- * The spot spray goes by the calendar, the whole-lawn products of nine visits by the round. */
+ * The spot spray goes by the calendar, the whole-lawn products by the step the visit was finished on. */
 function ownLawnsGoal(service, steps, { rate, spots }) {
   const visits = steps.map(({ lawn_sqft: lawn, cents, ...visit }) => ({
     price: quoted(service, lawn).price, minutes: minutesOf(visit, lawn), spot: spots.get(visit.calendarMonth), cents,
@@ -297,4 +300,4 @@ async function besideMade(db, planned, byName) {
   });
 }
 
-module.exports = { besideMade, plannedServices, spotSpray };
+module.exports = { SHOWN_NAMES, besideMade, plannedServices, spotSpray };

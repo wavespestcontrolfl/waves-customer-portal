@@ -40,6 +40,7 @@ const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { feesByVisit } = require('./visit-fees');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
+const { SHOWN_NAMES } = require('./planned-margins');
 const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, productsBesidePlan } = require('./planned-costs');
 const featureGates = require('../config/feature-gates');
 
@@ -407,14 +408,14 @@ const markOf = (visits) => createHash('sha256').update(['gps', ...visits.map((vi
 
 const monthsBetween = (now, count) => Array.from({ length: count }, (_, i) => etMonthStart(now, i - count + 1).slice(0, 7));
 
-/** The name today of the service each free return corrects, by visit. Only a service with visits of its own here: a return is never a row alone. */
+/** The name today of the service each free return corrects, by visit. Only a service with visits of its own here and a row on the screen: a return is never a row alone, and its cost never leaves the screen. */
 async function causeNames(db, visits) {
   const named = new Set(visits.filter(({ key }) => !FREE.includes(key)).map(({ serviceType }) => serviceType));
   const ids = visits.filter(({ key, visitId }) => key === 'returns' && visitId).map(({ visitId }) => visitId);
   const causes = await causesOf(db, ids, (service) => !FREE.includes(serviceKeyOf({ service_type: service, revenue: 0 })));
   const booked = await db('scheduled_services').whereIn('id', [...causes.values()].map(({ id }) => id).filter(Boolean)).select('id', 'service_type', 'recurring_pattern');
   const byId = new Map(booked.map((row) => [row.id, row]));
-  return new Map([...causes].map(([visitId, { id, service }]) => [visitId, serviceToday(byId.get(id) || { service_type: service })]).filter(([, name]) => named.has(name)));
+  return new Map([...causes].map(([visitId, { id, service }]) => [visitId, serviceToday(byId.get(id) || { service_type: service })]).filter(([, name]) => named.has(name) && SHOWN_NAMES.has(name)));
 }
 
 /** Whether the rows shown, and the returns inside them, add up to what PostgreSQL sums from the ledger, part by part, and to the whole on both bases. */
