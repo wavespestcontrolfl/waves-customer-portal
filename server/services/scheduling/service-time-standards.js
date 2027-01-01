@@ -48,6 +48,8 @@ const SERVICE_TIME_STANDARDS = Object.freeze({
   rodentCheck: Object.freeze({ planMinutes: 20, workMinutes: 20 }),
   rodentBait: Object.freeze({ planMinutes: 16, workMinutes: 16 }),
   rodentTermite: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
+  // A station check with no count for the home (owner 2027-01-01: "keep 1 hour").
+  termiteCheck: Object.freeze({ planMinutes: 60, workMinutes: 60 }),
   termiteTreatment: Object.freeze({ planMinutes: 45, workMinutes: 45 }),
 
   stingingInsect: Object.freeze({ planMinutes: 30, workMinutes: 30 }),
@@ -187,6 +189,20 @@ function rodentBaitMinutes(sizing, { install = false, day = null } = {}) {
   return (baitPestInside || (baitWithPest && (!day || day === baitDay)) ? 2 : 6) + 2 * n;
 }
 
+// A visit that checks the termite stations around a home. Installs, and a cartridge change alone, are their own jobs.
+const TERMITE_CHECK = /^(?!.*(?:cartridge|install|set-?up)).*termite.*(?:bait|station|monitor)/i;
+const isTermiteCheck = (name) => TERMITE_CHECK.test(String(name || '').replace(/_/g, ' '));
+
+/**
+ * Termite station check (owner 2027-01-01): 5 minutes a station. `termiteStations` is the home's count (property-sizing-sync.js). The
+ * first visit of a new plan puts the stations in, so it keeps the time it had.
+ */
+function termiteCheckMinutes(sizing, { install = false } = {}) {
+  if (install) return SERVICE_TIME_STANDARDS.rodentTermite.planMinutes;
+  const stations = positiveMeasure(sizing?.termiteStations);
+  return stations ? Math.max(15, 5 * stations) : SERVICE_TIME_STANDARDS.termiteCheck.planMinutes;
+}
+
 function sizedAtticMinutes(kind, measurements) {
   const atticSqFt = positiveMeasure(measurements.atticSqFt);
   if (!atticSqFt) return null;
@@ -262,4 +278,6 @@ module.exports = {
   sizedServiceMinutes,
   recurringPestMinutes,
   rodentBaitMinutes,
+  isTermiteCheck,
+  termiteCheckMinutes,
 };
