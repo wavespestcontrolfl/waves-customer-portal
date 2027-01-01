@@ -18,16 +18,16 @@ const onDays = (column, { from, to }) => (query) => {
   if (to) query.where(column, '<=', to);
 };
 
-/** Each gas station charge as { day, cost }; a refund is below zero and goes by what its purchase was booked as. Leaves out what the owner put down as personal or as something else. */
+/** Each gas station charge as { id, day, cost, station }; a refund is below zero and goes by what its purchase was booked as. Leaves out what the owner put down as personal or as something else. */
 async function fuelCharges(days, conn = db) {
   const rows = await conn('bank_transactions as b')
     .joinRaw("LEFT JOIN expenses x ON x.id::text = COALESCE(b.matched_expense_id::text, b.suggestion->>'refundAppliedTo')").leftJoin('expense_categories as c', 'c.id', 'x.category_id')
     .modify(onDays('b.txn_date', days)).whereNot('b.status', 'ignored')
     .whereRaw("COALESCE(b.suggestion->>'personal', 'false') <> 'true'")
     .where((q) => q.whereNull('c.name').orWhere('c.name', FUEL_CATEGORY))
-    .select('b.description', 'b.direction', conn.raw('b.txn_date::text as day'), conn.raw('b.amount::float as amount'));
+    .select('b.id', 'b.description', 'b.direction', conn.raw('b.txn_date::text as day'), conn.raw('b.amount::float as amount'));
   return rows.filter(({ description }) => FUEL_RE.test(description))
-    .map(({ day, direction, amount }) => ({ day, cost: direction === 'credit' ? -amount : amount }));
+    .map(({ id, day, description, direction, amount }) => ({ id, day, cost: direction === 'credit' ? -amount : amount, station: description }));
 }
 
 const USE = `
