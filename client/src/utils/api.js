@@ -1,6 +1,7 @@
 import { clearNativeBadge } from '../native/nativeBadge';
 import { consentAttestation, saveOnlyConsentAttestation } from '../lib/paymentMethodConsentText';
 import { clearSavedHome, dropSavedHomeUnlessSameIdentity } from '../lib/homeSnapshot';
+import { startHomeOpening } from './homeOpening';
 
 const API_BASE = import.meta.env.VITE_API_URL || '/api';
 const REFRESH_LOCK_NAME = 'waves-customer-refresh';
@@ -188,11 +189,7 @@ export class ApiClient {
       if (outcome === 'refreshed') {
         // A different property or login can replace tokens while this request
         // is waiting on refresh. Never replay the old request under it.
-        if (!sameRequestSession(requestSession, tokenSessionIdentity(this.token))) {
-          const superseded = new Error('Request canceled because the active account changed.');
-          superseded.requestSuperseded = true;
-          throw superseded;
-        }
+        this.assertSameSession(requestSession);
         headers.Authorization = `Bearer ${this.token}`;
         response = await performFetch();
       } else if (outcome === 'rejected') {
@@ -216,6 +213,38 @@ export class ApiClient {
     return response;
   }
 
+  // A different property or login replaced the tokens while a request waited: it must not go out under the new ones.
+  assertSameSession(requestSession) {
+    if (sameRequestSession(requestSession, tokenSessionIdentity(this.token))) return;
+    const superseded = new Error('Request canceled because the active account changed.');
+    superseded.requestSuperseded = true;
+    throw superseded;
+  }
+
+  // Home's reads, all on one request (utils/homeOpening.js). A pass about to run out is renewed first: a refused first
+  // request costs a whole extra trip.
+  startHomeOpening() {
+    const session = tokenSessionIdentity(this.token);
+    if (!session) return;
+    this.homeOpening = startHomeOpening({
+      customerId: session.customerId,
+      isCurrent: () => sameRequestSession(session, tokenSessionIdentity(this.token)),
+      send: async (signal) => {
+        await this.ensureFreshToken();
+        if (!sameRequestSession(session, tokenSessionIdentity(this.token))) return null;
+        return fetch(`${API_BASE}/home-open`, { headers: { Authorization: `Bearer ${this.token}` }, signal });
+      },
+    });
+  }
+
+  async takeFromHomeOpening(path) {
+    const requestSession = tokenSessionIdentity(this.token);
+    if (!requestSession) return null;
+    const response = await this.homeOpening.take(path);
+    this.assertSameSession(requestSession);
+    return response;
+  }
+
   async request(path, options = {}) {
     const url = `${API_BASE}${path}`;
     const method = (options.method || 'GET').toUpperCase();
@@ -236,7 +265,8 @@ export class ApiClient {
     };
 
     const execute = async () => {
-      const response = await this.fetchRaw(url, { ...options, headers });
+      const opened = this.homeOpening && method === 'GET' ? await this.takeFromHomeOpening(path) : null;
+      const response = opened || await this.fetchRaw(url, { ...options, headers });
 
       if (!response.ok) {
         const contentType = response.headers.get('content-type') || '';
@@ -276,7 +306,11 @@ export class ApiClient {
       if (canCacheGet) this.inflightGets.delete(cacheKey);
     });
     if (canCacheGet) this.inflightGets.set(cacheKey, requestPromise);
-    if (!isReadMethod) this.getCache.clear();
+    if (!isReadMethod) {
+      this.getCache.clear();
+      // What was read before a change must not answer after it. Registering this phone for alerts changes nothing shown.
+      if (!path.startsWith('/push/')) this.homeOpening = null;
+    }
     return requestPromise;
   }
 

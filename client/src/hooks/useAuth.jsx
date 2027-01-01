@@ -1,6 +1,7 @@
 import { useContext, useState, useEffect, useCallback, useRef } from 'react';
 import { AuthContext } from './authContext';
 import api from '../utils/api';
+import { opensHome } from '../utils/homeOpening';
 import { deactivateNativePushToken, flushNativePushToken, repostNativePushToken } from '../native/nativePush';
 import { clearNativeBadge } from '../native/nativeBadge';
 import { endVisitCards } from '../native/visitCard';
@@ -244,6 +245,7 @@ export function AuthProvider({ children }) {
         setCustomerSaved(true);
         setLoading(false);
       }
+      if (opensHome(window.location) && !tokenContactKey(token)) api.startHomeOpening();
       loadCustomer();
     } else {
       clearSavedHome();

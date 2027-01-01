@@ -126,6 +126,7 @@ const CONTACT_ROUTE_POLICY = Object.freeze([
     ['GET', '/api/feed/yard'],
   ]),
   ...tierEntries(HOLDER_ONLY, [
+    ['GET', '/api/home-open'],
     ['DELETE', '/api/auth/account'],
     ['PUT', '/api/customer/profile'],
     ['POST', '/api/customer/profile/confirm-email'],
