@@ -185,6 +185,7 @@ const SERVICE_KEY_TO_CATEGORIES = {
   lawn: ['herbicide', 'fertilizer', 'fungicide', 'insecticide', 'turf', 'lawn'],
   commercial_lawn: ['herbicide', 'fertilizer', 'fungicide', 'insecticide', 'turf', 'lawn'],
   tree_shrub: ['fertilizer', 'insecticide', 'fungicide', 'tree_shrub', 'ornamental'],
+  bed_weed_control: ['herbicide'],
   commercial_tree_shrub: ['fertilizer', 'insecticide', 'fungicide', 'tree_shrub', 'ornamental'],
   palm_injection: ['fertilizer', 'insecticide', 'fungicide', 'tree_shrub'],
   mosquito: ['insecticide', 'mosquito'],

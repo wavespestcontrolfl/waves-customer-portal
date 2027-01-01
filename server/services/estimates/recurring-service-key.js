@@ -5,6 +5,7 @@
  * Leaf module: estimate-public.js is imported by dozens of services, so this file must never import a route or a service.
  */
 const { isMistingSystemIdentity } = require('../../utils/mosquito-misting-system');
+const { isBedWeedPlan } = require('../../utils/bed-weed-plan-identity');
 
 const STATION_PROGRAM = /bait|station|monitor/;
 const TREE_WORK = /tree|shrub|ornamental/;
@@ -16,6 +17,7 @@ const PALM = ['palm_injection', ({ raw, words }) => /palm_injection|palm_treatme
 const RODENT_BAIT = ['rodent_bait', ({ raw, commercial }) => !commercial && raw.includes('rodent') && STATION_PROGRAM.test(raw)];
 // The misting SYSTEM plan is never the barrier mosquito program, residential or commercial.
 const MISTING = ['mosquito_misting', ({ raw }) => isMistingSystemIdentity(raw)];
+const BED_WEEDS = ['bed_weed_control', ({ raw }) => isBedWeedPlan(raw)];
 // Commercial auto-priced lines keep distinct keys: lawn_care / tree_shrub would earn the WaveGuard discount on a flat
 // commercial price. Termite and rodent count only as bait/monitoring/station programs; commercial trenching, WDO, trapping
 // and exclusion are one-time work and must not inherit a recurring line's discount, tax or schedule.
@@ -45,8 +47,8 @@ const PAGE_TERMITE = [
   ['termite_trenching', ({ raw }) => raw.includes('termite') && /trench|liquid|barrier|termidor|treatment/.test(raw)],
 ];
 
-const ACCEPTANCE_RULES = [PALM, RODENT_BAIT, MISTING, ...COMMERCIAL, ...RESIDENTIAL];
-const PAGE_RULES = [PALM, RODENT_BAIT, PAGE_RODENT, MISTING, ...COMMERCIAL, ...RESIDENTIAL, ...PAGE_TERMITE];
+const ACCEPTANCE_RULES = [BED_WEEDS, PALM, RODENT_BAIT, MISTING, ...COMMERCIAL, ...RESIDENTIAL];
+const PAGE_RULES = [BED_WEEDS, PALM, RODENT_BAIT, PAGE_RODENT, MISTING, ...COMMERCIAL, ...RESIDENTIAL, ...PAGE_TERMITE];
 
 // The first field with a value names the row. The page does not read serviceKey / service_key: its pest split, frozen
 // prices and visit sizing still go by the row's name, so reading them only here would misprice such a row. No saved quote

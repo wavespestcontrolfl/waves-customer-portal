@@ -45,6 +45,7 @@ const {
 } = require('./scheduling/travel-gap');
 const { ensureCatalogLoaded, expectedServiceMinutes, stopExpectedMinutesSync, expectedMinutesForServices } = require('./scheduling/expected-service-minutes');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
+const { lawnOrBedWeedKey, withoutBedWeeds } = require('../utils/bed-weed-plan-identity');
 const { signSlotOffer, appendOfferToSlotId, CAPACITY_OFFER_POLICY, MAKE_ROOM_OFFER_POLICY } = require('../utils/slot-offer-token');
 const { resolveEstimateZone, zoneSlugOf } = require('./slot-zone');
 const {
@@ -241,7 +242,7 @@ function serviceKeyFor(value = {}) {
     value.service || value.service_key || value.key || value.kind
     || value.name || value.label || value.displayName || ''
   ).toLowerCase();
-  if (/lawn|turf|fertili[sz]|weed|fungus|chinch/.test(raw)) return 'lawn_care';
+  if (/lawn|turf|fertili[sz]|weed|fungus|chinch/.test(raw)) return lawnOrBedWeedKey(raw);
   if (/mosquito/.test(raw)) return 'mosquito';
   if (/tree|shrub|ornamental/.test(raw)) return 'tree_shrub';
   if (/palm/.test(raw)) return 'palm_injection';
@@ -377,7 +378,7 @@ function selectedGeneratedLawnFrequency(estimate = {}, estData = {}, selectedFre
   const recurringRows = storedRecurringRowsForEstimate(estimate, estData);
   const hasLawnSignal = lawnTiers.length > 0
     || recurringRows.some((row) => serviceKeyFor(row) === 'lawn_care')
-    || /lawn|turf|fertili[sz]|weed|fungus|chinch/i.test(String(estimate.service_interest || ''))
+    || /lawn|turf|fertili[sz]|weed|fungus|chinch/i.test(withoutBedWeeds(estimate.service_interest))
     || !!estData.inputs?.services?.lawn
     || !!estData.engineInputs?.services?.lawn;
   if (!hasLawnSignal) return null;
