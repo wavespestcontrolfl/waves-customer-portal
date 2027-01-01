@@ -14,7 +14,7 @@ function compressedFiles(clientBuild) {
     .map((name) => `/assets/${name.slice(0, -3).split(path.sep).join('/')}`));
 }
 
-module.exports = function precompressedAssets(clientBuild) {
+function precompressedAssets(clientBuild) {
   const files = compressedFiles(clientBuild);
   return (req, res, next) => {
     if (!['GET', 'HEAD'].includes(req.method) || !files.has(req.path)) return next();
@@ -27,4 +27,6 @@ module.exports = function precompressedAssets(clientBuild) {
       next();
     });
   };
-};
+}
+
+module.exports = { precompressedAssets };

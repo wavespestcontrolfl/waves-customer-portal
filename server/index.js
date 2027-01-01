@@ -30,6 +30,7 @@ const path = require('path');
 const config = require('./config');
 const logger = require('./services/logger');
 const { errorHandler, uploadHangUp, shouldCaptureSentryError, notFound } = require('./middleware/errors');
+const { precompressedAssets } = require('./middleware/precompressed-assets');
 const { initScheduledJobs, initBankingSync } = require('./services/scheduler');
 const { checkBootSecrets } = require('./utils/boot-secret-check');
 const { applySensitiveSpaHeaders } = require('./utils/sensitive-spa-headers');
@@ -1488,7 +1489,7 @@ if (config.nodeEnv === 'production') {
   app.get(/^\/recap\/[a-f0-9]{32}\/?$/i, reportsPublicRoutes.reportLimiter, sendSpaHtml);
   app.get(/^\/visit\/[a-f0-9]{64}\/?$/, require('./middleware/no-store').noStore, reportsPublicRoutes.reportLimiter, sendSpaHtml);
 
-  app.use(require('./middleware/precompressed-assets')(clientBuild));
+  app.use(precompressedAssets(clientBuild));
   app.use(express.static(clientBuild, {
     maxAge: '1y',       // Cache hashed assets (/assets/*) for 1 year
     immutable: true,

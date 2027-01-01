@@ -4,7 +4,7 @@ const os = require('os');
 const path = require('path');
 const zlib = require('zlib');
 const express = require('express');
-const precompressedAssets = require('../middleware/precompressed-assets');
+const { precompressedAssets } = require('../middleware/precompressed-assets');
 
 const CODE = `export const words = ${JSON.stringify('waves '.repeat(400))};\n`;
 let root;
