@@ -143,14 +143,15 @@ it("lets no service with few visits lead the chart", async () => {
   expect(screen.queryByText(/below target/)).not.toBeInTheDocument();
 });
 
-it("names the one-time lawn treatments inside Lawn without repeating the heading", async () => {
+it("gives each one-time lawn treatment a row of its own, also with no visits", async () => {
   const made = { ...fixture.planned[2].made, visits: 2 };
-  const line = (name) => ({ key: name, of: "One-time lawn", name, heading: "One-time", noPlan: true, made });
-  adminFetch.mockImplementation(() => answer({ ...fixture, planned: [line("One-time lawn weed control"), line("One-time lawn fertilization")] }));
+  const line = (name, over) => ({ key: name, of: `One-time lawn ${name}`, name: `One-time lawn ${name}`, heading: "One-time", should: fixture.planned[2].should, made, ...over });
+  adminFetch.mockImplementation(() => answer({ ...fixture, planned: [line("weed control"), line("fertilization", { made: null }), line("pest control", { made: null }), line("fungus control", { made: null })] }));
   show();
-  const lawn = await rowOf("One-time", "Lawn");
-  fireEvent.click(lawn);
-  expect(within(lawn.parentElement).getAllByRole("button").slice(1).map((button) => button.textContent)).toEqual(["Lawn fertilizationNo target87%", "Lawn weed controlNo target87%"]);
+  const weeds = await rowOf("One-time", "Lawn weed control");
+  const names = within(weeds.closest("section")).getAllByRole("button").map((button) => button.textContent.match(/^Lawn (fertilization|fungus control|pest control|weed control)/)[1]);
+  expect(names).toEqual(["fertilization", "fungus control", "pest control", "weed control"]);
+  expect(screen.queryByRole("button", { name: /^No visits/ })).not.toBeInTheDocument();
 });
 
 it("gives a service with one line no second tap", async () => {
