@@ -1046,8 +1046,8 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
   .tech-product-slides .ui-action.tech-visit-product--off { opacity: 1; }
   .tech-product-slides .tech-visit-product--off .tech-visit-product-name { text-decoration: none; }
   .tech-product-slides .tech-visit-product--added .tech-product-row-stock { color: inherit; }
-  /* The surfactant's switch, on a line of its own under the product it goes with: the switch is too wide for the corner. */
-  .tech-product-card-box { display: flex; flex-direction: row-reverse; align-items: center; justify-content: space-between; gap: 8px; min-height: 48px; padding: 0 12px; color: var(--waves-ocean, #065a8c); font-size: 14px; }
+  /* The surfactant's switch, in the top right corner of the product it goes with, beside the picture (owner 2027-01-01). */
+  .tech-product-card-box { position: absolute; top: 12px; right: 12px; display: flex; flex-direction: column; align-items: flex-end; gap: 6px; color: var(--waves-ocean, #065a8c); font-size: 14px; line-height: 18px; }
   .tech-pest-lines .tech-tank-surfactant { margin: 12px 0 0; font-size: 16px; }
 }
 
@@ -1084,7 +1084,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* The lawn sheet's product tabs (LawnProductTabs.jsx, owner 2026-12-29): sections that slide, each a list with pictures,
    photos of what a product treats, Order on what is out, the surfactant box under a picked row, and what is not in stock folded. */
 .tech-product-tabs { margin-top: 20px; }
-.tech-product-tabs [role="tablist"] { gap: 22px; overflow-x: auto; scrollbar-width: none; }
+.tech-product-tabs [role="tablist"] { justify-content: safe center; gap: 22px; overflow-x: auto; scrollbar-width: none; }
 .tech-product-tabs [role="tab"] { flex: none; min-height: 48px; padding-inline: 0; }
 .tech-product-tabs [role="tabpanel"] { padding-top: 0; }
 .tech-product-list-title { margin: 16px 0 8px; color: var(--tech-muted); font-size: 14px; font-weight: 500; }
@@ -1136,7 +1136,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
   .tech-product-tabs .tech-product-row > .tech-visit-product-tile > .tech-visit-product-name { align-self: auto; overflow-wrap: anywhere; }
   .tech-product-row-amount, .tech-product-row-stock { display: block; font-size: 14px; }
   .tech-product-row > .tech-target-photos { margin: 0; overflow: hidden; }
-  .tech-product-row > .tech-product-row-box { margin: 0; justify-self: stretch; gap: 8px; padding: 0; font-size: 14px; }
+  .tech-product-row > .tech-product-row-box { min-height: 0; margin: 0; gap: 6px; padding: 0; font-size: 14px; }
   .tech-product-row-note { margin: 0; }
 }
 .tech-product-tabs .tech-spot-area, .tech-hand-amount { margin-top: 16px; }

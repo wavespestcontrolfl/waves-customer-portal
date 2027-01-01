@@ -52,7 +52,7 @@ const SERVICE = {
   reportFlow: true, traceEligible: true, lat: 27.4, lng: -82.5,
   alsoFinish: {
     id: 'svc-bait', customerName: 'Pat Jones', serviceType: 'Rodent Bait Stations', address: '123 Main St',
-    outcomeTitle: 'Bait station visit', reportFlow: true, typedFlow: true, typedType: 'rodent_bait_station', typedSchema: SCHEMA, stationsFlow: true, traceEligible: false,
+    reportFlow: true, typedFlow: true, typedType: 'rodent_bait_station', typedSchema: SCHEMA, stationsFlow: true, traceEligible: false,
   },
 };
 
@@ -77,7 +77,7 @@ const TERMITE_READ = {
   available: true, status: 'read', type: 'termite_bait_station', heard: {}, unclearFields: [], values: { termite_activity: 'Active termites present', bait_consumption: 'Light feeding' },
   stationRead: 'read', stationExceptions: [{ id: 'tt-1', number: 1, status: 'activity', quote: 'termites in termite station 1' }],
 };
-const TITLED = (word) => ({ outcomeTitle: `${word} bait station visit`, stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` });
+const TITLED = (word) => ({ stationsTitle: `${word} bait stations`, baitTitle: `${word} bait used` });
 const ALL_THREE = { ...SERVICE, alsoFinish: [{ ...SERVICE.alsoFinish, ...TITLED('Rodent') }, { ...TERMITE_VISIT, ...TITLED('Termite') }] };
 
 function makeRequest({ termiteComplete = [{ success: true }], termiteStations = TERMITE_READ, pestComplete = [{ success: true }], baitComplete = [{ success: true }], products, baitContext = {}, pestContext = {}, stations = STATIONS_READ, registry = REGISTRY } = {}) {
@@ -144,7 +144,8 @@ describe('pest and bait stations on one sheet', () => {
     const request = makeRequest();
     await toReport(request);
     expect(screen.getByRole('region', { name: 'Finishing both visits' })).toBeTruthy();
-    expect(within(screen.getByRole('region', { name: 'Bait station visit' })).getByRole('button', { name: 'Customer declined' })).toBeTruthy();
+    for (const gone of ['Completed', 'Inspection only', 'Customer declined']) expect(screen.queryByRole('button', { name: gone })).toBeNull();
+    expect(screen.getByRole('region', { name: 'Bait stations' })).toBeTruthy();
     await generate();
     expect(request.body('svc-bait/typed-facts').stations).toHaveLength(3);
     expect(request.body('/generate-report').observations).toEqual(['Rodent bait station 3: consumption', '2 other rodent bait stations checked and OK']);
@@ -459,7 +460,7 @@ describe('termite bait stations on the pest visit’s sheet', () => {
     const request = makeRequest();
     await toReport(request, { service: ALL_THREE });
     expect(screen.getByRole('region', { name: 'Finishing all 3 visits' })).toBeTruthy();
-    for (const name of ['Rodent bait station visit', 'Termite bait station visit']) expect(screen.getByRole('region', { name })).toBeTruthy();
+    for (const name of ['Rodent bait stations', 'Termite bait stations']) expect(screen.getByRole('region', { name })).toBeTruthy();
     await generate();
     expect(within(screen.getByRole('region', { name: 'Rodent bait stations' })).getByText('3 stations, 1 flagged, the rest OK')).toBeTruthy();
     expect(within(screen.getByRole('region', { name: 'Termite bait stations' })).getByText('2 stations, 1 flagged, the rest OK')).toBeTruthy();

@@ -97,17 +97,14 @@ describe('re-entry seeds and billing facts', () => {
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true, billedToPayer: { name: 'Fixture Group' } }).payerBanner).toMatch(/^Billed to Fixture Group/);
     // A technician's row says only that somebody else pays.
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true, billedToPayer: true }).payerBanner).toMatch(/^Billed to a third-party payer — don't collect payment on site/);
-    expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true, billedToPayer: { name: 'Fixture Group' } }, true)).toEqual({ willInvoice: false, reviewAwaitsPayment: false, payerBanner: null });
     expect(wrapUpBilling({ estimatedPrice: 90, createInvoiceOnComplete: true })).toEqual({ willInvoice: true, reviewAwaitsPayment: true, payerBanner: null });
     expect(wrapUpBilling(undefined).willInvoice).toBe(false);
   });
 
-  test('only a completed visit offers to skip the saved card', () => {
+  test('a backdated closeout offers no saved card to skip', () => {
     const service = { billingLane: { canSkipCardCharge: true } };
     expect(wrapUpBilling(service).canSkipCardCharge).toBe(true);
-    for (const outcome of ['inspection_only', 'customer_declined']) {
-      expect(wrapUpBilling(service, false, outcome)).not.toHaveProperty('canSkipCardCharge');
-    }
+    expect(wrapUpBilling(service, true)).not.toHaveProperty('canSkipCardCharge');
   });
 });
 

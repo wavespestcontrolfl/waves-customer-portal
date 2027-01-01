@@ -2138,7 +2138,7 @@ function useTypedRecord(service, request, note = '') {
       // What the stations stand on: the note's read, or the tech's hand check.
       stationBasis: stations.byHand ? 'hand' : 'note',
       // The roster changed under the sheet since: the report is written again.
-      stationEpoch: stations.rosterEpoch, stationOutcome: stations.outcome.id,
+      stationEpoch: stations.rosterEpoch,
     }
     : record);
   // The record a read lands on: only fields still empty that nobody picked,
@@ -2148,9 +2148,9 @@ function useTypedRecord(service, request, note = '') {
     const merged = facts?.type === schema.type ? mergeTypedRecord(ref.current, facts) : ref.current;
     if (!stations.active) return merged;
     const heardMarks = stations.heardMarks(facts?.stationExceptions);
-    return asInstall(withCounts(merged, stations.countsFor(heardMarks), stations.checkedStatuses(heardMarks)), stations);
+    return asInstall(withCounts(merged, stations.countsFor(heardMarks), heardMarks.statuses), stations);
   };
-  const shown = withCounts(schema ? typedRecord : null, stations.counts, stations.checkedStatuses(stations.marks));
+  const shown = withCounts(schema ? typedRecord : null, stations.counts, stations.marks.statuses);
   const priorTrapsSet = usePriorTrapsSet({
     serviceId: service?.id,
     request,
@@ -2173,12 +2173,12 @@ function useTypedRecord(service, request, note = '') {
     // A station visit's per-station statuses are part of what the report says
     // (a chip tap makes the draft stale even when the counts do not move).
     signaturePart: (record) => (record
-      ? { typed: record.stationStatuses ? [record.values, record.score, record.stationStatuses, record.stationBasis, record.stationEpoch, record.stationOutcome] : [record.values, record.score] }
+      ? { typed: record.stationStatuses ? [record.values, record.score, record.stationStatuses, record.stationBasis, record.stationEpoch] : [record.values, record.score] }
       : null),
     // How the report write reads the stations from the note (a no-op when not to).
     stationRead: stations.stationRead,
     // The server refused the completion: the stations changed since they were read.
-    stationTotal: stations.pinned.length, stationsNew: stations.planned, stationsChanged: stations.rosterChanged, ...stationMapOf(stations, service),
+    stationTotal: stations.pinned.length, stationsNew: stations.planned, stationsChanged: stations.rosterChanged, ...stationMapOf(stations),
     // What the stations allow now: Generate waits on the registry (a registry the
     // sheet cannot judge goes to the full form); Complete on the stations being
     // known (the note's read, or the tech's hand check), then on a consumption
@@ -2190,13 +2190,12 @@ function useTypedRecord(service, request, note = '') {
       // The tech's station statuses go to the report writer as theirs, over
       // what the note says (the writer's correction, as the sweep chip's).
       const stationChecks = stations.currentChecks();
-      // A station visit always sends how it ended, with or without a check to send.
       return creditOffered || stations.active
         ? {
           ...fields,
-          ...(stationChecks ? { writerExtras: { ...fields.writerExtras, stationChecks, ...stations.outcome.writer } } : {}),
+          ...(stationChecks ? { writerExtras: { ...fields.writerExtras, stationChecks } } : {}),
           completionExtras: {
-            ...fields.completionExtras, ...stations.outcome.completion,
+            ...fields.completionExtras,
             ...(creditOffered ? { offerInspectionCredit: offerCredit } : {}),
             // The full form's own body field: a check for every pinned station.
             ...(entries.length ? { termiteStations: entries, stationRosterSeen: entries.map((entry) => entry.id).filter(Boolean) } : {}),
@@ -2265,8 +2264,7 @@ function productLaneOf(service) {
 }
 
 function stationServicedCountOf(record) {
-  // An inspection only, or a declined visit, put no bait down.
-  if (!record || ['inspection_only', 'customer_declined'].includes(record.stationOutcome)) return 0;
+  if (!record) return 0;
   if (Array.isArray(record.stationStatuses)) return servicedOrActiveStationCount(record.stationStatuses);
   const activity = Number(record.values?.stations_with_activity);
   if (activity > 0) return activity;
@@ -2408,7 +2406,7 @@ function ReportFlowForm({
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, ...pestWrapRows(active, draft), omitAutoTiming: true, noPayLink: [noPayLinkOn(ctx, isReservice), recordState.inspectionOnly].some(Boolean), notBilled: recordState.inspectionOnly, visitOutcome: recordState.visitOutcome, reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, ...pestWrapRows(active, draft), omitAutoTiming: true, noPayLink: noPayLinkOn(ctx, isReservice), reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const [step, setStep] = useDraftState('step', 'visit', (kept) => (draft ? kept : 'visit'));
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
