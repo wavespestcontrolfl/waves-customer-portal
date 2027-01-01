@@ -12,7 +12,7 @@
 // never assumed: Complete waits until the note says them. The notice is a tap that opens on Yes.
 // No product section: an inspection applies nothing.
 import React from 'react';
-import { TERMITE_INSPECTION_TYPE, inspectionFindings, readInspectionNote } from '../../lib/termite-short-form';
+import { TERMITE_INSPECTION_TYPE, inspectionFindings, readInspectionNote, readStopInspectionNote } from '../../lib/termite-short-form';
 import { ChoiceChips, TermiteSheet, TermiteStopPage, TermiteVisitForm, useTermiteForm } from './FastCompleteTermiteParts';
 import { InspectionCreditToggle } from './FastCompleteReport';
 import { useDraftState } from '../../hooks/useSheetDraft';
@@ -49,7 +49,7 @@ export const InspectionStopPage = (props) => <TermiteStopPage {...props} context
 
 function InspectionForm(props) {
   const { service, locked } = props;
-  const state = useTermiteForm({ stop: props.stop, service, initial: NO_ANSWERS, readNote: readInspectionNote });
+  const state = useTermiteForm({ stop: props.stop, service, initial: NO_ANSWERS, readNote: props.stop || service?.alsoFinish ? readStopInspectionNote : readInspectionNote });
   const { form, setField, heard } = state;
   // Shown where the full form shows it (offersInspectionCredit), and on until the tech turns it off.
   const creditShown = service?.inspectionCredit === true;

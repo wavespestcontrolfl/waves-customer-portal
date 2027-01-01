@@ -107,12 +107,29 @@ const TRAPS = new RegExp([
   '\\btrapp(?:ed|ing)\\b(?!\\s+(?:moisture|water|air|heat|debris))',
 ].join('|'), 'i');
 const NO_TRAP_WORK = /\b(?:(?:did|could|was|were)\s?n[o'’]?t|unable\s+to|no\s+time\s+(?:to|for))\b|\bnot\s+(?:checked|set|reset|placed|done)\b|\bno\s+(?:\w+\s+)?traps?\s+(?:set|placed|out|needed|checked)\b/i;
-const NOT_TODAY_BEFORE = /\b(?:recommend\w*|suggest\w*|should|will|plan(?:s|ned|ning)?|needs?|wants?|asked|quot\w*|discuss\w*|next\s+(?:visit|time|week)|(?:customer|homeowner|owner|tenant)s?\s+(?:has|had|have|set|put|bought|uses?))\b/i;
+const NOT_TODAY_BEFORE = /\b(?:recommend\w*|suggest\w*|should|will|plan(?:s|ned|ning)?|needs?|wants?|asked|quot\w*|discuss\w*|no\s+access|out\s+of\s+time|too\s+\w+\s+for|follow[-\s]?up|return(?:ing)?|com(?:e|ing)\s+back|declin\w*|offer\w*|next\s+(?:visit|time|week)|(?:customer|homeowner|owner|tenant)s?\s+(?:has|had|have|set|put|bought|uses?))\b/i;
 
-/** Whether the sentence says this visit's traps were worked on: not ones skipped, planned or the customer's own, nor an insect's. */
-export const saysTrapWork = (sentence) => sentence.split(/,|\bbut\b/i).some((clause) => {
+const ANOTHER_DAY = "(?:next|last)\\s+(?:week|visit|time|month|year|\\w+day)(?!['’]s)|yesterday|tomorrow";
+const ANOTHER_DAY_BEFORE = new RegExp(`\\b(?:${ANOTHER_DAY}|going\\s+to|gonna|would|could|if|previously|earlier)\\b`, 'i');
+// "Next week, check the traps": the day belongs to what follows it.
+const DAY_FIRST = new RegExp(`\\b(${ANOTHER_DAY}),`, 'gi');
+const WORKED_ON = /\b(?:(?:re-?)?(?:checked|set|placed|baited)|put|installed|added|moved|relocated|replaced|inspected|serviced|removed|pulled|collected|emptied|cleaned)\b/i;
+// "Checked the traps we set last week" checked them today.
+const SET_EARLIER = /\b(?:from|since)\s+(?:the\s+|our\s+|my\s+)?last\s+\w+|(?:\b(?:that|which)\s+(?:(?:we|i|were|was)\s+)*|^\s*(?:(?:we|i)\s+)?)(?:set|placed|put\s+out|installed|left)\b.*?\b(?:last\s+\w+|yesterday|ago)\b/i;
+// What follows the traps puts the work on another day: "traps will be checked", "traps were checked last week". After work
+// that was done ("set traps to be checked next week") only a day of its own does.
+function onAnotherDay(before, after) {
+  const [about] = after.split(/\b(?:and|then|so|while)\b/i);
+  if (!WORKED_ON.test(before)) return OTHER_DAY.test(about);
+  return /^\s*(?:next|tomorrow|later)\b|\b(?:last|yesterday|ago)\b/i.test(about.replace(SET_EARLIER, ' '));
+}
+
+/** Whether the sentence says this visit's traps were worked on today: not ones skipped, planned, done before or the customer's own, nor an insect's. */
+export const saysTrapWork = (sentence) => sentence.replace(DAY_FIRST, '$1').split(/,|\bbut\b/i).some((clause) => {
   const match = TRAPS.exec(clause);
-  return !!match && !NO_TRAP_WORK.test(clause) && !NOT_TODAY_BEFORE.test(clause.slice(0, match.index));
+  if (!match || NO_TRAP_WORK.test(clause)) return false;
+  const before = clause.slice(0, match.index);
+  return ![NOT_TODAY_BEFORE, ANOTHER_DAY_BEFORE].some((phrase) => phrase.test(before)) && !onAnotherDay(before, clause.slice(match.index + match[0].length));
 });
 
 // The stop's other visits: a roach's droppings are not a rodent's, and the trapping report does not quote them.

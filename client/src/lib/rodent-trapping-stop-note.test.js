@@ -9,7 +9,8 @@ const TERMITE = 'termite_bait_station';
 describe('a stop’s note names the trapping visit', () => {
   test.each([
     'Checked 6 traps.', 'Reset the snap traps in the attic.', 'Set 8 rat traps and will check them next week.', 'Trapped 2 rats.',
-    'Set glue traps for roaches and checked the rat traps.', 'Ghost ants in the kitchen, checked the traps.', 'Skipped the back yard. Moved 2 traps.',
+    'Set glue traps for roaches and checked the rat traps.', 'Ghost ants in the kitchen, checked the traps.', 'Set traps to be checked next week.', 'Checked the traps, will be back next week.',
+    'Checked the traps we set last week.', 'Checked traps from last visit.', 'Checked last week’s traps.', 'Traps were empty and will be checked next week.', 'Skipped the back yard. Moved 2 traps.',
   ])('%s', (note) => expect(noteNamesVisit(TRAPPING, note)).toBe(true));
 
   test.each([
@@ -17,6 +18,8 @@ describe('a stop’s note names the trapping visit', () => {
     'Checked 4 rodent stations, light feeding on the Contrac.', 'Rats fed on station 3.', 'Trapped moisture in the wall.',
     'Skipped the traps, too hot up there.', 'Didn’t check the traps.', 'Did not set any traps.', 'Couldn\'t get to the traps.', 'Traps not checked.', 'No traps set.', 'No time for the traps.',
     'Recommend rat traps in the attic.', 'Will check the traps next week.', 'Customer has traps in the garage.',
+    'Traps will be checked next week.', 'Traps were checked last week.', 'Checked the traps last week.', 'Last week checked the traps.', 'Next week, check the traps.', 'Traps need to be checked.',
+    'Traps to be checked tomorrow.', 'Trapped 2 rats last week.', 'Going to set traps in the attic.', 'No access to the attic traps.', 'Follow up in one week to check traps.', 'Ran out of time for traps.', 'Customer declined traps.',
   ])('not: %s', (note) => expect(noteNamesVisit(TRAPPING, note)).toBe(false));
 });
 

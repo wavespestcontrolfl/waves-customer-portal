@@ -170,7 +170,7 @@ describe('the trapping page beside a pest visit', () => {
 
   test.each([
     ['the button’s own step', true, () => expect(button('Saving…').disabled).toBe(true)],
-    ['the map’s Save', false, () => { expect(screen.getByText('Trapping: Loading the traps…')).toBeTruthy(); expect(button('Done').disabled).toBe(true); }],
+    ['the map’s Save', false, async () => { await screen.findByText('Trapping: Loading the traps…', {}, SLOW); expect(button('Done').disabled).toBe(true); }],
   ])('saved with %s, nothing can be sent until the traps are read again', async (_how, films, waits) => {
     const request = makeRequest({ films });
     let land;
@@ -181,7 +181,7 @@ describe('the trapping page beside a pest visit', () => {
     request.mockImplementation((path, options) => (path.endsWith('svc-trap/property-map') ? new Promise((resolve) => { land = () => resolve(own(path, options)); }) : own(path, options)));
     await press('Save map');
     await waitFor(() => expect(land).toBeTypeOf('function'), SLOW);
-    waits();
+    await waits();
     await act(async () => land());
     await finish();
     await sends(request, ['svc-pest', 'svc-trap']);

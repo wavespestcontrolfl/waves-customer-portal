@@ -170,6 +170,12 @@ export function readMosquitoNote(note) {
   return { zones: named(0), areas: named(1), sources, water: waterIn(note, sources), advice, refused };
 }
 
+// On a stop's shared note: "sprayed the lanai for ants" is the pest visit's, and its places are not where mosquitoes were treated.
+const OTHER_VISITS = /\b(?:ants?|(?:cock)?roach(?:es)?|spiders?|webs?|wasps?|bees?|hornets?|fleas?|ticks?|silverfish|earwigs?|millipedes?|termites?|rodents?|rats?|mice|mouse|traps?|bait\w*|weeds?|sedge|fungus|fertili[sz]\w*|trenched|rodded)\b/i;
+const MOSQUITO_VISIT = /\bmosquito(?:e?s)?\b/i;
+/** readMosquitoNote for a note that is also about the stop's other visits: their sentences are left out. */
+export const readMosquitoStopNote = (note) => readMosquitoNote(sentencesOf(note).filter((sentence) => !OTHER_VISITS.test(sentence) || MOSQUITO_VISIT.test(sentence)).join('. '));
+
 // ── the record ──────────────────────────────────────────────────────────────
 const TARGETS = ['Mosquitoes'];
 const SOURCE_AREA = 'Standing-water source';

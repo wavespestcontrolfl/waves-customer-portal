@@ -12,7 +12,7 @@
 // water is not asked either: the note says it (owner 2026-12-24).
 import React, { useCallback, useState } from 'react';
 import { productUnits } from '../../lib/fast-complete-products';
-import { MOSQUITO_SHORT_FORM, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, rowAmount, yardPatches } from '../../lib/mosquito-short-form';
+import { MOSQUITO_SHORT_FORM, isCounted, mosquitoRecord, protocolRows, readMosquitoNote, readMosquitoStopNote, rowAmount, yardPatches } from '../../lib/mosquito-short-form';
 import { OtherProductButton, useProductPicker } from './FastCompleteParts';
 import { ProductWarning } from '../ProductWarnings';
 import PestProductLines from './PestProductLines';
@@ -90,7 +90,7 @@ function MosquitoForm(props) {
   const { service, ctx, locked, dictationPending, onFullForm, isMobile } = props;
   const products = useProductRows(ctx, !!props.stop);
   const { rows, active } = products;
-  const state = useTermiteForm({ stop: props.stop, service, readNote: readMosquitoNote });
+  const state = useTermiteForm({ stop: props.stop, service, readNote: props.stop || service?.alsoFinish ? readMosquitoStopNote : readMosquitoNote });
   const { heard } = state;
   const picker = useProductPicker({ line: 'mosquito', products: ctx.products, commonProducts: [], rows, locked: locked || dictationPending, isMobile, onFullForm, onPick: products.addProduct });
 

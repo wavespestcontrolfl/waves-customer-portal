@@ -1,6 +1,8 @@
 // Which notes finish a stop's mosquito visit or termite inspection: work said to be done today, never a sighting or a plan.
 import { describe, expect, test } from 'vitest';
 import { noteNamesVisit } from './finish-with-pest';
+import { readMosquitoStopNote } from './mosquito-short-form';
+import { readInspectionNote, readStopInspectionNote } from './termite-short-form';
 
 describe('the mosquito visit', () => {
   test.each([
@@ -46,4 +48,51 @@ test('a long note with no full stops is read at once', () => {
   noteNamesVisit('mosquito', note);
   noteNamesVisit('termite_inspection', note);
   expect(performance.now() - started).toBeLessThan(200);
+});
+
+test.each([
+  ['termite_inspection', 'Termite inspection will be done next week.'], ['termite_inspection', 'Termite inspection to be scheduled.'],
+  ['mosquito', 'Mosquito treatment will be done next week.'], ['mosquito', 'Mosquito service to be scheduled.'], ['mosquito', 'Dunks will go in next visit.'],
+  ...['rescheduled', 'postponed', 'cancelled', 'couldn\u2019t be done', 'for next week'].map((off) => ['termite_inspection', `Termite inspection ${off}.`]),
+  ['mosquito', 'Mosquito treatment rescheduled due to rain.'], ['mosquito', 'Too windy for mosquito treatment.'], ['tree_shrub', 'Tree and shrub treatment rescheduled.'],
+  ['tree_shrub', 'Recommend fertilizing the palms.'], ['tree_shrub', 'Trees and shrubs will be fed next week.'], ['tree_shrub', 'Customer asked about trees and shrubs.'],
+])('work still to come does not finish the %s visit: "%s"', (type, note) => expect(noteNamesVisit(type, note)).toBe(false));
+
+test('a mosquito record takes no place treated for another visit', () => {
+  expect(readMosquitoStopNote('Sprayed the lanai for ants. Sprayed the fence line for mosquitoes.').zones).toEqual(['Fence lines']);
+});
+
+describe('a termite inspection reads only its own part of a stop\u2019s note', () => {
+  const NONE = { result: 'No activity', notChecked: 'None' };
+  test.each([
+    ['Old damage from rats in the attic. Completed termite inspection. No termites. Checked everywhere.', NONE],
+    ['Checked the rodent stations. No activity. Checked everywhere.', { result: '', notChecked: '' }],
+    ['Sprayed for ants. Did the termite inspection. No activity. Checked everywhere.', NONE],
+    ['No rats, no termites. Checked everywhere.', NONE],
+    ['Termite inspection, no termites. Roach droppings in the kitchen. Checked everywhere.', { result: 'No activity', notChecked: '' }],
+    // A sign of termites, or a part not checked, is kept whatever came before it.
+    ['Sprayed for ants. Old damage in the garage. Checked everywhere for termites.', { result: 'Old / inactive damage', notChecked: 'None' }],
+    ['Sprayed for ants. Couldn\u2019t check the attic, no access. No termites.', { result: 'No activity', notChecked: 'Couldn\u2019t check the attic, no access.' }],
+    ['No termites. Couldn\u2019t check the north wall, blocked by hedges.', { notChecked: 'Couldn\u2019t check the north wall, blocked by hedges.' }],
+    ['Ants in the kitchen and live termites in the garage.', { result: 'Active infestation', found: ['Live termites in the garage.'] }],
+    ['Live termites in the garage, ants in the kitchen.', { result: 'Active infestation', found: ['Live termites in the garage.'] }],
+    ['Termites in station 3.', { result: '' }],
+    ['Live termites in the tree stump. No termites in the house. Checked everywhere.', { result: 'Active infestation' }],
+    // No clean result where a sign was seen, or where the words may be about another visit.
+    ['Found frass on the windowsill and ants in the kitchen. No live termites.', { result: '' }],
+    ['Swarmers in the lanai light, sprayed for ants. No live termites.', { result: '' }],
+    ['Mud tubes on the garage wall next to the rat trap. No live termites.', { result: '' }],
+    ['Checked the rodent stations, no activity, and did the termite inspection.', { result: '' }],
+    ['Quarterly pest and termite inspection. Treated exterior perimeter, swept eaves. No activity.', { result: '' }],
+    ['Sprayed the perimeter. No activity inside. Checked everywhere.', { result: '', notChecked: '' }],
+    ['No activity.', { result: '' }],
+    ['Couldn\u2019t check behind the shed, fire ants. No termites. Checked everywhere else.', { notChecked: 'Couldn\u2019t check behind the shed, fire ants.' }],
+    ['Couldn\u2019t check the attic for rats. No termites.', { notChecked: 'Couldn\u2019t check the attic for rats.' }],
+    ['Couldn\u2019t get to rodent station 3. No termites. Checked everywhere.', NONE],
+    ['Checked everywhere. No termites.', NONE],
+  ])('"%s"', (note, read) => expect(readStopInspectionNote(note)).toMatchObject(read));
+});
+
+test('a sign "next to" something is today\u2019s, on the visit\u2019s own sheet too', () => {
+  expect(readInspectionNote('Mud tubes next to the water heater. No live termites.').result).toBe('');
 });

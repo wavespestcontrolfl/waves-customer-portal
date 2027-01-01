@@ -158,6 +158,18 @@ describe('beside a pest visit', () => {
     expect(request.bodyOf('svc-i').structuredFindings.values).toMatchObject({ activity_status: 'No activity', areas_not_inspected: 'None', inspection_notice_affixed: 'Yes' });
   });
 
+  test('each record leaves out what the note says of the other visits', async () => {
+    const request = await open(PEST);
+    note(`Sprayed the lanai for ants. Old damage from rats in the attic. Did the termite inspection. ${CLEAR} Sprayed the fence line for mosquitoes.`);
+    await openInspection();
+    await openMosquito();
+    await finish(request, ['svc-pest', 'svc-i', 'svc-m'], { report: true });
+    const { values } = request.bodyOf('svc-i').structuredFindings;
+    expect(values).toMatchObject({ activity_status: 'No activity', termite_type: 'None observed' });
+    expect(values).not.toHaveProperty('infestation_extent');
+    expect(JSON.stringify(request.bodyOf('svc-m').areasServiced)).not.toMatch(/Lanai/);
+  });
+
   test('a notice not posted holds the button', async () => {
     await open(PEST);
     note(`${PEST_NOTE} ${CLEAR}`);

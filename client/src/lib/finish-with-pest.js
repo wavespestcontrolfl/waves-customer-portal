@@ -45,8 +45,8 @@ export const TREE_SHRUB = 'tree_shrub';
 // inspection"). `did`: a verb with its object, good from any part of the sentence. `job`: the work by its name, where nothing before
 // it in the sentence denies, plans or dates it. `never`: words that make the whole sentence another visit's.
 const LIST = "(?:(?:[\\w'’-]+(?: [\\w'’-]+)?, )*[\\w'’-]+(?: [\\w'’-]+)?,? (?:and|&) (?:the )?)?";
-const NOT_TODAY = "\\b(?:no|not|never|without|unable|except|(?:all|everything) but|if|(?:did|could|was|is|has|had|have|does|do|were|ca|wo)n['’]?t|recommend\\w*|suggest\\w*|should|will|would|could|needs?|needed|wants?|wanted|ask\\w*|interested|offer\\w*|quot\\w*|schedul\\w*|declin\\w*|cancel\\w*|next|last|previous|prior|since|after|already|saw|found|customers?|homeowners?|owners?|neighbou?rs?|county|they)\\b";
-const NOT_AFTER = "(?![^,;]*\\b(?:last|previous|yesterday|ago)\\b)(?! (?:(?:is|was|were|are|has|have|been) )*(?:bad|not|due|needed|scheduled|recommended|next|tomorrow|later|stays?|still|(?:is|was|were|are|has)n['’]?t)\\b)";
+const NOT_TODAY = "\\b(?:no|not|never|without|unable|except|(?:all|everything) but|if|(?:did|could|was|is|has|had|have|does|do|were|ca|wo)n['’]?t|recommend\\w*|suggest\\w*|should|will|would|could|needs?|needed|wants?|wanted|ask\\w*|interested|too \\w+ for|out of time|offer\\w*|quot\\w*|schedul\\w*|declin\\w*|cancel\\w*|next|last|previous|prior|since|after|already|saw|found|customers?|homeowners?|owners?|neighbou?rs?|county|they)\\b";
+const NOT_AFTER = "(?![^,;]*\\b(?:last|previous|yesterday|ago)\\b)(?! (?:(?:is|was|were|are|has|have|been) )*(?:bad|not|due|will|would|should|to be|needs?|needed|scheduled|rescheduled|postponed|cancell?ed|pushed|rained out|on hold|for next|recommended|next|tomorrow|later|stays?|still|(?:is|was|were|are|has|could|did)n['’]?t)\\b)";
 const workSaid = ({ did, job, never = '(?!)' }) => new RegExp(
   `^(?!.*(?:${never}))(?:(?:.*(?:[,;:]|\\b(?:and|but|so|then)\\b))?(?:(?!${NOT_TODAY}|[,;]).)*\\b(?:${did})|(?:(?!${NOT_TODAY}).)*\\b(?:${job}))\\b${NOT_AFTER}`, 'i',
 );
@@ -132,7 +132,7 @@ function saidFor(type, sentence) {
 }
 // "Recommend an assessment" and "no lawn re-service today" are not work done. What comes before is read back to the last comma.
 const PLANNED = /\b(?:no|not|never|without|unable|if|recommend\w*|suggest\w*|should|will|would|could|needs?|needed|wants?|wanted|ask\w*|interested|offer\w*|quot\w*|schedul\w*|book\w*|declin\w*|cancel\w*|next|last|previous|since|after|before)\b|n['’]t\b/i;
-const LATER = /\b(?:next|last|previous|yesterday|tomorrow|later|ago|due|needs?|needed|wants?|not|recommended|scheduled|declined|cancell?ed)\b|n['’]t\b/i;
+const LATER = /\b(?:next|last|previous|yesterday|tomorrow|later|ago|due|needs?|needed|wants?|not|recommended|scheduled|rescheduled|postponed|pushed|rained out|on hold|declined|cancell?ed)\b|n['’]t\b/i;
 function saysDone(named, sentence) {
   const said = named.exec(sentence);
   if (!said) return false;
@@ -146,7 +146,7 @@ function namesForm(type, sentence, beside) {
   const others = type === LAWN && beside.includes(LAWN_RESERVICE) ? [TREE_SHRUB, LAWN_RESERVICE] : [TREE_SHRUB];
   const lawn = assessed ? '' : others.reduce((said, other) => said.replace(NAMED[other], ''), sentence);
   if (type === LAWN) return NAMED[LAWN].test(lawn);
-  if (![ASSESSMENT, LAWN_RESERVICE].includes(type)) return NAMED[type].test(saidFor(type, sentence));
+  if (![ASSESSMENT, LAWN_RESERVICE, TREE_SHRUB].includes(type)) return NAMED[type].test(saidFor(type, sentence));
   return saysDone(NAMED[type], sentence) || (type === LAWN_RESERVICE && !beside.includes(LAWN) && saysDone(NAMED[LAWN], lawn));
 }
 const NOT_DONE = /\b(?:did ?n[o'’]?t|could ?n[o'’]?t|could not)\s+(?:do|get to|finish|service)\b|\bskip(?:ped|ping)?\b|\bnot done\b/i;
