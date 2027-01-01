@@ -184,7 +184,9 @@ async function areaAddOnFeed(knex, byVisit, serviceRows = []) {
   const attached = [...byVisit.values()].flat().filter((entry) => isGoverned(entry.key));
   if (!ownRows.length && !attached.length) return own;
   let resolved = null;
+  let sprays = new Set();
   try {
+    sprays = await spotSprayIds(knex, ownRows.map(([, key]) => key));
     resolved = await resolveGovernedProducts(knex, [...ownRows.map(([, key]) => key), ...attached.map((entry) => entry.key)]);
   } catch (err) {
     logger.warn(`[area-addon-governed-rate] governed product lookup failed: ${err.message}`);
@@ -197,6 +199,8 @@ async function areaAddOnFeed(knex, byVisit, serviceRows = []) {
       key, governed: feedRate(key, { grassType: sold?.grassType || null, resolution: resolutionOf(key) }),
       // The square feet the estimate sold it for: what the sheet starts its treated area at.
       ...(Number(sold?.areaSqFt) > 0 && { areaSqFt: Number(sold.areaSqFt) }),
+      // The sprays its card allows beside that product: the sheet takes their amount only, as the closeout does.
+      ...(sprays.size && governedVisit(key)?.facts.spotSprayProducts && { spotSprayIds: [...sprays] }),
     });
   }
   return own;

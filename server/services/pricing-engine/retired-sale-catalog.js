@@ -114,10 +114,14 @@ function retiredKeySpelledOut(text) {
   return retiredSaleServiceKeys().has(key) && (key !== 'rodent_exclusion' || typed === key) ? key : null;
 }
 
+const BED_WEEDS = 'area_addon_bed_pre_emergent';
+// Work nobody new is sold, still booked for whoever was quoted it: the removed services, and bed weeds while GATE_BED_WEEDS is off.
+const quotedBeforeStillBooks = (key) => Boolean(REMOVED_SERVICES[key]) || (key === BED_WEEDS && retiredSaleServiceKeys().has(key));
+
 function retiredSaleServiceKeys() {
   const keys = new Set(['tree_shrub_quarterly', 'tree_shrub_6week', 'lawn_care_quarterly', 'german_roach_initial', 'german_roach', 'top_dressing', 'dethatching', ...Object.keys(REMOVED_SERVICES)]);
   if (isRetiredLawnStandard()) keys.add('lawn_care_recurring');
-  if (require('../../config/feature-gates').bedWeedsLive?.() !== true) keys.add('area_addon_bed_pre_emergent');
+  if (require('../../config/feature-gates').bedWeedsLive?.() !== true) keys.add(BED_WEEDS);
   return keys;
 }
 
@@ -256,6 +260,7 @@ function estimateSellsRetiredLawnWork(estimateData, { pricing_authority: pricing
 
 module.exports = {
   REMOVED_SERVICES,
+  quotedBeforeStillBooks,
   TOP_DRESSING_RE,
   DETHATCHING_RE,
   namesRetiredLawnWork,
