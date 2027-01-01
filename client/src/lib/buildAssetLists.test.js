@@ -5,6 +5,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { brotliDecompressSync } from 'node:zlib';
 import { build } from 'vite';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import config from '../../vite.config.js';
@@ -12,7 +13,7 @@ import { CUSTOMER_BUILD_ASSETS_FILE } from './customerBuildAssets';
 import { ADMIN_CORE_BUILD_ASSETS_FILE, ADMIN_CORE_MODULES } from './fieldViewAssets';
 
 const PAGES = ['/src/pages/PortalPage.jsx', ...ADMIN_CORE_MODULES];
-const LIST_STEPS = ['waves-build-assets-manifest', 'waves-customer-build-assets', 'waves-admin-core-build-assets'];
+const LIST_STEPS = ['waves-build-assets-manifest', 'waves-customer-build-assets', 'waves-admin-core-build-assets', 'waves-precompress-assets'];
 let root;
 
 beforeAll(async () => {
@@ -39,5 +40,16 @@ describe("the build's lists of its own files", () => {
     const files = JSON.parse(fs.readFileSync(path.join(root, 'dist', list), 'utf8'));
     expect(files.filter((file) => !fs.existsSync(path.join(root, 'dist', file)))).toEqual([]);
     expect(files).toContainEqual(expect.stringMatching(/^\/assets\/theme-.+\.css$/));
+  });
+
+  it('names no compressed copy, and every script and stylesheet has one that holds the same code', () => {
+    const files = JSON.parse(fs.readFileSync(path.join(root, 'dist/build-assets.json'), 'utf8'));
+    expect(files.filter((file) => file.endsWith('.br'))).toEqual([]);
+    const code = files.filter((file) => /\.(?:js|css)$/.test(file));
+    expect(code.length).toBeGreaterThan(3);
+    for (const file of code) {
+      const kept = path.join(root, 'dist', file);
+      expect(brotliDecompressSync(fs.readFileSync(`${kept}.br`)).equals(fs.readFileSync(kept))).toBe(true);
+    }
   });
 });
