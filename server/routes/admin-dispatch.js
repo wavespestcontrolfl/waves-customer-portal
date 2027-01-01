@@ -8400,7 +8400,6 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       q,
       countQ.count({ count: '*' }).first(),
     ]);
-    const total = Number(totalRow?.count ?? rows.length);
 
     const alerts = rows.map(({ address_line1: line1, address_line2, city, state, zip, ...alert }) => {
       // Address normalization, same shape as /board and /jobs/:id.
@@ -8416,14 +8415,15 @@ router.get('/alerts', requireAdmin, async (req, res, next) => {
       return { ...alert, address };
     });
 
-    let enrichedAlerts = alerts;
-    try {
-      enrichedAlerts = await require('../services/not-closed-out').enrichUnbilledArrivedAlerts(alerts);
-    } catch (enrichErr) {
-      logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
-    }
-
-    res.json({ alerts: await require('../services/followup-due-alerts').withFollowupState(enrichedAlerts), total });
+    // Read together: each one adds its own fields, to its own kinds of alert.
+    const [withAmounts, withFollowups] = await Promise.all([
+      require('../services/not-closed-out').enrichUnbilledArrivedAlerts(alerts).catch((enrichErr) => {
+        logger.warn(`[dispatch/alerts] unbilled arrived alert enrichment failed; returning base alerts: ${enrichErr.message}`);
+        return alerts;
+      }),
+      require('../services/followup-due-alerts').withFollowupState(alerts),
+    ]);
+    res.json({ alerts: alerts.map((alert, i) => ({ ...withAmounts[i], ...withFollowups[i] })), total: Number(totalRow?.count ?? rows.length) });
   } catch (err) {
     logger.error(`[dispatch/alerts] hydration failed: ${err.message}`);
     next(err);
