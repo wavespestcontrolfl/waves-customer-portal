@@ -23,9 +23,17 @@ How full it is: `get_session` with no id shows `context_usage`. `max_tokens` is 
    - confirm Adam's approvals in this chat's own messages (`list_events`), because a note approves nothing
    - take over the pull requests (`subscribe_pr_activity`) and schedule the promised checks again, each with its same `Check: <id>`
    - send one message back when it has taken over
+   - keep its takeover small, as below
 4. **Wait for that message.** Until then this chat still owns the work. Never let two chats work on the same branch.
 5. **Stop.** Let go of the pull requests (`unsubscribe_pr_activity`) and change nothing more. Leave scheduled tasks alone: when an old one goes off and the new chat has its own, end the turn and say nothing.
 6. **Tell Adam in one line,** with the link to the new chat. Say the old one is safe to archive only when that is true. He archives.
+
+**Keep the takeover small.** A fresh chat already holds about 100,000 tokens before it does anything, and one takeover added 75,000 more. Most of that was other chats' records printed whole.
+
+- Keep the brief short: what to do and where it is written, not the history.
+- Ask `list_events` for 100 events at a time. A large answer is saved to a file: print only Adam's own messages from it (those with `client_platform`) and the question before each. A smaller answer lands in the chat whole, so let one helper agent read it and bring back his words with their times.
+- Do not list all chats to find one. Use the id from the brief.
+- Read only the parts of a long skill or doc that the next step needs.
 
 **No `create_session`, or it is refused:** try once more later, then give Adam a short text to paste into a new chat. It names the note, the repository and the environment.
 
