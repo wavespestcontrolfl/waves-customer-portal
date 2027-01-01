@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { W } from './tokens';
 
 // What the customer still owes before "Confirm booking" can book, in the order
@@ -31,6 +31,24 @@ export function confirmWords({ capture, prepay, prepayAfterVisit }) {
 export function busyWords(capture) {
   if (!capture?.saving) return 'Booking your visit…';
   return `Saving your ${capture.methodType === 'us_bank_account' ? 'bank account' : 'card'}…`;
+}
+
+// "Book with Apple Pay" / "Book with Google Pay": the wallet tap also books
+// (owner 2026-12-31). `blockers` is whatever must come first: annual prepay
+// (its exact total is shown before its own Confirm), a notice to sign, a stale
+// quote; a missing name, email or phone in `data` counts too. Only a wallet saves a card before
+// Confirm. Decided once, as the save lands: a plan switch or a filled-in gap
+// later never books by itself, and after a refusal the customer taps Confirm.
+export function useWalletBooking({ capture, intent, data, blockers, onBook }) {
+  const books = ![...blockers, ...Object.values(data?.contactGaps || {})].some(Boolean);
+  const settledFor = useRef(null);
+  const landed = Boolean(capture?.savedNow && capture.ready);
+  useEffect(() => {
+    if (!landed || settledFor.current === intent.clientSecret) return;
+    settledFor.current = intent.clientSecret;
+    if (books && capture.agreed && capture.methodType === 'card') onBook();
+  }, [landed, books, capture, intent, onBook]);
+  return books;
 }
 
 // The review card's final button. A tap with something missing books nothing and

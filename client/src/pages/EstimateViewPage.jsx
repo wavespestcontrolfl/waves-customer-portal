@@ -62,7 +62,7 @@ import WebsiteCallbackButton from '../components/estimate/WebsiteCallbackButton'
 import WebsiteEstimateFlow, { WebsiteEstimateFrame } from '../components/estimate/WebsiteEstimateFlow';
 import WhatYouPayBox, { whatYouPayForSelection } from '../components/estimate/WhatYouPayBox';
 import PaymentPreferenceButtons, { CARD_SURCHARGE_DISCLOSURE, confirmStepFirstVisitAmount, firstVisitTotalPreview, setupFeeBilledWithFirstVisit, standardInvoiceShape } from '../components/estimate/PaymentPreferenceButtons';
-import ConfirmBookingButton, { busyWords, confirmNeeds, confirmWords } from '../components/estimate/ConfirmBookingButton';
+import ConfirmBookingButton, { busyWords, confirmNeeds, confirmWords, useWalletBooking } from '../components/estimate/ConfirmBookingButton';
 import InlineAutoPayCapture from '../components/estimate/InlineAutoPayCapture';
 import { EXPRESS_WALLET_OPTIONS, runDepositExpressConfirm } from '../lib/expressCheckout';
 import { FUNNEL_EVENTS, track } from '../lib/analytics/events';
@@ -3954,8 +3954,8 @@ export function ReviewPhase({ website = false, firstVisitAmount, slotId, slotMet
                 : `Slot: ${slotId}`}
       </div>
       <ConfirmFirstVisitAmount amount={firstVisitAmount} />
-      {autoPaySlot}
       {acceptanceTermsSlot}
+      {autoPaySlot}
       {contactSlot}
       <div style={{ display: 'grid', gap: 12, marginTop: 16 }}>
         <ConfirmBookingButton needs={needs} onConfirm={onConfirm} submitting={submitting} disabled={confirmDisabled} style={estimateCtaStyle}>
@@ -9047,8 +9047,8 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
     && !prepayOutsideCardLaneView
     && effectiveRecurringCardPolicy?.required === true;
   // The inline payment form's state, null while that form is not on screen.
-  const inlineCapture = inlineAutoPayActive && inlineCardIntent
-    ? { ...inlineCardState, saved: !!inlineCardIntent.capturedMethodType || inlineCardState.savedNow } : null;
+  const inlineCapture = inlineAutoPayActive && inlineCardIntent ? { ...inlineCardState, saved: !!inlineCardIntent.capturedMethodType || inlineCardState.savedNow } : null;
+  const walletBooks = useWalletBooking({ capture: inlineCapture, intent: inlineCardIntent, onBook: handleConfirm, data, blockers: [paymentPreference === 'prepay_annual', consumerNoticeBlocked, staleQuoteNote] });
 
   // Pre-mint the Auto Pay SetupIntent as the review renders so the Payment
   // Element is interactive by the time the customer reads the card. A mint
@@ -10588,7 +10588,7 @@ function EstimateViewPageInner({ websiteMode = false, setFooterNoGuarantee = nul
                 busy={ctaPhase === 'submitting' || inlineConfirmBusy || replacingPaymentMethod}
                 onStateChange={handleInlineCardState} onWalletBusyChange={(active) => { inlineConfirmBusyRef.current = active; setInlineConfirmBusy(active); }}
                 onReplace={handleReplacePaymentMethod}
-                prepay={paymentPreference === 'prepay_annual'} billingDetails={{ name: estimate.customerName, email: estimate.customerEmail }} autoSaveBank bankLinkedNote="Bank linked. One step left: check the box, then confirm below."
+                prepay={paymentPreference === 'prepay_annual'} billingDetails={{ name: estimate.customerName, email: estimate.customerEmail }} autoSaveBank walletBooks={walletBooks} bankLinkedNote="Bank linked. One step left: check the box, then confirm below."
                 prepayAfterVisit={prepayAfterVisit}
                 {...captureTiming}
               />
