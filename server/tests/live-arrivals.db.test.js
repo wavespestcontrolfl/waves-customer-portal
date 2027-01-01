@@ -6,6 +6,7 @@ jest.mock('../services/weather-forecast', () => ({ ...jest.requireActual('../ser
 const forecast = require('../services/weather-forecast');
 const { ZONE_COORDS } = require('../services/scheduling/forecast-zones');
 const { driveMin } = require('../services/auto-dispatch/geo');
+const { testPhone } = require('./helpers/test-phone');
 
 const SKIP = !process.env.DATABASE_URL;
 const maybeDescribe = SKIP ? describe.skip : describe;
@@ -104,7 +105,7 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     async function dayOf(name, first, truck) {
       const tech = await add('technicians', { name });
       const customers = [];
-      for (const last of ['First', 'Next']) customers.push(await add('customers', { first_name: 'Sample', last_name: last, phone: `+1555555${Math.floor(1000 + Math.random() * 9000)}`, address_line1: '1 Sample St', city: 'Bradenton', state: 'FL', zip: '34203' }));
+      for (const last of ['First', 'Next']) customers.push(await add('customers', { first_name: 'Sample', last_name: last, phone: testPhone(), address_line1: '1 Sample St', city: 'Bradenton', state: 'FL', zip: '34203' }));
       if (truck) await trx('tech_status').insert({ tech_id: tech.id, status: 'idle', ...TRUCK, location_updated_at: truck });
       await visit(tech, customers[0], '08:00', A, { route_order: 1, ...first });
       const next = await visit(tech, customers[1], '09:00', B, { route_order: 2 });
