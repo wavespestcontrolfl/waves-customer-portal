@@ -67,3 +67,13 @@ it("on day 14 sprays nothing without live fleas: what the technician sees picks 
   expect(card("Each 1 gal fill").getByText("3 tsp")).toBeInTheDocument();
   expect(card("Do not").getByText("Add Tekko Pro")).toBeInTheDocument();
 });
+
+it("walks the rooms with no white socks to bring, on both visits", () => {
+  for (const [visit, line] of [[FIRST, "Walk each room and look for fleas"], [DAY_14, "Same rooms as last time"]]) {
+    show(visit);
+    expect(screen.queryByText("White socks")).not.toBeInTheDocument();
+    tab("Check");
+    expect(card("Look").getByText(line)).toBeInTheDocument();
+    cleanup();
+  }
+});
