@@ -452,7 +452,7 @@ describe('processInboundSms — grounded LLM review draft', () => {
 
   const quoteQuestion = { customer: CUSTOMER, from: '+19415551234', to: '+19415550000', body: "What's included in a typical visit?" };
 
-  test('a quote question whose draft fails shows no canned reply; with drafts off the template stays', async () => {
+  test('a quote question whose draft fails shows no canned reply; with drafts off it has none either, and other templates stay', async () => {
     generateGroundedDraft.mockResolvedValue({ parsed: null, passes: 3, converged: false });
     await processInboundSms({ ...quoteQuestion, smsLogId: 'sms-in-quote-1' });
     expect(generateGroundedDraft).toHaveBeenCalled();
@@ -462,10 +462,12 @@ describe('processInboundSms — grounded LLM review draft', () => {
     process.env.AGENT_REVIEW_LLM_DRAFTS = 'false';
     try {
       await processInboundSms({ ...quoteQuestion, smsLogId: 'sms-in-quote-2' });
+      expect(lastDecisionInsert()).toMatchObject({ workflow: 'estimate_conversion_sms', suggested_message: null });
+      await processInboundSms({ ...quoteQuestion, body: 'Do I need to be home for the visit?', smsLogId: 'sms-in-quote-3' });
     } finally {
       if (before === undefined) delete process.env.AGENT_REVIEW_LLM_DRAFTS; else process.env.AGENT_REVIEW_LLM_DRAFTS = before;
     }
-    expect(lastDecisionInsert().suggested_message).toContain('typical quarterly visit');
+    expect(lastDecisionInsert().suggested_message).toContain('do not need to be home');
   });
 
   test.each([
