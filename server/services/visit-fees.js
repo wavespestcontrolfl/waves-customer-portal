@@ -15,7 +15,8 @@
  * clearing, or a bill that says it was paid by card and has no charge behind it. A payer's statement is one charge for all its bills, whoever
  * they are for: its fee is split over them by total, and a bill on a statement paid by card or bank with no charge on file is not known.
  */
-const { lineOwnVisitId, PREPAY_UNCOUNTED_VISIT_STATUSES } = require('./job-costing');
+const { PREPAY_UNCOUNTED_VISIT_STATUSES } = require('./job-costing');
+const { lineOwnVisitId } = require('./visit-bills');
 const { FIRST_APPLICATION_READS, findFirstApplicationInvoicesForVisits } = require('./estimate-first-application-invoice');
 const { metadataInvoiceId } = require('./payment-refund-facts');
 const { OFF_STRIPE_PAYMENT_METHODS } = require('./accounting/stripe-gap-guard');
