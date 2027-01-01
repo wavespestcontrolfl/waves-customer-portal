@@ -68,6 +68,7 @@ const { visitWasPerformed } = require('./visit-outcomes');
 const { loadDisposition, loadVisitBilled, scheduledServiceKey, serviceFamilyForCosting } = require('./visit-bills');
 const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-units');
 const { calculateInventoryCost } = require('./inventory-cost');
+const { notUndoneSql } = require('./inventory-operations');
 const { flaggedDeductionsOf, storedThousandths } = require('./flagged-product-lines');
 const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
 const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes, isTermiteCheck, termiteCheckMinutes } = require('./scheduling/service-time-standards');
@@ -1113,7 +1114,7 @@ async function calcMovementProductsCost(db, serviceRecordId) {
       .leftJoin('products_catalog as pc', 'pim.product_id', 'pc.id')
       .where({ service_record_id: serviceRecordId, movement_type: 'usage' })
       // A corrected product line's first movement was undone: only its replacement is a cost.
-      .whereRaw(require('./inventory-operations').notUndoneSql('pim'))
+      .whereRaw(notUndoneSql('pim'))
       .select(
         'pim.product_id',
         'pim.service_product_id',
