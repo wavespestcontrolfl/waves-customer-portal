@@ -13,7 +13,8 @@
 - A bill several visits share gives each visit only its part: the lines with its id, else the one line of its service, else the bill split by the visits' own prices when there is one line a visit and all are the same service. If the bill does not say, the visit keeps its price. The whole bill is never put on one visit.
 - A visit its record says nobody performed (inspection only, or declined) counts its bill, else $0.
 - A bill of only a setup fee does not make a priced visit $0.
-- The nightly run starts at visits of January 1, 2027. The owner reads the list of older visits before any of them changes, so they stay as they are until he says yes.
-- The daily check "Visits against their bills" and the nightly run read the same list (`visitsAgainstBills` in `number-costs.js`), so what one names the other fixes.
+- A visit before January 1, 2027 that already counts an amount keeps it, whatever costs it again: the nightly run, an expense, Recalculate or a corrected time (`BILL_FIRST_FROM` in `job-costing.js`). The owner reads the list of older visits before any of them changes. Marking a visit free still makes it $0.
+- The daily check "Visits against their bills" and the nightly run read the same list (`visitsAgainstBills` in `number-costs.js`), so what one names the other fixes. The check allows the $1 two screens can differ by rounding; the nightly run fixes a difference of a cent.
+- A bill split by price is split in whole cents, so the visits together count exactly the bill.
 
-**Revisit if:** the owner approves the older visits. Then move `RECOUNT_FROM` in `job-cost-recost.js` back, or count those visits again once.
+**Revisit if:** the owner approves the older visits. Then move `BILL_FIRST_FROM` back, or count those visits again once.

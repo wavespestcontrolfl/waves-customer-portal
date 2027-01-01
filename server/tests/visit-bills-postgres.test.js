@@ -37,15 +37,15 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
 
   const visit = async (service_type, estimated_price, fields = {}) => {
     const id = randomUUID();
-    await trx('scheduled_services').insert({ id, customer_id, technician_id, scheduled_date: '2026-11-08', service_type, estimated_price, status: 'completed', is_recurring: true, recurring_pattern: 'quarterly', ...fields });
+    await trx('scheduled_services').insert({ id, customer_id, technician_id, scheduled_date: '2027-01-08', service_type, estimated_price, status: 'completed', is_recurring: true, recurring_pattern: 'quarterly', ...fields });
     return id;
   };
-  const record = (scheduled_service_id, service_type, fields = {}) => trx('service_records').insert({ scheduled_service_id, customer_id, technician_id, service_date: '2026-11-08', service_type, status: 'completed', ...fields });
+  const record = (scheduled_service_id, service_type, fields = {}) => trx('service_records').insert({ scheduled_service_id, customer_id, technician_id, service_date: '2027-01-08', service_type, status: 'completed', ...fields });
   const bill = async (scheduled_service_id, lines, fields = {}) => {
     const id = randomUUID();
     const subtotal = lines.reduce((sum, [, amount]) => sum + Math.max(0, amount), 0);
     await trx('invoices').insert({
-      id, token: randomUUID(), invoice_number: `SAMPLE-${id.slice(0, 8)}`, customer_id, scheduled_service_id, status: 'paid', service_date: '2026-11-08', subtotal,
+      id, token: randomUUID(), invoice_number: `SAMPLE-${id.slice(0, 8)}`, customer_id, scheduled_service_id, status: 'paid', service_date: '2027-01-08', subtotal,
       discount_amount: lines.reduce((sum, [, amount]) => sum - Math.min(0, amount), 0), total: subtotal, line_items: JSON.stringify(lines.map(([description, amount]) => ({ description, quantity: 1, unit_price: amount, amount }))), ...fields,
     });
     return id;
@@ -119,6 +119,61 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
     expect([await counted(named), await counted(other)]).toEqual([105, 95]);
   });
 
+  test('a bill linked only to the first home\'s service record is one bill for every home', async () => {
+    const homes = [await visit(PEST, 100), await visit(PEST, 100), await visit(PEST, 100)];
+    await record(homes[0], PEST);
+    const { id: service_record_id } = await trx('service_records').where({ scheduled_service_id: homes[0] }).first('id');
+    const invoice = await bill(null, [[PEST, 80], [PEST, 80], [PEST, 80]], { service_record_id });
+    await settle(homes[1], 'billed_elsewhere', invoice);
+    await settle(homes[2], 'billed_elsewhere', invoice);
+    expect([await counted(homes[0]), await counted(homes[1]), await counted(homes[2])]).toEqual([80, 80, 80]);
+  });
+
+  test('a bill that does not split evenly is counted to the cent, once', async () => {
+    const homes = [await visit(PEST, 100), await visit(PEST, 100), await visit(PEST, 100)];
+    const invoice = await bill(homes[0], [[PEST, 100], [PEST, 100], [PEST, 100], ['Discount', -100]]);
+    await settle(homes[1], 'billed_elsewhere', invoice);
+    await settle(homes[2], 'billed_elsewhere', invoice);
+    const shares = [await counted(homes[0]), await counted(homes[1]), await counted(homes[2])];
+    expect([...shares].sort()).toEqual([66.66, 66.67, 66.67]);
+    expect([await counted(homes[0]), await counted(homes[1]), await counted(homes[2])]).toEqual(shares);
+  });
+
+  describe('a visit before January 1, 2027 that already counts an amount', () => {
+    const DAY = { scheduled_date: '2026-12-31' };
+    const older = async (price, revenue) => {
+      const id = await visit(PEST, price, DAY);
+      await record(id, PEST, { service_date: '2026-12-31', revenue });
+      await trx('job_costs').insert({ scheduled_service_id: id, customer_id, technician_id, service_date: '2026-12-31', service_type: PEST, revenue, products_cost: 0, labor_cost: 0, drive_cost: 0, total_cost: 0, products_used: '[]' });
+      return id;
+    };
+
+    test.each([['an expense or Recalculate', {}], ['the nightly GPS run', { keepRecordedRevenue: true }], ['a backfill', { recomputeRevenue: true }]])('keeps it through %s', async (_by, opts) => {
+      const [billed, free] = [await older(90, 90), await older(117, 0)];
+      await bill(billed, [[PEST, 60]]);
+      await settle(free, 'intentionally_free');
+      await bill(free, [[PEST, 117]]);
+      expect([await counted(billed, opts), await counted(free, opts)]).toEqual([90, 0]);
+      expect([await stored(billed), await stored(free)]).toEqual([90, 0]);
+    });
+
+    test('keeps it with no service record, still takes a new cost, and goes to $0 when it is marked free', async () => {
+      const id = await older(90, 90);
+      await trx('service_records').where({ scheduled_service_id: id }).del();
+      await bill(id, [[PEST, 60]]);
+      expect(await counted(id)).toBe(90);
+      const other = await older(90, 90);
+      await settle(other, 'intentionally_free');
+      expect(await counted(other, { recomputeRevenue: true })).toBe(0);
+    });
+
+    test('counts its bill when it is costed for the first time', async () => {
+      const id = await visit(PEST, 90, DAY);
+      await bill(id, [[PEST, 60]]);
+      expect(await counted(id)).toBe(60);
+    });
+  });
+
   describe('the nightly run', () => {
     const NOW = new Date('2027-01-20T06:40:00Z');
     const gates = ['GATE_TECH_OPEN_TIME', 'GATE_TECH_COST_RATES'];
@@ -128,7 +183,7 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
 
     const paidYear = async (id) => {
       const [term, invoice] = [randomUUID(), await bill(null, [['12 months prepaid', 348]])];
-      await trx('annual_prepay_terms').insert({ id: term, customer_id, term_start: '2026-11-01', term_end: '2027-11-01', prepay_amount: 348, coverage_visit_count: 4, prepay_invoice_id: invoice, status: 'active' });
+      await trx('annual_prepay_terms').insert({ id: term, customer_id, term_start: '2027-01-01', term_end: '2028-01-01', prepay_amount: 348, coverage_visit_count: 4, prepay_invoice_id: invoice, status: 'active' });
       await trx('invoices').where({ id: invoice }).update({ annual_prepay_term_id: term });
       await trx('scheduled_services').where({ id }).update({ annual_prepay_term_id: term });
     };
@@ -139,16 +194,29 @@ postgres('a finished visit counts its own bill (live Postgres)', () => {
       expect(await counted(late)).toBe(29);
       await paidYear(late);
       const byHand = await visit(LAWN, 75, { scheduled_date: '2027-01-09' });
+      const cents = await visit(LAWN, 100, { scheduled_date: '2027-01-10' });
+      await counted(cents);
+      await bill(cents, [[LAWN, 99.5]]); // under the $1 the daily check allows
       await recostNightly({ now: NOW, conn: trx });
-      expect([await stored(late), await stored(byHand)]).toEqual([87, 75]);
+      expect([await stored(late), await stored(byHand), await stored(cents)]).toEqual([87, 75, 99.5]);
     });
 
-    test('leaves the visits before January 1, 2027 as they are', async () => {
-      const old = await visit(PEST, null);
-      await record(old, PEST);
+    test('leaves the visits before January 1, 2027 as they are, also those its GPS drives reach', async () => {
+      const old = await visit(PEST, null, { scheduled_date: '2026-12-31' });
+      await record(old, PEST, { service_date: '2026-12-31' });
       await counted(old);
       await paidYear(old);
-      const byHand = await visit(LAWN, 75);
+      const byHand = await visit(LAWN, 75, { scheduled_date: '2026-12-31' });
+      const equipment_id = randomUUID();
+      await trx('equipment').insert({ id: equipment_id, name: 'Sample van', category: 'vehicle' });
+      await trx('technician_cost_cards').insert({
+        technician_id, effective_date: '2026-12-01', kind: 'imputed', imputed_hourly_rate: 10, paid_hours_per_week: 40, paid_hours_per_day: 8, paid_days_off_per_year: 0, vehicle_equipment_id: equipment_id,
+      });
+      await trx('vehicle_cost_cards').insert({ equipment_id, effective_date: '2026-12-01', loss_of_value_per_year: 0, insurance_per_year: 0, loan_interest_per_year: 0, other_fixed_per_year: 0, fuel_per_mile: 0.3, upkeep_per_mile: 0.2 });
+      await trx('visit_gps_legs').insert({ scheduled_service_id: old, leg_group_key: old, technician_id, service_date: '2026-12-31', status: 'matched', algorithm_version: 1, drive_minutes: 30, drive_miles: 40 });
+      // The first night of the year reaches December 31 and 30.
+      expect(await recostNightly({ now: new Date('2027-01-01T06:40:00Z'), conn: trx })).toMatchObject({ recosted: 1, failed: 0 });
+      expect(Number((await trx('job_costs').where({ scheduled_service_id: old }).first('drive_cost')).drive_cost)).toBe(20);
       await recostNightly({ now: NOW, conn: trx });
       expect([await stored(old), await stored(byHand)]).toEqual([29, null]);
     });

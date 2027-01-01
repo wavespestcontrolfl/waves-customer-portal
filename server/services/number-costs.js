@@ -31,7 +31,7 @@ const PRODUCT_CHECK_DAYS = 7;
 const cents = (dollars) => Math.round(Number(dollars) * 100);
 const usd = (dollars) => `$${Number(dollars).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
 const total = (list, valueOf) => list.reduce((sum, item) => sum + cents(valueOf(item)), 0) / 100;
-const apart = (a, b) => Math.abs(cents(a) - cents(b)) > NEAR_CENTS;
+const apart = (a, b, near = NEAR_CENTS) => Math.abs(cents(a) - cents(b)) > near;
 const some = (names) => `${names.slice(0, 3).join(', ')}${names.length > 3 ? ` and ${names.length - 3} more` : ''}`;
 const answer = (name, wrong, fine, rows = []) => ({ off: wrong.length > 0, rows, line: `${name}: ${wrong.length ? wrong.join('; ') : fine}.` });
 // The newest month the 5:35 AM job must have stored by now: it writes the month just closed on the 2nd, after this check.
@@ -108,8 +108,8 @@ async function visitsCosted(conn, now) {
 }
 
 // The money each visit counts on Margins against its own share of a paid year, or its own live bill without the setup fee, read as job costing
-// reads them. A visit with neither is on the Billing recovery list (number-checks.js doneNotBilled). The nightly re-cost counts the wrong ones again.
-async function visitsAgainstBills(conn, from, to) {
+// reads them. A visit with neither is on the Billing recovery list (number-checks.js doneNotBilled). The nightly re-cost counts again each one that is off by a cent (near 0).
+async function visitsAgainstBills(conn, from, to, near = NEAR_CENTS) {
   const visits = await finished(conn).whereBetween('jc.service_date', [from, to]).whereNotNull('jc.scheduled_service_id')
     .orderBy('jc.service_date', 'desc').select('jc.scheduled_service_id as id', 'jc.service_record_id', 'jc.service_date as date', 'jc.service_type', 'jc.revenue');
   const byId = async (table, ids) => new Map((await conn(table).whereIn('id', ids.filter(Boolean))).map((row) => [row.id, row]));
@@ -118,7 +118,7 @@ async function visitsAgainstBills(conn, from, to) {
   for (const visit of visits) {
     const { prepayShare, invoiceTotal } = await loadOwnRevenueSources(conn, booked.get(visit.id), records.get(visit.service_record_id), { keepRecordedRevenue: true });
     const billed = prepayShare > 0 ? prepayShare : invoiceTotal;
-    if (billed != null && apart(billed, visit.revenue)) wrong.push({ ...visit, billed });
+    if (billed != null && apart(billed, visit.revenue, near)) wrong.push({ ...visit, billed });
   }
   return { visits, wrong };
 }

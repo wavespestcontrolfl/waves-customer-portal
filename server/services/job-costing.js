@@ -743,6 +743,18 @@ function applyScopedDocumentDiscounts(buckets, scopedDiscounts) {
   }
 }
 
+// Whole cents split by weight, adding up to the total: the spare cents go to the largest fractions, the earliest first.
+function splitCents(totalCents, weights) {
+  const totalWeight = weights.reduce((sum, w) => sum + w, 0);
+  const shares = weights.map((w, index) => {
+    const exact = (w * totalCents) / totalWeight;
+    return { index, floor: Math.floor(exact), frac: exact - Math.floor(exact) };
+  });
+  const remainder = totalCents - shares.reduce((sum, s) => sum + s.floor, 0);
+  [...shares].sort((a, b) => (b.frac - a.frac) || (a.index - b.index)).slice(0, remainder).forEach((s) => { s.floor += 1; });
+  return shares.map((s) => s.floor);
+}
+
 function allocateServiceLines(invoice, usable, matched, parentBucketByClientId = null) {
   if (!matched.length) return null;
   const bucketMap = parentBucketByClientId || buildClientIdBucketMap(usable);
@@ -767,13 +779,8 @@ function allocateServiceLines(invoice, usable, matched, parentBucketByClientId =
   const totalWeight = weights.reduce((sum, w) => sum + w, 0);
   if (!(totalWeight > 0)) return 0;
   const totalCents = Math.max(0, Math.round(invoiceServiceRevenue(invoice) * 100));
-  const shares = weights.map((w, index) => {
-    const exact = (w * totalCents) / totalWeight;
-    return { index, floor: Math.floor(exact), frac: exact - Math.floor(exact) };
-  });
-  const remainder = totalCents - shares.reduce((sum, s) => sum + s.floor, 0);
-  [...shares].sort((a, b) => (b.frac - a.frac) || (a.index - b.index)).slice(0, remainder).forEach((s) => { s.floor += 1; });
-  return round2(buckets.reduce((cents, b, index) => (b.matched ? cents + shares[index].floor : cents), 0) / 100);
+  const shares = splitCents(totalCents, weights);
+  return round2(buckets.reduce((cents, b, index) => (b.matched ? cents + shares[index] : cents), 0) / 100);
 }
 
 function sumBundledInvoiceLines(invoice, svc, record, { allowIdentityFallback = false, sameDayVisits = null } = {}) {
@@ -1020,10 +1027,11 @@ async function billsNamedForVisit(db, svc) {
   return [...new Set([first.status === 'covered' ? first.invoice.id : null, named?.invoice_id].filter(Boolean))];
 }
 
-// Every visit one bill is for: this one, the one it is linked to, and each that names it (billsNamedForVisit).
+// Every visit one bill is for: this one, the one it is linked to (itself or through its service record), and each that names it (billsNamedForVisit).
 async function visitsOnBill(db, bill, svc) {
   const named = await db('visit_billing_dispositions').where({ invoice_id: bill.id }).select('scheduled_service_id');
-  const ids = [bill.scheduled_service_id, ...named.map((row) => row.scheduled_service_id)].filter(Boolean);
+  const closed = bill.service_record_id && await db('service_records').where({ id: bill.service_record_id }).first('scheduled_service_id');
+  const ids = [bill.scheduled_service_id, closed?.scheduled_service_id, ...named.map((row) => row.scheduled_service_id)].filter(Boolean);
   const linked = await db('scheduled_services').whereIn('id', ids).select('*');
   const members = await require('./estimate-first-application-invoice').firstApplicationVisits(db, bill.id);
   return [...new Map([...linked, ...members, svc].map((visit) => [visit.id, visit])).values()];
@@ -1042,9 +1050,10 @@ function shareOfBill(bill, svc, visits) {
   const mine = charges.filter((li) => family && serviceFamilyForCosting({ service_type: li.description, recurring_pattern: svc.recurring_pattern }) === family);
   const alike = visits.filter((visit) => serviceFamilyForCosting(visit) === family);
   if (mine.length === 1 && alike.length === 1) return allocateServiceLines(bill, usable, mine, bucketMap);
-  const prices = visits.map((visit) => Number(visit.estimated_price) || 0);
+  const homes = [...visits].sort((a, b) => (a.id < b.id ? -1 : 1)); // one order for every visit, so the spare cents land once
+  const prices = homes.map((visit) => Number(visit.estimated_price) || 0);
   if ([mine, alike, visits].some((list) => list.length !== charges.length) || prices.some((price) => !(price > 0))) return null;
-  return round2((invoiceServiceRevenue(bill) * Number(svc.estimated_price)) / prices.reduce((sum, price) => sum + price, 0));
+  return splitCents(Math.round(invoiceServiceRevenue(bill) * 100), prices)[homes.findIndex((visit) => visit.id === svc.id)] / 100;
 }
 
 // The part of a bill linked to this visit. Lines that carry visit ids, and a bill for this visit alone, are read as they are.
@@ -1080,7 +1089,7 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
       .whereNull('annual_prepay_term_id')
       .whereNotIn('id', termInvoiceIds)
       .orderBy('created_at', 'desc');
-    const columns = ['id', 'scheduled_service_id', 'line_items', 'subtotal', 'discount_amount'];
+    const columns = ['id', 'scheduled_service_id', 'service_record_id', 'line_items', 'subtotal', 'discount_amount'];
     const own = record?.id ? await linkedQuery({ service_record_id: record.id }).first(...columns) : null;
     const linked = svc?.id ? await linkedQuery({ scheduled_service_id: svc.id }).select(...columns) : [];
     for (const bill of [own, ...linked].filter(Boolean)) {
@@ -1099,9 +1108,17 @@ async function loadLinkedInvoiceTotal(db, svc, record) {
   }
 }
 
+// Owner 2027-01-01: he reads the list of older visits before any of their amounts change. A visit before this day that already counts
+// an amount keeps it, whatever costs it again (the nightly run, an expense, Recalculate, a corrected time). Marking it free still makes it $0.
+const BILL_FIRST_FROM = '2027-01-01';
+
 // 'exact': only a cost changed (a product corrected after the visit), so a written revenue stands as it is, $0 included.
-const revenueSources = (db, svc, record, opts) => (opts.keepRecordedRevenue === 'exact' && record?.revenue != null
-  ? { exact: Number(record.revenue) } : loadOwnRevenueSources(db, svc, record, opts));
+async function revenueSources(db, svc, record, opts) {
+  const older = visitDateString(svc.scheduled_date) < BILL_FIRST_FROM;
+  const counted = older ? await db('job_costs').where({ scheduled_service_id: svc.id }).first('revenue') : null;
+  const stands = counted || opts.keepRecordedRevenue === 'exact' ? record?.revenue ?? counted?.revenue : null;
+  return stands != null ? { exact: Number(stands) } : loadOwnRevenueSources(db, svc, record, opts);
+}
 
 const NO_PLAN_RATE = { planVisitRevenue: null, suppressAggregateMonthlyFallback: false };
 
@@ -2144,6 +2161,7 @@ async function backfillServiceRecordFinancials(db, { onError, since = null, keep
 }
 
 module.exports = {
+  BILL_FIRST_FROM,
   calculateJobCost,
   calcLaborCost,
   getFinancials,
