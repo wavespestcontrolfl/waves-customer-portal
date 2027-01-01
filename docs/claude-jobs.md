@@ -14,6 +14,8 @@ The next run always shows under Agents, Waiting, in Promises. A session that sta
 
 ## Set-up, once on each Claude account
 
+A new account first needs its environment: [Set up a Claude account for cloud work](claude-cloud-setup.md).
+
 Adam makes these himself. The portal never signs in to Claude and never holds a Claude login, only the start key of one task.
 
 0. In the account's usage settings, turn extra usage (usage credits) off. With it on, a job started after the plan runs out is billed instead of moving to the other account.
