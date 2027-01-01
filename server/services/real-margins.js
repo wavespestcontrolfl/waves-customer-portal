@@ -439,7 +439,8 @@ async function plansOf(db, rows) {
 }
 
 /** Every finished visit between two days, priced on both bases. */
-async function pricedVisits(db, from, to) {
+/** `buyerOnly`: no Yours column, so no cost card is read. */
+async function pricedVisits(db, from, to, { buyerOnly = false } = {}) {
   // A row typed in by hand can hold anything in its product list.
   const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
   const buyerRate = await marginHour(db);
@@ -451,7 +452,7 @@ async function pricedVisits(db, from, to) {
     stops: stopsByVisit(legs, rows, rateOn),
     uncosted: await uncostedByRecord(db, rows),
     fees: await feesByVisit(db, rows),
-    cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
+    cards: buyerOnly ? new Map() : await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
     plans: await plansOf(db, rows),
     supplies: new Set(await db('products_catalog').whereRaw("LOWER(TRIM(category)) = 'supplies'").pluck('id')),
   };
@@ -500,7 +501,7 @@ async function readMargins(db, months, now) {
 
 /** The margin of some days' visits on the buyer's basis, for the Dashboard: of all of them, and by technician. */
 async function jobMargins(db, from, to) {
-  const { visits } = await pricedVisits(db, from, to);
+  const { visits } = await pricedVisits(db, from, to, { buyerOnly: true });
   const pctOf = (own) => basisOf(own, 'buyer')?.marginPct ?? null;
   return { all: pctOf(visits), byTechnician: new Map([...Map.groupBy(visits, (visit) => visit.technicianId)].map(([id, own]) => [id, pctOf(own)])) };
 }

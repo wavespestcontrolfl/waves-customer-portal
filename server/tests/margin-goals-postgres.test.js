@@ -114,6 +114,27 @@ postgres('margin goals (live Postgres)', () => {
     expect(await jobMargins(trx, '2026-12-01', '2026-12-27')).toEqual({ all: 51, byTechnician: new Map([[technician, 51]]) });
   });
 
+  it('reads the margin of the Dashboard with no cost card, in as many queries for three technicians as for one', async () => {
+    on();
+    const read = async () => {
+      const asked = [];
+      const note = ({ sql }) => asked.push(sql);
+      trx.on('query', note);
+      const { all, byTechnician } = await jobMargins(trx, '2026-12-01', '2026-12-27');
+      trx.removeListener('query', note);
+      return { all, people: [...byTechnician.values()], count: asked.length, cards: asked.filter((sql) => /technician_cost_cards/.test(sql)).length };
+    };
+    mockOwner.id = await person();
+    await visit(await person(), '2026-12-10', [30, 12]);
+    const one = await read();
+    expect(one.cards).toBe(0);
+    for (let i = 0; i < 2; i += 1) await visit(await person(), '2026-12-10', [30, 12]);
+    const three = await read();
+    expect(three).toEqual({ ...one, people: [one.all, one.all, one.all] });
+    // The Margins screen prices the same visits, cards and all, at the same margin.
+    expect((await getRealMargins(trx, { now: NOW })).total.buyer.marginPct).toBe(one.all);
+  });
+
   it('shows that margin on the Dashboard, for all and by technician, and the stored one while the switch is off', async () => {
     const { computeCoreKpis } = require('../routes/admin-dashboard');
     const technician = await person();
