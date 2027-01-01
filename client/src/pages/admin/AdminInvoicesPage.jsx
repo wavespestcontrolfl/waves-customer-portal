@@ -6244,6 +6244,7 @@ function CreateInvoice({
         notes: notes || null,
         email_message: emailMessage || null,
         due_date: dueDate,
+        edit_version: editInvoice.edit_version, // on a technician's copy: what this form was opened on
       };
       // Only send line_items when they actually changed. An unchanged save
       // (e.g. due-date only) skips the server retotal, so a draft that carries
@@ -7363,7 +7364,7 @@ function CreateInvoice({
                 ))}
               </div></OfficeOnly>
             )}
-            <BoxWithTools value={notes} busy={aiNotesLoading} tools={<>
+            {!editInvoice?.notes_locked && <BoxWithTools value={notes} busy={aiNotesLoading} tools={<>
               <OfficeOnly><AiWriteButton
                 disabled={builderBusy || dictationPending}
                 loading={aiNotesLoading}
@@ -7390,7 +7391,7 @@ function CreateInvoice({
                   disabled={builderBusy}
                 />
               </Field>
-            </BoxWithTools>{" "}
+            </BoxWithTools>}{" "}
           </div>{" "}
           {emailMessageEnabled && (
             <div

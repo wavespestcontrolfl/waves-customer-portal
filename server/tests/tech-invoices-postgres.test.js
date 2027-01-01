@@ -89,6 +89,8 @@ postgres('the Invoices page of a technician who handles billing', () => {
     }
     return titles;
   };
+  // An edit as the form sends it: with what it was opened on.
+  const change = async (invoice, body) => call('PUT', `/invoices/${invoice.id}`, { edit_version: (await call('GET', `/invoices/${invoice.id}?full=1`)).body.edit_version, ...body });
   const upload = () => { const form = new FormData(); form.append('attachments', new Blob(['%PDF-1.4 x']), 'note.pdf'); return form; };
 
   // Every route this opens, by what it is asked for.
@@ -646,7 +648,6 @@ postgres('the Invoices page of a technician who handles billing', () => {
 
   test('a change: only the form\'s fields, and not a bill that holds more than the form shows', async () => {
     const mine = await draft();
-    const change = (invoice, body) => call('PUT', `/invoices/${invoice.id}`, body);
     const answer = await change(mine, { notes: 'Gate was open', due_date: '2030-01-05', line_items: [{ ...LINE, quantity: 1, amount: 45 }], tax_rate: 0.5, title: 'Mine now', releaseChemicalReviewHold: true });
     expect(answer.status).toBe(200);
     expect(Object.keys(answer.body).sort()).toEqual(['customer_id', 'due_date', 'id', 'invoice_number', 'scheduled_send_at', 'status', 'total']);
@@ -655,8 +656,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
 
     // The note that ties a bill to its estimate is not shown, so saving the form does not wipe it.
     const minted = await draft({ notes: 'Auto-generated from accepted estimate #x' });
-    expect((await call('GET', `/invoices/${minted.id}?full=1`)).body).toMatchObject({ notes: null, can_edit: true });
+    expect((await call('GET', `/invoices/${minted.id}?full=1`)).body).toMatchObject({ notes: null, notes_locked: true, can_edit: true });
     expect((await change(minted, { notes: null, due_date: '2030-01-05' })).status).toBe(200);
+    expect((await change(minted, { notes: 'Typed' })).status).toBe(409);
     expect((await row('invoices', minted.id)).notes).toBe('Auto-generated from accepted estimate #x');
     expect(await bells(2)).toHaveLength(2);
 
@@ -681,29 +683,39 @@ postgres('the Invoices page of a technician who handles billing', () => {
   });
 
   test('a change cannot empty a bill, touch its tie to an estimate, or charge a home off the route', async () => {
-    const change = (invoice, body) => call('PUT', `/invoices/${invoice.id}`, body);
     const kept = async (invoice) => { const { total, notes, line_items: lines } = await row('invoices', invoice.id); return { total, notes, lines }; };
     const mine = await draft();
     const tied = await draft({ notes: `Setup fee from accepted estimate #${randomUUID()}` });
     const before = [await kept(mine), await kept(tied)];
-    for (const lines of [null, [], '[]', {}]) expect((await change(mine, { line_items: lines })).status).toBe(409);
+    for (const lines of [null, [], '[]', {}, [{}], [null], [{ ...LINE, unit_price: 0, amount: 0 }], [{ ...LINE, _kind: 'discount' }]]) expect((await change(mine, { line_items: lines })).status).toBe(409);
     expect((await change(mine, { notes: `accepted estimate #${randomUUID()}` })).status).toBe(409);
     for (const notes of ['Changed', null]) expect((await change(tied, { notes })).status).toBe(409);
     expect([await kept(mine), await kept(tied)]).toEqual(before);
     expect((await change(tied, { notes: tied.notes, due_date: '2030-01-05' })).status).toBe(200);
 
-    // A bill the office made for a home they do not visit: that line stays, and is neither changed nor used for another charge.
+    // A bill that charges for a home they do not visit is the office's, and no line can be put on that home.
     const [, other] = await db('customer_properties').insert([
       { customer_id: mine.customer_id, label: 'Main', is_primary: true, active: true, address_line1: '1 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
       { customer_id: mine.customer_id, label: 'Other', is_primary: false, active: true, address_line1: '2 Synthetic St', city: 'Bradenton', state: 'FL', zip: '34205' },
     ]).returning('id');
     const away = { ...LINE, property_id: other.id };
-    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([away]) });
-    const extra = { ...LINE, client_id: 'li_2', description: 'Ant treatment', quantity: 1, amount: 45 };
-    for (const lines of [[away, { ...extra, property_id: other.id }], [away, away], [{ ...away, unit_price: 60, amount: 120 }]]) expect((await change(mine, { line_items: lines })).status).toBe(409);
-    expect((await change(mine, { line_items: [away, extra] })).status).toBe(200);
-    expect((await row('invoices', mine.id)).total).toBe('135.00');
-    // Changed by the office since it was judged.
+    expect((await change(mine, { line_items: [LINE, away] })).status).toBe(409);
+    await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([LINE, away]) });
+    for (const copy of [(await call('GET', `/invoices/${mine.id}?full=1`)).body, (await call('GET', `/invoices?customerId=${mine.customer_id}`)).body.invoices[0]]) expect(copy.can_edit).toBe(false);
+    expect((await change(mine, { line_items: [LINE] })).status).toBe(409);
+    // Nor an annual prepay that does not say so itself.
+    const prepay = await draft();
+    await db('annual_prepay_terms').insert({ customer_id: prepay.customer_id, prepay_invoice_id: prepay.id, plan_label: 'Synthetic', term_start: etDateString(), term_end: '2099-01-01', prepay_amount: 90, status: 'payment_pending' });
+    expect((await call('GET', `/invoices/${prepay.id}?full=1`)).body.can_edit).toBe(false);
+    expect((await change(prepay, { notes: 'Changed' })).status).toBe(409);
+    // A form left open while the office changed the bill, and one that does not say what it was opened on.
+    const open = await draft();
+    const { edit_version: opened } = (await call('GET', `/invoices/${open.id}?full=1`)).body;
+    expect((await call('GET', `/invoices?customerId=${open.customer_id}`)).body.invoices[0].edit_version).toBe(opened);
+    await db('invoices').where({ id: open.id }).update({ line_items: JSON.stringify([LINE, { ...LINE, client_id: 'li_2', description: 'Ant treatment' }]), total: 180 });
+    for (const version of [opened, undefined]) expect((await change(open, { line_items: [LINE], edit_version: version })).status).toBe(409);
+    expect((await row('invoices', open.id)).total).toBe('180.00');
+    // Changed by the office as it is saved.
     const late = await draft();
     const invoices = require('../services/invoice');
     const update = invoices.update;
@@ -711,6 +723,21 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await change(late, { notes: 'Changed' })).status).toBe(409);
     spy.mockRestore();
     expect((await row('invoices', late.id)).notes).toBe('From the office');
+  });
+
+  test('a discount typed by hand is saved as the form showed it', async () => {
+    const [kind] = await db('discounts').insert({ discount_key: `synthetic_${randomUUID().slice(0, 8)}`, name: 'Synthetic custom', discount_type: 'variable_amount', amount: 0, is_active: true }).returning('*');
+    try {
+      const { customer_id: customerId } = await bill(me.id);
+      const off = { client_id: 'li_9', _kind: 'discount', discount_id: kind.id, discount_key: kind.discount_key, discount_for: LINE.client_id, description: 'Synthetic custom', quantity: 1, unit_price: -20, amount: -20, is_waveguard_tier_discount: false, custom_discount_amount: 20 };
+      const made = await call('POST', '/invoices', newBill(customerId, { lineItems: [LINE, off] }));
+      expect(made).toMatchObject({ status: 201 });
+      expect(Number(made.body.total)).toBe(70);
+      const saved = await row('invoices', made.body.id);
+      expect((await call('GET', `/invoices/${saved.id}?full=1`)).body.can_edit).toBe(true);
+      const edited = await change(saved, { line_items: [{ ...LINE, quantity: 3, amount: 135 }, ...saved.line_items.slice(1)] });
+      expect([edited.status, Number(edited.body.total)]).toEqual([200, 115]);
+    } finally { await db('discounts').where({ id: kind.id }).del().catch(() => {}); }
   });
 
   test('a business\'s bill carries its tax to the form, and one on a payment plan is not offered for editing', async () => {

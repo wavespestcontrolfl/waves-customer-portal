@@ -237,6 +237,17 @@ describe("invoice row bar", () => {
       expect(calls().filter((path) => /customers\/search|\/ai$|admin\/services/.test(path))).toEqual([]);
     });
 
+    it.each([[false, 1], [true, 0]])("an edit says what the form was opened on; with a note that is not theirs (%s) there is no Notes box", async (locked, boxes) => {
+      await expandInvoice({ can_edit: true, edit_version: "v1", notes_locked: locked, line_items: [{ client_id: "a", description: "Ant treatment", quantity: 1, unit_price: 45 }] }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      fireEvent.click(within(screen.getByRole("dialog", { name: "More" })).getByRole("button", { name: "Edit" }));
+      fireEvent.click((await screen.findAllByRole("button", { name: /^Save/ }))[0]);
+      expect(screen.queryAllByLabelText("Notes (optional)")).toHaveLength(boxes);
+      const saved = () => fetch.mock.calls.find(([, options]) => options?.method === "PUT");
+      await waitFor(() => expect(saved()).toBeTruthy());
+      expect(JSON.parse(saved()[1].body)).toMatchObject({ edit_version: "v1" });
+    });
+
     it("starts over on another customer, with nothing of the last one open", async () => {
       rows = [baseInvoice];
       render(<MemoryRouter initialEntries={[THEIRS]}><Link to="/admin/invoices?customerId=someone-else">Next customer</Link><AdminInvoicesPage /></MemoryRouter>);

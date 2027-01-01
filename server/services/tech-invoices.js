@@ -4,7 +4,7 @@
  * its files or reminders.
  * The routes mount billingAccess first (tech-billing.js: the switch, and the customer is on their route).
  */
-const { randomUUID } = require('node:crypto');
+const { createHash, randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { isTechnicianRequest, technicianCurrentVisitFilter } = require('./technician-visit-scope');
@@ -30,7 +30,8 @@ const INVOICE_KEYS = [
 const LINE_KEYS = ['description', 'quantity', 'unit_price', 'amount', 'category', 'client_id', '_kind', 'name', 'property_id', 'service_key', 'service_category',
   'discount_id', 'discount_for', 'discount_type', 'discount_amount', 'discount_dollars', 'discount_percentage', 'discount_key', 'discount_face_value',
   'document_discount', 'document_scope_service_key', 'document_scope_service_category', 'document_scope_strict', 'use_stored_discount',
-  'stored_discount_source', 'stacking_regime', 'stack_group', 'stack_sort_kind', 'stack_sort_value', 'stack_sort_cap'];
+  'stored_discount_source', 'stacking_regime', 'stack_group', 'stack_sort_kind', 'stack_sort_value', 'stack_sort_cap',
+  'custom_discount_amount', 'custom_discount_percentage', 'is_waveguard_tier_discount'];
 const SERVER_LINE_KEYS = ['property_address', 'membership_dues_month'];
 const EDITABLE = ['draft', 'scheduled', 'sent', 'viewed', 'overdue'];
 const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : value) || [];
@@ -38,7 +39,7 @@ const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : valu
 const canEdit = (invoice) => EDITABLE.includes(invoice.status) && !invoice.stripe_payment_intent_id && !invoice.annual_prepay_term_id
   && linesOf(invoice.line_items).every((line) => Object.keys(line).every((key) => LINE_KEYS.includes(key) || SERVER_LINE_KEYS.includes(key)));
 
-function techInvoice(invoice, payerBilled, readOnly) {
+function techInvoice(invoice, { payerBilled, readOnly, editable }) {
   const { customer, active_payment_plan: plan, scheduled_send_error: sendError } = invoice;
   return {
     ...pick(customer, ['first_name', 'last_name', 'phone', 'email', 'waveguard_tier', 'card_on_file', 'property_type']),
@@ -50,10 +51,11 @@ function techInvoice(invoice, payerBilled, readOnly) {
     // Billed to a third party, or not known: yes or no, never who.
     payer_billed: payerBilled,
     read_only: readOnly,
-    can_edit: !plan && canEdit(invoice),
+    can_edit: !plan && editable,
+    edit_version: editVersion(invoice),
     // What the customer reads on the bill and in its email: invoices.notes is printed on both, it is no private note. The one that
     // ties a bill to its estimate is a record for our own code, so neither of them is shown it.
-    notes: customerVisibleInvoiceNotes(invoice.notes), email_message: invoice.email_message,
+    notes: customerVisibleInvoiceNotes(invoice.notes), notes_locked: isAcceptMintNote(invoice.notes), email_message: invoice.email_message,
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),
     ...(sendError ? { scheduled_send_error: 'Ask the office.' } : {}),
@@ -66,11 +68,12 @@ async function techInvoices(req, invoices) {
   // Every action proves a visit, so a customer they only added has none to act on yet.
   const visit = await technicianCurrentVisitFilter(req, db('scheduled_services').where({ customer_id: invoices[0]?.customer_id || null })).first('id');
   const { ownedIds, unverifiable } = await require('./invoice-payer-ownership').liveInvoiceOwnership(invoices[0]?.customer_id, invoices, db, { byCandidatePayer: true });
+  const editable = await editableIds(db, req, invoices[0]?.customer_id, invoices);
   const rows = [];
   for (const invoice of invoices) {
     const billed = unverifiable || ownedIds.has(String(invoice.id)) || invoiceWithdrawnFromCustomer(invoice)
       || (invoice.visit_completion_packet_id ? await require('./visit-completion-packets').invoicePayerOwnedNow(invoice.id) : false);
-    rows.push(techInvoice(invoice, billed, !visit));
+    rows.push(techInvoice(invoice, { payerBilled: billed, readOnly: !visit, editable: editable.has(invoice.id) }));
   }
   return rows;
 }
@@ -250,28 +253,38 @@ function answerSaved(req, res, { what, did }) {
   };
 }
 
-// The form's lines, each with only the form's fields.
+// The form's lines, each with only the form's fields. Something on the bill is charged for, as the form itself asks.
 function formLines(value) {
   const lines = linesOf(value);
-  if (!Array.isArray(lines) || !lines.length) throw refused('An invoice needs at least one line.');
+  const named = (line) => typeof line?.description === 'string' && line.description.trim() !== '';
+  if (!Array.isArray(lines) || !lines.every(named) || !lines.some((line) => line._kind !== 'discount' && Number(line.unit_price) > 0)) throw refused('Add at least one line item.');
   return lines.map((line) => pick(line, LINE_KEYS));
 }
 
-// A line may name a home the technician may see: their customer's main one, or one on their route. One already on the bill for
-// another home stays as it is; it cannot be changed, and its home cannot be put on another line. Asked inside the save.
-const sameLine = (a) => (b) => a.property_id === b.property_id && a.description === b.description
-  && Number(a.quantity) === Number(b.quantity) && Number(a.unit_price) === Number(b.unit_price);
-async function refuseOtherHomes(trx, req, customerId, lines, stored = []) {
-  const kept = [...stored];
-  const named = lines.filter((line) => {
-    const at = line.property_id ? kept.findIndex(sameLine(line)) : 0;
-    if (line.property_id && at >= 0) kept.splice(at, 1);
-    return at < 0;
-  });
-  if (!named.length) return;
-  const homes = await require('./customers/tech-customer-home').homesOnRoute(req, customerId, await trx('customer_properties').where({ customer_id: customerId, active: true }), trx, { lock: true });
-  if (!named.every((line) => homes.some((home) => home.id === line.property_id))) throw refused('That home is not on your route. Ask the office.');
+// A line may name a home the technician may see: their customer's main one, or one on their route.
+const homesNamed = (lines) => lines.map((line) => line.property_id).filter(Boolean);
+async function offRouteHome(conn, req, customerId, options) {
+  const homes = await require('./customers/tech-customer-home').homesOnRoute(req, customerId, await conn('customer_properties').where({ customer_id: customerId, active: true }), conn, options);
+  return (id) => !homes.some((home) => home.id === id);
 }
+async function refuseOtherHomes(trx, req, customerId, lines) {
+  const named = homesNamed(lines);
+  if (named.length && named.some(await offRouteHome(trx, req, customerId, { lock: true }))) throw refused('That home is not on your route. Ask the office.');
+}
+
+// Which of one customer's invoices they may edit. Not an annual prepay, which some older bills do not say themselves, nor a bill
+// that charges for a home off their route.
+async function editableIds(conn, req, customerId, invoices, options) {
+  const prepaid = await conn('annual_prepay_terms').whereIn('prepay_invoice_id', invoices.map(({ id }) => id)).pluck('prepay_invoice_id');
+  const open = invoices.filter((invoice) => canEdit(invoice) && !prepaid.includes(invoice.id));
+  const named = (invoice) => homesNamed(linesOf(invoice.line_items));
+  const off = open.some((invoice) => named(invoice).length) ? await offRouteHome(conn, req, customerId, options) : () => false;
+  return new Set(open.filter((invoice) => !named(invoice).some(off)).map(({ id }) => id));
+}
+
+// What the form was opened on: an edit says it back, so one left open does not undo what the office changed since.
+const editVersion = ({ customer_id: customerId, line_items: lines, notes, email_message: message, due_date: due, total }) => createHash('md5')
+  .update(JSON.stringify([customerId, linesOf(lines), notes, message, due, total])).digest('hex');
 
 // A note that names an accepted estimate says its charges are on this bill: only our own code and the office write or change one.
 const namesEstimate = (notes) => Boolean(require('./setup-fee-alert-reconcile').acceptedEstimateIdFromNotes(notes));
@@ -300,19 +313,21 @@ async function techInvoiceEdit(req, res, next) {
     const tech = billingTech(req);
     if (!tech) return next();
     const { id } = req.params;
+    const { edit_version: opened } = req.body;
     req.body = pick(req.body, EDIT_BODY);
     const stored = await invoiceRow(id);
-    if (isAcceptMintNote(stored.notes)) delete req.body.notes;
+    // That note is not on their form, so the form sends none.
+    if (isAcceptMintNote(stored.notes) && !req.body.notes) delete req.body.notes;
     const { notes = stored.notes } = req.body;
-    if (notes !== stored.notes && [notes, stored.notes].some(namesEstimate)) throw refused(ESTIMATE_NOTE);
+    if (notes !== stored.notes && (isAcceptMintNote(stored.notes) || [notes, stored.notes].some(namesEstimate))) throw refused(ESTIMATE_NOTE);
     if (req.body.line_items !== undefined) req.body.line_items = formLines(req.body.line_items);
     req.techHold = async (trx) => {
       await holdTheirs(trx, tech, id, 'edit');
       const now = await invoiceRow(id, trx);
-      // What was judged above is what is being changed.
-      if (now.updated_at.getTime() !== stored.updated_at.getTime()) throw refused('This invoice changed. Open it again.');
-      if (!canEdit(now)) throw refused('This invoice is the office\'s to edit.');
-      await refuseOtherHomes(trx, req, stored.customer_id, req.body.line_items || [], linesOf(stored.line_items));
+      if (!(await editableIds(trx, req, now.customer_id, [now], { lock: true })).has(id)) throw refused('This invoice is the office\'s to edit.');
+      // What their form was opened on, and what was judged above, is what is being changed.
+      if ([opened, editVersion(stored)].some((version) => version !== editVersion(now))) throw refused('This invoice changed. Open it again.');
+      await refuseOtherHomes(trx, req, now.customer_id, req.body.line_items || []);
     };
     answerSaved(req, res, { what: 'changed invoice', did: () => 'changed it' });
     return next();
