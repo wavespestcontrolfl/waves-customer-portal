@@ -17036,8 +17036,7 @@ async function scheduleUpdateDetailsHandler(req, res, next) {
         }
       }
 
-      // The edited visit's add-ons are judged at the destination as the save will leave them (its rows are replaced below).
-      // (It rides the plan: `editedVisit`, read by appointment-address assertAreaAddOnLimitsAtDestination.)
+      // The edited visit's add-ons as this save will leave them (rows replaced below), for appointment-address assertAreaAddOnLimitsAtDestination.
       if (addressPlan) addressPlan.editedVisit = { id: req.params.id, ownKey: updates.service_key_snapshot, scheduledDate: updates.scheduled_date, rowKeys: Array.isArray(replaceAddons) ? replaceAddons.map((line) => line && line.serviceKey) : undefined };
       await require('../services/linked-left-behind').keepOldSlot(trx, req.params.id, updates, req.technicianId);
       if (addressPlan) addressUpdatedIds = await applyAppointmentAddress(trx, addressPlan, req.technicianId);
