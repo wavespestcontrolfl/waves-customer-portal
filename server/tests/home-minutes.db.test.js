@@ -1,7 +1,8 @@
 'use strict';
 
 // Real PostgreSQL: how long a service being booked runs at one home. Made-up homes, all rolled back.
-const describePg = process.env.DATABASE_URL ? describe : describe.skip;
+const SKIP = !process.env.DATABASE_URL;
+const describePg = SKIP ? describe.skip : describe;
 const { randomUUID } = require('node:crypto');
 const db = require('../models/db');
 const { homeServiceMinutes } = require('../services/scheduling/home-minutes');
