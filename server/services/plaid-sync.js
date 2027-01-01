@@ -1098,14 +1098,12 @@ async function readCashBalances() {
   const accounts = [];
   const cards = [];
   const unavailable = [];
-  for (const item of items) {
-    let r;
-    try {
-      r = await readItemCashBalances(item);
-    } catch (err) {
-      logger.warn(`[plaid-sync] cash balance read failed: ${err.message}`);
-      r = { unavailable: { institution_name: item.institution_name || null, reason: 'error' } };
-    }
+  // Every bank is asked at the same time, so the Dashboard waits for the slowest one and not for all of them in turn.
+  const reads = await Promise.all(items.map((item) => readItemCashBalances(item).catch((err) => {
+    logger.warn(`[plaid-sync] cash balance read failed: ${err.message}`);
+    return { unavailable: { institution_name: item.institution_name || null, reason: 'error' } };
+  })));
+  for (const r of reads) {
     if (r.unavailable) unavailable.push(r.unavailable);
     for (const u of r.notShared || []) unavailable.push(u);
     accounts.push(...(r.cash || []));

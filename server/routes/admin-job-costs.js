@@ -69,9 +69,10 @@ router.get('/margins', async (req, res, next) => {
     const months = req.query.months === undefined ? PERIODS[0] : Number(req.query.months);
     if (!PERIODS.includes(months)) return res.status(400).json({ error: 'months must be 3 or 12' });
     const { TARGET_PCT } = require('../services/customer-margins');
-    const { besideMade, otherVisits, plannedServices } = require('../services/planned-margins');
+    const { plannedServices } = require('../services/planned-margins');
+    const { marginLines, offeredServices } = require('../services/margin-rows');
     const { byName, ...margins } = await getRealMargins(db, { months });
-    res.json({ ...margins, targetPct: TARGET_PCT, planned: [...besideMade(await plannedServices(db), byName), ...otherVisits(byName)] });
+    res.json({ ...margins, targetPct: TARGET_PCT, planned: marginLines(await plannedServices(db), byName, await offeredServices(db)) });
   } catch (err) { next(err); }
 });
 

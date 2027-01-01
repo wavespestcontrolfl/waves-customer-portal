@@ -20,21 +20,11 @@ import {
   useConfirmDialog,
 } from "../../components/ui";
 import AdminLink from "../../components/admin/AdminLink";
-import AuthenticatedCallAudio from "../../components/admin/AuthenticatedCallAudio";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
 import HeldLinesPanel, { HeldLinesChip, useHeldLines } from "./HeldLinesPanel";
 import { fmtMoney } from "../../lib/money";
 import { formatPhone } from "../../lib/formatPhone";
 import { etDatetimeLocalToISO, formatETDateOnly, formatETDateTime } from "../../lib/timezone";
-
-const STATUS_TABS = [
-  { key: "open", label: "Open" },
-  { key: "in_progress", label: "Active" },
-  { key: "resolved", label: "Resolved" },
-  { key: "dismissed", label: "Dismissed" },
-];
-
-const NO_CALLS = { open: "No calls awaiting review.", in_progress: "No active calls.", resolved: "No resolved calls.", dismissed: "No dismissed calls." };
 
 // What the reviewer can mark wrong on a Deny. Kept in sync with the server
 // whitelist in routes/admin-triage.js (WRONG_FIELDS).
@@ -131,7 +121,6 @@ function parsePayload(payload) {
 const ADMIN_LINK_PATTERN = /^\/admin\//;
 const UUID_PATTERN = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
-const isOpenState = (s) => s === "open" || s === "in_progress";
 
 const RESOLVE_ONLY_LABELS = {
   attached_booking_followup_unbooked: "Follow-up booked",
@@ -723,22 +712,12 @@ const TOO_FAST = "You're going too fast. Try again in a few seconds.";
 const conflictText = (err) => (err.code && err.code !== "STALE_CARD_VERSION"
   ? err.message : "This card changed since it loaded. Review the refreshed card before marking it handled.");
 
-function reasonLabel(code, payload) {
+export function reasonLabel(code, payload) {
   if (!code) return "Needs review";
   // A street-level address hold shares its code with every other booking the AI phone took.
   if (code === "outbound_booking_review" && parsePayload(payload)?.street_level_address) return "Address not confirmed";
-  return REASON_LABELS[code] || code.replace(/_/g, " ");
-}
-
-function timeAgo(ts) {
-  if (!ts) return "";
-  const diff = Date.now() - new Date(ts).getTime();
-  const m = Math.floor(diff / 60000);
-  if (m < 1) return "just now";
-  if (m < 60) return `${m}m ago`;
-  const h = Math.floor(m / 60);
-  if (h < 24) return `${h}h ago`;
-  return `${Math.floor(h / 24)}d ago`;
+  const words = code.replace(/_/g, " ");
+  return REASON_LABELS[code] || words[0].toUpperCase() + words.slice(1);
 }
 
 function callerName(item) {
@@ -1068,17 +1047,6 @@ function ResolveOnlyActions({ item, busy, onResolve, onLineCanText }) {
   );
 }
 
-// On a card that is already closed (Resolve and Dismiss leave the hold in place), the same explicit
-// release stays available so a line that turns out to get texts is never stranded.
-function ClosedNoTextAction({ item, onLineCanText }) {
-  if (item.reason_code !== "text_number_differs" || !["resolved", "dismissed"].includes(item.status)) return null;
-  return (
-    <div className="mt-2">
-      <Button size="sm" variant="primary" onClick={onLineCanText}>Line can get texts</Button>
-    </div>
-  );
-}
-
 function LineCanTextDialog({ item, actioning, onClose, onConfirm }) {
   const busy = !!item && actioning === item.id;
   const line = item ? parsePayload(item.payload)?.ani_phone : null;
@@ -1147,17 +1115,66 @@ function HoldConfirmDialog({ item, readBack, onReadBackChange, actioning, onClos
   );
 }
 
+// What settles a card. Only "verdict" cards are judgments on the call: the server refuses Accept and Deny on the rest.
+function cardKind(item, payload) {
+  // The visit change itself is settled in Promises.
+  if (payload?.reschedule_proposal || payload?.cancel_proposal) return "visit";
+  // A street-level address hold settles with its visit. Dismiss is refused with the instruction while the visit is
+  // unconfirmed, and closes the card once the visit was cancelled.
+  if (item.reason_code === "outbound_booking_review" && payload?.street_level_address) return "hold";
+  // Properties named in a text are applied from the card's own form.
+  if (item.reason_code === "property_role_confirm") return isSmsPropertyRoleItem(item) ? "textRoles" : "roles";
+  if (item.reason_code === "email_bounce_reverify") return "bounce";
+  if (item.reason_code === "reschedule_link_promise") return "promise";
+  // A missing first name is entered on the customer record, and the family card is the office's link: admins only.
+  if (ADMIN_RESOLVE_REASONS.has(item.reason_code)) return "adminResolve";
+  // An owed follow-up visit, or a no-text line, whose Resolve keeps the calling line blocked for texts.
+  if (Object.hasOwn(RESOLVE_ONLY_LABELS, item.reason_code)) return "resolveOnly";
+  return "verdict";
+}
+
+// The kinds settled by one button. Done on a promise marks it handled; Dismiss says it no longer applies.
+const ONE_BUTTON = {
+  hold: { label: "Confirm address & book", run: "confirmHold", adminOnly: true },
+  roles: { label: "Apply roles", busyLabel: "Applying…", run: "applyRoles" },
+  bounce: { label: "Resolve", busyLabel: "Saving…", run: "resolve" },
+  promise: { label: "Done", busyLabel: "Saving…", run: "resolve" },
+  adminResolve: { label: "Resolve", busyLabel: "Saving…", run: "resolve", adminOnly: true },
+};
+
+// analyzing: the re-transcription is still running, and closing the card would bury what it is about to write.
+function CardActions({ item, kind, isAdmin, busy, analyzing, run }) {
+  const one = ONE_BUTTON[kind];
+  const oneLabel = analyzing ? "Analyzing…" : (busy && one?.busyLabel) || one?.label;
+  return (
+    <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap sm:shrink-0">
+      <Button size="sm" variant="ghost" disabled={busy} onClick={kind === "visit" ? run.dismissVisit : run.dismiss}>Dismiss</Button>
+      {kind === "visit" && <Link to="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "no-underline" })}>Review in Promises</Link>}
+      {one && (isAdmin || !one.adminOnly) && <Button size="sm" variant="primary" disabled={busy || analyzing} onClick={run[one.run]}>{oneLabel}</Button>}
+      {kind === "resolveOnly" && <ResolveOnlyActions item={item} busy={busy} onResolve={run.resolve} onLineCanText={run.lineCanText} />}
+      {kind === "verdict" && <Button size="sm" variant="primary" disabled={busy} onClick={run.deny}>Deny</Button>}
+      {kind === "verdict" && <Button size="sm" variant="primary" disabled={busy} onClick={run.accept}>Accept</Button>}
+    </div>
+  );
+}
+
+function AdminNeeded({ email, hold }) {
+  return (
+    <>
+      {email && <div className="mt-2 text-14 text-ink-tertiary">Confirming the email spelling needs an admin.</div>}
+      {hold && <div className="mt-2 text-14 text-ink-tertiary">Confirming the address needs an admin.</div>}
+    </>
+  );
+}
+
 // `isAdmin` is the server-verified role from the shell's Outlet context
 // (CommunicationsPageV2 passes it; never localStorage). Admin-only actions
 // (confirm-email 403s non-admin staff) hide for everyone else — hidden when
 // absent/falsy so a caller that forgets it fails closed.
-export default function TriageInboxTabV2({ isAdmin }) {
-  const [status, setStatus] = useState("open");
-  // Terminal tabs only: show just the cards the nightly sweep closed.
-  const [autoOnly, setAutoOnly] = useState(false);
+// callId: that call's open cards, drawn inside the call (CallLogTabV2). Without one: the open cards that came from
+// no call, such as a property named in a text, and the held lines, both under the Check filter.
+export default function TriageInboxTabV2({ isAdmin, callId = null, onSettled }) {
   const [items, setItems] = useState([]);
-  const [counts, setCounts] = useState({ open: 0, in_progress: 0, resolved: 0, dismissed: 0 });
-  const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
   const [loadError, setLoadError] = useState("");
   const [actioning, setActioning] = useState(null);
@@ -1174,41 +1191,40 @@ export default function TriageInboxTabV2({ isAdmin }) {
   // so a refreshed card discards prior edits and confirmation state.
   const [smsPropertyDrafts, setSmsPropertyDrafts] = useState({});
   const loadSeqRef = useRef(0);
-  const viewRef = useRef({ status, autoOnly });
-  viewRef.current = { status, autoOnly };
   const held = useHeldLines({ onError: setError }); // "Held lines" panel (no-text lines still blocked for texts)
 
-  const load = useCallback((nextStatus, nextAutoOnly = false) => {
+  const load = useCallback(() => {
     const seq = ++loadSeqRef.current;
-    setLoading(true);
     setError("");
     setLoadError("");
-    const terminal = nextStatus === "resolved" || nextStatus === "dismissed";
-    adminFetch(`/admin/triage?status=${nextStatus}${terminal && nextAutoOnly ? "&source=auto" : ""}`)
+    adminFetch(`/admin/triage?status=active&${callId ? `call_log_id=${callId}` : "no_call=1"}`)
       .then((d) => {
         if (seq !== loadSeqRef.current) return;
         setItems(d.items || []);
-        if (d.counts) setCounts(d.counts);
-        setLoading(false);
       })
       .catch((err) => {
         if (seq !== loadSeqRef.current) return;
         setLoadError(isRateLimitError(err) ? TOO_FAST : "Could not load this list.");
-        setLoading(false);
       });
-  }, []);
+  }, [callId]);
 
   useEffect(() => {
-    load(status, autoOnly);
+    load();
     return () => { loadSeqRef.current += 1; };
-  }, [status, autoOnly, load]);
+  }, [load]);
+  // A card that leaves was answered: the list this call is in reads again.
+  const shownRef = useRef([]);
+  useEffect(() => {
+    if (shownRef.current.some((id) => !items.some((item) => item.id === id))) onSettled?.();
+    shownRef.current = items.map((item) => item.id);
+  }, [items]);
 
   // A press that failed. The server's own refusal wins. After a server fault or a lost connection the change may have been
   // saved, so the list is read again and the line says where to look instead of asking for a second try.
   const pressFailed = (err, action, check = "card") => {
     if (isRateLimitError(err)) { setError(TOO_FAST); return; }
     if (err?.status < 500 && err.message) { setError(err.message); return; }
-    load(viewRef.current.status, viewRef.current.autoOnly);
+    load();
     setError(`${action} may not have gone through. Check the ${check} first.`);
   };
 
@@ -1230,7 +1246,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setDenyFields([]);
         // The server decides which call siblings a verdict resolves. Reload
         // so proposals attached after this render remain visible too.
-        load(status);
+        load();
       })
       .catch((err) => {
         setActioning(null);
@@ -1241,7 +1257,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         if (err?.status === 409 && err?.code === 'STALE_CARD_VERSION') {
           setDenyFor(null);
           setDenyFields([]);
-          load(status, autoOnly);
+          load();
           setError("This card's evidence changed since it loaded. Review the refreshed card before answering.");
           return;
         }
@@ -1280,7 +1296,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         setConfirmHoldFor(null);
         setHoldReadBack(false);
-        load(status, autoOnly);
+        load();
       })
       .catch((err) => {
         setActioning(null);
@@ -1303,12 +1319,6 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setDismissFor(null);
         if (item.reason_code === "text_number_differs") held.refresh();
         setItems((prev) => prev.filter((i) => i.id !== item.id));
-        setCounts((prev) => {
-          const c = { ...prev };
-          if (c[status] != null) c[status] = Math.max(0, c[status] - 1);
-          if (c.dismissed != null) c.dismissed += 1;
-          return c;
-        });
       })
       .catch((err) => {
         setActioning(null);
@@ -1320,7 +1330,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           return;
         }
         if (err?.status === 409) {
-          load(status);
+          load();
           setError("This card changed since it loaded. Review the refreshed proposals before dismissing.");
           return;
         }
@@ -1337,16 +1347,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .then(() => {
         setActioning(null);
         setItems((prev) => prev.filter((i) => i.id !== item.id));
-        setCounts((prev) => ({
-          ...prev,
-          [status]: Math.max(0, (prev[status] || 0) - 1),
-          dismissed: (prev.dismissed || 0) + 1,
-        }));
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(status);
+          load();
           setError("This card changed since it loaded. Review the refreshed proposals before dismissing.");
           return;
         }
@@ -1369,17 +1374,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
         // The open Held lines panel shows this card's state and the line's hold: refresh it too.
         if (item.reason_code === "text_number_differs") held.refresh();
         setItems((prev) => prev.filter((i) => i.id !== item.id));
-        setCounts((prev) => {
-          const c = { ...prev };
-          if (c[status] != null) c[status] = Math.max(0, c[status] - 1);
-          if (c.resolved != null) c.resolved += 1;
-          return c;
-        });
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(status, autoOnly);
+          load();
           setError(conflictText(err));
           return;
         }
@@ -1399,7 +1398,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
     };
     // A held-lines row always takes this path (open or closed card): the server releases either way,
     // and the inbox list plus the panel both reload.
-    if (isOpenState(item.status) && !item.held) { resolveItem(item, { line_can_get_texts: true }, reportDeferred); return; }
+    if (!item.held) { resolveItem(item, { line_can_get_texts: true }, reportDeferred); return; }
     setActioning(item.id);
     adminFetch(`/admin/triage/${item.id}/resolve`, {
       method: "PUT",
@@ -1408,14 +1407,14 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .then((res) => {
         setActioning(null);
         // Reload first: load() clears the error banner, so the deferred message must be set after it.
-        load(status, autoOnly);
+        load();
         held.refresh();
         reportDeferred(res);
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(status, autoOnly);
+          load();
           held.refresh();
           // NO_TEXT_LINE_NOT_HELD: someone released that line first; the server's own sentence says so.
           setError(err.code === "NO_TEXT_LINE_NOT_HELD" && err.message ? err.message : "This card changed since it loaded. Review the refreshed card first.");
@@ -1449,17 +1448,12 @@ export default function TriageInboxTabV2({ isAdmin }) {
           delete next[draftKey];
           return next;
         });
-        // Reload using the CURRENT active view (not the closure captured when
-        // Apply was clicked) so switching tabs while Apply is pending never
-        // overwrites the new tab with cards from the old one.
-        const v = viewRef.current;
-        load(v.status, v.autoOnly);
+        load();
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          const v = viewRef.current;
-          load(v.status, v.autoOnly);
+          load();
           setError(err?.message || "This card changed since it loaded. Review the refreshed proposals before applying.");
           return;
         }
@@ -1476,11 +1470,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
       method: "POST",
       body: JSON.stringify({ expected_updated_at: item.updated_at }),
     })
-      .then(() => { setActioning(null); load(status); })
+      .then(() => { setActioning(null); load(); })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409) {
-          load(status);
+          load();
           setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
@@ -1499,7 +1493,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(status);
+        load();
         // New customer closes the card first, then reprocesses the call: say so when the reprocess did not run, or
         // nobody knows the customer was not created.
         if (res?.reprocess && !res.reprocess.customer_created) {
@@ -1509,7 +1503,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(status);
+          load();
           setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
@@ -1527,13 +1521,13 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(status);
+        load();
         if (Array.isArray(res?.warnings) && res.warnings.length) setError(res.warnings.join(" "));
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(status);
+          load();
           setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
@@ -1551,13 +1545,13 @@ export default function TriageInboxTabV2({ isAdmin }) {
     })
       .then((res) => {
         setActioning(null);
-        load(status);
+        load();
         if (Array.isArray(res?.warnings) && res.warnings.length) setError(res.warnings.join(" "));
       })
       .catch((err) => {
         setActioning(null);
         if (err?.status === 409 || err?.status === 400) {
-          load(status);
+          load();
           setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
@@ -1594,7 +1588,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           delete next[item.id];
           return next;
         });
-        load(status, autoOnly);
+        load();
       })
       .catch((err) => {
         setActioning(null);
@@ -1602,7 +1596,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         // every other 409 (LEAD_NOT_RESOLVED, EMAIL_IN_USE, CALL_RELINKED…)
         // carries the server's own instruction, which a reload would bury.
         if (err?.status === 409 && err?.code === "STALE_CARD_VERSION") {
-          load(status, autoOnly);
+          load();
           setError("This card changed since it loaded. Review the refreshed evidence before confirming.");
           return;
         }
@@ -1614,93 +1608,33 @@ export default function TriageInboxTabV2({ isAdmin }) {
       });
   };
 
-  const isOpenView = status === "open" || status === "in_progress";
-
   return (
-    <div className="flex flex-col gap-4 px-3 md:px-0 pb-10">
-      <div className="u-scroll-strip -m-1 flex gap-2 p-1 pt-4 [&>*]:shrink-0 [&>*]:whitespace-nowrap" role="group" aria-label="Triage status">
-        {STATUS_TABS.map((t) => (
-          <Button key={t.key} density="comfortable" aria-pressed={status === t.key} onClick={() => setStatus(t.key)}>
-            {t.label}<span className="font-mono u-nums">{counts[t.key] ?? 0}</span>
-          </Button>
-        ))}
-        <HeldLinesChip held={held} isAdmin={isAdmin} />
-        {(status === "resolved" || status === "dismissed") && (
-          <Button density="comfortable" aria-pressed={autoOnly} onClick={() => setAutoOnly((v) => !v)}>Auto-closed only</Button>
-        )}
-      </div>
-
+    <div className="flex flex-col gap-4">
       {error && <ActionFeedback error>{error}</ActionFeedback>}
-      {loadError && <ActionFeedback error onRetry={() => load(status, autoOnly)}>{loadError}</ActionFeedback>}
+      {loadError && <ActionFeedback error onRetry={() => load()}>{loadError}</ActionFeedback>}
 
-      <HeldLinesPanel held={held} isAdmin={isAdmin} actioning={actioning} onRelease={setLineCanTextFor} />
+      {!callId && (
+        <div className="flex flex-col items-start gap-2 [&>*+*]:w-full">
+          <HeldLinesChip held={held} isAdmin={isAdmin} />
+          <HeldLinesPanel held={held} isAdmin={isAdmin} actioning={actioning} onRelease={setLineCanTextFor} />
+        </div>
+      )}
 
-      {!loadError && <Card>
+      {items.length > 0 && <Card>
         <CardBody>
-          {loading ? (
-            <div className="p-8 text-center text-ink-tertiary text-14">Loading…</div>
-          ) : items.length === 0 ? (
-            <div className="p-10 text-center">
-              <div className="text-14 text-ink-secondary">
-                {NO_CALLS[status]}
-              </div>
-            </div>
-          ) : (
             <div className="divide-y divide-zinc-200">
               {items.map((item) => {
-                const synopsis = cardSynopsis(item);
-                const recId = item.recording_sid || item.call_log_id;
-                const busyKey = item.id;
-                // Bounce follow-up cards aren't call verdicts — the server
-                // rejects accept/deny on them; they resolve individually.
-                const isBounceCard = item.reason_code === "email_bounce_reverify";
-                // Property-role cards apply their parked proposals with one
-                // click instead of an accept/deny verdict (the server rejects
-                // verdicts on them, same as bounce cards).
-                const isPropertyRoleCard = item.reason_code === "property_role_confirm";
-                const isCallPropertyRoleCard = isPropertyRoleCard && !isSmsPropertyRoleItem(item);
-                // Parked reschedule-link promises aren't call verdicts either —
-                // the server 400s /verdict on them (settling the underlying
-                // commitment needs the single-card Resolve/Dismiss transition,
-                // same as bounce and property-role cards above).
-                const isPromiseCard = item.reason_code === "reschedule_link_promise";
-                // An owed follow-up visit (the primary booked; visit 2 is
-                // booked by hand) — settled by its own Resolve once booked,
-                // never by a call verdict (the server 400s /verdict on it).
-                // Both are settled by their own Resolve (never a call verdict; the server 400s /verdict).
-                // A no-text line's Resolve keeps the calling line blocked for texts; Dismiss releases it.
-                const isFollowUpCard = Object.hasOwn(RESOLVE_ONLY_LABELS, item.reason_code);
-                // Accepting a house-number conflict stores a calibration
-                // `deny · address` on route_feedback; neither the settled
-                // conflict nor the recovery task it files is judged by it.
-                // A missing first name is an owed capture, not a call verdict (the server
-                // 400s /verdict on it): enter the name on the customer record, then Resolve
-                // (or Dismiss). The sweep also closes it once the record carries a name.
-                const isAdminResolveCard = ADMIN_RESOLVE_REASONS.has(item.reason_code);
-                // The cards above (and the conflict / recovery tasks) are not call verdicts: no verdict badge.
-                const isNoVerdictCard = NO_VERDICT_REASONS.has(item.reason_code);
-                const isVisitProposal = ["reschedule_proposal", "cancel_proposal"].some((kind) => parsePayload(item.payload)?.[kind]);
-                // A street-level address hold settles with its visit (confirm,
-                // correct or cancel it) — the server 409s Accept / Deny / Dismiss
-                // on it while the visit is unconfirmed, so no verdict buttons. Dismiss
-                // stays: it is refused with the instruction while the visit is
-                // unconfirmed and closes the card once the visit was cancelled.
-                const isStreetLevelHoldCard = item.reason_code === "outbound_booking_review" && !!parsePayload(item.payload)?.street_level_address;
-                // V1/V2 email disagreement — Accept/Deny 400/409 on this
-                // card until the confirm-email form below satisfies it.
-                const isEmailDisagreementCard = !!parsePayload(item.payload)?.email_disagreement;
-                const isEmailTypedConfirmCard = item.email_typed_confirm === true;
-                // While the re-transcription is still running the card is a
-                // placeholder — resolving it would bury the candidates the
-                // worker is about to write (the worker reopens a card closed
-                // mid-analysis, but don't invite it).
-                const isAnalyzing = isBounceCard && !!parsePayload(item.payload)?.analyzing;
+                const payload = parsePayload(item.payload);
+                const kind = cardKind(item, payload);
+                const busy = actioning === item.id;
+                const needsEmail = !!payload?.email_disagreement || item.email_typed_confirm === true;
+                const draftKey = `${item.id}:${item.updated_at || ""}`;
                 return (
                   <div
                     key={item.id}
                     className={cn(
                       "py-4 first:pt-0 last:pb-0 pl-3 border-l-[3px]",
-                      isOpenView && item.severity === "blocking"
+                      item.severity === "blocking"
                         ? "border-l-alert-fg"
                         : "border-l-transparent"
                     )}
@@ -1708,188 +1642,70 @@ export default function TriageInboxTabV2({ isAdmin }) {
                     <div className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
                       <div className="min-w-0 flex-1">
                         <div className="flex items-center gap-2 flex-wrap">
-                          <span className="text-14 font-medium text-zinc-900 truncate">{callerName(item)}</span>
+                          {!callId && <span className="text-14 font-medium text-zinc-900 truncate">{callerName(item)}</span>}
                           <Badge tone={item.severity === "blocking" ? "alert" : "neutral"}>
                             {reasonLabel(item.reason_code, item.payload)}
                           </Badge>
-                          {item.resolution_source === "auto" && (
-                            <Badge tone="neutral">Auto-closed</Badge>
-                          )}
                           {/* route_feedback joins by call_log_id, so a verdict
                               on the call's ROUTING card would render here as if
                               it judged this still-pending property card — the
                               two resolve independently. */}
-                          {!isNoVerdictCard && !isVisitProposal && !isStreetLevelHoldCard && (
+                          {kind === "verdict" && !NO_VERDICT_REASONS.has(item.reason_code) && (
                             <VerdictBadge verdict={item.feedback_verdict} wrongFields={item.feedback_wrong_fields} />
                           )}
                         </div>
-                        <div className="text-14 text-ink-tertiary mt-0.5">
-                          {(item.customer_phone || item.from_phone || "")}{" · "}
-                          {timeAgo(item.call_created_at || item.created_at)}
-                        </div>
                       </div>
 
-                      {isOpenView && (
-                        <div className="u-scroll-strip -m-1 flex gap-2 p-1 [&>*]:shrink-0 [&>*]:whitespace-nowrap sm:shrink-0">
-                          <Button
-                            size="sm"
-                            variant="ghost"
-                            disabled={actioning === busyKey}
-                            onClick={() => isVisitProposal ? dismissRescheduleProposal(item) : setDismissFor(item)}
-                          >
-                            Dismiss
-                          </Button>
-                          {isVisitProposal ? <Link to="/admin/communications#tab=owed" className={buttonStyles({ density: "comfortable", className: "no-underline" })}>Review in Promises</Link> : isStreetLevelHoldCard ? (
-                            isAdmin ? (
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={actioning === busyKey}
-                                onClick={() => { setHoldReadBack(false); setConfirmHoldFor(item); }}
-                              >
-                                Confirm address &amp; book
-                              </Button>
-                            ) : null
-                          ) : isPropertyRoleCard ? (
-                            isCallPropertyRoleCard && (
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={actioning === busyKey}
-                                onClick={() => applyPropertyRoles(item)}
-                              >
-                                {actioning === busyKey ? "Applying…" : "Apply roles"}
-                              </Button>
-                            )
-                          ) : isBounceCard ? (
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              disabled={actioning === busyKey || isAnalyzing}
-                              onClick={() => resolveItem(item)}
-                            >
-                              {isAnalyzing ? "Analyzing…" : actioning === busyKey ? "Saving…" : "Resolve"}
-                            </Button>
-                          ) : isPromiseCard ? (
-                            // Two ways to settle a parked promise: it was
-                            // handled some other way (Mark handled → /resolve,
-                            // settles the commitment as fulfilled), or the
-                            // obligation no longer applies (the generic
-                            // Dismiss button above → void). Neither is a call
-                            // verdict, so neither posts to /verdict.
-                            <Button
-                              size="sm"
-                              variant="primary"
-                              disabled={actioning === busyKey}
-                              onClick={() => resolveItem(item)}
-                            >
-                              {actioning === busyKey ? "Saving…" : "Done"}
-                            </Button>
-                          ) : isAdminResolveCard ? (
-                            // Admin-only (the server hides the family card from techs and 403s a non-admin
-                            // Resolve): the first name is entered on the customer record, which only an
-                            // admin edits, and the family card is the office's link.
-                            isAdmin ? (
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={actioning === busyKey}
-                                onClick={() => resolveItem(item)}
-                              >
-                                {actioning === busyKey ? "Saving…" : "Resolve"}
-                              </Button>
-                            ) : null
-                          ) : isFollowUpCard ? (
-                            <ResolveOnlyActions
-                              item={item}
-                              busy={actioning === busyKey}
-                              onResolve={() => resolveItem(item)}
-                              onLineCanText={() => setLineCanTextFor(item)}
-                            />
-                          ) : (
-                            <>
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={actioning === busyKey}
-                                onClick={() => openDeny(item)}
-                              >
-                                Deny
-                              </Button>
-                              <Button
-                                size="sm"
-                                variant="primary"
-                                disabled={actioning === busyKey}
-                                onClick={() => recordVerdict(item, "accept")}
-                              >
-                                Accept
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      )}
+                      <CardActions
+                        item={item}
+                        kind={kind}
+                        isAdmin={isAdmin}
+                        busy={busy}
+                        analyzing={kind === "bounce" && !!payload?.analyzing}
+                        run={{
+                          dismiss: () => setDismissFor(item),
+                          dismissVisit: () => dismissRescheduleProposal(item),
+                          confirmHold: () => { setHoldReadBack(false); setConfirmHoldFor(item); },
+                          applyRoles: () => applyPropertyRoles(item),
+                          resolve: () => resolveItem(item),
+                          lineCanText: () => setLineCanTextFor(item),
+                          deny: () => openDeny(item),
+                          accept: () => recordVerdict(item, "accept"),
+                        }}
+                      />
                     </div>
 
-                    <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6 empty:hidden">{synopsis}</p>
+                    <p className="text-14 text-ink-secondary mt-2 whitespace-pre-wrap line-clamp-6 empty:hidden">{cardSynopsis(item)}</p>
 
-                    {React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy: actioning === busyKey, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), onChanged: () => load(status), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
-                    {<ClosedNoTextAction item={item} onLineCanText={() => setLineCanTextFor(item)} />}
-                    {isPropertyRoleCard && (
+                    {React.createElement(EVIDENCE_BY_REASON[item.reason_code] || ConfirmEvidence, { payload: item.payload, reasonCode: item.reason_code, openCustomerIds: item.owed_customer_open_ids, livePhone: item.customer_phone, isOpenView: true, isAdmin, canSave: item.can_save_contact_note === true, canAttach: item.can_attach_contact === true, canNewCustomer: item.can_new_customer === true, busy, onSave: () => saveContactNote(item), onAttach: (customerId, role) => attachContact(item, customerId, role), onNewCustomer: () => newCustomerFromCard(item), onChanged: () => load(), callPrepay: item.call_prepay || null, onAcceptPrepay: () => acceptCallPrepay(item), tapFor: item, onAcceptPhoneYes: (token) => acceptCallPhoneYes(item, token) })}
+                    {item.reason_code === "property_role_confirm" && (
                       <PropertyRoleEvidence
                         item={item}
                         payload={item.payload}
-                        draft={smsPropertyDrafts[`${item.id}:${item.updated_at || ""}`]}
-                        isOpenView={isOpenView}
+                        draft={smsPropertyDrafts[draftKey]}
+                        isOpenView
                         isAdmin={isAdmin}
-                        busy={actioning === busyKey}
-                        onChange={(nextDraft) => setSmsPropertyDrafts((prev) => ({
-                          ...prev,
-                          [`${item.id}:${item.updated_at || ""}`]: nextDraft,
-                        }))}
+                        busy={busy}
+                        onChange={(nextDraft) => setSmsPropertyDrafts((prev) => ({ ...prev, [draftKey]: nextDraft }))}
                         onApply={(extra) => applyPropertyRoles(item, extra)}
                       />
                     )}
-                    {isEmailDisagreementCard && isOpenView && !isAdmin && (
-                      <div className="mt-2 text-14 text-ink-tertiary">
-                        Confirming the email spelling needs an admin.
-                      </div>
-                    )}
-                    {(isEmailDisagreementCard || isEmailTypedConfirmCard) && isOpenView && isAdmin && (
+                    {!isAdmin && <AdminNeeded email={!!payload?.email_disagreement} hold={kind === "hold"} />}
+                    {needsEmail && isAdmin && (
                       <EmailConfirmForm
                         itemId={item.id}
                         payload={item.payload}
-                        typedConfirm={isEmailTypedConfirmCard}
+                        typedConfirm={item.email_typed_confirm === true}
                         draft={emailConfirmDrafts[item.id]}
-                        busy={actioning === item.id}
+                        busy={busy}
                         onChange={(patch) => setEmailConfirmDraft(item.id, patch)}
                         onConfirm={(email) => confirmEmail(item, email)}
                       />
-                    )}
-
-                    {isStreetLevelHoldCard && isOpenView && !isAdmin && (
-                      <div className="mt-2 text-14 text-ink-tertiary">
-                        Confirming the address needs an admin.
-                      </div>
-                    )}
-
-                    {item.resolution_note && (
-                      <div className="text-14 text-ink-tertiary mt-2 italic">Note: {item.resolution_note}</div>
-                    )}
-
-                    {item.recording_available && recId && (
-                      <div className="mt-2 bg-zinc-50 border-hairline border-zinc-200 rounded-md p-2">
-                        <div className="mb-1 text-14 font-medium text-ink-tertiary">Recording</div>
-                        <AuthenticatedCallAudio
-                          recordingId={recId}
-                          className="w-full"
-                        />
-                      </div>
                     )}
                   </div>
                 );
               })}
             </div>
-          )}
         </CardBody>
       </Card>}
 

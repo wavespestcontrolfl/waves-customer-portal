@@ -595,7 +595,6 @@
       "key": "pest_quarterly",
       "name": "Quarterly",
       "of": "Pest",
-      "recurring": true,
       "items": [
         {
           "id": "sample-spray",
@@ -636,7 +635,6 @@
       "key": "pest_bimonthly",
       "name": "Bi-monthly",
       "of": "Pest",
-      "recurring": true,
       "items": [],
       "should": {
         "price": 90,
@@ -667,9 +665,8 @@
     },
     {
       "key": "one_time_pest",
-      "name": "One-time pest",
+      "name": "One-time pest control",
       "of": "One-time pest",
-      "recurring": false,
       "trips": 1,
       "items": [],
       "should": {
@@ -703,7 +700,6 @@
       "key": "lawn_12",
       "name": "12 visits",
       "of": "Lawn",
-      "recurring": true,
       "months": [
         {
           "month": 1,
@@ -804,7 +800,6 @@
     {
       "key": "mosquito",
       "name": "Monthly",
-      "recurring": true,
       "items": [],
       "should": {
         "price": 108,
@@ -835,9 +830,8 @@
     },
     {
       "key": "rodent_bait",
-      "name": "Bait stations",
-      "of": "Rodent",
-      "recurring": true,
+      "name": "Quarterly",
+      "of": "Rodent bait stations",
       "trips": 1,
       "items": [],
       "should": {
@@ -869,7 +863,7 @@
     },
     {
       "key": "flea",
-      "name": "Flea, 2 visits",
+      "name": "Flea control",
       "items": [],
       "should": {
         "price": 357,
@@ -882,12 +876,14 @@
         "marginPct": 81.47
       },
       "made": null,
-      "of": "Specialty pest"
+      "of": "Flea",
+      "size": "2 visits",
+      "trips": 2
     },
     {
       "key": "rodent_trapping",
-      "name": "Trapping, 1 check",
-      "of": "Rodent",
+      "name": "Rodent trapping",
+      "of": "Rodent trapping",
       "trips": 2,
       "items": [],
       "should": {
@@ -915,18 +911,19 @@
         "kept": 108.5,
         "marginPct": 72.33,
         "other": 0
-      }
+      },
+      "size": "setup and 1 check"
     },
     {
       "key": "bee_wasp",
-      "name": "Bee and wasp nest",
+      "name": "Bee and wasp nest removal",
       "waiting": "No product list",
       "made": null,
-      "of": "Specialty pest"
+      "of": "Bee and wasp"
     },
     {
-      "key": "Pest:other",
-      "name": "Other visits",
+      "key": "Pest Control Service",
+      "name": "Pest control",
       "of": "Pest",
       "noPlan": true,
       "made": {
@@ -945,6 +942,35 @@
         "marginPct": 67.0,
         "other": 0
       }
+    },
+    {
+      "key": "Slab Pre-Treat Termite Service",
+      "of": "Slab pre-treat",
+      "name": "Slab pre-treat termite",
+      "noPlan": true,
+      "made": {
+        "visits": 2,
+        "estimatedTime": 0,
+        "unbilled": 0,
+        "noProducts": 0,
+        "noTime": 0,
+        "price": 300.0,
+        "minutes": 30,
+        "labor": 20,
+        "driveMinutes": 18,
+        "drive": 4,
+        "products": 66.0,
+        "kept": 210.0,
+        "marginPct": 70.0,
+        "other": 0
+      }
+    },
+    {
+      "key": "Trenching",
+      "of": "Trenching",
+      "name": "Trenching",
+      "noPlan": true,
+      "made": null
     }
   ]
 }

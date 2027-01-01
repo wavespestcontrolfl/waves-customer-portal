@@ -28,7 +28,7 @@ const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={<
 const pounds = ({ lb }) => lb > 0 && `${lb} lb`;
 const palmCount = (home) => home?.palms && Object.values(home.palms).reduce((sum, n) => sum + n, 0);
 const noneHere = (home, { kind }) => (kind === "beds" ? home?.beds.sqft === 0 : palmCount(home) === 0);
-const DUE = { beds: "60 days since the last, once a quarter", palms: "3 months since the last" };
+const DUE = { beds: "Plans sold before 2027 only. 60 days since the last, once a quarter", palms: "3 months since the last" };
 const due = ({ spread, home }) => spread.filter((product) => !product.skip && !noneHere(home, product));
 
 function Bring({ card, layer }) {
@@ -197,8 +197,8 @@ export default function TreeShrubCard({ card, layer, guide, products }) {
 
 const SUMMER = ["July", "September"]; // no nitrogen June 1 to September 30
 function workOf(month, spread) {
-  const words = [spread.includes("snapshot") && "weed barrier", spread.includes("palm") && `palm food${SUMMER.includes(month) ? ", no nitrogen" : ""}`].filter(Boolean).join(" and ");
-  return words ? words[0].toUpperCase() + words.slice(1) : "Check and treat";
+  if (!spread.includes("palm")) return "Check and treat";
+  return SUMMER.includes(month) ? "Palm food, no nitrogen" : "Palm food";
 }
 
 /** The year of each plan. A month opens its card. */
