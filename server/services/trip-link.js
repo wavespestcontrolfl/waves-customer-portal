@@ -15,12 +15,14 @@
  *   1. The vehicle's stops that start that day (a gap of 5+ minutes between two trips, bouncie-truck-stops.js) and
  *      its trips that end that day: a trip belongs to the day of the stop it ends at, so a drive across midnight and
  *      the stop it reaches stay on one day.
- *   2. The technician's COMPLETED visits WORKED that day (arrival stamp, else completion stamp: a visit closed out on
- *      a later day belongs to the day the truck was there), one physical visit per visit_id group; destination as the
- *      pin check resolves it (visit-gps-context.js).
+ *   2. The technician's COMPLETED visits WORKED that day (WORKED_AT: a visit closed out on a later day belongs to the
+ *      day the truck was there), one physical visit per visit_id group; destination as the pin check resolves it
+ *      (visit-gps-context.js), else the home the visit was booked at (servedPin).
  *   3. Match a visit to the stop inside the GPS arrival radius of its destination that overlaps the visit window
  *      [ (arrived_at or completed_at) - WINDOW_BEFORE_MIN, completed_at + WINDOW_AFTER_MIN ]: greatest overlap,
  *      then the start nearest the arrival stamp; still equal = 'ambiguous'. Several visits on one stop split its minutes.
+ *      No such stop: a shorter one in the window (SHORT_STOP_MIN), then the day's longest stop at the home, because a
+ *      visit closed out hours later with no arrival stamp has a window around the closing, not around the visit.
  *   4. Drive leg: from the end of the previous stop of the day (the day's first trip start for the first stop) to the
  *      stop's start. Trips inside that interval give the miles (NULL when one has no mileage_log row).
  *   5. Every trip gets what its end is and a purpose suggestion.
@@ -35,15 +37,23 @@ const ctx = require('./visit-gps-context');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 
 const LOG = '[trip-link]';
-const ALGORITHM_VERSION = 1;
+// A new version makes the nightly run link the unmatched visits of the last LATE_CLOSE_DAYS again, once.
+const ALGORITHM_VERSION = 2;
 // The visit window: a stop counts for a visit when it overlaps [anchor - 120 min, completed_at + 30 min], where the
 // anchor is the arrival stamp (else the completion stamp).
 const WINDOW_BEFORE_MIN = 120;
 const WINDOW_AFTER_MIN = 30;
-// The nightly run also links again a day with a completed visit that has no row yet, up to this many days back.
-const LATE_CLOSE_DAYS = 7;
+// The nightly run also links again a day with a completed visit that has no row yet, up to this many days back, and at
+// most this many such days a night (newest first; the rest the next nights).
+const LATE_CLOSE_DAYS = 120;
+const LATE_DAYS_PER_NIGHT = 31;
+// A stop shorter than MIN_STOP_MINUTES counts only for a visit at that home that has no longer one in its window.
+const SHORT_STOP_MIN = 2;
+// When a visit was worked: its arrival stamp, else its completion stamp, but never a day after the visit's own (closed out later).
+const WORKED_AT = `COALESCE(s.arrived_at, LEAST(s.completed_at, (s.scheduled_date + time '12:00') AT TIME ZONE 'America/New_York'))`;
 const MS_PER_MIN = 60000;
 const INSERT_CHUNK = 200;
+const SAME_PIN_METERS = 30;
 
 // The key of the completed visits that have no technician: they are recorded as 'no_vehicle' rows with no technician.
 const UNASSIGNED = 'unassigned';
@@ -112,6 +122,21 @@ function matchVisit({ destination, window, stops, radius }) {
   return { status: 'matched', index: candidates[0].index, distanceM: candidates[0].distanceM };
 }
 
+/** The stop of one physical visit: in its window, else a short one in its window, else the day's longest at the home. */
+function findStop(group, { stops, radius, day }) {
+  const window = visitWindow(group.members);
+  const long = stops.filter((stop) => stop.minutes >= truckStops.MIN_STOP_MINUTES);
+  const tries = [[long, window], [stops, window], [long, window && day && { ...day, anchorMs: window.anchorMs }]];
+  let first = null;
+  for (const [list, when] of tries) {
+    const match = matchVisit({ destination: group.destination, window: when, stops: list, radius });
+    if (match.status === 'matched') return { ...match, stop: list[match.index] };
+    first = first || match;
+    if (match.status === 'ambiguous') return match;
+  }
+  return first;
+}
+
 /**
  * The drive that ended at stops[index]: from the end of the previous stop (the day's first trip start for the first
  * stop) to this stop's start. `kinds[i]` says what stop i is.
@@ -148,14 +173,14 @@ const purposeFor = (kind) => {
 /**
  * One technician-day, pure. `groups` are the physical visits ({ key, members, destination }); `trips` the day's
  * trips (those that END that day) in time order; `stops` the day's stops (those that START that day) in time order;
- * `mileageByTrip` a Map tripId -> { id, miles }.
+ * `mileageByTrip` a Map tripId -> { id, miles }; `day` the ET day { startMs, endMs }, the last place to look for a stop.
  * @returns {{legs:object[], links:object[]}} legs: one per member service; links: one per trip
  */
-function computeDay({ groups, trips, stops, mileageByTrip = new Map(), radius, fences = [], home = null }) {
-  const matches = groups.map((group) => ({
-    group,
-    ...matchVisit({ destination: group.destination, window: visitWindow(group.members), stops, radius }),
-  }));
+function computeDay({ groups, trips, stops: parked, mileageByTrip = new Map(), radius, fences = [], home = null, day = null }) {
+  const found = groups.map((group) => ({ group, ...findStop(group, { stops: parked, radius, day }) }));
+  const visited = new Set(found.map((match) => match.stop));
+  const stops = parked.filter((stop) => stop.minutes >= truckStops.MIN_STOP_MINUTES || visited.has(stop));
+  const matches = found.map((match) => ({ ...match, index: stops.indexOf(match.stop) }));
   const usersOfStop = new Map();
   for (const m of matches) {
     if (m.status === 'matched') usersOfStop.set(m.index, [...(usersOfStop.get(m.index) || []), m.group]);
@@ -178,7 +203,8 @@ function computeDay({ groups, trips, stops, mileageByTrip = new Map(), radius, f
         ...base,
         gps_arrived_at: new Date(stop.startMs),
         gps_departed_at: new Date(stop.endMs),
-        gps_on_site_minutes: round(stop.minutes / sharers, 2),
+        // A short stop proves the drive, not the time on the job: the truck may have been moved.
+        gps_on_site_minutes: stop.minutes >= truckStops.MIN_STOP_MINUTES ? round(stop.minutes / sharers, 2) : null,
         shared_stop_count: sharers,
         drive_minutes: leg.driveMinutes,
         drive_miles: leg.driveMiles,
@@ -206,6 +232,22 @@ function computeDay({ groups, trips, stops, mileageByTrip = new Map(), radius, f
 
 // ---------- reads ----------
 
+/**
+ * Where the truck went for a visit. The pin check's own answer first. That one withholds a visit at another home than
+ * the customer's main one; here that home's pin is enough, or the visit's own pin when it is not a copy of the main one
+ * (a wrong pin costs nothing: a visit matches only where the truck really parked).
+ */
+function servedPin(visit) {
+  const booked = ctx.destinationOf(visit);
+  if (booked) return booked;
+  const elsewhere = visit.property_id != null && String(visit.property_id) !== String(visit.primary_property_id);
+  const home = elsewhere ? ctx.usablePin(visit.visit_property_latitude, visit.visit_property_longitude) : null;
+  if (home) return home;
+  const own = ctx.usablePin(visit.service_lat, visit.service_lng);
+  const main = ctx.usablePin(visit.customer_latitude, visit.customer_longitude);
+  return own && !ctx.within(main, own, SAME_PIN_METERS) ? own : null;
+}
+
 function groupVisits(visits) {
   const groups = new Map();
   for (const visit of visits) {
@@ -219,7 +261,7 @@ function groupVisits(visits) {
   const byCompleted = (a, b) => ms(a.completed_at) - ms(b.completed_at) || (String(a.id) < String(b.id) ? -1 : 1);
   return [...groups.values()].map((group) => {
     const members = [...group.members].sort(byCompleted);
-    return { ...group, members, destination: members.map((member) => ctx.destinationOf(member)).find(Boolean) || null };
+    return { ...group, members, destination: members.map(servedPin).find(Boolean) || null };
   });
 }
 
@@ -262,11 +304,11 @@ async function writeTechnicianDay(conn, { day, bounds, technicianId, imei, legRo
 /** One vehicle's day: its trips, stops, the mileage rows of those trips and its home base. */
 async function readVehicleDay(conn, technician, bounds, etDay, radius, now) {
   const { trips, stops } = await truckStops.loadTruckDay(conn, technician.imei, {
-    fromMs: bounds.startMs, toMs: bounds.endMs, maxGapMeters: radius, now: now.getTime(),
+    fromMs: bounds.startMs, toMs: bounds.endMs, maxGapMeters: radius, now: now.getTime(), minMinutes: SHORT_STOP_MIN,
   });
   const mileageByTrip = await loadMileage(conn, trips.map((trip) => trip.tripId));
   const home = await ctx.loadHomeBase(conn, technician.imei, new Date(bounds.endMs - 1), technician.changedAt, etDay);
-  return { trips, stops, mileageByTrip, home };
+  return { trips, stops, mileageByTrip, home, day: bounds };
 }
 
 const emptyTally = () => ({ matched: 0, no_vehicle: 0, no_destination: 0, no_stop: 0, ambiguous: 0 });
@@ -280,11 +322,8 @@ async function loadDayInputs(conn, etDay, bounds, only) {
   }]));
   const start = new Date(bounds.startMs);
   const end = new Date(bounds.endMs);
-  // The day a visit was worked: its arrival stamp, else its completion stamp.
-  let visitQuery = ctx.completedVisitQuery(conn, { requireVehicle: false }).where(function workedThatDay() {
-    this.where((q) => q.where('s.arrived_at', '>=', start).where('s.arrived_at', '<', end))
-      .orWhere((q) => q.whereNull('s.arrived_at').where('s.completed_at', '>=', start).where('s.completed_at', '<', end));
-  });
+  let visitQuery = ctx.completedVisitQuery(conn, { requireVehicle: false })
+    .whereRaw(`${WORKED_AT} >= ? AND ${WORKED_AT} < ?`, [start, end]);
   if (only) visitQuery = visitQuery.whereIn('s.technician_id', only);
   const groupsByTech = new Map();
   for (const group of groupVisits(ctx.shapeVisits(await visitQuery))) {
@@ -394,21 +433,24 @@ function nightlyDays(now, lateArrivals = []) {
   const yesterday = etDateString(addETDays(now, -1));
   const oldest = etDateString(addETDays(now, -LATE_CLOSE_DAYS));
   const late = lateArrivals.map((value) => etDateString(new Date(value)))
-    .filter((day) => day >= oldest && day < yesterday);
-  return [...new Set([yesterday, etDateString(addETDays(now, -2)), ...late.sort().reverse()])];
+    .filter((day) => day >= oldest && day < yesterday).sort().reverse();
+  return [...new Set([yesterday, etDateString(addETDays(now, -2)), ...[...new Set(late)].slice(0, LATE_DAYS_PER_NIGHT)])];
 }
 
 /**
  * The worked days of the last LATE_CLOSE_DAYS that hold a completed visit with no row: closed after its day was linked (whatever its
- * completion stamp says), or a night the run missed. Linking the day gives every visit its row, so a day comes up once.
+ * completion stamp says), or a night the run missed; or one an older version of these rules found no stop for. Linking the
+ * day gives every visit its row at this version, so a day comes up once.
  */
 async function lateArrivals(conn, now) {
   const from = new Date(ctx.etDayBounds(etDateString(addETDays(now, -LATE_CLOSE_DAYS))).startMs);
   const to = new Date(ctx.etDayBounds(etDateString(addETDays(now, -1))).startMs);
   const visits = await ctx.completedVisitQuery(conn, { requireVehicle: false })
-    .whereRaw('COALESCE(s.arrived_at, s.completed_at) >= ? AND COALESCE(s.arrived_at, s.completed_at) < ?', [from, to])
-    .whereNotExists(conn('visit_gps_legs as g').whereRaw('g.scheduled_service_id = s.id'));
-  return visits.map((visit) => visit.arrived_at || visit.completed_at);
+    .select(conn.raw(`${WORKED_AT} as worked_at`))
+    .whereRaw(`${WORKED_AT} >= ? AND ${WORKED_AT} < ?`, [from, to])
+    .whereNotExists(conn('visit_gps_legs as g').whereRaw('g.scheduled_service_id = s.id')
+      .where((q) => q.where('g.status', 'matched').orWhere('g.algorithm_version', '>=', ALGORITHM_VERSION)));
+  return visits.map((visit) => visit.worked_at);
 }
 
 /** The nightly run (see nightlyDays). */
@@ -432,6 +474,6 @@ async function runTripLinkNightly({ now = new Date(), conn = db } = {}) {
 }
 
 module.exports = {
-  linkDay, runTripLinkNightly, nightlyDays, lateArrivals, computeDay, matchVisit, visitWindow, driveLeg, kindOfPoint, purposeFor, groupVisits,
-  ALGORITHM_VERSION, WINDOW_BEFORE_MIN, WINDOW_AFTER_MIN, LATE_CLOSE_DAYS,
+  linkDay, runTripLinkNightly, nightlyDays, lateArrivals, computeDay, matchVisit, visitWindow, driveLeg, kindOfPoint, purposeFor, groupVisits, servedPin,
+  ALGORITHM_VERSION, WINDOW_BEFORE_MIN, WINDOW_AFTER_MIN, LATE_CLOSE_DAYS, LATE_DAYS_PER_NIGHT,
 };

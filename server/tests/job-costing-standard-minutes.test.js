@@ -491,8 +491,8 @@ describe('standard job costing', () => {
       });
       const res = await cost(fakeDb());
       expect(res.costRates).toMatchObject({ onJobMinutes: 25, driveSource: 'default' });
-      // (25 on site + 24 default drive minutes) / 60 x $30
-      expect(res.labor_cost).toBe(24.5);
+      // (25 on site + 12 default drive minutes) / 60 x $30
+      expect(res.labor_cost).toBe(18.5);
       expect(res.laborHours).toBe(0.42);
     });
   });

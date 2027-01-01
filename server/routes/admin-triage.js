@@ -1908,32 +1908,12 @@ function stampFamilyCardActions(items, isAdmin = false) {
   }
 }
 
-// GATE_CALL_PREPAY_CHOICE: what the one-tap "Accept as annual prepay" on a call_prepay_choice card can do RIGHT NOW, read live (the
-// estimate may have been accepted, or the visit moved, since the card was filed): { can_accept, amount, message }. The server decides, so
-// the screen holds no second copy of the eligibility rule. A failed read offers nothing.
+// GATE_CALL_PREPAY_CHOICE: what the one-tap "Accept as annual prepay" on a call_prepay_choice card can do right now (call-prepay-choice.js tapStateOf).
 async function stampCallPrepayActions(items, isAdmin = false) {
   if (!isAdmin || !require('../config/feature-gates').callPrepayChoiceLive()) return;
-  const cards = items.filter((i) => i.reason_code === 'call_prepay_choice' && OPEN_STATES.includes(i.status));
-  if (!cards.length) return;
-  const { evaluateCallPrepay, previewTokenOf } = require('../services/call-prepay-choice');
-  for (const item of cards) {
-    try {
-      const payload = parseCardPayload(item) || {};
-      const ev = await evaluateCallPrepay({ callLogId: item.call_log_id, customerId: payload.customer_id || item.customer_id, estimateId: payload.estimate_id || null });
-      item.call_prepay = ev.ok
-        ? {
-          can_accept: true, amount: ev.amount, preview_token: previewTokenOf(ev), message: null,
-          // The plan the token covers, from the same read: the card shows these, not the facts it was filed with.
-          plan: {
-            service_type: ev.coverage.coverageServiceType, cadence: ev.coverage.coverageCadence,
-            covered_visits: ev.coverage.coverageVisitCount, first_visit_date: ev.termStart,
-          },
-        }
-        : { can_accept: false, amount: payload.invoice_total ?? null, message: ev.message };
-    } catch (err) {
-      logger.warn(`[admin-triage] call prepay read failed for card ${item.id}: ${err.code || err.name || 'error'}`);
-      item.call_prepay = { can_accept: false, amount: null, message: 'The estimate could not be read just now. Reload and try again.' };
-    }
+  const { tapStateOf } = require('../services/call-prepay-choice');
+  for (const item of items) {
+    if (item.reason_code === 'call_prepay_choice' && OPEN_STATES.includes(item.status)) item.call_prepay = await tapStateOf(item);
   }
 }
 

@@ -4,8 +4,8 @@
  * Bid drafting (GATE_BID_DRAFT, dark): one draft per bid, made when a person taps Draft, or by the portal itself for a new
  * bid that fits our work (auto-read.js). Each read is paid, so a second one while one runs is refused. The files are the bid's
  * emails and their attachments, the files SAM.gov lists for it, and any the person adds (draft-files.js says which kinds);
- * added files are read and dropped, never stored. A finished read also starts the bid's unpriced quote (draft-quote.js). Nothing here is sent to
- * anyone, sets a price, signs or submits.
+ * added files are read and dropped, never stored. A finished read also fills a blank agency and due date
+ * (rules.js readPatch) and starts the bid's unpriced quote (draft-quote.js). Nothing here is sent to anyone, sets a price, signs or submits.
  */
 const { randomUUID } = require('crypto');
 const db = require('../../models/db');
@@ -22,6 +22,7 @@ const { formatOf, cannotRead, emailWords } = require('./draft-files');
 const { downloadFile } = require('./sam-files');
 const { buildDraftView, acceptsAnswer, answerName } = require('./draft-view');
 const { startQuote } = require('./draft-quote');
+const { readPatch } = require('./rules');
 const { packetOf, buildPacket, buildPrices, packetFileName, pricesFileName } = require('./packet');
 
 const TABLE = 'bid_drafts';
@@ -141,8 +142,10 @@ const settle = (bidId, readId, patch, conn = db) => conn(TABLE).where({ bid_id: 
 // that was replaced starts nothing. A bid the portal read by itself gets its quote once a person marks it Bid (startSavedQuote).
 async function saveRead(bidId, readId, result, auto) {
   await db.transaction(async (trx) => {
-    const bid = await trx('bid_opportunities').where({ id: bidId }).forUpdate().first('id', 'status'); // bid, then draft: the order claimRead locks in
+    const bid = await trx('bid_opportunities').where({ id: bidId }).forUpdate().first('id', 'status', 'gc_or_agency', 'due_at'); // bid, then draft: the order claimRead locks in
     const saved = await settle(bidId, readId, { status: 'ready', result: JSON.stringify(result), read_at: new Date() }, trx);
+    const found = saved && OPEN.includes(bid.status) ? readPatch(bid, result) : {};
+    if (Object.keys(found).length) await trx('bid_opportunities').where({ id: bidId }).update({ ...found, updated_at: trx.raw('clock_timestamp()') });
     if (saved && !(auto && bid.status === 'new')) await startQuote(trx, bidId, result.scope).catch((err) => logger.warn(`[bid-draft] quote not started for ${bidId}: ${errorTag(err)}`));
   });
 }

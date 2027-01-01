@@ -446,7 +446,7 @@ function modalCustomerFrom(record) {
   };
 }
 
-const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng"];
+const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng", "service"];
 
 // The address picked on the call card for a caller with no customer record.
 function bookingLinkAddress(searchParams) {
@@ -474,6 +474,7 @@ function parseBookingLinkQuery(searchParams) {
     linkedPropertyId: searchParams.get("propertyId") || undefined,
     linkedTechId: searchParams.get("techId") || undefined,
     linkedAddress: customerId ? undefined : bookingLinkAddress(searchParams),
+    linkedService: searchParams.get("service")?.trim() || undefined,
   };
 }
 
@@ -485,6 +486,7 @@ function buildBookingLinkDefaults(link, customer, openKey) {
     ...(link.linkedPropertyId ? { propertyId: link.linkedPropertyId } : {}),
     ...(link.linkedTechId ? { techId: link.linkedTechId } : {}),
     ...(link.linkedAddress ? { address: link.linkedAddress } : {}),
+    ...(link.linkedService ? { serviceName: link.linkedService } : {}),
     customer,
     ...(customer && link.chooseTime && !link.linkedWindow ? { requireTimeChoice: true } : {}),
   };
