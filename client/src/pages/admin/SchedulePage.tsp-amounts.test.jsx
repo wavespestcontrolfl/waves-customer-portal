@@ -24,7 +24,7 @@ const TANK = {
 // The pest house mix (lib/pest-default-mix): 4 oz, 4 oz and 0.25 fl oz of the
 // surfactant, whose catalog label is per gallon (20260712100000).
 const HOUSE_MIX = [
-  { id: 'taurus', name: 'Taurus SC', category: 'insecticide' },
+  { id: 'taurus', name: 'Navigator SC', category: 'insecticide' },
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', default_rate: '0.03-0.64', default_unit: 'fl_oz/gal' },
 ];
@@ -170,11 +170,11 @@ describe('tsp on the pest house seed', () => {
 
     // A bare oz may be a dry weight, so 4 oz does not become 24 tsp: the
     // seed is withdrawn for the tech to enter, never kept as "4 tsp".
-    expect(row('Taurus SC').total.value).toBe('0.6');
-    set(row('Taurus SC').amountUnit, 'tsp');
-    expect(row('Taurus SC').total.value).toBe('');
-    set(row('Taurus SC').amountUnit, 'oz');
-    set(row('Taurus SC').total, '4');
+    expect(row('Navigator SC').total.value).toBe('0.6');
+    set(row('Navigator SC').amountUnit, 'tsp');
+    expect(row('Navigator SC').total.value).toBe('');
+    set(row('Navigator SC').amountUnit, 'oz');
+    set(row('Navigator SC').total, '4');
 
     for (const product of HOUSE_MIX) set(row(product.name).area, '120');
     expect(row(surfactant).total.value).toBe('0.75');

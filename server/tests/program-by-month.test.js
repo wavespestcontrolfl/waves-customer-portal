@@ -124,7 +124,7 @@ describe('a product of the program, opened', () => {
   test('a pest or mosquito spray says how much of the mix goes down', () => {
     const amounts = (service, visit) => programByMonth().services.find(({ key }) => key === service).visits.find(({ key }) => key === visit).sections
       .flatMap(({ title, rows: all }) => (/per gallon/i.test(title) ? all.map(({ name, amount }) => [name, ...amount].join(': ')) : []));
-    expect(amounts('pest', 'Regular')).toEqual(['LESCO Crosscheck Plus: Spray about 1.5 gal per 1,000 sq ft', 'Taurus SC: Spray 2 qt per 160 linear ft',
+    expect(amounts('pest', 'Regular')).toEqual(['LESCO Crosscheck Plus: Spray about 1.5 gal per 1,000 sq ft', 'Navigator SC: Spray 2 qt per 160 linear ft',
       'LESCO 90/10 Nonionic Surfactant: 0.25 fl oz in the 4 gal FlowZone', 'Atticus Antapex WSG: Spray 1 gal per 1,000 sq ft', 'Gentrol IGR: Spray 1 gal per 1,500 sq ft']);
     expect(amounts('mosquito', 'Barrier').filter((line) => /Adjourn/.test(line))).toEqual(['Adjourn SC: Spray 1 gal per 1,500 sq ft', 'Adjourn SC: Spray 1 gal per 1,000 sq ft']);
   });

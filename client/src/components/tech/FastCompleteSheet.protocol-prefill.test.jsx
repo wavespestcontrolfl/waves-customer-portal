@@ -15,7 +15,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const PRODUCTS = [
-  { id: 'tau', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'tau', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'Insecticide', default_rate: '0.25-1', default_unit: 'fl_oz/gal' },
   { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'poly', name: 'Adjourn SC', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
@@ -103,8 +103,8 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
   });
 
   test.each([
-    ['opens on that card', true, ['Adjourn SC'], ['LESCO Crosscheck Plus', 'Taurus SC']],
-    ['keeps the house mix when no pest was named', false, ['LESCO Crosscheck Plus', 'Taurus SC'], ['Adjourn SC']],
+    ['opens on that card', true, ['Adjourn SC'], ['LESCO Crosscheck Plus', 'Navigator SC']],
+    ['keeps the house mix when no pest was named', false, ['LESCO Crosscheck Plus', 'Navigator SC'], ['Adjourn SC']],
   ])('a re-service booked for a named pest: %s', async (_name, named, shown, absent) => {
     const svc = { id: `svc-rs-${shown.length}`, customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true, reportFlow: true, status: 'confirmed' };
     const request = mockSheetRequest({ service: svc, defaultProducts: named

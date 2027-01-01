@@ -14,7 +14,7 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { CompletionPanel } from './SchedulePage';
 
 const pestCatalog = [
-  { id: 'p1', name: 'Taurus SC', category: 'Insecticide' },
+  { id: 'p1', name: 'Navigator SC', category: 'Insecticide' },
   { id: 'p2', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'p3', name: 'LESCO 90/10 Nonionic Surfactant', category: 'Adjuvant' },
 ];
@@ -70,7 +70,7 @@ afterEach(() => {
   localStorage.clear();
 });
 
-it('seeds Taurus SC + LESCO Crosscheck Plus + LESCO 90/10 Nonionic Surfactant on a completed general-pest visit', async () => {
+it('seeds Navigator SC + LESCO Crosscheck Plus + LESCO 90/10 Nonionic Surfactant on a completed general-pest visit', async () => {
   stubFetch();
   await act(async () => {
     render(
@@ -82,7 +82,7 @@ it('seeds Taurus SC + LESCO Crosscheck Plus + LESCO 90/10 Nonionic Surfactant on
       />,
     );
   });
-  await screen.findByText('Taurus SC');
+  await screen.findByText('Navigator SC');
   expect(screen.getByText('LESCO Crosscheck Plus')).toBeTruthy();
   expect(screen.getByText('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
 });
@@ -99,16 +99,16 @@ it('clears the seeded pest-mix rows on customer_declined, then reseeds once the 
       />,
     );
   });
-  await screen.findByText('Taurus SC');
+  await screen.findByText('Navigator SC');
 
   const outcomeSelect = screen.getByDisplayValue('Completed');
   fireEvent.change(outcomeSelect, { target: { value: 'customer_declined' } });
-  await waitFor(() => expect(screen.queryByText('Taurus SC')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('Navigator SC')).toBeNull());
   expect(screen.queryByText('LESCO Crosscheck Plus')).toBeNull();
   expect(screen.queryByText('LESCO 90/10 Nonionic Surfactant')).toBeNull();
 
   fireEvent.change(outcomeSelect, { target: { value: 'completed' } });
-  await waitFor(() => expect(screen.queryByText('Taurus SC')).not.toBeNull());
+  await waitFor(() => expect(screen.queryByText('Navigator SC')).not.toBeNull());
   expect(screen.getByText('LESCO Crosscheck Plus')).toBeTruthy();
   expect(screen.getByText('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
 });
@@ -125,11 +125,11 @@ it('clears the seeded pest-mix rows on inspection_only too', async () => {
       />,
     );
   });
-  await screen.findByText('Taurus SC');
+  await screen.findByText('Navigator SC');
 
   const outcomeSelect = screen.getByDisplayValue('Completed');
   fireEvent.change(outcomeSelect, { target: { value: 'inspection_only' } });
-  await waitFor(() => expect(screen.queryByText('Taurus SC')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('Navigator SC')).toBeNull());
   expect(screen.queryByText('LESCO Crosscheck Plus')).toBeNull();
   expect(screen.queryByText('LESCO 90/10 Nonionic Surfactant')).toBeNull();
 });
@@ -146,7 +146,7 @@ it('a hand-removed pest-mix row stays removed while the outcome stays completed 
       />,
     );
   });
-  await screen.findByText('Taurus SC');
+  await screen.findByText('Navigator SC');
   fireEvent.click(screen.getAllByRole('button', { name: 'Remove product' })[0]);
   await waitFor(() => expect(screen.getAllByRole('button', { name: 'Remove product' })).toHaveLength(2));
   // No outcome switch happens here — the removal is the tech's own edit,
@@ -179,7 +179,7 @@ it('a hand-removed pest-mix row stays removed across declined → completed (pre
   fireEvent.change(outcomeSelect, { target: { value: 'customer_declined' } });
   await waitFor(() => expect(screen.queryAllByRole('button', { name: 'Remove product' })).toHaveLength(0));
   fireEvent.change(outcomeSelect, { target: { value: 'completed' } });
-  await screen.findByText('Taurus SC');
+  await screen.findByText('Navigator SC');
   await screen.findByText('LESCO 90/10 Nonionic Surfactant');
   // The deliberate removal survives the outcome round-trip.
   expect(screen.queryByText('LESCO Crosscheck Plus')).toBeNull();
@@ -205,11 +205,11 @@ it('applies the same mix and the same outcome gating to a one-time pest visit sc
       />,
     );
   });
-  await screen.findByText('Taurus SC');
+  await screen.findByText('Navigator SC');
 
   const outcomeSelect = screen.getByDisplayValue('Completed');
   fireEvent.change(outcomeSelect, { target: { value: 'inspection_only' } });
-  await waitFor(() => expect(screen.queryByText('Taurus SC')).toBeNull());
+  await waitFor(() => expect(screen.queryByText('Navigator SC')).toBeNull());
 });
 
 it("works Crosscheck out from a tested sprayer's weaker mix, also when the gallons are typed", async () => {

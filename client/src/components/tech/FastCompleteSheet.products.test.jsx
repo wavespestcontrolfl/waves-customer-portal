@@ -26,7 +26,7 @@ afterEach(() => {
 const CATALOG = [
   // The house mix (lib/pest-default-mix.js). Numeric stock arrives as a
   // string, the way the database sends numerics.
-  { id: 'taurus', name: 'Taurus SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', inventory_on_hand: '120.0000' },
+  { id: 'taurus', name: 'Navigator SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', inventory_on_hand: '120.0000' },
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'insecticide', active_ingredient: 'bifenthrin', inventory_unit: 'fl_oz', inventory_on_hand: 96 },
   // Retired as the house bifenthrin 2026-11-18; still a valid product (leftover stock) the picker lists.
   { id: 'talak', name: 'Atticus Talak 7.9 F', category: 'insecticide', active_ingredient: 'bifenthrin', inventory_unit: 'fl_oz', inventory_on_hand: 4 },
@@ -111,7 +111,7 @@ function makeRequest({ products = CATALOG, commonProducts = COMMON, stockAdvisor
 
 async function openSheet(request = makeRequest(), props = {}) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} {...props} />);
-  await screen.findByRole('button', { name: /Taurus SC/ });
+  await screen.findByRole('button', { name: /Navigator SC/ });
   sprayBothTanks();
   return request;
 }
@@ -173,7 +173,7 @@ describe('FastCompleteSheet products bar', () => {
 
   test('a product already on the sheet cannot be added twice', async () => {
     const request = await openSheet();
-    const taurus = option(searchProducts('taurus'), 'Taurus SC');
+    const taurus = option(searchProducts('navigator'), 'Navigator SC');
     expect(taurus.disabled).toBe(true);
     expect(taurus.textContent).toContain('Already on the sheet');
 
@@ -215,7 +215,7 @@ describe('FastCompleteSheet products bar', () => {
     await openSheet(request);
     fillVisit();
     const submit = screen.getByRole('button', { name: 'Send and finish' });
-    expect(screen.getByText('Taurus SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
+    expect(screen.getByText('Navigator SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
     expect(submit.disabled).toBe(true);
 
     // The office restocks it: the open sheet holds until the tech checks.
@@ -225,7 +225,7 @@ describe('FastCompleteSheet products bar', () => {
     await waitFor(() => expect(submit.disabled).toBe(false));
     expect(screen.queryByText(/shows 0 in stock/)).toBeNull();
     expect(screen.queryByRole('button', { name: 'Check stock' })).toBeNull();
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Navigator SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
     // Only the sheet's first read asks for the most-used aggregate; the stock
     // re-read (and the recap modal, which shares the endpoint) never does.
     const contextReads = request.calls.map((c) => c.path).filter((p) => p.includes('/pest-recap/context'));
@@ -313,7 +313,7 @@ describe('FastCompleteSheet added product amounts', () => {
   test('the house mix keeps its own units: a usual unit never relabels a house total', async () => {
     // Taurus usually logged in gal: its house 0.6 fl oz must not open as 0.6 gal.
     const request = await openSheet(makeRequest({ commonProducts: [{ productId: 'taurus', visits: 120, usualUnit: 'gal', usualAmount: 1 }] }));
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Navigator SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2 gal · 0.13 fl oz' })).toBeTruthy();
 
     fillVisit();
@@ -369,7 +369,7 @@ describe('FastCompleteSheet added product amounts', () => {
   test('a label rate kept in mL is never shown: the tank keeps its own', async () => {
     const products = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, default_rate: '6-24', default_unit: 'ml/gal' } : p));
     const request = await openSheet(makeRequest({ products }));
-    expect(within(productLine('Taurus SC')).getByText('0.8 fl oz per gallon')).toBeTruthy();
+    expect(within(productLine('Navigator SC')).getByText('0.8 fl oz per gallon')).toBeTruthy();
     fillVisit();
     expect(productIn(await completeBody(request), 'taurus')).toMatchObject({ totalAmount: 0.6, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal' });
   });
@@ -399,7 +399,7 @@ describe('gallons sprayed from the two pest tanks', () => {
 
   test('a regular visit opens on its planned gallons: outlined, never picked in advance', async () => {
     await openQuarterly(makeRequest({ service: { ...CONTEXT_SERVICE, ...QUARTERLY } }));
-    for (const name of ['Taurus SC', 'LESCO Crosscheck Plus']) {
+    for (const name of ['Navigator SC', 'LESCO Crosscheck Plus']) {
       expect(within(tank(name)).queryAllByRole('button', { pressed: true })).toEqual([]);
       expect(tank(name).querySelectorAll('.tech-gallons-planned')).toHaveLength(1);
     }
@@ -408,10 +408,10 @@ describe('gallons sprayed from the two pest tanks', () => {
   test('a re-service opens blank, and only the products tapped are recorded (owner 2026-12-26)', async () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
-    await screen.findByRole('button', { name: 'Taurus SC — How much?' });
+    await screen.findByRole('button', { name: 'Navigator SC — How much?' });
     fillVisit();
     expect(screen.getByText('Select at least one product.')).toBeTruthy();
-    tapGallons('Taurus SC', '2');
+    tapGallons('Navigator SC', '2');
     const body = await completeBody(request);
     expect(body.products.map((p) => p.productId)).toEqual(['taurus']);
     expect(body.products[0]).toMatchObject({ sprayedGallons: 2, totalAmount: 1.6, amountUnit: 'fl_oz', rate: 0.8, rateUnit: 'fl_oz/gal' });
@@ -419,10 +419,10 @@ describe('gallons sprayed from the two pest tanks', () => {
 
   test('a tap on the product takes it off the record and another puts it back; the surfactant goes with Crosscheck', async () => {
     const request = await openSheet();
-    dropProduct('Taurus SC');
-    expect(within(productLine('Taurus SC')).queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
-    fireEvent.click(screen.getByRole('button', { name: 'Taurus SC — not used' }));
-    expect(tank('Taurus SC')).toBeTruthy();
+    dropProduct('Navigator SC');
+    expect(within(productLine('Navigator SC')).queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
+    fireEvent.click(screen.getByRole('button', { name: 'Navigator SC — not used' }));
+    expect(tank('Navigator SC')).toBeTruthy();
     dropProduct('LESCO Crosscheck Plus');
     expect(isOnVisit('LESCO 90/10 Nonionic Surfactant')).toBe(false);
     fillVisit();
@@ -464,7 +464,7 @@ describe('the rest of a regular visit in the same row (owner 2026-12-29)', () =>
 
   test('Taurus, Crosscheck, surfactant, Antapex, Gentrol, then glue boards, with nothing put on the visit untapped', async () => {
     await visit();
-    expect(names()).toEqual(['Taurus SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'Gentrol IGR', 'Glue boards']);
+    expect(names()).toEqual(['Navigator SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'Gentrol IGR', 'Glue boards']);
     for (const name of ['Atticus Antapex WSG', 'Gentrol IGR', 'Glue boards']) expect(isOnVisit(name)).toBe(false);
     expect(screen.queryByText('Materials used')).toBeNull();
   });

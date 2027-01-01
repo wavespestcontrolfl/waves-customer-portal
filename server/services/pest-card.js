@@ -114,13 +114,12 @@ async function attachPestCards(procedures, { visitId, sizing }, conn) {
 
 // The mix rows as the job card has them: at the tested sprayer's strength, each with its catalog product.
 async function visitMixRates(conn, band) {
-  const catalog = await conn('products_catalog').where({ active: true }).select('id', 'name', 'epa_reg_number', 'inventory_on_hand').catch((err) => {
+  const catalog = await conn('products_catalog').where({ active: true }).select('id', 'name', 'epa_reg_number').catch((err) => {
     logger.warn(`[pest-card] catalog not read: ${err.message}`);
     return [];
   });
   const { matchMixRateProduct } = require('./job-card');
-  const { withNavigatorInStock } = require('./pest-tank-sizing');
-  return withNavigatorInStock(stepOf('pest', 1), catalog).mixRates.map((row) => ({ ...bandMixRow(row, band), productId: matchMixRateProduct(row, catalog)?.id || null }));
+  return stepOf('pest', 1).mixRates.map((row) => ({ ...bandMixRow(row, band), productId: matchMixRateProduct(row, catalog)?.id || null }));
 }
 
 /** An SOP with the card in place of its steps: the visit's own amounts, or the rates in the library. */

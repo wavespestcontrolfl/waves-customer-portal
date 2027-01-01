@@ -491,7 +491,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     for (const vNum of [1, 2, 6, 7, 8]) {
       expect(realProtocols.termite.visits.find((v) => v.visit === vNum).completionDefaultProducts).toBeUndefined();
     }
-    expect(realProtocols.termite.visits.find((v) => v.visit === 3).completionDefaultProducts).toEqual(['Taurus SC']);
+    expect(realProtocols.termite.visits.find((v) => v.visit === 3).completionDefaultProducts).toEqual(['Navigator SC']);
     expect(realProtocols.termite.visits.find((v) => v.visit === 4).completionDefaultProducts).toEqual(['Termidor Foam']);
     expect(realProtocols.termite.visits.find((v) => v.visit === 5).completionDefaultProducts).toEqual(['Bora-Care']);
     expect(realProtocols.pest.visits.find((v) => v.visit === 1).completionDefaultProducts).toBeUndefined();
@@ -499,7 +499,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
 
   test('an ant re-service pre-records nothing and offers its products to tap', () => {
     const result = resolveCompletionDefaultProductNames({ protocols: require('../config/protocols.json'), serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service_ants' });
-    expect(result).toMatchObject({ matchedVisit: { reason: 'reservice_ants' }, source: 'none', names: [], pickerNames: ['Atticus Antapex WSG', 'Taurus SC', 'LESCO Crosscheck Plus'] });
+    expect(result).toMatchObject({ matchedVisit: { reason: 'reservice_ants' }, source: 'none', names: [], pickerNames: ['Atticus Antapex WSG', 'Navigator SC', 'LESCO Crosscheck Plus'] });
     expect(result.methodsByName['atticus antapex wsg']).toBe('spot_treatment');
   });
 
@@ -521,7 +521,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
         { id: 'nis', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant', active: true, default_rate: null, default_unit: 'fl_oz', epa_reg_number: null },
         { id: 'antapex', name: 'Atticus Antapex WSG', category: 'insecticide', active: true, default_rate: '10-30', default_unit: 'g/gal', epa_reg_number: '91234-401' },
         { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'insecticide', active: true, default_rate: '0.25-1', default_unit: 'fl_oz/gal', epa_reg_number: '10404-120' },
-        { id: 'tau', name: 'Taurus SC', category: 'insecticide', active: true, default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', epa_reg_number: '53883-279' },
+        { id: 'nav', name: 'Navigator SC', category: 'insecticide', active: true, default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', epa_reg_number: '93182-23' },
       ],
       product_aliases: [],
       scheduled_service_addons: [],
@@ -531,7 +531,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     expect(res.programKey).toBe('bee_wasp');
     expect(res.source).toBe('none');
     expect(res.products).toEqual([]);
-    expect(res.pickerProducts.map((p) => p.name)).toEqual(['LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'Taurus SC']);
+    expect(res.pickerProducts.map((p) => p.name)).toEqual(['LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant', 'Atticus Antapex WSG', 'Navigator SC']);
     expect(res.pickerProducts.find((p) => p.name === 'Atticus Antapex WSG')).toMatchObject({
       completionApplicationMethod: 'spot_treatment',
       cardStartRate: 30,
@@ -542,7 +542,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
       { id: 'cc', sprayers: ['bg_1_gal', 'flowzone_4_gal'] },
       { id: 'nis', sprayers: ['bg_1_gal', 'flowzone_4_gal'] },
       { id: 'antapex', sprayers: ['bg_1_gal'] },
-      { id: 'tau', sprayers: ['bg_1_gal'] },
+      { id: 'nav', sprayers: ['bg_1_gal'] },
     ]);
   });
 });

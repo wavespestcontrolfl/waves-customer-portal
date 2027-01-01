@@ -15,7 +15,7 @@ afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 // Catalog carrying the exact house pest mix (lib/pest-default-mix.js) plus
 // one extra product the tech can add manually.
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   // House mix names per the 2026-09-27 ruling (#5049): Talstar P → Atticus
   // Talak 7.9 F, then (owner 2026-11-18) LESCO Crosscheck Plus; bare surfactant → LESCO 90/10. Ids kept so assertions hold.
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
@@ -63,41 +63,41 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: 'Taurus SC — How much?' });
+    await screen.findByRole('button', { name: 'Navigator SC — How much?' });
     sprayBothTanks();
-    expect(screen.getByRole('button', { name: 'Taurus SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
+    expect(screen.getByRole('button', { name: 'Navigator SC — ¾ gal · 0.6 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO Crosscheck Plus — 2 gal · 1.25 fl oz' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'LESCO 90/10 Nonionic Surfactant — 2 gal · 0.13 fl oz' })).toBeTruthy();
   });
 
   test('A tap strikes a product through instead of removing it; tapping it again restores it', async () => {
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
-    expect(isOnVisit('Taurus SC')).toBe(true);
-    dropProduct('Taurus SC');
+    expect(isOnVisit('Navigator SC')).toBe(true);
+    dropProduct('Navigator SC');
     // Still rendered: struck through, not gone.
-    fireEvent.click(screen.getByRole('button', { name: 'Taurus SC — not used' }));
-    expect(isOnVisit('Taurus SC')).toBe(true);
+    fireEvent.click(screen.getByRole('button', { name: 'Navigator SC — not used' }));
+    expect(isOnVisit('Navigator SC')).toBe(true);
   });
 
   test('submit is blocked until product, pest, where and activity are all set', async () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     const submit = screen.getByRole('button', { name: 'Send and finish' });
     expect(submit.disabled).toBe(true);
     expect(screen.getByText('Select at least one pest.')).toBeTruthy();
 
     // Deselect every default product — now nothing is selected at all.
-    for (const name of ['Taurus SC', 'LESCO Crosscheck Plus']) dropProduct(name);
+    for (const name of ['Navigator SC', 'LESCO Crosscheck Plus']) dropProduct(name);
     expect(screen.getByText('Select at least one product.')).toBeTruthy();
     expect(submit.disabled).toBe(true);
 
     // Restore a product, add a pest — still missing where, then activity.
-    fireEvent.click(screen.getByRole('button', { name: /Taurus SC/ }));
+    fireEvent.click(screen.getByRole('button', { name: /Navigator SC/ }));
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     expect(screen.getByText('Select where you treated.')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
@@ -112,7 +112,7 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'More' }));
@@ -144,7 +144,7 @@ describe('FastCompleteSheet', () => {
     const onCompleted = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={onCompleted} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Roaches' }));
@@ -223,7 +223,7 @@ describe('FastCompleteSheet', () => {
     failFirstComplete(request, 422);
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -244,7 +244,7 @@ describe('FastCompleteSheet', () => {
     failFirstComplete(request, 503);
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -278,7 +278,7 @@ describe('FastCompleteSheet', () => {
     const onClose = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={onClose} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -303,7 +303,7 @@ describe('FastCompleteSheet', () => {
     const onCompleted = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={onCompleted} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -330,7 +330,7 @@ describe('FastCompleteSheet', () => {
     });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -352,7 +352,7 @@ describe('FastCompleteSheet', () => {
     });
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -376,7 +376,7 @@ describe('FastCompleteSheet', () => {
     const onClose = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={onClose} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -403,7 +403,7 @@ describe('FastCompleteSheet', () => {
     const onClose = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={onClose} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -420,7 +420,7 @@ describe('FastCompleteSheet', () => {
   test('the activity row follows the server rating contract', async () => {
     const off = makeRequest({ rating: { allowed: false, scaleLabels: null } });
     const { unmount } = render(<FastCompleteSheet service={SERVICE} request={off} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     expect(screen.queryByText('Activity seen')).toBeNull();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
@@ -435,7 +435,7 @@ describe('FastCompleteSheet', () => {
 
     const labelled = makeRequest({ rating: { allowed: true, scaleLabels: ['None', 'Very low', 'Low', 'Moderate', 'Elevated', 'High'] } });
     render(<FastCompleteSheet service={SERVICE} request={labelled} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     expect(screen.getByRole('button', { name: 'Low' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'High' })).toBeTruthy();
@@ -445,7 +445,7 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Outside' }));
     fireEvent.click(screen.getByRole('button', { name: 'Perimeter spray' }));
@@ -455,7 +455,7 @@ describe('FastCompleteSheet', () => {
   test('only the house mix starts on the sheet; with no product list, + Other product opens the full form', async () => {
     const request = makeRequest();
     const { unmount } = render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     expect(screen.queryByRole('button', { name: /Advion/ })).toBeNull();
     unmount();
@@ -565,7 +565,7 @@ describe('FastCompleteSheet', () => {
   // the server writes the words, and after Complete the tech sees them.
   const completeRe = async (service, request = makeRequest()) => {
     render(<FastCompleteSheet service={service} request={request} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Ants' }));
     fireEvent.click(screen.getByRole('button', { name: 'Inside' }));
@@ -652,7 +652,7 @@ describe('FastCompleteSheet', () => {
     const request = makeRequest({ service: { ...CONTEXT_SERVICE, customerName: 'Live Customer', address: { line1: '9 Live Ln', city: 'Parrish' } } });
     render(<FastCompleteSheet service={{ ...SERVICE, routedCustomerId: 'cust-1' }} request={request} onClose={() => {}} />);
 
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     expect(screen.getByText(/Live Customer/)).toBeTruthy();
     expect(screen.getByText('9 Live Ln, Parrish')).toBeTruthy();
@@ -664,14 +664,14 @@ describe('FastCompleteSheet', () => {
   test('a Details pill shows only when the parent can open the details, opens them, and goes with the saved view', async () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     expect(screen.queryByRole('button', { name: 'Details' })).toBeNull();
     cleanup();
 
     const onViewDetails = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} onViewDetails={onViewDetails} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: 'Details' }));
     expect(onViewDetails).toHaveBeenCalledTimes(1);
@@ -714,7 +714,7 @@ describe('the re-service form and the swept eaves and webs', () => {
   test('one tap on the chip sends the sweep with its exterior, no-treatment scope', async () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     fireEvent.click(screen.getByRole('button', { name: '+ Swept eaves' }));
     expect(screen.getByRole('button', { name: 'Swept eaves and webs ✕' }).getAttribute('aria-pressed')).toBe('true');
@@ -731,7 +731,7 @@ describe('the re-service form and the swept eaves and webs', () => {
   test('shows no box for it and, untapped, the completion carries no sweep', async () => {
     const request = makeRequest();
     render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     expect(screen.queryByRole('switch', { name: 'Swept eaves and webs' })).toBeNull();
     expect(screen.getByRole('button', { name: '+ Swept eaves' })).toBeTruthy();

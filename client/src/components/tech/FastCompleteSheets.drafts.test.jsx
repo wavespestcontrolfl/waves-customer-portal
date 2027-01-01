@@ -74,7 +74,7 @@ const MOSQUITO = {
 };
 const TERMITE = {
   '/termite-treatment/fast-context': { enabled: true, eligible: true, service: VISIT, bookedWork: 'trench', wrapUp: false, products: [
-    { id: 'sc', name: 'Taurus SC', category: 'termiticide', epa_reg_number: '53883-279', formulation: 'SC' },
+    { id: 'sc', name: 'Navigator SC', category: 'termiticide', epa_reg_number: '93182-23', formulation: 'SC' },
     { id: 'bora', name: 'Bora-Care', category: 'termiticide', epa_reg_number: '64405-1', formulation: 'liquid' },
   ] },
 };
@@ -96,7 +96,7 @@ const trapMap = (...numbers) => ({
 });
 const TRAPPING = { '/rodent-trapping/fast-context': { enabled: true, eligible: true, service: { ...VISIT, serviceKey: 'rodent_trapping' }, trapsOut: false, wrapUp: false }, '/property-map': { available: true, stations: [] } };
 const PEST_PRODUCTS = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'cross', name: 'LESCO Crosscheck Plus', category: 'Insecticide' }, { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'gel', name: 'Advion Ant Bait Gel', category: 'Bait', formulation: 'gel bait', default_unit: 'g', inventory_unit: 'g' },
 ];
@@ -185,7 +185,7 @@ test('termite treatment: the feet, strength and products come back', async () =>
   unmount();
   await open(FastCompleteTermiteTreatmentSheet, request);
   expect(screen.getByLabelText('Feet treated').value).toBe('160');
-  expect(productLine('Taurus SC').textContent).toContain('64 gal · 102 fl oz');
+  expect(productLine('Navigator SC').textContent).toContain('64 gal · 102 fl oz');
 });
 
 test('termite inspection: the note, notice and credit come back', async () => {
@@ -253,12 +253,12 @@ test('tree and shrub: an amount comes back, and what the catalog says is never k
 test('pest: the note and gallons come back, and the written report with its edits', async () => {
   const request = pest();
   const first = await open(FastCompleteSheet, request, { service: PEST_SERVICE });
-  tapGallons('Taurus SC', '2');
+  tapGallons('Navigator SC', '2');
   tapGallons('LESCO Crosscheck Plus', '2');
   await note('Ants outside. Sprayed the outside of the house.');
   first.unmount();
   const second = await open(FastCompleteSheet, request, { service: PEST_SERVICE });
-  expect(productLine('Taurus SC').textContent).toContain('2 gal');
+  expect(productLine('Navigator SC').textContent).toContain('2 gal');
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
   tap('Generate AI report');
   await screen.findByText('Report the customer will see');

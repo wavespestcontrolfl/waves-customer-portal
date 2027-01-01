@@ -6,7 +6,6 @@ import { Package } from "lucide-react";
 import { formatFlOzRange } from "../../lib/mix-amount";
 import { fillAmounts, pestTankPlan } from "../../lib/pest-tank-plan";
 import { flOzIn, gallonsText, pestHomeSize, pickedFeetByStop, tankFills } from "../../lib/pest-tanks";
-import { genericFirst } from "@generic-first";
 import { visitRate, watchVisitRates } from "../../lib/visit-rates";
 import ProductPhoto from "../ProductPhoto";
 import { ProductWarning } from "../ProductWarnings";
@@ -23,7 +22,7 @@ const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enla
 // A tap on the picture shows it large, except on a row that itself opens something.
 const Item = ({ url, name, ...row }) => <OpenRow name={name} {...row} picture={<Picture url={url} name={row.onOpen ? undefined : name} />} />;
 
-const pictureKey = ({ product }) => (/navigator|taurus/i.test(product) ? "taurus" : /crosscheck/i.test(product) ? "crosscheck" : "surfactant");
+const pictureKey = ({ product }) => (/navigator/i.test(product) ? "taurus" : /crosscheck/i.test(product) ? "crosscheck" : "surfactant");
 const once = (amounts) => (new Set(amounts).size > 1 ? amounts.join(", then ") : amounts[0] + (amounts.length > 1 ? " each fill" : ""));
 
 function waterText(gallons) {
@@ -50,7 +49,7 @@ const totalOf = (row, gallons) => gallons && formatFlOzRange(flOzIn(row.perGallo
 function Bring({ card, plan, layer, labels }) {
   const { pictures } = card;
   const [opens, page] = useEquipmentSteps(card.steps, layer);
-  const nameOf = ({ product, generic }) => (generic && /taurus/i.test(product) ? `${generic} or ${product}` : SHORT[product] || product);
+  const nameOf = ({ product }) => SHORT[product] || product;
   return <>
     <RowCard title="Spray">
       <Item url={pictures.flowzone} name="FlowZone #2 or #3" note="Outside" onOpen={opens("flowzone", "FlowZone #2 or #3")} />
@@ -105,7 +104,7 @@ const Check = ({ card, plan }) => <>
 
 const Tank = ({ title, tank, pictures, where, pin }) => (
   <RowCard title={title}>
-    {tank.products.map((row) => <Item key={row.product} url={pictures[pictureKey(row)]} name={SHORT[row.product] || genericFirst(row.product, row.generic).name + genericFirst(row.product, row.generic).tag} note={row.note || (!tank.gallons && pictureKey(row) === "taurus" && "Twice a year at most, then Crosscheck alone")} value={tank.gallons ? once(fillAmounts(row, tank.gallons)) : perGallon(row)} />)}
+    {tank.products.map((row) => <Item key={row.product} url={pictures[pictureKey(row)]} name={SHORT[row.product] || row.product} note={row.note || (!tank.gallons && pictureKey(row) === "taurus" && "Twice a year at most, then Crosscheck alone")} value={tank.gallons ? once(fillAmounts(row, tank.gallons)) : perGallon(row)} />)}
     <OpenRow name="Water" note={!tank.gallons && tank.products[0].sprayVolume} value={tank.gallons && waterText(tank.gallons)} />
     <OpenRow name="Spray" note={`${pin}: ${PIN}`} value={where} />
   </RowCard>

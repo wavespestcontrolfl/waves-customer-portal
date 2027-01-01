@@ -37,11 +37,8 @@ describe('applyTaurusYearlyLimit', () => {
     expect(names(applyTaurusYearlyLimit(mix, ROOM))).toEqual(['Navigator SC', ...WITHOUT_TAURUS]);
   });
 
-  it('leaves Navigator out when only a weaker application would fit, and the Taurus that is left the same way', () => {
+  it('leaves Navigator out when only a weaker application would fit', () => {
     expect(names(applyTaurusYearlyLimit(mix, LOW_ONLY))).toEqual(WITHOUT_TAURUS);
-    const taurusLeft = pestDefaultMixSelections(CATALOG.slice(1));
-    expect(names(applyTaurusYearlyLimit(taurusLeft, ROOM))).toEqual(['Taurus SC', ...WITHOUT_TAURUS]);
-    expect(names(applyTaurusYearlyLimit(taurusLeft, TWO_HIGH))).toEqual(WITHOUT_TAURUS);
   });
 
   it('leaves Taurus out when no application fits (4 at 0.03%, or the 0.06% scenarios), keeping Crosscheck and the surfactant', () => {

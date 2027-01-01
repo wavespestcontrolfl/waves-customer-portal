@@ -4332,8 +4332,8 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     const boraCalc = await jobCard.mixForProduct('bora', 4, { serviceId: 'svc5', dbh: boraDb, deps: { buildPlan: jest.fn() }, now: new Date('2028-03-10T15:00:00Z') });
     expect(boraCalc.warnings.join(' ')).toContain('below the label minimum of 2.5 gal per 1,000 sq ft');
 
-    // A product identified only by mixRates (Taurus SC on pest perimeter visit) keeps its protocol dose (0.4 fl oz/gal) instead of the broader catalog range.
-    const taurus = { id: 'taurus', name: 'Taurus SC', epa_reg_number: '53883-279', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', label_verified_at: '2027-12-01', active: true };
+    // A product identified only by mixRates (Navigator SC on pest perimeter visit) keeps its protocol dose (0.8 fl oz/gal) instead of the broader catalog range.
+    const taurus = { id: 'taurus', name: 'Navigator SC', epa_reg_number: '93182-23', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', label_verified_at: '2027-12-01', active: true };
     const pestDb = dbFor({
       scheduled_services: [{ id: 'svc6', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-03-10', service_type: 'Quarterly Pest Control', service_category: 'pest_control', service_key: 'pest_general_quarterly', first_name: 'A', last_name: 'B' }],
       products_catalog: [taurus],
@@ -4345,14 +4345,6 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     const taurusCalc = await jobCard.mixForProduct('taurus', 4, { serviceId: 'svc6', dbh: pestDb, deps: { buildPlan: jest.fn() }, now: new Date('2028-03-10T15:00:00Z') });
     expect(taurusCalc).toMatchObject({ rateSource: 'protocol', amount: 3.2, amountMax: null, unit: 'fl_oz' });
     expect(taurusCalc.warnings.join(' ')).toContain('2 qt per 160 linear ft');
-
-    // Navigator takes its place on the visit once it is in stock (owner 2027-01-01), at the same dose.
-    const navigator = { ...taurus, id: 'navigator', name: 'Navigator SC', epa_reg_number: '93182-23', inventory_on_hand: 78, inventory_unit: 'fl_oz' };
-    const pestFacts = { serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly', serviceCategory: 'pest_control', scheduledDate: '2028-03-10' };
-    const foundation = (stock) => jobCard.resolveVisitLines({ facts: pestFacts, protocols: require('../config/protocols.json'), catalog: [taurus, { ...navigator, inventory_on_hand: stock }], dbh: pestDb, deps: {} })
-      .then(({ procedure }) => procedure.mixRates.filter(({ productId }) => productId).map(({ productId, perGallon }) => [productId, perGallon.amount]));
-    expect(await foundation(78)).toEqual([['navigator', 0.8]]);
-    expect(await foundation(0)).toEqual([['taurus', 0.8]]);
 
     // Multi-use products keep spray-volume limits scoped to each use: DiPel's shrub-and-bed 50 gal/acre minimum does not warn on its foliar tree dilution,
     // and TriStar's three labeled uses render separately so only Whitefly/soft scale enforces the 3.5 gal/1,000 max.
@@ -4391,7 +4383,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       expect.stringContaining('Soil drench, shrubs and sagos: 0.18 to 0.4 fl oz per foot of height'),
     ]));
 
-    // Termite trench Taurus SC honors the 100-gal label-table amount (78 fl oz, not 80) and is the product the job opens on.
+    // Termite trench Navigator SC honors the 100-gal label-table amount (78 fl oz, not 80) and is the product the job opens on.
     const termiteTaurusDb = dbFor({
       scheduled_services: [{ id: 'svc10', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-03-10', service_type: 'Termite Liquid Trench & Rod', service_category: 'termite', first_name: 'A', last_name: 'B' }],
       products_catalog: [taurus],
@@ -4620,8 +4612,8 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     });
     expect(readiness.issues.some((i) => i.kind === 'protocol')).toBe(false);
     expect(readiness.issues).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'weather', status: 'caution', label: 'Wind caution · Taurus SC' }),
-      expect.objectContaining({ kind: 'stock', status: 'hold', label: 'Out of stock: Taurus SC' }),
+      expect.objectContaining({ kind: 'weather', status: 'caution', label: 'Wind caution · Navigator SC' }),
+      expect.objectContaining({ kind: 'stock', status: 'hold', label: 'Out of stock: Navigator SC' }),
     ]));
 
     // Optional mixRates-only products (work-order-only Termidor SC on termite trench) do not trigger a stock hold when zero on hand.
@@ -4653,13 +4645,13 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       now: new Date('2028-03-10T15:00:00Z'),
     });
     expect(fullReadinessCard.products).toEqual(expect.arrayContaining([
-      expect.objectContaining({ id: 'taurus', name: 'Taurus SC', onHand: 0, lowStock: true }),
+      expect.objectContaining({ id: 'taurus', name: 'Navigator SC', onHand: 0, lowStock: true }),
     ]));
 
     const optPlusReqProtocols = {
       termite: {
         name: 'Termite Liquid Trench & Rod',
-        visits: [{ visit: 3, month: 'Any', primary: 'Inspect trench', secondary: 'Taurus SC only when work order names Taurus' }],
+        visits: [{ visit: 3, month: 'Any', primary: 'Inspect trench', secondary: 'Navigator SC only when work order names Navigator' }],
       },
       pest: {
         name: 'Quarterly Pest Control',
@@ -4667,7 +4659,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
           visit: 1,
           month: 'Any',
           primary: 'Exterior perimeter',
-          mixRates: [{ product: 'Taurus SC', where: 'Outside: foundation band', perGallon: { amount: 0.4, unit: 'fl oz' }, epa: '53883-279' }],
+          mixRates: [{ product: 'Navigator SC', where: 'Outside: foundation band', perGallon: { amount: 0.4, unit: 'fl oz' }, epa: '93182-23' }],
         }],
       },
     };
@@ -4687,7 +4679,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       now: new Date('2028-03-10T15:00:00Z'),
     });
     expect(optPlusReqReadiness.issues).toEqual(expect.arrayContaining([
-      expect.objectContaining({ kind: 'stock', status: 'hold', label: 'Out of stock: Taurus SC' }),
+      expect.objectContaining({ kind: 'stock', status: 'hold', label: 'Out of stock: Navigator SC' }),
     ]));
     const optPlusReqCard = await jobCard.buildJobCard('svc24', {
       dbh: optPlusReqDb,
@@ -4792,7 +4784,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     const bothReqProtocols = {
       termite: {
         name: 'Termite Liquid Trench & Rod',
-        visits: [{ visit: 3, month: 'Any', primary: 'Taurus SC trench along foundation' }],
+        visits: [{ visit: 3, month: 'Any', primary: 'Navigator SC trench along foundation' }],
       },
       pest: {
         name: 'Quarterly Pest Control',
@@ -4800,7 +4792,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
           visit: 1,
           month: 'Any',
           primary: 'Exterior perimeter',
-          mixRates: [{ product: 'Taurus SC', where: 'Outside: foundation band', perGallon: { amount: 0.4, unit: 'fl oz' }, epa: '53883-279' }],
+          mixRates: [{ product: 'Navigator SC', where: 'Outside: foundation band', perGallon: { amount: 0.4, unit: 'fl oz' }, epa: '93182-23' }],
         }],
       },
     };
@@ -4819,7 +4811,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       now: new Date('2028-03-10T15:00:00Z'),
     });
     expect(bothReqCard.products).toEqual([
-      expect.objectContaining({ id: 'taurus', line: expect.stringContaining('Quarterly Pest Control: Taurus SC — Outside: foundation band') }),
+      expect.objectContaining({ id: 'taurus', line: expect.stringContaining('Quarterly Pest Control: Navigator SC — Outside: foundation band') }),
     ]);
 
     // Picking the visit's own assigned rig preserves its calibration pin (including calibration-only pins) instead of switching to a replacement calibration.
@@ -4938,11 +4930,11 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     const diffOverrideProtocols = {
       termite: {
         name: 'Termite Liquid Trench & Rod',
-        visits: [{ visit: 3, month: 'Any', primary: 'Taurus SC trench', mixRates: [{ product: 'Taurus SC', where: 'Trench', perGallon: { amount: 0.8, unit: 'fl oz' }, sprayVolume: '4 gal per 10 linear ft. 100 gal tank: 78 fl oz (label table)', epa: '53883-279' }] }],
+        visits: [{ visit: 3, month: 'Any', primary: 'Navigator SC trench', mixRates: [{ product: 'Navigator SC', where: 'Trench', perGallon: { amount: 0.8, unit: 'fl oz' }, sprayVolume: '4 gal per 10 linear ft. 100 gal tank: 78 fl oz (label table)', epa: '93182-23' }] }],
       },
       pest: {
         name: 'Quarterly Pest Control',
-        visits: [{ visit: 1, month: 'Any', primary: 'Taurus SC perimeter', mixRates: [{ product: 'Taurus SC', where: 'Perimeter', perGallon: { amount: 0.8, unit: 'fl oz' }, epa: '53883-279' }] }],
+        visits: [{ visit: 1, month: 'Any', primary: 'Navigator SC perimeter', mixRates: [{ product: 'Navigator SC', where: 'Perimeter', perGallon: { amount: 0.8, unit: 'fl oz' }, epa: '93182-23' }] }],
       },
     };
     const diffOverrideDb = dbFor({
@@ -5054,7 +5046,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     const condCard = await jobCard.buildJobCard('svc39', { dbh: condReadinessDb, deps: { buildPlan: jest.fn(), protocols: singleCondProtocols }, now: new Date('2028-03-10T15:00:00Z') });
     expect(condCard.products.find((p) => p.id === 'cond-p')).toMatchObject({ role: 'conditional', conditional: true });
 
-    // Taurus SC's "Work order's product and rate" limit keeps the primary trench product required while Termidor SC's "only when the work order names Termidor" stays conditional.
+    // Navigator SC's "Work order's product and rate" limit keeps the primary trench product required while Termidor SC's "only when the work order names Termidor" stays conditional.
     const termidor = { id: 'termidor', name: 'Termidor SC', epa_reg_number: '7969-210', default_rate: '0.8', default_unit: 'fl_oz/gal', label_verified_at: '2027-12-01', active: true };
     const termiteTermidorDb = dbFor({
       scheduled_services: [{ id: 'svc40', customer_id: 'c1', technician_id: 'tech-a', scheduled_date: '2028-03-10', service_type: 'Termite Liquid Trench & Rod', service_category: 'termite', first_name: 'A', last_name: 'B' }],

@@ -17,7 +17,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); mi
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'cross', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'gel', name: 'Advion Ant Bait Gel', category: 'Bait', formulation: 'gel bait', default_unit: 'g', inventory_unit: 'g' },
@@ -66,14 +66,14 @@ function say(box, text) {
 }
 const line = (name) => screen.queryByRole('group', { name });
 
-const MIX_NAMES = ['Taurus SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'];
+const MIX_NAMES = ['Navigator SC', 'LESCO Crosscheck Plus', 'LESCO 90/10 Nonionic Surfactant'];
 const mixOn = () => MIX_NAMES.filter((name) => line(name));
 
 test('opens on the usual mix, sized for the home, with nothing to tap and nothing said', async () => {
   const request = makeRequest();
   await open(request);
   expect(mixOn()).toEqual(MIX_NAMES);
-  expect(line('Taurus SC').textContent).toContain('¾ gal · 0.6 fl oz');
+  expect(line('Navigator SC').textContent).toContain('¾ gal · 0.6 fl oz');
   expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
   expect(screen.queryByText('Select at least one product.')).toBeNull();
   expect(request.reads()).toHaveLength(0);
@@ -82,7 +82,7 @@ test('opens on the usual mix, sized for the home, with nothing to tap and nothin
 test('words that name part of the mix take the rest off, and the usual brings it back', async () => {
   const box = await open(makeRequest({ products: [said('taurus', 'Taurus')] }));
   say(box, 'Sprayed Taurus outside.');
-  await waitFor(() => expect(mixOn()).toEqual(['Taurus SC']));
+  await waitFor(() => expect(mixOn()).toEqual(['Navigator SC']));
   say(box, 'Did the usual outside.');
   await waitFor(() => expect(mixOn()).toEqual(MIX_NAMES));
 });
@@ -106,7 +106,7 @@ test('a mix the words brought back comes off again when they are corrected', asy
   const base = makeRequest();
   const box = await open(async (path, options) => (path.includes('/voice-fill/products') ? { enabled: true, available: true, status: 'read', products, unclear: [] } : base(path, options)));
   say(box, 'Sprayed Taurus.');
-  await waitFor(() => expect(mixOn()).toEqual(['Taurus SC']));
+  await waitFor(() => expect(mixOn()).toEqual(['Navigator SC']));
   products = [];
   say(box, 'Did the usual.');
   await waitFor(() => expect(mixOn()).toEqual(MIX_NAMES));
@@ -118,8 +118,8 @@ test('the words bring products sized for the home, with no tap to confirm each',
   const request = makeRequest({ products: [...SPRAYS, GEL_FIVE] });
   const box = await open(request);
   say(box, 'Sprayed the Taurus and Crosscheck by linear feet, 5 grams of the Advion gel for a spot treatment.');
-  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
-  expect(line('Taurus SC').textContent).toContain('¾ gal · 0.6 fl oz');
+  await waitFor(() => expect(line('Navigator SC')).toBeTruthy());
+  expect(line('Navigator SC').textContent).toContain('¾ gal · 0.6 fl oz');
   expect(line('LESCO Crosscheck Plus')).toBeTruthy();
   expect(line('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
   expect(line('Advion Ant Bait Gel').textContent).toContain('5 g');
@@ -169,7 +169,7 @@ test('the same words are read once, and new words again', async () => {
   const request = makeRequest({ products: SPRAYS });
   const box = await open(request);
   say(box, 'Sprayed Taurus and Crosscheck.');
-  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  await waitFor(() => expect(line('Navigator SC')).toBeTruthy());
   fireEvent.blur(box);
   expect(request.reads()).toHaveLength(1);
   say(box, 'Sprayed Taurus and Crosscheck. Ants by the door.');
@@ -219,7 +219,7 @@ test('what was said is what is saved', async () => {
   const request = makeRequest({ products: [...SPRAYS, GEL_FIVE] });
   const box = await open(request);
   say(box, 'Sprayed the Taurus and Crosscheck, 5 grams of the Advion gel.');
-  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  await waitFor(() => expect(line('Navigator SC')).toBeTruthy());
   const tap = async (name) => {
     await waitFor(() => expect(screen.getByRole('button', { name }).disabled).toBe(false));
     fireEvent.click(screen.getByRole('button', { name }));
@@ -240,7 +240,7 @@ test.each([
   ['a re-service', {}, {}, { ...VISIT, serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true, isRecurring: false }],
 ])('%s: the sheet opens on the house mix as before', async (_label, context, props, visit) => {
   await open(makeRequest({ context, visit }), { ...props, service: { ...SERVICE, serviceType: visit.serviceType } });
-  expect(await screen.findByRole('group', { name: 'Taurus SC' })).toBeTruthy();
+  expect(await screen.findByRole('group', { name: 'Navigator SC' })).toBeTruthy();
   expect(screen.queryByRole('button', { name: 'Usual mix' })).toBeNull();
 });
 
@@ -262,7 +262,7 @@ test('nothing said about the customer holds nothing and saves no answer', async 
   const request = makeRequest({ products: SPRAYS });
   const box = await open(request);
   say(box, 'Sprayed Taurus and Crosscheck around the home.');
-  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  await waitFor(() => expect(line('Navigator SC')).toBeTruthy());
   await waitFor(() => expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(false));
   fireEvent.click(screen.getByRole('button', { name: 'Generate AI report' }));
   await screen.findByText('Report the customer will see');
@@ -296,12 +296,12 @@ test('the tip and blog post are one line each, and picking closes the line', asy
 test('a corrected note takes a product back off, and the same words again bring it back', async () => {
   const box = await open(makeRequest());
   say(box, 'Did the usual.');
-  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  await waitFor(() => expect(line('Navigator SC')).toBeTruthy());
   say(box, 'Did the usual, but no Taurus today.');
-  await waitFor(() => expect(line('Taurus SC')).toBeNull());
+  await waitFor(() => expect(line('Navigator SC')).toBeNull());
   expect(line('LESCO Crosscheck Plus')).toBeTruthy();
   say(box, 'Did the usual.');
-  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  await waitFor(() => expect(line('Navigator SC')).toBeTruthy());
 });
 
 test('an answer a note gave is shown, and pressed, on the next sheet at the stop', () => {
@@ -340,7 +340,7 @@ test('a note that could not be read is one red line: Retry reads it again, Skip 
   expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   down = false;
   fireEvent.click(screen.getByRole('button', { name: 'Retry' }));
-  await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+  await waitFor(() => expect(line('Navigator SC')).toBeTruthy());
   expect(screen.queryByText('Couldn’t read the note')).toBeNull();
   down = true;
   say(box, 'Sprayed Taurus and Crosscheck. Ants by the door.');
@@ -357,12 +357,12 @@ test('an amount that was said stands alone: no gallons or rate the sheet worked 
     const box = await open(request);
     if (first) {
       say(box, first);
-      await waitFor(() => expect(line('Taurus SC')).toBeTruthy());
+      await waitFor(() => expect(line('Navigator SC')).toBeTruthy());
     }
     products = [two];
     say(box, 'Used 2 fluid ounces of Taurus outside.');
-    await waitFor(() => expect(line('Taurus SC')?.textContent).toContain('2 fl oz'));
-    expect(line('Taurus SC').textContent).not.toContain('¾ gal ·');
+    await waitFor(() => expect(line('Navigator SC')?.textContent).toContain('2 fl oz'));
+    expect(line('Navigator SC').textContent).not.toContain('¾ gal ·');
     const tap = async (name) => {
       await waitFor(() => expect(screen.getByRole('button', { name }).disabled).toBe(false));
       fireEvent.click(screen.getByRole('button', { name }));

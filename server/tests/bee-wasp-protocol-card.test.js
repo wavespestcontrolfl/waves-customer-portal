@@ -1,7 +1,7 @@
 // C6b — Bee / Wasp protocol card + honey bee referral rule (owner pick D14, 2026-11-25).
 // Verifies matcher routing, follow-up/comb-out routing, honey bee referral rules (FL R. 5E-14.151),
 // live catalog product alignment (Crosscheck 10404-120 with its surfactant, Antapex 91234-401,
-// Taurus 53883-279), job card safety & mixRates projection,
+// Navigator 93182-23), job card safety & mixRates projection,
 // zero automatic prefill (no completionDefaultProducts), and /programs + /match exposure.
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../middleware/admin-auth', () => ({
@@ -26,7 +26,7 @@ const LIVE_CATALOG = [
   { id: 'delta', name: 'Delta Dust', category: 'insecticide', active: true, default_rate: null, default_unit: 'oz', epa_reg_number: '101563-6', label_verified_at: '2026-07-12T17:55:44Z', aliases: [] },
   { id: 'antapex', name: 'Atticus Antapex WSG', category: 'insecticide', active: true, default_rate: '10-30', default_unit: 'g/gal', epa_reg_number: '91234-401', label_verified_at: '2026-10-26T22:05:25Z', aliases: [] },
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'insecticide', active: true, default_rate: null, default_unit: null, epa_reg_number: '10404-120', label_verified_at: '2026-07-12T17:55:44Z', aliases: [] },
-  { id: 'taurus', name: 'Taurus SC', category: 'termiticide / insecticide', active: true, default_rate: '0.8', default_unit: 'fl_oz/gal', epa_reg_number: '53883-279', label_verified_at: '2026-07-12T17:55:44Z', aliases: [] },
+  { id: 'navigator', name: 'Navigator SC', category: 'termiticide / insecticide', active: true, default_rate: '0.8', default_unit: 'fl_oz/gal', epa_reg_number: '93182-23', label_verified_at: '2026-07-12T17:55:44Z', aliases: [] },
 ];
 
 function readQuery(rows) {
@@ -189,8 +189,8 @@ describe('bee_wasp job card, admin routes, and Snap-to-ID integration', () => {
     expect(byName['Atticus Antapex WSG']?.productId).toBe('antapex');
     expect(byName['Atticus Antapex WSG']?.labelWarning).toBeUndefined();
     expect(byName['LESCO Crosscheck Plus']?.productId).toBe('crosscheck');
-    expect(byName['Taurus SC']?.productId).toBe('taurus');
-    expect(byName['Taurus SC']?.labelWarning).toBeUndefined();
+    expect(byName['Navigator SC']?.productId).toBe('navigator');
+    expect(byName['Navigator SC']?.labelWarning).toBeUndefined();
     // The surfactant comes along with a product line of its own, and never Delta Dust.
     expect(out.lines.some((l) => l.product?.id === 'crosscheck')).toBe(true);
     expect(out.lines.some((l) => l.product?.id === 'delta')).toBe(false);

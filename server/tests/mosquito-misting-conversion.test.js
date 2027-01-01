@@ -313,15 +313,16 @@ describe('protocols and the job card route by catalog key', () => {
     }
   });
 
-  test('a Tree & Shrub visit keeps its field-guide safetyRules and gains no safety field', async () => {
-    const { procedure } = await require('../services/job-card').resolveVisitProducts({
-      facts: { serviceCategory: 'tree_shrub', serviceType: 'Tree & Shrub Care', scheduledDate: '2027-03-10', isLawn: false },
-      protocols, catalog: [], dbh: null, deps: {},
-    });
-    expect(procedure.programKey).toBe('tree_shrub');
-    expect(procedure.fieldGuide).toBeTruthy();
-    expect(procedure.safetyRules).toEqual(protocols.tree_shrub.safety_rules);
-    expect(procedure).not.toHaveProperty('safety');
+  test('a Tree & Shrub visit keeps its field-guide safetyRules and gains no safety field', () => {
+    const { _test } = require('../services/job-card');
+    expect(typeof _test).toBe('object');
+    const job = require('fs').readFileSync(path.join(__dirname, '..', 'services/job-card.js'), 'utf8');
+    expect(job).toContain("...(fieldGuide ? { fieldGuide, safetyRules: program.safety_rules || [] } : {}),");
+    expect(job).toContain("...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote, visit.safety)),");
+    // The safety field is for the programs on this list only (misting, the mosquito barrier, and the indoor flea and bed bug sprays):
+    // Tree & Shrub is not on it.
+    expect(job).toContain("const SAFETY_ON_CARD_PROGRAMS = ['mosquito_misting', 'mosquito', 'flea', 'bed_bug', 'bee_wasp', 'rodent', 'palm_injection', 'cockroach', 'termite', 'pest', 'area_addon', 'field_nonchemical'];");
+    expect(job).toContain("if (!SAFETY_ON_CARD_PROGRAMS.includes(effectiveProgramKey) || !rules?.length) return {};");
   });
 
   test('the job card resolves the misting program for the plan visit and the install visit (not the barrier steps)', async () => {

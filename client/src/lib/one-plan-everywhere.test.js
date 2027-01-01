@@ -19,7 +19,7 @@ describe('a product on the Complete sheet is on the plan, at the same rate', () 
       .toEqual(mixOf('pest', 1).filter(({ where }) => where.startsWith('Inside')).map(({ product, perGallon }) => [product, perGallon.amount, perGallon.unit]));
   });
 
-  test.each([['taurus', /^taurus/i], ['crosscheck', /crosscheck/i], ['surfactant', /surfactant/i]])('a regular pest visit, outside: %s', (key, name) => {
+  test.each([['taurus', /^navigator/i], ['crosscheck', /crosscheck/i], ['surfactant', /surfactant/i]])('a regular pest visit, outside: %s', (key, name) => {
     expect(planned('pest', 1, name)?.amount).toBe(PER_GALLON[key]);
   });
 

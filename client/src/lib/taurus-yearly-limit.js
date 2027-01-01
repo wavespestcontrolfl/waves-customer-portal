@@ -5,7 +5,7 @@
 // twice a year, then Crosscheck alone (owner ruling 2027-01-01). Taurus SC and
 // Termidor SC are the same fipronil with the same yearly table, so an
 // application of any of the three counts, and any of them is warned about; only
-// Navigator, or the Taurus that is left, is in the house mix. The server reads the compliance ledger
+// Navigator is in the house mix. The server reads the compliance ledger
 // (server/services/taurus-yearly-count.js) and sends
 // `taurusYearly: { high, low, count, eligible, eligibleHigh, year, strongHouseMix }` with the
 // close-out's product context, where `eligible` says whether another 0.03%
@@ -57,7 +57,7 @@ const matchesProduct = (product, nameRe, epaRe) => {
   if (epa && epaRe.test(epa)) return true;
   return nameRe.test(String(product.name || product.product_name || product.productName || '').trim());
 };
-// The house mix's own row: Navigator, or the Taurus that is left.
+// The house mix's own row: Navigator, or a Taurus bottle picked by hand.
 export const isFoundationProduct = (product) => matchesProduct(product, FOUNDATION_RE, FOUNDATION_EPA_RE);
 // Any product the yearly count covers: Taurus SC, Navigator SC or Termidor SC.
 export const isCountedFipronil = (product) => matchesProduct(product, COUNTED_RE, COUNTED_EPA_RE);

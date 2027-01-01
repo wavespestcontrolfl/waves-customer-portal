@@ -7,7 +7,7 @@ jest.mock('../services/taurus-yearly-count', () => ({ taurusYearlyCount: jest.fn
 const { loadCloseoutDosageHints } = require('../services/closeout-dosage-hints');
 const { taurusYearlyCount } = require('../services/taurus-yearly-count');
 const protocols = require('../config/protocols.json');
-const { pestSizingForCard, withNavigatorInStock } = require('../services/pest-tank-sizing');
+const { pestSizingForCard } = require('../services/pest-tank-sizing');
 
 const visit = { id: 'v1', customer_id: 'c1', property_id: 'p1' };
 const dbWith = (row) => jest.fn(() => ({ where: () => ({ first: async () => row }) }));
@@ -41,31 +41,15 @@ test('another service, a readiness check and a failed read add nothing', async (
 
 test('the ant card has one foundation strength, the 0.06% of the regular visit, with no Low or High to pick', () => {
   const { visits } = require('../config/protocols.json').pest;
-  const foundation = (number) => visits.find(({ visit }) => visit === number).mixRates.find(({ product }) => product === 'Taurus SC');
+  const foundation = (number) => visits.find(({ visit }) => visit === number).mixRates.find(({ product }) => product === 'Navigator SC');
   expect(foundation(8).perGallon).toEqual({ amount: 0.8, unit: 'fl oz' });
   expect(foundation(1).perGallon).toEqual(foundation(8).perGallon);
   expect(foundation(8)).not.toHaveProperty('tankSteps');
   expect(foundation(8)).not.toHaveProperty('highNote');
 });
 
-describe('the product a stop names for the foundation (owner 2027-01-01)', () => {
-  const visitOf = (program, number) => protocols[program].visits.find(({ visit: n }) => n === number);
-  const navigator = (stock) => [{ name: 'Navigator SC', epa_reg_number: '93182-23', inventory_on_hand: stock }];
-  const products = ({ mixRates }) => mixRates.map(({ product }) => product);
-
-  test.each([['none on the catalog', []], ['stock not counted', navigator(null)], ['none left', navigator('0.0000')]])('%s: the plan is left as written, on Taurus', (_, catalog) => {
-    expect(withNavigatorInStock(visitOf('pest', 1), catalog)).toBe(visitOf('pest', 1));
-  });
-
-  test.each([['pest', 1], ['pest', 8], ['bee_wasp', 1], ['termite', 3]])('with Navigator in stock, %s visit %s names it at the same strength, and never Taurus', (program, number) => {
-    const written = visitOf(program, number);
-    const visitNow = withNavigatorInStock(written, navigator('78.0000'));
-    expect(products(visitNow)).toEqual(products(written).map((name) => name.replace('Taurus SC', 'Navigator SC')));
-    expect(visitNow.mixRates.find(({ product }) => product === 'Navigator SC')).toMatchObject({ epa: '93182-23', perGallon: { amount: 0.8, unit: 'fl oz' } });
-    expect(JSON.stringify([visitNow.primary, visitNow.secondary, visitNow.lineMeta])).not.toContain('Taurus SC');
-  });
-
-  test('a new-construction pretreat keeps the product its work order names', () => {
-    expect(withNavigatorInStock(visitOf('termite', 7), navigator('78.0000'))).toBe(visitOf('termite', 7));
-  });
+test.each([['pest', 1], ['pest', 8], ['bee_wasp', 1], ['termite', 3]])('%s visit %s names Navigator at 0.06%%, never Taurus (owner 2027-01-01)', (program, number) => {
+  const { mixRates, primary, secondary, lineMeta } = protocols[program].visits.find(({ visit: n }) => n === number);
+  expect(mixRates.find(({ product }) => product === 'Navigator SC')).toMatchObject({ epa: '93182-23', perGallon: { amount: 0.8, unit: 'fl oz' } });
+  expect(JSON.stringify([mixRates.map(({ product, generic }) => [product, generic]), primary, secondary, lineMeta])).not.toContain('Taurus');
 });

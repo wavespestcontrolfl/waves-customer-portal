@@ -11,7 +11,7 @@ afterEach(() => { cleanup(); pickedFeetByStop.clear(); localStorage.clear(); });
 
 const mixRates = [
   { product: "LESCO Crosscheck Plus", productId: "cross", perGallon: { amount: 0.625, unit: "fl oz" }, sprayVolume: "about 1.5 gal per 1,000 sq ft" },
-  { product: "Taurus SC", generic: "Navigator SC", productId: "taurus", perGallon: { amount: 0.8, unit: "fl oz" }, sprayVolume: "2 qt per 160 linear ft" },
+  { product: "Navigator SC", productId: "navigator", perGallon: { amount: 0.8, unit: "fl oz" }, sprayVolume: "2 qt per 160 linear ft" },
   { product: "LESCO 90/10 Nonionic Surfactant", generic: "Surf-AC 910", productId: "surf", perGallon: { amount: 0.0625, unit: "fl oz" } },
   { product: "Atticus Antapex WSG", productId: "ant", perGallon: { amount: 10, unit: "g" } },
   { product: "Gentrol IGR", productId: "gen", perGallon: { amount: 1, unit: "fl oz" } },
@@ -44,8 +44,8 @@ it("walks this home's own amounts from Bring to Finish", () => {
   expect(part("Tell the customer").getByText("Keep people and pets off until it is dry")).toBeInTheDocument();
 });
 
-it("names Navigator alone on the foundation once the stop's rows carry it, at the same strength", () => {
-  show({ mixRates: mixRates.map((row) => (row.productId === "taurus" ? { ...row, product: "Navigator SC", generic: undefined, productId: "navigator" } : row)) });
+it("names Navigator alone on the foundation", () => {
+  show();
   expect(part("Products").getByText("Navigator SC")).toBeInTheDocument();
   expect(part("Products").getByText("0.6 fl oz")).toBeInTheDocument();
   expect(part("Products").queryByText(/Taurus/)).toBeNull();

@@ -21,7 +21,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); lo
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'bait', name: 'Example Termite Bait Cartridge', category: 'Termite Bait', formulation: 'cartridge', active_ingredient: 'noviflumuron' },
 ];
 const REGULAR = {
@@ -375,7 +375,7 @@ describe('the re-entry steppers are asked for with the same spray evidence the f
     await waitFor(() => expect(seedReads(request)).toEqual(['applicationsRecorded=0']));
     addProduct('Example Termite Bait Cartridge', '1');
     await waitFor(() => expect(seedReads(request).slice(1)).toEqual(['applicationsRecorded=0&products=bait%3Abait_placement']));
-    addProduct('Taurus SC', '1');
+    addProduct('Navigator SC', '1');
     await waitFor(() => expect(seedReads(request).slice(2)).toEqual([expect.stringMatching(/^applicationsRecorded=1&products=bait%3Abait_placement%2C/)]));
   });
 });

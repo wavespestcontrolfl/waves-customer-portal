@@ -20,7 +20,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); lo
 afterEach(() => { cleanup(); vi.restoreAllMocks(); localStorage.clear(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'Atticus Talak 7.9 F', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
 ];
@@ -64,7 +64,7 @@ function makeRequest({ wrapUp = true, seeds = { exteriorMinutes: 30, interiorMin
 
 async function openSheet(request, service = SERVICE, props = {}) {
   render(<FastCompleteSheet service={service} request={request} onClose={() => {}} {...props} />);
-  await screen.findByRole('button', { name: /Taurus SC/ });
+  await screen.findByRole('button', { name: /Navigator SC/ });
   sprayBothTanks();
 }
 const tapRequired = () => {

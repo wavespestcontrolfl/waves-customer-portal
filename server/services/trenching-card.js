@@ -2,8 +2,8 @@
 
 // The technician's termite trenching card: Bring, Check, Mix, Treat and Finish, on the stop, on a visit's SOP and in the library. This gives
 // it the products, the pictures and the feet, depth and product the estimate sold; client TrenchingCard.jsx lays it out. READ ONLY.
-// The words are from the post-construction directions of the EPA stamped labels: Navigator SC (93182-23, 2024-07-08), Taurus SC
-// (53883-279, 2019-11-26) and Termidor SC (7969-210, 2024-04-30).
+// The words are from the post-construction directions of the EPA stamped labels: Navigator SC (93182-23, 2024-07-08) and
+// Termidor SC (7969-210, 2024-04-30).
 const logger = require('./logger');
 const { productThumb } = require('./product-thumbs');
 const { labelLinks } = require('./pretreat-card');
@@ -12,8 +12,8 @@ const { proposalIsAuthoritative, storedTrenchingRows, trenchingRowFeet } = requi
 const { SPECIALTY } = require('./pricing-engine/constants');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 
-// Navigator is the same fipronil at the same mix and takes the place of Taurus (owner 2027-01-01), so a job sold with Taurus may use either.
-const PRODUCTS = [{ name: 'Navigator SC', epa: '93182-23', standsInFor: 'Taurus SC' }, { name: 'Taurus SC', epa: '53883-279' }, { name: 'Termidor SC', epa: '7969-210' }];
+// Navigator is the same fipronil at the same mix and takes the place of Taurus (owner 2027-01-01), so a job sold with Taurus gets Navigator.
+const PRODUCTS = [{ name: 'Navigator SC', epa: '93182-23', standsInFor: 'Taurus SC' }, { name: 'Termidor SC', epa: '7969-210' }];
 // Fluid ounces for a finished gallon: the card's 0.06% mix, and the labels' stronger 0.125%.
 const MIX_OZ = 0.8;
 const HIGH_OZ = 1.6;

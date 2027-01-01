@@ -99,9 +99,9 @@ describe('pest house mix: server copy matches the client close-out', () => {
     ];
     const server = resolveHouseMix(rows);
     expect(server.matched.map((m) => m.product.id)).toEqual(client.pestDefaultMixSelections(rows).map((s) => s.product.id));
-    // With none on the shelf yet the close-out opens on the Taurus that is left; what is bought is Navigator either way.
+    // Navigator with none on the shelf, and never the Taurus that is left (owner 2027-01-01).
     const none = rows.map((row) => (row.id === 2 ? { ...row, inventory_on_hand: 0 } : row));
-    expect(client.pestDefaultMixSelections(none)[0]).toMatchObject({ product: { id: 4 }, totalAmount: 0.6 });
+    expect(client.pestDefaultMixSelections(none)[0]).toMatchObject({ product: { id: 2 }, totalAmount: 0.6 });
     expect(resolveHouseMix(none).matched[0].product.id).toBe(2);
     expect(server.matched.map((m) => m.perVisit)).toEqual([0.6, 1.25 / 128, 0.125]);
     expect(resolveHouseMix([rows[0]]).missing.map((e) => e.key)).toEqual(['navigator_sc', 'surfactant']);

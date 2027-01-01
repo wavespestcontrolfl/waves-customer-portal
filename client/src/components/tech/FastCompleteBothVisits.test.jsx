@@ -19,7 +19,7 @@ beforeEach(() => { globalThis.indexedDB = new IDBFactory(); vi.spyOn(window, 'sc
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'contrac', name: 'Contrac Blox', category: 'rodenticide', default_unit: 'oz' },
   { id: 'trelona', name: 'Trelona ATBS', category: 'termite bait', default_unit: 'each' },
 ];
@@ -421,7 +421,7 @@ describe('pest and bait stations on one sheet', () => {
     await generate();
     setBaitAmount();
     await press('Back');
-    fireEvent.click(screen.getByRole('button', { name: /^Taurus SC/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Navigator SC/ }));
     await waitFor(() => expect(screen.getByText('Select at least one product.')).toBeTruthy());
   });
 });

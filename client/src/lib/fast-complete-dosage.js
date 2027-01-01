@@ -208,7 +208,7 @@ function formatMixAmountForUnit(flOz, amountUnit) {
   return String(Math.round(flOz * (amountUnit === 'tsp' ? TSP_PER_FL_OZ : 1) * 1000) / 1000);
 }
 
-// The one on the visit first: a technician can swap Navigator for the Taurus that is left.
+// The one on the visit first: a technician can swap Navigator for a Taurus bottle.
 const houseMixRow = (rows, spec) => {
   const mine = (Array.isArray(rows) ? rows : []).filter((row) => row && spec.match.test(String(row.name || '').trim()));
   return mine.find((row) => row.active) || mine[0];

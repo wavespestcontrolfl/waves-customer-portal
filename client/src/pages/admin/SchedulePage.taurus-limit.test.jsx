@@ -13,6 +13,7 @@ const ROOM = { high: 1, low: 0, count: 1, eligible: true, eligibleHigh: true, ye
 const UNKNOWN_LINE = 'Skip Navigator and Taurus: yearly count unavailable.';
 
 const pestCatalog = [
+  { id: 'p0', name: 'Navigator SC', category: 'Insecticide' },
   { id: 'p1', name: 'Taurus SC', category: 'Insecticide' },
   { id: 'p2', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'p3', name: 'LESCO 90/10 Nonionic Surfactant', category: 'Adjuvant' },
@@ -76,11 +77,11 @@ it.each([[150, '0.2', '0.781', false], [null, '0.6', '1.25', true]])('starts the
   expect(Boolean(screen.queryByText('Linear feet missing. Amounts are for 240 ft.'))).toBe(warns);
 });
 
-it('no application fits: seeds the mix without Taurus, keeps Crosscheck and the surfactant, and says why', async () => {
+it('no application fits: seeds the mix without Navigator, keeps Crosscheck and the surfactant, and says why', async () => {
   await openPanel({ taurusYearly: FULL });
   await screen.findByText('LESCO Crosscheck Plus');
   expect(screen.getByText('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
-  expect(screen.queryByText('Taurus SC')).toBeNull();
+  expect(screen.queryByText('Navigator SC')).toBeNull();
   expect(screen.getByText("Skip Navigator and Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
 });
 
@@ -88,23 +89,24 @@ it('phone layout: shows the same left-out line beside the products', async () =>
   Object.defineProperty(window, 'innerWidth', { configurable: true, value: 390 });
   await openPanel({ taurusYearly: FULL });
   await screen.findByText('LESCO Crosscheck Plus');
-  expect(screen.queryByText('Taurus SC')).toBeNull();
+  expect(screen.queryByText('Navigator SC')).toBeNull();
   expect(screen.getByText("Skip Navigator and Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
 });
 
 it('room under the label: seeds the whole mix and says nothing', async () => {
   await openPanel({ taurusYearly: ROOM });
-  await screen.findByText('Taurus SC');
+  await screen.findByText('Navigator SC');
+  expect(screen.queryByText('Taurus SC')).toBeNull();
   expect(screen.getByText('LESCO Crosscheck Plus')).toBeTruthy();
   expect(screen.queryByText(/yearly (Navigator )?limit/)).toBeNull();
 });
 
-it('unknown count (no key, null, or a failed request): seeds the mix without Taurus and says the count is unavailable', async () => {
+it('unknown count (no key, null, or a failed request): seeds the mix without Navigator and says the count is unavailable', async () => {
   for (const defaults of [{}, { taurusYearly: null }, 'fail']) {
     await openPanel(defaults);
     await screen.findByText('LESCO Crosscheck Plus');
     expect(screen.getByText('LESCO 90/10 Nonionic Surfactant')).toBeTruthy();
-    expect(screen.queryByText('Taurus SC')).toBeNull();
+    expect(screen.queryByText('Navigator SC')).toBeNull();
     expect(screen.getByText(UNKNOWN_LINE)).toBeTruthy();
     cleanup();
   }

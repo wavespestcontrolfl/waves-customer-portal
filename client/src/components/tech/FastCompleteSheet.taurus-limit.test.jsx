@@ -19,6 +19,7 @@ const FULL = { high: 2, low: 0, count: 2, eligible: false, eligibleHigh: false, 
 const ROOM = { high: 1, low: 0, count: 1, eligible: true, eligibleHigh: true, year: 2026 };
 
 const CATALOG = [
+  { id: 'navigator', name: 'Navigator SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', inventory_on_hand: null },
   { id: 'taurus', name: 'Taurus SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', inventory_on_hand: '120.0000' },
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'insecticide', active_ingredient: 'bifenthrin', inventory_unit: 'fl_oz', inventory_on_hand: 96 },
   { id: 'lesco', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
@@ -50,63 +51,55 @@ async function open(taurusYearly, products, warnings = true) {
   await screen.findByRole('button', { name: /LESCO Crosscheck Plus/ });
 }
 const taurusTile = () => screen.queryByRole('button', { name: /^Taurus SC/ });
+const navigatorTile = () => screen.queryByRole('button', { name: /^Navigator SC/ });
 
 describe('FastCompleteSheet Taurus yearly limit', () => {
-  test('no application fits: the house mix opens without Taurus and says so; Crosscheck and the surfactant stay', async () => {
+  test('no application fits: the house mix opens without Navigator and says so; Crosscheck and the surfactant stay', async () => {
     await open(FULL);
-    expect(taurusTile()).toBeNull();
+    expect(navigatorTile()).toBeNull();
     expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant/ })).toBeTruthy();
     expect(screen.getByText("Skip Navigator and Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
   });
 
-  test('only another 0.03% would fit: the house mix is 0.06%, so it opens without Taurus and says so', async () => {
+  test('only another 0.03% would fit: the house mix is 0.06%, so it opens without Navigator and says so', async () => {
     await open({ high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 });
-    expect(taurusTile()).toBeNull();
+    expect(navigatorTile()).toBeNull();
     expect(screen.getByText('Skip Navigator and Taurus: yearly label limit reached (3 this year).')).toBeTruthy();
   });
 
   test('more gallons at the house mix is still one treatment: 8 gal on the second visit says nothing', async () => {
     await open(ROOM);
-    typeGallons('Taurus SC', '8');
-    expect(screen.getByRole('button', { name: 'Taurus SC — 8 gal · 6.4 fl oz' })).toBeTruthy();
+    typeGallons('Navigator SC', '8');
+    expect(screen.getByRole('button', { name: 'Navigator SC — 8 gal · 6.4 fl oz' })).toBeTruthy();
     expect(screen.queryByText(/yearly (Navigator )?limit/)).toBeNull();
   });
 
-  test('room under the label: Taurus stays on the mix and nothing is said', async () => {
+  test('room under the label: Navigator stays on the mix and nothing is said', async () => {
     await open(ROOM);
-    expect(taurusTile()).toBeTruthy();
+    expect(navigatorTile()).toBeTruthy();
     expect(screen.queryByText(/yearly (Navigator )?limit/)).toBeNull();
   });
 
-  test('unknown count (null, or no key from an older server): the mix opens without Taurus and says the count is unavailable', async () => {
+  test('unknown count (null, or no key from an older server): the mix opens without Navigator and says the count is unavailable', async () => {
     for (const unknown of [null, undefined]) {
       await open(unknown);
-      expect(taurusTile()).toBeNull();
+      expect(navigatorTile()).toBeNull();
       expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus/ })).toBeTruthy();
       expect(screen.getByText(UNKNOWN_LINE)).toBeTruthy();
       cleanup();
     }
   });
 
-  // Owner 2027-01-01: Navigator replaces Taurus once a bottle is in stock; the two share the yearly count.
-  const NAVIGATOR = { id: 'navigator', name: 'Navigator SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz' };
-  const withNavigator = (stock) => [...CATALOG, { ...NAVIGATOR, inventory_on_hand: stock }];
-  const navigatorTile = () => screen.queryByRole('button', { name: /^Navigator SC/ });
-
-  test.each([[null, false], ['0.0000', false], ['78.0000', true]])('Navigator stock of %s: the mix opens on Navigator %s', async (stock, navigator) => {
-    await open(ROOM, withNavigator(stock));
-    expect(Boolean(navigatorTile())).toBe(navigator);
-    expect(Boolean(taurusTile())).toBe(!navigator);
-  });
-
-  test('with two treatments already down this year, the mix opens with neither product', async () => {
-    await open(FULL, withNavigator('78.0000'));
-    expect(navigatorTile()).toBeNull();
+  // Owner 2027-01-01: "I barely have any Taurus, so just move to Navigator collectively." The stock count changes nothing.
+  test.each([null, '0.0000', '78.0000'])('Navigator stock of %s: the mix opens on Navigator, never on the Taurus in stock', async (stock) => {
+    await open(ROOM, CATALOG.map((p) => (p.id === 'navigator' ? { ...p, inventory_on_hand: stock } : p)));
+    expect(navigatorTile()).toBeTruthy();
     expect(taurusTile()).toBeNull();
   });
 
-  test('with product warnings off nothing is said of the year: Taurus is still left out, and can still be added', async () => {
+  test('with product warnings off nothing is said of the year: Navigator is still left out, and Taurus can still be added', async () => {
     await open(FULL, CATALOG, false);
+    expect(navigatorTile()).toBeNull();
     expect(taurusTile()).toBeNull();
     pickProduct(/^Taurus SC\b/);
     expect(taurusTile()).toBeTruthy();

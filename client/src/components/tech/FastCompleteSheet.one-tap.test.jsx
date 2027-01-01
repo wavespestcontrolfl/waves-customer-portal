@@ -25,7 +25,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); })
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
 ];
@@ -130,7 +130,7 @@ describe('one-tap: a product at 0 in stock', () => {
     const request = makeRequest({ products: NO_STOCK, context });
     await openSheet(request);
     writeNote();
-    expect(screen.getByText('Taurus SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
+    expect(screen.getByText('Navigator SC shows 0 in stock. Update inventory or remove it.')).toBeTruthy();
     expect(screen.queryByText(/You can still send/)).toBeNull();
     expect(screen.getByRole('button', { name: 'Check stock' })).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Generate AI report' }).disabled).toBe(true);
@@ -333,7 +333,7 @@ describe('one-tap: the trace is optional', () => {
     writeNote();
     await openReport();
     // owner 2026-10-22: no untraced-perimeter hold on any visit, gate on or off
-    expect(screen.queryByText('Trace where you sprayed: Taurus SC is a perimeter spray.')).toBeNull();
+    expect(screen.queryByText('Trace where you sprayed: Navigator SC is a perimeter spray.')).toBeNull();
     expect(screen.queryByLabelText('Feet sprayed')).toBeNull();
     expect(completeButton().disabled).toBe(false);
     expect(screen.getByRole('button', { name: 'Trace' })).toBeTruthy();
@@ -366,7 +366,7 @@ describe('one-tap: the visit identity echoes the series', () => {
 describe('one-tap: a re-service', () => {
   const openReservice = async (request) => {
     render(<FastCompleteSheet service={{ ...SERVICE, serviceType: 'Pest Control Re-Service' }} request={request} onClose={() => {}} onCompleted={() => {}} voiceFillEnabled />);
-    await screen.findByText(/Taurus SC/);
+    await screen.findByText(/Navigator SC/);
     sprayBothTanks();
   };
 

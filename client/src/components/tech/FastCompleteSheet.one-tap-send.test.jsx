@@ -32,7 +32,7 @@ afterEach(() => {
 });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'alpine', name: 'Alpine WSG', category: 'Insecticide', default_rate: '10-30', default_unit: 'g/gal' },
@@ -343,7 +343,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
     };
     const seededOk = await putFastCompletionAttempt(svcId, 'tech-adam', {
       body: { ...cancelledBody, idempotencyKey: 'idem-undo-1' },
-      summary: 'Taurus SC, Alpine WSG',
+      summary: 'Navigator SC, Alpine WSG',
     });
     expect(seededOk).toBe(true);
     const beforeRender = await getFastCompletionAttempt(svcId, 'tech-adam');
@@ -400,7 +400,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
 
     // Inferred Taurus house rate (rateInput: null in productMeta) MUST NOT become a manual rateInput override after Undo.
     const inferredRows = hydrateProductRowsFromUndo(
-      [{ productId: 'taurus', name: 'Taurus SC', active: true, totalAmount: '1.6', amountUnit: 'fl_oz', rateInput: null }],
+      [{ productId: 'taurus', name: 'Navigator SC', active: true, totalAmount: '1.6', amountUnit: 'fl_oz', rateInput: null }],
       {
         autoGenerateReport: true,
         products: [{ productId: 'taurus', totalAmount: 1.6, amountUnit: 'fl_oz', rate: 0.4, applicationMethod: 'spot_treatment' }],
@@ -483,7 +483,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
 
   test('Undo brings back a typed spray amount as typed, so the house rate is not sent beside it', () => {
     const restored = (rateInput) => hydrateProductRowsFromUndo(
-      [{ productId: 'taurus', name: 'Taurus SC', active: true, totalAmount: '0.3', amountUnit: 'fl_oz', plannedGallons: 0.75, rateAutoSized: true, takesFeet: true }],
+      [{ productId: 'taurus', name: 'Navigator SC', active: true, totalAmount: '0.3', amountUnit: 'fl_oz', plannedGallons: 0.75, rateAutoSized: true, takesFeet: true }],
       { autoGenerateReport: true, products: [{ productId: 'taurus', totalAmount: 0.45, amountUnit: 'fl_oz' }],
         autoReportContext: { productMeta: [{ productId: 'taurus', methodInput: null, rateInput }] } },
     )[0];
@@ -525,7 +525,7 @@ describe('PR 2A: 1-tap Screen 1 Send and finish + quiet 60s Undo pill', () => {
       wrapUp: { fields: () => ({}), needsCheck: () => false, check: async () => true },
       isReservice: false,
       visitPhotos: { loaded: true, failed: false, photos: [] },
-      summary: () => 'Taurus SC',
+      summary: () => 'Navigator SC',
       action: { label: 'Preview report', fresh: false },
       write: vi.fn(),
       writing: false,

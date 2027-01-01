@@ -38,7 +38,7 @@ beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); mi
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
   { id: 'gel', name: 'Advion Ant Bait Gel', category: 'Bait' },
@@ -88,7 +88,7 @@ const SERVICE = {
 
 async function openSheet(request, props = { voiceFillEnabled: true }) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} onCompleted={() => {}} {...props} />);
-  await screen.findByRole('button', { name: /^Taurus SC/ });
+  await screen.findByRole('button', { name: /^Navigator SC/ });
   sprayBothTanks();
   expect(screen.getByText('¾ gal · 0.6 fl oz')).toBeTruthy();
 }
@@ -180,7 +180,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     // voice-facts heard no perimeter, so the spray is a spot treatment
-    expect(request.bodies('/generate-report')[0].products.find((p) => p.name === 'Taurus SC').applicationMethod).toBe('spot_treatment');
+    expect(request.bodies('/generate-report')[0].products.find((p) => p.name === 'Navigator SC').applicationMethod).toBe('spot_treatment');
     expect(screen.queryByRole('region', { name: 'Check' })).toBeNull();
   });
 
@@ -314,7 +314,7 @@ describe('report flow, voice fill on: products from the note', () => {
     await openSheet(request);
     await generate();
     fireEvent.click(screen.getByRole('button', { name: 'Back' }));
-    fireEvent.click(screen.getByRole('button', { name: /^Taurus SC/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^Navigator SC/ }));
     expect(screen.getByText('Enter the amount for Advion Ant Bait Gel.')).toBeTruthy();
     expect(screen.getByRole('button', { name: 'Rewrite' }).disabled).toBe(true);
   });
@@ -337,7 +337,7 @@ describe('report flow, voice fill on: a pest visit that opens with no product (a
     await generate();
     const order = request.calls.map((call) => call.path).filter((path) => /voice-facts|voice-fill|generate-report/.test(path)).map((path) => path.split('/').pop());
     expect(order).toEqual(['products', 'voice-facts', 'generate-report']);
-    expect(request.bodies('/generate-report')[0].productsApplied).toBe('Taurus SC');
+    expect(request.bodies('/generate-report')[0].productsApplied).toBe('Navigator SC');
   });
 
   test('a note that names no product is held on the visit, and no report is written', async () => {

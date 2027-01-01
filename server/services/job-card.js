@@ -1877,7 +1877,7 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
   const program = programKey ? protocols?.[programKey] : match?.program;
   if (!program) return { visit: null, lines: [] };
   const ruleVisit = match && (!programKey || match.programKey === programKey) ? match.matchedVisit : null;
-  const visit = require('./pest-tank-sizing').withNavigatorInStock(seasonalVisit(program, scheduledDate) || ruleVisit || program.visits?.[0], catalog);
+  const visit = seasonalVisit(program, scheduledDate) || ruleVisit || program.visits?.[0];
   if (!visit) return { visit: null, lines: [] };
   const lines = protocolVisitLines(visit, catalog);
   // An area add-on visit (protocols.json area_addon) states the label facts the card
@@ -1885,24 +1885,23 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
   // grass its rate is bound to. The rate is a label text, never a tank amount.
   lines.forEach((line) => { line.governed = visit.labelFacts; });
   const fieldGuide = buildProcedureFieldGuide(visit, catalog, lines);
-  const identity = procedureIdentity(programKey, match, visit.visit, visit.month);
   return { visit, lines, procedure: {
     name: program.name,
-    ...identity,
+    ...procedureIdentity(programKey, match, visit.visit, visit.month),
+    ...(fieldGuide ? { fieldGuide, safetyRules: program.safety_rules || [] } : {}),
+    ...(fieldGuide ? {} : procedureMixRatesField(visit, catalog, lines)),
     // The misting program has no field guide, so its weather-shutdown, nozzle-placement and exposure-response rules ride the generic
     // procedure as a Safety section (the SOP and its text download). Keyed to the misting program on purpose: other programs that
     // declare safety_rules without a field guide get it only when SAFETY_ON_CARD_PROGRAMS lists them.
-    ...(fieldGuide
-      ? { fieldGuide, safetyRules: program.safety_rules || [] }
-      : { ...procedureMixRatesField(visit, catalog, lines), ...mistingSafetyField(program, identity.programKey, cardNote, visit.safety) }),
+    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote, visit.safety)),
     source: 'Service template',
     forPest: visit.forPest,
-    title: visit.visit_type || `Visit ${visit.visit}${identity.visitMonth ? ` · ${identity.visitMonth}` : ''}`,
+    title: visit.visit_type || `Visit ${visit.visit}${visit.month && visit.month !== 'Any' ? ` · ${visit.month}` : ''}`,
     objective: procedureLines(visit.main_goal).join(' ') || null,
     visitNotes: procedureLines(visit.notes),
     steps: procedureLines(visit.primary).map(asInstruction),
     conditional: procedureLines(visit.secondary).map(asInstruction),
-    notes: procedureLines([program.notes].flat().join('\n')),
+    notes: procedureLines((program.notes || []).join('\n')),
   } };
 }
 

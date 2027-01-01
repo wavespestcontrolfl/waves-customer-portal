@@ -20,7 +20,7 @@ vi.mock('../../hooks/useFeatureFlag', () => ({
 }));
 
 const pestCatalog = [
-  { id: 'p1', name: 'Taurus SC', category: 'Insecticide' },
+  { id: 'p1', name: 'Navigator SC', category: 'Insecticide' },
   { id: 'p2', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'p3', name: 'LESCO 90/10 Nonionic Surfactant', category: 'Adjuvant' },
 ];
@@ -137,7 +137,7 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
 
   it('shows no Protocol actions and no Areas treated on a regular pest visit', async () => {
     await mount(regularPest());
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     expect(screen.queryByLabelText('Add protocol action')).toBeNull();
     expect(screen.queryByText(/protocol actions/i)).toBeNull();
     expect(areasFields()).toHaveLength(0);
@@ -145,7 +145,7 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
 
   it('shows no "Swept eaves and webs" box on a regular pest visit (owner 2026-10-08)', async () => {
     await mount(regularPest());
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     expect(sweepBox()).toBeNull();
     expect(screen.queryByText('Swept eaves and webs')).toBeNull();
   });
@@ -165,7 +165,7 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
 
   it('sends no protocol action on a regular pest visit', async () => {
     const onSubmit = await mount(regularPest());
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     fillLinearFeet();
     await act(async () => { fireEvent.click(submitButton()); });
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
@@ -205,7 +205,7 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
 
   it('offers the whole pest list on each product row and sends the rows\' areas as the visit\'s', async () => {
     const onSubmit = await mount(regularPest());
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     const pickers = await screen.findAllByText('Treatment areas');
     expect(pickers).toHaveLength(3);
     for (const area of AREAS_BY_SERVICE.pest) {
@@ -231,14 +231,14 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
 
   // Owner 2026-10-05: the house mix and its surfactant start on Perimeter, so
   // the report's exterior re-entry line has an area without a tap.
-  it('opens the Taurus, Crosscheck and LESCO rows on Perimeter and sends it as the visit\'s area', async () => {
+  it('opens the Navigator, Crosscheck and LESCO rows on Perimeter and sends it as the visit\'s area', async () => {
     const onSubmit = await mount(regularPest());
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     fillLinearFeet();
     await act(async () => { fireEvent.click(submitButton()); });
     await waitFor(() => expect(onSubmit).toHaveBeenCalledTimes(1));
     const body = onSubmit.mock.calls[0][1];
-    // p1 Taurus SC, p2 LESCO Crosscheck Plus, p3 LESCO 90/10 surfactant.
+    // p1 Navigator SC, p2 LESCO Crosscheck Plus, p3 LESCO 90/10 surfactant.
     expect(body.products.map((p) => [p.productId, p.applicationArea])).toEqual([
       ['p1', 'Perimeter'], ['p2', 'Perimeter'], ['p3', 'Perimeter'],
     ]);
@@ -248,7 +248,7 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
   // Codex P2 #5978: an untouched default follows the method.
   it('drops the Perimeter default when the tech switches that row to a non-exterior method', async () => {
     const onSubmit = await mount(regularPest());
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     const methodSelect = [...document.querySelectorAll('select')].find((el) => el.value === 'perimeter_spray');
     expect(methodSelect).toBeTruthy();
     fireEvent.change(methodSelect, { target: { value: 'spot_treatment' } });
@@ -262,7 +262,7 @@ describe.each([['desktop', 1024], ['phone', 390]])('the Complete Service form, %
 
   it('restores Perimeter when the tech switches the method away and back without touching the area', async () => {
     const onSubmit = await mount(regularPest());
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     const methodSelect = [...document.querySelectorAll('select')].find((el) => el.value === 'perimeter_spray');
     fireEvent.change(methodSelect, { target: { value: 'spot_treatment' } });
     fireEvent.change(methodSelect, { target: { value: 'perimeter_spray' } });
@@ -341,11 +341,11 @@ describe('restoring a saved draft on a regular pest visit', () => {
       serviceId: service.id,
       notes: 'Saved note',
       areasServiced: ['Kitchen', 'Perimeter'],
-      selectedProducts: [row('p1', 'Taurus SC', ''), row('p2', 'LESCO Crosscheck Plus', 'Yard')],
+      selectedProducts: [row('p1', 'Navigator SC', ''), row('p2', 'LESCO Crosscheck Plus', 'Yard')],
     }));
     await mount(service, { onSubmit });
     fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     expect(areasFields()).toHaveLength(0);
     await waitFor(() => expect(screen.getAllByText('Treatment areas')).toHaveLength(2));
     fillLinearFeet();
@@ -370,11 +370,11 @@ describe('restoring a saved draft on a regular pest visit', () => {
       serviceId: service.id,
       notes: 'Saved note',
       areasServiced: ['Kitchen', 'Garage'],
-      selectedProducts: [row('p1', 'Taurus SC'), row('p2', 'LESCO Crosscheck Plus')],
+      selectedProducts: [row('p1', 'Navigator SC'), row('p2', 'LESCO Crosscheck Plus')],
     }));
     await mount(service, { onSubmit });
     fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     await waitFor(() => expect(screen.getAllByText('Treatment areas')).toHaveLength(2));
     fillLinearFeet();
     await act(async () => { fireEvent.click(submitButton()); });
@@ -396,11 +396,11 @@ describe('restoring a saved draft on a regular pest visit', () => {
       serviceId: service.id,
       notes: 'Saved note',
       areasServiced: ['Kitchen', 'Perimeter', 'Yard'],
-      selectedProducts: [row('p1', 'Taurus SC', 'Perimeter'), row('p2', 'LESCO Crosscheck Plus', 'Yard')],
+      selectedProducts: [row('p1', 'Navigator SC', 'Perimeter'), row('p2', 'LESCO Crosscheck Plus', 'Yard')],
     }));
     await mount(service, { onSubmit });
     fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     await waitFor(() => expect(screen.getAllByText('Treatment areas')).toHaveLength(2));
     fillLinearFeet();
     await act(async () => { fireEvent.click(submitButton()); });
@@ -421,11 +421,11 @@ describe('restoring a saved draft on a regular pest visit', () => {
     localStorage.setItem(draftKey(service), JSON.stringify({
       serviceId: service.id,
       notes: 'Saved note',
-      selectedProducts: [row('p1', 'Taurus SC', 'Yard'), row('p2', 'LESCO Crosscheck Plus', '')],
+      selectedProducts: [row('p1', 'Navigator SC', 'Yard'), row('p2', 'LESCO Crosscheck Plus', '')],
     }));
     await mount(service, { onSubmit });
     fireEvent.click(await screen.findByRole('button', { name: 'Restore', exact: true }));
-    await screen.findByText('Taurus SC');
+    await screen.findByText('Navigator SC');
     await waitFor(() => expect(screen.getAllByText('Treatment areas')).toHaveLength(2));
     fillLinearFeet();
     await act(async () => { fireEvent.click(submitButton()); });

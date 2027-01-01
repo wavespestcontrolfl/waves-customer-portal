@@ -10,12 +10,14 @@
 - Two visits at 0.6 fl oz use about what four at 0.3 did.
 - One strength for the foundation, so Low and High are gone from the mix sheets, the ant re-service included.
 - The first two visits of the year that spray the foundation get it. Taurus, Navigator and Termidor SC still share one count.
-- Navigator opens on the Complete sheet, the visit card, the mix sheet and the truck list once it has stock on hand, and until then the Taurus that is left, at the same strength. So the record names what was sprayed, and the card and the sheet name the same bottle.
+- Navigator opens on the Complete sheet, the visit card, the mix sheet and the truck list from day one, whatever the stock count says. The owner, asked whether leftover Taurus should be used up first: "No, I barely have any Taurus, so just move to Navigator collectively." A Taurus bottle can still be picked by hand, and it counts toward the two.
 - From 2027-01-02 an application with no strength on it counts as 0.06%.
 - Trench and rod termite jobs open on Navigator the same way. Their strength does not change.
 
 **Replaces:** the 0.03% house mix (2026-11-19), the blank Navigator strength (2026-12-24), Low and High on the foundation, and Taurus SC as the usual trench product (2026-12-31).
 
-**Not changed:** customer prices, the new-construction warranty's product list, and the estimate page's product picture.
+**Not changed:** customer prices, and a new-construction job whose work order names Taurus.
+
+**Waits for the owner's yes on the exact words:** the places a customer reads "Taurus" (estimate, service outline, re-service note, follow-up email, products page). The Quarterly cost list moves with them, because the estimate and the products page read it to choose what they show. The new-construction warranty's product list waits for its own answer.
 
 **Revisit if:** the label changes, or ants come back between foundation treatments.

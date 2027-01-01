@@ -25,7 +25,6 @@ import {
   PROTOCOL_PRODUCTS, SOIL_MIXES, TERMITE_FINDINGS_TYPE, USUAL_DEPTH_FT, WORK_CHOICES, epaOf, hasSoilMixes, isSoilRun, labelGallons, readTermiteNote,
   rowAmount, strengthOf, termiteFindings, termiteProductKind, termiteProducts, trenchSize, withSoilMix,
 } from '../../lib/termite-short-form';
-import { findStocked } from '../../lib/pest-default-mix';
 import AmountTile, { useAmountTap } from './AmountTile';
 import { ProductSlides, SlideName } from './ProductList';
 import { AmountEntry, Chip, OtherProductButton, useProductPicker } from './FastCompleteParts';
@@ -57,7 +56,7 @@ function productRow(product, { usualFor = [], added = false } = {}) {
 }
 
 const protocolRows = (products) => PROTOCOL_PRODUCTS
-  .map((entry) => ({ product: findStocked(products, entry), usualFor: entry.usualFor }))
+  .map(({ pattern, usualFor }) => ({ product: products.find((product) => pattern.test(product.name)), usualFor }))
   .filter(({ product }) => product)
   .map(({ product, usualFor }) => productRow(product, { usualFor }));
 const turnedOn = (row, work) => ({ ...row, active: row.active ?? row.usualFor.includes(work) });

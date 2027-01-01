@@ -37,7 +37,7 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
 const CATALOG = [
-  { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
+  { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'talstar', name: 'LESCO Crosscheck Plus', category: 'Insecticide' },
   { id: 'surfactant', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
 ];
@@ -81,7 +81,7 @@ const SERVICE = { id: 'svc-1', customerName: 'Pat Jones', serviceType: 'Pest Re-
 
 async function openSheet(request) {
   render(<FastCompleteSheet service={SERVICE} request={request} onClose={() => {}} />);
-  await screen.findByRole('button', { name: /Taurus SC/ });
+  await screen.findByRole('button', { name: /Navigator SC/ });
   sprayBothTanks();
 }
 
@@ -171,7 +171,7 @@ describe('FastCompleteSheet recorded dictation', () => {
     dictation.state = { listening: false, mode: 'upload', starting: false, uploading: false, ...clipState };
     const onFullForm = vi.fn();
     render(<FastCompleteSheet service={SERVICE} request={makeRequest()} onClose={() => {}} onFullForm={onFullForm} />);
-    await screen.findByRole('button', { name: /Taurus SC/ });
+    await screen.findByRole('button', { name: /Navigator SC/ });
     sprayBothTanks();
     const fullForm = screen.getByRole('button', { name: 'Full form' });
     const otherProduct = screen.getByLabelText('Search products');
