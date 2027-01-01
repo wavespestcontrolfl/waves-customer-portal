@@ -11154,7 +11154,7 @@ export function StationMarkingStep({
         </svg>
         <StationZoomStack zoomLevel={zoomLevel} canPan={canPan} disabled={disabled} onZoom={changeZoom} onReset={resetZoom} />
         {canPan ? (
-          <div style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 14, fontWeight: 500, pointerEvents: "none" }}>
+          <div className="station-zoom-level" style={{ position: "absolute", bottom: 4, left: 6, padding: "3px 8px", borderRadius: 999, background: "rgba(15,25,35,0.72)", color: "#fff", fontSize: 14, fontWeight: 500, pointerEvents: "none" }}>
             {Math.round(10 / viewScale) / 10}× · drag to pan
           </div>
         ) : null}

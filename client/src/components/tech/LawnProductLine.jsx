@@ -23,7 +23,7 @@ export default function LawnProductLine({ row, state, detail, locked, onTap, onA
         onClick={() => { shut(); onTap?.(); }}
         onAmount={state === 'on' ? () => { onAmountTap?.(); tap(); } : undefined}
       />
-      {!off && children && <div className="tech-product-line-editor"><SlideName name={row.name} />{typeof children === 'function' ? children(editing) : children}</div>}
+      {!off && children && <div className="tech-product-line-editor" data-page-swipe><SlideName name={row.name} />{typeof children === 'function' ? children(editing) : children}</div>}
       {!off && stop && <p className="tech-visit-warning" role="status">{stop}</p>}
       {!off && notes.map((note) => <ProductNote key={note} name={row.name}>{note}</ProductNote>)}
       {warning && <ProductWarning><ProductNote name={row.name} warning>{warning}</ProductNote></ProductWarning>}

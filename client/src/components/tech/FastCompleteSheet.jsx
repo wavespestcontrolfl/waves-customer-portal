@@ -67,7 +67,7 @@
 // completion body are this sheet's own.
 import { ProductPhotoById } from '../ProductPhoto';
 import { thenTryAgain } from '../../lib/requestReason';
-import React, { useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
+import React, { Suspense, useCallback, useEffect, useMemo, useRef, useState, useId } from 'react';
 import useIsMobile from '../../hooks/useIsMobile';
 import useModalFocus from '../../hooks/useModalFocus';
 import usePriorTrapsSet, { needsTrapCountOutRoster } from '../../hooks/usePriorTrapsSet';
@@ -167,9 +167,10 @@ import {
   OfficeNote, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
 import {
-  BaitVisitResults, LeaveOpen, StaysOpen, baitVisitsOn, baitVisitsWait, noPayLinkOn, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisits,
+  BaitVisitResults, LeaveOpen, StaysOpen, useLawnPage, baitVisitsOn, baitVisitsWait, noPayLinkOn, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisits,
 } from './FastCompleteBothVisits';
 import ServicePages, { pageAt } from './FastCompleteServicePages';
+import { lazyPanel } from '../LazyPanel';
 import { STATION_VISIT_TYPES } from '../../lib/finish-with-pest';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
@@ -813,6 +814,8 @@ function fullFormOfferedFor({ reportFlow, fullFormNeeded, ctx, typedType = null 
 const photoTypeFor = (service) => (isDiagnosticInspectionVisit(routedTypedOf(service)) ? 'issue' : 'after');
 
 // The context a sheet opens on, for the visit the schedule routed it with (nothing is read for no visit).
+const LawnStopPage = lazyPanel(() => import('./FastCompleteLawnSheet').then((m) => ({ default: m.LawnStopPage })));
+
 function useSheetContext(service, request) {
   return useFastCompleteContext({
     base: service?.id ? `/admin/dispatch/${service.id}` : null,
@@ -2441,7 +2444,14 @@ function ReportFlowForm({
   const recordState = useVisitRecord(service, request, form.note, { ctx, active });
   const { lane, mode, record } = recordState;
   // The visits Send finishes: at a stop of several services, those noted or tapped.
-  const { stop = ctx } = recordState;
+  const { stop, pages, hold: lawnHold, action: lawnAction, field: withLawn } = useLawnPage({
+    ctx, stop: recordState.stop || ctx, pages: recordState.pages, service, note: form.note,
+    render: ({ visit, locked: still, bodyRef, onPart }) => (
+      <Suspense fallback={<p className="tech-visit-muted">Loading…</p>}>
+        <LawnStopPage service={visit} request={request} submission={submission.lawn} note={form.note} bodyRef={bodyRef} onPart={onPart} locked={still} isMobile={isMobile} dictationPending={dictationPending} onDictationPending={onDictationPending} onOverlay={onOverlay} />
+      </Suspense>
+    ),
+  });
   const [page, setPage] = useState('pest');
   const { stationBaits, baitAutoAdded } = useStationBaitAutoAdd({
     recordState, ctx, autoAddBaitRow: products.autoAddBaitRow,
@@ -2519,7 +2529,7 @@ function ReportFlowForm({
   const baseGenerateMissing = reportFlowMissing({
     ...holdInputs, stage: 'generate', productsFromNote: oneBreath.needsProductRead(readNote, noteText, form.note) && noteText !== '',
   });
-  const generateMissing = { ...baseGenerateMissing, reason: oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseGenerateMissing.reason))) };
+  const generateMissing = { ...baseGenerateMissing, reason: lawnHold || oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseGenerateMissing.reason))) };
   const voiceHolds = productVoice.enabled ? { checks: productVoice.checks.length } : null;
   const completeMissing = reportFlowMissing({
     ...holdInputs, stage: 'complete', draft, writing, perimeterFeet, traceAvailable, traceRead: trace, record, typedSchema: recordState.schema, traceOnReport: ctx.traceOnReport,
@@ -2608,11 +2618,11 @@ function ReportFlowForm({
     form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice, stop)),
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
-  }), ...laneNoPesticideField(lane, rows, ctx.visit), ...recordState.textFields, ...boraCare.completionField(rows), ...materials.field(), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
+  }), ...laneNoPesticideField(lane, rows, ctx.visit), ...withLawn(recordState.textFields), ...boraCare.completionField(rows), ...materials.field(), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
   const visitFooter = buildVisitFooterConfig({ ctx, mode, lane, draft, submission, restoredFromUndo: service?.restoredFromUndo, holdInputs, voiceHolds, generateMissing, asks, addonCheck, formWithAddons, rows, oneTap, trace, typedFeetValue, perimeterFeet, tipsAvailable, wrapUp, isReservice, visitPhotos, summary, action, write, writing, preReading, photoHold, traceHold, setStep, reportFlowMissing, reportCustomerText, recordedApplication, followsVisitMethod, rowRate, outlineReuseField: outlineReuse.field(), timeOnSiteField: adjustedTimeOnSiteField(adjustedMinutes), oneBreath });
   // Complete also waits for every "They told us" item and treatment add-on to be answered (the full-form hold above stays on the original).
   const baseCompleteHeld = heldByAsks(completeMissing, asks);
-  const completeHeld = { ...baseCompleteHeld, reason: oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseCompleteHeld.reason))) };
+  const completeHeld = { ...baseCompleteHeld, reason: lawnHold || oneBreath.holdReason(diagUi.holdReason(addonCheck.holdReason(baseCompleteHeld.reason))) };
   const submit = async () => {
     const replaceRestored = Boolean(submission.restored && isEditableOneTapUndoDraft(service?.restoredFromUndo));
     if (completeHeld.reason && (replaceRestored || !submission.hasPendingBody())) return;
@@ -2670,11 +2680,11 @@ function ReportFlowForm({
   const extras = { lines: talk.on, wrapUp, tips: diagUi.tips, blog, form, setForm, tipBlog, request, service, clipEnabled: voiceFill };
   // At a stop of several services the report stands alone: what each record still needs shows only when something is missing,
   // and then stays while it is filled in.
-  const reportAlone = !!recordState.pages && !!draft;
+  const reportAlone = !!pages && !!draft;
   if (step === 'report') {
     return (
       <ReportStep
-        extras={recordState.pages && <ReportExtras {...extras} locked={locked} onDictationPending={onDictationPending} />}
+        extras={pages && <ReportExtras {...extras} locked={locked} onDictationPending={onDictationPending} />}
         wrapUp={wrapUp} service={service} ctx={ctx} stop={stop} onSiteSince={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} phase1={phase1}
         report={report} stale={stale} action={action} locked={locked} submission={submission}
         generateMissing={generateMissing}
@@ -2757,7 +2767,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationBaits={stationBaits} baitAutoAdded={baitAutoAdded} diagUi={diagUi} boraCare={boraCare} materials={materialTiles} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} extras={extras} stop={stop} pages={recordState.pages} page={page} onPage={setPage} inspectionFindingsCard={<>{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{materialsCard(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} extras={extras} stop={stop} pages={pages} pageAction={lawnAction} page={page} onPage={setPage} inspectionFindingsCard={<>{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{materialsCard(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2945,7 +2955,7 @@ function VisitStep({
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, talk, pickCustomer, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
-  stationBaits, baitAutoAdded, outlineReuse, extras, stop, pages = null, page, onPage,
+  stationBaits, baitAutoAdded, outlineReuse, extras, stop, pages = null, pageAction = null, page, onPage,
   diagUi, boraCare, materials, capture, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
@@ -3052,8 +3062,8 @@ function VisitStep({
           {!pages && <VisitExtras {...extras} locked={locked} onTipPending={dictating.tip} />}
         </fieldset>
       </VisitBody>
-      {at.next ? (
-        <StepFooter label="Next" disabled={busy} onAction={() => onPage(at.next)} coverProps={picker.coverProps} />
+      {at.next || pageAction ? (
+        <StepFooter {...(at.next ? { label: 'Next', onAction: () => onPage(at.next) } : pageAction)} disabled={busy || (!at.next && pageAction.disabled)} coverProps={picker.coverProps} />
       ) : (
         <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={pages && footer.label === WRITE_LABEL ? 'Done' : footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
           {stockButton}

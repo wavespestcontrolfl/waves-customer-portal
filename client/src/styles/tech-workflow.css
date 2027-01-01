@@ -1141,3 +1141,7 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-tabs .tech-tank-surfactant { margin: 12px 0 0; font-size: 16px; }
 .tech-order-notice { position: fixed; inset: auto 16px calc(152px + env(safe-area-inset-bottom, 0px)); z-index: 1002; display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 420px; min-height: 56px; margin: 0 auto; padding: 4px 4px 4px 16px; border: 1px solid var(--tech-border-strong); border-radius: 14px; background: var(--tech-card); box-shadow: 0 8px 28px rgba(0, 0, 0, .24); color: var(--tech-text); font-size: 16px; font-weight: 600; }
 .tech-order-notice-error { color: var(--tech-error-text); font-weight: 400; }
+
+/* A map that is always on the page: its zoom buttons sit under the picture, so they never cover a pin. */
+.tech-station-map--page .station-zoom { position: static !important; flex-direction: row !important; padding: 8px; }
+.tech-station-map--page .station-zoom-level { display: none; }

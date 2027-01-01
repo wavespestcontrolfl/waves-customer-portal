@@ -362,7 +362,7 @@ function BoraCareLine({ state, row, planned, locked, onMix, onTile }) {
         ariaProps={{ 'aria-pressed': on }} onClick={onTile} onAmount={on ? () => { onMix({ gallonsOther: true }); tap(); } : undefined}
       />
       {(on || !row) && (
-        <div className="tech-product-line-editor">
+        <div className="tech-product-line-editor" data-page-swipe>
           <p className="tech-visit-muted">Water to Bora-Care · 1 gal covers 400 sq ft</p>
           <SlideRow role="group" aria-label="Water to Bora-Care">
             {BORA_CARE_DILUTION_OPTIONS.map((opt) => (

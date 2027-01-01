@@ -145,7 +145,7 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, card 
       </AmountTile>
       {/* An area add-on's total follows its area and rate (AreaAddOnAmounts), so its line has no amount of its own. */}
       {measured && (
-        <div className="tech-product-line-editor">
+        <div className="tech-product-line-editor" data-page-swipe>
           {!each && <SlideName name={row.name} />}
           {!each && row.rateNote && <p className="tech-visit-muted">{row.rateNote}</p>}
           {each ? <SprayLine row={row} rows={rows} each={each} method={method} locked={locked} onScale={onScale} /> : <OneAmount row={row} locked={locked} onChange={change} {...amount} />}

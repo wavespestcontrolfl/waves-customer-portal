@@ -8,6 +8,18 @@ import { IDBFactory } from 'fake-indexeddb';
 import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 
 vi.mock('./TechTreatmentZoneModal', () => ({ default: () => <div role="dialog" aria-label="Tracer" /> }));
+// The lawn page's own form is tested in FastCompleteLawnSheet.test.jsx; here, what the stop's sheet does with its answers.
+vi.mock('./FastCompleteLawnSheet', () => ({
+  LawnStopPage: ({ onPart, bodyRef, note }) => {
+    bodyRef.current = () => ({ technicianNotes: note, products: [{ productId: 'celsius' }], sendCompletionSms: true, requestReview: true });
+    return (
+      <>
+        <button type="button" onClick={() => onPart({ touched: true, missing: 'Confirm photos', action: { label: 'Confirm photos', disabled: false, onAction: () => onPart({ touched: true, missing: '', action: null }) } })}>Lawn photos</button>
+        <button type="button" onClick={() => onPart({ touched: true, missing: 'Add products.', action: null })}>No products</button>
+      </>
+    );
+  },
+}));
 vi.mock('./TechServicePhotosModal', () => ({ default: () => <div role="dialog" aria-label="Photo manager" /> }));
 vi.mock('../../pages/admin/SchedulePage', () => ({ StationMarkingStep: () => null }));
 
@@ -547,4 +559,50 @@ describe('termite bait stations on the pest visit’s sheet', () => {
     await screen.findByText(expected.length === 3 ? 'All 3 visits are finished.' : 'Both visits are finished.', {}, { timeout: 5000 });
     expect(sentTo(request).slice(1)).toEqual(expected);
   }, 20000);
+});
+
+describe('the stop’s lawn visit has its own page', () => {
+  const WITH_LAWN = { ...SERVICE, alsoFinish: [SERVICE.alsoFinish, { id: 'svc-lawn', customerName: 'Pat Jones', serviceType: 'Every 6 Weeks Lawn Care', address: '123 Main St', typedType: 'lawn' }] };
+  const sent = (request) => request.completes().map(({ path }) => path.split('/')[3]);
+  const openLawn = async (note) => {
+    setAmount(CONTRAC);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: note } });
+    openPage('Lawn');
+    await screen.findByRole('button', { name: 'Lawn photos' }, { timeout: 5000 });
+  };
+
+  test('Confirm photos comes before Done, and the lawn is sent last with its own products', async () => {
+    const request = makeRequest();
+    await toReport(request, { service: WITH_LAWN });
+    expect(pageNames()).toEqual(['Pest', 'Rodent', 'Lawn']);
+    await openLawn(NOTE);
+    fireEvent.click(button('Lawn photos'));
+    await press('Confirm photos');
+    await press('Done');
+    await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait', 'svc-lawn']), { timeout: 5000 });
+    expect(request.completes()[2].body).toMatchObject({ products: [{ productId: 'celsius' }], requestReview: false, technicianNotes: NOTE });
+  });
+
+  test('something the lawn still needs holds Done, until it is left open', async () => {
+    const request = makeRequest();
+    await toReport(request, { service: WITH_LAWN });
+    await openLawn(NOTE);
+    fireEvent.click(button('No products'));
+    await screen.findByText('Lawn: Add products.');
+    expect(button('Done').disabled).toBe(true);
+    fireEvent.click(button('Leave open: Every 6 Weeks Lawn Care'));
+    await press('Done');
+    await screen.findByText('Every 6 Weeks Lawn Care stays open', {}, { timeout: 5000 });
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait']), { timeout: 5000 });
+  });
+
+  test('a lawn nobody touched or mentioned stays open', async () => {
+    const request = makeRequest();
+    await toReport(request, { service: WITH_LAWN });
+    await generate();
+    expect(screen.getByText('Every 6 Weeks Lawn Care stays open')).toBeTruthy();
+  });
 });

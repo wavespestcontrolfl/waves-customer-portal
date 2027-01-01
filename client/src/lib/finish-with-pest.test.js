@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { alsoFinishFields, baitVisitsFor, isStationProduct, splitBothBodies, stationObservations } from './finish-with-pest';
+import { alsoFinishFields, baitVisitsFor, isStationProduct, lawnVisitFor, noteNamesVisit, splitBothBodies, stationObservations } from './finish-with-pest';
 
 const OPTIONS = { stationSheetOn: true };
 const STOP = { customerId: 'c1', technicianId: 't1', scheduledDate: '2026-12-24', propertyId: 'p1', status: 'confirmed' };
@@ -113,3 +113,37 @@ describe('splitBothBodies', () => {
     expect(bait.includePayLink).toBe(false);
   });
 });
+
+describe('the same stop’s lawn visit', () => {
+  const LAWN = { ...STOP, id: 'lawn', serviceType: 'Every 6 Weeks Lawn Care Service', lawnFastCompleteEnabled: true, completionProfile: { serviceKey: 'lawn_care_recurring', category: 'lawn_care' } };
+  const lawnOf = (lawn = {}, more = []) => lawnVisitFor(PEST, [PEST, { ...LAWN, ...lawn }, ...more], OPTIONS)?.id ?? null;
+  test('is found, and goes to the sheet after the bait stations', () => {
+    expect(lawnOf()).toBe('lawn');
+    expect(alsoFinishFields(PEST, [PEST, LAWN, BAIT], OPTIONS).alsoFinish.map(({ id, typedType }) => [id, typedType])).toEqual([['bait', 'rodent_bait_station'], ['lawn', 'lawn']]);
+  });
+  test.each([['another customer', { customerId: 'c2' }], ['another technician', { technicianId: 't2' }], ['another address', { propertyId: 'p2' }], ['a finished visit', { status: 'completed' }]])(
+    'not %s', (_, lawn) => expect(lawnOf(lawn)).toBeNull(),
+  );
+  test('two lawn visits: neither is guessed', () => expect(lawnOf({}, [{ ...LAWN, id: 'lawn-2' }])).toBeNull());
+
+  // One text choice covers the stop, and the customer is asked for a review and given a tip once.
+  test('its completion follows the stop’s text, pay link and card choices', () => {
+    const { own, baits, lawn } = splitBothBodies({
+      technicianNotes: 'Report.', products: [{ productId: 'taurus' }], sendCompletionSms: false, includePayLink: false, requestReview: true, skipCardCharge: 'check',
+      alsoFinish: {
+        hostId: 'pest', canSkipCard: false, visits: [],
+        lawn: { canSkipCard: true, body: { products: [{ productId: 'celsius' }], sendCompletionSms: true, includePayLink: true, requestReview: true, reviewTiming: 'auto', techTips: { ids: ['x'] } } },
+      },
+    });
+    expect(baits).toEqual([]);
+    expect([own.requestReview, own.skipCardCharge, own.products]).toEqual([true, undefined, [{ productId: 'taurus' }]]);
+    expect(lawn).toEqual({ products: [{ productId: 'celsius' }], sendCompletionSms: false, includePayLink: false, requestReview: false, skipCardCharge: 'check' });
+  });
+});
+
+test.each([
+  ['lawn', 'Fed the lawn and spot sprayed sedge.', true],
+  ['lawn', 'Station 3 had light feeding.', false],
+  ['lawn', 'Skipped the lawn, too wet.', false],
+  ['rodent_bait_station', 'Station 3 had light feeding.', true],
+])('%s, from "%s": %s', (type, note, named) => expect(noteNamesVisit(type, note)).toBe(named));
