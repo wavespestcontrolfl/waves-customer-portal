@@ -25,7 +25,7 @@ afterEach(() => { cleanup(); vi.unstubAllGlobals(); });
 
 async function openCalendar() {
   fireEvent.click(await screen.findByRole("button", { name: "View full calendar" }));
-  await screen.findByText("Primary Applications");
+  await screen.findByText("Primary applications");
 }
 
 const lawnTrack = (extra) => ({
