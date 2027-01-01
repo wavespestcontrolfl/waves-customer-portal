@@ -17,7 +17,7 @@ const { createHash } = require('node:crypto');
 const db = require('../models/db');
 const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
-const { dateOnlyString } = require('../utils/date-only');
+const { dateOnlyString, validDateOnly } = require('../utils/date-only');
 const { formatETDate, parseETDateTime } = require('../utils/datetime-et');
 const { dayListKeyValid } = require('./appointment-link');
 const { dayMayBeListed, live: dayLinksLive, toldToCustomer } = require('./day-visits');
@@ -294,8 +294,7 @@ async function moveFromPage(svc, { date, start, stamp, key }) {
 }
 
 // A day on the calendar and an hour on the clock.
-const realTime = (date, start) => /^\d{4}-\d{2}-\d{2}$/.test(date) && /^([01]\d|2[0-3]):[0-5]\d$/.test(start)
-  && new Date(`${date}T12:00:00Z`).getTime() > 0 && new Date(`${date}T12:00:00Z`).toISOString().startsWith(date);
+const realTime = (date, start) => Boolean(validDateOnly(date)) && /^([01]\d|2[0-3]):[0-5]\d$/.test(start);
 
 // What the page answered, trimmed as the single move trims it, so both read one request the same way. Anything but text is malformed.
 function answerOf(req) {
