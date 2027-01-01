@@ -102,7 +102,7 @@ it("shows the last service on its own calendar day, and only filters a row can m
     const row = (await screen.findByText("Taylor Example")).closest("tr");
     expect(within(row).getByText(/^12\/20\/2026 · /)).toBeInTheDocument();
     // A row is the customer with their office, the last service and whether they were asked.
-    expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["", "Customer", "Last Service", "Asked", "Actions"]);
+    expect(screen.getAllByRole("columnheader").map((th) => th.textContent)).toEqual(["", "Customer", "Last service", "Asked", "Actions"]);
     expect(within(row).getByText("Sarasota")).toBeInTheDocument();
     expect(row).not.toHaveTextContent(/unknown|Not Contacted|Asked|—/);
     expect(within(row).queryByRole("progressbar")).toBeNull();
@@ -245,16 +245,23 @@ describe("review-ask hold decisions (GATE_REVIEW_ASK_TECH_VOICE)", () => {
       },
     }, true);
     expect(line).toContain("Ask held: the drafted text repeated an earlier one");
-    expect(line).toContain('Held text: "How are the ants?" repeats step 1: "How are the ants doing"');
+    expect(line).toContain('Held text: "How are the ants?" repeats text 1: "How are the ants doing"');
   });
 
   it("says a paused cadence in plain words, never by a switch name", () => {
     const off = decisionLine({ decision: {} }, false);
-    expect(off).toBe("Paused: cadences are switched off · Owner action: switch cadences on");
+    expect(off).toBe("Paused: cadences are switched off");
     const unread = decisionLine({ parked: true }, null);
     expect(unread).toContain("or their state could not be read");
-    expect(unread).toContain("(the held last text is then sent or cleared at the next check)");
+    expect(unread).toContain("Once on, the held last text is sent or cleared");
     expect(`${off} ${unread}`).not.toMatch(/GATE_|gate/i);
+  });
+
+  it("never shows a stored reason, and says so when a text's outcome is unknown", () => {
+    const line = decisionLine({ decision: { reason: "some_new_reason", nextEvalAt: "2026-10-09T14:00:00.000Z", ownerAction: "none" } }, true);
+    expect(line).toMatch(/^Checks again .* · Waiting$/);
+    expect(decisionLine({ stranded: true }, false)).toBe("It is not known if the last text went out. Check this customer's texts.");
+    expect(decisionLine({ staleRetire: true }, true)).toMatch(/it will not send/);
   });
 
   it("names a payment hold and what it saw", () => {
@@ -474,7 +481,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     expect(await screen.findByText("Jordan Venice")).toBeInTheDocument();
     expect(screen.queryByText("Taylor Example")).toBeNull();
 
-    // Clear location filter back to All Locations.
+    // Clear location filter back to All locations.
     fireEvent.change(screen.getByLabelText("Filter by location"), { target: { value: "all" } });
     expect(await screen.findByText("Taylor Example")).toBeInTheDocument();
     expect(screen.getByText("Alex Blocked")).toBeInTheDocument();
@@ -492,9 +499,9 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     fireEvent.doubleClick(rowSwitch);
     expect(screen.queryByRole("dialog")).toBeNull();
 
-    // Select all 3 (2 sendable + 1 ineligible with phone) and run Batch Send.
+    // Select all 3 (2 sendable + 1 ineligible with phone) and run Batch send.
     fireEvent.click(selectAll);
-    fireEvent.click(screen.getByRole("button", { name: "Batch Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Batch send" }));
     const modal = await screen.findByRole("dialog", { name: "Batch send review requests" });
     expect(modal).toHaveTextContent("Text a review request to 2 customers? 1 selected customer cannot be asked and is skipped.");
 
@@ -537,7 +544,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
     await screen.findByText("Casey Third");
 
     fireEvent.click(screen.getByLabelText("Select all customers"));
-    fireEvent.click(screen.getByRole("button", { name: "Batch Send" }));
+    fireEvent.click(screen.getByRole("button", { name: "Batch send" }));
     const modal = await screen.findByRole("dialog", { name: "Batch send review requests" });
     fireEvent.click(within(modal).getByRole("button", { name: "Send to 3" }));
     await waitFor(() => expect(screen.queryByRole("dialog")).toBeNull());
@@ -551,8 +558,10 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
 
   it("handles non-JSON server error responses gracefully instead of crashing with SyntaxError", async () => {
     vi.stubGlobal("fetch", vi.fn(async () => new Response("<html>Bad Gateway</html>", { status: 502 })));
-    render(<ReviewVelocityEngine />);
-    expect(await screen.findByText(/Couldn't load candidates: The server had a problem. Try again./)).toBeInTheDocument();
+    render(<ReviewVelocityEngine view="pipeline" />);
+    expect(await screen.findByText("Customers could not be loaded.")).toBeInTheDocument();
+    // A failed load is never shown as an empty list.
+    expect(screen.queryByText("No customers match your filters")).toBeNull();
   });
 
   it("Pipeline search finds a customer the page did not load, who can be opened and stays out of the unsearched list", async () => {
@@ -581,7 +590,7 @@ describe("ReviewVelocityEngine safety and UX fixes", () => {
 
     down = true;
     fireEvent.change(search, { target: { value: "nobody" } });
-    expect(await screen.findByText(/Couldn't search all customers: Synthetic outage/)).toBeInTheDocument();
+    expect(await screen.findByText("All customers could not be loaded: Synthetic outage.")).toBeInTheDocument();
     expect(screen.queryByText("No customers match your filters")).not.toBeInTheDocument();
   });
 

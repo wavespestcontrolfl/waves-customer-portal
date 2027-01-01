@@ -53,6 +53,13 @@ async function countRestorations(conn, visitId) {
   return Number(row && row.n) || 0;
 }
 
+/** countRestorations of several visits in one read: Map<id, count>. */
+async function restorationCounts(conn, visitIds) {
+  const rows = await conn('job_status_history').whereIn('job_id', visitIds).where({ from_status: 'cancelled' }).whereNot('to_status', 'cancelled')
+    .groupBy('job_id').select('job_id').count({ n: '*' });
+  return new Map(visitIds.map((id) => [String(id), Number(rows.find((row) => String(row.job_id) === String(id))?.n) || 0]));
+}
+
 /**
  * @param {Function} conn  A knex instance or transaction. On a transaction the share lock lasts until it ends; on the
  *   plain pool it is only a point-in-time check (use that for pre-checks, never as the guard of a write).
@@ -94,4 +101,4 @@ async function assertBundleLease(conn, fence, fail) {
 
 const isCancelFence = (err) => Boolean(err) && err.code === 'CANCEL_FENCE';
 
-module.exports = { CancelFenceError, assertCancelGeneration, countRestorations, isCancelFence };
+module.exports = { CancelFenceError, assertCancelGeneration, countRestorations, restorationCounts, isCancelFence };

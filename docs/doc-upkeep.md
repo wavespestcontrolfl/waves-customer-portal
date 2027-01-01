@@ -49,8 +49,8 @@ Run `node scripts/doc-audit.js area`. It names this week's area and lists its do
 ## Monday: the score
 
 1. Run `node scripts/doc-audit.js score`.
-2. Count the comments of the last 7 days on issue #11888 that start with `Outdated:`, and those that start with `Mistake:`, by kind.
-3. Tell Adam in at most four short sentences: the three numbers with last week's, the most common kind of mistake, what caused any new outdated case, and whether he needs to do anything. The target for each is zero.
+2. Run `node scripts/mistake-score.js`: how often he corrected an agent, by kind, against the goal. Count the comments of the last 7 days on issue #11888 that start with `Outdated:` yourself.
+3. Tell Adam in at most four short sentences, his corrections and the goal first: the three numbers with last week's, the most common kind of mistake, what caused any new outdated case, and whether he needs to do anything. The target for each is zero.
 4. Say that the mistakes are "at least" that many: a chat logs its own, and chats without this repository log none. Never call a lower number an improvement by itself.
 
 It changes nothing and opens no PR.

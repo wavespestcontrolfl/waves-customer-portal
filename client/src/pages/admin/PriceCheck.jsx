@@ -9,7 +9,7 @@ import PricingRow from "../../components/admin/PricingRow";
 import { day } from "../../components/dashboard/slide-parts";
 import { adminFetch } from "../../lib/adminFetch";
 import { plural } from "./margin-heads";
-import { costOfHigherPrices, nameOf, openedAndLost, wins } from "./price-check-heads";
+import { costOfHigherPrices, openedAndLost, wins } from "./price-check-heads";
 import { requestReason } from "../../lib/requestReason";
 
 const SHOWN = 5;
@@ -34,7 +34,7 @@ function Numbers({ of: { price, usual, dearer, marginPct, targetPrice, openedALo
       {price != null && <Line name="Middle price" value={priced(price, per)} />}
       {usual.of > 0 && <Line name="Won at the middle price or less" from={from(usual)} value={wins(usual)} />}
       {dearer.of > 0 && <Line name="Won at higher prices" from={from(dearer)} value={wins(dearer)} />}
-      <Line name="Margin" from="Buyer, before office bills" value={marginPct == null ? "Too few visits" : `${Math.round(marginPct)}%`} />
+      <Line name="Contribution margin" from="Buyer" value={marginPct == null ? "Low volume" : `${Math.round(marginPct)}%`} />
       {targetPrice != null && <Line name={`Price for a ${targetPct}% margin`} value={priced(targetPrice, per)} />}
       {openedALot > 0 && <Line name="Lost after 5 or more opens" value={openedALot} />}
       {neverOpened > 0 && <Line name="Never opened, not counted" value={neverOpened} />}
@@ -54,7 +54,7 @@ function Row({ name, of, per, children }) {
 function Service({ service, targetPct }) {
   const { per, sizes } = service;
   return (
-    <Row name={nameOf(service)} of={service} per={per}>
+    <Row name={service.name} of={service} per={per}>
       <div className="space-y-3 pb-4">
         <Numbers of={service} per={per} targetPct={targetPct} />
         <div className="pl-4">{sizes.map((size) => <Row key={size.key} name={size.name} of={size} per={per}><div className="pb-3"><Numbers of={size} per={per} targetPct={targetPct} /></div></Row>)}</div>

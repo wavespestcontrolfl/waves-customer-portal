@@ -51,6 +51,8 @@ const KINDS = {
   customer_duplicate: () => require('./duplicate-alert-buttons').buttonHandler,
   // Owner 2027-01-01 (automatic paychecks): Hold on the notice the day before pay goes out. It only stops money.
   payroll_auto_hold: () => require('./payroll-auto-pay').buttonHandler,
+  // Owner 2027-01-01 (returns the portal files itself): Hold, and Try again, which only brings a new notice.
+  payroll_efile: () => require('./payroll-efile').buttonHandler,
 };
 
 // Close-only buttons an emitter puts on its row: Handled on a customer's texts, Called back on a call-back

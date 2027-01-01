@@ -1,22 +1,12 @@
 // admin-ui-standard: v1
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
-import {
-  Bell,
-  Link2,
-  Mail,
-  MessageSquare,
-  PenLine,
-  RotateCcw,
-  X,
-  XCircle,
-} from "lucide-react";
+import { Link2 } from "lucide-react";
 import {
   ActionFeedback,
   Badge,
   Button,
   Card,
-  CardBody,
   Dialog,
   DialogBody,
   DialogFooter,
@@ -24,7 +14,7 @@ import {
   DialogTitle,
   Field,
   Input,
-  SearchInput,
+  Select,
   Table,
   TBody,
   TD,
@@ -32,13 +22,15 @@ import {
   THead,
   TR,
   UiSurface,
-  cn,
 } from "../../components/ui";
+import MobileListFilters from "../../components/admin/MobileListFilters";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import { adminFetch as rawAdminFetch } from "../../lib/adminFetch";
 import { thirdPartyRoleLabel } from "./contractSendFields";
 import { requestReason } from "../../lib/requestReason";
 
+// Open is what the page shows until another status is picked, here or in the address (?status=).
+const DEFAULT_STATUS = "open";
 const STATUS_TABS = [
   { key: "open", label: "Open" },
   { key: "viewed", label: "Viewed" },
@@ -47,6 +39,8 @@ const STATUS_TABS = [
   { key: "cancelled", label: "Cancelled" },
   { key: "all", label: "All" },
 ];
+
+const statusFrom = (requested) => (STATUS_TABS.some((tab) => tab.key === requested) ? requested : DEFAULT_STATUS);
 
 const PAGE_SIZE = 100;
 
@@ -58,17 +52,14 @@ function api(path, options = {}) {
   });
 }
 
-function fmtDate(value) {
+const DATE_ONLY = { month: "short", day: "numeric" };
+const DATE_TIME = { ...DATE_ONLY, hour: "numeric", minute: "2-digit" };
+
+function fmtDate(value, parts = DATE_TIME) {
   if (!value) return "—";
   const date = new Date(value);
   if (Number.isNaN(date.getTime())) return "—";
-  return date.toLocaleString([], {
-    month: "short",
-    day: "numeric",
-    hour: "numeric",
-    minute: "2-digit",
-    timeZone: "America/New_York",
-  });
+  return date.toLocaleString([], { ...parts, timeZone: "America/New_York" });
 }
 
 function customerName(request) {
@@ -136,6 +127,43 @@ function RequestRecipientCell({ request }) {
   );
 }
 
+// What was sent, in words. A channel nothing went out on is left out.
+function sentFacts({ emailSent, smsSent, remindersSent }) {
+  return [
+    emailSent && `${emailSent} ${Number(emailSent) === 1 ? "email" : "emails"} sent`,
+    smsSent && `${smsSent} SMS sent`,
+    remindersSent && `${remindersSent} ${Number(remindersSent) === 1 ? "reminder" : "reminders"} sent`,
+  ].filter(Boolean);
+}
+
+function RequestDocumentCell({ request }) {
+  const facts = [
+    request.shareTokenExpiresAt && `Expires ${fmtDate(request.shareTokenExpiresAt)}`,
+    request.createdAt && `Created ${fmtDate(request.createdAt, DATE_ONLY)}`,
+    ...sentFacts(request.deliverySummary || {}),
+  ].filter(Boolean);
+  return (
+    <div className="min-w-0 break-words">
+      <div className="font-medium text-zinc-900">{request.title || "Document request"}</div>
+      <div className="u-nums flex flex-wrap gap-x-3 text-ink-secondary">
+        {facts.map((fact) => <span key={fact}>{fact}</span>)}
+      </div>
+    </div>
+  );
+}
+
+function RequestStatusCell({ request }) {
+  const status = request.requestStatus || request.status;
+  const failures = request.deliverySummary?.deliveryFailures;
+  return (
+    <div className="flex flex-wrap gap-x-3">
+      <Badge tone={statusTone(status)}>{statusLabel(status)}</Badge>
+      {failures ? <Badge tone="alert">Failed {failures}</Badge> : null}
+      <CountersignBadge request={request} />
+    </div>
+  );
+}
+
 function RequestRowActions({ request, acting, thirdPartyEnabled, onDelivery, onReissue, onCancel, onCountersign, onError }) {
   const isThirdParty = request?.recipientType === "third_party";
   const isLegacyUnverified = request?.recipientType === "legacy_unverified";
@@ -147,30 +175,25 @@ function RequestRowActions({ request, acting, thirdPartyEnabled, onDelivery, onR
         <>
           {allowDelivery && (
             <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "email")}>
-              <Mail size={13} className="mr-1" />
               Email
             </Button>
           )}
           {!isNonCustomer && (
-            <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "sms")}>
-              <MessageSquare size={13} className="mr-1" />
+            <Button size="sm" variant="row" disabled={acting} onClick={() => onDelivery(request, "sms")}>
               SMS
             </Button>
           )}
           {allowDelivery && (
-            <Button size="sm" variant="primary" disabled={acting} onClick={() => onDelivery(request, "email", "reminder")}>
-              <Bell size={13} className="mr-1" />
+            <Button size="sm" variant="row" disabled={acting} onClick={() => onDelivery(request, "email", "reminder")}>
               Remind
             </Button>
           )}
           {allowDelivery && (
-            <Button size="sm" variant="primary" disabled={acting} onClick={() => onReissue(request)} title="Creates a replacement link and invalidates any earlier link">
-              <RotateCcw size={13} className="mr-1" />
+            <Button size="sm" variant="row" disabled={acting} onClick={() => onReissue(request)} title="Creates a replacement link and invalidates any earlier link">
               New link
             </Button>
           )}
           <Button size="sm" variant="ghost" disabled={acting} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onCancel(request); }}>
-            <XCircle size={13} className="mr-1" />
             Cancel
           </Button>
         </>
@@ -182,8 +205,8 @@ function RequestRowActions({ request, acting, thirdPartyEnabled, onDelivery, onR
 }
 
 function CountersignBadge({ request }) {
-  if (request.countersignedAt) return <Badge tone="strong" className="ml-1">Countersigned</Badge>;
-  if (canCountersign(request)) return <Badge tone="alert" className="ml-1">Needs countersignature</Badge>;
+  if (request.countersignedAt) return <Badge tone="strong">Countersigned</Badge>;
+  if (canCountersign(request)) return <Badge tone="alert">Needs countersignature</Badge>;
   return null;
 }
 
@@ -204,7 +227,7 @@ function SignedPdfButton({ request, disabled, onError }) {
     }
   };
   return (
-    <Button size="sm" variant="primary" disabled={disabled} onClick={openPdf}>
+    <Button size="sm" variant={canCountersign(request) ? "row" : "primary"} disabled={disabled} onClick={openPdf}>
       Signed PDF
     </Button>
   );
@@ -232,11 +255,54 @@ function RequestsPager({ meta, shown, loading, onPage }) {
   );
 }
 
+// The rows with their pager. A list that never loaded shows nothing here: the red line above it speaks.
+function RequestList({ rows, meta, loading, loadError, quiet, onPage, actions }) {
+  if (loadError && rows.length === 0) return null;
+  return (
+    <Card className="overflow-hidden">
+      <div className="overflow-x-auto">
+        <Table layout="records">
+          <THead>
+            <TR>
+              <TH>Customer</TH>
+              <TH>Document</TH>
+              <TH>Status</TH>
+              <TH><span className="sr-only">Actions</span></TH>
+            </TR>
+          </THead>
+          <TBody>
+            {rows.map((request) => (
+              <TR key={request.id}>
+                <TD><RequestRecipientCell request={request} /></TD>
+                <TD><RequestDocumentCell request={request} /></TD>
+                <TD><RequestStatusCell request={request} /></TD>
+                <TD>
+                  <RequestRowActions request={request} {...actions} />
+                </TD>
+              </TR>
+            ))}
+          </TBody>
+        </Table>
+      </div>
+      {!loading && !loadError && !quiet && rows.length === 0 && (
+        <div className="px-4 py-10 text-center text-ui-body text-ink-secondary">
+          No document requests match this view.
+        </div>
+      )}
+      {loading && (
+        <div className="px-4 py-10 text-center text-ui-body text-ink-secondary">
+          Loading document requests...
+        </div>
+      )}
+      <RequestsPager meta={meta} shown={rows.length} loading={loading} onPage={onPage} />
+    </Card>
+  );
+}
+
 function CountersignButton({ request, disabled, onClick }) {
   if (!canCountersign(request)) return null;
   return (
     <Button size="sm" variant="primary" disabled={disabled} onClick={(event) => { event.currentTarget.focus({ preventScroll: true }); onClick(request); }}>
-      <PenLine size={13} className="mr-1" />
       Countersign
     </Button>
   );
@@ -257,7 +323,7 @@ function CountersignDialog({ request, onClose, onConfirm }) {
   const close = () => { if (!pending) onClose(); };
   return (
     <Dialog open={Boolean(request)} onClose={close} size="sm">
-      <DialogHeader><DialogTitle>Countersign agreement</DialogTitle></DialogHeader>
+      <DialogHeader onClose={close}><DialogTitle>Countersign agreement</DialogTitle></DialogHeader>
       <DialogBody>
         <p>
           Countersign {request?.title || "this agreement"} for {customerName(request)} as the certified operator on
@@ -300,12 +366,10 @@ export default function DocumentRequestsPage() {
   const [searchParams, setSearchParams] = useSearchParams();
   const requestedStatus = searchParams.get("status");
   const [page, setPage] = useState(1);
-  const [status, setStatus] = useState(() => (
-    STATUS_TABS.some((tab) => tab.key === requestedStatus) ? requestedStatus : "open"
-  ));
+  const [status, setStatus] = useState(() => statusFrom(requestedStatus));
 
   useEffect(() => {
-    setStatus(STATUS_TABS.some((tab) => tab.key === requestedStatus) ? requestedStatus : "open");
+    setStatus(statusFrom(requestedStatus));
     setPage(1);
   }, [requestedStatus]);
 
@@ -322,6 +386,7 @@ export default function DocumentRequestsPage() {
 
   const [search, setSearch] = useState("");
   const [requests, setRequests] = useState([]);
+  const [shownQuery, setShownQuery] = useState("");
   const [thirdPartyEnabled, setThirdPartyEnabled] = useState(false);
   const [meta, setMeta] = useState({ page: 1, total: 0, totalPages: 1 });
   const [loading, setLoading] = useState(false);
@@ -339,7 +404,7 @@ export default function DocumentRequestsPage() {
     return params.toString();
   }, [status, search, page]);
 
-  const loadRequests = useCallback(async ({ background = false } = {}) => {
+  const loadRequests = useCallback(async ({ background } = {}) => {
     if (background && listPendingRef.current === listRequestRef.current) return;
     const request = ++listRequestRef.current;
     listPendingRef.current = request;
@@ -357,6 +422,7 @@ export default function DocumentRequestsPage() {
         return;
       }
       setRequests(data.requests || []);
+      setShownQuery(query);
       setThirdPartyEnabled(Boolean(data.thirdPartyEnabled));
       setMeta({ page, total: Number(data.total) || 0, totalPages });
       setLoadError("");
@@ -470,52 +536,25 @@ export default function DocumentRequestsPage() {
     }
   };
 
+  // A failed read never leaves another status's or search's rows under this one.
+  const rows = loadError && shownQuery !== query ? [] : requests;
+
   return (
     <UiSurface density="comfortable" className="mx-auto min-w-0 max-w-[1500px] text-ui-body">
-      <div className="mb-3 space-y-2.5">
-        <div className="relative min-w-0">
-          <SearchInput
-            className="[&_input]:!pr-12 [&_input::-webkit-search-cancel-button]:hidden"
-            value={search}
-            onChange={(event) => { setSearch(event.target.value); setPage(1); }}
-            aria-label="Search requests"
-          />
-          {search && (
-            <Button
-              type="button"
-              variant="ghost"
-              size="sm"
-              aria-label="Clear"
-              onClick={() => { setSearch(""); setPage(1); }}
-              className="absolute right-0 top-1/2 min-h-11 min-w-11 -translate-y-1/2 px-2 text-ink-secondary hover:text-zinc-900"
-            >
-              <X size={16} />
-            </Button>
-          )}
-        </div>
-
-        <nav aria-label="Request status" className="u-scroll-strip flex gap-1.5 overflow-x-auto pb-0.5">
-          {STATUS_TABS.map(({ key, label }) => {
-            const active = key === status;
-            return (
-              <button
-                key={key}
-                type="button"
-                aria-current={active ? "page" : undefined}
-                onClick={() => selectStatus(key)}
-                className={cn(
-                  "inline-flex min-h-[44px] shrink-0 items-center rounded-sm border-hairline px-3.5 text-ui-body font-medium u-focus-ring",
-                  active
-                    ? "border-[var(--waves-ice-border,#b8e3fa)] bg-[var(--waves-ice,#e3f5fd)] font-semibold text-[var(--waves-ocean,#065a8c)]"
-                    : "border-zinc-200 bg-white text-ink-secondary hover:bg-zinc-50 hover:text-zinc-900",
-                )}
-              >
-                {label}
-              </button>
-            );
-          })}
-        </nav>
-      </div>
+      <MobileListFilters
+        className="mb-3"
+        searchLabel="Search requests"
+        search={search}
+        onSearchChange={(value) => { setSearch(value); setPage(1); }}
+        activeFilterCount={status === DEFAULT_STATUS ? 0 : 1}
+        onClearFilters={() => selectStatus(DEFAULT_STATUS)}
+      >
+        <Field label="Status">
+          <Select value={status} onChange={(event) => selectStatus(event.target.value)}>
+            {STATUS_TABS.map(({ key, label }) => <option key={key} value={key}>{label}</option>)}
+          </Select>
+        </Field>
+      </MobileListFilters>
 
       {loadError && (
         <ActionFeedback error onRetry={() => loadRequests()} className="mb-3">{loadError}</ActionFeedback>
@@ -539,94 +578,26 @@ export default function DocumentRequestsPage() {
         </div>
       )}
 
-      <Card>
-        <CardBody className="p-0">
-          <div className="overflow-x-auto">
-            <Table layout="records">
-              <THead>
-                <TR>
-                  <TH>Status</TH>
-                  <TH>Document</TH>
-                  <TH>Customer</TH>
-                  <TH>Created</TH>
-                  <TH>Expires</TH>
-                  <TH>Delivery</TH>
-                  <TH>Actions</TH>
-                </TR>
-              </THead>
-              <TBody>
-                {requests.map((request) => {
-                  const delivery = request.deliverySummary || {};
-                  const acting = Boolean(actionKey);
-                  return (
-                    <TR key={request.id}>
-                      <TD data-label="Status">
-                        <Badge tone={statusTone(request.requestStatus || request.status)}>
-                          {statusLabel(request.requestStatus || request.status)}
-                        </Badge>
-                        {delivery.deliveryFailures ? (
-                          <Badge tone="alert" className="ml-1">Failed</Badge>
-                        ) : null}
-                        <CountersignBadge request={request} />
-                      </TD>
-                      <TD data-label="Document">
-                        <div className="min-w-0 break-words text-ui-body font-medium text-zinc-900">
-                          {request.title || "Document request"}
-                        </div>
-                      </TD>
-                      <TD data-label="Customer">
-                        <RequestRecipientCell request={request} />
-                      </TD>
-                      <TD data-label="Created" className="u-nums">{fmtDate(request.createdAt)}</TD>
-                      <TD data-label="Expires" className="u-nums">{fmtDate(request.shareTokenExpiresAt)}</TD>
-                      <TD data-label="Delivery">
-                        <div className="flex flex-wrap gap-1">
-                          <Badge tone={delivery.emailSent ? "strong" : "neutral"}>Email {delivery.emailSent || 0}</Badge>
-                          {(!request.recipientType || request.recipientType === "customer" || delivery.smsSent > 0) ? (
-                            <Badge tone={delivery.smsSent ? "strong" : "neutral"}>SMS {delivery.smsSent || 0}</Badge>
-                          ) : null}
-                          {delivery.remindersSent ? (
-                            <Badge tone="strong">Remind {delivery.remindersSent}</Badge>
-                          ) : null}
-                          {delivery.deliveryFailures ? (
-                            <Badge tone="alert">Failed {delivery.deliveryFailures}</Badge>
-                          ) : null}
-                        </div>
-                      </TD>
-                      <TD>
-                        <RequestRowActions
-                          request={request}
-                          acting={acting}
-                          thirdPartyEnabled={thirdPartyEnabled}
-                          onDelivery={runDeliveryAction}
-                          onReissue={reissueLink}
-                          onCancel={setCancelTarget}
-                          onCountersign={setCountersignTarget}
-                          onError={setError}
-                        />
-                      </TD>
-                    </TR>
-                  );
-                })}
-              </TBody>
-            </Table>
-          </div>
-          {!loading && !loadError && !error && requests.length === 0 && (
-            <div className="px-4 py-10 text-center text-ui-body text-ink-secondary">
-              No document requests match this view.
-            </div>
-          )}
-          {loading && (
-            <div className="px-4 py-10 text-center text-ui-body text-ink-secondary">
-              Loading document requests...
-            </div>
-          )}
-          <RequestsPager meta={meta} shown={requests.length} loading={loading} onPage={setPage} />
-        </CardBody>
-      </Card>
+      <RequestList
+        rows={rows}
+        meta={meta}
+        loading={loading}
+        loadError={loadError}
+        quiet={Boolean(error)}
+        onPage={setPage}
+        actions={{
+          acting: Boolean(actionKey),
+          thirdPartyEnabled,
+          onDelivery: runDeliveryAction,
+          onReissue: reissueLink,
+          onCancel: setCancelTarget,
+          onCountersign: setCountersignTarget,
+          onError: setError,
+        }}
+      />
 
       <Dialog open={Boolean(cancelTarget)} onClose={() => setCancelTarget(null)} size="sm">
-        <DialogHeader><DialogTitle>Cancel document request</DialogTitle></DialogHeader>
+        <DialogHeader onClose={() => setCancelTarget(null)}><DialogTitle>Cancel document request</DialogTitle></DialogHeader>
         <DialogBody>Cancel {cancelTarget?.title || "this document request"}?</DialogBody>
         <DialogFooter>
           <Button variant="ghost" onClick={() => setCancelTarget(null)}>Keep request</Button>

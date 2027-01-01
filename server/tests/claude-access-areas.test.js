@@ -163,6 +163,7 @@ const KEY_WITHOUT_A_ROW = {
   BOUNCIE_API_KEY: { on: 'bouncie' }, GOOGLE_AI_API_KEY: { on: 'ai' }, GOOGLE_ADDRESS_VALIDATION_API_KEY: { why: 'addresses, used inside other look-ups' }, GOOGLE_STATIC_MAPS_API_KEY: { why: 'map pictures' },
   VITE_GOOGLE_MAPS_API_KEY: { why: 'the map in the browser' }, OMEGA_INDEXER_API_KEY: { why: 'only sends, and each one costs money' }, GIPHY_API_KEY: { why: 'picks newsletter pictures' },
   TWITTER_BEARER_TOKEN: { why: 'X charges for each read' }, AMAZON_LWA_CLIENT_SECRET: { why: 'price search, no key yet' },
+  TAXBANDITS_CLIENT_SECRET: { why: 'files tax returns from the daily job; no look-up or action uses it' },
 };
 test('every service key the code reads has a switch or a reason it has none', () => {
   const fs = require('fs');

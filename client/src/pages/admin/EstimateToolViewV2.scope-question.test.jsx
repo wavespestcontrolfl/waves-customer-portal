@@ -147,7 +147,7 @@ const calcBodies = () => fetchMock.mock.calls
 
 async function lookUp() {
   render(<MemoryRouter><EstimateToolViewV2 initialAddress={ADDRESS} /></MemoryRouter>);
-  fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+  fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
   await screen.findByRole("region", { name: "Property lookup results" });
 }
 
@@ -177,7 +177,7 @@ describe("scope question", { timeout: 20000 }, () => {
       expect(screen.getByRole("button", { name })).toHaveAttribute("aria-pressed", "false");
     }
     pickPest();
-    const generate = screen.getByRole("button", { name: "Generate Estimate", exact: true });
+    const generate = screen.getByRole("button", { name: "Generate", exact: true });
     expect(generate).toBeDisabled();
     expect(generate).toHaveAttribute("title", QUESTION);
     fireEvent.click(generate);
@@ -195,7 +195,7 @@ describe("scope question", { timeout: 20000 }, () => {
     // Answered: nothing is waiting on staff, so the next-step line goes too.
     expect(screen.queryByText(OPEN_QUESTION_NEXT_STEP)).not.toBeInTheDocument();
     pickPest();
-    const generate = screen.getByRole("button", { name: "Generate Estimate", exact: true });
+    const generate = screen.getByRole("button", { name: "Generate", exact: true });
     expect(generate).toBeEnabled();
     fireEvent.click(generate);
     await waitFor(() => expect(calcBodies()).toHaveLength(1));
@@ -214,8 +214,8 @@ describe("scope question", { timeout: 20000 }, () => {
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
     expect(lookupBodies()[1].occupancy).toBe("building");
     pickPest();
-    await waitFor(() => expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeEnabled());
-    fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
+    await waitFor(() => expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeEnabled());
+    fireEvent.click(screen.getByRole("button", { name: "Generate", exact: true }));
     fireEvent.click(await screen.findByRole("button", { name: "Save" }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url, init]) => String(url).endsWith("/api/admin/estimates") && init?.method === "POST")).toBe(true));
     const [, init] = fetchMock.mock.calls.find(([url, i]) => String(url).endsWith("/api/admin/estimates") && i?.method === "POST");
@@ -234,7 +234,7 @@ describe("scope question", { timeout: 20000 }, () => {
     expect(screen.getByRole("button", { name: "Just their space" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "The whole building" })).toHaveAttribute("aria-pressed", "false");
     pickPest();
-    const generate = screen.getByRole("button", { name: "Generate Estimate", exact: true });
+    const generate = screen.getByRole("button", { name: "Generate", exact: true });
     expect(generate).toBeEnabled();
     fireEvent.click(generate);
     await waitFor(() => expect(calcBodies()).toHaveLength(1));
@@ -254,7 +254,7 @@ describe("scope question", { timeout: 20000 }, () => {
     });
     await lookUp();
     pickPest();
-    const generate = () => screen.getByRole("button", { name: "Generate Estimate", exact: true });
+    const generate = () => screen.getByRole("button", { name: "Generate", exact: true });
     fireEvent.click(screen.getByRole("button", { name: "Not this business" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
     expect(generate()).toBeDisabled();
@@ -269,7 +269,7 @@ describe("scope question", { timeout: 20000 }, () => {
     await lookUp();
     fireEvent.click(screen.getByRole("button", { name: "Just their space" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(3));
     expect(lookupBodies()[2].occupancy).toBe("suite");
   });
@@ -284,13 +284,13 @@ describe("scope question", { timeout: 20000 }, () => {
     expect(screen.getByRole("button", { name: "Just their space" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "The whole building" })).toHaveAttribute("aria-pressed", "false");
     pickPest();
-    expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeDisabled();
     fireEvent.click(screen.getByRole("button", { name: "Just their space" }));
-    await waitFor(() => expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeEnabled());
+    await waitFor(() => expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeEnabled());
     // Answered: the hint is gone and the staff answer is the one pressed.
     expect(screen.queryByText("Looks like one space of a shared building.")).not.toBeInTheDocument();
     expect(screen.getByRole("button", { name: "Just their space" })).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate", exact: true }));
     await waitFor(() => expect(calcBodies()).toHaveLength(1));
     expectNoPlacesData(calcBodies()[0]);
   });
@@ -317,24 +317,24 @@ describe("scope question", { timeout: 20000 }, () => {
     await lookUp();
     fireEvent.click(screen.getByRole("button", { name: "Just their space" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
-    await waitFor(() => expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1200));
-    fireEvent.change(screen.getByLabelText("Home Sq Ft"), { target: { value: "1350" } });
-    expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1350);
+    await waitFor(() => expect(screen.getByLabelText("Home sq ft")).toHaveValue(1200));
+    fireEvent.change(screen.getByLabelText("Home sq ft"), { target: { value: "1350" } });
+    expect(screen.getByLabelText("Home sq ft")).toHaveValue(1350);
     fireEvent.click(screen.getByRole("button", { name: "The whole building" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(3));
-    await waitFor(() => expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(9000));
+    await waitFor(() => expect(screen.getByLabelText("Home sq ft")).toHaveValue(9000));
   });
 
   it("rejecting the business after confirming it restores the base classification: the form is no longer commercial", async () => {
     await lookUp();
     fireEvent.click(screen.getByRole("button", { name: "Just their space" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
-    await waitFor(() => expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1200));
+    await waitFor(() => expect(screen.getByLabelText("Home sq ft")).toHaveValue(1200));
     fireEvent.click(screen.getByRole("button", { name: "Not this business" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(3));
     await waitFor(() => expect(screen.getByRole("button", { name: "Not this business" })).toHaveAttribute("aria-pressed", "true"));
     pickPest();
-    fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate", exact: true }));
     await waitFor(() => expect(calcBodies()).toHaveLength(1));
     const { profile } = calcBodies()[0];
     expect(profile.isCommercial).not.toBe(true);
@@ -345,11 +345,11 @@ describe("scope question", { timeout: 20000 }, () => {
     await lookUp();
     fireEvent.click(screen.getByRole("button", { name: "Just their space" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
-    await waitFor(() => expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1200));
-    fireEvent.change(screen.getByLabelText("Home Sq Ft"), { target: { value: "1350" } });
+    await waitFor(() => expect(screen.getByLabelText("Home sq ft")).toHaveValue(1200));
+    fireEvent.change(screen.getByLabelText("Home sq ft"), { target: { value: "1350" } });
     fireEvent.click(screen.getByRole("button", { name: "Just their space" }));
     expect(lookupBodies()).toHaveLength(2);
-    expect(screen.getByLabelText("Home Sq Ft")).toHaveValue(1350);
+    expect(screen.getByLabelText("Home sq ft")).toHaveValue(1350);
   });
 
   it("a profile that already carries a staff answer and nothing remembered (a reopened estimate) re-sends that answer on the next lookup", async () => {
@@ -357,7 +357,7 @@ describe("scope question", { timeout: 20000 }, () => {
     lookupReply = () => answeredProfile("suite");
     await lookUp();
     expect(lookupBodies()[0]).not.toHaveProperty("occupancy");
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
     expect(lookupBodies()[1].occupancy).toBe("suite");
   });
@@ -376,7 +376,7 @@ describe("scope question", { timeout: 20000 }, () => {
     });
     await lookUp();
     pickPest();
-    const generate = () => screen.getByRole("button", { name: "Generate Estimate", exact: true });
+    const generate = () => screen.getByRole("button", { name: "Generate", exact: true });
     expect(generate()).toBeEnabled();
     expect(screen.getByRole("button", { name: "Just their space" })).toHaveAttribute("aria-pressed", "true");
     fireEvent.click(screen.getByRole("button", { name: "The whole building" }));
@@ -406,11 +406,11 @@ describe("scope question", { timeout: 20000 }, () => {
     fireEvent.click(screen.getByRole("button", { name: "Just their space" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
     verdict = false;
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(3));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Scope question" })).not.toBeInTheDocument());
     pickPest();
-    expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeEnabled();
   });
 
   it("when the answered lookup comes back still unresolved (the business could not be re-checked), the question stays, no answer reads as chosen, and Generate stays disabled", async () => {
@@ -425,16 +425,16 @@ describe("scope question", { timeout: 20000 }, () => {
     expect(screen.getByRole("button", { name: "Just their space" })).toHaveAttribute("aria-pressed", "false");
     expect(screen.getByRole("button", { name: "The whole building" })).toHaveAttribute("aria-pressed", "false");
     pickPest();
-    expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeDisabled();
   });
 
-  it("Clear All forgets the answer: the same address typed again is asked again", async () => {
+  it("Clear all forgets the answer: the same address typed again is asked again", async () => {
     await lookUp();
     fireEvent.click(screen.getByRole("button", { name: "Just their space" }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(2));
-    fireEvent.click(screen.getByRole("button", { name: "Clear All" }));
+    fireEvent.click(screen.getByRole("button", { name: "Clear all" }));
     fireEvent.change(screen.getByLabelText("Service address"), { target: { value: ADDRESS } });
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(lookupBodies()).toHaveLength(3));
     expect(lookupBodies()[2]).not.toHaveProperty("occupancy");
     expect(await screen.findByText(QUESTION)).toBeInTheDocument();
@@ -449,14 +449,14 @@ describe("scope question", { timeout: 20000 }, () => {
     expect(prompt).toHaveTextContent(NOTICE);
     expect(screen.queryByRole("button", { name: "Just their space" })).not.toBeInTheDocument();
     pickPest();
-    const generate = screen.getByRole("button", { name: "Generate Estimate", exact: true });
+    const generate = screen.getByRole("button", { name: "Generate", exact: true });
     expect(generate).toBeDisabled();
     expect(generate).toHaveAttribute("title", NOTICE);
     // The fresh lookup runs the business check: the notice goes and pricing opens.
     lookupMeta = () => ({});
-    fireEvent.click(screen.getByRole("button", { name: "Property Lookup", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Property lookup", exact: true }));
     await waitFor(() => expect(screen.queryByRole("region", { name: "Scope question" })).not.toBeInTheDocument());
-    expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeEnabled();
   });
 
   it("the skipped-business-check marker on the profile alone (a reopened estimate has no lookup meta) also asks for a fresh lookup", async () => {
@@ -464,7 +464,7 @@ describe("scope question", { timeout: 20000 }, () => {
     await lookUp();
     expect(screen.getByRole("region", { name: "Scope question" })).toHaveTextContent("The business type changed. Run Property Lookup again before pricing.");
     pickPest();
-    expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeDisabled();
   });
 
   it("a server 409 COMMERCIAL_SCOPE_UNRESOLVED shows the same prompt and blocks the buttons", async () => {
@@ -477,11 +477,11 @@ describe("scope question", { timeout: 20000 }, () => {
     await lookUp();
     expect(screen.queryByRole("region", { name: "Scope question" })).not.toBeInTheDocument();
     pickPest();
-    fireEvent.click(screen.getByRole("button", { name: "Generate Estimate", exact: true }));
+    fireEvent.click(screen.getByRole("button", { name: "Generate", exact: true }));
     const prompt = await screen.findByRole("region", { name: "Scope question" });
     expect(prompt).toHaveTextContent(QUESTION);
     expect(screen.queryByRole("dialog", { name: "Confirmation" })).not.toBeInTheDocument();
-    expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeDisabled();
+    expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeDisabled();
   });
 
   it("a lookup with no business verdict (gate off) shows no prompt and leaves Generate enabled", async () => {
@@ -489,7 +489,7 @@ describe("scope question", { timeout: 20000 }, () => {
     await lookUp();
     expect(screen.queryByRole("region", { name: "Scope question" })).not.toBeInTheDocument();
     pickPest();
-    expect(screen.getByRole("button", { name: "Generate Estimate", exact: true })).toBeEnabled();
+    expect(screen.getByRole("button", { name: "Generate", exact: true })).toBeEnabled();
     expect(lookupBodies()[0]).not.toHaveProperty("occupancy");
   });
 });
