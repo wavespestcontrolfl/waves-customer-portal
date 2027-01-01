@@ -133,4 +133,4 @@ async function offeredServices(db) {
   return { names: names.filter((name) => !isAlwaysFreeServiceType(name) && !isConsultationServiceType(name)), headings };
 }
 
-module.exports = { KINDS, lineOf, madeOf, marginLines, offeredServices };
+module.exports = { KINDS, plain, lineOf, madeOf, marginLines, offeredServices };

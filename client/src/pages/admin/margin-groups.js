@@ -77,7 +77,8 @@ const ALWAYS = ["Lawn", "Mosquito", "Pest", "Termite bait stations", "Tree and s
 
 /** `rows` have visits, `groups` are the headings with theirs (the server names each, margin-rows.js), and `idle` is what nobody had. A service with one line is that line, under the name of the service. */
 export function marginRows(services) {
-  const byService = Map.groupBy(services.map(sameVisits), ({ of }) => of);
+  const byService = new Map(); // Map.groupBy needs iOS 17.4; the app runs on 17.2
+  for (const line of services.map(sameVisits)) byService.set(line.of, [...(byService.get(line.of) || []), line]);
   const all = [...byService].map(([name, lines]) => (lines.length === 1 ? { ...lines[0], name, single: true } : combined(name, lines))).map((row) => ({ ...row, label: labelOf(row) }));
   const rows = all.filter(({ made }) => made?.visits);
   const listed = all.filter(({ made, label }) => made?.visits || ALWAYS.includes(label));
