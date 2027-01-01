@@ -297,6 +297,8 @@ function trustedTreeShrubFootprintSqFt(trustedTurf = {}, propertyRecord = null) 
   if (!lookupDimensionIsTrustworthy(t, 'homeSqFt') || !lookupStoriesAreTrusted(t, propertyRecord)) return null;
   const stories = Math.max(1, Math.min(3, Number(t.stories) || 1));
   const perStory = (v) => Math.max(1, Math.round(Number(v) / stories));
+  const firstFloor = require('../services/pricing-engine/property-calculator').countyFirstFloorSqFt(t);
+  if (firstFloor) return firstFloor;
   if (Number(t.footprint) > 0) return Number(t.footprint);
   if (Number(t.footprintSqFt) > 0) return Number(t.footprintSqFt);
   if (Number(t.buildingSqFt) > 0) return Number(t.buildingSqFt);
@@ -2014,9 +2016,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       return null;
     })();
     const buildingSizeMeasured = realFootprintSqFt != null;
-    const splitFootprintSqFt = trustedTreeShrubFootprintSqFt(trustedTurf, trustedRecord);
-    const treeShrubFootprintSqFt = splitFootprintSqFt == null ? null
-      : (require('../services/pricing-engine/property-calculator').countyFirstFloorSqFt(trustedTurf) || splitFootprintSqFt);
+    const treeShrubFootprintSqFt = trustedTreeShrubFootprintSqFt(trustedTurf, trustedRecord);
     // No home size was posted (the 2,000 default is about to be substituted) and the server's own lookup measured a residential
     // home. Both fields are set here, never read from the body, and are read only by the services that size on the home's total
     // living area (flea, bed bug, rodent guarantee: resolveWholeHomeSize; the cockroach treatment prices on the ground-floor
@@ -2059,9 +2059,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       // commercial lawn/tree can estimate, but commercial mosquito reads this flag
       // and falls back to manual rather than auto-pricing a fabricated area.
       lotSizeMeasured,
-      stories: storiesNum,
-      // The first floor the county drew: the server's own cached lookup only, never the posted profile.
-      ...(!commercialDetected && trustedTurf.firstFloor ? { firstFloor: trustedTurf.firstFloor } : {}),
+      stories: storiesNum, firstFloor: trustedTurf.firstFloor, // the county's first floor: our own cached lookup only, never the posted profile
       ...(storiesUnknownAboveTable ? { storiesSource: 'default' } : {}),
       lotSqFt: lot,
       propertyType: commercialDetected ? 'commercial' : (propertyType || ep.propertyType || 'Single Family'),

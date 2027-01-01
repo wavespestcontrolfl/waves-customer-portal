@@ -282,7 +282,7 @@ function countyMeasurements(lookup) {
     features: trustedCountyFeatures(lookup),
     pestPhotoFacts: trustedCountyPestPhotoFacts(lookup),
     turf: trustedCountyTurf(lookup.enriched),
-    firstFloor: lookup.enriched?.firstFloor,
+    firstFloor: { ...lookup.enriched }.firstFloor,
   });
 }
 

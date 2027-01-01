@@ -663,7 +663,7 @@ async function loadEstimateSeed(database, customerId, scopeStreet) {
     bedAreaSource: cleanString(inputs.bedAreaSource),
     stories: positiveOrNull(inputs.stories),
     storiesSource: cleanString(inputs.storiesSource),
-    firstFloor: inputs.firstFloor || null,
+    firstFloor: inputs.firstFloor,
     // The Tree & Shrub open-parcel basis trusts a seeded footprint only as
     // far as the source estimate did (Codex #6398 security r19): a public
     // quote stamps treeShrubFootprintTrusted false on its body-controlled
