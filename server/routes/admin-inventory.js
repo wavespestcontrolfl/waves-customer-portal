@@ -981,7 +981,7 @@ function buildInventoryListQuery(params, isAdminRequest) {
   if (!isAdminRequest) query = query.where('tech_selectable', true).whereNull('archived_at');
   const words = String(search || '').split(/\s+/).filter(Boolean);
   for (const word of words) query = query.where(productMatchesWord(word, isAdminRequest));
-  if (params.listed === '1' && !words.length && stock !== 'generics') query = query.whereRaw(`(${LISTED_SQL} OR id = ?::uuid)`, [linkedId]);
+  if (params.listed === '1' && !words.length) query = query.whereRaw(`(${LISTED_SQL} OR id = ?::uuid OR ?::boolean)`, [linkedId, stock === 'generics']);
   if (category) query = query.where('category', category);
   // "Priced" is the card's rule (GET /stats): a reviewed price. A product
   // flagged for a price review lists under Needs Price, even while an older
