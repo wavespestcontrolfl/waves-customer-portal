@@ -52,6 +52,7 @@ const { createMcpRpc, createBodyErrorHandler } = require('../services/mcp-rpc');
 const ClaudeAccess = require('../services/claude-access');
 const { NOT_FOR_CLAUDE, areasFor, labelOf } = require('../services/claude-access-areas');
 const ClaudeChanges = require('../services/claude-changes');
+const ClaudeLookUp = require('../services/claude-look-up');
 
 const router = express.Router();
 // no-store, noindex, no-referrer on every outcome — middleware/no-store.js.
@@ -96,6 +97,7 @@ const MAY_CHANGE = [
   KEEP_NOTES,
 ].join(' ');
 const FULL_INSTRUCTIONS = [
+  'Never tell the owner a figure, a date or a fact about the business from memory, and never ask him for one before you looked: start with look_up. What the portal does not hold, save with report_missing_fact and say it is not there.',
   'Passwords, keys, card and bank numbers and signed links are removed from every answer; say so instead of asking for them.',
   'An area or connection the owner turned off in Settings > Access answers with code area_off: tell them which one, never look for a way around it.',
   'find_admin_reads and read_admin_data reach admin screens no other tool covers. On this key they open several hundred screens and an answer holds up to 200,000 characters, whatever their descriptions say.',
@@ -413,9 +415,12 @@ async function runRecorded(actor, name, run) {
 
 // Changes: the full key only, while the owner's "Make changes" switch is on.
 function changeTools(actor) {
-  if (!actor.full || !actor.canChange) return [];
-  return ClaudeChanges.toolsFor(actor).filter(({ name }) => !actor.only || actor.only.includes(name)).map(({ run, ...tool }) => ({ ...tool, execute: (args) => runRecorded(actor, tool.name, () => run(actor, args || {})) }));
+  return actor.canChange ? ClaudeChanges.toolsFor(actor).filter(({ name }) => !actor.only || actor.only.includes(name)) : [];
 }
+
+// What only the full key has: one search over every look-up, and the changes.
+const fullTools = (actor) => (actor.full ? [...ClaudeLookUp.TOOLS, ...changeTools(actor)] : [])
+  .map(({ run, ...tool }) => ({ ...tool, execute: (args) => runRecorded(actor, tool.name, () => run(actor, args || {})) }));
 
 // A listed tool the registry does not hold as a plain read is left out, so a
 // reclassified or removed tool fails closed instead of running as a write.
@@ -429,7 +434,7 @@ function toolsFor(actor) {
       inputSchema: action.definition.input_schema || { type: 'object', properties: {} },
       execute: (args) => runRecorded(actor, name, () => runRead(actor, name, args)),
     }];
-  }).concat(changeTools(actor));
+  }).concat(fullTools(actor));
 }
 
 async function actorFor(decoded, tech) {
