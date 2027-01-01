@@ -766,11 +766,11 @@ function v13ApplyAloneBlocks(selectedItems) {
 // `spotMonth` (1-12; a rounds visit's tank sheet): the weed and spot rows come from that month's window while every other row comes from
 // `monthName`'s (getProtocolWindowContext roundStep). Absent, one window, as always. `catchUp` (with spotMonth): the spring pre-emergent
 // catch-up row of the March window joins them (lawn-rounds-catchup.js).
-async function loadV13RowsForMonth(knex, trackKey, monthName, { includeBermudaRemoval = false, spotMonth = null, catchUp = false } = {}) {
+async function loadV13RowsForMonth(knex, trackKey, monthName, { includeBermudaRemoval = false, spotMonth = null, catchUp = false, reads } = {}) {
   if (featureGates.lawnV13Live?.() !== true) return new Map();
   const serviceDate = new Date(Date.UTC(2026, MONTH_ABBR.indexOf(monthName), 15, 16));
   const summary = summarizeProtocolContext(await getProtocolWindowContext(knex, {
-    serviceDate, grassTrack: trackKey, strict: true, planning: true, ...(includeBermudaRemoval ? { includeBermudaRemoval: true } : {}),
+    serviceDate, grassTrack: trackKey, strict: true, planning: true, reads, ...(includeBermudaRemoval ? { includeBermudaRemoval: true } : {}),
     ...(spotMonth ? { roundStep: roundsCatchUp.roundStepFields({ month: MONTH_ABBR.indexOf(monthName) + 1, spotMonth }, catchUp) } : {}),
   }));
   if (summary?.version !== LAWN_V13_VERSION) {

@@ -15,7 +15,7 @@ const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-of
 const jobCosting = require('./job-costing');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
-const { PLANNED_DRIVE_MINUTES, quotedProducts } = require('./planned-costs');
+const { PLANNED_DRIVE_MINUTES, pricedLawnProgram, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { readUsageRows } = require('./tech-scorecard-siteone-use');
 const { SNAPSHOT_PROGRAM_LB_PER_1000 } = require('./tree-shrub-completion-defaults');
@@ -146,9 +146,9 @@ function spotOf(catalog, month) {
 }
 
 /** The lawn plan visit by visit, each with its own products and minutes. */
-async function lawnYear(service, { db, catalog, year }) {
+async function lawnYear(service, { db, catalog, year, pricedProgram }) {
   const booked = lawnVisits(service.lawnFreq, year, service.booked);
-  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear: service.lawnFreq, sizes: HOME });
+  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear: service.lawnFreq, sizes: HOME, pricedProgram });
   if (!program) return null;
   const thousands = HOME.lawn / 1000;
   return booked.map((visit, i) => ({
@@ -213,8 +213,10 @@ async function plannedService(service, context) {
 async function readPlanned(db, now) {
   const products = [SNAPSHOT, CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
   const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
+  let program; // both lawn rows are priced from one read of the program
   const context = {
     db,
+    pricedProgram: () => (program ||= pricedLawnProgram(db)),
     year: Number(etDateString(now).slice(0, 4)),
     rate: await resolveConfiguredLaborRate(db, { preferPricingConfig: true }),
     usage: await readUsageRows(db),

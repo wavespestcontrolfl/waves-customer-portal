@@ -27,7 +27,7 @@ const { isAlwaysFreeServiceType, isConsultationServiceType } = require('./no-cos
 const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
-const { loadVisitRates } = require('./tech-cost-rates');
+const { loadCardBook, loadVisitRates } = require('./tech-cost-rates');
 const { syncedAdSpend } = require('./lead-attribution');
 const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
@@ -144,9 +144,10 @@ async function cardsByTechnician(db, technicianIds, today) {
   if (!featureGates.techCostRatesLive()) return new Map();
   const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
   const owner = await resolveOwnerTechnician(db);
-  const fallback = owner.id ? await loadVisitRates(db, owner.id, today) : null;
+  const book = await loadCardBook(db);
+  const fallback = owner.id ? await loadVisitRates(db, owner.id, today, book) : null;
   const cards = new Map();
-  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today)) || fallback);
+  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today, book)) || fallback);
   return cards;
 }
 

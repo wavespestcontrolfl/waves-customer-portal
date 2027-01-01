@@ -115,6 +115,21 @@ postgres('planned costs (live Postgres)', () => {
     expect(free).toEqual(['Jul']); // the scout visit
   });
 
+  it('reads the lawn program once for all its months, and each month as a month on its own reads it', async () => {
+    const engine = require('../services/waveguard-plan-engine');
+    const { LAWN_V13_ANY_GRASS_TRACK } = require('../services/lawn-program');
+    const reads = new Map();
+    for (const { month } of (await pricedLawnProgram(trx)).visits) {
+      const alone = await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month);
+      expect([...await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month, { reads })]).toEqual([...alone]);
+    }
+    const asked = [];
+    trx.on('query', ({ sql }) => asked.push(sql));
+    await pricedLawnProgram(trx);
+    expect(asked.filter((sql) => /from "lawn_protocol_products" as "lpp"/.test(sql))).toHaveLength(1);
+    expect(asked.filter((sql) => /from "lawn_protocols"/.test(sql))).toHaveLength(1);
+  });
+
   it('names a planned product with no price, or a price its rate cannot be turned into', async () => {
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
     expect(new Set(await missingIn())).toEqual(new Set([MICROS]));
