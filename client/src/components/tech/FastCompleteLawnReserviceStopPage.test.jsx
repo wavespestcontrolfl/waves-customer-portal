@@ -33,14 +33,14 @@ const LAWN_RE = { ...ROW, ...FREE, id: 'svc-lr', serviceType: 'Lawn Re-Service',
 const TREE = { ...ROW, ...BILLED, id: 'svc-ts', serviceType: 'Tree & Shrub Program', typedType: 'tree_shrub' };
 const PEST = { ...ROW, id: 'svc-pest', serviceType: 'Quarterly Pest Control', reportFlow: true, traceEligible: true, lat: 27.4, lng: -82.5 };
 const PEST_RE = { ...PEST, ...FREE, serviceType: 'Pest Control Re-Service' };
-const TAURUS = { id: 'taurus', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' };
+const TAURUS = { id: 'taurus', name: 'Navigator SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' };
 const NOTE = 'Ghost ants by the kitchen, sprayed around the outside.';
 
 function makeRequest({ pestVisit = {}, pestContext = {}, lawnContext = {}, asks = { items: [] }, capture } = {}) {
   const calls = [];
   const replies = [
     ['svc-pest/pest-recap/context', () => ({
-      ok: true, eligible: true, reportFlow: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, year: 2026 }, products: [TAURUS],
+      ok: true, eligible: true, reportFlow: true, taurusYearly: { count: 0, high: 0, low: 0, eligible: true, eligibleHigh: true, year: 2026 }, products: [TAURUS],
       service: { ...STOP, id: 'svc-pest', catalogServiceId: 'cat-1', serviceType: 'Quarterly Pest Control', serviceKey: 'pest_general_quarterly', ...pestVisit }, ...pestContext,
     })],
     ['svc-lr/lawn-reservice/fast-context', () => ({
