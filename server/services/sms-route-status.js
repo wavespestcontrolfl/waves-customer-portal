@@ -21,6 +21,7 @@
 // sms-eta-freshness re-derives it right before every send. A changed sentence refuses the send as stale; a
 // failed read refuses it as retryable. Wording about stops that is not a verbatim fact sentence refuses too.
 const logger = require('./logger');
+const { arrivalFactFor, arrivalChanged, currentArrival } = require('./sms-arrival-time');
 
 // ROUTE WORDING, structural (one rule, not a phrase list): a reply states the visit's place on the route when,
 // within one short span, it pairs
@@ -77,13 +78,15 @@ async function currentRouteStatus(dbh, scheduledServiceId) {
   const result = await peekStopsAhead(dbh, scheduledServiceId);
   const sentence = routeStatusSentence(result);
   if (!sentence || result.openStopsToday !== 1 || !result.stop?.technicianId) return null;
-  return { sentence, stop: result.stop, memberIds: result.memberIds || [] };
+  return { sentence, stop: result.stop, memberIds: result.memberIds || [], stopsAhead: result.stopsAhead };
 }
 
 // Drafting side: fail soft. Any read failure is no sentence (logged with the visit id only).
 async function routeStatusFactFor(dbh, scheduledServiceId) {
   try {
-    return await currentRouteStatus(dbh, scheduledServiceId);
+    const status = await currentRouteStatus(dbh, scheduledServiceId);
+    const arrival = status && await arrivalFactFor(dbh, status);
+    return arrival ? { ...status, arrival } : status;
   } catch (err) {
     logger.warn(`[sms-route-status] route status read failed for scheduled_service ${scheduledServiceId}: ${err.message}`);
     return null;
@@ -157,15 +160,21 @@ async function routeStatusBlockReason({ liveEtaSnapshot, outgoingBody, dbh }) {
   const quoted = entries.filter((e) => body.includes(fold(e.sentence)));
   const rest = withoutSentences(outgoingBody, quoted.map((e) => e.sentence));
   if (mentionsStopCount(rest)) return 'route_status_unbound';
-  for (const entry of quoted) {
+  // ARRIVAL TIME (sms-arrival-time.js): the same stop, and a time worked out again that is still near the one copied.
+  const timed = entries.filter((e) => e.arrival?.sentence && body.includes(fold(e.arrival.sentence)));
+  for (const entry of new Set([...quoted, ...timed])) {
     let now;
+    let arrival;
     try {
       now = await currentRouteStatus(dbh, entry.scheduledServiceId);
+      arrival = now && timed.includes(entry) ? await currentArrival(dbh, now) : null;
     } catch (err) {
       logger.warn(`[sms-route-status] send-time route status read failed for scheduled_service ${entry.scheduledServiceId}: ${err.message}; holding the send (retryable)`);
       return ROUTE_STATUS_RECHECK_FAILED;
     }
-    if (!sameStopAsDrafted(entry, now) || fold(now.sentence) !== fold(entry.sentence)) return 'route_status_changed';
+    if (!sameStopAsDrafted(entry, now) || (quoted.includes(entry) && fold(now.sentence) !== fold(entry.sentence))) return 'route_status_changed';
+    const moved = timed.includes(entry) && arrivalChanged(entry.arrival, arrival);
+    if (moved) return moved;
   }
   return null;
 }

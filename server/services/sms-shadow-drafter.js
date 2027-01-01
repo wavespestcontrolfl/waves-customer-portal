@@ -486,6 +486,8 @@ const CANCELLATIONS_LINE = '- CANCELLATIONS are never escalated as their own cat
 const PEST_REPORT_ELIGIBLE_OFFER_B1 = 'acknowledge what they\'re seeing, then offer the free re-service: when the facts carry a FREE RE-SERVICE OPENINGS section, note they are covered for a free re-service and offer 2–3 SPECIFIC times from THAT section (verbatim - they are the free re-service booking page\'s own openings, not OPEN TIMES; record EACH one you offer in offered_times exactly as in OPEN TIMES) so they can pick one (e.g., "You\'re covered for a free re-service. I have Tuesday, June 16 at 9:00 AM - 11:00 AM or 1:00 PM - 3:00 PM. Which works better?"), and do NOT ask where or how many; with no FREE RE-SERVICE OPENINGS section, note they are covered for a free re-service and ALSO ask in the same reply where they are seeing the activity and about how many (so the technician treats the right place). Say only what this message delivers or what the customer can do now — never say a link is being sent, on its way or coming, and never promise that a teammate or anyone will text or send a link or book it. Add {"type":"escalate","note":"send_reservice_link"} to intended_actions so staff handles the link; when you offered times, also add {"type":"escalate","note":"reservice_times: <the offered days and windows>"} so a person handles the slot they pick. Never add book_appointment for a re-service (no automatic booking).';
 // The MISSED VISIT bullets of the VISIT STATUS & OPEN LOOPS rules (GATE_SMS_PROMPT_B1 off). Neither variant orders a follow-up promise since the
 // 2026-11-25 DRAFT KINDS change: with nothing to offer the draft is an ABSTAIN that carries the escalation.
+// GATE_SMS_ARRIVAL_TIME (owner 2027-01-01): see sms-arrival-time.js.
+const ARRIVAL_TIME_CLAUSE = ' When TODAY\'s visit line carries ARRIVAL TIME and the customer asks when we will be there, how far out we are or whether we are still coming, answer with that one sentence, copied word for word, and give no other arrival time. It is the one arrival time you may give without a LIVE ETA. ROUTE STATUS may follow it.';
 const MISSED_VISIT_RULES = `- With MISSED VISIT, apologize in one plain sentence (no corporate hedging) and add {"type":"escalate","note":"needs_person"} to intended_actions — the office rebooks it. Never offer OPEN TIMES for the missed visit, and promise no reply, follow-up or timing. When the apology is all the facts let you say, return ABSTAIN instead.
 - With WINDOW PASSED or MISSED VISIT listed, a reply without that escalation is not accepted.
 `;
@@ -3759,7 +3761,7 @@ function buildLiveEtaSnapshot(context) {
   if (!Array.isArray(context?.routeStatusGroups)) return entries.length ? { entries } : null;
   const routeStatus = context.routeStatusGroups
     .filter((g) => g && g.scheduledServiceId != null && typeof g.sentence === 'string' && g.sentence)
-    .map((g) => ({ scheduledServiceId: g.scheduledServiceId, scheduledServiceIds: (g.scheduledServiceIds || []).filter((id) => id != null), sentence: g.sentence, ...(g.stop ? { stop: g.stop } : {}) }));
+    .map((g) => ({ scheduledServiceId: g.scheduledServiceId, scheduledServiceIds: (g.scheduledServiceIds || []).filter((id) => id != null), sentence: g.sentence, ...(g.stop ? { stop: g.stop } : {}), ...(g.arrival ? { arrival: g.arrival } : {}) }));
   return { entries, routeStatus };
 }
 
@@ -3839,6 +3841,8 @@ function validateLiveEtaMinutes({ reply: rawReply, factsBlock, liveEtaStopCount 
   // TODAY ROUTE STATUS (gap 4): a stop count only as a word-for-word copy of a ROUTE STATUS fact sentence.
   const routeViolation = require('./sms-route-status').routeStatusDraftViolation(reply, factsBlock);
   if (routeViolation) return liveEtaFail(routeViolation);
+  const arrivalViolation = require('./sms-arrival-time').arrivalDraftViolation(reply, factsBlock);
+  if (arrivalViolation) return liveEtaFail(arrivalViolation);
   const stateViolation = arrivalStateViolation(reply, factsBlock, techNames);
   if (stateViolation) return liveEtaFail(stateViolation);
   // Every LIVE ETA line, not only the first (audit P1): a customer with two distinct live stops has two
@@ -4912,6 +4916,7 @@ ${missedVisitRules}- Voice bans, on top of the house voice: never write "Good qu
   // TODAY ROUTE STATUS (gap 4) rides the same gate-on clause: the stop count sentence, copied word for word.
   const liveEtaClause = realAnswersOn
     ? ' State a number of minutes away ONLY when that visit’s line also carries a LIVE ETA fact, using that EXACT number — never compute, round, or invent one — and you may share its TRACKING LINK. When TODAY\'s visit line carries ROUTE STATUS, you may answer where the tech is or whether they are still coming today with that one sentence, copied word for word — it is a count of stops, never a time: add no time, no minutes and nothing about where the tech is, and say nothing else about stops.'
+      + (gateEnvValue('GATE_SMS_ARRIVAL_TIME') ? ARRIVAL_TIME_CLAUSE : '')
     : '';
   // Independent-review P1: these two bullets are v12-only (the PAYMENT
   // OPTIONS fact and status-aware payment-confirmation reading they depend
@@ -5892,6 +5897,8 @@ function buildFactsBlock(context, extras = {}) {
             if (gateEnvValue('GATE_SMS_REAL_ANSWERS') && typeof s.routeStatus === 'string' && s.routeStatus) {
               parts.push(`ROUTE STATUS (copy word for word): "${s.routeStatus}"`);
             }
+            // Worked out from the truck, our minutes for each service and the drives between (sms-arrival-time.js).
+            if (gateEnvValue('GATE_SMS_REAL_ANSWERS') && s.arrivalTime) parts.push(`ARRIVAL TIME (copy word for word): "${s.arrivalTime}"`);
           }
           return `- ${parts.join(', ')}`;
         })

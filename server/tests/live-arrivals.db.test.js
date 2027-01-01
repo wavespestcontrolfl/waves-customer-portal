@@ -14,6 +14,7 @@ maybeDescribe('live arrivals (live Postgres)', () => {
   let db;
   let trx;
   let loadLiveArrivals;
+  let arrivalMinuteOf;
   // 9:30 AM in Florida, on a day no other test books.
   const NOW = new Date('2031-01-15T14:30:00Z');
   const A = { lat: 27.52, lng: -82.45 };
@@ -23,7 +24,7 @@ maybeDescribe('live arrivals (live Postgres)', () => {
 
   beforeAll(async () => {
     db = require('../models/db');
-    ({ loadLiveArrivals } = require('../services/scheduling/live-arrivals'));
+    ({ loadLiveArrivals, arrivalMinuteOf } = require('../services/scheduling/live-arrivals'));
     trx = await db.transaction();
   });
   afterAll(async () => { await trx?.rollback(); await db?.destroy(); });
@@ -95,5 +96,45 @@ maybeDescribe('live arrivals (live Postgres)', () => {
     await card(visits[3], { arrival: '20310115120000000000' });
     const arrivals = await loadLiveArrivals({ conn: trx, now: NOW });
     expect(arrivals[tech.id].filter((stop) => stop.left).map((stop) => stop.job_id)).toEqual([visits[0].id]);
+  });
+
+  describe('the time a customer may be told (arrivalMinuteOf)', () => {
+    const ago = (minutes) => new Date(NOW.getTime() - minutes * 60000);
+    // One technician at a stop since `arrived`, with the customer's visit after it.
+    async function dayOf(name, first, truck) {
+      const tech = await add('technicians', { name });
+      const customers = [];
+      for (const last of ['First', 'Next']) customers.push(await add('customers', { first_name: 'Sample', last_name: last, phone: `+1555555${Math.floor(1000 + Math.random() * 9000)}`, address_line1: '1 Sample St', city: 'Bradenton', state: 'FL', zip: '34203' }));
+      if (truck) await trx('tech_status').insert({ tech_id: tech.id, status: 'idle', ...TRUCK, location_updated_at: truck });
+      await visit(tech, customers[0], '08:00', A, { route_order: 1, ...first });
+      const next = await visit(tech, customers[1], '09:00', B, { route_order: 2 });
+      return () => arrivalMinuteOf({ conn: trx, technicianId: tech.id, visitIds: [next.id], now: NOW });
+    }
+
+    it('is the end of the work where they are, at our minutes for that service, and the real drive from there', async () => {
+      const saved = process.env.GATE_SCHEDULING_CAPACITY;
+      process.env.GATE_SCHEDULING_CAPACITY = 'plan';
+      try {
+        const work = require('../services/route-reorder-window-fit').baseWorkDuration({ service_type: 'Quarterly Pest Control', is_recurring: true, window_start: '08:00', window_end: '09:00' });
+        expect(work).toBeLessThan(60);
+        const read = await dayOf('Sample Working', { service_type: 'Quarterly Pest Control', is_recurring: true, status: 'on_site', arrived_at: ago(10) });
+        expect(await read()).toBe(9 * 60 + 30 - 10 + work + driveMin(A, B));
+      } finally {
+        if (saved === undefined) delete process.env.GATE_SCHEDULING_CAPACITY; else process.env.GATE_SCHEDULING_CAPACITY = saved;
+      }
+    });
+
+    it('is not told when a job runs well over its time', async () => {
+      expect(await (await dayOf('Sample Over', { status: 'on_site', arrived_at: ago(70) }))()).toBe(9 * 60 + 30 + driveMin(A, B));
+      expect(await (await dayOf('Sample Long Over', { status: 'on_site', arrived_at: ago(90) }))()).toBeNull();
+    });
+
+    it('is not told before the day starts, or when nobody has seen the truck for 15 minutes', async () => {
+      expect(await (await dayOf('Sample Early', { status: 'confirmed' }, ago(1)))()).toBeNull();
+      const done = (minutes) => ({ status: 'completed', completed_at: ago(minutes) });
+      expect(await (await dayOf('Sample Lost', done(40), ago(20)))()).toBeNull();
+      expect(await (await dayOf('Sample Seen', done(40), ago(2)))()).toBe(9 * 60 + 30 + driveMin(TRUCK, B));
+      expect(await (await dayOf('Sample Just Done', done(5)))()).toBe(9 * 60 + 30 + driveMin(A, B));
+    });
   });
 });
