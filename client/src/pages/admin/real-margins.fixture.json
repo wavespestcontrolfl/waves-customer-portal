@@ -477,7 +477,7 @@
   "free": [
     {
       "key": "returns",
-      "name": "Free return visits",
+      "name": "Returns, cause unknown",
       "visits": 12,
       "billed": 0,
       "products": 30,
@@ -692,6 +692,7 @@
           "marginPct": 37.04
         }
       ],
+      "sampleLawn": 8545,
       "should": {
         "price": 90,
         "minutes": 36,
@@ -703,6 +704,7 @@
         "marginPct": 48.71
       },
       "made": {
+        "noGoal": 3,
         "visits": 20,
         "unbilled": 8,
         "noProducts": 0,

@@ -73,7 +73,7 @@ async function visitsAhead(db, { from, to, buyerRate, averages }) {
   });
 }
 
-const costOf = ({ buyer, products, other }) => buyer.labor + buyer.drive + products + other;
+const costOf = ({ buyer, products, other, fees }) => buyer.labor + buyer.drive + products + other + fees;
 
 /** Dollars taken off these visits, from the discounts saved on them and on the services booked inside them. */
 async function discountsByVisit(db, visitIds) {
