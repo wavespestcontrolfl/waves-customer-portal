@@ -1,0 +1,135 @@
+// One text for linked jobs the rain mover moved (services/rain-out-together.js, owner 2026-12-30: one text naming both). The real
+// mover, link rule, wording and held-text check against migrated PostgreSQL. Synthetic records, rolled back after every test.
+const SKIP = !process.env.DATABASE_URL;
+const postgres = SKIP ? describe.skip : describe;
+process.env.JWT_SECRET = process.env.JWT_SECRET || 'test-jwt-secret';
+jest.mock('../models/db', () => {
+  const db = (...args) => db.connection(...args);
+  db.raw = (...args) => db.connection.raw(...args);
+  db.transaction = (...args) => db.connection.transaction(...args);
+  Object.defineProperty(db, 'schema', { get: () => db.connection.schema });
+  Object.defineProperty(db, 'fn', { get: () => db.connection.fn });
+  return db;
+});
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
+const mockSend = jest.fn();
+jest.mock('../services/messaging/send-customer-message', () => ({ ...jest.requireActual('../services/messaging/send-customer-message'), sendCustomerMessage: (...args) => mockSend(...args) }));
+jest.mock('../services/weather-forecast', () => ({ ...jest.requireActual('../services/weather-forecast'), getDailyRainOutlook: async () => null, getHourlyRainOutlook: async () => null }));
+
+const { randomUUID } = require('node:crypto');
+const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
+
+jest.setTimeout(60000);
+
+postgres('linked jobs moved for rain get one text', () => {
+  const day = etDateString(addETDays(new Date(), 1));
+  const next = etDateString(addETDays(new Date(), 2));
+  const GATES = { GATE_LINKED_VISITS_TOGETHER: 'true', GATE_LINKED_JOBS_ONE_INVOICE: 'true', GATE_RAINOUT_MOVE_BANNER: 'true', GATE_MULTI_TECH_CONFIRM: 'true' };
+  const prior = Object.fromEntries(Object.keys(GATES).map((name) => [name, process.env[name]]));
+  let database; let trx; let tech; let home; let pest; let lawn;
+
+  beforeAll(() => {
+    if (!['localhost', '127.0.0.1'].includes(new URL(process.env.DATABASE_URL).hostname)) throw new Error('Use a disposable local or CI database');
+    database = require('knex')({ client: 'pg', connection: process.env.DATABASE_URL, pool: { min: 0, max: 4 } });
+  });
+  beforeEach(async () => {
+    Object.assign(process.env, GATES);
+    mockSend.mockReset().mockResolvedValue({ sent: true, providerMessageId: 'SMsynthetic', auditLogId: 1 });
+    trx = await database.transaction();
+    require('../models/db').connection = trx;
+    tech = randomUUID();
+    await trx('technicians').insert({ id: tech, name: 'Synthetic Staff', email: `${tech}@example.invalid`, role: 'technician', active: true, employment_status: 'active', field_dispatchable: true });
+    const id = randomUUID();
+    await trx('customers').insert({ id, first_name: 'Dana', last_name: 'Synthetic', email: `${id}@example.invalid`, phone: '+19415550124', city: 'Bradenton', zip: '34205' });
+    const [{ id: property }] = await trx('customer_properties').insert({ customer_id: id, address_line1: '12 Test Palm Ave', city: 'Bradenton', state: 'FL', zip: '34208', active: true, is_primary: true }).returning('id');
+    home = { customer_id: id, property_id: property };
+    pest = await visit('Pest Control', '08:00');
+    lawn = await visit('Lawn Care', '09:00');
+  });
+  afterEach(async () => {
+    await new Promise((resolve) => { setTimeout(resolve, 200); }); // work the mover leaves running
+    await trx.rollback();
+    for (const [name, value] of Object.entries(prior)) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+  });
+  afterAll(() => database.destroy());
+
+  async function visit(service, start) {
+    const end = `${String(Number(start.slice(0, 2)) + 1).padStart(2, '0')}:00`;
+    return (await trx('scheduled_services').insert({
+      ...home, technician_id: tech, scheduled_date: day, window_start: start, window_end: end, service_type: service, status: 'confirmed', estimated_duration_minutes: 60,
+    }).returning('id'))[0].id;
+  }
+  const batch = () => require('../services/rain-out-batch');
+  const at = (time) => parseETDateTime(`${day}T${time}`);
+  const commit = (time) => batch().commitBatchRainOut({
+    date: day, block: 'morning', batchKey: 'rain-synthetic', now: at(time),
+    moves: [[pest, '13:00', '14:00'], [lawn, '14:00', '15:00']].map(([serviceId, start, end]) => ({ serviceId, target: { date: next, window: { start, end }, technicianId: tech, sourceTechnicianId: tech } })),
+  });
+  const held = async () => (await trx('sms_log').where({ customer_id: home.customer_id, status: 'scheduled' }).orderBy('scheduled_for')).map((row) => ({ ...row, meta: row.metadata }));
+  const release = ({ meta }) => batch().replayDeferredBatchSms(meta, { now: at('10:00'), sendFn: mockSend });
+  const told = ({ meta }) => require('../services/rain-out-together').toldByFirst(meta, trx);
+
+  test('sent now: one text with both names and the first arrival', async () => {
+    const result = await commit('10:00');
+    expect(result).toMatchObject({ movedCount: 2, sentSmsCount: 1 });
+    expect(mockSend).toHaveBeenCalledTimes(1);
+    const [{ body, metadata }] = mockSend.mock.calls[0];
+    expect(body).toMatch(/Pest Control and Lawn Care/);
+    expect(body).toMatch(/first arrival 1:00 PM/);
+    expect(metadata.linked_scheduled_service_ids).toEqual([pest, lawn]);
+  });
+
+  test('held: at 7:30 the first names both, and the other stays unsent', async () => {
+    await commit('06:15');
+    expect(mockSend).not.toHaveBeenCalled();
+    const [first, other] = await held();
+    expect(await told(first)).toBeNull();
+    expect(await told(other)).toMatchObject({ eligible: false, retryable: true });
+    await release(first);
+    expect(mockSend.mock.calls[0][0].body).toMatch(/Pest Control and Lawn Care/);
+    await trx('sms_log').where({ id: first.id }).update({ status: 'sent' });
+    expect(await told(other)).toEqual({ eligible: false, reason: 'told-with-linked-job' });
+  });
+
+  test('held, and the second was cancelled before 7:30: the first names only itself', async () => {
+    await commit('06:15');
+    await trx('scheduled_services').where({ id: lawn }).update({ status: 'cancelled' });
+    await release((await held())[0]);
+    expect(mockSend.mock.calls[0][0].body).toMatch(/Pest Control/);
+    expect(mockSend.mock.calls[0][0].body).not.toMatch(/Lawn Care/);
+  });
+
+  test.each([
+    ['was moved again', async () => trx('scheduled_services').where({ id: pest }).update({ window_start: '16:00', window_end: '17:00' })],
+    ['could not be texted', async () => trx('sms_log').where({ status: 'scheduled' }).whereRaw("metadata->>'scheduled_service_id' = ?", [pest]).update({ status: 'failed' })],
+  ])('held, and the first %s: the other sends its own', async (_name, change) => {
+    await commit('06:15');
+    const [, other] = await held();
+    await change();
+    expect(await told(other)).toBeNull();
+    await release(other);
+    expect(mockSend.mock.calls[0][0].body).toMatch(/Lawn Care/);
+    expect(mockSend.mock.calls[0][0].body).not.toMatch(/Pest Control/);
+  });
+
+  test('the run died after the one text and before it was noted: a retry sends nothing', async () => {
+    let key;
+    mockSend.mockImplementation(async ({ body, metadata }) => {
+      key = metadata.notificationEventKey;
+      await trx('sms_log').insert({ customer_id: home.customer_id, direction: 'outbound', from_phone: '+19415550100', to_phone: '+19415550124', message_body: body, status: 'sent', metadata: JSON.stringify(metadata) });
+      return { sent: true, providerMessageId: 'SMsynthetic' };
+    });
+    await commit('10:00');
+    // Put both claims back to how they were while the text was leaving.
+    for (const [id, start, end] of [[pest, '13:00', '14:00'], [lawn, '14:00', '15:00']]) {
+      await trx('system_settings').where({ key: batch().stopClaimKey('rain-synthetic', id) }).update({ value: JSON.stringify({
+        state: 'moved', mode: 'moved', newDate: next, newWindow: { start, end }, sourceDate: day, reasonCode: 'weather_rain', notifyCustomer: true, noticeKey: key,
+        target: { date: next, window: { start, end } }, batchKey: 'rain-synthetic', serviceId: id, leaseToken: 'dead', leaseExpiresAt: at('10:00').toISOString(),
+      }) });
+    }
+    mockSend.mockClear();
+    const retry = await commit('10:30');
+    expect(retry.results.map((r) => [r.id, r.recovered])).toEqual([[pest, true], [lawn, true]]);
+    expect(mockSend).not.toHaveBeenCalled();
+  });
+});

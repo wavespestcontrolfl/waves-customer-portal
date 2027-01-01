@@ -268,4 +268,4 @@ async function planMoveAfterEdit(req, id, move) {
   };
 }
 
-module.exports = { stampOf, moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };
+module.exports = { stampOf, moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft, labelOf };
