@@ -107,7 +107,7 @@ export const SOS_PLAYBOOKS = Object.freeze([
     steps: [
       'Turn on hazards, place cone behind truck, and verify all tank valves are shut tight.',
       'Call 911 if there is an injury, tow needed, or blocked lane; photo plates and never admit fault.',
-      'Insurance card is in the glovebox. Call Adam at once, then tap Alert office so remaining stops get moved.',
+      'Insurance card is in the glovebox, and in the portal: Schedule, Truck, Insurance. Call Adam at once, then tap Alert office so remaining stops get moved.',
     ],
   },
 ]);
