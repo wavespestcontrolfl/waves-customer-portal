@@ -13,11 +13,9 @@ import { seriesScopeSaveNotice, showScheduleSaveNotice } from './ScheduleSaveNot
 // checkout sheet's totals reflect the change.
 
 import { useAdminDialogs } from '../../hooks/useAdminDialogs';
-import { Button, buttonStyles } from '../ui/Button';
-import { SwitchRow } from '../ui/FormParts';
+import { Button, Field, FormGrid, Input, Select, SwitchRow, Textarea } from '../ui';
 import { createPortal } from 'react-dom';
 import { useEffect, useId, useMemo, useRef, useState } from 'react';
-import { ChevronRight, Check } from 'lucide-react';
 import { apiErrorMessage } from './seriesMove';
 import AutoDispatchLockSwitch, { lockSaveFields, lockSeed } from './AutoDispatchLockSwitch';
 import { initialEditableServiceNotes, ScheduleAppointmentNoteField } from './ScheduleAppointmentNoteField';
@@ -38,19 +36,16 @@ function adminFetch(path, options = {}) {
   });
 }
 
-// Visit-cadence variants the tech can swap to at the door. These map to
-// serviceType strings the server already recognises (matches the pattern
-// used by estimate-converter + services-dropdown). Keeping the labels
-// short — the full marketing names live elsewhere.
+// The cadences a visit's name can carry. A label is saved in the name as it reads here.
 // "Monthly" is a visit cadence, never a billing term (owner ruling 2026-09-01:
 // never bill monthly). Visits stamped by the old "Billed Monthly" label still
 // match the monthly pattern; "Bi-Monthly" does not.
 const TIER_OPTIONS = [
-  { key: 'monthly',    label: 'Monthly',              subtitle: 'Monthly visits',       duration: 30, pattern: /^(?!.*bi[-\s]?monthly).*monthly/i },
-  { key: 'bimonthly',  label: 'Bi-Monthly',           subtitle: 'Every 2 months',       duration: 30, pattern: /bi[-\s]?monthly/i },
-  { key: 'quarterly',  label: 'Quarterly',            subtitle: '4 visits per year',    duration: 30, pattern: /quarterly/i },
-  { key: 'semiannual', label: 'Semiannual',           subtitle: '2 visits per year',    duration: 45, pattern: /semi[-\s]?annual/i },
-  { key: 'one_time',   label: 'One-Time Service',     subtitle: 'Single visit',         duration: 60, pattern: /(one[-\s]?time|single|initial)/i },
+  { key: 'monthly',    label: 'Monthly',          pattern: /^(?!.*bi[-\s]?monthly).*monthly/i },
+  { key: 'bimonthly',  label: 'Bi-Monthly',       detail: 'Every 2 months', pattern: /bi[-\s]?monthly/i },
+  { key: 'quarterly',  label: 'Quarterly',        pattern: /quarterly/i },
+  { key: 'semiannual', label: 'Semiannual',       pattern: /semi[-\s]?annual/i },
+  { key: 'one_time',   label: 'One-Time Service', pattern: /(one[-\s]?time|single|initial)/i },
 ];
 
 // A visit's repeat (scheduled_services.recurring_pattern) as the tier it is.
@@ -146,6 +141,65 @@ function useServiceEditClose(serviceId, savingRef, onClose) {
   return { close, dialog };
 }
 
+// A pick renames the visit and nothing else (see handleSave), so the heading says what it does not change.
+function VisitNameChoice({ tier, onChange }) {
+  const labelId = useId();
+  return (
+    <div>
+      <h3 id={labelId} className="m-0 text-14 font-semibold text-ink-primary">Visit name, not how often it repeats</h3>
+      <div role="group" aria-labelledby={labelId}>
+        {TIER_OPTIONS.map((opt) => (
+          <SwitchRow key={opt.key} label={opt.label} detail={opt.detail} checked={tier === opt.key} onChange={() => onChange(opt.key)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+// A price change always goes to one of these, so only turning one on does something.
+function PriceScopeChoice({ scope, onChange }) {
+  const labelId = useId();
+  return (
+    <div>
+      <h3 id={labelId} className="m-0 text-14 font-semibold text-ink-primary">Apply price change to</h3>
+      <div role="group" aria-labelledby={labelId}>
+        {PRICE_SCOPE_OPTIONS.map((opt) => (
+          <SwitchRow key={opt.key} label={opt.label} checked={scope === opt.key} onChange={() => onChange(opt.key)} />
+        ))}
+      </div>
+    </div>
+  );
+}
+
+const staffName = (tech) => tech.name || tech.fullName || `Tech #${tech.id}`;
+
+// Someone on the visit who is not in the list (an inactive technician) stays on it until another is picked.
+function StaffField({ service, technicians, value, onChange }) {
+  const assigned = service.technicianId;
+  const unlisted = assigned && !technicians.some((tech) => String(tech.id) === String(assigned));
+  const staff = unlisted ? [{ id: assigned, name: service.technicianName }, ...technicians] : technicians;
+  return (
+    <Field label="Staff">
+      <Select value={String(value || '')} onChange={(e) => onChange(staff.find((tech) => String(tech.id) === e.target.value)?.id || '')}>
+        <option value="">Unassigned</option>
+        {staff.map((tech) => <option key={tech.id} value={String(tech.id)}>{staffName(tech)}</option>)}
+      </Select>
+    </Field>
+  );
+}
+
+function SharedStopAsk({ saving, onAnswer }) {
+  return (
+    <div role="group" aria-label="This stop has more than one service" className="space-y-3 text-14 text-ink-primary">
+      <div className="font-medium">This stop has more than one service. Nothing was changed.</div>
+      <div className="grid grid-cols-2 gap-2">
+        <Button disabled={saving} onClick={() => onAnswer('together')}>Change the whole stop</Button>
+        <Button disabled={saving} onClick={() => onAnswer('separate')}>Separate this service</Button>
+      </div>
+    </div>
+  );
+}
+
 function MobileServiceEditModal({
   desktopVisible = false,
   service,
@@ -168,7 +222,6 @@ function MobileServiceEditModal({
   const savingRef = useRef(false);
   const [error, setError] = useState(null);
   const [sharedStopAsk, setSharedStopAsk] = useState(false);
-  const [showStaffPicker, setShowStaffPicker] = useState(false);
   // Auto-dispatch lock: recurring occurrences only. Sent with the save as the
   // box's value and the value it opened with; the server acts only on a flip.
   const autoDispatchLockedSeed = lockSeed(service);
@@ -187,7 +240,6 @@ function MobileServiceEditModal({
   const isBaseSeriesRow = !!(service?.isRecurring ?? service?.is_recurring);
   const [seriesSummary, setSeriesSummary] = useState(null);
   const [priceScope, setPriceScope] = useState('this_only');
-  const priceScopeLabelId = useId();
   useEffect(() => {
     if (!service?.id || !serviceHasSeries || !isBaseSeriesRow) return undefined;
     let cancelled = false;
@@ -204,21 +256,6 @@ function MobileServiceEditModal({
 
   const baseName = useMemo(() => baseServiceName(service?.serviceType), [service?.serviceType]);
   const headerTitle = service?.serviceType || 'Service';
-
-  // If tier changes, surface an updated default duration unless the tech
-  // has already hand-edited it. Keep price untouched — we don't know the
-  // customer-specific price for a different cadence without a lookup.
-  useEffect(() => {
-    const opt = TIER_OPTIONS.find((o) => o.key === tier);
-    if (opt) setDuration((prev) => prev ?? opt.duration);
-  }, [tier]);
-
-  const selectedTech = technicians.find((t) => String(t.id) === String(technicianId));
-  const selectedTechLabel = selectedTech
-    ? selectedTech.name || selectedTech.fullName || `Tech #${selectedTech.id}`
-    : technicianId
-    ? `Tech #${technicianId}`
-    : 'Unassigned';
 
   const initialSnapshot = useRef(makeInitialEditSnapshot(service, initialTier.current, autoDispatchLockedSeed));
 
@@ -322,236 +359,25 @@ function MobileServiceEditModal({
       action={<Button disabled={saving || Boolean(dialog)} onClick={() => handleSave()}>{saving ? 'Saving…' : 'Save'}</Button>}
       className={`z-[115] overflow-y-auto ${desktopVisible ? '' : 'md:hidden'}`}>
       {dialog}
-      <div className="mx-auto px-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))]" style={{ maxWidth: 560 }}>
-        {/* Tier list */}
-        <div
-          className="font-semibold text-inherit"
-          style={{ fontSize: 14, padding: '18px 0 8px' }}
-        >
-          {baseName.toUpperCase()}: CHOOSE ONE
-        </div>
-        <div className="visit-sheet-muted" style={{ fontSize: 14, padding: '0 0 12px' }}>
-          Changes the visit name only. Use Edit appointment to change how often visits repeat.
-        </div>
-        <div className="visit-sheet-panel mb-4 px-4">
-          {TIER_OPTIONS.map((opt) => {
-            const selected = tier === opt.key;
-            const priceLabel = selected && price !== '' && !isNaN(parseFloat(price))
-              ? `$${parseFloat(price).toFixed(2)}`
-              : 'Variable';
-            return (
-              <SwitchRow
-                key={opt.key}
-                label={opt.label}
-                detail={`${opt.duration} min · ${opt.subtitle} · ${priceLabel}`}
-                checked={selected}
-                onChange={() => setTier(opt.key)}
-              />
-            );
-          })}
-        </div>
-
-        {/* Price override */}
-        <div
-          className="visit-sheet-panel mb-3 flex items-center gap-3"
-          style={{ padding: '14px 16px', marginTop: 18 }}
-        >
-          <div
-            className="flex-1 text-inherit font-medium"
-            style={{ fontSize: 15 }}
-          >
-            Price
-          </div>
-          <div className="relative">
-            <span
-              className="absolute visit-sheet-muted"
-              style={{ left: 10, top: '50%', transform: 'translateY(-50%)', fontSize: 14 }}
-            >
-              $
-            </span>
-            <input
-              type="text"
-              inputMode="decimal"
-              value={price}
-              onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ''))}
-              placeholder="0.00"
-              className="u-nums text-right border-hairline border-[var(--sheet-border)] rounded-[10px] u-focus-ring"
-              style={{
-                width: 120,
-                padding: '8px 10px 8px 22px',
-                fontSize: 16,
-                background: 'var(--surface-primary, #FFFFFF)',
-              }}
-            />
-          </div>
-        </div>
-
-        {/* Price scope — series visits only, once the price changed */}
-        {priceScopeActive && (
-          <div>
-            <div
-              id={priceScopeLabelId}
-              className="font-semibold text-inherit"
-              style={{ fontSize: 14, padding: '18px 0 8px' }}
-            >
-              Apply price change to
-            </div>
-            <div className="visit-sheet-panel mb-4 px-4" role="group" aria-labelledby={priceScopeLabelId}>
-              {/* A price change always goes to one of these, so only turning one on does something. */}
-              {PRICE_SCOPE_OPTIONS.map((opt) => (
-                <SwitchRow key={opt.key} label={opt.label} checked={priceScope === opt.key} onChange={() => setPriceScope(opt.key)} />
-              ))}
-            </div>
-          </div>
-        )}
-
-        {/* Staff */}
-        <button
-          type="button"
-          onClick={() => setShowStaffPicker((v) => !v)}
-          className="w-full visit-sheet-panel mb-3 flex items-center gap-3 text-left active:bg-[var(--sheet-selected)] u-focus-ring"
-          style={{ padding: '14px 16px', ...(priceScopeActive ? { marginTop: 18 } : null) }}
-        >
-          <span
-            aria-hidden
-            style={{
-              width: 3,
-              alignSelf: 'stretch',
-              background: 'var(--sheet-accent)',
-              borderRadius: 2,
-            }}
-          />
-          <div
-            className="flex-1 text-inherit font-medium"
-            style={{ fontSize: 15 }}
-          >
-            Staff
-          </div>
-          <div
-            className="u-nums visit-sheet-muted truncate"
-            style={{ fontSize: 14, maxWidth: 180 }}
-          >
-            {selectedTechLabel}
-          </div>
-          <ChevronRight size={16} className="visit-sheet-muted shrink-0" />
-        </button>
-        {showStaffPicker && (
-          <div className="visit-sheet-panel mb-3">
-            <button
-              type="button"
-              onClick={() => { setTechnicianId(''); setShowStaffPicker(false); }}
-              className={
-                'w-full flex items-center justify-between text-left active:bg-[var(--sheet-selected)] ' +
-                (!technicianId ? 'text-inherit font-medium' : 'visit-sheet-muted')
-              }
-              style={{ padding: '12px 16px', fontSize: 14 }}
-            >
-              <span>Unassigned</span>
-              {!technicianId && <Check size={16} className="text-inherit" strokeWidth={2.5} />}
-            </button>
-            {technicians.map((t) => {
-              const active = String(t.id) === String(technicianId);
-              return (
-                <button
-                  key={t.id}
-                  type="button"
-                  onClick={() => { setTechnicianId(t.id); setShowStaffPicker(false); }}
-                  className={
-                    'w-full flex items-center justify-between text-left active:bg-[var(--sheet-selected)] border-t border-hairline border-[var(--sheet-border)]/60 ' +
-                    (active ? 'text-inherit font-medium' : 'visit-sheet-muted')
-                  }
-                  style={{ padding: '12px 16px', fontSize: 14 }}
-                >
-                  <span>{t.name || t.fullName || `Tech #${t.id}`}</span>
-                  {active && <Check size={16} className="text-inherit" strokeWidth={2.5} />}
-                </button>
-              );
-            })}
-          </div>
-        )}
-
-        {/* Duration */}
-        <div
-          className="visit-sheet-panel mb-3 flex items-center gap-3"
-          style={{ padding: '14px 16px' }}
-        >
-          <div
-            className="flex-1 text-inherit font-medium"
-            style={{ fontSize: 15 }}
-          >
-            Duration
-          </div>
-          <input
-            type="number"
-            inputMode="numeric"
-            min="0"
-            step="5"
-            value={duration}
-            onChange={(e) => setDuration(e.target.value)}
-            className="u-nums text-right border-hairline border-[var(--sheet-border)] rounded-[10px] u-focus-ring"
-            style={{
-              width: 80,
-              padding: '8px 10px',
-              fontSize: 16,
-              background: 'var(--surface-primary, #FFFFFF)',
-            }}
-          />
-          <span
-            className="visit-sheet-muted"
-            style={{ fontSize: 14 }}
-          >
-            mins
-          </span>
-        </div>
-
+      <div className="mx-auto max-w-[560px] space-y-4 px-4 pt-4 pb-[calc(140px+env(safe-area-inset-bottom,0px))]">
+        <VisitNameChoice tier={tier} onChange={setTier} />
+        <FormGrid>
+          <Field label="Price ($)">
+            <Input inputMode="decimal" value={price} placeholder="0.00" onChange={(e) => setPrice(e.target.value.replace(/[^0-9.]/g, ''))} />
+          </Field>
+          <Field label="Duration (minutes)">
+            <Input type="number" inputMode="numeric" min="0" step="5" value={duration} onChange={(e) => setDuration(e.target.value)} />
+          </Field>
+        </FormGrid>
+        {priceScopeActive && <PriceScopeChoice scope={priceScope} onChange={setPriceScope} />}
+        <StaffField service={service} technicians={technicians} value={technicianId} onChange={setTechnicianId} />
         <AutoDispatchLockSwitch service={service} checked={autoDispatchLocked} onChange={setAutoDispatchLocked} disabled={saving} />
-
-        {/* Notes */}
-        <div
-          className="visit-sheet-panel"
-          style={{ padding: '16px' }}
-        >
-          <div
-            className="font-semibold text-inherit"
-            style={{ fontSize: 14, marginBottom: 6 }}
-          >
-            Notes
-          </div>
-          <ScheduleAppointmentNoteField
-            value={notes}
-            service={service}
-            disabled={saving}
-            onChange={setNotes}
-            placeholder="Add Note"
-            rows={3}
-            className="w-full text-inherit u-focus-ring"
-            style={{ fontSize: 14, background: 'var(--sheet-card)', border: '1px solid var(--sheet-border)', borderRadius: 10, resize: 'vertical', minHeight: 84, padding: 10 }}
-            hintClassName="visit-sheet-muted"
-            hintStyle={{ fontSize: 14, marginTop: 4 }}
-          />
-        </div>
-
-        {sharedStopAsk && (
-          <div role="group" aria-label="This stop has more than one service" style={{ padding: '12px 16px', fontSize: 14 }} className="text-inherit">
-            <div className="font-medium">This stop has more than one service. Nothing was changed.</div>
-            <div className="grid grid-cols-2 gap-2" style={{ marginTop: 10 }}>
-              <button type="button" disabled={saving} onClick={() => handleSave('together')} className={buttonStyles({ density: 'comfortable', className: 'w-full' })} style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
-                Change the whole stop
-              </button>
-              <button type="button" disabled={saving} onClick={() => handleSave('separate')} className={buttonStyles({ density: 'comfortable', className: 'w-full' })} style={{ minHeight: 44, padding: '0 14px', fontSize: 14, borderRadius: 6 }}>
-                Separate this service
-              </button>
-            </div>
-          </div>
-        )}
-        {error && (
-          <div
-            className="text-alert-fg"
-            style={{ padding: '12px 16px', fontSize: 14 }}
-          >
-            {error}
-          </div>
-        )}
+        <Field label="Notes">
+          <ScheduleAppointmentNoteField as={Textarea} rows={3} value={notes} service={service} disabled={saving} onChange={setNotes}
+            hintClassName="mt-1 text-14 text-ink-secondary" />
+        </Field>
+        {sharedStopAsk && <SharedStopAsk saving={saving} onAnswer={handleSave} />}
+        {error && <div role="alert" className="text-14 text-alert-fg">{error}</div>}
       </div>
     </VisitSheet>,
     document.body,
