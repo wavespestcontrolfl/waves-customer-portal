@@ -33,7 +33,7 @@ function open({ catalog = [ROACH], estimates = [], serviceName = 'cockroach trea
   }));
   render(
     <MemoryRouter>
-      <CreateAppointmentModal defaultCustomer={customer} defaultDate={etDateString()} defaultWindowStart="16:00" defaultServiceName={serviceName} defaultServicePicked={picked} onClose={vi.fn()} onCreated={vi.fn()} />
+      <CreateAppointmentModal defaultCustomer={customer} defaultDate={etDateString()} defaultWindowStart="16:00" defaultService={{ name: serviceName, picked }} onClose={vi.fn()} onCreated={vi.fn()} />
     </MemoryRouter>,
   );
   return searches;

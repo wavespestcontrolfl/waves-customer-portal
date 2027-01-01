@@ -940,7 +940,6 @@ it.each([
   await screen.findByRole('dialog');
   expect(appointmentModalState.props.defaultAddress).toEqual(address);
   expect(appointmentModalState.props.defaultWindowStart).toBe('09:00');
-  expect(appointmentModalState.props.defaultServiceName).toBe('Rodent Exclusion Service');
-  expect(appointmentModalState.props.defaultServicePicked).toBe(true);
+  expect(appointmentModalState.props.defaultService).toEqual({ name: 'Rodent Exclusion Service', picked: true });
   expect(screen.queryByText(/line1|lat=|service=|servicePicked=/)).toBeNull();
 });

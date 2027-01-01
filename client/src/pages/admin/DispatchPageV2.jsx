@@ -487,7 +487,7 @@ function buildBookingLinkDefaults(link, customer, openKey) {
     ...(link.linkedPropertyId ? { propertyId: link.linkedPropertyId } : {}),
     ...(link.linkedTechId ? { techId: link.linkedTechId } : {}),
     ...(link.linkedAddress ? { address: link.linkedAddress } : {}),
-    ...(link.linkedService ? { serviceName: link.linkedService, servicePicked: link.servicePicked } : {}),
+    ...(link.linkedService ? { service: { name: link.linkedService, picked: link.servicePicked } } : {}),
     customer,
     ...(customer && link.chooseTime && !link.linkedWindow ? { requireTimeChoice: true } : {}),
   };
@@ -1755,7 +1755,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
             defaultCustomer={newApptDefaults?.customer} defaultAddress={newApptDefaults?.address}
-            defaultInternalNotes={newApptDefaults?.internalNotes} defaultServiceName={newApptDefaults?.serviceName} defaultServicePicked={newApptDefaults?.servicePicked} defaultPayer={newApptDefaults?.payer}
+            defaultInternalNotes={newApptDefaults?.internalNotes} defaultService={newApptDefaults?.service} defaultPayer={newApptDefaults?.payer}
             // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
             defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}
             // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.

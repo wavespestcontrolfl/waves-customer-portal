@@ -2125,17 +2125,18 @@ async function findServiceNamed(name, customerId) {
 }
 
 // A service staff picked on the call card comes before a quote for something else.
-function quoteCovers(quote, serviceName) {
+function quotesForService(quotes, service) {
+  if (!service?.picked) return quotes;
   const key = (value) => String(value || '').trim().toLowerCase();
-  return (quote.lines || []).some((line) => key(line.name) === key(serviceName));
+  return quotes.filter((quote) => (quote.lines || []).some((line) => key(line.name) === key(service.name)));
 }
 
 // Book on a held call: adds the service named on the call. A quote's own services come first, so this
 // waits until the quotes and the address have settled. A person being added has no quotes. Runs once.
-function useServiceNamedOnCall(serviceName, {
+function useServiceNamedOnCall(service, {
   selectedCustomer, addingCustomer, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate, serviceCount, quoteApplied, addService,
 }) {
-  const pending = useRef(serviceName);
+  const pending = useRef(service?.name);
   const ready = selectedCustomer
     ? !scheduleEstimatesLoading && ['ready', 'hidden', 'error'].includes(bookingPropertyState) : addingCustomer;
   useEffect(() => {
@@ -2152,7 +2153,7 @@ function useServiceNamedOnCall(serviceName, {
   }, [ready, serviceCount, linkedEstimate, selectedCustomer?.id]);
 }
 
-export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultAddress, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultServiceName, defaultServicePicked = false, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
+export default function CreateAppointmentModal({ defaultDate, defaultWindowStart, defaultDurationMinutes, defaultTechId, defaultCustomer = null, defaultAddress, defaultPropertyId = null, defaultEstimateId = null, defaultInternalNotes = '', defaultService, defaultPayer, defaultAnnualPrepay = false, newCallerBooking = false, requireTimeChoice = false, reminderConfig = null, onClose, onCreated, onChange }) {
   const [modalMode, setModalMode] = useState('appointment');
   const [reminderSubmitting, setReminderSubmitting] = useState(false);
   const closeBlockedRef = useRef(false);
@@ -3107,7 +3108,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     const auto = pickAutoScheduleEstimate({
       customerId,
       // Property-filtered: a quote for another property must never auto-fill.
-      estimates: defaultServicePicked ? visibleScheduleEstimates.filter((quote) => quoteCovers(quote, defaultServiceName)) : visibleScheduleEstimates,
+      estimates: quotesForService(visibleScheduleEstimates, defaultService),
       // A form opened from a quote books that one.
       openQuoteId: defaultEstimateId ? null : openQuoteForAddress()?.estimateId,
       isLoading: scheduleEstimatesLoading,
@@ -3123,7 +3124,7 @@ export default function CreateAppointmentModal({ defaultDate, defaultWindowStart
     // Deliberately keyed on the schedule-estimate pipeline state only.
   }, [visibleScheduleEstimates, bookingPropertyState, bookingProperties, scheduleEstimatesLoading, scheduleEstimateError, linkedEstimate, selectedCustomer?.id, services.length]);
 
-  useServiceNamedOnCall(defaultServiceName, {
+  useServiceNamedOnCall(defaultService, {
     selectedCustomer, addingCustomer: showQuickAdd, scheduleEstimatesLoading, bookingPropertyState, linkedEstimate,
     serviceCount: services.length, quoteApplied: autoAppliedScheduleEstimateRef, addService: addServiceFromCatalog,
   });
