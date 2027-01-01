@@ -4,8 +4,8 @@ let mockRole = 'admin';
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../services/real-margins', () => ({ PERIODS: [3, 12], getRealMargins: (...args) => mockGetRealMargins(...args) }));
-jest.mock('../services/planned-margins', () => ({ plannedServices: async () => ['goals'] }));
-jest.mock('../services/margin-rows', () => ({ offeredServices: async () => ['Flea Control Service'], marginLines: (...args) => args }));
+jest.mock('../services/planned-margins', () => ({ plannedServices: async () => ['goals'], besideMade: async (_db, ...args) => args }));
+jest.mock('../services/margin-rows', () => ({ offeredServices: async () => ['Flea Control Service'] }));
 jest.mock('../middleware/admin-auth', () => ({
   ...jest.requireActual('../middleware/admin-auth'),
   adminAuthenticate: (req, _res, next) => { req.techRole = mockRole; req.technician = { role: mockRole }; next(); },

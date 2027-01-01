@@ -126,8 +126,8 @@ postgres('real margins (live Postgres)', () => {
     expect(lawn).toMatchObject({ onJobMinutes: 60, driveMinutes: 30, trips: 1, trackedTrips: 1, billed: 100, products: 5, other: 0 });
     // Measured: the GPS drive, its third of the van, and the products. The hour on the job is the owner's standard.
     // Yours: $10 on the job, $5 driving + $5 miles, $3 van, $5 products. Buyer: $30 + $15 at the all-in rate, $5 products.
-    expect(lawn.yours).toEqual({ labor: 10, drive: 10, van: 3, cost: 28, measuredPct: 57, kept: 72, marginPct: 72, keptPerHour: 48 });
-    expect(lawn.buyer).toEqual({ labor: 30, drive: 15, van: 0, cost: 50, measuredPct: 40, kept: 50, marginPct: 50, keptPerHour: 33.33 });
+    expect(lawn.yours).toEqual({ labor: 10, drive: 10, van: 3, cost: 28, measuredPct: 57, kept: 72, marginPct: 72, keptPerHour: 48, returns: 0 });
+    expect(lawn.buyer).toEqual({ labor: 30, drive: 15, van: 0, cost: 50, measuredPct: 40, kept: 50, marginPct: 50, keptPerHour: 33.33, returns: 0 });
     expect(mosquito.yours).toEqual(lawn.yours);
     expect(mosquito.buyer).toEqual(lawn.buyer);
     expect(margins).toMatchObject({ buyerRate: 30, reconciled: true });
@@ -333,6 +333,69 @@ postgres('real margins (live Postgres)', () => {
     expect(margins.free.map(({ key, visits }) => [key, visits])).toEqual([['returns', 1], ['assessments', 1]]);
     expect(serviceOf(margins, 'pest')).toMatchObject({ visits: 1, noProducts: 0 });
     expect((await read(12)).total.visits).toBe(6);
+  });
+
+  describe('a free return visit', () => {
+    const PEST = 'Quarterly Pest Control Service';
+    const RETURN = 'Pest Control Re-Service';
+    const COSTS = { labor_cost: 12, drive_cost: 7, products_cost: 4, total_cost: 25 }; // $2 of it is a bill
+    /** A finished visit with its record, as the office leaves it. */
+    const done = async (date, type, costs, scheduled = {}) => {
+      const id = await visit(date, type, costs, { scheduled });
+      await trx('service_records').insert({ customer_id: customerId, technician_id: technicianId, scheduled_service_id: id, service_date: date, service_type: type, status: 'completed', is_callback: scheduled.is_callback === true });
+      return id;
+    };
+    const comeBack = (date, scheduled = {}, type = RETURN) => done(date, type, COSTS, { is_callback: true, ...scheduled });
+    const counts = (margins) => ['pest', 'cockroach', 'returns'].map((key) => [serviceOf(margins, key).visits, serviceOf(margins, key).returns]);
+
+    it('is a cost of the service that caused it, and no visit of it', async () => {
+      await done('2026-11-10', PEST, { ...COSTS, revenue: 100 });
+      const alone = serviceOf(await read(), 'pest');
+      await comeBack('2026-12-02');
+      const margins = await read();
+      const pest = serviceOf(margins, 'pest');
+      expect(counts(margins)).toEqual([[1, 1], [0, 0], [0, 0]]);
+      for (const part of ['visits', 'billed', 'products', 'other', 'onJobMinutes', 'driveMinutes', 'trips', 'noProducts', 'productLines']) expect(pest[part]).toEqual(alone[part]);
+      expect(pest.buyer).toMatchObject({ labor: alone.buyer.labor, drive: alone.buyer.drive });
+      expect(pest.buyer.returns).toBeGreaterThan(6);
+      expect(pest.buyer.kept).toBeCloseTo(alone.buyer.kept - pest.buyer.returns, 2);
+      expect(pest.buyer.cost).toBeCloseTo(pest.buyer.labor + pest.buyer.drive + pest.products + pest.other + pest.buyer.returns, 2);
+      // In the month it was done, and in the same row of Made by name.
+      expect(pest.months.map((month) => [month.month, month.visits, month.returns])).toEqual([['2026-11', 1, 0], ['2026-12', 0, 1]]);
+      expect(margins.byName[PEST]).toMatchObject({ visits: 1, returns: 1, buyer: { kept: pest.buyer.kept } });
+      expect(margins.total.visits).toBe(2);
+      expect(margins.reconciled).toBe(true);
+    });
+
+    it('goes by its link first, else by the newest visit that fits', async () => {
+      const roach = await done('2026-11-01', 'Cockroach Treatment Service', { ...COSTS, revenue: 200 });
+      await done('2026-11-10', PEST, { ...COSTS, revenue: 100 });
+      await done('2026-11-20', 'Waves Assessment', COSTS); // a free look causes no return
+      const id = await comeBack('2026-12-02');
+      expect(counts(await read())).toEqual([[1, 1], [1, 0], [0, 0]]);
+      await trx('scheduled_services').where({ id }).update({ corrects_visit_id: roach, corrects_visit_set_by: 'office' });
+      const margins = await read();
+      expect(counts(margins)).toEqual([[1, 0], [1, 1], [0, 0]]);
+      expect(margins.reconciled).toBe(true);
+    });
+
+    it('stays a row of its own when its cause is not known', async () => {
+      await done('2026-10-02', PEST, { ...COSTS, revenue: 100 });
+      await comeBack('2026-10-20', { corrects_visit_set_by: 'cleared' }); // the office said none of them
+      await comeBack('2026-12-20'); // more than 60 days after
+      await comeBack('2026-10-21', {}, 'Lawn Care Re-Service'); // no lawn visit
+      const margins = await read();
+      expect(counts(margins)).toEqual([[1, 0], [0, 0], [3, 0]]);
+      expect(margins.reconciled).toBe(true);
+    });
+
+    it('stays a row of its own when the service it corrects has no visit in the period', async () => {
+      await done('2026-09-20', PEST, { ...COSTS, revenue: 100 }); // before the period
+      await comeBack('2026-10-05');
+      const margins = await read();
+      expect(counts(margins)).toEqual([[0, 0], [0, 0], [1, 0]]);
+      expect(margins.reconciled).toBe(true);
+    });
   });
 
   it('counts visits with no products and no time, and shows a service with no visits', async () => {
