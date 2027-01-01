@@ -12,12 +12,29 @@ const path = require('node:path');
 const { Worker } = require('node:worker_threads');
 
 const RECORD_MS = 15 * 60 * 1000;
+const FREEZE_MS = 200;
+const BEAT_MS = 20;
+
+// A timer that comes FREEZE_MS late was kept waiting, and so was every visitor: work that pauses in between does not count.
+// Microseconds of the monotonic clock, the one V8 stamps its samples with.
+function feelFreezes(report) {
+  const now = () => Number(process.hrtime.bigint() / 1000n);
+  let last = now();
+  const beat = setInterval(() => {
+    const at = now();
+    if (at - last >= (FREEZE_MS + BEAT_MS) * 1000) report({ from: last, to: at, at: Date.now() - Math.round((at - last) / 1000) });
+    last = at;
+  }, BEAT_MS);
+  beat.unref();
+  return () => clearInterval(beat);
+}
 
 function startFreezeRecorder({ ms = RECORD_MS, log = (line) => require('./logger').info(line) } = {}) {
   const worker = new Worker(path.join(__dirname, 'freeze-recorder-worker.js'), {
     workerData: { freezeRecorder: { root: `${path.join(__dirname, '..', '..')}${path.sep}`, ms } },
   });
   worker.unref();
+  worker.on('exit', feelFreezes((freeze) => worker.postMessage(freeze)));
   worker.on('error', (err) => log(`[freeze-recorder] stopped: ${err.message}`));
   worker.on('message', (freezes) => {
     log(`[freeze-recorder] ${freezes.length} freezes of 0.2 s or more in ${Math.round(ms / 60000)} minutes`);

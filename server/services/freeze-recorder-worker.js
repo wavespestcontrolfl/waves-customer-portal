@@ -1,11 +1,10 @@
 /**
- * Side thread of freeze-recorder.js: samples what the main thread runs, every 10 ms, for one recording, and posts the
- * moments it was busy for FREEZE_MS or more without a break.
+ * Side thread of freeze-recorder.js: samples what the main thread runs, every 10 ms, for one recording. The main thread
+ * sends each freeze it felt (its timer came late); this names what the samples show in it.
  */
 const { Session } = require('node:inspector');
 const { parentPort, workerData } = require('node:worker_threads');
 
-const FREEZE_MS = 200;
 const KEEP_FREEZES = 40;
 const KEEP_FRAMES = 6;
 
@@ -29,37 +28,35 @@ function ownFrames(nodes, root) {
   };
 }
 
-function describe(stretch, framesOf) {
-  const ms = new Map();
-  for (const { id, took } of stretch.samples) {
+// The functions of ours that ran in one freeze, by how long each was on the stack. Of a chain of callers the innermost
+// comes first: it did the work, and it must not be the one that is cut off.
+function ranIn(samples, framesOf) {
+  const seen = new Map();
+  for (const { id, took } of samples) {
     const frames = framesOf(id);
-    for (const frame of frames.length ? frames : ['(no code of ours)']) ms.set(frame, (ms.get(frame) || 0) + took);
+    (frames.length ? frames : ['(no code of ours)']).forEach((frame, depth) => {
+      const known = seen.get(frame) || { took: 0, depth: 0 };
+      seen.set(frame, { took: known.took + took, depth: Math.max(known.depth, depth) });
+    });
   }
-  const ran = [...ms].sort((a, b) => b[1] - a[1]).slice(0, KEEP_FRAMES).map(([frame, took]) => `${Math.round(took)} ms ${frame}`);
-  return { at: new Date(stretch.at).toISOString(), ms: Math.round(stretch.ms), ran };
+  return [...seen].sort(([, a], [, b]) => Math.round(b.took) - Math.round(a.took) || b.depth - a.depth).slice(0, KEEP_FRAMES)
+    .map(([frame, { took }]) => `${Math.round(took)} ms ${frame}`);
 }
 
-// The longest freezes of a V8 CPU profile, longest first. `startedAt`: the wall clock of its first moment.
-function freezesIn(profile, root, startedAt) {
+// What ran in each freeze, longest first. `freezes`: { from, to } on the profile's own clock (microseconds), `at` the wall clock.
+function freezesIn(profile, root, freezes) {
   const idle = new Set(profile.nodes.filter((node) => node.callFrame.functionName === '(idle)').map((node) => node.id));
-  const freezes = [];
-  let stretch = null;
-  const close = () => {
-    if (stretch && stretch.ms >= FREEZE_MS) freezes.push(stretch);
-    stretch = null;
-  };
-  let clock = startedAt;
-  profile.samples.forEach((id, i) => {
-    clock += profile.timeDeltas[i] / 1000;
-    const took = Math.max(0, (profile.timeDeltas[i + 1] || 0) / 1000);
-    if (idle.has(id)) { close(); return; }
-    stretch = stretch || { at: clock, ms: 0, samples: [] };
-    stretch.ms += took;
-    stretch.samples.push({ id, took });
-  });
-  close();
   const framesOf = ownFrames(profile.nodes, root);
-  return freezes.sort((a, b) => b.ms - a.ms).slice(0, KEEP_FREEZES).map((freeze) => describe(freeze, framesOf));
+  let clock = profile.startTime;
+  const samples = profile.samples.map((id, i) => {
+    clock += profile.timeDeltas[i];
+    return { id, at: clock, took: Math.max(0, (profile.timeDeltas[i + 1] || 0) / 1000) };
+  }).filter(({ id }) => !idle.has(id));
+  return [...freezes].sort((a, b) => (b.to - b.from) - (a.to - a.from)).slice(0, KEEP_FREEZES).map(({ from, to, at }) => ({
+    at: new Date(at).toISOString(),
+    ms: Math.round((to - from) / 1000),
+    ran: ranIn(samples.filter((sample) => sample.at >= from && sample.at <= to), framesOf),
+  }));
 }
 
 function record({ root, ms }) {
@@ -68,17 +65,17 @@ function record({ root, ms }) {
   const post = (method, params = {}) => new Promise((resolve, reject) => {
     session.post(method, params, (err, result) => (err ? reject(new Error(err.message)) : resolve(result)));
   });
-  const alive = setInterval(() => {}, 1000); // a pending inspector answer does not keep a thread running
+  const freezes = [];
+  parentPort.on('message', (freeze) => freezes.push(freeze)); // also keeps this thread running while it waits
   return (async () => {
     await post('Profiler.enable');
     await post('Profiler.setSamplingInterval', { interval: 10000 });
     await post('Profiler.start');
-    const startedAt = Date.now();
     await new Promise((resolve) => { setTimeout(resolve, ms); });
     const { profile } = await post('Profiler.stop');
     session.disconnect();
-    parentPort.postMessage(freezesIn(profile, root, startedAt));
-  })().finally(() => clearInterval(alive));
+    parentPort.postMessage(freezesIn(profile, root, freezes));
+  })().finally(() => parentPort.close());
 }
 
 if (parentPort && workerData?.freezeRecorder) record(workerData.freezeRecorder);
