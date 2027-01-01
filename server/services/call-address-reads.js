@@ -40,7 +40,7 @@ function knownAtCall(home, call) {
 }
 
 /**
- * The homes and the visits booked after each call of a page, read together. A call with no customer has neither.
+ * The homes and the visits booked after each call of a page, read together, by call id. A call with no customer has neither.
  * The 7 days are counted by the database from the call's own time, to the millisecond the page shows.
  */
 async function onFile(conn, calls) {
@@ -56,10 +56,10 @@ async function onFile(conn, calls) {
     .orderBy('visit.created_at') : [];
   const homesOf = Map.groupBy(homes, (home) => home.customer_id);
   const visitsOf = Map.groupBy(visits, (visit) => visit.call_id);
-  return (call) => ({
+  return new Map(calls.map((call) => [call.id, {
     homes_today: (homesOf.get(call.customer_id) || []).map(({ customer_id: _owner, ...home }) => ({ ...home, known_at_call: knownAtCall(home, call) })),
     visits: (visitsOf.get(call.id) || []).map(({ call_id: _call, ...visit }) => visit),
-  });
+  }]));
 }
 
 function readOne(call, file) {
@@ -96,8 +96,8 @@ async function listCallAddressReads(conn, { offset = 0, practiceOnly = false } =
     .modify((query) => { if (practiceOnly) query.whereRaw("ai_address_validation -> 'second_listen_practice' IS NOT NULL"); })
     .orderBy('created_at', 'desc').orderBy('id').offset(offset).limit(PAGE_SIZE)
     .select('id', 'created_at', 'customer_id', 'ai_extraction_enriched', 'ai_address_validation', 'transcription', 'transcript_structured');
-  const fileOf = await onFile(conn, calls);
-  return { offset, page_size: PAGE_SIZE, reads: calls.map((call) => readOne(call, fileOf(call))) };
+  const files = await onFile(conn, calls);
+  return { offset, page_size: PAGE_SIZE, reads: calls.map((call) => readOne(call, files.get(call.id))) };
 }
 
 module.exports = { listCallAddressReads };
