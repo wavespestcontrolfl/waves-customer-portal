@@ -710,14 +710,14 @@ function willMoveWholePlan(job, targetDate, seriesRow = null) {
 
 /**
  * Linked jobs are one visit (owner 2026-12-30): gives each its `visit` and puts them next to each other in the list. Only
- * jobs this batch has to move, of one technician at one address; an unreadable link leaves every job on its own.
+ * jobs this batch has to move, of one technician at one saved home; an unreadable link leaves every job on its own.
  */
 async function linkStops(stops, date, conn, linkedIdsFn = require('./linked-day-jobs').linkedVisitIds) {
   if (!linkedVisitsTogetherLive()) return stops;
   const visitIds = await linkedIdsFn(conn, [date]).catch((err) => { logger.warn(`[rain-out-batch] linked jobs not read: ${err.message}`); return new Map(); });
   const visitOf = (stop) => {
-    const visitId = isGroupedStop(stop) ? null : visitIds.get(String(stop.anchor.id));
-    return visitId ? [visitId, stop.anchor.customer_id, stop.anchor.technician_id, pointCacheKey(stop.point)].join('|') : null;
+    const visitId = isGroupedStop(stop) || !stop.anchor.property_id ? null : visitIds.get(String(stop.anchor.id));
+    return visitId ? [visitId, stop.anchor.customer_id, stop.anchor.technician_id, stop.anchor.property_id].join('|') : null;
   };
   const ordered = [];
   for (const stop of stops) {

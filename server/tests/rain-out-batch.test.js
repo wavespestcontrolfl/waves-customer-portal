@@ -4241,6 +4241,8 @@ describe('linked jobs in the rain mover (owner 2026-12-30: linked jobs are one v
     ['not linked', { linkedVisitIds: async () => new Map([['pest', null], ['lawn', null]]) }],
     ['the links cannot be read', { linkedVisitIds: async () => { throw new Error('down'); } }],
     ['another technician', { stops: [pest, { ...lawn, technician_id: 'tech-2' }] }],
+    ['two homes of one customer that the map puts on one point', { stops: [pest, { ...lawn, property_id: 'prop-9' }] }],
+    ['no saved home', { stops: [pest, lawn].map((stop) => ({ ...stop, property_id: null })) }],
     ['an old grouped stop', { stops: [pest, { ...lawn, visit_id: 'visit-1' }] }],
   ])('%s: placed one by one, as before', async (_name, options) => {
     expect((await placesOf(options)).pest).toBe('12-01 13:00-14:00');
