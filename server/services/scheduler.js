@@ -8198,8 +8198,8 @@ function initScheduledJobs() {
       await require('./estimate-no-time-soon-check').closeSettledNoTimeSoonAlerts();
       // And the first-visit request bells (GATE_ESTIMATE_APPROVE_PREFERRED_TIME) once their estimate is accepted, declined, expired or archived (never throws).
       await require('./estimate-first-visit-request').closeSettledRequestBells();
-      // Resolve the dispatch alerts whose problem is gone, then raise and clear the self-clearing bells: late bills, estimates, low stock. Then end the stops for SiteOne orders its invoice says were collected, and put what SiteOne canceled back in the cart (none throws).
-      await runExclusive('attention-bells', () => require('./dispatch-alert-fixes').closeFixedAlerts().then(() => require('./truck-split-changes').tryStartTrucks()).then(() => require('./attention-bells').runAttentionBells()).then(() => require('./procurement/siteone-ready').endCollectedStops()).then(() => require('./procurement/siteone-canceled').returnCanceledOrders()));
+      // Resolve the dispatch alerts whose problem is gone, then raise and clear the self-clearing bells: late bills, estimates, low stock. Then end the stops for SiteOne orders its invoice says were collected, put what a store canceled back in the cart, and keep the below-zero alerts true to what is ordered (none throws).
+      await runExclusive('attention-bells', () => require('./dispatch-alert-fixes').closeFixedAlerts().then(() => require('./truck-split-changes').tryStartTrucks()).then(() => require('./attention-bells').runAttentionBells()).then(() => require('./procurement/siteone-ready').endCollectedStops()).then(() => require('./procurement/siteone-canceled').returnCanceledOrders()).then(() => require('./procurement/amazon-order-emails').returnCanceledAmazonOrders()).then(() => require('./procurement/stock-shortfall-alert').refreshShortfalls()));
     } catch (err) {
       logger.error(`[est-engage] cron failed: ${err.message}`);
     }
