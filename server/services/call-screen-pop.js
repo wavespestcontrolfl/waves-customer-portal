@@ -32,6 +32,7 @@ const { partnerLabel, partnerOnCall } = require('./call-referral-partner');
 const { listHomePeople } = require('./home-people');
 const { staleAiRowSql, listOpenCommitments, quietCallSql, pagerRows } = require('./call-commitments');
 const { addressKey } = require('./property-lookup/lookup-cache');
+const { serviceDurationMinutes } = require('./service-library');
 const { excludeRecruitingSmsLog, isRecruitingPhone } = require('../utils/recruiting-thread-scope');
 const TWILIO_NUMBERS = require('../config/twilio-numbers');
 const { sourceEvidence } = require('./call-log-analytics');
@@ -249,8 +250,9 @@ function pickFiveBestSlots(rawSlots) {
 
 // How long the picked service runs, and never under the one-hour arrival window.
 async function serviceMinutes(serviceId, conn = defaultDb) {
-  const service = serviceId && await conn('services').where({ id: serviceId }).first('default_duration_minutes');
-  return Math.max(DEFAULT_JOB_MINUTES, Number(service?.default_duration_minutes) || 0);
+  const service = serviceId && await conn('services').where({ id: serviceId })
+    .first('service_key', 'default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes', 'scheduling_duration_policy');
+  return Math.max(DEFAULT_JOB_MINUTES, serviceDurationMinutes(service || null));
 }
 
 async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn, durationMinutes }) {

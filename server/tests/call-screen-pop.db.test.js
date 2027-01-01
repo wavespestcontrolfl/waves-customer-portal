@@ -133,9 +133,22 @@ describePg('screen-pop calls (PostgreSQL)', () => {
 
   test('a picked service is given its own length, and never less than the one-hour window', async () => {
     const [long, short] = ['77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888'];
-    await db.schema.createTable('services', (t) => { t.uuid('id'); t.integer('default_duration_minutes'); });
+    await db.schema.createTable('services', (t) => {
+      t.uuid('id'); t.string('service_key'); t.jsonb('scheduling_duration_policy');
+      for (const column of ['default_duration_minutes', 'min_duration_minutes', 'max_duration_minutes']) t.integer(column);
+    });
     await db('services').insert([{ id: long, default_duration_minutes: 270 }, { id: short, default_duration_minutes: 30 }]);
     expect(await Promise.all([long, short, undefined].map((id) => serviceMinutes(id, db)))).toEqual([270, 60, 60]);
+    // The catalog's own rule decides, as in New Appointment: a live policy's length counts only while its switch is on.
+    const planned = '99999999-9999-4999-8999-999999999999';
+    await db('services').insert({ id: planned, default_duration_minutes: 60, scheduling_duration_policy: JSON.stringify({ version: 1, source: 'sample', default_duration_minutes: 90 }) });
+    const was = process.env.GATE_SCHEDULING_CAPACITY;
+    try {
+      process.env.GATE_SCHEDULING_CAPACITY = 'true';
+      expect(await serviceMinutes(planned, db)).toBe(90);
+      process.env.GATE_SCHEDULING_CAPACITY = 'false';
+      expect(await serviceMinutes(planned, db)).toBe(60);
+    } finally { if (was === undefined) delete process.env.GATE_SCHEDULING_CAPACITY; else process.env.GATE_SCHEDULING_CAPACITY = was; }
     const findSlotsFn = jest.fn(async () => ({ slots: [{ date: '2035-01-03', start_time: '09:00', end_time: '13:30' }] }));
     const guardSlotsFn = jest.fn(async (slots) => ({ every: slots }));
     await findFreeBestSlots({ lat: 27.58, lng: -82.42 }, { now, findSlotsFn, guardSlotsFn, durationMinutes: 270 });
