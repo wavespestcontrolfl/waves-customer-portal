@@ -10,3 +10,4 @@ The owner saw the drawing and answered "Yes." to putting it in the portal. On th
 - The "sealed tote" of the notes is a lidded bin for the tools. The bags are named for what they are for: the vacuum waste.
 - The mix and the dust's amount come from the bed bug program in `protocols.json`. The card lists all of its equipment, so the Brief's Equipment row leaves those pieces out, and Truck lists them too.
 - A finished visit keeps the words saved that day. The PDF keeps the full written steps.
+- Since 2027-01-01 no lidded bin for the tools (owner: "I don't think the lidded bin is really necessary either").

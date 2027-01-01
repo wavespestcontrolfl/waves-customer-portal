@@ -9,6 +9,7 @@
  *
  * The Bora-Care attic sprayer is one we put together, so no shop shows it: its picture was made with ChatGPT until there is a photo of ours
  * (owner 2026-12-30).
+ * A photo or video from the owner says which item it is. The picture itself is the shop's or the maker's, never cut from his (owner 2027-01-01).
  *
  * The van is plain white with no lettering (owner 2026-12-25). It is a photo by Elise240SX, "2023 Ford Transit 250 Medium Roof 130" WB AWD in Oxford
  * White", https://commons.wikimedia.org/wiki/File:2023_Ford_Transit_250_Medium_Roof_130%22_WB_AWD_in_Oxford_White,_front_right,_2025-05-02.jpg,
