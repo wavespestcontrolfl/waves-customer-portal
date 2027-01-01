@@ -87,7 +87,7 @@ describe('job-card routes', () => {
     const response = await run('/job-card/readiness', { serviceIds: `${SERVICE_ID},${SERVICE_ID}` });
     expect(response.body).toEqual({ enabled: true, visits: [summary] });
     expect(jobCard.buildJobCard).toHaveBeenCalledTimes(1);
-    expect(jobCard.buildJobCard).toHaveBeenCalledWith(SERVICE_ID, { readinessOnly: true, stockOutlook: mockOutlook, deps: { once: expect.any(Function) } });
+    expect(jobCard.buildJobCard).toHaveBeenCalledWith(SERVICE_ID, { readinessOnly: true, stockOutlook: mockOutlook, deps: { once: expect.any(Function), readWidth: 4 } });
     expect(response.set).toHaveBeenCalledWith('Cache-Control', 'private, no-store');
   });
 
@@ -215,11 +215,11 @@ describe('job-card routes', () => {
     jobCard.mixForProduct.mockResolvedValue({ amount: 1 });
     db.ownedRow = { id: SERVICE_ID };
     await run('/job-card/:serviceId', { serviceId: SERVICE_ID, __tech: true });
-    expect(jobCard.buildJobCard).toHaveBeenLastCalledWith(SERVICE_ID, { includePricing: false, selectedConditionalProductIds: [], stockOutlook: mockOutlook });
+    expect(jobCard.buildJobCard).toHaveBeenLastCalledWith(SERVICE_ID, { includePricing: false, selectedConditionalProductIds: [], stockOutlook: mockOutlook, deps: { readWidth: 4 } });
     await run('/job-card/mix', { serviceId: SERVICE_ID, productId: SERVICE_ID, gallons: '1', __tech: true });
     expect(jobCard.mixForProduct).toHaveBeenLastCalledWith(SERVICE_ID, 1, { serviceId: SERVICE_ID, includePricing: false, selectedConditionalProductIds: [] });
     await run('/job-card/:serviceId', { serviceId: SERVICE_ID });
-    expect(jobCard.buildJobCard).toHaveBeenLastCalledWith(SERVICE_ID, { includePricing: true, selectedConditionalProductIds: [], stockOutlook: mockOutlook });
+    expect(jobCard.buildJobCard).toHaveBeenLastCalledWith(SERVICE_ID, { includePricing: true, selectedConditionalProductIds: [], stockOutlook: mockOutlook, deps: { readWidth: 4 } });
     const outage = Object.assign(new Error('Product catalog unavailable'), { statusCode: 503 });
     jobCard.mixForProduct.mockRejectedValue(outage);
     jobCard.buildJobCard.mockRejectedValue(outage);
@@ -233,7 +233,7 @@ describe('job-card routes', () => {
     db.ownedRow = { id: SERVICE_ID };
     const other = '99999999-2222-4333-8444-555555555555';
     await run('/job-card/:serviceId', { serviceId: SERVICE_ID, selectedConditionalProductIds: `${SERVICE_ID}, ${other}` });
-    expect(jobCard.buildJobCard).toHaveBeenLastCalledWith(SERVICE_ID, { includePricing: true, selectedConditionalProductIds: [SERVICE_ID, other], stockOutlook: mockOutlook });
+    expect(jobCard.buildJobCard).toHaveBeenLastCalledWith(SERVICE_ID, { includePricing: true, selectedConditionalProductIds: [SERVICE_ID, other], stockOutlook: mockOutlook, deps: { readWidth: 4 } });
     jobCard.buildJobCard.mockClear();
     for (const bad of ['nope', `${SERVICE_ID},nope`, { a: SERVICE_ID }, Array(51).fill(SERVICE_ID).join(',')]) {
       expect((await run('/job-card/:serviceId', { serviceId: SERVICE_ID, selectedConditionalProductIds: bad })).statusCode).toBe(400);
