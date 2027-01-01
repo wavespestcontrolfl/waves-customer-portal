@@ -2732,7 +2732,7 @@ async function resumeMovedStop(id, claim, ex, ctx) {
     claim,
     ctx: { ...ctx, date: ex.sourceDate || date, reasonCode: ex.reasonCode || reasonCode, notifyCustomer: ex.notifyCustomer !== false && notifyCustomer },
     recovered: true,
-    ...await resumedText(ex.shared, { conn: ctx.conn, sendsNow: isInsideBatchTextWindow(ctx.getNow()) }),
+    ...await resumedText(ex.shared, { id, conn: ctx.conn, sendsNow: isInsideBatchTextWindow(ctx.getNow()) }),
   });
 }
 
@@ -3186,6 +3186,7 @@ function tellerFor(ctx, requestedIds, d) {
   return createTeller({
     requestedIds, liveById: ctx.liveById, notifyCustomer: ctx.notifyCustomer, conn, hold, readNow,
     finish: (entry) => finishMovedStopNotification({ ...entry, ctx }),
+    lost: (entry) => finalizeMovedStopClaim({ ...entry, ctx, reminderSynced: false, finishNow: readNow(), sms: { smsSent: false, smsDeferred: false, leaseLost: true, smsReason: 'lease_lost' } }),
     keyOf: (id) => batchNotificationEventKey(cleanBatchKey, id, false),
     loadLinkedFn: d.openLinkedJobs, labelFn: d.labelOf,
   });

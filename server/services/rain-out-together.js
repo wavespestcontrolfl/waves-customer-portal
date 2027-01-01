@@ -9,7 +9,7 @@
  *    crash sees that all of them were told.
  *    What it told them about each job is recorded for the readers of promises (no-show-detector.js).
  *  - Held until 7:30: each job still queues its own text. The first one's names them all and goes out that way only while all
- *    of them are where the customer is told; the others then stay unsent. If one changed overnight, each sends its own.
+ *    of them are where the customer is told; the others then stay unsent, whatever changes after. Else each sends its own.
  */
 const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
@@ -92,8 +92,8 @@ const behindFirst = (shared, isHeld = () => true) => ({
 });
 
 /** A retry after the run died with the first one's text queued or sent: how this job's own text goes now. `shared`: from its claim. */
-async function resumedText(shared, { conn, sendsNow }) {
-  const first = shared ? await toldByFirst(shared, conn) : null;
+async function resumedText(shared, { id, conn, sendsNow }) {
+  const first = shared ? await toldByFirst({ ...shared, scheduled_service_id: id }, conn) : null;
   if (!first) return {};
   if (!first.retryable) return { told: { smsSent: true, smsDeferred: false, smsReason: null } };
   return sendsNow ? { told: { smsSent: false, smsDeferred: false, smsReason: first.reason, _keepRetryable: true } } : { together: behindFirst(shared) };
@@ -101,9 +101,9 @@ async function resumedText(shared, { conn, sendsNow }) {
 
 /**
  * tell(entry): finishes the job now, or keeps it until the customer's last job had its turn. after(id, result): the results
- * to report once job `id` had its turn. `finish`, `hold` and `keyOf` are rain-out-batch.js's own.
+ * to report once job `id` had its turn. `finish`, `lost`, `hold` and `keyOf` are rain-out-batch.js's own.
  */
-function createTeller({ requestedIds, liveById, notifyCustomer, conn, finish, hold, keyOf, readNow, loadLinkedFn, labelFn }) {
+function createTeller({ requestedIds, liveById, notifyCustomer, conn, finish, lost, hold, keyOf, readNow, loadLinkedFn, labelFn }) {
   const load = loadLinkedFn || require('./linked-visits-cancel').openLinkedJobs;
   const labelOf = labelFn || require('./linked-visits-move').labelOf;
   const lastOf = new Map();
@@ -121,9 +121,11 @@ function createTeller({ requestedIds, liveById, notifyCustomer, conn, finish, ho
     const label = visit.length > 1 && await labelOf(ids).catch((err) => { logger.warn(`[rain-out-together] no name for ${ids.join(', ')}: ${err.message}`); return null; });
     if (!label) return eachAlone(visit);
     const noticeKey = keyOf(ids.join('+'));
-    // Somebody else took one of them over meanwhile: that run tells the customer about it.
     const shared = { told_members: membersOf(visit), told_with_key: keyOf(ids[0]) };
-    for (const entry of visit) if (!await hold(entry, { noticeKey, ...(entry === visit[0] ? {} : { shared }) })) return eachAlone(visit);
+    const taken = [];
+    for (const entry of visit) if (!await hold(entry, { noticeKey, ...(entry === visit[0] ? {} : { shared }) })) taken.push(entry);
+    // Another run took one over meanwhile and tells the customer about it: this one says nothing of it.
+    if (taken.length) return [...await Promise.all(taken.map(lost)), ...await eachAlone(visit.filter((entry) => !taken.includes(entry)))];
     const text = oneTextAbout(visit, { label, noticeKey, shared });
     const at = readNow();
     const [first, ...others] = visit;
@@ -170,12 +172,16 @@ async function allStand(members, conn) {
   return members.every((member) => rows.some((row) => same(row.id, member.id) && same(row.customer_id, member.customer_id) && standsAt(row, member)));
 }
 
-/** The held text as it leaves: { body, metadata, others }, `others` the further jobs it tells about. Throws when the jobs cannot be read. */
+/**
+ * The held text as it leaves: { body, metadata, others }, `others` the further jobs it tells about. Its own row notes the jobs it
+ * names before it goes (`told_ids`). Throws when that cannot be read or noted.
+ */
 async function heldBodyNow(meta, conn) {
   if (!meta.alone_body) return { body: meta.message_body, metadata: {}, others: [] };
-  return await allStand(meta.told_members, conn)
-    ? { body: meta.message_body, metadata: meta.told_promises, others: meta.told_members.slice(1) }
-    : { body: meta.alone_body, metadata: {}, others: [] };
+  const told = await allStand(meta.told_members, conn) ? meta.told_members : [];
+  await conn('sms_log').where({ id: meta.scheduled_sms_log_id })
+    .update({ metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('told_ids', ?::jsonb)", [JSON.stringify(told.map(({ id }) => id))]) });
+  return told.length ? { body: meta.message_body, metadata: meta.told_promises, others: told.slice(1) } : { body: meta.alone_body, metadata: {}, others: [] };
 }
 
 /** Once that text went out (`sent`) the others' reminders close too, each only while it is still where the text put it. */
@@ -186,14 +192,15 @@ async function closeOthers(sent, others) {
   }
 }
 
-/** For the 7:30 sender: why this job's own held text must not go (now), or null. */
+/** For the 7:30 sender: why this job's own held text must not go (now), or null. It waits for the first one's, then asks what that said. */
 async function toldByFirst(meta, conn) {
   if (!meta.told_with_key) return null;
   try {
-    if (!await allStand(meta.told_members, conn)) return null;
-    const statuses = await conn('sms_log').whereRaw("metadata->>'notificationEventKey' = ? AND jsonb_exists(metadata, 'told_members')", [meta.told_with_key]).pluck('status');
-    if (statuses.some((status) => TOLD.includes(status))) return { eligible: false, reason: 'told-with-linked-job' };
-    return statuses.some((status) => PENDING.includes(status)) ? { eligible: false, reason: 'linked-job-text-pending', retryable: true } : null;
+    const rows = await conn('sms_log').whereRaw("metadata->>'notificationEventKey' = ? AND jsonb_exists(metadata, 'told_members')", [meta.told_with_key])
+      .select('status', conn.raw("metadata->'told_ids' as told_ids"));
+    if (rows.some(({ status }) => PENDING.includes(status))) return { eligible: false, reason: 'linked-job-text-pending', retryable: true };
+    const named = rows.some((row) => TOLD.includes(row.status) && row.told_ids?.some((id) => same(id, meta.scheduled_service_id)));
+    return named ? { eligible: false, reason: 'told-with-linked-job' } : null;
   } catch (err) {
     logger.warn(`[rain-out-together] held text of ${meta.scheduled_service_id} waits: ${err.message}`);
     return { eligible: false, reason: 'recheck-failed', retryable: true };

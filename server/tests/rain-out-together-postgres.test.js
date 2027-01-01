@@ -66,7 +66,7 @@ postgres('linked jobs moved for rain get one text', () => {
     moves: [[pest, '13:00', '14:00'], [lawn, '14:00', '15:00']].map(([serviceId, start, end]) => ({ serviceId, target: { date: next, window: { start, end }, technicianId: tech, sourceTechnicianId: tech } })),
   });
   const held = async () => (await trx('sms_log').where({ customer_id: home.customer_id, status: 'scheduled' }).orderBy('scheduled_for')).map((row) => ({ ...row, meta: row.metadata }));
-  const release = ({ meta }) => batch().replayDeferredBatchSms(meta, { now: at('10:00'), sendFn: mockSend });
+  const release = ({ id, meta }) => batch().replayDeferredBatchSms({ ...meta, scheduled_sms_log_id: id }, { now: at('10:00'), sendFn: mockSend });
   const told = ({ meta }) => require('../services/rain-out-together').toldByFirst(meta, trx);
 
   test('sent now: one text with both names and the first arrival', async () => {
@@ -101,13 +101,19 @@ postgres('linked jobs moved for rain get one text', () => {
     close.mockRestore();
     await trx('sms_log').where({ id: first.id }).update({ status: 'sent' });
     expect(await told(other)).toEqual({ eligible: false, reason: 'told-with-linked-job' });
+    // Something changes in the two minutes after: the customer was still told.
+    await trx('scheduled_services').where({ id: pest }).update({ status: 'cancelled' });
+    expect(await told(other)).toEqual({ eligible: false, reason: 'told-with-linked-job' });
   });
 
   test('held, and the second was cancelled before 7:30: the first names only itself', async () => {
     await commit('06:15');
     await trx('scheduled_services').where({ id: lawn }).update({ status: 'cancelled' });
     const close = jest.spyOn(require('../services/appointment-reminders'), 'markRescheduleNoticeSent').mockResolvedValue();
-    await release((await held())[0]);
+    const [first] = await held();
+    await release(first);
+    await trx('sms_log').where({ id: first.id }).update({ status: 'sent' });
+    expect(await told({ meta: { ...first.meta, told_with_key: first.meta.notificationEventKey, scheduled_service_id: lawn } })).toBeNull();
     expect(close).not.toHaveBeenCalled();
     close.mockRestore();
     expect(mockSend.mock.calls[0][0].body).toMatch(/Pest Control/);
@@ -115,7 +121,10 @@ postgres('linked jobs moved for rain get one text', () => {
   });
 
   test.each([
-    ['was moved again', async () => trx('scheduled_services').where({ id: pest }).update({ window_start: '16:00', window_end: '17:00' })],
+    ['was moved again', async () => {
+      await trx('scheduled_services').where({ id: pest }).update({ window_start: '16:00', window_end: '17:00' });
+      await trx('sms_log').where({ status: 'scheduled' }).whereRaw("metadata->>'scheduled_service_id' = ?", [pest]).update({ status: 'cancelled' }); // what the sender does with it
+    }],
     ['could not be texted', async () => trx('sms_log').where({ status: 'scheduled' }).whereRaw("metadata->>'scheduled_service_id' = ?", [pest]).update({ status: 'failed' })],
   ])('held, and the first %s: the other sends its own', async (_name, change) => {
     await commit('06:15');
@@ -149,11 +158,26 @@ postgres('linked jobs moved for rain get one text', () => {
     test('a retry in the day sends nothing while the first one waits, nor once it went out', async () => {
       await commit('10:00');
       expect(mockSend).not.toHaveBeenCalled();
+      await release((await held())[0]);
       await trx('sms_log').where({ customer_id: home.customer_id }).update({ status: 'sent' });
+      mockSend.mockClear();
       await commit('10:30');
       expect(mockSend).not.toHaveBeenCalled();
       expect(await held()).toEqual([]);
     });
+  });
+
+  test('another run took the second one over: this one tells about the first alone', async () => {
+    const linked = require('../services/linked-visits-cancel');
+    const real = linked.openLinkedJobs;
+    const taken = jest.spyOn(linked, 'openLinkedJobs').mockImplementationOnce(async (...args) => {
+      await trx('system_settings').where({ key: batch().stopClaimKey('rain-synthetic', lawn) }).update({ value: JSON.stringify({ state: 'moved', leaseToken: 'other' }) });
+      return real(...args);
+    });
+    const result = await commit('10:00');
+    taken.mockRestore();
+    expect(mockSend.mock.calls.map(([{ body }]) => /Lawn Care/.test(body))).toEqual([false]);
+    expect(result.results.find(({ id }) => id === lawn)).toMatchObject({ smsSent: false, leaseLost: true });
   });
 
   test('a run keeps on the second one\'s claim what a retry needs', async () => {
