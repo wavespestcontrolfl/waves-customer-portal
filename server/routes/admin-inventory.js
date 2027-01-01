@@ -929,11 +929,24 @@ function productMatchesWord(word, isAdminRequest) {
   };
 }
 
-// The stock tabs and Missing Documents: each list (GET /) and its count (GET /stats) read one rule.
+// A product's pairs as a generic: on, or off for its price alone. One off for its label is no longer offered. A pair with no
+// link is matched by the generic's exact name, as the price check does, and a brand with no product of its own by the pair's name.
+const GENERIC_PAIRS_SQL = `FROM approved_product_generics pair LEFT JOIN products_catalog brand ON brand.id = pair.product_id
+  WHERE NOT pair.former_name AND (pair.active OR pair.off_for_price)
+    AND (pair.generic_product_id = products_catalog.id OR (pair.generic_product_id IS NULL AND LOWER(pair.generic_name) = LOWER(products_catalog.name)))`;
+// Each listed generic's brands, and whether it stands in for them now.
+async function genericsOf(productIds) {
+  const rows = productIds.length ? await db('products_catalog').whereIn('id', productIds).whereRaw(`EXISTS (SELECT 1 ${GENERIC_PAIRS_SQL})`)
+    .select('id', db.raw(`(SELECT json_agg(json_build_object('brand', COALESCE(brand.name, pair.product_name), 'on', pair.active) ORDER BY pair.product_name) ${GENERIC_PAIRS_SQL}) AS brands`)) : [];
+  return new Map(rows.map((row) => [row.id, row.brands]));
+}
+
+// The stock tabs, Missing Documents and Generics: each list (GET /) and its count (GET /stats) read one rule.
 const STOCK_RULES = new Map([
   ['in', 'inventory_on_hand > 0'],
   ['low', 'active IS NOT FALSE AND inventory_on_hand IS NOT NULL AND low_stock_threshold IS NOT NULL AND inventory_on_hand <= low_stock_threshold'],
   ['missing_documents', MISSING_DOCUMENTS_SQL],
+  ['generics', `EXISTS (SELECT 1 ${GENERIC_PAIRS_SQL})`],
 ]);
 // The Products list and its counts leave out a switched-off product with no stock (owner 2026-12-29). A search still finds it.
 // An archived product is switched off with no stock too, and Archived must still list it.
@@ -1040,10 +1053,12 @@ router.get('/', async (req, res, next) => {
     // technician is sent their own truck's amount or nothing at all.
     const splits = isAdminRequest ? await truckLimits.splitWithMarks(products).catch((err) => { logger.warn(`[inventory] trucks not read: ${err.message}`); return new Map(); }) : new Map();
     const own = isAdminRequest ? null : await truckLimits.ownTruck(req.technicianId, products);
+    // Only the Products tab shows pictures and what a generic stands in for; every picker reads this list too.
+    const onProductsTab = req.query.photos === '1';
+    const generics = onProductsTab ? await genericsOf(productIds) : null;
     res.json({
       products: products.map((p) => {
-        // Only the Products tab shows pictures; every picker reads this list too.
-        const photo = req.query.photos === '1' ? { photoUrl: productThumb(p.name) } : {};
+        const photo = onProductsTab ? { photoUrl: productThumb(p.name), genericFor: generics.get(p.id) } : {};
         const mapped = { ...mapProduct(p, pricingMap[p.id] || []), missingDocuments: missingDocuments(p), labelSourceNote: p.label_source_note, archivedAt: p.archived_at, truckStock: splits.get(p.id), ...photo };
         return isAdminRequest ? mapped : stripOwnerPricing(ownStock(mapped, own));
       }),
@@ -2783,6 +2798,7 @@ router.get('/stats', async (req, res, next) => {
       db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('in')}) as in_stock`),
       db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('low')}) as low_stock`),
       db.raw(`COUNT(*) FILTER (WHERE ${MISSING_DOCUMENTS_SQL}) as missing_documents`),
+      db.raw(`COUNT(*) FILTER (WHERE ${STOCK_RULES.get('generics')}) as generics`),
       db.raw("AVG(best_price) FILTER (WHERE best_price > 0) as avg_price"),
       db.raw('(SELECT COUNT(*) FROM products_catalog WHERE archived_at IS NOT NULL AND merged_into_id IS NULL) as archived'),
     );
@@ -2832,6 +2848,7 @@ router.get('/stats', async (req, res, next) => {
           needsPrice: null,
           ...stock,
           missingDocuments: parseInt(productStats.missing_documents),
+          generics: parseInt(productStats.generics),
           avgPrice: null,
         },
         approvals: null,
@@ -2845,6 +2862,7 @@ router.get('/stats', async (req, res, next) => {
         needsPrice: parseInt(productStats.needs_price),
         ...stock,
         missingDocuments: parseInt(productStats.missing_documents),
+        generics: parseInt(productStats.generics),
         archived: parseInt(productStats.archived || 0),
         avgPrice: productStats.avg_price,
       },
