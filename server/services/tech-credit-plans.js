@@ -25,6 +25,9 @@ async function refuseWhileSending(trx, { id, status }) {
 // An accepted estimate can leave two bills, one visit or the whole year, and only one of them is ever paid.
 async function refuseCredit(trx, invoice) {
   await refuseWhileSending(trx, invoice);
+  const visitId = await require('./invoice').linkedScheduledServiceId(invoice, trx);
+  const svc = visitId && await trx('scheduled_services').where({ id: visitId }).first();
+  if (svc && await require('./billing-lane').visitCarriesUnappliedPrepayment({ dbConn: trx, svc, invoice })) throw refused('The visit has a payment recorded that this invoice does not show yet. Ask the office.');
   await assertPlanChoiceCounterpartPayable(trx, invoice, {
     alsoRefuse: async (other) => {
       // A card page left open on it could still charge it.

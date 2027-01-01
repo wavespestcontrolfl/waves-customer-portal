@@ -4807,7 +4807,8 @@ async function liveNextTouchAt(invoiceId, seq, now = new Date()) {
 }
 
 /**
- * True when an admin has explicitly STOPPED this invoice's follow-up sequence.
+ * True when an admin has explicitly STOPPED this invoice's follow-up sequence, or an active payment plan owns it (a plan may
+ * have no sequence to stop).
  * A stop is a deliberate "stop all automated dunning for this invoice" instruction
  * (e.g. customer is paying by mailed check). The account-level balance reminder
  * must honor it too — otherwise stopping follow-ups in the invoice UI silently hands
@@ -4819,7 +4820,7 @@ async function isDunningStopped(invoiceId, database = db) {
   const seq = await database('invoice_followup_sequences')
     .where({ invoice_id: invoiceId, status: 'stopped' })
     .first();
-  return !!seq;
+  return !!(seq || await activePaymentPlan(database, invoiceId));
 }
 
 module.exports = {

@@ -854,6 +854,13 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await reminders(leaving, { touch_claimed_at: new Date() });
     expect((await pay(leaving)).body.error).toMatch(/reminder for this invoice is going out/);
     expect(await creditOf(leaving)).toBe(200);
+    // Cash recorded on its visit that the bill does not show yet.
+    const cash = await bill(me.id, {}, { account_credits: 200 });
+    const cashVisit = await visitOf(cash);
+    await db('invoices').where({ id: cash.id }).update({ scheduled_service_id: cashVisit.id });
+    await db('scheduled_services').where({ id: cashVisit.id }).update({ prepaid_method: 'cash', prepaid_amount: 40 });
+    expect(await pay(cash)).toEqual({ status: 409, body: { error: expect.stringMatching(/payment recorded that this invoice does not show/) } });
+    expect(await creditOf(cash)).toBe(200);
     // The year's bill, while the one for a single visit that it replaces is being paid.
     const visitBill = await bill(me.id, {}, { account_credits: 200 });
     const yearBill = await bill(me.id);
@@ -928,6 +935,18 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await make()).status).toBe(409);
     const open = async () => (await call('GET', `/invoices/${mine.id}?full=1`)).body;
     expect(await db('invoice_followup_sequences').where({ invoice_id: mine.id }).first()).toMatchObject({ status: 'stopped' });
+    // Nor is it chased, though it never had reminders.
+    await db('invoice_followup_sequences').where({ invoice_id: mine.id }).del();
+    expect(await require('../services/invoice-followups').isDunningStopped(mine.id)).toBe(true);
+    const planVisit = await visitOf(mine);
+    await db('scheduled_services').where({ id: planVisit.id }).update({ is_recurring: true });
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: planVisit.id, due_date: days(-30) });
+    const { overdueRecurringInvoices } = require('../services/previsit-balance-reminder');
+    expect(await overdueRecurringInvoices(mine.customer_id)).toEqual([]);
+    await db('payment_plans').where({ invoice_id: mine.id, status: 'active' }).update({ status: 'cancelled' });
+    expect((await overdueRecurringInvoices(mine.customer_id)).map(({ id }) => id)).toEqual([mine.id]);
+    await db('payment_plans').where({ invoice_id: mine.id }).update({ status: 'active' });
+    await db('invoices').where({ id: mine.id }).update({ scheduled_service_id: null });
     // A bill on a plan is not set to go out, or edited.
     expect((await call('POST', `/invoices/${mine.id}/schedule-send`, { scheduledFor: `${days(2)}T10:00` })).body.error).toMatch(/on a payment plan/);
     expect((await row('invoices', mine.id)).scheduled_send_at).toBeNull();

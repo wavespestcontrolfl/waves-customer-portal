@@ -187,6 +187,8 @@ async function overdueRecurringInvoices(customerId, now = new Date(), database =
     .where(function sequenceNotSilenced() {
       this.whereNull('ifs.status').orWhereNotIn('ifs.status', ['stopped', 'paused']);
     })
+    // A payment plan owns its bill, and may have no sequence to silence.
+    .whereNotExists(database('payment_plans as pp').whereRaw('pp.invoice_id = invoices.id').where('pp.status', 'active').select(database.raw('1')))
     .where('ss.is_recurring', true)
     .select('invoices.*', 'ifs.last_touch_at as followup_last_touch_at');
 }

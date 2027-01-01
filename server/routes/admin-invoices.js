@@ -4106,7 +4106,9 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     const planStillActive = (sameAddress = async () => true) => db.transaction(async (trx) => {
       const held = await heldForTech(req, trx, id); // A technician's: still their customer, and nobody else's bill.
       if (!held) await trx('customers').where({ id: planCustomerId }).forUpdate().first('id');
-      assertInvoiceCollectible(held || await trx('invoices').where({ id }).forUpdate().first());
+      const live = held || await trx('invoices').where({ id }).forUpdate().first();
+      assertInvoiceCollectible(live);
+      if (live.customer_id !== planCustomerId || live.payer_id) return false; // Somebody else's bill by now.
       const planNow = await trx('payment_plans')
         .where({ id: paymentPlan.id })
         .first('status');
