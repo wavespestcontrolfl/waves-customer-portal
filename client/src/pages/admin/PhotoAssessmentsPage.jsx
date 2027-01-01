@@ -437,7 +437,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
     // left out of the deps so a later navigation never reopens the sheet.
   }, []);
 
-  const query = new URLSearchParams({ type: typeTab, status }).toString();
+  const params = new URLSearchParams({ type: typeTab, status }).toString();
   const loadSeq = useRef(0);
   const overlayOpen = useRef(false);
   overlayOpen.current = Boolean(selected || showNew);
@@ -445,19 +445,19 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
     const seq = ++loadSeq.current;
     if (!background) setLoading(true);
     try {
-      const listRes = await adminFetch(`/admin/photo-assessments?${query}`);
+      const listRes = await adminFetch(`/admin/photo-assessments?${params}`);
       const list = await listRes.json?.().catch(() => null);
       if (!listRes.ok || !list) throw new Error(requestReason(list?.error, listRes.status));
       if (seq !== loadSeq.current || (background && overlayOpen.current)) return;
       setLoadError("");
-      setList({ assessments: list.assessments || [], gates: list.gates, filters: query });
+      setList({ assessments: list.assessments || [], gates: list.gates, filters: params });
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(err.message);
     } finally {
       // The winning read also finishes any foreground load it superseded.
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [query]);
+  }, [params]);
 
   useEffect(() => { load(); return () => { loadSeq.current += 1; }; }, [load]);
   useVisiblePageRefresh(() => load({ background: true }), {
@@ -494,7 +494,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
 
       {/* Rows read for other filters never stand in for the ones asked for. */}
       <ProspectList
-        rows={filters === query ? assessments : []}
+        rows={filters === params ? assessments : []}
         loading={loading}
         failed={Boolean(loadError)}
         filtered={typeTab !== "all" || status !== "all"}
