@@ -25,7 +25,7 @@ const ROWS = Object.fromEntries(Object.entries({
   'Recurring pest': ['Pest Control'],
   'One-time pest': ['One-Time Pest Control'],
   'Recurring lawn': ['Lawn Care'],
-  'One-time lawn': ['One-Time Lawn Care'],
+  'One-time lawn': ['One-Time Lawn Care', 'One-Time Lawn Weed Control', 'One-Time Lawn Fertilization', 'One-Time Lawn Pest Control', 'One-Time Lawn Fungus Control'],
   'Recurring tree and shrub': ['Tree & Shrub Care'],
   'Recurring mosquito': ['Mosquito Control', 'WaveGuard Mosquito Treatment', 'Mosquito Barrier Treatment'],
   'One-time mosquito': ['One-Time Mosquito Control'],
@@ -40,12 +40,15 @@ const ROWS = Object.fromEntries(Object.entries({
   'Rodent trapping': ['Rodent Trapping', 'Rodent Trapping Follow-Up Visit', 'Rodent Trap Check - Additional'],
   'Rodent trap-only retainer': ['Trap-Only Retainer'],
   'Termite bait stations': ['Termite Active Bait Station', 'Termite Bait Station', 'Termite Installation Setup'],
-  'Rodent removal': ['Dead Rodent Removal'],
-  'Rodent removal and sanitation': ['Dead Rodent Removal & Sanitation'],
+  'Rodent carcass removal': ['Dead Rodent Removal'],
+  'Rodent carcass removal and sanitation': ['Dead Rodent Removal & Sanitation'],
   'Termite slab pre-treat': ['Slab Pre-Treat Termite'],
   'Termite trenching': ['Termite Trenching'],
   'Bora-Care': ['Bora-Care Wood Treatment'],
 }).flatMap(([row, names]) => names.map((name) => [name, row])));
+
+/** What staff call a kind of work on the Margins screens: "Recurring pest" is its plans. Keys are the ones of an estimate (estimate-service-lines.js). */
+const KINDS = { pest: 'Pest', lawn: 'Lawn', mosquito: 'Mosquito', tree_shrub: 'Tree and shrub', palm_injection: 'Palm injection', termite: 'Termite', rodent: 'Rodent' };
 
 /** Plans, terms and sizes of one service are lines of its row. */
 const CADENCE = /^(Every 6 Weeks|Bi-Monthly|Semiannual|Quarterly|Monthly|Seasonal|Annual|Standard|Plus) /;
@@ -130,4 +133,4 @@ async function offeredServices(db) {
   return { names: names.filter((name) => !isAlwaysFreeServiceType(name) && !isConsultationServiceType(name)), headings };
 }
 
-module.exports = { lineOf, madeOf, marginLines, offeredServices };
+module.exports = { KINDS, lineOf, madeOf, marginLines, offeredServices };

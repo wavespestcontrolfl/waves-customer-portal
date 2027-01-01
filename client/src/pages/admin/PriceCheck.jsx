@@ -9,7 +9,7 @@ import PricingRow from "../../components/admin/PricingRow";
 import { day } from "../../components/dashboard/slide-parts";
 import { adminFetch } from "../../lib/adminFetch";
 import { plural } from "./margin-heads";
-import { costOfHigherPrices, nameOf, openedAndLost, wins } from "./price-check-heads";
+import { costOfHigherPrices, openedAndLost, wins } from "./price-check-heads";
 import { requestReason } from "../../lib/requestReason";
 
 const SHOWN = 5;
@@ -54,7 +54,7 @@ function Row({ name, of, per, children }) {
 function Service({ service, targetPct }) {
   const { per, sizes } = service;
   return (
-    <Row name={nameOf(service)} of={service} per={per}>
+    <Row name={service.name} of={service} per={per}>
       <div className="space-y-3 pb-4">
         <Numbers of={service} per={per} targetPct={targetPct} />
         <div className="pl-4">{sizes.map((size) => <Row key={size.key} name={size.name} of={size} per={per}><div className="pb-3"><Numbers of={size} per={per} targetPct={targetPct} /></div></Row>)}</div>

@@ -46,7 +46,7 @@ function Under({ value: { under, targetPct } }) {
   if (!under.length) return <ActionFeedback>{`No customer is under ${targetPct}%.`}</ActionFeedback>;
   return (
     <Card role="group" aria-label={`Under ${targetPct}%`} className="overflow-hidden">
-      <p className="m-0 px-4 py-2 text-14 font-medium text-ink-secondary">{`Under ${targetPct}%, most dollars short first`}</p>
+      <p className="m-0 px-4 py-2 text-14 font-medium text-ink-secondary">{`Under ${targetPct}%`}</p>
       {under.slice(0, shown).map((customer) => <Customer key={customer.id} customer={customer} targetPct={targetPct} />)}
       {shown < under.length && <div className="py-2 text-center"><Button variant="ghost" onClick={() => setShown(shown + SHOWN)}>Load</Button></div>}
     </Card>
@@ -61,10 +61,10 @@ function Year({ value, old }) {
         <p className="m-0 px-4 pb-2 text-18 font-medium text-ink-primary">{`${under.length} of ${plural(customers, "customer")} under ${targetPct}%`}</p>
         <div className="max-w-[720px]">
           <Line name="Revenue" from={plural(total.visits, "visit")} value={money(total.billed)} />
-          <Line name="Cost" from={total.ahead > 0 ? `${plural(total.ahead, "booked visit")} at plan, no callbacks` : "Labor, driving, products"} value={money(total.cost)} />
+          <Line name="Cost" from={total.ahead > 0 ? `${plural(total.ahead, "booked visit")} at plan, no callbacks` : undefined} value={money(total.cost)} />
           <Line name="Contribution profit" strong value={money(total.kept)} />
           <Line name="Discounts given" value={money(total.discounts)} />
-          {unbilled.customers > 0 && <Line name="Never billed" from={`${plural(unbilled.customers, "customer")}, in the cost above`} value={money(unbilled.cost)} />}
+          {unbilled.customers > 0 && <Line name="Cost with no bill" from={plural(unbilled.customers, "customer")} value={money(unbilled.cost)} />}
         </div>
       </Card>
       <Under key={value.year} value={value} />

@@ -51,7 +51,7 @@ function combined(name, lines) {
     key: name.toLowerCase(),
     name,
     heading: lines[0].heading,
-    lines: [...inOrder(visited), ...lines.filter(({ made }) => !made?.visits)],
+    lines: [...inOrder(visited), ...lines.filter(({ made }) => !made?.visits)].map((line) => ({ ...line, label: labelOf(line) })),
     waiting: missing && `${missing.name}: ${missing.waiting}`,
     should: aimed.length ? average(aimed, "should", "made") : null,
     made: madeBy(shown, "made"),
@@ -73,7 +73,7 @@ function labelOf({ name }) {
 }
 
 const HEADINGS = ["Recurring", "One-time", "Other"];
-const ALWAYS = ["Lawn", "Mosquito", "Pest", "Tree and shrub"]; // a row under each heading we sell it under, visits or not
+const ALWAYS = ["Lawn", "Mosquito", "Pest", "Termite bait stations", "Tree and shrub"]; // a row under each heading we sell it under, visits or not
 
 /** `rows` have visits, `groups` are the headings with theirs (the server names each, margin-rows.js), and `idle` is what nobody had. A service with one line is that line, under the name of the service. */
 export function marginRows(services) {

@@ -16,6 +16,7 @@ const { dimensionsFrom } = require('./estimate-pricing-audit');
 const { INTERNAL_TEST_CUSTOMERS, whereNotInternalTestCustomer } = require('./internal-test-customers');
 const { basisOf, pricedVisits } = require('./real-margins');
 const { TARGET_PCT } = require('./customer-margins');
+const { KINDS, lineOf } = require('./margin-rows');
 
 const DAYS = 365;
 const ENOUGH = 10; // estimates on each side of the middle price, and visits behind a margin
@@ -186,6 +187,12 @@ function serviceRow(own, visits) {
   };
 }
 
+/** The names of the Margins rows. Two jobs of one Margins row are two prices here, so each of them keeps its own. */
+function namedAsMargins(services) {
+  const names = services.map(({ key, name, per }) => (per === 'month' ? `Recurring ${KINDS[key.split(':')[0]].toLowerCase()}` : lineOf(name).of));
+  return services.map((one, i) => ({ ...one, name: names.indexOf(names[i]) === names.lastIndexOf(names[i]) ? names[i] : lineOf(one.name).name }));
+}
+
 /** A plan is one row per service. A one-time job is one row per job: an inspection and a treatment are not two prices of one thing. */
 const rowKeyOf = ({ service, name, per }) => (per === 'month' ? `${service}:month` : `${name.toLowerCase()}:once`);
 
@@ -238,7 +245,7 @@ async function getPriceStudy(db, { now = new Date() } = {}) {
   for (const one of list) rowsOf.set(rowKeyOf(one), [...(rowsOf.get(rowKeyOf(one)) || []), one]);
   // A job done once or twice has nothing to compare, so it is counted and not listed. A plan always has its row.
   const [listed, rare] = [true, false].map((shown) => [...rowsOf.values()].filter((own) => (own[0].per === 'month' || own.length >= ENOUGH_FOR_A_MIDDLE) === shown));
-  const services = listed.map((own) => serviceRow(own, visitsBehind(own, visits)));
+  const services = namedAsMargins(listed.map((own) => serviceRow(own, visitsBehind(own, visits))));
   return {
     from,
     to,
