@@ -2,11 +2,12 @@
 // Links, Overview: what needs action, the critical links, two charts and the links that were lost.
 import { BarRows, ChartSlides, Exhibit } from "../../../components/dashboard/exhibits";
 import SmoothLine from "../../../components/dashboard/SmoothLine";
-import { Card, CardBody, CardTitle, Table, TBody, TD, TH, THead, TR, cn } from "../../../components/ui";
+import { Card, CardBody, CardTitle, Table, TBody, TD, TH, THead, TR } from "../../../components/ui";
 import { linkTextHeadline, linkTextRows } from "../../../lib/adsHeadlines";
 import { count } from "../../../lib/chartHeadlines";
 import { linksHeadline } from "../../../lib/searchHeadlines";
 import { formatETDate, formatETDateOnly } from "../../../lib/timezone";
+import { CELL, SeoTile } from "./SeoParts";
 
 // lost_reason is stamped by the weekly scan only after a crawl of the source page
 // confirmed the link is gone; rows without one predate verified loss tracking.
@@ -17,16 +18,6 @@ const LOST_REASON_LABEL = {
 };
 
 const shortDay = (day) => formatETDateOnly(day, { month: "short", day: "numeric" });
-
-// A count is colored only when there is something to act on.
-function Tile({ label, value, tone }) {
-  return (
-    <Card className="min-w-0 p-3 sm:p-4">
-      <div className="text-14 text-ink-secondary">{label}</div>
-      <div className={cn("text-22 font-semibold u-nums", value > 0 ? tone : "text-zinc-900")}>{count(value)}</div>
-    </Card>
-  );
-}
 
 // The API sends the newest count first; the line runs oldest to newest.
 export function LinksTrend({ snapshots }) {
@@ -74,9 +65,6 @@ function CriticalLinks({ links }) {
   );
 }
 
-// On a phone each row is a stack of labels: a label with nothing beside it is left out.
-const CELL = "max-[1100px]:empty:!hidden";
-
 function LostLinks({ links }) {
   if (!links?.length) return null;
   return (
@@ -119,9 +107,9 @@ export default function LinksOverview({ data }) {
   return (
     <>
       <div className="grid grid-cols-3 gap-2 sm:gap-3">
-        <Tile label="Critical" value={data.critical || 0} tone="text-alert-fg" />
-        <Tile label="Warning" value={data.warning || 0} tone="text-warn-fg" />
-        {data.velocity && <Tile label="Lost 7d" value={data.velocity.lost_7d} tone="text-alert-fg" />}
+        <SeoTile label="Critical" value={data.critical || 0} tone="text-alert-fg" />
+        <SeoTile label="Warning" value={data.warning || 0} tone="text-warn-fg" />
+        {data.velocity && <SeoTile label="Lost 7d" value={data.velocity.lost_7d} tone="text-alert-fg" />}
       </div>
       <CriticalLinks links={data.recentToxic} />
       <ChartSlides label="Link charts" className="empty:hidden">
