@@ -12,7 +12,7 @@ const http = require('node:http');
 const express = require('express');
 const knexFactory = require('knex');
 const { addressKey } = require('../services/property-lookup/lookup-cache');
-const { onScreenCalls, listActiveScreenPopCalls, buildScreenPopForCall, findLeadTimes } = require('../services/call-screen-pop');
+const { onScreenCalls, listActiveScreenPopCalls, buildScreenPopForCall, findFreeBestSlots, findLeadTimes, serviceMinutes } = require('../services/call-screen-pop');
 
 describePg('screen-pop calls (PostgreSQL)', () => {
   const schema = `screen_pop_${process.pid}_${Date.now()}`;
@@ -129,6 +129,18 @@ describePg('screen-pop calls (PostgreSQL)', () => {
     expect(found.address).toEqual({ line1: '100 Example Ct', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 });
     expect(found.best_slots).toHaveLength(1);
     expect(findSlotsFn).toHaveBeenCalledWith(expect.objectContaining({ lat: 27.58, lng: -82.42, providerTravel: false }));
+  });
+
+  test('a picked service is given its own length, and never less than the one-hour window', async () => {
+    const [long, short] = ['77777777-7777-4777-8777-777777777777', '88888888-8888-4888-8888-888888888888'];
+    await db.schema.createTable('services', (t) => { t.uuid('id'); t.integer('default_duration_minutes'); });
+    await db('services').insert([{ id: long, default_duration_minutes: 270 }, { id: short, default_duration_minutes: 30 }]);
+    expect(await Promise.all([long, short, undefined].map((id) => serviceMinutes(id, db)))).toEqual([270, 60, 60]);
+    const findSlotsFn = jest.fn(async () => ({ slots: [{ date: '2035-01-03', start_time: '09:00', end_time: '13:30' }] }));
+    const guardSlotsFn = jest.fn(async (slots) => ({ every: slots }));
+    await findFreeBestSlots({ lat: 27.58, lng: -82.42 }, { now, findSlotsFn, guardSlotsFn, durationMinutes: 270 });
+    expect(findSlotsFn).toHaveBeenCalledWith(expect.objectContaining({ durationMinutes: 270 }));
+    expect(guardSlotsFn).toHaveBeenCalledWith(expect.anything(), expect.objectContaining({ spanMin: 270 }));
   });
 
   test("an open lead's quote shows from either side of its link, and a closed or archived one does not", async () => {

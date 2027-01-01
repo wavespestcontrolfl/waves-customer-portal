@@ -45,15 +45,16 @@ function setAddress(p, address) {
   for (const key of ['line1', 'city', 'state', 'zip', 'lat', 'lng']) if (address?.[key] != null && address[key] !== '') p.set(key, address[key]);
 }
 
-function buildSlotUrl(slot, customerId, propertyId = null, address = null) {
+function buildSlotUrl(slot, customerId, propertyId = null, { picked, service } = {}) {
   const p = new URLSearchParams({ tab: 'schedule', book: '1' });
   if (customerId) p.set('customer', customerId);
   if (propertyId) p.set('propertyId', propertyId);
   if (slot.date) p.set('date', slot.date);
   if (slot.window_start) p.set('windowStart', slot.window_start);
-  // With no customer, no service is known yet either, so the time never pins a technician who may not do it.
+  // With no customer, the time never pins a technician who may not do the service.
   if (slot.technician_id && customerId) p.set('techId', slot.technician_id);
-  setAddress(p, address);
+  setAddress(p, picked);
+  if (service && !customerId) p.set('service', service.name);
   return `/admin/dispatch?${p.toString()}`;
 }
 function buildQuoteUrl(detail, addressText) {
@@ -281,7 +282,7 @@ function CallActions({ detail, caller, onNavigate }) {
   const secondaryPath = cid ? `/admin/customers?customerId=${encodeURIComponent(cid)}` : buildQuoteUrl(detail || {}, caller.text);
   return (
     <div className="call-actions">
-      <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(buildSlotUrl({}, cid, pid, caller.picked))}>Book</Button>
+      <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(buildSlotUrl({}, cid, pid, caller))}>Book</Button>
       <Button density="comfortable" disabled={!detail} onClick={() => onNavigate(secondaryPath)}>{cid ? 'Customer' : 'Quote'}</Button>
     </div>
   );
@@ -315,7 +316,7 @@ function CustomerTimes({ detail, onBook }) {
 
 function CallBody({ detail, caller, onNavigate }) {
   const customerId = detail.customer?.id || null;
-  const onBook = (slot) => onNavigate(buildSlotUrl(slot, customerId, detail.selected_property_id || null, caller.picked));
+  const onBook = (slot) => onNavigate(buildSlotUrl(slot, customerId, detail.selected_property_id || null, caller));
   return (
     <>
       <Visits visits={detail.open_visits || []} onNavigate={onNavigate} />

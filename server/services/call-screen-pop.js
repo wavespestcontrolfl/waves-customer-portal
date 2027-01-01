@@ -48,6 +48,7 @@ const ACTIVE_WINDOW_MS = 2 * 60 * 60 * 1000;
 const POST_HANGUP_GRACE_MS = 15 * 60 * 1000;
 const SLOT_LOOKAHEAD_DAYS = 14;
 const MAX_SCREEN_POP_SLOTS = 5;
+const DEFAULT_JOB_MINUTES = 60;
 const LIVE_VISIT_STATUSES = Object.freeze(['pending', 'confirmed', 'en_route', 'on_site']);
 const OPEN_ESTIMATE_STATUSES = Object.freeze(['draft', 'sent', 'viewed', 'pending']);
 const TERMINAL_SET = new Set(TERMINAL_CALL_STATUSES);
@@ -246,7 +247,13 @@ function pickFiveBestSlots(rawSlots) {
   }));
 }
 
-async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
+// How long the picked service runs, and never under the one-hour arrival window.
+async function serviceMinutes(serviceId, conn = defaultDb) {
+  const service = serviceId && await conn('services').where({ id: serviceId }).first('default_duration_minutes');
+  return Math.max(DEFAULT_JOB_MINUTES, Number(service?.default_duration_minutes) || 0);
+}
+
+async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn, durationMinutes = DEFAULT_JOB_MINUTES }) {
   const lat = Number(target?.latitude ?? target?.lat);
   const lng = Number(target?.longitude ?? target?.lng);
   if (!Number.isFinite(lat) || !Number.isFinite(lng) || (lat === 0 && lng === 0)) return [];
@@ -254,7 +261,7 @@ async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
   const dateFrom = etDateString(now);
   const dateTo = etDateString(addETDays(now, SLOT_LOOKAHEAD_DAYS));
   const res = await safeRead('best_slots', () => findSlots({
-    lat, lng, durationMinutes: 60, dateFrom, dateTo, topN: 60,
+    lat, lng, durationMinutes, dateFrom, dateTo, topN: 60,
     providerTravel: false, waterCrossingCalibration: true, techStartPoints: true,
     includeWeekends: true, includeBlackoutDates: false, slotStepMinutes: 60,
   }), null);
@@ -262,7 +269,7 @@ async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
   if (slots.length) {
     const guardFn = guardSlotsFn || require('./scheduling/find-time-hints').guardHintStarts;
     const guarded = await safeRead('slot_guard', () => guardFn(slots, {
-      today: dateFrom, sameDayFloorMin: null, step: 60, spanMin: 60, excluded: [], topN: 60, every: true, perTech: true,
+      today: dateFrom, sameDayFloorMin: null, step: 60, spanMin: durationMinutes, excluded: [], topN: 60, every: true, perTech: true,
     }), null);
     slots = Array.isArray(guarded?.every) ? guarded.every : (Array.isArray(guarded?.ranked) ? guarded.ranked : []);
   }
@@ -273,7 +280,7 @@ async function findFreeBestSlots(target, { now, findSlotsFn, guardSlotsFn }) {
  * The best times at an open lead's address. The point comes from the property look-up already saved for that address,
  * so nothing is bought; with none saved, `address` is null and staff pick it on the card.
  */
-async function findLeadTimes(leadId, { conn = defaultDb, now = new Date(), findSlotsFn, guardSlotsFn } = {}) {
+async function findLeadTimes(leadId, { conn = defaultDb, now = new Date(), findSlotsFn, guardSlotsFn, durationMinutes } = {}) {
   const none = { address: null, best_slots: [] };
   const lead = await conn('leads').where({ id: leadId }).whereNull('deleted_at').first('address', 'city', 'zip');
   const place = lead && leadPlace(lead);
@@ -283,7 +290,7 @@ async function findLeadTimes(leadId, { conn = defaultDb, now = new Date(), findS
     .whereNotNull('lat').whereNotNull('lng').orderBy('updated_at', 'desc').first('lat', 'lng');
   if (!pin) return none;
   const address = { ...place, lat: Number(pin.lat), lng: Number(pin.lng) };
-  return { address, best_slots: await findFreeBestSlots(address, { now, findSlotsFn, guardSlotsFn }) };
+  return { address, best_slots: await findFreeBestSlots(address, { now, findSlotsFn, guardSlotsFn, durationMinutes }) };
 }
 
 const promiseQuestions = (rows) => rows.map((c) => ({
@@ -655,6 +662,7 @@ module.exports = {
   buildScreenPopForCall,
   findFreeBestSlots,
   findLeadTimes,
+  serviceMinutes,
   listActiveScreenPopCalls,
   notifyInboundCallScreenPop,
   notifyInboundCallEnded,
