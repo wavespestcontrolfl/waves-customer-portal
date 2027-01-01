@@ -68,6 +68,10 @@ they agree on one person. The promise chaser, a text to a website line and a voi
 2026-11-04, "it should be the name of the person rather than just the number, if possible, if we have it on file"). Where an
 alert is about a visit or an invoice, the link opens that visit or invoice, not a list page.
 
+**An alert says who in its own words** (owner 2027-01-01): the customer's name, else the caller's last four digits. Use `admin-alert-names.js`
+(`lookupCustomerName`, `nameOnFileForPhone`, `fitAction`); a number two people share names neither.
+Pass a name through `safeName` first: the rule refuses "J. Fixture" as two sentences, and a refused alert is never written.
+
 **The bell names the customer** (admin logins only). Many rows still never name the customer (an older raw emitter, an ops check):
 - The bell list serves the customer a row is about (`customer: { id, name }`), read by
   `server/services/admin-alert-customer.js` from the record behind it: a customer id (subject, top level,
@@ -416,7 +420,7 @@ customer's message by this rule.
    A waiting finish text bell (`doneWhen: 'finish_text_sent'`, area Comms, `stop-text-hold.js`, `GATE_HOLD_STOP_TEXT`) rings once per
    customer and day, `stop-text-waiting:<customer id>:<day>`: at 7 AM when a job at the stop was left open, so the text about the
    finished ones is still waiting, or after three failed tries. It opens the visit, where the Same-day jobs box has Send, and closes once the text is out.
-   A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
+   A staff action also answers a text: a visit a person booked in the admin or moved to another day, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.
    A text-note bell (the SMS reader's "Comms — check <name>'s text note", `doneWhen: 'text_note_checked'`)
@@ -551,10 +555,11 @@ customer's message by this rule.
 | `estimate-declined:` | the decline (at once) | accepted, sent again or archived |
 | `estimate-expiring:` | the day before it expires | accepted, declined, expired, archived or given more time |
 | `estimate-unsent:` | a draft waits 24 hours | sent, or closed any other way |
-| `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out, a visit is booked, the lead closes |
+| `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out (to the lead, or to its customer after they asked), a visit is booked, the lead closes |
 | `invoice-overdue:` | more than 30 days past due, billed to the customer | paid, voided, written off or archived |
 | `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
 | `promo-charge-blocked:` | a saved card was not charged by a grouped-visit closeout, the balance sweep or the failed-card retry, because the bill's promo code could not be applied (at once; `promo-charge-bell.js`) | the code is applied or cancelled, or the bill is paid or closed |
+| `unbilled-completion:` | a visit was completed with nothing billed and nothing covering it (at once; `unbilled-visit-bell.js`) | it has a bill that was sent, it is on the customer's annual prepay, or the office settled it in Billing Recovery |
 | `visit-overdue:` | the visit's day passed and it is still open; one per stop (customer, day, address), however many services | completed, cancelled or moved |
 | `stock-low:` | at its low mark, or short for the booked visits; with two trucks in use, also each truck that is low | restocked |
 | `truck-restock:` | with two trucks in use, stock came in that names no technician | a truck is picked under Movement History, or the restock is undone |

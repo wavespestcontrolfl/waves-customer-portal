@@ -1,4 +1,4 @@
 {
   "6 a year": { "January": ["palm"], "March": [], "May": ["palm"], "July": [], "September": ["palm"], "November": [] },
-  "4 a year": { "January": ["palm"], "April": ["palm"], "July": ["palm"], "October": ["palm"] }
+  "4 a year": { "January": [], "April": ["palm"], "July": ["palm"], "October": ["palm"] }
 }

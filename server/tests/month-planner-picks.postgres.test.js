@@ -73,11 +73,12 @@ maybeDescribe('month planner on real PostgreSQL', () => {
   }
   async function visit(customerId, date, hour, at, mayMove = false) {
     const pad = (v) => String(v).padStart(2, '0');
-    await mockConn('scheduled_services').insert({
+    const [row] = await mockConn('scheduled_services').insert({
       customer_id: customerId, technician_id: techId, scheduled_date: date, service_type: 'Quarterly Pest Control Service', status: 'pending',
       window_start: `${pad(hour)}:00`, window_end: `${pad(hour + 1)}:00`, estimated_duration_minutes: 60, lat: at.lat, lng: at.lng,
       ...(mayMove ? { is_recurring: true, recurring_parent_id: randomUUID(), recurring_pattern: 'quarterly' } : { auto_dispatch_locked: true }),
-    });
+    }).returning('id');
+    return row.id;
   }
 
   test.each([
@@ -112,6 +113,20 @@ maybeDescribe('month planner on real PostgreSQL', () => {
     const twice = await customer('Twice', 'Venice');
     await visit(twice, THURSDAY, 9, VENICE, true);
     await visit(served ? twice : await customer('Neighbor', 'Venice'), FRIDAY, 11, VENICE);
+
+    const plan = await runMultidayShadowIfEnabled({ conn: mockConn, now: NOW });
+
+    expect(plan.degraded).toBe(false);
+    expect(plan.picks.map((p) => [p.first_name, p.toDate])).toEqual(expected);
+  });
+
+  test.each([['another day', '2097-06-12', [['Moved', FRIDAY]]], ['that Friday', FRIDAY, []]])('a visit the night run took off %s last week may move, only not back to it', async (_, left, expected) => {
+    const moved = await visit(await customer('Moved', 'Venice'), THURSDAY, 9, VENICE, true);
+    await visit(await customer('SouthStays', 'Venice'), FRIDAY, 9, VENICE);
+    await mockConn('reschedule_log').insert({
+      scheduled_service_id: moved, original_date: left, new_date: THURSDAY, original_window: '09:00-10:00', new_window: '09:00-10:00',
+      reason_code: 'auto_dispatch', initiated_by: 'auto_dispatch', created_at: new Date('2097-06-01T09:10:00Z'),
+    });
 
     const plan = await runMultidayShadowIfEnabled({ conn: mockConn, now: NOW });
 

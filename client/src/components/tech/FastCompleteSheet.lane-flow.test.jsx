@@ -129,7 +129,7 @@ describe('the lane record on the sheet', () => {
     const request = makeRequest();
     await openSheet(request);
     // Never the pest house mix.
-    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     addProduct('Temprid FX', '1');
     await generate();
     expect(request.bodies('/lane-facts')).toEqual([{ note: NOTE }]);
@@ -543,7 +543,7 @@ describe('a record the completion takes only beside the work (review of record o
 
 describe('an area add-on visit', () => {
   const key = 'area_addon_bed_pre_emergent';
-  const visit = { ...VISIT, serviceType: 'Bed Pre-Emergent Weed Control', serviceKey: key };
+  const visit = { ...VISIT, serviceType: 'One-Time Bed Weed Control', serviceKey: key };
   const own = { key, governed: { ratePer1000: 3.45, rateUnit: 'lb', productId: 'snap', productName: 'Snapshot 2.5TG', withheld: null } };
   const read = { available: true, status: 'read', lane: key, areas: [{ area: 'Front landscape', quote: 'front beds' }], findings: [], actions: [], unclearGroups: [] };
   const open = (request, areaAddOnOwn = own) => openSheet(request, { ...SERVICE, serviceType: visit.serviceType, laneKey: key, areaAddOnOwn });
@@ -623,7 +623,7 @@ describe('the visit the tech tapped', () => {
     const visit = { ...VISIT, serviceType: 'Mud Dauber Removal', serviceKey: 'mud_dauber_removal', isCallback: true };
     const request = makeRequest({ visit, lane: 'mud_dauber_removal' });
     await openSheet(request, { ...SERVICE, serviceType: 'Mud Dauber Removal', laneKey: 'mud_dauber_removal' });
-    expect(document.querySelectorAll('.tech-product-line:not([aria-label="Customer home?"])')).toHaveLength(0);
+    expect(document.querySelectorAll('.tech-product-line')).toHaveLength(0);
     expect(screen.queryByText(/Taurus SC/)).toBeNull();
   });
 });

@@ -643,7 +643,7 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
     ])('the earlier sheet\'s $57.17 as the admin import writes it (%s) is corrected like the $58.42 entry', async (_name, extra) => {
       const imported = vendorRow({ ...IMPORTED, ...extra });
       const db = world({ vendors: [imported], catalog: [catalogRow(IMPORTED_CATALOG)] });
-      expect(await linkedQuotes(db)).toEqual([993, 993]); // before up(): the Talak config, linked to the Talak name
+      expect(await linkedQuotes(db)).toEqual([984, 984]); // before up(): the Talak config, linked to the Talak name
       const knex = fakeKnex(db);
       await migration.up(knex);
       expect(db.vendor_pricing[0]).toMatchObject({
@@ -658,8 +658,8 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       expect(auditKeys(db)).toEqual(['inventory:lesco_crosscheck_plus_price', 'onetime_preslab', 'onetime_trenching']);
       expect(warn).not.toHaveBeenCalled();
       bothRowsRewritten(db);
-      // The pre-slab link now reads the corrected Crosscheck Plus row: $743, never the $57.17 gallon.
-      expect(await linkedQuotes(db)).toEqual([743, 743]);
+      // The pre-slab link now reads the corrected Crosscheck Plus row: $734, never the $57.17 gallon.
+      expect(await linkedQuotes(db)).toEqual([734, 734]);
       await migration.down(knex);
       expect(db.vendor_pricing[0]).toMatchObject({
         previous_price: extra.previous_price, price: '57.17', price_amount: '57.1700', landed_cost: null, landed_unit_price: null,
@@ -1384,7 +1384,7 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       expect(productOf(db, 'onetime_preslab', 'bifen_it')).toEqual(own);
     });
 
-    test('through the bridge: the seed row prices a 6,832 sq ft slab at $993 before up() and $743 after (no catalog row)', async () => {
+    test('through the bridge: the seed row prices a 6,832 sq ft slab at $984 before up() and $734 after (no catalog row)', async () => {
       const price = async (data) => {
         let bridge;
         let pricing;
@@ -1399,15 +1399,15 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
         return ['talstar_p', 'bifen_it'].map((productKey) => pricing.pricePreSlabTermiticide({ slabSqFt: 6832 }, { productKey }).price);
       };
       const db = world({ preslab: preslabRow(SEED_PRESLAB, SEED_PRESLAB), catalog: [], vendors: [] });
-      expect(await price(rowOf(db, 'onetime_preslab'))).toEqual([993, 993]);
+      expect(await price(rowOf(db, 'onetime_preslab'))).toEqual([984, 984]);
       await migration.up(fakeKnex(db));
-      expect(await price(rowOf(db, 'onetime_preslab'))).toEqual([743, 743]);
+      expect(await price(rowOf(db, 'onetime_preslab'))).toEqual([734, 734]);
       // Pre-push audit at the fifth push: a seed with an edited margin (0.6) quoted $876, the Talak cost under Crosscheck Plus's name
       // and label check. After up() it quotes Crosscheck Plus's cost at the admin's margin, $655.
       const edited = world({ preslab: preslabRow({ ...SEED_PRESLAB, margin_divisor: 0.6 }, SEED_PRESLAB), catalog: [], vendors: [] });
-      expect(await price(rowOf(edited, 'onetime_preslab'))).toEqual([876, 993]);
+      expect(await price(rowOf(edited, 'onetime_preslab'))).toEqual([868, 984]);
       await migration.up(fakeKnex(edited));
-      expect(await price(rowOf(edited, 'onetime_preslab'))).toEqual([655, 743]);
+      expect(await price(rowOf(edited, 'onetime_preslab'))).toEqual([648, 734]);
     });
 
     // db-bridge over this world's rows with the catalog link on: the real queries' filters (active, priced catalog rows by
@@ -1449,11 +1449,11 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       return OPTIONS.map((productKey) => pricing.pricePreSlabTermiticide({ slabSqFt: 6832 }, { productKey }).price);
     };
 
-    test('through the bridge with the catalog link: Step P makes a 6,832 sq ft slab $743', async () => {
+    test('through the bridge with the catalog link: Step P makes a 6,832 sq ft slab $734', async () => {
       const db = world();
-      expect(await linkedQuotes(db)).toEqual([993, 993]);
+      expect(await linkedQuotes(db)).toEqual([984, 984]);
       await migration.up(fakeKnex(db));
-      expect(await linkedQuotes(db)).toEqual([743, 743]);
+      expect(await linkedQuotes(db)).toEqual([734, 734]);
     });
 
     // The hold's world: Step P must leave the SiteOne row (shipping estimate: its landed cost would need it), so its quote still offers 58.42;
@@ -1463,14 +1463,14 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       catalog: [catalogRow(), talakCatalogRow()], vendors: [HELD_SITEONE, SECOND_VENDOR, talakVendorRow()], ...extra,
     });
 
-    test('through the bridge with the catalog link: held, the stale quote expires and stays out of slab quotes ($743, never $1,023)', async () => {
+    test('through the bridge with the catalog link: held, the stale quote expires and stays out of slab quotes ($734, never $1,014)', async () => {
       const db = heldWorld();
-      expect(await linkedQuotes(db)).toEqual([993, 993]);
+      expect(await linkedQuotes(db)).toEqual([984, 984]);
       await migration.up(fakeKnex(db));
       expectExpired(db.vendor_pricing[0]);
       // The $70.00 quote is the only current one: it wins, and the links refuse it (2.27x, outside their band).
       expect(db.products_catalog[0]).toMatchObject({ best_price: 70, best_vendor_pricing_id: 'v2', needs_pricing: false });
-      expect(await linkedQuotes(db)).toEqual([743, 743]);
+      expect(await linkedQuotes(db)).toEqual([734, 734]);
     });
 
     // Pre-push audit 24: an admin's later price entry for another vendor runs the recalculation. Above the stale $58.42, that entry
@@ -1485,38 +1485,38 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       await realRecalc('p1', knex);
       expectExpired(db.vendor_pricing[0]);
       expect(db.products_catalog[0]).toMatchObject({ best_price: 64, best_vendor_pricing_id: 'v2', needs_pricing: false });
-      expect(await linkedQuotes(db)).toEqual([743, 743]); // $64.00 is 2.07x: the config's $30.90 prices the slab
-      // The expiry is what holds it: open again, the same recalculation picks $58.42 and the slab is $1,023.
+      expect(await linkedQuotes(db)).toEqual([734, 734]); // $64.00 is 2.07x: the config's $30.90 prices the slab
+      // The expiry is what holds it: open again, the same recalculation picks $58.42 and the slab is $1,014.
       db.vendor_pricing[0] = { ...db.vendor_pricing[0], expires_at: null };
       await realRecalc('p1', knex);
       expect(db.products_catalog[0]).toMatchObject({ best_price: 58.42, best_vendor_pricing_id: 'v1' });
-      expect(await linkedQuotes(db)).toEqual([1023, 1023]);
+      expect(await linkedQuotes(db)).toEqual([1014, 1014]);
     });
 
     // Pre-push audit 24: on a 96 oz catalog row the recalculation writes the stale gallon as $43.82, the same $0.4564 per oz.
     test('through the bridge with the catalog link: held on a 96 oz catalog row, the stale quote expires and stays out of slab quotes', async () => {
       const db = world({ catalog: [catalogRow({ unit_size_oz: '96.00', best_price: '43.82' }), talakCatalogRow()], vendors: [HELD_SITEONE, talakVendorRow()] });
       const knex = fakeKnex(db);
-      expect(await linkedQuotes(db)).toEqual([993, 993]);
+      expect(await linkedQuotes(db)).toEqual([984, 984]);
       await migration.up(knex);
       expectExpired(db.vendor_pricing[0]);
       expectUnpriced(db.products_catalog[0]);
-      expect(await linkedQuotes(db)).toEqual([743, 743]);
+      expect(await linkedQuotes(db)).toEqual([734, 734]);
       // Open again, the recalculation writes $43.82 on the 96 oz row and the link takes it.
       db.vendor_pricing[0] = { ...db.vendor_pricing[0], expires_at: null };
       await realRecalc('p1', knex);
       expect(db.products_catalog[0]).toMatchObject({ best_price: 43.82, needs_pricing: false });
-      expect((await linkedQuotes(db))[0]).toBeGreaterThan(993);
+      expect((await linkedQuotes(db))[0]).toBeGreaterThan(984);
     });
 
     // Every pre-slab shape db-bridge reads (`products || product_costs`, then the top-level key, over the code's Crosscheck link):
-    // held, none of them can take the stale price, after any later recalculation too. Open again, each links to it and quotes $1,023.
+    // held, none of them can take the stale price, after any later recalculation too. Open again, each links to it and quotes $1,014.
     test.each([
-      ['the admin seed (no link of its own: the code default)', (db) => { db.pricing_config[0].data = JSON.stringify(preslabRow(SEED_PRESLAB, SEED_PRESLAB)); }, [743, 743]],
-      ['a legacy product_costs map (moved like the products map)', (db) => { db.pricing_config[0].data = JSON.stringify({ link_container_costs_to_catalog: true, product_costs: { talstar_p: SEED_PRESLAB, bifen_it: SEED_PRESLAB } }); }, [743, 743]],
-      ['top-level product keys (moved like the products map)', (db) => { db.pricing_config[0].data = JSON.stringify({ link_container_costs_to_catalog: true, talstar_p: SEED_PRESLAB, bifen_it: SEED_PRESLAB }); }, [743, 743]],
-      ['a row with no products at all', (db) => { db.pricing_config[0].data = JSON.stringify({ link_container_costs_to_catalog: true }); }, [743, 743]],
-      ['no pre-slab row', (db) => { db.pricing_config.shift(); }, [743, 743]],
+      ['the admin seed (no link of its own: the code default)', (db) => { db.pricing_config[0].data = JSON.stringify(preslabRow(SEED_PRESLAB, SEED_PRESLAB)); }, [734, 734]],
+      ['a legacy product_costs map (moved like the products map)', (db) => { db.pricing_config[0].data = JSON.stringify({ link_container_costs_to_catalog: true, product_costs: { talstar_p: SEED_PRESLAB, bifen_it: SEED_PRESLAB } }); }, [734, 734]],
+      ['top-level product keys (moved like the products map)', (db) => { db.pricing_config[0].data = JSON.stringify({ link_container_costs_to_catalog: true, talstar_p: SEED_PRESLAB, bifen_it: SEED_PRESLAB }); }, [734, 734]],
+      ['a row with no products at all', (db) => { db.pricing_config[0].data = JSON.stringify({ link_container_costs_to_catalog: true }); }, [734, 734]],
+      ['no pre-slab row', (db) => { db.pricing_config.shift(); }, [734, 734]],
     ])('through the bridge with the catalog link: held, %s never quotes the stale price', async (_name, shape, quotes) => {
       const db = world({ vendors: [HELD_SITEONE] });
       shape(db);
@@ -1530,15 +1530,15 @@ describe('bifenthrin option is Crosscheck Plus migration', () => {
       // The expiry is what keeps it out: open again, the recalculation picks it, and every shape links to the stale price.
       db.vendor_pricing[0] = { ...db.vendor_pricing[0], expires_at: null };
       await realRecalc('p1', knex);
-      expect(await linkedQuotes(db)).toEqual([1023, 1023]);
+      expect(await linkedQuotes(db)).toEqual([1014, 1014]);
     });
 
-    test('through the bridge with the catalog link: under another vendor\'s winner, the recalculation picks the corrected row ($743)', async () => {
+    test('through the bridge with the catalog link: under another vendor\'s winner, the recalculation picks the corrected row ($734)', async () => {
       const db = world(OTHER_WINNER_WORLD);
-      expect((await linkedQuotes(db))[0]).toBeGreaterThan(743); // the old winner's $45.00
+      expect((await linkedQuotes(db))[0]).toBeGreaterThan(734); // the old winner's $45.00
       await migration.up(fakeKnex(db));
       expect(db.products_catalog[0]).toMatchObject({ best_price: 30.9, best_vendor_pricing_id: 'v1', needs_pricing: false, best_price_status: 'current' });
-      expect(await linkedQuotes(db)).toEqual([743, 743]);
+      expect(await linkedQuotes(db)).toEqual([734, 734]);
     });
 
     test('rows already on Crosscheck are left alone and get no record', async () => {

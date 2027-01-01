@@ -7,7 +7,7 @@ should be the best gas station in terms of price, but it also should be route op
 it to the day is still one tap, so nothing joins a route by itself.
 
 **Best:** the price of what the tank needs, plus 50 cents for each minute of extra driving, at the place in the day where it adds the
-least driving and no visit is reached later. Gallons are the tank (25) less what the tracker reads now. With no reading there is no lookup.
+least driving and no visit is reached later. Gallons are the tank (the size on the truck's record since 2027-01-01) less what the tracker reads now. With no reading there is no lookup.
 
 **SiteOne the same** (owner: "if we have site 1 orders to pick up, it should optimize site 1 as well"): its card says when the stop would
 go and the minutes it adds before anyone taps Add stop. Where it goes is as in [2026-12-30](2026-12-30-a-store-stop-moves-no-house.md).
@@ -17,4 +17,4 @@ still stops it. Google's names and prices are still never stored.
 
 **Supersedes:** "only on a tap" and the 20 gallon fill in [2026-12-24](2026-12-24-truck-gas-and-store-stops.md).
 
-**Revisit if:** a truck with another tank size joins, or lookups near the limit.
+**Revisit if:** lookups near the limit.

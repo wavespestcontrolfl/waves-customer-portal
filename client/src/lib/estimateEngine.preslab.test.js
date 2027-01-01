@@ -55,7 +55,7 @@ describe("client estimate engine pre-slab commercial preview & large-slab parity
     expect(est.error).toBeUndefined();
     const preSlab = est.oneTime.items.find((item) => item.service === "pre_slab_termiticide");
     expect(preSlab).toBeTruthy();
-    expect(preSlab.price).toBe(4998);
+    expect(preSlab.price).toBe(4989);
     expect(preSlab.isCommercial).toBe(true);
     expect(preSlab.taxable).toBe(true);
     expect(preSlab.taxCategory).toBe("nonresidential_pest_control");
@@ -64,7 +64,7 @@ describe("client estimate engine pre-slab commercial preview & large-slab parity
 
     // Selecting ONLY Pre-Slab on Commercial with gate on must not inject commercial_pest placeholder.
     expect(est.specItems.some((item) => item.service === "commercial_pest")).toBe(false);
-    expect(est.oneTime.total).toBe(4998);
+    expect(est.oneTime.total).toBe(4989);
   });
 
   it("uses $86.63 / 78 oz Taurus SC inventory price (not stale $95.00)", () => {
@@ -85,9 +85,9 @@ describe("client estimate engine pre-slab commercial preview & large-slab parity
       preslabProductKey: "talstar_p",
       preSlabLargeRules: false,
     })).oneTime.items.find((i) => i.service === "pre_slab_termiticide");
-    expect(offCrosscheck.basePrice).toBe(1044);
+    expect(offCrosscheck.basePrice).toBe(1035);
     expect(offCrosscheck.warrAdd).toBe(170);
-    expect(offCrosscheck.price).toBe(1214);
+    expect(offCrosscheck.price).toBe(1205);
 
     const onCrosscheck = calculateEstimate(preSlabInput({
       propertyType: "Commercial",

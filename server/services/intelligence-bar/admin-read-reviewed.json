@@ -360,7 +360,7 @@
         "credential_table:scheduled_services"
       ],
       "unresolved": [],
-      "hash": "f4518d34dc8815a86cca00f5d3f03012"
+      "hash": "b84e3108364e13945a168d46ba06e823"
     },
     {
       "endpoint": "/admin/customers/:id/deposit-credit",
@@ -848,7 +848,7 @@
     },
     {
       "endpoint": "/admin/dispatch/products/catalog",
-      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call). Re-reviewed 2026-12-29: each product also carries spot_water, the gallons per 1,000 sq ft spotWater reads from the TARGET_USES table in config/label-rate-steps.js by product name (no new query, table, write or outside call). Re-reviewed 2026-12-30: each product also carries treats, the names in its own target_pests with a Pest ID library photo's id, caption, credit, license and source link, which lawnTargets reads from data/pest-id-photos/photos.json (no new query, table, write or outside call; no customer data). Hash re-signed 2026-12-30: more names in lawnTargets' ENTRIES table, same reads. Re-reviewed 2026-12-30 (stock per truck): an admin login gets the rows as before. With two trucks in use a technician's rows go through closeoutStock (truck-limits, truck-split, truck-stock), which only selects from equipment, technicians, products_catalog, truck_stock_limits and product_inventory_movements (joined to scheduled_services and service_records for whose visit it was) and adds up in memory; the two stock columns then hold that technician's own truck's amount (0 only when the company has none, 0.0001 when only the company has some) and, when that truck is low or empty, the same number as the threshold, else 0; never another truck's or the company's amount. No write or outside call; readHeld keeps a snapshot of the booked visits built by selects.",
+      "reviewed": "Handler + stripCatalogOwnerPricing: select from products_catalog where active (product, label and price columns; no credential column); read end to end. Re-reviewed 2026-12-04 (catalog quarantine): query filters products_catalog by tech_selectable: true (no new columns, tables, writes, outside calls, signals, or unresolved callees). Re-reviewed 2026-12-28: each product also carries dial_rates, the spreader dial numbers dialRatesFor reads from config/spreader-settings.json by product name (no new query, table, write or outside call). Re-reviewed 2026-12-29: each product also carries spot_water, the gallons per 1,000 sq ft spotWater reads from the TARGET_USES table in config/label-rate-steps.js by product name (no new query, table, write or outside call). Re-reviewed 2026-12-30: each product also carries treats, the names in its own target_pests with a Pest ID library photo's id, caption, credit, license and source link, which lawnTargets reads from data/pest-id-photos/photos.json (no new query, table, write or outside call; no customer data). Hash re-signed 2026-12-30: more names in lawnTargets' ENTRIES table, same reads. Re-reviewed 2026-12-30 (stock per truck): an admin login gets the rows as before. With two trucks in use a technician's rows go through closeoutStock (truck-limits, truck-split, truck-stock), which only selects from equipment, technicians, products_catalog, truck_stock_limits and product_inventory_movements (joined to scheduled_services and service_records for whose visit it was) and adds up in memory; the two stock columns then hold that technician's own truck's amount (0 only when the company has none, 0.0001 when only the company has some) and, when that truck is low or empty, the same number as the threshold, else 0; never another truck's or the company's amount. No write or outside call; readHeld keeps a snapshot of the booked visits built by selects. Re-reviewed 2027-01-01: fields=form selects a fixed list of this table's columns in place of the whole row (fewer columns, same table and filter); every other call gets the rows as before.",
       "scope": "broad",
       "freeText": {
         "compatibility_notes": "content",
@@ -880,7 +880,7 @@
         "services/truck-stock.js#inUnit (depth limit)",
         "services/truck-stock.js#isAfter (depth limit)"
       ],
-      "hash": "76087398a921a6c0552a504c515aed88"
+      "hash": "6975ff56e64ef7ee11f76081340f2502"
     },
     {
       "endpoint": "/admin/dispatch/technicians",
@@ -1347,7 +1347,7 @@
         "shared/search-period.cjs#iso (depth limit)",
         "shared/search-period.cjs#ms (depth limit)"
       ],
-      "hash": "f43138864e1fefe7c9ce8a3172ccbef4"
+      "hash": "4360e25b680d5e2ec5a02a8217ef70bf"
     },
     {
       "endpoint": "/admin/invoices/:id",
@@ -1483,7 +1483,7 @@
         "services/visit-completion-packets.js#trx.forShare",
         "utils/datetime-et.js#etParts (depth limit)"
       ],
-      "hash": "9a5d6ee855a03c590ca99e82d9ce692c"
+      "hash": "d0b443a8c112e5d59cc7934fa84a38b5"
     },
     {
       "endpoint": "/admin/invoices/:id/attachments",
@@ -1497,7 +1497,7 @@
       "unresolved": [
         "routes/admin-invoices.js#middleware billingAccess()"
       ],
-      "hash": "b5ff6e93a22d51507618df0889b3b58f"
+      "hash": "5af06f0866a16b21d2b534234cb2a852"
     },
     {
       "endpoint": "/admin/invoices/:id/credit-context",
@@ -1509,7 +1509,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "d3e29e9e2dbd3bf7bce1b336b526c480"
+      "hash": "d2e94d43bba28d5add184f671e507ef9"
     },
     {
       "endpoint": "/admin/invoices/:id/receipt-address",
@@ -1521,7 +1521,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "b25521dbf053943caec5ca196f4d7ba3"
+      "hash": "5440e3e49bb092b11a2bf16aab96bc06"
     },
     {
       "endpoint": "/admin/invoices/:id/recipients",
@@ -1562,7 +1562,7 @@
         "routes/admin-invoices.js#middleware mayActOnInvoice()",
         "services/messaging/validators/payer-recipient.js#SEND_FINALIZABLE_STATUSES.includes"
       ],
-      "hash": "c7291aec136a981f1abb0ca030fe7bb7"
+      "hash": "fb909021150362987f9a862f4cc8ac9e"
     },
     {
       "endpoint": "/admin/invoices/customers/search",
@@ -1586,7 +1586,7 @@
         "services/intelligence-bar/name-match.js#simFn",
         "services/intelligence-bar/name-match.js#soundsOf"
       ],
-      "hash": "2bc626a8207074cb9be4b976adf43f2e"
+      "hash": "98f09ff270e0d72d475a66e607d3505b"
     },
     {
       "endpoint": "/admin/invoices/service-records/:customerId",
@@ -1598,7 +1598,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "ce9f08e5ea0f770fa05f031127a632bb"
+      "hash": "86125e1c1b6a0a9204eb504d0fe9a46c"
     },
     {
       "endpoint": "/admin/invoices/stats",
@@ -1615,7 +1615,7 @@
         "services/invoice.js#database.transaction",
         "services/invoice.js#read"
       ],
-      "hash": "682aacfdceea361ceb8a789814bc031e"
+      "hash": "ffb716ca489114f6c592c3243e4e91f4"
     },
     {
       "endpoint": "/admin/job-forms/templates/by-service/:serviceType",

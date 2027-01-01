@@ -2583,6 +2583,8 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
       logger.warn(`[leads] inspection credit redemption failed for appointment ${appt.id}: ${err.message}`);
     }
 
+    void require('../services/call-booking-prep').sendCallBookingPrep({ scheduledServiceId: appt.id });
+
     // Booking-triggered estimate pre-draft (GATE_ESTIMATOR_BOOKING_PREDRAFTS,
     // default OFF): a Waves Assessment booked from the leads page seeds a
     // draft estimate. Self-filtering + idempotent; post-commit and detached —
@@ -2606,9 +2608,8 @@ router.post('/:id/schedule-appointment', async (req, res, next) => {
     // there is no win to settle.
     if (!assessmentVisit) await leadAttribution.settleWonFunnelRow(req.params.id, customerId);
 
-    const updated = await db('leads').where('id', req.params.id).first();
     res.json({
-      lead: updated,
+      lead: await db('leads').where('id', req.params.id).first(),
       customerId,
       appointmentId: appt.id,
       createdCustomer: needsCustomer, pickedTechnician,

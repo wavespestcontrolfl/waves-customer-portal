@@ -53,7 +53,7 @@ beforeEach(() => {
     if (path === "/admin/projects/p1" && method === "PUT") { Object.assign(detail.project, body); return reply({ project: detail.project }); }
     if (path === "/admin/projects/p1") return reply(structuredClone(detail));
     if (path === "/admin/projects/p1/activity") return reply({ activity });
-    if (path === "/admin/dispatch/products/catalog") return reply({ products: [] });
+    if (path === "/admin/dispatch/products/catalog?fields=form") return reply({ products: [] });
     if (path.endsWith("/url")) return reply({ url: "data:image/png;base64,AA==" });
     if (body?.dry_run) return reply({ invoice: { id: "inv1", invoice_number: "WPC-1", total: 150 }, email_routing: ROUTING });
     return reply({ sent: true, success: true, channels: { email: { ok: true } } });

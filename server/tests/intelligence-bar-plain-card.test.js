@@ -48,6 +48,19 @@ describe('warnings never fold', () => {
     expect(said(busy)).toMatch(/Sam gets a booking confirmation/);
     expect(said(book({}, { notifies_customer: true }))).toMatch(/gets a message/);
     expect(said(book({}, { notifies_customer: true }))).not.toMatch(/no confirmation/);
+    expect(said(book({}, { notifies_customer: true, effects: [{ kind: 'comms', label: 'the prep guide goes out too' }] }))).toMatch(/Sam also gets the prep guide/);
+  });
+
+  test('linked visits: the card names every job, and Cancel both says so on its button', () => {
+    const { preview } = PREVIEWS.change_linked_visits;
+    const card = (over) => { const shown = { ...preview, ...over }; return plainCard({ toolName: 'change_linked_visits', preview: shown, contract: AuthorizationContract.buildContract({ toolName: 'change_linked_visits', params: {}, preview: shown }) }); };
+    expect(card({ texts: false })).toMatchObject({
+      title: 'Move both for Sam Rivera?', button: 'Move both', lines: ['No text goes to Sam.'],
+      rows: [{ label: 'Lawn Care', value: 'Tue, Dec 29, 9 AM to Wed, Dec 30, 1 PM' }, { label: 'Pest Control', value: 'Tue, Dec 29, 10 AM to Wed, Dec 30, 2 PM' }],
+    });
+    const cancel = card({ action: 'cancel', notifies_customer: true });
+    expect(cancel).toMatchObject({ title: 'Cancel both for Sam Rivera?', button: 'Cancel both' });
+    expect(said(cancel)).toMatch(/Sam gets a message about both/);
   });
 
   test('a technician canceling both linked visits: every job and each fee is a row', () => {

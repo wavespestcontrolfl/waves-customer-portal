@@ -81,6 +81,8 @@
       "what": "factory for the JSON-RPC body-parser error handler — 413/parse-error JSON or next(err)" },
     { "name": "noStore", "module": "server/middleware/no-store.js",
       "what": "cache/robots/referrer header stamp for tokenized public surfaces — always next()" },
+    { "name": "precompressedAssets", "module": "server/middleware/precompressed-assets.js",
+      "what": "sends the compressed copy of a script or stylesheet of the client build (names listed from the build's own assets folder at start), the same public files express.static serves right after it; next() for every other path" },
     { "name": "reportsAskPrivacyHeaders", "module": "server/routes/reports-public.js", "local": true,
       "what": "Cache-Control no-store + X-Robots-Tag noindex stamp on the report ask paths (matched on req.path) — always next(), never serves" },
     { "name": "requireStaffTokenForLargeBody", "module": "server/middleware/large-body-auth.js",

@@ -987,7 +987,7 @@
     ],
     "tiers": {
       "six_x": "6 visits a year, about every 60 days. Palms fed 3 times: two 8-0-12 feedings outside the blackout and one 0-0-16 in summer, each about 3 months after the last.",
-      "four_x": "4 visits a year, about every 90 days. Palm feeding at each visit when due; palms fed up to 4 times, each about 3 months after the last."
+      "four_x": "4 visits a year, about every 90 days. Palms fed 3 times, each about 3 months after the last: none at the winter visit (December, January or February), which is a check-up."
     },
     "final_operating_sentence": "Every tree/shrub treatment must be legal by ordinance zone, safe for pollinators and plant stress, and documented before application with the host, target and live stage or a label-supported preventive reason. Nutrition is need-based, not calendar-only. A scout-only visit with no treatment is valid. Record product, rate, IRAC/FRAC group, plant group and a customer-facing note for any application.",
     "visits": [
@@ -4297,7 +4297,7 @@
       {
         "visit": 1,
         "month": "Any",
-        "primary": "Flea Treatment 1\nInspect: white-sock walk or flea comb; find where pets rest\nInterior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors\nGrowth regulator in the same tank: Tekko Pro 0.66 fl oz per gallon at 1 gallon per 1,000 sq ft (just under its label amount, 1 fl oz per 1,500 sq ft)",
+        "primary": "Flea Treatment 1\nInspect: walk each room or use a flea comb; find where pets rest\nInterior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors\nGrowth regulator in the same tank: Tekko Pro 0.66 fl oz per gallon at 1 gallon per 1,000 sq ft (just under its label amount, 1 fl oz per 1,500 sq ft)",
         "secondary": "Exterior, shaded pet zones only when pets rest outside: the same tank mix, 1 gallon per 1,000 sq ft\nConfirm the customer vacuumed and washed pet bedding before the visit\nTell the customer: vacuum daily for 14 days; some fleas for up to 2 weeks as eggs hatch\nBook treatment 2 for day 14",
         "lineMeta": {
           "Interior spray: Antapex 10 g per gallon, 1 gallon per 1,000 sq ft, on carpet, rugs, floors, under furniture, under cushions, pet beds and closet floors": {
@@ -4384,7 +4384,7 @@
       {
         "visit": 2,
         "month": "Any",
-        "primary": "Flea Treatment 2 (day 14)\nRepeat the white-sock or flea comb check in the same rooms; note the count\nConfirm the pet's vet flea product and daily vacuuming",
+        "primary": "Flea Treatment 2 (day 14)\nRepeat the walk or flea comb check in the same rooms; note the count\nConfirm the pet's vet flea product and daily vacuuming",
         "secondary": "Spot treat only where live fleas are found: Onslaught FastCap 0.5 fl oz per gallon, 1 gallon per 1,000 sq ft, fine fan spray\nDo not apply the growth regulator again at this visit\nFleas remain: look for wildlife, stray cats, an untreated pet; call the office. No third treatment",
         "lineMeta": {
           "Spot treat only where live fleas are found: Onslaught FastCap 0.5 fl oz per gallon, 1 gallon per 1,000 sq ft, fine fan spray": {
@@ -4433,7 +4433,7 @@
       "Add the third treatment if: day 14 has a live adult, large nymph or more than 10 bugs in the cups; or day 28 has any bug caught since day 14.",
       "Clear: 3 checks in a row, 14 days apart, with cups empty, no live bugs and no new customer reports (owner ruling 2026-12-28). Day 14 counts when nothing is found. Any bug starts the count again.",
       "Heat only after the office says go. No fogging, no growth regulator on bed bugs.",
-      "Last job of the day. Bag vacuum waste in the room; carry tools in a lidded bin."
+      "Last job of the day. Bag vacuum waste in the room."
     ],
     "safety_rules": [
       "Confirm the prep is done before treating: bedding and clothes bagged for a hot dryer cycle, clutter cleared from the bed area.",
@@ -4976,7 +4976,7 @@
           "enhanced": false,
           "premium": true
         },
-        "notes": "High liability: exact label rate, volume, diagram and access notes. Log real trench depth to top of footing (4 gal per 10 ft per ft of depth). Tell the customer: keep people and pets clear of trenched soil until dry and do not disturb the treated foundation band.",
+        "notes": "High liability: exact label rate, volume, diagram and access notes. Log real trench depth to top of footing (4 gal per 10 ft per ft of depth). Drilled holes: plug them, wet them, then patch with Drylok Fast Plug, 3 parts to 1 part water, mixed in the mud pan and pressed in with the 3 in plastic putty knife. It sets in 3 to 5 minutes, so mix only what you can use in 3; wear gloves, glasses and a respirator. Tell the customer: keep people and pets clear of trenched soil until dry and do not disturb the treated foundation band.",
         "mixRates": [
           {
             "product": "Taurus SC",
@@ -5053,7 +5053,7 @@
           "Never spray soil, carpet, food surfaces, or painted, stained or sealed wood.",
           "Use a 1:1, 2:1 or 3:1 mix within 24 hours. Never leave any mix in the sprayer overnight."
         ],
-        "secondary": "Protect finished surfaces and insulation\nUse foam or spray method as label and access require\nRecommend follow-up inspection for active evidence",
+        "secondary": "Spraying wood above you in a room or garage? Put a drop cloth under it\nUse foam or spray method as label and access require\nRecommend follow-up inspection for active evidence",
         "lineMeta": {
           "Apply Bora-Care or approved borate to accessible raw wood, attic members, crawlspace framing, or new construction wood": {
             "scope": "interior",
@@ -5206,36 +5206,37 @@
       {
         "visit": 1,
         "month": "Any",
-        "visit_type": "Bed pre-emergent (one-time add-on)",
-        "main_goal": "One granular pre-emergent application to the landscape beds.",
+        "visit_type": "Bed weeds (one-time)",
+        "main_goal": "Spray the weeds that are up, then one round of granules that stop new ones.",
         "primary": "Granular pre-emergent on the beds, then water in.",
-        "secondary": "Pull or clear visible weeds from the beds before applying\nConfirm bed square footage and keep granules off turf and hardscape\nAdvise homeowner to water beds in per label after application",
+        "secondary": "Spot spray weeds already up first, and keep the spray off leaves, green bark and palm trunks. No pulling\nNot on new plants until the soil has settled\nPlan sold before 2027: skip its Snapshot on this visit, one barrier at a time\nConfirm bed square footage and keep granules off turf and hardscape\nAdvise homeowner to water beds in per label after application",
         "material_cost": "inventory",
         "labor_cost": "standard",
-        "notes": "Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up.",
+        "notes": "Technician instruction: spot spray weeds already up before you apply, and pull none. Ranger Pro on most weeds, kept off leaves, green bark and palm stems. Sedgehammer or Empero on nutsedge. Stonewall does not kill weeds that are already up.",
         "lineMeta": {
           "Granular pre-emergent on the beds, then water in.": {
             "catalogProductHints": [
-              "Snapshot 2.5TG"
+              "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer"
             ]
           }
         },
         "labelFacts": {
           "soldAreaNoun": "of bed",
-          "rate": "1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6). Granular; water in.",
-          "ratePer1000": 3.4,
+          "rate": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Granular; water in.",
+          "ratePer1000": 4,
           "rateUnit": "lb",
+          "spotSprayProducts": ["Ranger Pro Herbicide", "Sedgehammer Halosulfuron-methyl 75% Post Emergent Soluble Herbicide", "Empero Herbicide"],
           "area": "Bed square feet treated.",
-          "limit": "Label limit 600 lb per acre (13.8 lb per 1,000 sq ft) in 12 months: 4 applications, counting any lawn or Tree & Shrub program application. At least 60 days between applications.",
-          "safety": "Technician instruction: clear existing weeds from the beds before you apply. Snapshot does not kill weeds that are already up."
+          "limit": "Label limit 349 lb per acre (8.01 lb per 1,000 sq ft) a calendar year: 2 applications in 12 months. At least 112 days between applications.",
+          "safety": "Technician instruction: spot spray weeds already up before you apply, and pull none. Ranger Pro on most weeds, kept off leaves, green bark and palm stems. Sedgehammer or Empero on nutsedge. Stonewall does not kill weeds that are already up."
         },
         "mixRates": [
           {
-            "product": "Snapshot 2.5TG",
+            "product": "LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer",
             "where": "Sold landscape bed square footage only",
-            "dose": "1 cup per 100 sq ft of bed, about 3.4 lb per 1,000 sq ft of bed (label range 2.3 to 4.6 by target weed; 1 lb = 3 cups). Apply in two crossing passes, and water in 1/2 in within 24 hours.",
-            "limit": "Max 600 lb/acre (13.8 lb/1,000 sq ft) in 12 months; wait at least 60 days between applications.",
-            "epa": "62719-175"
+            "dose": "4 lb per 1,000 sq ft of bed (label range 3.44 to 8.01). Weigh it. Apply in two crossing passes, then water in 1/2 in.",
+            "limit": "Max 349 lb/acre (8.01 lb/1,000 sq ft) a calendar year; wait at least 112 days between applications.",
+            "epa": "10404-89"
           }
         ]
       },

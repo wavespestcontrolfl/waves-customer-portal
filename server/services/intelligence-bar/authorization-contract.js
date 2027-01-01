@@ -682,6 +682,25 @@ const CURATED_CARD_LINE_MODULES = Object.freeze({
   save_field_dev_note: './field-dev-notes-tools',
 });
 
+// What an Intelligence Bar booking sends the customer, as short card lines
+// (owner 2026-10-06). A booking with a time sends its confirmation (owner
+// 2026-09-27). Only the text waits for the 8 AM-8 PM send window
+// (appointment-reminders.js reminderSendWindowHold); an email goes right away.
+// A first roach, flea or bed bug visit also sends the prep guide, time or no
+// time (owner 2027-01-01).
+function bookingContactLines(toolName, params) {
+  if (toolName !== 'create_appointment') return [];
+  const lines = params?.time_window ? [
+    'Booking confirmation goes out by text or email, per their settings.',
+    'No confirmation if they turned it off or were already confirmed for another visit at this time.',
+    'Texts after 8 PM wait until 8 AM; an email goes right away.',
+  ] : [];
+  if (require('../appointment-type').hasPrepGuide(params?.service_type)) {
+    lines.push('If this is their first visit for this pest, the prep guide goes out too, by email and text. With no email on file, the steps go by text.');
+  }
+  return lines;
+}
+
 function buildContract({ toolName, params, displayParams, preview, summary }) {
   if (tierFor(toolName) === 'unknown') throw new Error('This action has no reviewed approval classification');
   const effects = [];
@@ -1482,8 +1501,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   const emailReplyToCustomer = toolName === 'send_email_reply' && preview?.pinned_recipient?.linked_customer === true;
   // compose_email contacts a CUSTOMER only when the address belongs to one on file; to anyone else it is outbound mail.
   const composeToCustomer = toolName === 'compose_email' && preview?.pinned_recipient?.linked_customer === true;
-  // A timed Intelligence Bar booking texts its confirmation (owner 2026-09-27).
-  const bookingConfirmationText = toolName === 'create_appointment' && !!params?.time_window;
+  const bookingLines = bookingContactLines(toolName, params);
   // cancel_appointment's own SHARED status-writer hook (GATE_CANCEL_NOTICE_HOOK,
   // job-status.js) may text the customer a cancellation notice — a real
   // effect this card must disclose, never silently claim away (Codex
@@ -1502,7 +1520,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
   const cancelTextGoesOut = cancelEffects !== null && cancelEffects.notify_customer === true && cancelEffects.customer_text?.would_send === true;
   const notifiesCustomer = toolName === 'move_stops_to_day'
     ? params?.notify_customers === true
-    : (contactsCustomer(toolName, preview) || emailReplyToCustomer || composeToCustomer || emailChangeMayContact || bookingConfirmationText
+    : (contactsCustomer(toolName, preview) || emailReplyToCustomer || composeToCustomer || emailChangeMayContact || bookingLines.length > 0
       // A repair plan that queues a report email or receipt contacts the
       // customer through the delivery workers.
       || (toolName === 'repair_closeout' && preview?.notifies_customer === true)
@@ -1538,23 +1556,6 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
       // knows.
       contactLabel = 'The customer MAY be texted a cancellation notice by the existing notice system, depending on conditions at the moment it processes the cancellation';
     }
-    // A timed booking's confirmation is shown as short lines (owner
-    // 2026-10-06); the three below carry the same conditions as the old
-    // one-sentence text.
-    let bookingConfirmationLines = null;
-    if (bookingConfirmationText) {
-      bookingConfirmationLines = [
-        'Booking confirmation goes out by text or email, per their settings.',
-        'No confirmation if they turned it off or were already confirmed for another visit at this time.',
-        'Texts after 8 PM wait until 8 AM; an email goes right away.',
-      ];
-      // Codex r2 on #5093 (P1): only the SMS leg holds for the 8 AM-8 PM
-      // send window (appointment-reminders.js reminderSendWindowHold — 'email'
-      // is never held, and the 'both' channel sends its email leg right away
-      // and defers only the text). The old wording said the WHOLE
-      // confirmation waited until 8 AM, which is false for an email-only or
-      // email+text customer.
-    }
     // Derived from the PINNED recipient set for batch moves (GH r21 P2):
     // a stop pinned with no SMS recipient cannot be texted — the card
     // must not claim an impossible send and then warn about it after.
@@ -1566,7 +1567,7 @@ function buildContract({ toolName, params, displayParams, preview, summary }) {
         contactLabel = `Customers with a pinned SMS recipient will be texted; ${missing} stop(s) have no SMS recipient and will NOT be texted`;
       }
     }
-    if (bookingConfirmationLines) bookingConfirmationLines.forEach((line) => push('comms', line));
+    if (bookingLines.length) bookingLines.forEach((line) => push('comms', line));
     // The tier-upgrade email has its own line above; an email change on the
     // same card has its own double-opt-in line too.
     else if (cancelTextGoesOut) {

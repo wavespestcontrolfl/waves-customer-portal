@@ -134,7 +134,7 @@ function arrivalsOf(rows, day) {
   return [...left.map(there), ...here.map(there), ...coming];
 }
 
-async function loadRows(conn, date) {
+async function loadRows(conn, date, technicianId) {
   const rows = await dayStopsQuery(conn, {
     dateStr: date,
     excludeStatuses: ['cancelled', 'rescheduled', 'skipped', 'no_show'],
@@ -146,6 +146,7 @@ async function loadRows(conn, date) {
     ],
   })
     .whereNotNull('scheduled_services.technician_id')
+    .modify((query) => { if (technicianId) query.where('scheduled_services.technician_id', technicianId); })
     .where(bookedVisitOrLiveHold)
     .orderByRaw('COALESCE(scheduled_services.route_order, 999), scheduled_services.window_start ASC NULLS LAST, scheduled_services.created_at ASC');
   // Late is late for the window the customer was told.
@@ -190,13 +191,13 @@ async function addWeather(rows, date, byTech) {
   }
 }
 
-/** Today's remaining stops of every technician: { [technicianId]: arrivalsOf, each with its weather }. One whose day cannot be worked out is left out. */
-async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
+// What today's stops of each technician, or of one, are worked out from.
+async function loadDays(conn, now, technicianId) {
   const date = etDateString(now);
   const { hour, minute } = etParts(now);
-  const rows = await loadRows(conn, date);
+  const rows = await loadRows(conn, date, technicianId);
   const techIds = [...new Set(rows.map((row) => row.technician_id))];
-  if (!techIds.length) return {};
+  if (!techIds.length) return { date, rows, days: [] };
   await require('../property-sizing-sync').attachPropertySizing(conn, rows);
   await annotateRowRamps(conn, rows);
   const [departureMin, homes, blocks, left, positions] = await Promise.all([
@@ -206,20 +207,50 @@ async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
     loadLeft(conn, techIds),
     conn('tech_status').whereIn('tech_id', techIds).whereRaw("location_updated_at >= NOW() - INTERVAL '24 hours'").select('tech_id', 'lat', 'lng', 'location_updated_at'),
   ]);
-  const byTech = {};
-  for (const id of techIds) {
-    const day = {
+  const days = techIds.map((id) => ({
+    id,
+    rows: rows.filter((row) => row.technician_id === id),
+    day: {
       date, nowMin: hour * 60 + minute, departureMin, left, home: homeFromMap(homes, id),
       position: positions.find((row) => row.tech_id === id), blockedIntervals: blockedIntervalsFor(blocks, id),
-    };
+    },
+  }));
+  return { date, rows, days };
+}
+
+/** Today's remaining stops of every technician: { [technicianId]: arrivalsOf, each with its weather }. One whose day cannot be worked out is left out. */
+async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
+  const { date, rows, days } = await loadDays(conn, now);
+  const byTech = {};
+  for (const { id, rows: stops, day } of days) {
     try {
-      byTech[id] = arrivalsOf(rows.filter((row) => row.technician_id === id), day);
+      byTech[id] = arrivalsOf(stops, day);
     } catch (err) {
       logger.warn(`[live-arrivals] day not worked out for ${id}: ${err.message}`);
     }
   }
-  await addWeather(rows, date, byTech);
+  if (days.length) await addWeather(rows, date, byTech);
   return byTech;
 }
 
-module.exports = { arrivalsOf, loadLiveArrivals };
+// A customer is only told a time while we know where the technician is: working at a stop that is not running well over its usual time,
+// or seen on GPS or closing a stop out this recently. Only a place on the map counts: it is where the drive is measured from (lastPlace).
+const KNOWN_MIN = 15;
+function placeKnown(stops, day, now) {
+  const here = stops.filter((row) => row.status === 'on_site' && !leftStop(row, stops, day.left));
+  const earlier = day.nowMin - KNOWN_MIN;
+  if (here.length && pinOf(here[0])) return startOf(stops, here, { ...day, nowMin: earlier }).at > earlier;
+  if (!stops.some((row) => ['completed', 'en_route', 'on_site'].includes(row.status))) return false;
+  const [last] = stops.filter((row) => row.status === 'completed').sort((a, b) => endOf(b) - endOf(a));
+  const seen = Math.max(pinOf(day.position) ? new Date(day.position.location_updated_at || 0).getTime() : 0, pinOf(last) ? endOf(last) : 0);
+  return now.getTime() - seen <= KNOWN_MIN * 60000;
+}
+
+/** The minute of the day one technician gets to one stop today, or null when it is not known well enough to tell the customer. */
+async function arrivalMinuteOf({ conn = db, technicianId, visitIds, now = new Date() }) {
+  const { days: [mine] } = await loadDays(conn, now, technicianId);
+  if (!mine || !placeKnown(mine.rows, mine.day, now)) return null;
+  return arrivalsOf(mine.rows, mine.day).find((stop) => visitIds.includes(stop.job_id))?.arrival_min ?? null;
+}
+
+module.exports = { arrivalsOf, loadLiveArrivals, arrivalMinuteOf };

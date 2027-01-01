@@ -388,6 +388,8 @@ describe('retiredSaleKeysVouchedByAcceptedEstimate', () => {
     ['tick_control', { service: 'tick_control', price: 149 }],
     ['area_addon_hardscape_weed', { service: 'area_addon', addOnKey: 'hardscape_weed', price: 119 }],
     ['lawn_care_one_time', { service: 'one_time_lawn', price: 115 }],
+    // Off sale again while GATE_BED_WEEDS is off.
+    ['area_addon_bed_pre_emergent', { service: 'area_addon', addOnKey: 'bed_pre_emergent', price: 99 }],
   ])('a quote for %s, off the list since 2026-12-27, still books as sold', (key, row) => {
     for (const status of ['sent', 'accepted']) expect([...retiredSaleKeysVouchedByAcceptedEstimate({ status, estimate_data: { result: { oneTime: { items: [row] } } } })]).toEqual([key]);
   });

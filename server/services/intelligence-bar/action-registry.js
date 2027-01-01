@@ -494,4 +494,4 @@ function execute(name, input, { role, context, techContext, actionContext = {} }
   return action.executor(name, executionInput, ...(TECH_MODULES.has(action.module) ? [{ ...techContext }, actionContext] : [actionContext]));
 }
 
-module.exports = { actions, policyErrors, DISCOVERY_TOOL, EVERY_PAGE_TOOL_NAMES, initialTools, discover, validateInput, allowed, execute };
+module.exports = { actions, policyErrors, rankCapabilities, DISCOVERY_TOOL, EVERY_PAGE_TOOL_NAMES, initialTools, discover, validateInput, allowed, execute };

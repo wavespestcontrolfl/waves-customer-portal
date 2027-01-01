@@ -22,7 +22,9 @@ jest.mock('../services/scheduling/arrival-route', () => ({
   arrivalWindowRoutingEnabled: () => process.env.GATE_ADMIN_ARRIVAL_WINDOWS === 'true',
   placeMovedVisit: jest.fn(async () => [1]),
 }));
-jest.mock('../services/admin-alert-compose', () => ({ raiseAdminAlert: jest.fn(async () => ({ id: 'alert-1' })) }));
+let mockCustomer;
+jest.mock('../models/db', () => jest.fn(() => ({ where: () => ({ first: async () => mockCustomer }) })));
+jest.mock('../services/admin-alert-compose', () => ({ ...jest.requireActual('../services/admin-alert-compose'), raiseAdminAlert: jest.fn(async () => ({ id: 'alert-1' })) }));
 jest.mock('../services/booking/create-scheduled-service', () => ({
   createScheduledService: jest.fn(async ({ insertData, source }) => ({ id: 'child-1', ...insertData, source_action: source.sourceAction })),
 }));
@@ -459,9 +461,10 @@ describe('ensurePackageFollowUpVisit', () => {
     expect(raiseAdminAlert).not.toHaveBeenCalled();
 
     fenceBookingDay.mockResolvedValueOnce({ acquired: false, keys: [], reason: 'timeout' });
+    mockCustomer = { first_name: 'Pat', last_name: 'Example' };
     const child = await ensurePackageFollowUpVisit({ trx, primary: PRIMARY, cols: COLS });
     expect(child.id).toBe('child-1');
-    expect(raiseAdminAlert).toHaveBeenCalledWith('schedule_conflict', expect.objectContaining({ action: 'Second treatment slot was not checked' }), expect.anything());
+    expect(raiseAdminAlert).toHaveBeenCalledWith('schedule_conflict', expect.objectContaining({ action: 'Pat Example: visit 2 slot was not checked' }), expect.anything());
   });
 
   test('a failed child write never fails the primary: logged, null, savepoint rolled back', async () => {

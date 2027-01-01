@@ -54,7 +54,7 @@ const NO_RATE = "Check the label rate for this pest";
 
 // The rates one product has on this card, one per use. Every use the same: the product has one strength here.
 function hasOneRate(name, { spots, whole }) {
-  const rates = [...spots.flatMap(({ uses }) => uses).filter(({ product, held }) => product === name && !held), ...whole.filter((row) => row.name === name)].map(({ rate }) => rate);
+  const rates = [...spots.flatMap(({ uses }) => uses).filter(({ product, held, mound }) => product === name && !held && !mound), ...whole.filter((row) => row.name === name)].map(({ rate }) => rate);
   const known = new Set(rates.map((rate) => rate && [rate.low, rate.high, rate.unit].join()));
   return rates.length < 2 || (known.size === 1 && !known.has(null));
 }
@@ -108,14 +108,14 @@ function wholeRows(whole, products, visitId) {
 }
 const Whole = ({ rows }) => rows.map(({ name, picture, note, value }) => <Product key={name} url={picture} name={name} note={note} value={value} />);
 
-const SPOT_GEAR = ["weed_backpack", "bg_sprayer", "hand_spreader"];
+const SPOT_GEAR = ["weed_backpack", "bg_sprayer"];
 function Bring({ ways, rows, weeds, gear, pictures, chinch, layer }) {
   const [opens, page] = useEquipmentSteps(Object.fromEntries(Object.entries(gear).map(([key, { steps }]) => [key, steps])), layer);
   const piece = (key, more) => gear[key] && <Item url={gear[key].photo} name={gear[key].name} onOpen={opens(key, gear[key].name)} {...more} />;
   return <>
     {ways.length > 0 && <RowCard title="Whole lawn">
       <Whole rows={rows} />
-      {weeds?.onLawn && weeds.mix.map(({ name, picture, addOn }) => <Product key={name} url={picture} name={name} note={addOn && "Add-on"} />)}
+      {weeds?.onLawn && weeds.mix.map(({ name, picture, when }) => <Product key={name} url={picture} name={name} note={when} />)}
       {piece("lawn_rig")}
       {ways.includes("Spray") && <Item url={pictures.gun} name="LESCO lawn spray gun" />}
       {piece("lawn_gun_tip", { name: "Yellow tip", note: "2 gal/min" })}
@@ -124,7 +124,6 @@ function Bring({ ways, rows, weeds, gear, pictures, chinch, layer }) {
     {SPOT_GEAR.some((key) => gear[key]) && <RowCard title="Spots">
       {piece("weed_backpack", { name: "FlowZone #1", note: "Weeds only" })}
       {piece("bg_sprayer", { note: "Every other spot" })}
-      {piece("hand_spreader", { note: "Mole cricket bait" })}
       {piece("flowzone_battery", { note: "Charged" })}
     </RowCard>}
     <RowCard title="Safety">
@@ -202,7 +201,7 @@ const Spread = ({ rows, gear, onStop }) => <>
   <SheetRows title="After" lines={["Sweep granules back onto the lawn, off every hard surface"]} />
 </>;
 
-// The weed mix in one tank, and what a one-time visit may add to it.
+// The weed mix in one tank, and what goes in it only for some weeds.
 const mixTanks = ({ mix }, title) => [[title, mix.filter(({ addOn }) => !addOn)], ["Add-on, same tank", mix.filter(({ addOn }) => addOn)]].filter(([, products]) => products.length);
 const WeedRules = ({ how }) => <>
   <SheetRows title="How" lines={how} />
@@ -214,9 +213,9 @@ function SprayWeeds({ weeds, rateFor, lawnSqft }) {
   const { gal } = rateFor(weeds.mix[0].name, weeds.mix[0].rate, "Weeds");
   const water = lawnSqft && (gal * lawnSqft) / 1000;
   const tank = (title, gallons) => mixTanks(weeds, title).map(([heading, products]) => <RowCard key={heading} title={heading}>
-    {products.map(({ name, picture, rate }) => {
+    {products.map(({ name, picture, rate, when }) => {
       const own = rateFor(name, rate, "Weeds");
-      return <Product key={name} url={picture} name={name} note={own.note} value={inTank(own, gallons, { cup: name === "Celsius WG" })} />;
+      return <Product key={name} url={picture} name={name} note={[when, own.note].filter(Boolean).join(". ") || null} value={inTank(own, gallons, { cup: name === "Celsius WG" })} />;
     })}
     {heading === title && <OpenRow name="Water" value={`${Number(gallons.toFixed(1))} gal`} />}
   </RowCard>);
@@ -236,14 +235,15 @@ function Weeds({ weeds, rateFor }) {
   };
   const { gal } = rateFor(weeds.mix[0].name, weeds.mix[0].rate, "Weeds");
   return <>
-    {mixTanks(weeds, `FlowZone #1, ${PACK_GAL} gal, ${sqftText((PACK_GAL / gal) * 1000)}`).map(([title, products]) => <RowCard key={title} title={title}>{products.map((each) => row(each))}</RowCard>)}
+    {mixTanks(weeds, `FlowZone #1, ${PACK_GAL} gal, ${sqftText((PACK_GAL / gal) * 1000)}`).map(([title, products]) => <RowCard key={title} title={title}>{products.map((each) => row(each, each.when))}</RowCard>)}
     <WeedRules how={weeds.how} />
     {weeds.blindside && <RowCard title="Celsius used up this year">{row(weeds.blindside, "4 gal, by itself. Once a year.")}</RowCard>}
   </>;
 }
 
-// A granule goes by the area it is spread on, a spray by one fill of the B&G and what that covers.
-function useAmount({ rate, held, product }, see, rateFor) {
+// A granule goes by the area it is spread on, a spray by one fill of the B&G and what that covers, a drench by the mound.
+function useAmount({ rate, mound, held, product }, see, rateFor) {
+  if (mound) return { title: `${mound.gal} gal, 1 mound`, value: `${mound.flOz} fl oz` };
   const own = !held && rateFor(product, rate, see);
   if (!own?.low) return { title: "Use", note: own?.note };
   if (/^lb/.test(own.unit)) return { title: "Spread", value: `${pounds(own.low)} per 1,000 sq ft`, note: [`${pounds(own.low / 2)} for 500 sq ft`, own.note].filter(Boolean).join(". ") };
@@ -267,12 +267,12 @@ function Spots({ weeds, spots, seen, open, go, onOpen, rateFor }) {
     const spot = spots.find(({ see }) => see === open);
     return <>
       <h2 className="m-0 text-18 font-medium text-zinc-900">{open}</h2>
-      {spot ? spot.uses.map((use) => <SpotUse key={use.product} use={use} see={open} rateFor={rateFor} />) : <Weeds weeds={weeds} rateFor={rateFor} />}
+      {spot ? spot.uses.map((use) => <SpotUse key={`${use.product} ${use.when}`} use={use} see={open} rateFor={rateFor} />) : <Weeds weeds={weeds} rateFor={rateFor} />}
       <Button variant="ghost" density="touch" className="w-full" onClick={() => onOpen(null)}>Back</Button>
     </>;
   }
   const all = [weeds && { see: "Weeds", picture: weeds.mix[0].picture, note: weeds.alone ? "Celsius alone" : "Celsius mix" },
-    ...spots.map(({ see, note, uses }) => ({ see, picture: uses[0].picture, note: [note, uses.map(({ product }) => staffProductName(product).first).join(", ")].filter(Boolean).join(". ") }))].filter(Boolean);
+    ...spots.map(({ see, note, uses }) => ({ see, picture: uses[0].picture, note: [note, [...new Set(uses.map(({ product }) => staffProductName(product).first))].join(", ")].filter(Boolean).join(". ") }))].filter(Boolean);
   const row = ({ see, picture, note }) => <Item key={see} url={picture} name={see} note={[seen[see], note].filter(Boolean).join(". ")} onOpen={() => onOpen(see)} />;
   const known = all.filter(({ see }) => seen[see]);
   return <>

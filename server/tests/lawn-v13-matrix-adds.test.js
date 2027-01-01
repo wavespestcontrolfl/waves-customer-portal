@@ -4,7 +4,7 @@ const v13 = require('../config/lawn-protocol-v13.json');
 const engine = require('../services/waveguard-plan-engine');
 const staged = require('../models/migrations/20261005120000_lawn_protocol_v13_staged');
 const october = require('../models/migrations/20261007120500_lawn_v13_october_dimension');
-// The October bag since owner ruling 2026-11-21 ("stonewall"): LESCO Stonewall 0.37% 18-0-10. The 9x April bag stays the Dimension granular.
+// The October bag since owner ruling 2026-11-21 ("stonewall"): LESCO Stonewall 0.37% 18-0-10. The 9x April bag is the same bag since 2027-01-01.
 const octoberStonewall = require('../models/migrations/20261122120000_lawn_v13_october_stonewall');
 const december = require('../models/migrations/20261008130000_lawn_v13_december_potash');
 const matrix = require('../models/migrations/20261007180000_lawn_v13_matrix_adds');
@@ -54,29 +54,22 @@ describe('the three tracks carry the same adds', () => {
 // The recipe names the house bifenthrin LESCO Crosscheck Plus since owner ruling 2026-11-18; the staged Talak rows (N.TAL) are relinked by migration 20261119010000.
 const HOUSE_BIFENTHRIN = 'LESCO Crosscheck Plus';
 
-describe('1. mole crickets: Advion Insect Granule bait on nymph spots in June and July (owner 2026-10-23; Talak is no longer the nymph product)', () => {
-  test.each([6, 7])('month %i names the Advion bait, the 3 lb rate, the hand spreader and the 3-day no-irrigation rule', (month) => {
-    const [line] = lineFor(month, 'Advion Insect Granule');
-    expect(line).toMatch(/mole cricket nymph spots on the tunnel areas, 3 lb per 1,000 sq ft of treated area by hand spreader/);
-    expect(line).toMatch(/then no irrigation or rain-dependent watering for 3 days/);
+describe('1. mole crickets: LESCO Crosscheck Plus on small ones in June and July (owner 2027-01-01)', () => {
+  test.each([6, 7])('month %i: 0.5 to 1 fl oz in 2 gal on the tunnels, late in the day, then the hose', (month) => {
+    const [line] = lineFor(month, HOUSE_BIFENTHRIN);
+    expect(line).toMatch(/small mole crickets on the tunnel areas, 0\.5 to 1 fl oz per 1,000 sq ft in 2 gal per 1,000 sq ft, late in the day/);
+    expect(line).toMatch(/dry soil: water the spot first; water the spot in with the hose before you leave, up to 0\.5 in/);
+    expect(/after the micronutrient pass has dried/.test(line)).toBe(month === 6);
   });
-  test('July keeps the 24-hour customer hold on the Talak line and no month has a mole cricket Talak line; Dylox stays the fall adult product', () => {
-    expect(lineFor(7, HOUSE_BIFENTHRIN)[0]).toMatch(/delay watering 24 hours$/);
-    for (const month of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) expect(lineFor(month, HOUSE_BIFENTHRIN).filter((l) => /mole cricket/.test(l))).toEqual([]);
-    expect(lineFor(10, N.DYL)[0]).toMatch(/spreader visit only, water in/);
-  });
-  test('the notes and the safety rule keep "delay watering 24 hours" for every bifenthrin use and no longer send nymphs to Talak', () => {
-    const track = v13.st_augustine;
-    expect(track.notes.join(' ')).toContain('Bifenthrin: delay watering 24 hours on every use. Grubs and mole crickets');
-    expect(track.notes.join(' ')).toMatch(/Mole cricket nymphs, the June and July visits/);
-    expect(track.notes.join(' ')).not.toMatch(/Mole cricket nymphs, July and August/);
-    expect(track.safety_rules).toContain('Bifenthrin (LESCO Crosscheck Plus): delay watering 24 hours; at least 25 ft from water.');
-    expect(JSON.stringify(v13)).not.toMatch(/except mole cricket|water in at once/);
-  });
-  test('June is a hose visit and July a spreader visit: the bait is a hand-spreader spot tool, never a second whole-lawn tool', () => {
-    expect(visitFor(6).notes).toMatch(/Hose visit/);
-    expect(visitFor(7).notes).toMatch(/Spreader visit/);
-    for (const month of [6, 7]) expect(lineFor(month, 'Advion Insect Granule')[0]).toMatch(/\(bait, not a whole-lawn tool\)/);
+  test('no other month treats mole crickets, and the yearly total is on every Crosscheck line', () => {
+    for (const month of [1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]) {
+      const [line, ...more] = lineFor(month, HOUSE_BIFENTHRIN);
+      expect(more).toEqual([]);
+      expect([month, /mole cricket/.test(line)]).toEqual([month, month === 6 || month === 7]);
+      expect(line).toMatch(/fire ant mounds only, never the whole lawn, 1 fl oz in 1 gal on each mound up to 12 in across and in 2 gal on each larger one/);
+      expect(line).toMatch(/at most 1 fl oz per 1,000 sq ft of lawn a calendar year, all bifenthrin together$/);
+    }
+    expect(JSON.stringify(v13)).not.toMatch(/Bifenthrin: delay watering 24 hours|Advion|Talak/);
   });
 });
 
@@ -191,41 +184,28 @@ describe('4. Arena keeps its name; SiteOne\'s Arena S.E. (Florida only) is the s
 });
 
 describe('6. July (the 12-visit potassium step is in lawn-v13-july-potassium.test.js)', () => {
-  test('July keeps its spot lines (Advion mole crickets, Pythium, fairy ring)', () => {
-    expect(lineFor(7, 'Advion Insect Granule').join(' ')).toMatch(/mole cricket nymph spots/);
+  test('July keeps its spot lines (mole crickets, Pythium, fairy ring)', () => {
+    expect(lineFor(7, HOUSE_BIFENTHRIN).join(' ')).toMatch(/small mole crickets/);
     expect(lineFor(7, N.ART).join(' ')).toMatch(/Pythium root rot/);
     expect(lineFor(7, N.VEL).join(' ')).toMatch(/fairy ring/);
   });
 
   test('one tool per visit: spreader visits carry granulars, hose visits carry liquids', () => {
-    const SPREADER_PRODUCTS = new Set([N.F24, matrix.SOP, octoberStonewall.NEW_NAME, require('../models/migrations/20261022195000_lawn_v13_april_polymer_n_v3').NEW_NAME]);
+    const SPREADER_PRODUCTS = new Set([require('../models/migrations/20270101080000_lawn_v13_cheaper_spring_products').NEW_FEED, matrix.SOP, octoberStonewall.NEW_NAME, require('../models/migrations/20261022195000_lawn_v13_april_polymer_n_v3').NEW_NAME]);
     const HOSE_PRODUCTS = new Set([N.NT, N.DIM]);
     for (const [month, mode] of [[1, 'hose'], [2, 'spreader'], [3, 'hose'], [4, 'spreader'], [5, 'spreader'], [6, 'hose'], [7, 'spreader'], [8, 'hose'], [9, 'hose'], [10, 'spreader'], [11, 'hose'], [12, 'hose']]) {
       const tools = lines(visitFor(month).primary).filter((l) => l.includes(' \u2014 ')).map(nameOf);
       for (const tool of tools) expect({ month, tool, ok: (mode === 'spreader' ? SPREADER_PRODUCTS : HOSE_PRODUCTS).has(tool) }).toEqual({ month, tool, ok: true });
     }
     // The 9x April bag stays a spreader product too.
-    expect(lines(visitFor(4).cadenceVariants['9'].primary).map(nameOf)).toEqual(['LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer']);
+    expect(lines(visitFor(4).cadenceVariants['9'].primary).map(nameOf)).toEqual([octoberStonewall.NEW_NAME]);
   });
 });
 
-describe('7. Fire ant granule (Topchoice Granular Insecticide): an optional add-on in April and October (both spreader visits)', () => {
-  // The Advion bait was the add-on until 2026-10-09 (20261007180000 staged it, frozen); 20261009100000 replaced it.
-  test('a secondary line only, priced by the office, 2 lb per 1,000 sq ft as its own pass, one application a year', () => {
-    for (const m of [4, 10]) {
-      const [line] = lineFor(m, granule.GRANULE);
-      expect(line).toMatch(/optional add-on, office prices it/);
-      expect(line).toMatch(/2 lb per 1,000 sq ft \(87 lb per acre\) with a spreader, as its own pass, never blended with the month's granular \(the label says not to apply it in combination with other materials\)/);
-      expect(line).toMatch(/one application per lawn per year, so April or October, not both/);
-      expect(line).toMatch(/on request only$/);
-      expect(lines(visitFor(m).primary).map(nameOf)).not.toContain(granule.GRANULE);
-      expect(lineFor(m, matrix.ADVION)).toEqual([]);
-    }
-    for (const m of [1, 2, 3, 5, 6, 7, 8, 9, 11, 12]) expect(lineFor(m, granule.GRANULE)).toEqual([]);
-    expect(JSON.stringify(v13)).not.toMatch(/Advion Fire Ant|fire ant bait/i);
-    const spec = granule.ROW;
-    expect(spec.defaultInPlan).toBe(false);
-    expect(granule.EPA).toBe('432-1217');
+describe('7. the granules and the two sprays that left the plan (owner 2027-01-01)', () => {
+  test('no line, note or safety rule names them', () => {
+    expect(JSON.stringify(v13)).not.toMatch(/Tetrino|Suprado|Topchoice|Advion|Dylox 6\.2/);
+    expect(granule.EPA).toBe('432-1217'); // the catalog row stays
   });
 });
 
@@ -460,7 +440,7 @@ describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 f
   const note = v13.st_augustine.notes.find((n) => n.startsWith('Season 2027'));
 
   test('the Season 2027 note keeps October Stonewall 0.37% 18-0-10 and zero-N Nov/Dec micronutrients', () => {
-    expect(note).toMatch(/^Season 2027 \(visits from 2027-10-01\): October stays LESCO Stonewall 0\.37% 18-0-10 at 4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.65 lb prodiamine per acre\); on new sod holding pre-emergent, swap to LESCO 24-0-11 with PolyPlus OPTI at 2\.5 lb per 1,000 sq ft \(0\.60 lb N\); November and December stay zero-nitrogen micronutrient hose visits\.$/);
+    expect(note).toMatch(/^Season 2027 \(visits from 2027-10-01\): October stays LESCO Stonewall 0\.37% 18-0-10 at 4\.04 lb per 1,000 sq ft \(0\.73 lb N, 0\.65 lb prodiamine per acre\); on new sod holding pre-emergent, swap to LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb\. Bag at 2\.5 lb per 1,000 sq ft \(0\.60 lb N\); November and December stay zero-nitrogen micronutrient hose visits\.$/);
   });
 
   test('the active visits: Jan Nutra-TECH (no Stonewall 4FL), Oct Stonewall 0.37% 18-0-10, Nov & Dec zero-N Nutra-TECH', () => {
@@ -477,16 +457,18 @@ describe('8. Season 2027 note & pre-emergent/nitrogen budget (owner 2026-12-07 f
     expect(annual).toBeLessThan(4);
   });
 
-  test('each pre-emergent runs once per year (2 total Group 3 passes) well under 1.5 lb ai/acre/yr', () => {
-    // Dithiopyr: March 2EW (12x) or April 18-0-10 (9x) = 1 pass/yr
+  test('the two Group 3 passes of a year stay under 1.5 lb ai/acre/yr: dithiopyr then prodiamine (12x), prodiamine twice (9x)', () => {
+    // Dithiopyr: March 2EW (12x) = 1 pass/yr
     const dithiopyr12x = 0.5 * (2 / 128) * 43.56;
     expect(dithiopyr12x).toBeCloseTo(0.34, 2);
     expect(dithiopyr12x).toBeLessThan(1.5);
-    // Prodiamine: October Stonewall 0.37% 18-0-10 at 4.04 lb/1k = 0.65 lb ai/acre (sole prodiamine pass)
+    // Prodiamine: October Stonewall 0.37% 18-0-10 at 4.04 lb/1k = 0.65 lb ai/acre; the 9x plan spreads it in round 2 too (owner 2027-01-01)
     const bag = 4.04 * 0.0037 * 43.56;
     expect(Math.round(bag * 100) / 100).toBe(0.65);
     expect(bag).toBeLessThan(1.5);
     expect(Math.round((4.04 / octoberStonewall.CAP_VALUE) * 1000) / 10).toBe(43.4);
+    expect(2 * bag).toBeLessThan(1.5);
+    expect(3 * 4.04).toBeGreaterThan(octoberStonewall.CAP_VALUE);
     expect(4.04).toBeLessThan(octoberStonewall.CATALOG_ROW.max_label_rate_per_1000);
   });
 });
