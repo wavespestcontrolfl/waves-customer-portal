@@ -3,12 +3,17 @@
  * Equipment service that newly came due rings ONE admin bell per nightly check (owner 2026-12-26), never one per item.
  * The check (equipment-maintenance.js checkMaintenanceDue) passes the maintenance_alerts rows it just made; an alert
  * already open is not among them. A bell closes at a later check, once every alert it names is resolved.
+ *
+ * Two kinds ring again every Monday until they are logged, together on one row (owner 2027-01-01): an overdue oil change
+ * on anything, and any overdue service on a pump. Done quiets the row until the next Monday.
  */
 const db = require('../models/db');
 const logger = require('./logger');
+const { etDateString, etParts } = require('../utils/datetime-et');
 
 const KEY_PREFIX = 'service-due:';
 const DONE_WHEN = 'service_alerts_resolved';
+const MONDAY = 1;
 const OPEN_STATUSES = ['new', 'acknowledged'];
 const plain = (name) => String(name || '').replace(/[._]+\s+/g, ' ').replace(/\s+/g, ' ').trim();
 
@@ -23,7 +28,7 @@ async function closeSettledBells() {
 }
 
 // items: [{ alert, schedule, isOverdue }]
-async function ring(items) {
+async function ring(items, opts = {}) {
   const { truncateAtWord } = require('./ops-digest');
   const { fitAction } = require('./admin-alert-names');
   const names = items.map(({ schedule }) => `${plain(schedule.task_name)} (${plain(schedule.equipment_name)})`);
@@ -44,6 +49,20 @@ async function ring(items) {
     bellDefault: true,
     detail: items.map(({ isOverdue }, i) => `${isOverdue ? 'Overdue' : 'Due soon'}: ${names[i]}`).join('\n'),
     metadata: { alertIds: items.map(({ alert }) => alert.id) },
+    ...opts,
+  });
+}
+
+const repeats = ({ schedule, isOverdue }) => isOverdue
+  && (schedule.category === 'pump' || /\boil\b.*\bchange\b/i.test(schedule.task_name));
+
+// The date is the version, so a check that runs twice on a Monday rings once.
+async function ringAgain(stillOpen, now) {
+  const items = stillOpen.filter(repeats);
+  if (!items.length || etParts(now).dayOfWeek !== MONDAY) return;
+  await ring(items, {
+    dedupeKey: `${KEY_PREFIX}weekly`, dedupeVersion: etDateString(now), refreshOnDedupe: true, bumpOnRefresh: true,
+    metadata: { alertIds: items.map(({ alert }) => alert.id), autoCleared: false },
   });
 }
 
@@ -72,8 +91,8 @@ async function noteWarrantyEnding(warranty) {
 }
 
 /** Never throws: the nightly check must finish whatever happens to its bell. */
-async function noteServiceDue(items) {
-  for (const step of [closeSettledBells, () => (items.length ? ring(items) : null)]) {
+async function noteServiceDue(items, stillOpen = [], now = new Date()) {
+  for (const step of [closeSettledBells, () => (items.length ? ring(items) : null), () => ringAgain(stillOpen, now)]) {
     try {
       await step();
     } catch (err) {

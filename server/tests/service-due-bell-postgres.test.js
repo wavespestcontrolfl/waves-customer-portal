@@ -81,6 +81,56 @@ postgres('service due bell on PostgreSQL', () => {
     expect(all.map((row) => Boolean(row.done_at))).toEqual([true, false]);
   });
 
+  describe('overdue oil changes and pump services ring again every Monday', () => {
+    const SUNDAY = new Date('2027-01-03T08:00:00Z'); // 3 AM Eastern
+    const MONDAY = new Date('2027-01-04T08:00:00Z');
+    const NEXT_MONDAY = new Date('2027-01-11T08:00:00Z');
+    const weekly = async () => (await bells()).filter((row) => row.metadata.dedupeKey === 'service-due:weekly');
+
+    test('one row on Mondays, quiet after Done until the next one, closed once all are done, and back for the next round', async () => {
+      await due('Engine Oil Change (Honda GX160)', 27500);
+      await due('Air Filter', 27500);
+      await maintenance.checkMaintenanceDue(SUNDAY);
+      await maintenance.checkMaintenanceDue(SUNDAY);
+      expect(await weekly()).toHaveLength(0);
+      await maintenance.checkMaintenanceDue(MONDAY);
+      expect(await weekly()).toMatchObject([{ title: expect.stringContaining('Engine Oil Change'), read_at: null, done_at: null }]);
+      await db('notifications').where({ id: (await weekly())[0].id }).update({ read_at: new Date(), done_at: new Date() });
+      await maintenance.checkMaintenanceDue(MONDAY);
+      expect((await weekly())[0].done_at).toBeTruthy();
+      await maintenance.checkMaintenanceDue(NEXT_MONDAY);
+      expect(await weekly()).toMatchObject([{ read_at: null, done_at: null }]);
+
+      await db('maintenance_schedules').where({ equipment_id: truckId }).update({ next_due_miles: 90000 });
+      await alerts().update({ status: 'resolved' });
+      await maintenance.checkMaintenanceDue(NEXT_MONDAY);
+      expect((await weekly())[0].done_at).toBeTruthy();
+
+      await db('maintenance_schedules').where({ equipment_id: truckId, task_name: 'Engine Oil Change (Honda GX160)' }).update({ next_due_miles: 29000 });
+      await maintenance.checkMaintenanceDue(new Date('2027-07-10T07:00:00Z'));
+      await maintenance.checkMaintenanceDue(new Date('2027-07-12T07:00:00Z'));
+      expect(await weekly()).toMatchObject([{ read_at: null, done_at: null }]);
+      await alerts().update({ status: 'resolved' });
+      await db('maintenance_schedules').where({ equipment_id: truckId }).update({ next_due_miles: 90000 });
+      await maintenance.checkMaintenanceDue(new Date('2027-07-13T07:00:00Z'));
+      expect((await weekly())[0].done_at).toBeTruthy();
+    });
+
+    test('every overdue service on a pump repeats; one only due soon does not', async () => {
+      await db('equipment').where({ id: truckId }).update({ category: 'pump' });
+      await due('Air Filter Clean/Replace', 27500);
+      await due('Pump Oil Change (Udor)', 27500);
+      await due('Spark Plug Replacement', 30400);
+      await maintenance.checkMaintenanceDue(SUNDAY);
+      await maintenance.checkMaintenanceDue(MONDAY);
+      const [row, ...more] = await weekly();
+      expect(more).toHaveLength(0);
+      expect(row.title).toBe('Inventory — 2 equipment services are due');
+      expect(row.detail).toContain('Air Filter Clean/Replace');
+      expect(row.detail).not.toContain('Spark Plug');
+    });
+  });
+
   test('a bell that fails leaves the check finished and its alerts saved', async () => {
     await due('Oil Change', 27500);
     jest.spyOn(compose, 'raiseAdminAlert').mockRejectedValue(new Error('synthetic'));
