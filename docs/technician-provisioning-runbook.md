@@ -296,6 +296,10 @@ is `docs/technician-reachable-routes.md`, regenerated with
 `node scripts/staff-route-census.js` (`npm run check:technician-routes`
 checks it is current).
 
+Retired 2026-12-31 (#12387, #12428, #12367): that all other invoice work and estimates are admin-only. What a technician may now do with
+[invoices they send](design/decisions/2026-12-31-technicians-send-invoices.md), [invoices they create](design/decisions/2026-12-31-technicians-create-invoices.md)
+and [estimates](design/decisions/2026-12-30-technicians-act-on-their-estimates.md) is in those pages.
+
 ## Deactivate / offboard
 
 Use the existing deactivation endpoint — never a direct DB update, which
