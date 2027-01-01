@@ -5,8 +5,8 @@ Find what is wrong with the admin alerts themselves, so Adam does not have to. I
 Two others already run before this one. Do not repeat them: "Alerts and replies" in the 5:30 AM email counts alerts and names who waits for a reply, and the 7:45 AM alert agent on the office Mac closes finished alerts. This job asks whether each alert is right.
 
 1. Read the note `daily alert check` (`find_notes`). It holds the faults already reported, by kind.
-2. Read the alerts through the portal: open ones with `needs_me` (every page, `limit` 100), and those closed in the last 24 hours with `read_admin_data` on `/admin/notifications/done` (page with `before`). Use `explain_alert` on any that looks wrong.
-3. Look at every alert written or closed in the last 24 hours, and at every open alert older than 7 days. Look for:
+2. Read the alerts through the portal: open ones with `needs_me` (every page, `limit` 100), and those closed in the last 24 hours with `read_admin_data` on `/admin/notifications/done` (page with `before`). `needs_me` leaves out routine notices (severity `fyi`), and no look-up lists them while they are open. They close by themselves within 7 days and are then in the closed list, so judge them there: did it ring when it should not, or was it a real problem marked as routine? Say in the report that routine notices still open were not checked. Use `explain_alert` on any that looks wrong.
+3. From those two lists, look at every alert written or closed in the last 24 hours, and at every open alert older than 7 days. Look for:
    - **False:** the record says it is settled, or it never was true (a bill already paid or prepaid, an estimate already sent).
    - **Stuck:** the thing is done and the alert is still open, or nothing can ever close it.
    - **Doubled:** two alerts for one problem, or one that came back after it was closed.
