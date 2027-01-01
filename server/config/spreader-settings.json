@@ -62,6 +62,22 @@
     },
     {
       "productMatch": "LESCO 24-0-10",
+      "lbPer1000": 2.1,
+      "setting": 8,
+      "bagSetting": 15,
+      "basis": "math_estimate",
+      "source": "The 24-0-11's estimate: LESCO #511673 is the same size (SGN 230) and prints the same #15 at 4.16 lb. 2.1 lb is 0.5 lb N. Weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO 24-0-10",
+      "lbPer1000": 3.1,
+      "setting": 9.5,
+      "bagSetting": 15,
+      "basis": "math_estimate",
+      "source": "The 24-0-11's estimate: LESCO #511673 is the same size (SGN 230) and prints the same #15 at 4.16 lb. 3.1 lb is 0.75 lb N. Weigh test at first use."
+    },
+    {
+      "productMatch": "LESCO 24-0-10",
       "lbPer1000": 4.16,
       "setting": 11,
       "bagSetting": 15,

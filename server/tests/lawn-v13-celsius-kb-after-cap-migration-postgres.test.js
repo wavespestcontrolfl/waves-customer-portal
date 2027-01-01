@@ -14,7 +14,9 @@ const [FLAG, CERTAINTY] = migration._REPLACEMENTS;
 const AUDIT = migration._AUDIT_ACTION;
 const AUDIT_DOWN = migration._AUDIT_ACTION_DOWN;
 const blindsideOneAYear = require('../models/migrations/20261009152000_lawn_v13_celsius_kb_blindside_one_a_year');
-const seedScript = fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'seed-knowledge-base.js'), 'utf8');
+// The seed before 20270101081000 reworded the two Certainty lines (lawn-v13-cheaper-spring-products.db.test.js pins the new ones).
+const seedScript = require('../models/migrations/20270101081000_kb_certainty_only_for_sedge').LINES
+  .reduce((text, [from, to]) => text.replaceAll(to, () => from), fs.readFileSync(path.join(__dirname, '..', '..', 'scripts', 'seed-knowledge-base.js'), 'utf8'));
 
 function seedArticle() {
   const start = seedScript.indexOf(`slug: '${SLUG}'`);
