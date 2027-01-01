@@ -16,29 +16,42 @@ const same = (a, b) => String(a) === String(b);
 const clock = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 const refuse = (status, code, message) => Object.assign(new Error(message), { isOperational: true, status, code });
 
-// Open visits of this customer: each with the moves that took it to another day, newest first, when it came to the day it is on
-// (`since`), and the office's Link and Unlink.
+// Open visits of this customer: each with its moves, newest first, those that took it to another day (`left`), when it came to
+// the day it is on (`since`), and the office's Link and Unlink.
 async function openVisits(conn, customerId) {
   const rows = await conn('scheduled_services as s').leftJoin('linked_day_choices as l', 'l.scheduled_service_id', 's.id')
     .where('s.customer_id', customerId).whereIn('s.status', ['pending', 'confirmed']).where('s.scheduled_date', '>=', etDateString())
     .whereNull('s.visit_id').whereNotNull('s.window_start').whereNotNull('s.window_end').select('s.*', 'l.unlinked', 'l.visit_group');
   const { rowIsHeld } = require('./visit-hold');
   const open = rows.filter((row) => !row.unlinked && !rowIsHeld(row));
-  const moves = await conn('reschedule_log').whereIn('scheduled_service_id', open.map((row) => row.id)).whereRaw('original_date <> new_date').orderBy('created_at', 'desc');
+  const moves = await conn('reschedule_log').whereIn('scheduled_service_id', open.map((row) => row.id)).orderBy('created_at', 'desc');
   return open.map((row) => {
-    const left = moves.filter((one) => same(one.scheduled_service_id, row.id));
-    return { ...row, day: dateOnlyString(row.scheduled_date), from: parseWindowMinutes(row.window_start), to: parseWindowMinutes(row.window_end), left, since: left[0]?.created_at || row.created_at };
+    const own = moves.filter((one) => same(one.scheduled_service_id, row.id));
+    const left = own.filter((one) => one.original_date && dateOnlyString(one.original_date) !== dateOnlyString(one.new_date));
+    return { ...row, moves: own, day: dateOnlyString(row.scheduled_date), from: parseWindowMinutes(row.window_start), to: parseWindowMinutes(row.window_end), left, since: left[0]?.created_at || row.created_at };
   });
 }
 
 // Minutes from `stayed` to where `gone` started before a move took it off that day, or null when they were not one visit: too far
-// apart without the office's own Link, or `stayed` was booked there or came there only after `gone` had left.
+// apart without the office's own Link, or `stayed` was booked there or came there only after `gone` had left. Both hours are those
+// of that moment: the first change to `stayed` since then says where it was.
 function distance(gone, stayed) {
   const move = gone.left.find((one) => dateOnlyString(one.original_date) === stayed.day);
   const was = move && stayed.since <= move.created_at ? parseWindowMinutes(move.original_window) : null;
   if (was == null) return null;
+  const since = stayed.moves.filter((one) => one.created_at > move.created_at).pop();
+  const gap = was - (parseWindowMinutes(since?.original_window) ?? stayed.from);
   const byHand = Boolean(gone.visit_group) && gone.visit_group === stayed.visit_group;
-  return byHand || Math.abs(was - stayed.from) <= MAX_DRIVEWAY_WINDOW_GAP_MIN ? was - stayed.from : null;
+  return byHand || Math.abs(gap) <= MAX_DRIVEWAY_WINDOW_GAP_MIN ? gap : null;
+}
+
+// Hours staff may book, still ahead: the mover refuses any other.
+function bookable(day, start, end) {
+  if (start < 0 || end >= 24 * 60 || sameDayWindowElapsed(day, clock(end))) return false;
+  try {
+    require('./scheduling/window-rules').assertAdminAppointmentWindow({ windowStart: clock(start), windowEnd: clock(end) });
+    return true;
+  } catch { return false; }
 }
 
 /** The jobs left behind by, or that left, the visit `id`: [{ job, day, start, end }], `start` and `end` where each lands beside it. */
@@ -53,7 +66,7 @@ async function leftBehind(conn, id) {
     const gap = back == null ? distance(job, here) : -back;
     const start = here.from + gap;
     const end = start + job.to - job.from;
-    if (gap == null || start < 0 || end >= 24 * 60 || sameDayWindowElapsed(here.day, clock(end))) continue;
+    if (gap == null || !bookable(here.day, start, end)) continue;
     // Linked with another job where it is now: bringing it here would split that visit.
     if ((await require('./linked-visits-cancel').openLinkedJobs(conn, job.id)).length) continue;
     found.push({ job, day: here.day, start: clock(start), end: clock(end) });
@@ -76,7 +89,7 @@ async function bringHere(req, id, { jobId, day, start }) {
   const found = await offered(db);
   if (!found) throw changed();
   const { planVisitMoveForStaff, applyVisitMoveEffects } = require('../routes/admin-dispatch');
-  const { lockJobs, twice } = require('./linked-visits-move');
+  const { followUpsLeft, lockJobs, twice } = require('./linked-visits-move');
   const { job } = found;
   const actor = { techRole: req.techRole, technicianId: req.technicianId };
   const { plan, status, body: refusal } = await planVisitMoveForStaff({
@@ -92,12 +105,14 @@ async function bringHere(req, id, { jobId, day, start }) {
   const result = await twice(() => db.transaction(async (trx) => {
     await lockJobs(trx, { customerId: job.customer_id, days, ids, moving: ids, routes: days.map((date) => ({ techId: job.technician_id, date })) });
     if (!await offered(trx)) throw changed(); // either visit moved, or an Unlink, while the locks were awaited
-    return require('./rebooker').reschedule(job.id, day, plan.effectiveWindow, 'admin', 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, trx });
+    return require('./rebooker').reschedule(job.id, day, plan.effectiveWindow, 'admin', 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx });
   }));
   // Saved by now: nothing below may answer that it did not move.
   await Promise.resolve().then(result.postCommit).catch((err) => logger.error(`[linked-left-behind] follow-through failed for ${job.id}: ${err.message}`));
   const { body } = await applyVisitMoveEffects({ result, plan, serviceId: job.id, newDate: day, notifyCustomer: true, actor });
-  return [...(body.warnings || []), body.notificationError].filter(Boolean);
+  // Like "Move both": a follow-up booked off this job stays, and staff are told.
+  const followUps = await followUpsLeft([job], day).catch((err) => { logger.error(`[linked-left-behind] follow-ups not read for ${job.id}: ${err.message}`); return []; });
+  return [...(body.warnings || []), ...followUps, body.notificationError].filter(Boolean);
 }
 
 module.exports = { behindRows, bringHere };

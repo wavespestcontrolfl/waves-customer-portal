@@ -742,6 +742,30 @@ postgres('moving linked jobs together', () => {
       expect(await behind(lawn)).toBeUndefined();
     });
 
+    test('the job that stayed counts at the hour it had when the other left', async () => {
+      await moveOne(lawn, next);
+      await moveOne(pest, day, '15:00-16:00');
+      expect(await behind(lawn)).toMatchObject([{ id: pest.id, bring: { day: next, start: '14:00' } }]);
+      await trx('reschedule_log').where({ scheduled_service_id: pest.id }).update({ original_window: '14:00:00-15:00:00' });
+      await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '09:00', window_end: '10:00' });
+      expect(await behind(lawn)).toBeUndefined();
+    });
+
+    test('not offered at an hour staff cannot book', async () => {
+      await moveOne(lawn, next, '19:00-20:00');
+      expect(await behind(lawn)).toBeUndefined();
+      expect(await behind(pest)).toHaveLength(1);
+    });
+
+    test('a follow-up booked off the job stays, and staff are told', async () => {
+      const later = etDateString(addETDays(new Date(), 15));
+      const follow = await visit('Pest Control Follow-Up', '09:00', { scheduled_date: later, status: 'pending', parent_service_id: pest.id, source_action: 'ai_call_pipeline_followup', customer_confirmed: false });
+      await moveOne(lawn, next);
+      const done = await box(lawn, { jobId: pest.id, day: next, start: '14:00' });
+      expect(await slot(follow)).toBe(`${later} 09:00-10:00`);
+      expect(done.body.notes).toEqual([expect.stringMatching(/^The follow-up on .* stayed where it is\. Check its date\.$/)]);
+    });
+
     test('jobs the office linked by hand count whatever the hours between them', async () => {
       await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '13:00', window_end: '14:00' });
       await moveOne(lawn, next, '09:00-10:00');
