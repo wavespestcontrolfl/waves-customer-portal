@@ -1108,6 +1108,9 @@ postgres('the Invoices page of a technician who handles billing', () => {
       expect((await mark()).body.error).toMatch(/has a payment on it/);
       await db('invoices').where({ id: mine.id }).update({ status: 'sent', paid_at: null, credit_applied: 0 });
     }
+    const [disputed] = await db('payments').insert({ customer_id: customerId, amount: 400, status: 'disputed', payment_date: days(0), metadata: { invoice_id: mine.id } }).returning('id');
+    expect((await mark()).body.error).toMatch(/has a payment on it/);
+    await db('payments').where({ id: disputed.id }).del();
     // Somebody else pays for the customer, though this bill's own visit is theirs to pay.
     const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
     const [visit] = await db('scheduled_services').where({ customer_id: customerId }).select('id');
