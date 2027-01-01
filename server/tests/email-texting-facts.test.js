@@ -48,6 +48,15 @@ describe('the texting agent\'s facts in an email reply', () => {
     expect(text).not.toMatch(/4821|ABSTAIN|needs_person|offered_times|previous instructions/);
   });
 
+  test.each([
+    ['DELAY FLAGGED', { lateAlert: { visitType: 'Lawn Care', windowDisplay: '9-11 AM' } }],
+    ['WINDOW PASSED', { pastWindow: { type: 'Lawn Care', windowDisplay: '9-11 AM' } }],
+  ])('a %s line reaches the email without its texting instructions', async (label, visitLoops) => {
+    const text = await loadTextingFacts({ ...CONTEXT, visitLoops });
+    expect(text).toContain(label);
+    expect(text).not.toMatch(/when the text is about|apologize|you may say|ABSTAIN|needs_person/);
+  });
+
   test('a free return visit is never offered when coverage is not confirmed', async () => {
     drafter.fetchReserviceFactState.mockResolvedValue({ lanes: [], booked: {}, planState: 'unknown' });
     expect(await loadTextingFacts(CONTEXT)).toContain('never offer or promise a free return visit');
