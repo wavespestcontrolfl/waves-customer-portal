@@ -44,11 +44,16 @@ async function listManagers(conn, q, offset) {
   };
 }
 
+// When the weekly read last finished well, or null.
+async function lastRead() {
+  const health = await db('job_health').where({ job_name: SYNC_JOB }).first('last_success_at');
+  return health?.last_success_at ? new Date(health.last_success_at) : null;
+}
+
 /** @returns {Promise<{ view: string, pageSize: number, readAt: string|null, total: number, rows: object[] }>} */
 async function listAssociations({ view = VIEWS[0], q = '', page = 1 } = {}) {
   const list = await (view === 'managers' ? listManagers : listCommunities)(db, q, (page - 1) * PAGE_SIZE);
-  const health = await db('job_health').where({ job_name: SYNC_JOB }).first('last_success_at');
-  return { view, pageSize: PAGE_SIZE, readAt: health?.last_success_at ? new Date(health.last_success_at).toISOString() : null, ...list };
+  return { view, pageSize: PAGE_SIZE, readAt: (await lastRead())?.toISOString() || null, ...list };
 }
 
 async function managerAssociations(key) {
@@ -56,7 +61,4 @@ async function managerAssociations(key) {
   return rows.map(toRow);
 }
 
-// Whether the weekly read has never run, good or bad.
-const neverRead = async () => !(await db('job_health').where({ job_name: SYNC_JOB }).first('job_name'));
-
-module.exports = { VIEWS, neverRead, listAssociations, managerAssociations };
+module.exports = { VIEWS, SYNC_JOB, lastRead, listAssociations, managerAssociations };

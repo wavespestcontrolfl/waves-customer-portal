@@ -12,7 +12,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const knex = require('knex');
 const { syncAssociations } = require('../services/prospects/association-sync');
-const { listAssociations, managerAssociations, neverRead } = require('../services/prospects/association-list');
+const { listAssociations, managerAssociations } = require('../services/prospects/association-list');
 
 const describeDb = SKIP ? describe.skip : describe;
 jest.setTimeout(60000);
@@ -129,10 +129,9 @@ describeDb('associations', () => {
     expect((await listAssociations({ view: 'communities' })).total).toBe(8);
   });
 
-  it('knows whether the weekly read has ever run', async () => {
-    expect(await neverRead()).toBe(true);
+  it('says when the last good read was', async () => {
+    expect((await listAssociations()).readAt).toBeNull();
     await mockPg('job_health').insert({ job_name: 'association-prospect-sync', last_success_at: new Date('2027-01-04T15:36:00Z') });
-    expect(await neverRead()).toBe(false);
     expect((await listAssociations()).readAt).toBe('2027-01-04T15:36:00.000Z');
   });
 });

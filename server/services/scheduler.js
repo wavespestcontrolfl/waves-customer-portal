@@ -2404,18 +2404,8 @@ function initScheduledJobs() {
       if (result.failures > 0) throw new Error(`restaurant prospect sync: ${result.failures} failure(s)`);
     }).catch((err) => logger.error(`Restaurant prospect sync failed: ${err.message}`));
   };
-  // The same Monday run also reads the associations (condos, HOAs, community districts; owner 2027-01-01): public
-  // records, sends nothing, calls no AI. Each run replaces the whole list, so a re-run is harmless.
-  const runAssociationProspectSyncTick = () => runExclusive('association-prospect-sync', () => require('./prospects/association-sync').syncAssociations())
-    .catch((err) => logger.error(`Association prospect sync failed: ${err.message}`));
-  cron.schedule('36 10 * * 1', () => Promise.all([runRestaurantProspectSyncTick(), runAssociationProspectSyncTick()]), { timezone: 'America/New_York' });
-  registerDeployKillRetry('association-prospect-sync', () => runAssociationProspectSyncTick());
-  // The first list is read once after the release that adds it, not the Monday after.
-  if (require('../utils/railway-deployment').isDeployedProduction()) {
-    require('./prospects/association-list').neverRead()
-      .then((never) => (never ? runAssociationProspectSyncTick() : null))
-      .catch((err) => logger.error(`Association prospect first read failed: ${err.message}`));
-  }
+  // The same Monday run reads the associations (HOAs, condos, community districts; owner 2027-01-01): association-job.js.
+  cron.schedule('36 10 * * 1', () => Promise.all([runRestaurantProspectSyncTick(), require('./prospects/association-job').run()]), { timezone: 'America/New_York' });
   // The files hold one fiscal year and start over on July 1 (no CSV of the year before), so the last week of June
   // runs daily: at most the last day of June goes unread. A Monday in that week runs once (one lease).
   cron.schedule('36 10 24-30 6 *', () => runRestaurantProspectSyncTick(), { timezone: 'America/New_York' });
