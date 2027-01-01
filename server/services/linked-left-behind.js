@@ -170,7 +170,8 @@ const asShown = async (conn, row) => ({
   ...row, moves: row.moves.length, customer_asked_time: (await require('./time-promise').memberIntentState(conn, row)).intent === true,
   restorations: await require('./cancel-generation-fence').countRestorations(conn, row.id),
 });
-const stampFor = ({ here, job }) => require('./linked-visits-move').stampOf([here, job]);
+// The hour it lands on counts too: another job booked that day can change it.
+const stampFor = ({ here, job, start }) => `${require('./linked-visits-move').stampOf([here, job])};${start}`;
 
 /** The rows of the box. Only the office gets `bring`: where the job would land, and the stamp its tap sends back. */
 async function behindRows(req, id, conn = db) {
@@ -179,7 +180,7 @@ async function behindRows(req, id, conn = db) {
   const mine = (await leftBehind(conn, id)).filter(({ job, here }) => [job, here].every((row) => technicianVisitRowInScope(req, row)));
   return mine.map(({ day, start, end, ...one }) => ({
     id: one.job.id, title: one.job.service_type, day: one.job.day,
-    ...(req.techRole === 'admin' ? { bring: { day, start, end, stamp: stampFor(one) } } : {}),
+    ...(req.techRole === 'admin' ? { bring: { day, start, end, stamp: stampFor({ ...one, start }) } } : {}),
   }));
 }
 

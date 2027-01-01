@@ -966,6 +966,14 @@ postgres('moving linked jobs together', () => {
         expect(mockTexts).toEqual([expect.objectContaining({ to: '+19415550124', body: expect.stringMatching(/pest control with Waves is now/i), metadata: expect.objectContaining({ scheduled_service_id: pest.id }) })]);
       });
 
+      test('a job booked in that hour after the question: nothing moves, and the box offers the next hour', async () => {
+        const asked = await tap();
+        await visit('Mosquito', '09:00', { technician_id: lawn.technician_id });
+        expect((await box(lawn, asked)).status).toBe(409);
+        expect([await slot(pest), mockTexts]).toEqual([`${at(5)} 09:00-10:00`, []]);
+        expect(await behind(lawn)).toEqual([expect.objectContaining({ id: pest.id, bring: expect.objectContaining({ start: '10:00' }) })]);
+      });
+
       test('1 to 7 days either way, never 8', async () => {
         for (const [days, count] of [[1, 1], [7, 1], [8, undefined]]) {
           await update(pest, { scheduled_date: at(days) });
