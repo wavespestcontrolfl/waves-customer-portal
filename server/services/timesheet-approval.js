@@ -910,7 +910,8 @@ async function unlockWeek({ technicianId, weekStart, adminId, reason, reviewToke
         approval_status: 'pending',
         approved_by: null,
         approved_at: null,
-        approval_notes: reason ? `[unlock] ${reason}` : null,
+        // Always marked: automatic pay (payroll-auto-pay.js) never approves hours the office opened again.
+        approval_notes: `[unlock] ${reason || ''}`.trim(),
         updated_at: now,
       });
 

@@ -16,6 +16,7 @@ jest.mock('../services/logger', () => ({
 }));
 
 jest.mock('../services/sms-shadow-drafter', () => ({
+  draftContextOptions: (...args) => jest.requireActual('../services/sms-shadow-drafter').draftContextOptions(...args),
   generateGroundedDraft: jest.fn(),
   buildLiveEtaSnapshot: jest.fn(() => null),
   // Round-42: the lane also persists the draft's technician first names (none in these fixtures).
@@ -387,7 +388,8 @@ describe('processInboundSms — grounded LLM review draft', () => {
         body: 'Hello what happened this morning',
         decision: { intent: 'service_scheduling_window_reply', confidence: 0.9 },
       });
-      expect(ContextAggregator.getContextForCustomer).toHaveBeenCalledWith(CUSTOMER, { includeLiveEta: true, includeVisitLoops: true });
+      // Every fact the practice drafter reads (owner 2027-01-01): a suggestion never knows less.
+      expect(ContextAggregator.getContextForCustomer).toHaveBeenCalledWith(CUSTOMER, { includeLiveEta: true, includeVisitLoops: true, includeSmsStaffFacts: true, smsPrepGuideFamily: null, includeRouteStatus: true });
     } finally {
       if (priorGate === undefined) delete process.env.GATE_SMS_REAL_ANSWERS; else process.env.GATE_SMS_REAL_ANSWERS = priorGate;
     }

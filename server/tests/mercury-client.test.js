@@ -2,7 +2,7 @@
 // can never do (a direct send, a token or body in an error). A fake fetch stands in for Mercury. Synthetic ids only.
 const fs = require('fs');
 const path = require('path');
-const { createClient, readConfig, MercuryError } = require('../services/mercury-client');
+const { createClient, createSendClient, readConfig, MercuryError } = require('../services/mercury-client');
 
 const TOKEN = 'secret-token-for-tests-0001';
 const ACCOUNT = '11111111-1111-4111-8111-111111111111';
@@ -166,23 +166,90 @@ describe('reads', () => {
   });
 });
 
-describe('no direct send', () => {
-  test('the client exposes no way to send money without approval', () => {
-    const client = createClient({ fetchImpl: fakeFetch(answer(200, {})), env });
-    expect(Object.keys(client).sort()).toEqual([
-      'accountId', 'configured', 'getBalance', 'getRecipient', 'getRequest', 'listRequests', 'listTransactions', 'requestSendMoney',
-    ]);
+describe('recipientFingerprint', () => {
+  const recipient = (patch = {}) => ({
+    id: RECIPIENT, name: 'Sample Employee', status: 'active',
+    electronicRoutingInfo: { accountNumber: '000123456789', routingNumber: '021000021', electronicAccountType: 'personalChecking', ...patch },
+  });
+  const read = (body, stored) => createClient({ fetchImpl: fakeFetch(answer(200, body)), env }).recipientFingerprint(RECIPIENT, stored);
+
+  test('the same bank details match the stored hash; any change does not; no number is in the answer', async () => {
+    const first = await read(recipient());
+    expect(JSON.stringify(first)).not.toMatch(/123456789|021000021/);
+    expect((await read(recipient(), first.fingerprint)).fingerprint).toBe(first.fingerprint);
+    expect((await read(recipient({ accountNumber: '000123456780' }), first.fingerprint)).fingerprint).not.toBe(first.fingerprint);
+    expect((await read(recipient({ routingNumber: '011000015' }), first.fingerprint)).fingerprint).not.toBe(first.fingerprint);
+    expect((await read({ ...recipient(), name: 'Another Person' }, first.fingerprint)).fingerprint).not.toBe(first.fingerprint);
+    // A fresh salt each time: two people with the same bank do not share a hash.
+    expect((await read(recipient())).fingerprint).not.toBe(first.fingerprint);
   });
 
-  test('no payroll Mercury source file POSTs anywhere but request-send-money', () => {
-    const dir = path.join(__dirname, '..', 'services');
-    for (const file of ['mercury-client.js', 'payroll-mercury.js', 'payroll-mercury-poller.js', 'payroll-mercury-alerts.js']) {
-      // Code only: the header comments name the forbidden call so a reader knows why it is absent.
-      const text = fs.readFileSync(path.join(dir, file), 'utf8').split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
-      expect(text).not.toMatch(/createTransaction|sendMoney\b/);
-      // Every 'POST' literal sits beside the request-send-money path; the transactions path is only ever read.
-      for (const match of text.matchAll(/'POST'[^\n]*/g)) expect(match[0]).toMatch(/request-send-money|SEND_PATH|method !== 'GET'/);
-      expect(text).not.toMatch(/POST[^\n]*\/transactions/);
+  test('a recipient with no bank details is an error, never a match', async () => {
+    await expect(read({ id: RECIPIENT, name: 'Sample Employee', status: 'active' })).rejects.toMatchObject({ code: 'no_bank_details' });
+  });
+});
+
+describe('direct send (automatic paychecks)', () => {
+  const SEND_TOKEN = 'send-token-for-tests-0002';
+  const sendEnv = { ...env, MERCURY_SEND_TOKEN: SEND_TOKEN };
+  const body = { recipientId: RECIPIENT, amountCents: 81240, idempotencyKey: 'idem-1', note: 'waves-pay:abc', externalMemo: 'Waves pay' };
+  const sent = { id: 'tx-1', amount: -812.4, status: 'pending', estimatedDeliveryDate: '2026-09-25T00:00:00Z' };
+
+  test('uses the send key only, never the read key, and posts one ACH payment', async () => {
+    const fetchImpl = fakeFetch(answer(200, sent));
+    await expect(createSendClient({ fetchImpl, env: sendEnv }).sendPayment(body)).resolves.toEqual({ transactionId: 'tx-1', arrivesOn: '2026-09-25' });
+    const [call] = fetchImpl.calls;
+    expect(fetchImpl).toHaveBeenCalledTimes(1);
+    expect(call.url).toBe(`https://api.mercury.com/api/v1/account/${ACCOUNT}/transactions`);
+    expect(call.options.headers.Authorization).toBe(`Bearer ${SEND_TOKEN}`);
+    expect(JSON.parse(call.options.body)).toEqual({
+      recipientId: RECIPIENT, amount: 812.4, paymentMethod: 'ach', idempotencyKey: 'idem-1', note: 'waves-pay:abc', externalMemo: 'Waves pay',
+    });
+  });
+
+  test('with no send key nothing is sent, even with the read key set; and the read client keeps its own key', async () => {
+    const fetchImpl = fakeFetch(answer(200, { availableBalance: 5 }));
+    const client = createSendClient({ fetchImpl, env });
+    expect(client.configured).toBe(false);
+    await expect(client.sendPayment(body)).rejects.toMatchObject({ kind: 'not_configured' });
+    expect(fetchImpl).not.toHaveBeenCalled();
+    await createClient({ fetchImpl, env: sendEnv }).getBalance();
+    expect(fetchImpl.calls[0].options.headers.Authorization).toBe(`Bearer ${TOKEN}`);
+  });
+
+  test('a used key (409), a lost answer, and an answer for another amount are unknown, never a refusal', async () => {
+    for (const reply of [answer(409, sent), answer(502, {}), new Error('socket'), answer(200, { ...sent, amount: -1 }), answer(200, { amount: -812.4 })]) {
+      await expect(createSendClient({ fetchImpl: fakeFetch(reply), env: sendEnv }).sendPayment(body)).rejects.toMatchObject({ kind: 'unknown' });
     }
+    await expect(createSendClient({ fetchImpl: fakeFetch(answer(400, {})), env: sendEnv }).sendPayment(body)).rejects.toMatchObject({ kind: 'rejected' });
+  });
+
+  test('the error never holds the send key', async () => {
+    const error = await createSendClient({ fetchImpl: fakeFetch(answer(401, { message: SEND_TOKEN })), env: sendEnv }).sendPayment(body).catch((err) => err);
+    expect(JSON.stringify({ ...error, message: error.message, stack: error.stack })).not.toContain(SEND_TOKEN);
+  });
+});
+
+describe('where direct send may exist', () => {
+  const dir = path.join(__dirname, '..');
+  // Code only: header comments may name the call.
+  const code = (file) => fs.readFileSync(path.join(dir, file), 'utf8').split('\n').filter((line) => !/^\s*(\/\/|\*|\/\*)/.test(line)).join('\n');
+
+  test('the approval client has no way to send money without approval, and its door refuses the path', () => {
+    const client = createClient({ fetchImpl: fakeFetch(answer(200, {})), env });
+    expect(Object.keys(client).sort()).toEqual([
+      'accountId', 'configured', 'getBalance', 'getRecipient', 'getRequest', 'listRequests', 'listTransactions', 'recipientFingerprint', 'requestSendMoney',
+    ]);
+    expect(code('services/mercury-client.js')).toMatch(/const send = doorFor\(config, SEND_PATH,/);
+  });
+
+  test('only the direct-pay file starts a direct payment, and only one line of the client posts one', () => {
+    const files = fs.readdirSync(path.join(dir, 'services')).filter((name) => /^(payroll|mercury)/.test(name)).map((name) => `services/${name}`);
+    const users = (pattern) => [...files, 'routes/admin-payroll.js', 'services/scheduler.js'].filter((file) => pattern.test(code(file)));
+    expect(users(/MERCURY_SEND_TOKEN/)).toEqual(['services/mercury-client.js']);
+    expect(users(/createSendClient\(/).sort()).toEqual(['services/mercury-client.js', 'services/payroll-auto-pay.js']);
+    expect(users(/\.sendPayment\(/)).toEqual(['services/payroll-mercury.js']);
+    expect(users(/sendDirectPayment\(/).sort()).toEqual(['services/payroll-auto-pay.js', 'services/payroll-direct-pay.js']);
+    expect(code('services/mercury-client.js').match(/send\('POST'/g)).toHaveLength(2);
   });
 });

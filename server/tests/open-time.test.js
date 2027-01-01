@@ -1,6 +1,7 @@
 // L11b: open time per technician and day (GATE_TECH_OPEN_TIME). Synthetic ids and numbers only.
 jest.mock('../services/tech-cost-rates', () => ({
   cardInEffect: jest.fn(),
+  loadCardBook: jest.fn(),
   loadVisitRates: jest.fn(),
   dateString: jest.requireActual('../services/tech-cost-rates').dateString,
 }));
