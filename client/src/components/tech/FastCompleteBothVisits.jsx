@@ -18,7 +18,7 @@ import { lazyPanel } from '../LazyPanel';
 import { ActionFeedback, Button } from '../ui';
 import { GuidedQueueClearer } from './FastCompletePhotoSlots';
 import { CollectPayment, SentSummary } from './FastCompleteReport';
-import useVisitAssessment from '../../hooks/useVisitAssessment';
+import useVisitAssessment from './useVisitAssessment';
 import { useClearLawnDraftOnSave } from './useLawnFastDraft';
 import { NO_PART } from './useStopPart';
 

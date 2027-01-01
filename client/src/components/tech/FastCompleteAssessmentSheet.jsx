@@ -67,7 +67,7 @@ import TechServicePhotosModal from './TechServicePhotosModal';
 import { ActionFeedback, Button, buttonStyles, useUiDensity } from '../ui';
 import '../../styles/tech-workflow.css';
 import { useDraftState } from '../../hooks/useSheetDraft';
-import useVisitAssessment from '../../hooks/useVisitAssessment';
+import useVisitAssessment from './useVisitAssessment';
 import { SheetEditedContext } from './FastCompleteHeaderParts';
 import { useStopPart } from './useStopPart';
 
