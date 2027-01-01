@@ -844,6 +844,13 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect([await creditOf(mine), await row('invoices', mine.id)]).toMatchObject([80, { status: 'prepaid', setup_fee_waived: false }]);
     expect((await pay(mine)).status).toBe(400);
     expect(await creditOf(mine)).toBe(80);
+    // A bill or a reminder on its way out still asks for the money.
+    const leaving = await bill(me.id, { status: 'sending' }, { account_credits: 200 });
+    expect((await pay(leaving)).status).toBe(409);
+    await db('invoices').where({ id: leaving.id }).update({ status: 'sent' });
+    await reminders(leaving, { touch_claimed_at: new Date() });
+    expect((await pay(leaving)).body.error).toMatch(/reminder for this invoice is going out/);
+    expect(await creditOf(leaving)).toBe(200);
     // Merged to another customer of theirs while the pop-up was open: that one's credit is not taken.
     const [shown, other] = [await bill(me.id, {}, { account_credits: 200 }), await bill(me.id, {}, { account_credits: 200 })];
     await db('invoices').where({ id: shown.id }).update({ customer_id: other.customer_id });
@@ -923,15 +930,24 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await call('POST', `/invoices/${mine.id}/payment-plan`, plan({ customerId: mine.customer_id }))).body).toMatchObject({ ok: true, email: { ok: false, skipped: true, error: expect.stringMatching(/could not be checked again/) } });
     spy.mockRestore();
     expect(await plansOf(mine)).toHaveLength(1);
+    // Moved while the email was being made.
+    const later = await bill(me.id);
+    let dispatched = false;
+    mockEmail.mockImplementationOnce(async (input) => { await giveAway(later); return { sent: (await input.withProviderHandoff(async () => { dispatched = true; })).ok }; });
+    expect((await call('POST', `/invoices/${later.id}/payment-plan`, plan({ customerId: later.customer_id }))).body).toMatchObject({ ok: true, email: { ok: false } });
+    expect([dispatched, (await plansOf(later)).length]).toEqual([false, 1]);
     expect(sent).toEqual([]);
   });
 
   test('the pause Auto Pay put on can be cleared, and one the office set cannot', async () => {
     const paused = (reason) => ({ service_paused_at: new Date(Date.now() - 86400000), service_pause_reason: reason });
     const mine = await bill(me.id, {}, paused('autopay_final_failure'));
-    const clear = (invoice) => call(...PAUSE(invoice));
+    const clear = async (invoice, at) => call(...PAUSE(invoice), { servicePausedAt: at ?? (await row('customers', invoice.customer_id)).service_paused_at });
     const facts = async (invoice) => (await call('GET', `/customers/${invoice.customer_id}`)).body.customer;
     expect(await facts(mine)).toMatchObject({ servicePausedOn: days(-1), servicePauseReason: 'autopay_final_failure' });
+    // Another pause went on since the page opened.
+    expect((await clear(mine, new Date(Date.now() - 2 * 86400000))).body.error).toMatch(/paused again since/);
+    expect((await call(...PAUSE(mine))).status).toBe(409);
     expect(await clear(mine)).toEqual({ status: 200, body: { success: true, resumed: true } });
     expect(await row('customers', mine.customer_id)).toMatchObject({ service_paused_at: null, service_pause_reason: null });
     expect(await db('audit_log').where({ resource_id: mine.customer_id, action: 'customer.billing_pause_cleared' }).first()).toMatchObject({ actor_type: 'technician', actor_id: me.id });

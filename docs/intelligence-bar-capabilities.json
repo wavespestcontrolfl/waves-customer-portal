@@ -40871,7 +40871,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "R3-BLGl9p345hWRtHz0QRGwpKVYA_EKGAzI8G-3tIrE",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "F22OV1vCrBjEWmA4WTrSESOrptLv2vTOQGPa3_2HRdI",
+      "exception": {
+        "review": "2027-01-01 a technician who handles billing clears a pause Auto Pay put on",
+        "reason": "The button now also sends the date of the pause it showed, so a technician cannot clear a newer one. The bar has no card that clears a billing pause."
+      }
     },
     {
       "id": "f518c7b2bfe9eadc11d22b1a",

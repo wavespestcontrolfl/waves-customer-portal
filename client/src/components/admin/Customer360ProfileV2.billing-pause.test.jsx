@@ -176,7 +176,7 @@ describe('Customer 360 billing-pause banner', () => {
       expect(screen.queryByText(/Billing paused since/i)).not.toBeInTheDocument();
     });
     expect(fetchMock.mock.calls.some(
-      ([u, o]) => String(u).endsWith('/admin/customers/customer-a/resume-service') && o?.method === 'POST',
+      ([u, o]) => String(u).endsWith('/admin/customers/customer-a/resume-service') && o?.method === 'POST' && JSON.parse(o.body).servicePausedAt === '2026-05-02T23:30:00Z',
     )).toBe(true);
   });
 

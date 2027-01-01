@@ -14,8 +14,9 @@ const pick = (source, keys) => Object.fromEntries(keys.filter((key) => source?.[
 const OPEN_CARD = 'The customer has a card payment open on this invoice. Ask the office.';
 const refused = (message) => Object.assign(new Error(message), { statusCode: 409, isOperational: true });
 
-// A reminder already being sent asks for the whole bill, whatever plan is saved meanwhile.
-async function refuseReminderGoingOut(trx, id) {
+// The bill or a reminder already being sent asks for all of it, whatever is saved meanwhile.
+async function refuseWhileSending(trx, id) {
+  if ((await trx('invoices').where({ id }).first('status')).status === 'sending') throw refused('This invoice is being sent now. Try again in a few minutes.');
   const reminder = await trx('invoice_followup_sequences').where({ invoice_id: id }).forUpdate().first('touch_claimed_at');
   if (reminder?.touch_claimed_at > new Date(Date.now() - TOUCH_CLAIM_TTL_MS)) throw refused('A reminder for this invoice is going out now. Try again in a few minutes.');
 }
@@ -32,11 +33,11 @@ async function refuseStale(trx, id, { customerId, due }) {
 // nothing.
 const ACTIONS = {
   credit: {
-    act: 'apply credit to', body: ['customerId', 'note', 'amountDue'], seen: 'amountDue', answer: ['ok', 'applied', 'fully_covered', 'balance'],
+    act: 'apply credit to', body: ['customerId', 'note', 'amountDue'], seen: 'amountDue', answer: ['ok', 'applied', 'fully_covered', 'balance'], also: refuseWhileSending,
     bell: ({ cover }) => (cover ? { what: `${money(cover)} account credit`, did: 'paid with the customer\'s credit' } : null),
   },
   plan: {
-    act: 'set up a payment plan for', body: ['customerId', 'totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'], also: refuseReminderGoingOut,
+    act: 'set up a payment plan for', body: ['customerId', 'totalBalance', 'paymentAmount', 'paymentFrequency', 'planStartDate', 'nextPaymentDate', 'notes'], seen: 'totalBalance', answer: ['ok'], also: refuseWhileSending,
     bell: () => ({ what: 'payment plan', did: 'set up a payment plan' }),
   },
   cancelPlan: {
@@ -86,9 +87,11 @@ function techPauseClear(req, res, next) {
   const tech = billingTech(req);
   if (!tech) return next();
   const { id } = req.params;
+  const shown = new Date(req.body?.servicePausedAt).getTime();
   req.techHold = async (trx) => {
     const customer = await trx('customers').where({ id }).forUpdate().first('service_paused_at', 'service_pause_reason');
     if (customer?.service_paused_at && customer.service_pause_reason !== AUTO_CLEARABLE_REASON) throw refused('The office paused this billing. Ask them to clear it.');
+    if (customer?.service_paused_at && customer.service_paused_at.getTime() !== shown) throw refused('Billing was paused again since this page opened. Open the customer again.');
     await fenceTechRoute(trx, tech, id);
   };
   const send = res.json.bind(res);

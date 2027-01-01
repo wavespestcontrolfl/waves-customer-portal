@@ -4103,8 +4103,8 @@ const paymentPlanCreateHandler = async (req, res, next) => {
     // commit-to-dispatch window is the irreducible provider-boundary race
     // — the durable idempotencyKey keeps retries single, and a cancel
     // landing in that window owns its own messaging. Fail closed: an
-    // unreadable status suppresses the confirmation.
-    const planStillActive = await db.transaction(async (trx) => {
+    // unreadable status suppresses the confirmation. Asked again at the provider handoff.
+    const planStillActive = () => db.transaction(async (trx) => {
       await heldForTech(req, trx, id); // A technician's: still their customer, and nobody else's bill.
       await trx('invoices').where({ id }).forUpdate().first();
       const planNow = await trx('payment_plans')
@@ -4112,11 +4112,11 @@ const paymentPlanCreateHandler = async (req, res, next) => {
         .first('status');
       return !!(planNow && planNow.status === 'active');
     }).catch(() => false);
-    const emailResult = planStillActive
+    const emailResult = await planStillActive()
       ? await PaymentLifecycleEmail.sendPaymentPlanConfirmed({
         customerId: planCustomerId,
         paymentPlanId: paymentPlan.id,
-        paymentMethodId,
+        paymentMethodId, stillWanted: planStillActive,
         plan: paymentPlan,
         invoiceId: invoice.id,
         // The bar's card: the recipient it showed (or none). A different live recipient is sent nothing. The page passes none.

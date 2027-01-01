@@ -217,7 +217,7 @@ async function invoiceSelfPayNow(invoiceId) {
 
 // No billing-delivery ownership to hold, but a hold-gated notice still needs the final SendGrid boundary check, and an invoice
 // that is not verifiably the homeowner's sends nothing (onPayerOwned tells the caller why the request never ran).
-function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOwned }) {
+function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOwned, stillWanted = async () => true }) {
   if (!holdBoundaryCheck && !payerOwnershipInvoiceId) return {};
   return {
     withProviderHandoff: async (dispatch) => {
@@ -225,6 +225,7 @@ function boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOw
         onPayerOwned();
         return { ok: false };
       }
+      if (!(await stillWanted())) return { ok: false };
       await dispatch(undefined, holdBoundaryCheck || undefined);
       return { ok: true };
     },
@@ -260,6 +261,8 @@ async function sendLifecycleTemplate({
   // An invoice whose live ownership is re-judged at the provider handoff: a Bill-To assigned through the customer default or the
   // scheduled service leaves invoices.payer_id null, so a payer-owned (or unverifiable) invoice sends nothing.
   payerOwnershipInvoiceId,
+  // A payment plan's own last look, asked at the provider handoff beside that one.
+  stillWanted,
 }) {
   const customer = await loadCustomer(customerId);
   if (!customer) return { ok: false, skipped: true, reason: 'customer_not_found',
@@ -416,7 +419,7 @@ async function sendLifecycleTemplate({
             throw err;
           }
         },
-      } : boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, onPayerOwned: () => { handoffPayerOwned = true; } })),
+      } : boundaryHandoff({ holdBoundaryCheck, payerOwnershipInvoiceId, stillWanted, onPayerOwned: () => { handoffPayerOwned = true; } })),
     });
 
     if (result.deduped) {
@@ -1208,6 +1211,7 @@ async function sendPaymentPlanConfirmed({
   plan = {},
   invoiceId = null,
   idempotencyKey,
+  stillWanted,
 } = {}) {
   // Third-party Bill-To: a payment plan on a payer-billed invoice is the payer's
   // arrangement — don't email the homeowner the plan/balance details.
@@ -1228,6 +1232,7 @@ async function sendPaymentPlanConfirmed({
   return sendLifecycleTemplate({
     customerId,
     templateKey: 'payment.plan_confirmed',
+    stillWanted,
     eventType: 'payment.plan_confirmed',
     payload,
     paymentMethodId,
