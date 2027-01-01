@@ -62,8 +62,9 @@ const rowQuery = (conn, id) => conn('payroll_payments as p').join('payroll_check
     conn.raw("to_char(c.pay_date, 'YYYY-MM-DD') as pay_date"));
 
 // Takes the row for this one send, or says why not.
-async function claim(trx, id, { now, accountId }) {
+async function claim(trx, id, { clock, accountId }) {
   await lockPayrollMutations(trx);
+  const now = clock(); // after the wait for the lock
   const row = await rowQuery(trx, id).forUpdate('p').first();
   if (!row) return { reason: 'already_taken' };
   const settings = await trx('payroll_auto_pay_settings').where({ id: 1 }).forUpdate().first();
@@ -77,7 +78,7 @@ async function claim(trx, id, { now, accountId }) {
 }
 
 /** Sends one queued direct payment. Returns { state } after the POST, or { reason } when nothing was sent. */
-async function sendDirectPayment(paymentId, { sendClient, readClient, conn = db, now = new Date() }) {
+async function sendDirectPayment(paymentId, { sendClient, readClient, conn = db, clock = () => new Date() }) {
   const row = await rowQuery(conn, paymentId).first();
   if (!row) return { reason: 'already_taken' };
   const ok = await conn('payroll_recipient_oks').where({ technician_id: row.technician_id }).first();
@@ -88,7 +89,7 @@ async function sendDirectPayment(paymentId, { sendClient, readClient, conn = db,
     reason = 'recipient_unread';
   }
   if (reason) return { reason };
-  const claimed = await conn.transaction((trx) => claim(trx, paymentId, { now, accountId: sendClient.accountId }));
+  const claimed = await conn.transaction((trx) => claim(trx, paymentId, { clock, accountId: sendClient.accountId }));
   if (claimed.reason) return claimed;
   // Committed. From here the row can only end as sent, failed or unknown.
   return dispatch(claimed.row, sendClient, conn);

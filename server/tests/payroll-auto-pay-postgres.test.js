@@ -226,7 +226,7 @@ postgres('automatic paychecks', () => {
       const [row] = await payments();
       // As the crash leaves it: claimed, still queued, no answer saved.
       await trx('payroll_payments').where({ id: row.id }).update({ state: 'queued', mercury_transaction_id: null, updated_at: WED });
-      expect(await sendDirectPayment(row.id, { sendClient: send, readClient: read, now: WED })).toEqual({ reason: 'already_taken' });
+      expect(await sendDirectPayment(row.id, { sendClient: send, readClient: read, clock: () => WED })).toEqual({ reason: 'already_taken' });
       await poll(at('2026-09-23T08:26'));
       expect((await payments())[0].state).toBe('unknown');
       await tick(at('2026-09-23T08:26'));
@@ -268,6 +268,39 @@ postgres('automatic paychecks', () => {
       const late = await trx('notifications').whereRaw("metadata->>'dedupeKey' like 'payroll-pay:%:late'").select('title', 'body');
       expect(late).toEqual([{ title: 'Billing — tell Sample Beta their pay will be late', body: expect.stringMatching(/arrive after pay day\.$/) }]);
       expect((await payments()).map((row) => row.state)).toEqual(['approved', 'approved']);
+    });
+
+    it.each([
+      ['a payment Mercury turns down', 'rejected', 'failed'],
+      ['a payment with no answer', 'unknown', 'unknown'],
+    ])('%s holds everyone after it until it is settled, and the rest then goes', async (_what, kind, state) => {
+      await staff('Sample Alpha', 'Sample Beta', 'Sample Gamma');
+      send.sendPayment.mockRejectedValueOnce(new MercuryError(kind, { status: kind === 'rejected' ? 403 : null })).mockResolvedValue({ transactionId: 'tx-next' });
+      const problems = await noticeThen();
+      expect(keys(problems)).toEqual(['payment']);
+      expect(problems[0].why).toContain('the rest of the pay waits');
+      expect(keys(await tick(at('2026-09-23T08:13')))).toEqual(['payment']);
+      expect(send.sendPayment).toHaveBeenCalledTimes(1);
+      const first = (await payments()).find((row) => row.claimed_at);
+      expect(first.state).toBe(state);
+      if (state === 'failed') await mercury.recordPaper(first.check_id, { checkNumber: '1042' }, ADMIN);
+      else await trx('payroll_payments').where({ id: first.id }).update({ state: 'approved', mercury_transaction_id: 'tx-first' });
+      expect(await tick(at('2026-09-23T08:26'))).toEqual([]);
+      expect(send.sendPayment).toHaveBeenCalledTimes(3);
+    });
+
+    it('the cutoff is asked as each payment is taken, not when the pass began', async () => {
+      await staff();
+      await tick(TUE);
+      const started = Date.now();
+      read.recipientFingerprint.mockImplementation(async () => {
+        if ((await payments()).length) jest.spyOn(Date, 'now').mockReturnValue(started + 3 * 60000);
+        return { status: 'active', fingerprint: 'salt:same' };
+      });
+      await tick(at('2026-09-24T14:58'));
+      jest.restoreAllMocks();
+      expect(send.sendPayment).not.toHaveBeenCalled();
+      expect((await payments()).map((row) => row.claimed_at)).toEqual([null]);
     });
 
     it('a payment Mercury never shows for a day is failed, so a paper check can pay it; code still sends nothing', async () => {

@@ -197,21 +197,25 @@ async function balanceProblems({ sendClient, payDay }, cents) {
 
 // What already happened with each paycheck of the run, and what is left to send.
 async function progressOf({ conn, weekStart }, view) {
-  const rows = await conn('payroll_payments').where({ week_start: weekStart }).select('technician_id', 'path', 'claimed_at');
+  const rows = await conn('payroll_payments').where({ week_start: weekStart }).select('technician_id', 'path', 'state', 'claimed_at');
   const checks = snapshot(view).filter((check) => check.sends);
   const of = (check, test) => rows.some((row) => row.technician_id === check.technicianId && test(row));
   const left = checks.filter((check) => !of(check, (row) => row.claimed_at));
-  return { checks, left, byHand: left.filter((check) => of(check, (row) => row.path !== 'direct')) };
+  // Taken, and not known to be out: failed, came back, or no answer yet. A paper check settles it.
+  const stuck = checks.filter((check) => of(check, (row) => row.path === 'direct' && row.claimed_at && !['approved', 'sent'].includes(row.state))
+    && !of(check, (row) => row.state === 'paper'));
+  return { checks, left, stuck, byHand: left.filter((check) => of(check, (row) => row.path !== 'direct')) };
 }
 
 async function sendProblems(ctx, view) {
   const { conn, week } = ctx;
-  const { checks, left, byHand } = await progressOf(ctx, view);
+  const { checks, left, stuck, byHand } = await progressOf(ctx, view);
   if (!left.length) return { left, problems: [] };
   const settings = await conn('payroll_auto_pay_settings').where({ id: 1 }).first();
   const problems = [
     ...settingProblems({ settings, week, limits: limitsOf(settings), checks }),
     ...byHand.map((check) => problem(`by-hand-${check.technicianId}`, [(n) => `finish ${n}'s pay by hand`], 'This week already has a payment for this person, so the portal sends none.', { name: check.name })),
+    ...stuck.map((check) => problem(`payment-${check.technicianId}`, [(n) => `settle ${n}'s payment`], 'Mercury did not confirm this payment, so the rest of the pay waits.', { name: check.name })),
     ...await balanceProblems(ctx, left.reduce((sum, check) => sum + check.netCents, 0)),
   ];
   for (const check of left) problems.push(...await checkProblems(ctx, check));
@@ -271,10 +275,11 @@ async function sendWeek(ctx, view, left) {
   }
   for (const id of await queueRows(ctx, final, left)) {
     const result = await sendDirectPayment(id, ctx);
-    if (!result.reason || result.reason === 'already_taken') continue;
-    logger.warn(`[payroll-auto-pay] stopped before a payment: ${result.reason}`);
-    const now = (await sendProblems({ ...ctx, week: await ctx.conn('payroll_auto_pay_weeks').where({ week_start: ctx.weekStart }).first() }, final)).problems;
-    return now.length ? now : [problem('refused', 'check automatic pay', 'The last check before sending stopped this pay.')];
+    if (result.state === 'approved' || result.reason === 'already_taken') continue;
+    // Refused before it was sent, or sent with no clear yes: the rest waits. Why is asked again from the saved rows.
+    logger.warn(`[payroll-auto-pay] stopped at a payment: ${result.reason || result.state}`);
+    const now = await sendProblems({ ...ctx, week: await ctx.conn('payroll_auto_pay_weeks').where({ week_start: ctx.weekStart }).first() }, final);
+    if (now.left.length) return now.problems.length ? now.problems : [problem('refused', 'check automatic pay', 'The last check before sending stopped this pay.')];
   }
   await bells.closeNotice(ctx.weekStart, ctx.conn);
   return [];
@@ -322,9 +327,12 @@ const lateProblem = (names, payDay) => problem('late', [(n) => `pay ${n} by hand
 
 function contextAt(now, conn, clients) {
   const today = etDateString(now);
+  const started = Date.now();
   const weekStart = lastWeek(today);
   const calendar = calendarFor(weekStart);
-  return { conn, now, today, weekStart, calendar, mode: autoPayMode(), payDay: dayLabel(calendar.payDate), readClient: createClient(), sendClient: createSendClient(), ...clients };
+  // `clock` is the time it is now, not when the pass began: each payment asks it against the cutoff.
+  const clock = () => new Date(now.getTime() + Date.now() - started);
+  return { conn, now, clock, today, weekStart, calendar, mode: autoPayMode(), payDay: dayLabel(calendar.payDate), readClient: createClient(), sendClient: createSendClient(), ...clients };
 }
 
 /** One pass of the job. Returns the problems it found, or null when it is off or not yet time. */
