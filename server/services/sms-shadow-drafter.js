@@ -28,6 +28,7 @@ const { CUSTOMER_SMS_HOUSE_VOICE } = require('./sms-house-voice');
 const { GRATITUDE_INTENT, GRATITUDE_POLICY_VERSION, isGratitudeOnly, buildGratitudeReply } = require('./sms-gratitude');
 // Sources whose gratitude-only texts take the gratitude path. Only 'live_webhook' drafts are send-eligible.
 const GRATITUDE_CLASSIFY_SOURCES = new Set(['live_webhook', 'mac_late']);
+const { arrivalTimeClause } = require('./sms-arrival-time');
 const { gateEnvValue, multiTechTextTimesLive, smsVoiceProfilePinVersion, smsPromptB1Live } = require('../config/feature-gates');
 const photoFact = require('./sms-photo-fact');
 const { phoneIdentityKey } = require('../utils/phone');
@@ -3760,7 +3761,7 @@ function buildLiveEtaSnapshot(context) {
   if (!Array.isArray(context?.routeStatusGroups)) return entries.length ? { entries } : null;
   const routeStatus = context.routeStatusGroups
     .filter((g) => g && g.scheduledServiceId != null && typeof g.sentence === 'string' && g.sentence)
-    .map((g) => ({ scheduledServiceId: g.scheduledServiceId, scheduledServiceIds: (g.scheduledServiceIds || []).filter((id) => id != null), sentence: g.sentence, ...(g.stop ? { stop: g.stop } : {}) }));
+    .map((g) => ({ scheduledServiceId: g.scheduledServiceId, scheduledServiceIds: (g.scheduledServiceIds || []).filter((id) => id != null), sentence: g.sentence, ...(g.stop ? { stop: g.stop } : {}), ...(g.arrival ? { arrival: g.arrival } : {}) }));
   return { entries, routeStatus };
 }
 
@@ -3840,6 +3841,8 @@ function validateLiveEtaMinutes({ reply: rawReply, factsBlock, liveEtaStopCount 
   // TODAY ROUTE STATUS (gap 4): a stop count only as a word-for-word copy of a ROUTE STATUS fact sentence.
   const routeViolation = require('./sms-route-status').routeStatusDraftViolation(reply, factsBlock);
   if (routeViolation) return liveEtaFail(routeViolation);
+  const arrivalViolation = require('./sms-arrival-time').arrivalDraftViolation(reply, factsBlock);
+  if (arrivalViolation) return liveEtaFail(arrivalViolation);
   const stateViolation = arrivalStateViolation(reply, factsBlock, techNames);
   if (stateViolation) return liveEtaFail(stateViolation);
   // Every LIVE ETA line, not only the first (audit P1): a customer with two distinct live stops has two
@@ -4912,7 +4915,7 @@ ${missedVisitRules}- Voice bans, on top of the house voice: never write "Good qu
   // never compute or invent one — and share the link with it.
   // TODAY ROUTE STATUS (gap 4) rides the same gate-on clause: the stop count sentence, copied word for word.
   const liveEtaClause = realAnswersOn
-    ? ' State a number of minutes away ONLY when that visit’s line also carries a LIVE ETA fact, using that EXACT number — never compute, round, or invent one — and you may share its TRACKING LINK. When TODAY\'s visit line carries ROUTE STATUS, you may answer where the tech is or whether they are still coming today with that one sentence, copied word for word — it is a count of stops, never a time: add no time, no minutes and nothing about where the tech is, and say nothing else about stops.'
+    ? ' State a number of minutes away ONLY when that visit’s line also carries a LIVE ETA fact, using that EXACT number — never compute, round, or invent one — and you may share its TRACKING LINK. When TODAY\'s visit line carries ROUTE STATUS, you may answer where the tech is or whether they are still coming today with that one sentence, copied word for word — it is a count of stops, never a time: add no time, no minutes and nothing about where the tech is, and say nothing else about stops.' + arrivalTimeClause()
     : '';
   // Independent-review P1: these two bullets are v12-only (the PAYMENT
   // OPTIONS fact and status-aware payment-confirmation reading they depend
@@ -5888,11 +5891,8 @@ function buildFactsBlock(context, extras = {}) {
           } else if (s.isToday && liveState === 'on_site') parts.push('LIVE STATUS: tech marked on site at this visit');
           else if (s.isToday) {
             parts.push('no live tech location known');
-            // TODAY ROUTE STATUS (gap 4): the tracker's stop count before the tech is en route, as one finished sentence.
-            // Only a real-answers context ever carries it (context-aggregator includeRouteStatus); gate-checked again here.
-            if (gateEnvValue('GATE_SMS_REAL_ANSWERS') && typeof s.routeStatus === 'string' && s.routeStatus) {
-              parts.push(`ROUTE STATUS (copy word for word): "${s.routeStatus}"`);
-            }
+            // TODAY ROUTE STATUS (gap 4) and ARRIVAL TIME: the finished sentences for a stop the tech is not on the way to yet.
+            parts.push(...require('./sms-route-status').routeStatusFactParts(s));
           }
           return `- ${parts.join(', ')}`;
         })
