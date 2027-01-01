@@ -592,7 +592,7 @@
   {"endpoint":"/admin/tech-rewards-scoreboard","blocked":[],"query":[]},
   {"endpoint":"/admin/tech-rewards-scoreboard/:technicianId/year-statement","blocked":[],"query":["year"]},
   {"endpoint":"/admin/tech-rewards-scoreboard/ladder-start","blocked":[],"query":[]},
-  {"endpoint":"/admin/tech-rewards-scoreboard/sales-check","blocked":[],"query":["forUpdate"]},
+  {"endpoint":"/admin/tech-rewards-scoreboard/sales-check","blocked":[],"query":[]},
   {"endpoint":"/admin/tech-rewards-scoreboard/waiting-on-you","blocked":[],"query":[]},
   {"endpoint":"/admin/tech-truck-photo-checks/queue","blocked":[],"query":[]},
   {"endpoint":"/admin/technicians","blocked":[],"query":[]},
