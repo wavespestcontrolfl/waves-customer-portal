@@ -68,7 +68,7 @@ const { baseQuantityUnit, convertInventoryQuantity } = require('./inventory-unit
 const { calculateInventoryCost } = require('./inventory-cost');
 const { flaggedDeductionsOf, storedThousandths } = require('./flagged-product-lines');
 const { DEFAULT_LABOR_RATE, resolveConfiguredLaborRate } = require('./labor-rate');
-const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes } = require('./scheduling/service-time-standards');
+const { SERVICE_TIME_STANDARDS, isSecondStopFollowUp, sizedServiceMinutes, rodentBaitMinutes, isTermiteCheck, termiteCheckMinutes } = require('./scheduling/service-time-standards');
 const { lawnVisitMethod } = require('./scheduling/lawn-visit-method');
 // GATE_STAMPED_ZERO_FREE (owner ruling 2026-09-28): read at call time through
 // billing-lane's one resolver (lazy, so no require cycle).
@@ -117,6 +117,7 @@ const JOB_COST_STANDARD = Object.freeze({
     Object.freeze({ pattern: /rodent.*trap/i, minutes: SERVICE_TIME_STANDARDS.rodentTrapping.workMinutes }),
     Object.freeze({ pattern: /^(?!.*commercial).*rodent.*bait/i, kind: 'rodentBait', minutes: SERVICE_TIME_STANDARDS.rodentBait.workMinutes }),
     Object.freeze({ pattern: /rodent.*(?:bait|station|monitor)/i, minutes: SERVICE_TIME_STANDARDS.rodentCheck.workMinutes }),
+    Object.freeze({ pattern: { test: isTermiteCheck }, kind: 'termiteCheck', minutes: SERVICE_TIME_STANDARDS.termiteCheck.workMinutes }),
     Object.freeze({ pattern: /termite.*(?:bait|station|monitor)/i, minutes: SERVICE_TIME_STANDARDS.rodentTermite.workMinutes }),
     Object.freeze({ pattern: /\bflea\b|\btick\b/i, minutes: SERVICE_TIME_STANDARDS.fleaTick.workMinutes, followUpMinutes: SERVICE_TIME_STANDARDS.fleaTickFollowUp.workMinutes }),
     Object.freeze({ pattern: /dead\s*(?:animal|rodent|wildlife)/i, minutes: SERVICE_TIME_STANDARDS.deadAnimal.workMinutes }),
@@ -255,6 +256,7 @@ function techCostRatesOn() {
 function ruleMinutes(rule, visit) {
   const sizing = visit?.property_sizing;
   if (rule.kind === 'rodentBait') return rodentBaitMinutes(sizing, { install: visit?.is_new_visit });
+  if (rule.kind === 'termiteCheck') return termiteCheckMinutes(sizing, { install: visit?.is_new_visit });
   if (!rule.kind || !sizing) return rule.minutes;
   return sizedServiceMinutes(rule.kind, sizing, { plan: false, lawnMethod: lawnVisitMethod(visit) }) ?? rule.minutes;
 }

@@ -622,13 +622,14 @@ async function resolveRecentSmsThread({ customer, phone, smsLogId }) {
   }));
 }
 
-function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCode }) {
+function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCode, joinedIds = [] }) {
   return {
     sms: {
       body,
       from_last4: String(from || '').replace(/\D/g, '').slice(-4) || null,
       to_last4: String(to || '').replace(/\D/g, '').slice(-4) || null,
       short_code: shortCode || null,
+      ...(joinedIds.length ? { joined_sms_log_ids: joinedIds } : {}),
     },
     customer: customer ? {
       id: customer.id,
@@ -661,13 +662,14 @@ function buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCod
 }
 
 /** Asks the model once about this text and saves the verdict on it. It is marked 'unknown' first, so no other server pays to ask, and a check cut off by a restart holds the text. */
-async function askPersonCheck(smsLogId, body, earlier) {
+async function askPersonCheck(smsLogId, body, earlier, joinedIds = []) {
   const { takeCheck, finishCheck } = require('./sms-draft-spend');
   const takenOn = await takeCheck();
   if (!takenOn) return 'unknown';
   try {
     if (await db('sms_log').where({ id: smsLogId }).whereNull('person_check').update({ person_check: 'unknown' })) {
       const verdict = await require('./sms-person-check').personCheck(body, earlier);
+      for (const id of joinedIds) await db('sms_log').where({ id }).whereNull('person_check').update({ person_check: verdict });
       await db('sms_log').where({ id: smsLogId }).update({ person_check: verdict });
       return verdict;
     }
@@ -682,14 +684,15 @@ const asking = new Map(); // both lanes run at once on a new text: the second wa
  * Whether only a person may answer this text: the word list, a "yes" on any of the customer's texts in the last 3 days, or no
  * clear "no" for this one. Every lane that can show or send a draft asks here, so they cannot disagree. Throws when unread.
  */
-async function heldForPerson({ customer, smsLogId, body: given }) {
-  const recent = await recentCustomerTexts(customer);
+async function heldForPerson({ customer, smsLogId, body: given, joinedIds = [] }) {
+  // Texts joined into this one (sms-settled-texts.js) are read with it, and get its verdict when they have none.
+  const recent = (await recentCustomerTexts(customer)).map((row) => (joinedIds.includes(row.id) ? { ...row, person_check: row.person_check || 'no' } : row));
   const body = given || recent.find((row) => row.id === smsLogId)?.message_body;
   const others = (rows) => rows.filter((row) => row.id !== smsLogId);
   if (!smsLogId || !body || wordsHold(body) || heldByEarlier(others(recent))) return true; // with no record there is nothing to read, or nowhere to keep the verdict
   let verdict = recent.find((row) => row.id === smsLogId)?.person_check;
   if (!verdict || asking.has(smsLogId)) { // while it is being asked, the saved word is only a placeholder
-    if (!asking.has(smsLogId)) asking.set(smsLogId, askPersonCheck(smsLogId, body, others(recent).map((row) => row.message_body)).finally(() => asking.delete(smsLogId)));
+    if (!asking.has(smsLogId)) asking.set(smsLogId, askPersonCheck(smsLogId, body, others(recent).filter((row) => !joinedIds.includes(row.id)).map((row) => row.message_body), joinedIds).finally(() => asking.delete(smsLogId)));
     verdict = await asking.get(smsLogId);
     // Another text can turn out to be a complaint while this one was being read.
     if (verdict === 'no' && heldByEarlier(others(await recentCustomerTexts(customer)))) return true;
@@ -698,9 +701,9 @@ async function heldForPerson({ customer, smsLogId, body: given }) {
 }
 
 /** Whether a draft may be written at all: nobody has to answer it in person, no photo came with it, and today's limit has room. The day it was taken from, or false. */
-async function admitDraft({ customer, smsLogId, body }) {
+async function admitDraft({ customer, smsLogId, body, joinedIds }) {
   // The person check runs first even with a photo: its answer also holds the customer's later texts.
-  const held = (await heldForPerson({ customer, smsLogId, body })) || (await photoJustSent({ customer, smsLogId }));
+  const held = (await heldForPerson({ customer, smsLogId, body, joinedIds })) || (await photoJustSent({ customer, smsLogId }));
   if (!held) return require('./sms-draft-spend').takeDraft();
   logger.info(`[estimate-conversion-agent] no LLM review draft: held for a person (customer=${customer.id})`);
   return false;
@@ -710,10 +713,10 @@ async function admitDraft({ customer, smsLogId, body }) {
  * The same hold for the shadow drafter, which can also put a reply in front of staff or send it: a text held here stays a
  * silent shadow row there. Only while these drafts are on. A check that cannot run holds the text.
  */
-async function deliveryModeUnlessHeld(mode, { customer, smsLogId, body }) {
+async function deliveryModeUnlessHeld(mode, { customer, smsLogId, body, joinedIds }) {
   if (mode === 'shadow' || !drafterOwnsReply(customer)) return mode;
   try {
-    if (!(await heldForPerson({ customer, smsLogId, body }))) return mode;
+    if (!(await heldForPerson({ customer, smsLogId, body, joinedIds }))) return mode;
     logger.info(`[estimate-conversion-agent] shadow draft kept silent: held for a person (customer=${customer.id})`);
   } catch (err) {
     logger.warn(`[estimate-conversion-agent] shadow draft kept silent: the hold could not be checked (${err.message})`);
@@ -761,7 +764,7 @@ function draftProblem({ parsed, converged, passes, context, body }) {
  * phone re-lookup could aggregate a DIFFERENT account's facts into the prompt
  * (shared numbers) — lead-only estimate threads keep the template.
  */
-async function generateLlmReviewDraft({ customer, body, decision, estimate, estimateLinked = true, inboundPhone = null, recentSmsThread = [], smsLogId = null }) {
+async function generateLlmReviewDraft({ customer, body, decision, estimate, estimateLinked = true, inboundPhone = null, recentSmsThread = [], smsLogId = null, joinedIds }) {
   if (!drafterOwnsReply(customer)) {
     logger.info('[estimate-conversion-agent] no LLM review draft: AGENT_REVIEW_LLM_DRAFTS=false or no matched customer');
     return null;
@@ -770,7 +773,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
   let takenOn = null;
   try {
     // First: reading the context can look up a live drive time, which is paid for too.
-    takenOn = await admitDraft({ customer, smsLogId, body });
+    takenOn = await admitDraft({ customer, smsLogId, body, joinedIds });
     if (!takenOn) return null;
     const drafter = require('./sms-shadow-drafter');
     const ContextAggregator = require('./context-aggregator');
@@ -873,7 +876,7 @@ async function generateLlmReviewDraft({ customer, body, decision, estimate, esti
   }
 }
 
-async function processInboundSms({ customer, from, to, body, smsLogId, sourceMessageId } = {}) {
+async function processInboundSms({ customer, from, to, body, smsLogId, sourceMessageId, joinedIds } = {}) {
   if (!body || typeof body !== 'string') return null;
 
   try {
@@ -914,7 +917,7 @@ async function processInboundSms({ customer, from, to, body, smsLogId, sourceMes
     // reply may be about, and the drafter's service identity step weighs it
     // against the customer's visits and the service they name.
     const estimateLinked = Boolean(shortCode);
-    const llmDraft = await generateLlmReviewDraft({ customer, body, decision, estimate: workflow === WORKFLOW ? estimate : null, estimateLinked, inboundPhone: from, recentSmsThread, smsLogId });
+    const llmDraft = await generateLlmReviewDraft({ customer, body, decision, estimate: workflow === WORKFLOW ? estimate : null, estimateLinked, inboundPhone: from, recentSmsThread, smsLogId, joinedIds });
     // The house no-price rule applies to WHATEVER text lands in the composer
     // card when the LLM path is rejected or unavailable. The scheduling lane
     // offers no template at all (it used to echo raw inbound text); the
@@ -955,7 +958,7 @@ async function processInboundSms({ customer, from, to, body, smsLogId, sourceMes
       confidence: decision.confidence,
       confidence_label: confidenceLabel(decision.confidence),
       input_snapshot: JSON.stringify({
-        ...buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCode }),
+        ...buildInputSnapshot({ body, customer, estimate, lead, from, to, shortCode, joinedIds }),
         routing: { workflow },
         recent_sms_thread: recentSmsThread,
         reply_training_hint: decision.metadata || null,

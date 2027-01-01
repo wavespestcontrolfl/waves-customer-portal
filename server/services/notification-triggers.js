@@ -1412,7 +1412,7 @@ const TRIGGER_REGISTRY = {
     build: (p) => ({
       title: p.alertTitle || 'Estimates — check a call on an open estimate',
       body: p.alertBody || 'A call booked a visit while the estimate was open.',
-      link: p.alertLink || '/admin/communications#tab=triage',
+      link: p.alertLink || '/admin/communications#tab=checks',
     }),
   },
   // Happy customer reply ready for 1-tap review-ask approval (owner 2026-12-18 "do all", GATE_REVIEW_PRAISE_CARD).
