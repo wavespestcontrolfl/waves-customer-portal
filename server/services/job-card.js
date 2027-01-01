@@ -1885,23 +1885,24 @@ function resolveProtocolLines(serviceType, scheduledDate, protocols, catalog, { 
   // grass its rate is bound to. The rate is a label text, never a tank amount.
   lines.forEach((line) => { line.governed = visit.labelFacts; });
   const fieldGuide = buildProcedureFieldGuide(visit, catalog, lines);
+  const identity = procedureIdentity(programKey, match, visit.visit, visit.month);
   return { visit, lines, procedure: {
     name: program.name,
-    ...procedureIdentity(programKey, match, visit.visit, visit.month),
-    ...(fieldGuide ? { fieldGuide, safetyRules: program.safety_rules || [] } : {}),
-    ...(fieldGuide ? {} : procedureMixRatesField(visit, catalog, lines)),
+    ...identity,
     // The misting program has no field guide, so its weather-shutdown, nozzle-placement and exposure-response rules ride the generic
     // procedure as a Safety section (the SOP and its text download). Keyed to the misting program on purpose: other programs that
     // declare safety_rules without a field guide get it only when SAFETY_ON_CARD_PROGRAMS lists them.
-    ...(fieldGuide ? {} : mistingSafetyField(program, programKey || match?.programKey, cardNote, visit.safety)),
+    ...(fieldGuide
+      ? { fieldGuide, safetyRules: program.safety_rules || [] }
+      : { ...procedureMixRatesField(visit, catalog, lines), ...mistingSafetyField(program, identity.programKey, cardNote, visit.safety) }),
     source: 'Service template',
     forPest: visit.forPest,
-    title: visit.visit_type || `Visit ${visit.visit}${visit.month && visit.month !== 'Any' ? ` · ${visit.month}` : ''}`,
+    title: visit.visit_type || `Visit ${visit.visit}${identity.visitMonth ? ` · ${identity.visitMonth}` : ''}`,
     objective: procedureLines(visit.main_goal).join(' ') || null,
     visitNotes: procedureLines(visit.notes),
     steps: procedureLines(visit.primary).map(asInstruction),
     conditional: procedureLines(visit.secondary).map(asInstruction),
-    notes: procedureLines((program.notes || []).join('\n')),
+    notes: procedureLines([program.notes].flat().join('\n')),
   } };
 }
 
