@@ -153,14 +153,15 @@ const WORDS = {
     const drive = bookingWords(preview);
     const silent = contract.notifies_customer ? null : 'No time is set yet, so no confirmation goes out.';
     const notice = params.time_window ? `${first(name)} gets a booking confirmation by text or email, if they take them.` : silent;
+    const told = [notice, ...contract.effects.filter((e) => /prep guide/.test(e.label)).map(() => `If this is a first visit for this pest, ${first(name)} also gets the prep guide.`)].filter(Boolean);
     return {
       title: `Book ${name ? `a visit for ${name}` : 'this visit'}?`,
       place: preview.pinned_property?.address,
       rows: [{ label: 'When', value: slot(params.scheduled_date, params.time_window) }, { label: 'Service', value: params.service_type }, ...drive.rows],
-      lines: [...drive.lines, price && sentence(price.label), notice],
+      lines: [...drive.lines, price && sentence(price.label), ...told],
       warnings: [drive.warning, busy && (other ? `${[other.customer, other.service, other.window].filter(Boolean).join(', ')} is already booked at this time. Both stay on the calendar.` : 'Another visit is already booked at this time. Both stay on the calendar.')],
       button: busy ? 'Book anyway' : 'Book visit',
-      done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', notice && 'contact', 'price'],
+      done: 'The visit is booked.', not_done: 'Not booked.', says: ['undo', busy && 'overlap', told.length && 'contact', 'price'],
     };
   },
   cancel_appointment({ preview, contract }) {

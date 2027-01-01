@@ -76,3 +76,11 @@ it("grades an inspection, with nothing to mix or treat", () => {
   expect(card("Grade").getByText("3 treatments")).toBeInTheDocument();
   expect(card("Heavy, if any").getByText("2 or more rooms")).toBeInTheDocument();
 });
+
+it("brings no lidded bin, to an inspection or a treatment", () => {
+  for (const visit of [FIRST, FOLLOW_UP, { parts: ["Bring", "Check", "Grade", "Finish"], visit: 1, nextDay: null, mix: null, dust: null, gear: GEAR }]) {
+    show(visit);
+    expect(screen.queryByText(/lidded bin/i)).not.toBeInTheDocument();
+    cleanup();
+  }
+});

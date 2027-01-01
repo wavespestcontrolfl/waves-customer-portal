@@ -20,6 +20,8 @@ jest.mock('../middleware/admin-auth', () => ({
   // suite can load.
   requireAdmin: (_req, _res, next) => next(),
 }));
+// The prep guide after the booking reads the visit itself (call-booking-prep.db.test.js covers it).
+jest.mock('../services/call-booking-prep', () => ({ sendCallBookingPrep: jest.fn(async () => undefined) }));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/inspection-credit', () => ({
   markBookingForInspectionCredit: jest.fn(async () => {}),
