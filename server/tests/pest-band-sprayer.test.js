@@ -64,9 +64,9 @@ describe('the visit card and the close-out', () => {
 
   test('other products, Crosscheck at another job\'s rate, and an untested sprayer are unchanged', () => {
     const tick = { ...crosscheckRow, perGallon: { amount: 1, unit: 'fl oz' } };
-    const taurus = protocols.pest.visits[0].mixRates.find((row) => row.product === 'Taurus SC');
+    const navigator = protocols.pest.visits[0].mixRates.find((row) => row.product === 'Navigator SC');
     expect(bandMixRow(tick, band)).toBe(tick);
-    expect(bandMixRow(taurus, band)).toBe(taurus);
+    expect(bandMixRow(navigator, band)).toBe(navigator);
     expect(bandMixRow(crosscheckRow, { status: 'target' })).toBe(crosscheckRow);
     expect(bandMixRow(crosscheckRow, undefined)).toBe(crosscheckRow);
     expect(bandMixRow(crosscheckRow, { status: 'unread', note: 'why' })).toEqual({ ...crosscheckRow, note: 'why' });

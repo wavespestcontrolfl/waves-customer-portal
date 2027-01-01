@@ -3,6 +3,7 @@
 // The products of a visit already finished (owner 2026-12-30): what the card shows, and what a save sends. The sheet's rows are the
 // Complete service sheet's own; a save names only what changed on a saved line, so nothing recorded is rewritten by opening the sheet.
 import { measureUnit, recordedDimension, rowAmount } from './fast-complete-products';
+import { houseMixKey } from './fast-complete-dosage';
 import { PEST_DEFAULT_MIX } from './pest-default-mix';
 import { gallonsText } from './pest-tanks';
 
@@ -34,7 +35,7 @@ export function recordedUnit(unit, own) {
 }
 
 // The usual pest products as the sheet lists them, then the rest.
-const usualPlace = ({ name }) => (PEST_DEFAULT_MIX.findIndex(({ pattern }) => pattern.test(name || '')) + 1) || PEST_DEFAULT_MIX.length + 1;
+const usualPlace = ({ name }) => (PEST_DEFAULT_MIX.findIndex(({ key }) => key === houseMixKey(name)) + 1) || PEST_DEFAULT_MIX.length + 1;
 
 /** The card's lines, always in the same order: lines saved together carry one time. */
 export const inCardOrder = (products) => [...products].sort((a, b) => usualPlace(a) - usualPlace(b) || String(a.name).localeCompare(String(b.name)));

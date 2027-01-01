@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
 // Taurus SC's yearly label limit on the pest Fast Complete sheet:
-// pest-recap/context carries the server's answer (whether another 0.03%
+// pest-recap/context carries the server's answer (whether another 0.06%
 // application fits); when none fits the house mix opens without Taurus, a manual Taurus warns (never blocks), an unknown count
 // leaves Taurus out too and says so.
 import React from 'react';
@@ -13,12 +13,13 @@ import { ProductWarningsProvider } from '../ProductWarnings';
 beforeEach(() => { vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
 afterEach(() => { cleanup(); vi.restoreAllMocks(); });
 
-const UNKNOWN_LINE = 'Skip Taurus: yearly count unavailable.';
+const UNKNOWN_LINE = 'Skip Navigator and Taurus: yearly count unavailable.';
 
-const FULL = { high: 0, low: 4, count: 4, eligible: false, year: 2026 };
-const ROOM = { high: 0, low: 3, count: 3, eligible: true, year: 2026 };
+const FULL = { high: 2, low: 0, count: 2, eligible: false, eligibleHigh: false, year: 2026 };
+const ROOM = { high: 1, low: 0, count: 1, eligible: true, eligibleHigh: true, year: 2026 };
 
 const CATALOG = [
+  { id: 'navigator', name: 'Navigator SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.4-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', inventory_on_hand: null },
   { id: 'taurus', name: 'Taurus SC', category: 'insecticide', active_ingredient: 'fipronil', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal', inventory_unit: 'fl_oz', inventory_on_hand: '120.0000' },
   { id: 'crosscheck', name: 'LESCO Crosscheck Plus', category: 'insecticide', active_ingredient: 'bifenthrin', inventory_unit: 'fl_oz', inventory_on_hand: 96 },
   { id: 'lesco', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
@@ -50,78 +51,78 @@ async function open(taurusYearly, products, warnings = true) {
   await screen.findByRole('button', { name: /LESCO Crosscheck Plus/ });
 }
 const taurusTile = () => screen.queryByRole('button', { name: /^Taurus SC/ });
+const navigatorTile = () => screen.queryByRole('button', { name: /^Navigator SC/ });
 
 describe('FastCompleteSheet Taurus yearly limit', () => {
-  test('no application fits: the house mix opens without Taurus and says so; Crosscheck and the surfactant stay', async () => {
+  test('no application fits: the house mix opens without Navigator and says so; Crosscheck and the surfactant stay', async () => {
     await open(FULL);
-    expect(taurusTile()).toBeNull();
+    expect(navigatorTile()).toBeNull();
     expect(screen.getByRole('button', { name: /LESCO 90\/10 Nonionic Surfactant/ })).toBeTruthy();
-    expect(screen.getByText("Skip Taurus: yearly label limit reached (4 this year).")).toBeTruthy();
+    expect(screen.getByText("Skip Navigator and Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
   });
 
-  test('the house Taurus row starts at the house mix (0.4 fl oz/gal), not a 0.8 catalog rate: no 0.06% warning after three 0.03% visits', async () => {
-    const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
-    const catalog = CATALOG.map((p) => (p.id === 'taurus' ? { ...p, default_rate: '0.8' } : p));
-    await open(threeLow, catalog);
-    expect(taurusTile()).toBeTruthy();
-    expect(screen.queryByText(/yearly (Taurus )?limit/)).toBeNull();
+  test('only another 0.03% would fit: the house mix is 0.06%, so it opens without Navigator and says so', async () => {
+    await open({ high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 });
+    expect(navigatorTile()).toBeNull();
+    expect(screen.getByText('Skip Navigator and Taurus: yearly label limit reached (3 this year).')).toBeTruthy();
   });
 
-  test('more gallons at the house mix is still 0.03%: 8 gal after three 0.03% visits says nothing', async () => {
-    const threeLow = { high: 0, low: 3, count: 3, eligible: true, eligibleHigh: false, year: 2026 };
-    await open(threeLow);
-    typeGallons('Taurus SC', '8');
-    expect(screen.getByRole('button', { name: 'Taurus SC — 8 gal · 3.2 fl oz' })).toBeTruthy();
-    expect(screen.queryByText(/yearly (Taurus )?limit/)).toBeNull();
-  });
-
-  test('room under the label: Taurus stays on the mix and nothing is said', async () => {
+  test('more gallons at the house mix is still one treatment: 8 gal on the second visit says nothing', async () => {
     await open(ROOM);
-    expect(taurusTile()).toBeTruthy();
-    expect(screen.queryByText(/yearly (Taurus )?limit/)).toBeNull();
+    typeGallons('Navigator SC', '8');
+    expect(screen.getByRole('button', { name: 'Navigator SC — 8 gal · 6.4 fl oz' })).toBeTruthy();
+    expect(screen.queryByText(/yearly (Navigator )?limit/)).toBeNull();
   });
 
-  test('unknown count (null, or no key from an older server): the mix opens without Taurus and says the count is unavailable', async () => {
+  test('room under the label: Navigator stays on the mix and nothing is said', async () => {
+    await open(ROOM);
+    expect(navigatorTile()).toBeTruthy();
+    expect(screen.queryByText(/yearly (Navigator )?limit/)).toBeNull();
+  });
+
+  test('unknown count (null, or no key from an older server): the mix opens without Navigator and says the count is unavailable', async () => {
     for (const unknown of [null, undefined]) {
       await open(unknown);
-      expect(taurusTile()).toBeNull();
+      expect(navigatorTile()).toBeNull();
       expect(screen.getByRole('button', { name: /LESCO Crosscheck Plus/ })).toBeTruthy();
       expect(screen.getByText(UNKNOWN_LINE)).toBeTruthy();
       cleanup();
     }
   });
 
-  test('two 0.06% applications also use the year up: no Taurus on the mix', async () => {
-    await open({ high: 2, low: 0, count: 2, eligible: false, year: 2026 });
+  // Owner 2027-01-01: "I barely have any Taurus, so just move to Navigator collectively." The stock count changes nothing.
+  test.each([null, '0.0000', '78.0000'])('Navigator stock of %s: the mix opens on Navigator, never on the Taurus in stock', async (stock) => {
+    await open(ROOM, CATALOG.map((p) => (p.id === 'navigator' ? { ...p, inventory_on_hand: stock } : p)));
+    expect(navigatorTile()).toBeTruthy();
     expect(taurusTile()).toBeNull();
-    expect(screen.getByText("Skip Taurus: yearly label limit reached (2 this year).")).toBeTruthy();
   });
 
-  test('with product warnings off nothing is said of the year: Taurus is still left out, and can still be added', async () => {
+  test('with product warnings off nothing is said of the year: Navigator is still left out, and Taurus can still be added', async () => {
     await open(FULL, CATALOG, false);
+    expect(navigatorTile()).toBeNull();
     expect(taurusTile()).toBeNull();
     pickProduct(/^Taurus SC\b/);
     expect(taurusTile()).toBeTruthy();
-    expect(document.body.textContent).not.toMatch(/yearly|Skip Taurus/);
+    expect(document.body.textContent).not.toMatch(/yearly|Skip Navigator/);
   });
 
   test('adding Taurus back from the picker when none fits warns, and the warning replaces the left-out line', async () => {
     await open(FULL);
     pickProduct(/^Taurus SC\b/);
-    expect(screen.getByText("Over the label's yearly Taurus limit at this home.")).toBeTruthy();
-    expect(screen.queryByText(/Skip Taurus/)).toBeNull();
+    expect(screen.getByText("Over the label's yearly Navigator limit at this home. Navigator, Taurus and Termidor SC share one yearly count.")).toBeTruthy();
+    expect(screen.queryByText(/Skip Navigator/)).toBeNull();
   });
 
   test('adding Taurus back from the picker when the count is unknown keeps a warn-only unknown-history notice', async () => {
     await open(null);
     pickProduct(/^Taurus SC\b/);
-    expect(screen.getByText("This year's Taurus count is unavailable. Confirm this home is still within the label's yearly limit before applying.")).toBeTruthy();
+    expect(screen.getByText("This year's Navigator count is unavailable. Confirm this home is still within the label's yearly limit before applying. Navigator, Taurus and Termidor SC share one yearly count.")).toBeTruthy();
   });
 
   test('with product warnings off a count that did not load is still said', async () => {
     await open(null, CATALOG, false);
     pickProduct(/^Taurus SC\b/);
-    expect(screen.getByText("This year's Taurus count is unavailable.")).toBeTruthy();
+    expect(screen.getByText("This year's Navigator count is unavailable.")).toBeTruthy();
   });
 
   test.each([[true], [undefined]])('with product warnings off a mosquito note is said only when past sprays did not load (%s)', async (mixUnread) => {
