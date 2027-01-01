@@ -55,6 +55,7 @@ describe('WalletCardSaveButton', () => {
   });
 
   it('disables Stripe Link and omits Apple Pay recurringPaymentRequest on SetupIntents', () => {
+    expect(buildWalletSaveExpressOptions(true).buttonType).toEqual({ applePay: 'book', googlePay: 'book' });
     const opts = buildWalletSaveExpressOptions();
     expect(opts.paymentMethodOrder).toEqual(['applePay', 'googlePay']);
     expect(opts.paymentMethods).toEqual({ applePay: 'auto', googlePay: 'auto', link: 'never' });
@@ -80,6 +81,10 @@ describe('WalletCardSaveButton', () => {
     rerender(<WalletCardSaveButton enabled visible agreed stripe={stripe} elements={elements} />);
     expect(screen.queryByTestId('wallet-card-save-consent-hint')).toBeNull();
     expect(screen.getByTestId('wallet-card-save-mount')).toHaveStyle({ display: 'block' });
+
+    rerender(<WalletCardSaveButton enabled books visible agreed stripe={stripe} elements={elements} />);
+    await act(async () => { handlers.ready?.({ availablePaymentMethods: { applePay: true } }); });
+    expect(screen.getByText(/credit card surcharge of up to/)).toBeInTheDocument();
   });
 
   it('fails closed when agreed is omitted, false, or visible is false (Bank tab) and refuses stripe.confirmSetup', async () => {
