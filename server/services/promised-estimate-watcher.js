@@ -177,6 +177,26 @@ const DUPLICATE_OWNER_LEG = `
                    )))
 `;
 
+// Every estimate one of the legs above could name for the call, found by index. It only saves reading every estimate for
+// every call: the legs still decide, so this list may hold too many but never too few. A new or wider leg needs its
+// line here. caller and owner_phones are set up in loadUnkeptPromises.
+const CANDIDATE_IDS = `
+            SELECT x.id FROM estimates x WHERE x.estimate_data #>> '{estimatorEngine,callLogId}' = c.id::text
+            UNION ALL
+            SELECT l.estimate_id FROM leads l WHERE l.twilio_call_sid = c.twilio_call_sid
+            UNION ALL
+            SELECT x.id FROM leads l JOIN estimates x ON x.estimate_data ->> 'lead_id' = l.id::text
+            WHERE l.twilio_call_sid = c.twilio_call_sid
+            UNION ALL
+            SELECT x.id FROM estimates x WHERE x.customer_id = c.customer_id
+            UNION ALL
+            SELECT x.id FROM estimates x WHERE c.customer_id IS NULL AND x.customer_id IS NULL
+              AND RIGHT(REGEXP_REPLACE(x.customer_phone, '\\D', '', 'g'), 10) = caller.phone10
+            UNION ALL
+            SELECT x.id FROM owner_phones o JOIN estimates x ON x.customer_id = o.id
+            WHERE c.customer_id IS NULL AND o.phone10 = caller.phone10
+`;
+
 // conn: the caller's connection (the retention sweep's live check passes its own); defaults to the app db.
 async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource = false, since = null } = {}) {
   const q = conn || db;
@@ -186,6 +206,9 @@ async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource =
   if (since) bindings.since = since instanceof Date ? since.toISOString() : since;
   const { rows } = await q.raw(
     `
+    WITH owner_phones AS MATERIALIZED (
+      SELECT id, RIGHT(REGEXP_REPLACE(phone, '\\D', '', 'g'), 10) AS phone10 FROM customers WHERE phone IS NOT NULL
+    )
     SELECT c.id, c.created_at, c.customer_id, c.disposition,
            c.ai_extraction_enriched AS asked_source,
            -- All qualifying estimates sent after this call (direct, same-customer,
@@ -195,6 +218,7 @@ async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource =
            (SELECT COALESCE(jsonb_agg(jsonb_build_object('id', e.id, 'service_interest', e.service_interest,
                                                          'estimate_data', e.estimate_data, 'pricing_authority', e.pricing_authority)), '[]'::jsonb)
             ${KEPT_HEAD}
+              AND e.id IN (${CANDIDATE_IDS})
               AND ((${KEPT_LEGS}) OR (${DUPLICATE_OWNER_LEG}))) AS candidate_estimates,
            CASE WHEN c.direction = 'outbound' THEN c.to_phone ELSE c.from_phone END AS from_phone,
            c.duration_seconds,
@@ -202,6 +226,8 @@ async function loadUnkeptPromises(conn, { limit = MAX_ROWS, includeAskedSource =
            LEFT(COALESCE(c.call_summary, c.lead_synopsis, ''), 200) AS summary
     FROM call_log c
     LEFT JOIN customers cu ON cu.id = c.customer_id
+    CROSS JOIN LATERAL (SELECT RIGHT(REGEXP_REPLACE(
+      CASE WHEN c.direction = 'outbound' THEN c.to_phone ELSE c.from_phone END, '\\D', '', 'g'), 10) AS phone10) AS caller
     WHERE c.created_at < now() - (:graceHours * interval '1 hour')
       ${sinceClause}
       -- No lower date bound: an unresolved promise leaves this lane only
