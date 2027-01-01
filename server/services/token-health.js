@@ -14,7 +14,7 @@ const { TYPESAFE_SYSTEMONE_API, TYPESAFE_PINNED_MODEL_RE, WORKERS_AI_ACCOUNTS_AP
 const { etDateString } = require('../utils/datetime-et');
 const { ADMIN_INTEGRATIONS } = require('../config/integration-registry');
 const { listWords, fitAction } = require('./admin-alert-names');
-const { cutAtWord, MAX_WHY_CHARS } = require('./admin-alert-compose');
+const { MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps, workingUntil } = require('./token-health-ops');
 
 const GBP_LOCATION_KEYS = ['LWR', 'PARRISH', 'SARASOTA', 'VENICE'];
@@ -1074,19 +1074,19 @@ async function closeUnkeyedRows(episodes, platforms, reason, resolution) {
 // What the owner's row says: which key to renew, by the service's own name ("renew the Mercury key").
 const namesOf = (results, statuses) => results.filter((r) => statuses.includes(r.status)).map((r) => platformName(r.platform));
 function credentialWords(failures) {
-  const said = (statuses, how) => {
-    const names = namesOf(failures, statuses);
-    return names.length ? `${listWords(names.slice(0, 3), names.length - 3)} ${how}.` : '';
-  };
-  const why = [said(['expired'], 'refused our key'), said(['error'], 'did not pass the 7 AM check'), said([EXPIRING], 'will need a new key soon')]
-    .filter(Boolean).join(' ');
+  // One sentence whatever the mix: the alert rule refuses a second one. Too long with names: counts, so no group is cut off.
+  const groups = [[['expired'], 'refused our key'], [['error'], 'did not pass the 7 AM check'], [[EXPIRING], 'will need a new key soon']]
+    .map(([statuses, how]) => [namesOf(failures, statuses), how]).filter(([who]) => who.length);
+  const sentence = (say) => `${groups.map(([who, how]) => `${say(who)} ${how}`).join('; ')}.`;
+  const named = sentence((who) => listWords(who.slice(0, 3), who.length - 3));
+  const why = named.length <= MAX_WHY_CHARS ? named : sentence((who) => who.length);
   const renew = namesOf(failures, ['expired', EXPIRING]);
   const names = renew.length ? renew : namesOf(failures, ['error']);
   const many = (one, more) => (names.length === 1 ? [(who) => one(who)] : [() => more(names.length)]);
   const words = renew.length
     ? many((who) => `renew the ${who} key`, (n) => `renew ${n} service keys`)
     : many((who) => `check why ${who} failed`, (n) => `check why ${n} services failed`);
-  return { action: fitAction('System', names[0], words), why: cutAtWord(why, MAX_WHY_CHARS) };
+  return { action: fitAction('System', names[0], words), why };
 }
 
 // ── Public API ──

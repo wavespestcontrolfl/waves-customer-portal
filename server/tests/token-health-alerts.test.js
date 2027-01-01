@@ -169,7 +169,7 @@ describe('runDailyCheck: the scheduled 7 AM run and the owner\'s alert row', () 
     expect(kind).toBe('credential-check');
     expect(fields).toMatchObject({
       action: 'renew the LinkedIn key',
-      why: 'LinkedIn refused our key. OpenAI did not pass the 7 AM check.',
+      why: 'LinkedIn refused our key; OpenAI did not pass the 7 AM check.',
       link: '/admin/settings?tab=integrations',
       subject: { type: 'check', id: 'credential-check' },
       itemKeys: ['linkedin', 'openai'],
@@ -217,10 +217,25 @@ describe('a key about to expire', () => {
     }
   });
 
+  test('a mix of failures stays one sentence the alert rule takes, and no group is dropped', async () => {
+    const { composeAdminAlert } = jest.requireActual('../services/admin-alert-compose');
+    const whyFor = async (results) => {
+      recordOwnerAlert.mockClear();
+      jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue(results);
+      await TokenHealthService.runDailyCheck();
+      const { action, why, subject, link } = recordOwnerAlert.mock.calls[0][1];
+      return composeAdminAlert({ area: 'System', severity: 'needs-you', who: 'person', doneWhen: 'credential_renewed', action, why, subject, link }) && why;
+    };
+    expect(await whyFor([failed('mercury', 'expired', 'x'), failed('openai', 'error', 'x')])).toBe('Mercury refused our key; OpenAI did not pass the 7 AM check.');
+    const statuses = ['expired', 'error', 'expiring-soon'];
+    const all = [...TokenHealthService.KNOWN_PLATFORMS].map((platform, i) => failed(platform, statuses[i % 3], 'x'));
+    expect(await whyFor(all)).toMatch(/^\d+ refused our key; \d+ did not pass the 7 AM check; \d+ will need a new key soon\.$/);
+  });
+
   test('with a failure beside it, both are counted', async () => {
     jest.spyOn(TokenHealthService, 'checkAll').mockResolvedValue([failed('openai', 'expired', 'HTTP 401'), failed('linkedin', 'expiring-soon', 'x')]);
     await TokenHealthService.runDailyCheck();
-    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'renew 2 service keys', why: 'OpenAI refused our key. LinkedIn will need a new key soon.' });
+    expect(recordOwnerAlert.mock.calls[0][1]).toMatchObject({ action: 'renew 2 service keys', why: 'OpenAI refused our key; LinkedIn will need a new key soon.' });
   });
 });
 
