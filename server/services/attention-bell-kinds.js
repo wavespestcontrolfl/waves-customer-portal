@@ -26,6 +26,7 @@ const { TRUCK_KINDS, loadLowTrucks } = require('./truck-bell-kinds');
 const { STUCK_MESSAGE_KINDS } = require('./stuck-message-bell-kinds');
 const { PAYER_UNCONFIRMED_KIND } = require('./booking-payer');
 const { PAYER_NOT_TOLD_KIND } = require('./payer-visit-notice');
+const { UNBILLED_VISIT_KIND } = require('./unbilled-visit-bell');
 const { FAILING_CODE_KIND } = require('./gate-code-results');
 const { SITEONE_READY_KIND } = require('./procurement/siteone-ready');
 const { INTERNAL_TEST_CUSTOMERS } = require('./internal-test-customers');
@@ -364,6 +365,7 @@ const KINDS = [
   { prefix: 'invoice-unsent:', category: 'billing', load: loadUnsentInvoices, backlog: true, done: 'Invoice was sent, scheduled again or closed',
     group: { area: 'Billing', action: (n) => `${plural(n, 'more invoice', 'more invoices')} did not send`, link: '/admin/invoices' } },
   { prefix: PROMO_CHARGE_BLOCKED_PREFIX, category: 'billing', raises: false, settled: promoChargesUnblocked },
+  UNBILLED_VISIT_KIND,
   { prefix: 'visit-overdue:', category: 'schedule', load: loadOverdueVisits, backlog: true, done: 'Visit was closed or moved, or its stop has another alert',
     group: { area: 'Schedule', action: (n) => `${plural(n, 'more visit is', 'more visits are')} overdue`, link: '/admin/dispatch?tab=schedule&view=follow-ups' } },
   { prefix: 'stock-low:', category: 'inventory', load: loadLowStock, backlog: true, done: 'Back in stock',
