@@ -173,7 +173,7 @@ period can be: "this_week", "last_week", "this_month", "last_month", "this_quart
   },
   {
     name: 'get_estimate_funnel',
-    description: `Get estimate/sales funnel metrics: sent → viewed → accepted → converted to customer. Shows conversion rates at each stage. accepted_first_month_value is one month of each accepted plan plus its one-time work, not a year's value. Use for "what's our close rate?" or "how's the pipeline?"`,
+    description: `Get estimate/sales funnel metrics: sent → viewed → accepted → converted to customer. Shows conversion rates at each stage. accepted_first_month_value is one month of each accepted plan plus its one-time work, not a year's value. Use for "how many quotes turned into jobs?", "what's our close rate?" or "how's the pipeline?"`,
     input_schema: {
       type: 'object',
       properties: {
@@ -184,7 +184,7 @@ period can be: "this_week", "last_week", "this_month", "last_month", "this_quart
   },
   {
     name: 'get_churn_analysis',
-    description: `Analyze customer churn: who churned, when, what tier, estimated revenue lost. Use for "how much churn this month?" or "who did we lose?"`,
+    description: `Analyze customer churn: who churned, when, what tier, estimated revenue lost. Use for "how many customers cancelled?", "how much churn this month?" or "who did we lose?"`,
     input_schema: {
       type: 'object',
       properties: {

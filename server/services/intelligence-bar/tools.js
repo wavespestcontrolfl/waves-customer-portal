@@ -94,7 +94,7 @@ Use for: "what do we know about large patch on zoysia", "how has K-Flow performe
   {
     name: 'query_customers',
     description: `Search/filter the customer database. Returns matching customers with key fields.
-Use for: finding customers by attribute, missing data, filtering by city/tier/stage/tags/service type.
+Use for: "what phone number do we have for this customer?", finding customers by attribute, missing data, filtering by city/tier/stage/tags/service type.
 Supports SQL-like conditions via the filters parameter.
 When a name search (no digits) finds nothing exact on the first page, it falls back to at most 5 sound-alike / close-spelling matches, honoring limit and never offset (result has approximate: true, rows show company_name); offer those with offer_choices and confirm with the operator before acting on one.`,
     input_schema: {
@@ -154,7 +154,7 @@ Only returns live customers on a recurring plan for that service who have had a 
   },
   {
     name: 'get_customer_detail',
-    description: 'Get customer profile, active saved properties, linked account profiles, and bounded pages of service history, appointments and invoices. Read coverage before claiming any source is empty.',
+    description: 'Get customer profile, active saved properties, linked account profiles, and bounded pages of service history, appointments and invoices. Read coverage before claiming any source is empty. Use for "when is this customer\'s next visit?"',
     input_schema: {
       type: 'object',
       properties: {
@@ -181,7 +181,7 @@ Only returns live customers on a recurring plan for that service who have had a 
   },
   {
     name: 'query_revenue',
-    description: 'Query invoices: what was billed, by the Eastern day each invoice was made (not money received). Drafts, voided, cancelled and refunded invoices are left out. Can filter by date range (both days included), customer, status. customer_id must be a customer UUID (use query_customers to find it first), never a name.',
+    description: 'Query invoices: what was billed, by the Eastern day each invoice was made (not money received). Drafts, voided, cancelled and refunded invoices are left out. Can filter by date range (both days included), customer, status. customer_id must be a customer UUID (use query_customers to find it first), never a name. Use for "how much revenue did we make last month?"',
     input_schema: {
       type: 'object',
       properties: {
