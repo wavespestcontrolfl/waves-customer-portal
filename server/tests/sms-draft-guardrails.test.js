@@ -12,7 +12,7 @@ const { laneCosts } = require('../services/llm-cost');
 const { routeEstimateOrCustomerReply, deliveryModeUnlessHeld, _test } = require('../services/estimate-conversion-agent');
 const { dispatchWithFallback } = require('../services/llm/call');
 const { personCheck } = require('../services/sms-person-check');
-const { takeDraft, finishDraft, takeCheck } = require('../services/sms-draft-spend');
+const { takeDraft, finishDraft, takeCheck, finishCheck } = require('../services/sms-draft-spend');
 const db = require('../models/db');
 
 const PHONE = '+19415550123';
@@ -95,7 +95,7 @@ describe('texts held for a person', () => {
       dispatchWithFallback.mockReset();
       verdict(false);
       laneCosts.mockResolvedValue({ byLane: new Map(), priced: true });
-      db.raw.mockReset().mockResolvedValue({ rows: [{ count: 20 }] });
+      db.raw.mockReset().mockResolvedValue({ rows: [{ bucket: 'sms-review-draft-cents', count: 20 }, { bucket: 'sms-review-draft-open-cents', count: 20 }] });
       process.env.GATE_LLM_CALL_LEDGER = 'true';
       process.env.GATE_LLM_COST_TRACKING = 'true';
     });
@@ -165,7 +165,7 @@ describe('texts held for a person', () => {
       const second = mode('Hello?');
       await new Promise((resolve) => { setImmediate(resolve); });
       answer({ ok: true, json: { needs_person: false } });
-      expect(await Promise.all([first, second])).toEqual([true, 'suggest']);
+      expect(await Promise.all([first, second])).toEqual([expect.any(String), 'suggest']);
     });
 
     test('a complaint that arrives while this text is being read holds it', async () => {
@@ -197,10 +197,10 @@ describe('texts held for a person', () => {
       const photo = { metadata: JSON.stringify({ media: [{ key: 'sms-media/inbound/1.jpg' }] }) };
       const ask = 'Is this normal?';
       const answer = async (...rows) => { smsLog(rows); return admit(ask); };
-      expect(await answer(now(ask))).toBe(true);
+      expect(await answer(now(ask))).toBeTruthy();
       expect(await answer({ ...now(ask), ...photo })).toBe(false);
       expect(await answer(now(ask), text('', 5, { ...photo, from_phone: '+19415550199' }))).toBe(false);
-      expect(await answer(now(ask), text('', 90, photo))).toBe(true);
+      expect(await answer(now(ask), text('', 90, photo))).toBeTruthy();
       expect(await answer({ ...now(ask), metadata: null })).toBe(false); // an unreadable record counts as a photo
     });
 
@@ -325,15 +325,19 @@ describe('daily spend limit', () => {
   const spent = (lanes, priced = true) => laneCosts.mockResolvedValue({
     byLane: new Map(Object.entries(lanes).map(([id, usd]) => [id, { usd, unpricedCalls: 0, calls: 1 }])), priced,
   });
-  const reserved = new Map(); // the shared counter every server adds to, one total per day
-  const NOON = new Date('2026-12-28T17:00:00Z');
-  beforeEach(async () => {
-    for (let i = 0; i < 50; i += 1) await finishDraft(NOON); // drafts other tests took and never finished
-    reserved.clear();
-    db.raw.mockReset().mockImplementation(async (_sql, [, day, cents]) => {
-      reserved.set(day, Math.max((reserved.get(day) || 0) + cents, 0));
-      return { rows: [{ count: reserved.get(day) }] };
-    });
+  const counts = new Map(); // the two shared counters every server adds to, one total per day
+  const DAY = '2026-12-28';
+  const NOON = { now: new Date(`${DAY}T17:00:00Z`) };
+  const SET_ASIDE = 'sms-review-draft-cents';
+  const OPEN = 'sms-review-draft-open-cents';
+  beforeEach(() => {
+    counts.clear();
+    db.raw.mockReset().mockImplementation(async (_sql, values) => ({
+      rows: [values.slice(0, 3), values.slice(3)].map(([bucket, day, cents]) => {
+        counts.set(`${bucket} ${day}`, Math.max((counts.get(`${bucket} ${day}`) || 0) + cents, 0));
+        return { bucket, count: counts.get(`${bucket} ${day}`) };
+      }),
+    }));
     process.env.GATE_LLM_CALL_LEDGER = 'true';
     process.env.GATE_LLM_COST_TRACKING = 'true';
     delete process.env.SMS_DRAFT_DAILY_CAP_USD;
@@ -346,7 +350,7 @@ describe('daily spend limit', () => {
 
   test('allows a draft under $3 and refuses at the limit, adding up the draft and fact-check lanes', async () => {
     spent({ estimate_followup: 1, sms_verifier: 1.5, some_other_lane: 50 });
-    expect(await takeDraft()).toBe(true);
+    expect(await takeDraft()).toBeTruthy();
     spent({ estimate_followup: 1.4, sms_verifier: 1.5 });
     expect(await takeDraft()).toBe(false);
   });
@@ -360,10 +364,11 @@ describe('daily spend limit', () => {
   test('drafts one after another stop at the limit even when the ledger records nothing', async () => {
     process.env.SMS_DRAFT_DAILY_CAP_USD = '0.5';
     spent({});
-    expect([await takeDraft(), await takeDraft(), await takeDraft()]).toEqual([true, true, false]);
-    expect([...reserved.values()]).toEqual([40]); // the refused one gave its cents back; the two that ran did not
-    expect(await takeCheck()).toBe(true);
-    expect([...reserved.values()]).toEqual([41]);
+    expect([await takeDraft(NOON), await takeDraft(NOON), await takeDraft(NOON)]).toEqual([DAY, DAY, false]);
+    expect([...counts.values()]).toEqual([40, 40]); // the refused one gave its cents back; the two that ran did not
+    expect(await takeCheck(NOON)).toBe(DAY);
+    await finishCheck(DAY);
+    expect([...counts.values()]).toEqual([41, 40]); // a finished check stays set aside in full
   });
 
   test('two at once near the limit: what the ledger shows and what is set aside add up', async () => {
@@ -382,12 +387,13 @@ describe('daily spend limit', () => {
 
   test('$1 covers 7 finished drafts with their checks, one after another, and not 8', async () => {
     process.env.SMS_DRAFT_DAILY_CAP_USD = '1';
-    const day = { now: NOON };
     let done = 0;
     for (; done < 12; done += 1) {
       spent({ estimate_followup: done * 0.06, sms_verifier: done * 0.05 }); // what the ledger shows for the ones before
-      if (!((await takeCheck(day)) && (await takeDraft(day)))) break;
-      await finishDraft(NOON);
+      if (!(await takeCheck(NOON))) break;
+      await finishCheck(DAY);
+      if (!(await takeDraft(NOON))) break;
+      await finishDraft(DAY);
     }
     expect(done).toBe(7);
   });
@@ -395,24 +401,33 @@ describe('daily spend limit', () => {
   test('a finished draft that cost more than was set aside still counts in full', async () => {
     process.env.SMS_DRAFT_DAILY_CAP_USD = '1';
     spent({});
-    expect(await takeDraft({ now: NOON })).toBe(true);
-    await finishDraft(NOON);
+    expect(await takeDraft(NOON)).toBeTruthy();
+    await finishDraft(DAY);
     spent({ estimate_followup: 0.5, sms_verifier: 0.35 });
-    expect(await takeDraft({ now: NOON })).toBe(false);
+    expect(await takeDraft(NOON)).toBe(false);
   });
 
   test('a draft being written counts in full on top of what the ledger shows', async () => {
     process.env.SMS_DRAFT_DAILY_CAP_USD = '1';
     spent({ estimate_followup: 0.65 });
-    expect(await takeDraft({ now: NOON })).toBe(true);
-    expect(await takeDraft({ now: NOON })).toBe(false);
+    expect(await takeDraft(NOON)).toBeTruthy();
+    expect(await takeDraft(NOON)).toBe(false);
   });
 
-  test('a draft that ends after midnight settles on the day it began', async () => {
+  test('another server\'s unfinished draft counts too', async () => {
+    process.env.SMS_DRAFT_DAILY_CAP_USD = '1';
+    counts.set(`${SET_ASIDE} ${DAY}`, 36).set(`${OPEN} ${DAY}`, 20);
+    spent({ estimate_followup: 0.75 });
+    expect(await takeDraft(NOON)).toBe(false);
+    counts.set(`${OPEN} ${DAY}`, 0);
+    expect(await takeDraft(NOON)).toBe(DAY);
+  });
+
+  test('a draft that ends after midnight settles on the day it was taken from', async () => {
     spent({});
-    expect(await takeDraft({ now: new Date('2026-12-29T04:59:00Z') })).toBe(true);
-    await finishDraft(new Date('2026-12-29T04:59:00Z'));
-    expect([...reserved.entries()]).toEqual([['2026-12-28', 12]]);
+    const takenOn = await takeDraft({ now: new Date('2026-12-29T04:59:00Z') });
+    await finishDraft(takenOn);
+    expect([...counts.entries()]).toEqual([[`${SET_ASIDE} ${DAY}`, 12], [`${OPEN} ${DAY}`, 0]]);
   });
 
   test('a call with no known price counts against the limit', async () => {
