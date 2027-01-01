@@ -16,8 +16,13 @@ const CLAUSE = ' When TODAY\'s visit line carries ARRIVAL TIME and the customer 
 const arrivalTimeClause = () => (gateEnvValue('GATE_SMS_ARRIVAL_TIME') ? CLAUSE : '');
 
 const FACT_RE = /ARRIVAL TIME \(copy word for word\): "([^"\n]+)"/g;
-// A reply that gives its own arrival time beside ours.
-const OWN_TIME_RE = /\b(?:be|get|arrive|see you|there|make it)\b[^.!?\n]*?\b(?:around|about|by|at)\s+\d/i;
+// Any other time of day beside ours, however it is worded ("Our ETA is 2:15", "expect us at two"). A range is a booked window, not an arrival.
+const HOUR = '(?:\\d{1,2}(?::\\d{2})?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)(?!\\d)';
+const AM_PM = '(?:\\s*[ap]\\.?m\\b\\.?)';
+const RANGE_RE = new RegExp(`\\b${HOUR}${AM_PM}?\\s*(?:-|–|—|to|and|until)\\s*${HOUR}${AM_PM}?`, 'gi');
+const UNIT = '(?:hours?|hrs?|minutes?|mins?|days?|weeks?|months?|stops?|visits?|percent|feet|ft)';
+const OWN_TIME_RE = new RegExp(`\\b${HOUR}${AM_PM}|\\b\\d{1,2}:\\d{2}\\b|o['’]?clock|\\b(?:noon|midday|half past|quarter (?:past|to|after))\\b`
+  + `|\\b(?:around|about|by|at|before|after|until|eta(?: is|:)?)\\s+${HOUR}\\b(?!\\s*(?:%|${UNIT}\\b))`, 'i');
 // How far the time may move between the draft and the send.
 const MAX_SHIFT_MIN = 15;
 
@@ -46,17 +51,19 @@ async function arrivalFactFor(dbh, status) {
   }
 }
 
+const givesOwnTime = (reply, sentences) => OWN_TIME_RE.test(sentences.reduce((text, sentence) => text.split(sentence).join(' '), String(reply || '')).replace(RANGE_RE, ' '));
+
 function arrivalDraftViolation(reply, factsBlock) {
   const sentences = [...String(factsBlock || '').matchAll(FACT_RE)].map((match) => match[1]);
-  if (!sentences.length) return null;
-  const rest = sentences.reduce((text, sentence) => text.split(sentence).join(' '), String(reply || ''));
-  return OWN_TIME_RE.test(rest)
+  return sentences.length && givesOwnTime(reply, sentences)
     ? 'the reply gives an arrival time without copying the ARRIVAL TIME sentence word for word: copy that exact sentence, or give no time'
     : null;
 }
 
+// Auto-send's question: the sentence, or any time of day in a reply written beside one.
 function givesArrivalTime(liveEtaSnapshot, body) {
-  return (liveEtaSnapshot?.routeStatus || []).some((entry) => entry.arrival && String(body || '').includes(entry.arrival.sentence));
+  const sentences = (liveEtaSnapshot?.routeStatus || []).filter((entry) => entry.arrival).map((entry) => entry.arrival.sentence);
+  return sentences.length > 0 && (sentences.some((sentence) => String(body || '').includes(sentence)) || givesOwnTime(body, sentences));
 }
 
 // A copied sentence still holds when the day, worked out again, lands near it. Null, or why the send is refused.

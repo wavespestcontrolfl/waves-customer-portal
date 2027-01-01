@@ -136,6 +136,11 @@ maybeDescribe('live arrivals (live Postgres)', () => {
       expect(await (await dayOf('Sample Lost', done(40), ago(20)))()).toBeNull();
       expect(await (await dayOf('Sample Seen', done(40), ago(2)))()).toBe(9 * 60 + 30 + driveMin(TRUCK, B));
       expect(await (await dayOf('Sample Just Done', done(5)))()).toBe(9 * 60 + 30 + driveMin(A, B));
+      // A stop with no place on the map says when they were seen, not where: the drive would start from an old position, or from home.
+      const nowhere = { lat: null, lng: null };
+      expect(await (await dayOf('Sample Done Nowhere', { ...done(5), ...nowhere }, ago(40)))()).toBeNull();
+      expect(await (await dayOf('Sample At Nowhere', { status: 'on_site', arrived_at: ago(10), ...nowhere }, ago(40)))()).toBeNull();
+      expect(await (await dayOf('Sample Done Nowhere Seen', { ...done(5), ...nowhere }, ago(2)))()).toBe(9 * 60 + 30 + driveMin(TRUCK, B));
     });
   });
 });

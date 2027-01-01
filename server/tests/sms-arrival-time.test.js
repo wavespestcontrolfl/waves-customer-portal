@@ -61,6 +61,8 @@ test('a draft copies the sentence or gives no time', () => {
   expect(ok('We should be there around 2 PM.')).toBe(false);
   expect(ok('We will get there by 2:15.')).toBe(false);
   expect(ok('We should be there in 45 minutes.')).toBe(false);
+  for (const own of ['Our ETA is 2:15 PM.', 'Expect us at 2:15 PM.', 'ETA 2:15', 'Expect us around two.', 'Your tech reaches you at half past two.', "He'll come by 3 o'clock.", 'We arrive at noon.', `${SAID} Or 2:30 PM.`]) expect([own, ok(own)]).toEqual([own, false]);
+  for (const fine of ['Your window today is 1:00 PM to 3:00 PM.', `${SAID} Your window is 1-3pm.`, 'It takes about 2 hours to dry.']) expect([fine, ok(fine)]).toEqual([fine, true]);
 });
 
 describe('at the send', () => {
@@ -88,6 +90,7 @@ describe('at the send', () => {
   });
   test('auto-send leaves it for a person', () => {
     expect(givesArrivalTime(liveEtaSnapshot, `Hi! ${SAID}`)).toBe(true);
+    expect(givesArrivalTime(liveEtaSnapshot, 'Our ETA is 2:15 PM.')).toBe(true);
     expect(givesArrivalTime(liveEtaSnapshot, 'Thanks!')).toBe(false);
     expect(givesArrivalTime(null, SAID)).toBe(false);
   });

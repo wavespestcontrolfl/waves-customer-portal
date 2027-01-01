@@ -234,14 +234,15 @@ async function loadLiveArrivals({ conn = db, now = new Date() } = {}) {
 }
 
 // A customer is only told a time while we know where the technician is: working at a stop that is not running well over its usual time,
-// or seen on GPS or closing a stop out this recently.
+// or seen on GPS or closing a stop out this recently. Only a place on the map counts: it is where the drive is measured from (lastPlace).
 const KNOWN_MIN = 15;
 function placeKnown(stops, day, now) {
   const here = stops.filter((row) => row.status === 'on_site' && !leftStop(row, stops, day.left));
   const earlier = day.nowMin - KNOWN_MIN;
-  if (here.length) return startOf(stops, here, { ...day, nowMin: earlier }).at > earlier;
+  if (here.length && pinOf(here[0])) return startOf(stops, here, { ...day, nowMin: earlier }).at > earlier;
   if (!stops.some((row) => ['completed', 'en_route', 'on_site'].includes(row.status))) return false;
-  const seen = Math.max(new Date(day.position?.location_updated_at || 0).getTime(), ...stops.filter((row) => row.status === 'completed').map(endOf));
+  const [last] = stops.filter((row) => row.status === 'completed').sort((a, b) => endOf(b) - endOf(a));
+  const seen = Math.max(pinOf(day.position) ? new Date(day.position.location_updated_at || 0).getTime() : 0, pinOf(last) ? endOf(last) : 0);
   return now.getTime() - seen <= KNOWN_MIN * 60000;
 }
 
