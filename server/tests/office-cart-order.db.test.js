@@ -107,6 +107,20 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await techCart.portalOrderIds(all)).toEqual([]);
   });
 
+  test('the part of an order a store canceled is ordered again while the rest is on its way; anything else on order still stops it', async () => {
+    const rest = await put(100, { source: 'auto_reorder', metadata: { lastManualAction: { action: 'mark_ordered' } } });
+    await mockTrx('product_restock_requests').where({ id: rest }).update({ status: 'ordered' });
+    const product = (await row(rest)).product_id;
+    const [part, unrelated] = [await put(100, { product, metadata: { splitFrom: rest } }), await put(100, { product })];
+    await expect(ask([part])).rejects.toMatchObject({ code: 'on_order' }); // `unrelated` is another request
+    await mockTrx('product_restock_requests').where({ id: part }).update({ status: 'cancelled' });
+    await expect(ask([unrelated])).rejects.toMatchObject({ code: 'on_order' }); // and it gets no pass from the link
+    await mockTrx('product_restock_requests').where({ id: unrelated }).update({ status: 'cancelled' });
+    await mockTrx('product_restock_requests').where({ id: part }).update({ status: 'open' });
+    expect(await order([part])).toEqual({ state: 'approved' });
+    expect((await mac(21400)).results).toMatchObject([{ status: 'placed' }]);
+  });
+
   test('a product already approved for a technician is not ordered a second time', async () => {
     const theirs = await put(100, { source: 'cart_order', metadata: { vendorId: siteOne.id, cart: { state: 'approved', at: new Date().toISOString() } } });
     const mine = await put(100, { product: (await row(theirs)).product_id });

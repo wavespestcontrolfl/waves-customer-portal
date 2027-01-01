@@ -25,6 +25,8 @@ const {
 } = require('../services/estimate-floor-signal-replay');
 const { sanitizeClientIdentityFields } = require('../services/estimate-client-identity-fields');
 const { extractEngineInputs, invalidateSendSnapshotPricingBundle } = require('../routes/estimate-public');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const ACRE = 43560;
 const LEGACY = { legacySpecialty1126: true };

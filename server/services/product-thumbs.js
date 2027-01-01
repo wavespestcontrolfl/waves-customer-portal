@@ -182,8 +182,8 @@ const ALSO = {
   'oscillating-multi-tool-blades': ['lenox oscillating multi tool blades pack'],
   // The last blanks (owner 2027-01-01: "let's work on the pictures").
   'plastic-place-rat-bags': ['plastic place black trash bags 7 10 gal 1 2 mil rat bags'],
-  // Another maker's pad: ours are loose and carry no name.
-  'steel-wool-pad-loose': ['steel wool pads loose'],
+  // Loose pads show the bag (owner 2027-01-01: "you can use the bags of the steel wool").
+  'rhodes-american-steel-wool-grade-3': ['steel wool pads loose'],
   'jukmo-tactical-work-belt-blue-medium': ['waves uniform belt blue jukmo tactical belt'],
   'waves-polo-port-authority-k110ls-rich-red': ['waves uniform polo shirt long sleeve rich red l with logo port authority k110ls'],
   'waves-polo-port-authority-k540ls-red': ['waves uniform polo shirt long sleeve red l with logo port authority k540ls'],

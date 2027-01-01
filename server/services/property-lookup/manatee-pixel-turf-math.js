@@ -413,6 +413,7 @@ module.exports = {
   wgs84ToFloridaWestFeet,
   polygonAreaSqFt,
   rasterizeRings,
+  boxMeanStd,
   computeTurfMask,
   computeStreetStripMask,
   measureParcelPixels,

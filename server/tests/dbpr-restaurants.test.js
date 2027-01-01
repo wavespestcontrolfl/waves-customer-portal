@@ -1411,7 +1411,7 @@ describe('syncRestaurantProspects', () => {
 
   test('the Monday job runs under its own lease and a deploy-kill retry, and a failure fails the run', () => {
     const src = fs.readFileSync(path.join(__dirname, '..', 'services', 'scheduler.js'), 'utf8');
-    expect(src).toMatch(/cron\.schedule\('36 10 \* \* 1', \(\) => runRestaurantProspectSyncTick\(\), \{ timezone: 'America\/New_York' \}\)/);
+    expect(src).toMatch(/cron\.schedule\('36 10 \* \* 1', \(\) => Promise\.all\(\[runRestaurantProspectSyncTick\(\), [^\n]*\]\), \{ timezone: 'America\/New_York' \}\)/);
     // The kill switch returns before the lease, so a run that did nothing never reads as a success in job_health.
     expect(src).toMatch(/const runRestaurantProspectSyncTick = async \(\) => \{\s*const prospects = require\('\.\/prospects\/dbpr-restaurants'\);\s*\/\/[^\n]*\n\s*if \(prospects\.syncDisabled\(\)\) return;\s*await runExclusive\('restaurant-prospect-sync', async \(\) => \{\s*const result = await prospects\.syncRestaurantProspects\(\);/);
     // A failed file or database call must read as a failed run in job_health: the leased callback throws (a count only).

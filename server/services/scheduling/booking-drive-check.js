@@ -87,8 +87,9 @@ async function measureDrive(conn, { date, windowStart, durationMinutes, serviceT
   const startMin = minutesOf(windowStart);
   if (!point || startMin == null || !technicianId || !date) return null;
   const skip = new Set(excludeServiceIds.filter(Boolean).map(String));
+  const around = offerCloser ? CLOSER_WITHIN_DAYS : 0; // the days around it only matter for the closer times
   const [rows, homes] = await Promise.all([
-    loadDayStopPoints(conn, { dateFrom: addDateOnlyDays(date, -CLOSER_WITHIN_DAYS), dateTo: addDateOnlyDays(date, CLOSER_WITHIN_DAYS) }),
+    loadDayStopPoints(conn, { dateFrom: addDateOnlyDays(date, -around), dateTo: addDateOnlyDays(date, around) }),
     loadTechStartPoints(conn, [technicianId]),
   ]);
   const stops = rows.filter((s) => s.technicianId === String(technicianId) && !skip.has(s.id));

@@ -52,6 +52,7 @@ function fakeDb({ prospects = [], legacyAttempts = [], hasLegacyTable = true } =
           }
           if (t === 'seo_link_prospects') return prospects;
           if (t === 'seo_link_domains') return store.domains.filter((d) => Object.entries(st.where || {}).every(([k, v]) => d[k] === v));
+          if (t === 'seo_link_domain_sources') return store.sources.filter((x) => Object.entries(st.where || {}).every(([k, v]) => x[k] === v));
           if (t === 'seo_link_acquisition_paths') {
             if (st.whereIn) return store.paths.filter((p) => st.whereIn[1].includes(p[st.whereIn[0]]));
             return store.paths.filter((p) => Object.entries(st.where || {}).every(([k, v]) => p[k] === v) && !p.superseded_by);
@@ -201,6 +202,17 @@ describe('backfillLegacyBoard (plan §4 legacy board backfill)', () => {
     const out = await backfillLegacyBoard(db2);
     expect(out).toMatchObject({ domainsCreated: 0, touches: 0, paths: 0, linked: 0 });
     expect(JSON.stringify(db._store)).toBe(before);
+    // ...and asks the registry once, instead of saving every known site and touch again
+    expect(db2.mock.calls.filter(([table]) => /^seo_link_domain/.test(table)).length).toBe(2);
+  });
+
+  test('a known touch still raises a site to owner_seed when its first save never got that far', async () => {
+    const db = fakeDb({ prospects: [prospects[0]] });
+    await backfillLegacyBoard(db);
+    db._store.domains[0].discovery_priority = 'normal';
+    db._store.prospectPatches.length = 0;
+    await backfillLegacyBoard(db);
+    expect(db._store.prospectPatches).toContainEqual({ where: { id: 'd1' }, patch: expect.objectContaining({ discovery_priority: 'owner_seed' }) });
   });
 
   test('a path created by a concurrent catch-up between probe and insert is reselected, never duplicated', async () => {
