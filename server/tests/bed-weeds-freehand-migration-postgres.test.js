@@ -1,6 +1,6 @@
 // 20270101130000 on real PostgreSQL: bed weed control moves to FreeHand, and what the office edited stays. All fixtures roll back.
 jest.setTimeout(60000);
-const url = process.env.TS_FIELD_TEST_DATABASE_URL;
+const url = process.env.REPAIR_TEST_DATABASE_URL;
 const local = url && ['localhost', '127.0.0.1'].includes(new URL(url).hostname) && /^\/waves_(test|qa_\w+)$/.test(new URL(url).pathname);
 if (url && !local) throw new Error('This suite writes: it needs a local test database.');
 const suite = local ? describe : describe.skip;
