@@ -13,7 +13,7 @@ const catalog = require('../../../shared/bid-kit-catalog.cjs');
 const { SERVICE_KEYS, ONE_TIME_FAMILIES } = require('./draft-quote');
 const { toPdf, plainName } = require('./draft-files');
 const { toInstant } = require('./rules');
-const { parseQuotedETDay, parseETDateTime, formatETDay } = require('../../utils/datetime-et');
+const { parseQuotedETDay, expandWeekdayAbbreviations, parseETDateTime, formatETDay } = require('../../utils/datetime-et');
 const { PROPOSAL_UNITS, roundDecimal } = require('../../../shared/proposal-bid.cjs');
 const { TOPICS, TOPIC_KEYS } = require('./apartment-wording');
 
@@ -257,15 +257,18 @@ function namesTwoDays(words) {
   return new Set((words.match(ANY_DAY) || []).map(monthDay)).size > 1 || SECOND_DAY.test(words.replace(ANY_DAY, '#'));
 }
 
-// The one day in the words, or none. With no year written, it is the first such day after the email it came in (`sent`), and
-// it must fall on the weekday they name.
+// Whether the day falls on every weekday the words name.
+function fitsWeekday(day, words) {
+  const named = words.toLowerCase().match(/\b(?:sun|mon|tues|wednes|thurs|fri|satur)day\b/g) || [];
+  return named.every((weekday) => formatETDay(parseETDateTime(`${day}T12:00`)).toLowerCase() === weekday);
+}
+
+// The one day in the words, or none. With no year written, it is the first such day after the email it came in (`sent`).
 function daysIn(words, sent) {
   if (namesTwoDays(words)) return [];
   const dated = datesIn(words);
-  if (dated.length || !sent) return dated;
-  const named = words.match(/\b(?:sun|mon|tues|wednes|thurs|fri|satur)day\b/i)?.[0].toLowerCase();
-  const days = (words.match(ANY_DAY) || []).map((day) => parseQuotedETDay(day.replace('.', ''), new Date(sent)));
-  return [...new Set(days)].filter((day) => day && (!named || formatETDay(parseETDateTime(`${day}T12:00`)).toLowerCase() === named));
+  const spoken = dated.length || !sent ? [] : (words.match(ANY_DAY) || []).map((day) => parseQuotedETDay(day.replace('.', ''), new Date(sent)));
+  return [...new Set([...dated, ...spoken])].filter((day) => day && fitsWeekday(day, words));
 }
 
 // A day with no clock time ("close of business") is due at 5 PM (owner 2027-01-01). Any other number, or a word that can put
@@ -281,8 +284,9 @@ function dueTimesIn(words) {
 function dueOf(due, documents) {
   if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(due?.at || '')) return null;
   const place = placeOf(due, documents);
-  const quoted = daysIn(place.quote, documents[due.document - 1]?.sent).flatMap((day) => dueTimesIn(place.quote).map((time) => `${day}T${time}`));
-  const from = datesIn(place.quote).length ? 0 : 5; // no year in the quote: the model's year is a guess, so only the rest must match
+  const words = expandWeekdayAbbreviations(place.quote);
+  const quoted = daysIn(words, documents[due.document - 1]?.sent).flatMap((day) => dueTimesIn(words).map((time) => `${day}T${time}`));
+  const from = datesIn(words).length ? 0 : 5; // no year in the quote: the model's year is a guess, so only the rest must match
   return quoted.length === 1 && quoted[0].slice(from) === due.at.slice(from) && toInstant(quoted[0]).ok ? { at: quoted[0], ...place } : null;
 }
 
