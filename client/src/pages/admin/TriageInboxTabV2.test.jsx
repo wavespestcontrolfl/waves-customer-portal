@@ -1870,3 +1870,36 @@ describe('SMS property_role_confirm cards and load race guard', () => {
     expect(applyBtn).toBeEnabled();
   });
 });
+
+describe('a press that fails', () => {
+  const failWith = (err) => adminFetch.mockImplementation(async (url) => {
+    if (url.startsWith('/admin/triage?')) return { items: [ordinary], counts: { open: 1, resolved: 0, dismissed: 0 } };
+    throw err;
+  });
+  const accept = async () => {
+    render(<TriageInboxTabV2 />);
+    fireEvent.click(within((await screen.findByText('Ordinary Card')).closest('.py-4')).getByRole('button', { name: /accept/i }));
+  };
+  const reads = () => adminFetch.mock.calls.filter(([url]) => url.startsWith('/admin/triage?')).length;
+
+  it.each([['a server fault', Object.assign(new Error('Failed to record verdict'), { status: 500 })], ['no answer', new TypeError('No answer from Waves.')]])(
+    'after %s names the press, reads the list again and does not ask for a second try', async (_name, err) => {
+      failWith(err);
+      await accept();
+      expect(await screen.findByText('Accept may not have gone through. Check the card first.')).toBeInTheDocument();
+      expect(reads()).toBe(2);
+      expect(screen.queryByText(/try again/i)).toBeNull();
+    });
+
+  it('shows what the server refused, in its words', async () => {
+    failWith(Object.assign(new Error('Triage item not found'), { status: 404 }));
+    await accept();
+    expect(await screen.findByText('Triage item not found')).toBeInTheDocument();
+  });
+
+  it('says once that the list did not load', async () => {
+    adminFetch.mockRejectedValue(new Error('down'));
+    render(<TriageInboxTabV2 />);
+    expect(await screen.findAllByText('Could not load this list.')).toHaveLength(1);
+  });
+});

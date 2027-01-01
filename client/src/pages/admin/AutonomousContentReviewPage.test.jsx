@@ -200,7 +200,7 @@ describe('review regressions', () => {
     expect(screen.queryAllByText('Needs fix')).toHaveLength(label === 'Needs fix' ? 1 : 0);
     expect(container.querySelectorAll('.lucide-triangle-alert, .lucide-alert-triangle').length).toBe(label === 'Needs fix' ? 1 : 0);
     // A soft finding is still named in the run, not in red.
-    if (summary.soft_failures) expect(screen.getByText('Soft: Check wording').className).not.toContain('text-alert-fg');
+    if (summary.soft_failures) expect(screen.getByText('Failed, not blocking: Check wording').className).not.toContain('text-alert-fg');
   });
 
   it('lets a slow list response finish before polling again', async () => {
@@ -299,7 +299,7 @@ describe('the list at a glance', () => {
 
   it('the run lists only the checks that failed, beside its score', async () => {
     const run = { id: 'run-1', gate_summary: { quality_ok: true, quality_score: 82, quality_min_score: 70, uniqueness_ok: true,
-      hard_failures: [], soft_failures: ['thin_intro'], topic_ok: true, comparison_ok: false,
+      hard_failures: [], soft_failures: ['thin_intro', 'faq_section_present'], topic_ok: true, comparison_ok: false,
       comparison_findings: [{ severity: 'P1', code: 'TABLE_MISSING', message: 'No comparison table.' }] } };
     const original = fetch.getMockImplementation();
     fetch.mockImplementation((url, opts) => url.includes('/autonomous/review/')
@@ -307,10 +307,10 @@ describe('the list at a glance', () => {
     const { container } = render(<Autopilot />);
     await screen.findByText('Comparison: failed');
     expect(screen.getByText('82 / 70')).toBeTruthy();
-    expect(screen.getByText('Soft: thin_intro').className).not.toContain('text-alert-fg');
+    expect(screen.getByText('Failed, not blocking: thin intro, FAQ section present').className).not.toContain('text-alert-fg');
     expect(screen.getByText('Comparison: failed').className).toContain('text-alert-fg');
-    expect(screen.getByText(/No comparison table/)).toBeTruthy();
-    expect(container.textContent).not.toMatch(/Hard:|Uniqueness:|Topic targeting:|SEO completion:|none|not run/);
+    expect(screen.getByText(/No comparison table/).textContent).toBe('P1 table missing: No comparison table.');
+    expect(container.textContent).not.toMatch(/^Failed:|Uniqueness:|Topic targeting:|SEO completion:|none|not run/);
   });
 });
 
