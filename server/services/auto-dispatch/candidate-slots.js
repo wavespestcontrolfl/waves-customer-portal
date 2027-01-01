@@ -648,7 +648,7 @@ function withRamp(stop, rampExtraMinutes) {
 
 function sharedSlotFit(placement, overlaps, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive() || placement.windows.length !== 1) return null;
-  const { service, geo, cand, dayStopList, home, departureMin, role, shift } = sharedCtx;
+  const { service, geo, cand, dayStopList, home, departureMin, shift } = sharedCtx;
   if (!cand?.technician_id || !geo || service?.visit_id != null) return null;
   if (!allSameCustomer(overlaps, service.customer_id) || overlaps.some((o) => isHardConflictRow(o, cand.technician_id))) return null;
   const w = placement.windows[0];
@@ -665,7 +665,7 @@ function sharedSlotFit(placement, overlaps, sharedCtx) {
     origin: home,
     departureMin,
     blockedIntervals: sharedCtx.blockedIntervals || [],
-    returnByMin: packingPolicyForTech({ role, shift }).returnByMin,
+    returnByMin: packingPolicyForTech({ shift }).returnByMin,
     maxConsecutiveSharedHours: MAX_CONSECUTIVE_SHARED_HOURS,
     targetHour: Math.floor(hhmmToMin(w.start) / 60),
     allowEqualHourPermutations: true,
@@ -681,12 +681,10 @@ function placementEndMin(placement) {
 
 function latePlacementWithinReturnCutoff(placement, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive()) return true;
-  const { service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0 } = sharedCtx;
-  const policy = packingPolicyForTech({ role, shift });
-  if (policy.returnByMin == null) return true;
+  const { service, geo, cand, dayStopList, home, departureMin, shift, rampExtraMinutes = 0 } = sharedCtx;
+  const policy = packingPolicyForTech({ shift });
   const endMin = placementEndMin(placement);
-  const cutoffGateStart = shift ? Math.min(DAY_CLOSE, policy.returnByMin - 60) : DAY_CLOSE;
-  if (endMin <= cutoffGateStart) return true;
+  if (endMin <= Math.min(DAY_CLOSE, policy.returnByMin - 60)) return true;
   if (!cand?.technician_id || !geo || service?.visit_id != null || placement.windows.length !== 1) return false;
   const w = placement.windows[0];
   const candidateStop = withRamp({
@@ -735,7 +733,7 @@ function buildCoVisitRouteOrderIds(verdict, dayStopList, candidateId) {
 function coVisitSameHourFit(placement, overlaps, sharedCtx) {
   if (!isCoVisitCandidateEligible(placement, sharedCtx)) return null;
   const {
-    service, geo, cand, dayStopList, home, departureMin, role, shift, rampExtraMinutes = 0, blockedIntervals = [],
+    service, geo, cand, dayStopList, home, departureMin, shift, rampExtraMinutes = 0, blockedIntervals = [],
   } = sharedCtx;
   const w = placement.windows[0];
   const candidateStop = withRamp({
@@ -754,7 +752,7 @@ function coVisitSameHourFit(placement, overlaps, sharedCtx) {
     .map((s) => withRamp(s, rampExtraMinutes));
   const byId = new Map(techStops.map((s) => [String(s.id), s]));
   if (!allOverlapsMatchCoVisit(overlaps, byId, candidateStop, cand.technician_id)) return null;
-  const policy = packingPolicyForTech({ role, shift });
+  const policy = packingPolicyForTech({ shift });
   const sharedLive = sharedArrivalWindowsLive();
   const verdict = routeFitsSharedHour({
     stops: [...techStops, candidateStop],
@@ -1061,14 +1059,7 @@ async function loadSharedTechContext(db, techIds, ctx, dates = []) {
   if (!needsShared) return null;
   const unique = [...new Set((techIds || []).filter(Boolean).map(String))];
   const uniqueDates = [...new Set((dates || []).filter(Boolean).map(String))];
-  if (!unique.length) return { roles: new Map(), shiftOf: () => null, blockedFor: () => [] };
-  let roles = new Map();
-  try {
-    const rows = await db('technicians').whereIn('id', unique).select('id', 'role');
-    roles = new Map((rows || []).map((r) => [String(r.id), r.role || null]));
-  } catch {
-    roles = new Map();
-  }
+  if (!unique.length) return { shiftOf: () => null, blockedFor: () => [] };
   let shiftOf = typeof ctx.shiftOf === 'function' ? ctx.shiftOf : null;
   if (!shiftOf) {
     try {
@@ -1080,7 +1071,7 @@ async function loadSharedTechContext(db, techIds, ctx, dates = []) {
     }
   }
   const blockedFor = await loadBlockedIntervalsByTechDate(db, unique, uniqueDates);
-  return { roles, shiftOf, blockedFor };
+  return { shiftOf, blockedFor };
 }
 
 function activeLocatedBlocks(blocks, ctx) {
@@ -1127,7 +1118,6 @@ async function filterAndScoreSharedModelCandidates(service, geo, candidates, ctx
         coVisitPairingEnabled: ctx.coVisitPairingEnabled === true,
         home: homeFor(ctx, cand.technician_id),
         departureMin: Number.isFinite(ctx.departureMinutes) ? ctx.departureMinutes : DAY_OPEN,
-        role: sharedTech.roles.get(String(cand.technician_id)) ?? null,
         shift: sharedTech.shiftOf(cand.technician_id, cand.date),
         rampExtraMinutes: rampFor(ctx, cand.technician_id),
         blockedIntervals: sharedTech.blockedFor(cand.technician_id, cand.date),

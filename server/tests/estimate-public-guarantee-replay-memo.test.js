@@ -105,3 +105,24 @@ describe('an inputs-only commercial quote decides like its saved engine result',
     expect(generateEstimate).toHaveBeenCalledTimes(2);
   });
 });
+
+describe('estimateHasCommercialScope', () => {
+  const { estimateHasCommercialScope } = require('../routes/estimate-public');
+  const plain = { service: 'bed_bug', name: 'Bed Bug Treatment', price: 650 };
+  const inRoot = {
+    'oneTime.items': (rows) => ({ oneTime: { items: rows } }),
+    'oneTime.specItems': (rows) => ({ oneTime: { specItems: rows } }),
+    'results.oneTime.items': (rows) => ({ results: { oneTime: { items: rows } } }),
+    'results.oneTime.specItems': (rows) => ({ results: { oneTime: { specItems: rows } } }),
+    specItems: (rows) => ({ specItems: rows }),
+    lineItems: (rows) => ({ lineItems: rows }),
+    'recurring.services': (rows) => ({ recurring: { services: rows } }),
+    'results.recurring.services': (rows) => ({ results: { recurring: { services: rows } } }),
+  };
+  test.each(Object.keys(inRoot))('one commercial row in %s decides, in either saved result', (place) => {
+    const mixed = inRoot[place]([plain, { ...plain, isCommercial: true }]);
+    expect(estimateHasCommercialScope({ result: mixed })).toBe(true);
+    expect(estimateHasCommercialScope({ engineResult: mixed })).toBe(true);
+    expect(estimateHasCommercialScope({ result: inRoot[place]([plain, plain]) })).toBe(false);
+  });
+});

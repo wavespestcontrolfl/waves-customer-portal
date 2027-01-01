@@ -68,7 +68,7 @@ async function openMenu(container, id) {
   fireEvent.click(await within(rowOf(container, id)).findByRole("button", { name: /^Actions for estimate / }));
   return screen.findByRole("dialog", { name: "Actions" });
 }
-const listReads = () => globalThis.fetch.mock.calls.filter(([url]) => String(url).includes("sentOnly=1")).length;
+const listReads = () => globalThis.fetch.mock.calls.filter(([url]) => String(url).includes("list=quotes")).length;
 
 beforeEach(() => {
   listRows = [];
@@ -99,8 +99,10 @@ beforeEach(() => {
       if (parsed.pathname === "/api/admin/estimates") {
         if (parsed.searchParams.has("selectedQuote")) return response({ estimates: listRows });
         if (parsed.searchParams.get("archived") === "only") return response({ estimates: archivedRows });
-        if (parsed.searchParams.get("status") === "draft") return response({ estimates: draftRows });
-        if (parsed.searchParams.get("sentOnly") === "1") return response({ estimates: listRows, truncated: false });
+        if (parsed.searchParams.get("list") === "quotes") {
+          const won = archivedRows.filter((row) => row.status === "accepted");
+          return response({ estimates: [...listRows, ...draftRows, ...won], truncated: false });
+        }
         return response({ estimates: [] });
       }
       return response({ resolved: 0, drafted: 0, sources: [] });

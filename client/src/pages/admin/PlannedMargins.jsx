@@ -36,6 +36,7 @@ function Costs({ should, made, trips }) {
       <Line name={trips > 1 ? "Price a visit" : "Price"} {...both("price", cents)} />
       <Count of={made} part="unbilled" what="visits billed $0" alert={!(trips > 1)} />
       <Line name="Time on site" {...both("minutes", minutes)} />
+      <Count of={made} part="estimatedTime" what="estimated" alert={false} />
       <Count of={made} part="noTime" what="without time" />
       <Line name="Labor cost" {...both("labor", cents)} />
       <Line name="Drive time" {...both("driveMinutes", minutes)} />

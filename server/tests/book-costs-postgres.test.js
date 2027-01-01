@@ -59,6 +59,21 @@ postgres('book costs (live Postgres)', () => {
     expect(month.software.at(-1)).toEqual({ month: '2003-12', amount: 150.25 });
   });
 
+  test('only what an ad platform charged is Ads; the rest of the category is Other marketing', async () => {
+    const marketing = (vendor_name, amount, date = '2003-12-05') => expense('Advertising & Marketing', amount, date, { vendor_name, description: vendor_name });
+    for (const [vendor, amount] of [['Google ADS3393936713', '36.88'], ['ADS7636809139', '100.00'], ['GOOGLE *ADS1234567', '1.00'], ['FACEBK *AB12CD', '2.00']]) await marketing(vendor, amount);
+    for (const [vendor, amount] of [['Zelle money sent to Wrap Shop LLC', '2000.00'], ['ADSLY.IO', '12.00'], ['Chamber of Commerce', '490.00']]) await marketing(vendor, amount);
+    await expense('Software & Technology', '5.00', '2003-12-05', { vendor_name: 'GOOGLE *ADS1234567' }); // booked elsewhere by a person: it stays there
+    await marketing('ADS7636809139', '55.00', '2003-11-05');
+    const month = await costs();
+    expect(amounts(month.lines)).toEqual({ 'Other marketing': 2502, Ads: 139.88, 'Software and AI': 5 });
+    for (const line of month.lines) expect(line.charges.reduce((sum, charge) => sum + charge.amount, 0)).toBeCloseTo(line.amount, 2);
+    const card = await getBookEbitda(trx, NOW); // the Dashboard says the same
+    expect([amounts(card.lines), card.ebitda]).toEqual([amounts(month.lines), month.ebitda]);
+    expect(month.ebitda).toBeCloseTo(month.revenue - 2646.88, 2);
+    expect(amounts((await costs('2003-11')).lines)).toEqual({ Ads: 55 }); // nothing else in the category: no empty line
+  });
+
   test('a job is named on its line once it has run, and says when it is failing', async () => {
     await trx('job_health').whereIn('job_name', ['plaid-bank-sync', 'weekly-buy-list', 'vendor-order-dispatch', 'purchase-receipt-restock']).del();
     await trx('job_health').insert([{ job_name: 'plaid-bank-sync' }, { job_name: 'weekly-buy-list', consecutive_failures: 2 }]);

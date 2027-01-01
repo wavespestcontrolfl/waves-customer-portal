@@ -217,8 +217,8 @@ async function fenceFlexSeries(trx, rows, refuse) {
 // note: the fence alone never stops an ordinary single-occurrence
 // reschedule of a neighbor) and the durable drift anchor (route-tiers'
 // loadAnchorMap/resolveAnchor — the earliest pre-auto-dispatch date on
-// record), so the ±5 days (±6 for a 2-month plan, ±7 for 3 months or longer) are measured from the visit's original date and an
-// earlier night's move never resets them. Refuses (fail closed) on an
+// record), so the plan's range (flex-tier.js PLAN_MOVE_RULES) is measured from the visit's original date and an
+// earlier night's move never resets it. Refuses (fail closed) on an
 // unreadable or busy read, an unknown anchor or neighbor set, or best.date
 // outside a window.
 function effectiveTodayForFlex({ today, rainTerm73hFloor, now, best, destination, firstRowId, refuse }) {
@@ -234,7 +234,7 @@ function effectiveTodayForFlex({ today, rainTerm73hFloor, now, best, destination
 }
 
 async function assertFlexWindows(trx, rows, best, today, refuse, { rainTerm73hFloor = false, now = new Date(), destination = null } = {}) {
-  const neighborMap = await flexTier.loadSeriesNeighbors(trx, rows, { lock: true, withRadius: true });
+  const neighborMap = await flexTier.loadSeriesNeighbors(trx, rows, { lock: true });
   if (neighborMap === null) throw refuse(rows[0].id, 'series occurrence order is unreadable or being edited (no move, fail closed)');
   const anchorMap = await routeTiers.loadAnchorMap(trx, rows.map((r) => r.id));
   if (anchorMap === null) throw refuse(rows[0].id, 'drift-anchor evidence is unreadable (no move, fail closed)');
@@ -247,12 +247,12 @@ async function assertFlexWindows(trx, rows, best, today, refuse, { rainTerm73hFl
     if (!anchor) throw refuse(r.id, 'has no derivable drift anchor (no move, fail closed)');
     const neighbors = neighborMap.get(r.id);
     if (!neighbors) throw refuse(r.id, 'is missing from its own series read (no move, fail closed)');
-    const radius = flexTier.flexBandRadius({ radiusDays: neighbors.radiusDays, neighbors });
+    const radius = neighbors.radiusDays;
     const window = flexTier.flexTierMoveWindow({
       origDate: r.scheduled_date, anchorDate: anchor, today: effectiveToday, neighbors, radiusDays: radius,
     });
     if (!flexTier.flexWindowAdmits(window, r.scheduled_date, best.date)) {
-      throw refuse(r.id, `cannot legally move to ${best.date} (outside its ±${radius}-day flex window of its current and original date ${anchor}, ${floorDesc}, clamped by its series' adjacent occurrence)`);
+      throw refuse(r.id, `cannot legally move to ${best.date} (outside its ±${radius}-day flex window of its current and original date ${anchor}, ${floorDesc}, clamped by its series' other visits)`);
     }
   }
 }

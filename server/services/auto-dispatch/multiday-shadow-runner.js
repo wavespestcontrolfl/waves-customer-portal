@@ -109,7 +109,7 @@ function effectiveFloorDate(todayEt, config) {
 
 function rawWindowForMode(row, { orig, anchor, todayEt, neighbors, config }) {
   if (config.guardMode === 'flex') {
-    return flexTier.flexTierMoveWindow({ origDate: orig, anchorDate: anchor, today: todayEt, neighbors, radiusDays: flexTier.flexRadiusDaysFor(row) });
+    return flexTier.flexTierMoveWindow({ origDate: orig, anchorDate: anchor, today: todayEt, neighbors, radiusDays: flexTier.planMoveRule(row).radiusDays });
   }
   if (config.guardMode === 'tiers') {
     const daysOut = routeTiers.daysBetween(todayEt, orig);
@@ -272,7 +272,7 @@ async function loadShadowGuards(conn, rows, nowDate, todayEt, calendarFailed) {
   const [freeze, anchorMap, neighborMap, reminderOffIds, prefs, perDateLocks, lapsedPlans, moveCounts, recentLeftDates] = await Promise.all([
     hasRows ? routeTiers.loadReminderFreeze(conn, ids, nowDate, flexTier.FLEX_TIER_FREEZE_HOURS_24H, { lock24h: true, toldLock: true, anyPromise: NIGHT_FREEZE_ANY_PROMISE }) : { frozen: new Set(), failed: false },
     hasRows ? routeTiers.loadAnchorMap(conn, ids) : new Map(),
-    hasRows ? flexTier.loadSeriesNeighbors(conn, rows, { withRadius: true }) : new Map(),
+    hasRows ? flexTier.loadSeriesNeighbors(conn, rows) : new Map(),
     hasRows ? loadRunOffIds(conn, rows) : new Set(),
     loadEffectivePrefMaps(conn, rows),
     loadPerDateLocks(conn, rows, nowDate),

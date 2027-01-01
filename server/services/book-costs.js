@@ -1,7 +1,8 @@
 /**
  * What the business costs, line by line, from the books. The Costs screen (Settings) and the Dashboard's EBITDA card both
  * read these lines, so the two always agree: revenue less every line is monthly-snapshot-buyer-columns.js ebitdaOf, the
- * EBITDA the buyer view stores. Each expense category is in exactly one line, or is left out of EBITDA.
+ * EBITDA the buyer view stores. Each expense category is in one line, or is left out of EBITDA, but for advertising: what
+ * Google and Facebook charged is "Ads", and the rest of the category (a van wrap, dues, stickers) is "Other marketing".
  */
 const { buildPnlReport, COGS_CATEGORIES } = require('./pnl-report');
 const { ebitdaOf, homeShare, NOT_IN_EBITDA, SHARED_WITH_HOME } = require('./monthly-snapshot-buyer-columns');
@@ -10,9 +11,13 @@ const { dateOnlyString } = require('../utils/date-only');
 
 const MONTHS = 12;
 const SOFTWARE = ['Software & Technology', 'AI Tools'];
+const ADVERTISING = 'Advertising & Marketing';
+// How the bank names a charge from an ad platform: GOOGLE *ADS3393936713, Google ADS3393936713, ADS7636809139, FACEBK *ABC123.
+const AD_CHARGE = /\bADS\d{6,}|\bgoogle \*?ads\b|\bfacebk\b|\b(facebook|meta) ?(ads|platforms)\b/i;
 const LABELS = {
+  ads: 'Ads',
   Utilities: 'Phone and internet',
-  'Advertising & Marketing': 'Advertising',
+  [ADVERTISING]: 'Other marketing',
   'Vehicle Expenses': 'Van gas and upkeep',
   'Rent & Lease': 'Rent',
   'Stripe Processing Fees (synced)': 'Card fees',
@@ -24,7 +29,7 @@ const BANK_SYNC = ['plaid-bank-sync', 'Bank sync'];
 const JOBS = {
   supplies: [BANK_SYNC, ['purchase-receipt-restock', 'Receipt reader'], ['weekly-buy-list', 'Buy list'], ['vendor-order-dispatch', 'Vendor orders']],
   software: [BANK_SYNC, ['llm-cost-check', 'AI cost check']],
-  'Advertising & Marketing': [BANK_SYNC, ['google-ads-sync', 'Google Ads sync']],
+  ads: [BANK_SYNC, ['google-ads-sync', 'Google Ads sync']],
   'Vehicle Expenses': [BANK_SYNC, ['bouncie-mileage-auto-match', 'Mileage sync']],
   payroll: [],
   'Stripe Processing Fees (synced)': [],
@@ -32,10 +37,12 @@ const JOBS = {
 
 const round2 = (n) => Math.round((Number(n) || 0) * 100) / 100;
 const lineKey = (category) => (SOFTWARE.includes(category) ? 'software' : category);
+const isAdCharge = (row) => row.category === ADVERTISING && AD_CHARGE.test(`${row.vendor_name || ''} ${row.description || ''}`);
+const adSpendOf = (rows) => rows.filter(isAdCharge).reduce((sum, row) => sum + Number(row.amount), 0);
 const lineOf = (key, amount, label = LABELS[key] || key) => ({ key, label, amount: round2(amount) });
 
-/** { revenue, ebitda, marginPct, lines, leftOut } of one P&L. Lines are biggest first and add up to revenue less EBITDA. */
-function bookLines(pnl) {
+/** { revenue, ebitda, marginPct, lines, leftOut } of one P&L and its charges. Lines are biggest first and add up to revenue less EBITDA. */
+function bookLines(pnl, rows) {
   const totals = new Map();
   const left = new Map();
   const add = (map, key, amount) => map.set(key, (map.get(key) || 0) + amount);
@@ -45,6 +52,11 @@ function bookLines(pnl) {
     if (NOT_IN_EBITDA.includes(name)) add(left, name, amount);
     else add(totals, lineKey(name), amount - home);
     if (home > 0) add(left, 'Home Office', home);
+  }
+  const ads = adSpendOf(rows);
+  if (ads !== 0) {
+    add(totals, 'ads', ads);
+    add(totals, ADVERTISING, -ads);
   }
   const leftOut = [...left].map(([key, amount]) => lineOf(key, amount)).sort((a, b) => b.amount - a.amount);
   const lines = [
@@ -76,8 +88,8 @@ function feesWarning({ complete, lastBalanceSyncAt }, running, now) {
 /** The EBITDA card's month so far. */
 async function getBookEbitda(db, now = new Date()) {
   const { start, end } = monthRange(null, now);
-  const pnl = await buildPnlReport(db, start, end);
-  return { ...bookLines(pnl), warning: feesWarning(pnl.coverage, true, now), period: { from: start, to: end } };
+  const [pnl, rows] = await Promise.all([buildPnlReport(db, start, end), chargesQuery(db, start, end)]);
+  return { ...bookLines(pnl, rows), warning: feesWarning(pnl.coverage, true, now), period: { from: start, to: end } };
 }
 
 const chargesQuery = (db, start, end) => db('expenses')
@@ -112,7 +124,8 @@ function chargesByLine(rows) {
     const category = row.category || 'Uncategorized';
     const amount = Number(row.amount);
     const business = category === SHARED_WITH_HOME ? Math.min(amount, Math.max(0, Number(row.tax_deductible_amount ?? amount))) : amount;
-    add(COGS_CATEGORIES.includes(category) ? 'supplies' : lineKey(category), row, business);
+    const key = isAdCharge(row) ? 'ads' : lineKey(category);
+    add(COGS_CATEGORIES.includes(category) ? 'supplies' : key, row, business);
     add('Home Office', row, round2(amount - business));
   }
   return charges;
@@ -131,7 +144,7 @@ async function getBookCosts(db, range, now = new Date()) {
   const health = new Map(jobs.map((j) => [j.job_name, Number(j.consecutive_failures)]));
   const charges = chargesByLine(rows);
   const withCharges = (line) => ({ ...line, charges: charges.get(line.key) || [], jobs: jobsOf(line.key, health) });
-  const books = bookLines(pnl);
+  const books = bookLines(pnl, rows);
   const spent = new Map(spend.map((s) => [s.month, Number(s.amount)]));
   return {
     ...books,

@@ -368,7 +368,7 @@ async function tryClearCoVisitRebookerClash(trx, {
     replaceServiceId: serviceId,
     excludeServiceIds,
     clashIds: occupancyClash.map((c) => String(c.id)),
-    enforceReturnBySix: true,
+    enforceShiftReturn: true,
   });
   return verdict.fits === true ? { blocked: false, cleared: true, routeOrder: verdict.order || null } : null;
 }
@@ -439,7 +439,7 @@ async function resolveSharedArrivalRebookerClash(opts) {
     candidateId: serviceId,
     replaceServiceId: serviceId,
     excludeServiceIds,
-    enforceReturnBySix: true,
+    enforceShiftReturn: true,
     allowEqualHourPermutations: true,
     ...autoPackSharedOpts(opts.initiatedBy, updates?.window_start, parseHHMM, MAX_CONSECUTIVE_SHARED_HOURS),
   });
