@@ -265,6 +265,10 @@ test('schedule moves/cancels are NOT marked as contacting the customer; sends an
   expect(buildContract({ toolName: 'cancel_appointment', params: {}, displayParams: {} }).notifies_customer).toBe(false);
   expect(buildContract({ toolName: 'trigger_review_request', params: {}, displayParams: {} }).notifies_customer).toBe(true);
   expect(buildContract({ toolName: 'create_appointment', params: {}, displayParams: {} }).notifies_customer).toBe(false);
+  // A first roach, flea or bed bug visit sends the prep guide, even with no time set.
+  const roach = buildContract({ toolName: 'create_appointment', params: { service_type: 'Cockroach Treatment Service' }, displayParams: {} });
+  expect(roach.notifies_customer).toBe(true);
+  expect(roach.effects.filter((e) => e.kind === 'comms').map((e) => e.label)).toEqual([expect.stringMatching(/prep guide/)]);
   // send_autopay_setup_link texts or emails the customer their setup link: contact, and irreversible once sent.
   const autopaySend = buildContract({ toolName: 'send_autopay_setup_link', params: {}, displayParams: {}, preview: { preview: true, notifies_customer: true } });
   expect(autopaySend).toMatchObject({ notifies_customer: true, irreversible: true });
