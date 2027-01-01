@@ -95,7 +95,7 @@
   {"endpoint":"/admin/billing-health/at-risk","blocked":[],"query":[]},
   {"endpoint":"/admin/billing-recovery/at-risk-mrr","blocked":[],"query":[]},
   {"endpoint":"/admin/billing-recovery/unsent-drafts","blocked":[],"query":["days"]},
-  {"endpoint":"/admin/call-recordings/address-reads","blocked":[],"query":["offset"]},
+  {"endpoint":"/admin/call-recordings/address-reads","blocked":[],"query":["offset","practice"]},
   {"endpoint":"/admin/call-recordings/commitments/auto-closed","blocked":[],"query":["before_at","before_id","days"]},
   {"endpoint":"/admin/call-recordings/commitments/sms","blocked":[],"query":["customer_id","limit","offset"]},
   {"endpoint":"/admin/call-recordings/move-reads","blocked":[],"query":["mode","offset"]},

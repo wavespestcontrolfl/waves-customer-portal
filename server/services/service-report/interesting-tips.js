@@ -378,7 +378,7 @@ const INTERESTING_TIPS = Object.freeze([
   {
     id: 'fa_queen_eggs', group: 'fire_ants', label: 'One queen, 1,500 eggs a day', hook: 'surprise',
     keywords: ['queen', 'eggs', 'colony', 'workers'], lines: ['pest'], season: 'all',
-    services: ['fire_ant'],
+    services: ['fire_ant', 'area_addon_fire_ant_yard'],
     sourcedOnly: true,
     blog: { path: '/pest-control/dangerous-ants-in-florida/' },
     sources: [{ fact: 'fact-tip-fa-queen-eggs', label: 'UF/IFAS', url: 'https://ask.ifas.ufl.edu/publication/IN352' }],
@@ -387,7 +387,7 @@ const INTERESTING_TIPS = Object.freeze([
   {
     id: 'fa_shovel_myth', group: 'fire_ants', label: 'Shoveling mounds together', hook: 'myth',
     keywords: ['shovel', 'mounds', 'home remedy', 'fight'], lines: ['pest'], season: 'all',
-    services: ['fire_ant'],
+    services: ['fire_ant', 'area_addon_fire_ant_yard'],
     sourcedOnly: true,
     blog: { topic: 'home remedies for fire ants' },
     sources: [{ fact: 'fact-tip-fa-shovel-myth', label: 'UF/IFAS', url: 'https://sfyl.ifas.ufl.edu/lawn-and-garden/sustainable-fire-ant-control/' }],
@@ -396,7 +396,7 @@ const INTERESTING_TIPS = Object.freeze([
   {
     id: 'bw_resting_swarm', group: 'stinging', label: 'A ball of bees is usually resting', hook: 'surprise',
     keywords: ['swarm', 'honey bees', 'cluster', 'branch'], lines: ['pest'], season: 'all',
-    services: ['bee_wasp_removal'],
+    services: ['bee_wasp_removal', 'honey_bee_removal'],
     sourcedOnly: true,
     blog: { path: '/pest-control/get-rid-of-wasps/' },
     sources: [{ fact: 'fact-tip-bw-resting-swarm', label: 'UF/IFAS', url: 'https://blogs.ifas.ufl.edu/volusiaco/2025/02/26/honey-bees-and-swarming-understanding-this-natural-phenomenon/' }],

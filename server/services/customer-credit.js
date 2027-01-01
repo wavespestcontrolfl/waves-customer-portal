@@ -226,13 +226,15 @@ function portalCreditsFromLedger(rows = []) {
  * customer's available balance, returns how much to apply now and whether the
  * invoice ends fully covered. `fullCoverageOnly` suppresses partial application.
  */
-function computeApplication({ total, creditApplied = 0, amountPaid = 0, balance = 0, fullCoverageOnly = false }) {
+function computeApplication({ total, creditApplied = 0, amountPaid = 0, balance = 0, fullCoverageOnly = false, partialOnly }) {
   const t = round2(total);
   const applied = round2(creditApplied);
   const paid = round2(amountPaid);
   const bal = round2(balance);
   if (!(t > 0)) return { applyAmt: 0, fullyCovered: false, newCreditApplied: applied, skipReason: 'zero_total' };
   const remainingDue = round2(t - applied - paid);
+  // partialOnly: a technician's send never settles the invoice, so credit that would pay it all is left alone.
+  if (partialOnly && bal >= remainingDue) return { applyAmt: 0, fullyCovered: false, newCreditApplied: applied, skipReason: 'would_cover' };
   if (remainingDue <= 0) return { applyAmt: 0, fullyCovered: true, newCreditApplied: applied, skipReason: 'already_covered' };
   if (bal <= 0) return { applyAmt: 0, fullyCovered: false, newCreditApplied: applied, skipReason: 'no_balance' };
   let applyAmt = round2(Math.min(bal, remainingDue));
@@ -278,7 +280,7 @@ async function customerAutoApplyEnabled(customerId, dbh = db, { lock = false } =
   return row?.auto_apply_account_credit === true;
 }
 
-async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fullCoverageOnly = false, maxAuthorizedSubtotal = null, requireSelfPayScheduledServiceId = null, requireOneTimeLane = false, requireExtendedCompletionAnchor = false, refuseWhenDunningStopped = false, refuseWhenCollectionHold = false, requireNoAppointmentCardLane = false, customerRequested = false, applyAtMost = null }, trx = null) {
+async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fullCoverageOnly = false, maxAuthorizedSubtotal = null, requireSelfPayScheduledServiceId = null, requireOneTimeLane = false, requireExtendedCompletionAnchor = false, refuseWhenDunningStopped = false, refuseWhenCollectionHold = false, requireNoAppointmentCardLane = false, customerRequested = false, applyAtMost = null, partialOnly = false }, trx = null) {
   const run = async (t) => {
     // The lane check lives inside the visit-lock block — without a visit
     // to lock it cannot be verified, so fail closed rather than silently
@@ -467,7 +469,7 @@ async function applyAccountCreditToInvoice({ invoiceId, createdBy = 'system', fu
       // promo code entered on the pay page) has only that much drawn, never
       // the rest of a balance they have not chosen to apply.
       balance: Math.min(Number(customer?.account_credits) || 0, applyAtMost ?? Infinity),
-      fullCoverageOnly,
+      fullCoverageOnly, partialOnly,
     });
     if (applyAmt <= 0) return { applied: 0, skipped: skipReason || 'nothing_to_apply' };
 
@@ -725,7 +727,7 @@ async function runPostFullCoverageSideEffects(invoiceId) {
  * seams and after the completion-time apply. Returns the applyAccountCreditToInvoice
  * result (with `applied` / `fullyCovered`), or null when gated off / on error.
  */
-async function autoApplyAccountCreditIfEnabled(invoiceId, { createdBy = 'system', trx = null, deferFullCoverageSideEffects = false } = {}) {
+async function autoApplyAccountCreditIfEnabled(invoiceId, { createdBy = 'system', trx = null, deferFullCoverageSideEffects = false, expectedVersion = null } = {}) {
   try {
      
     if (!require('../config/feature-gates').gates.autoApplyAccountCredit) return null;
@@ -733,7 +735,7 @@ async function autoApplyAccountCreditIfEnabled(invoiceId, { createdBy = 'system'
     // active collections DISPUTE hold refuses it (B10) whatever the
     // GATE_COLLECTIONS_POLICY rail guard says; customer-requested and admin
     // applies do not come through this wrapper and stay exempt.
-    const result = await applyAccountCreditToInvoice({ invoiceId, createdBy, refuseWhenCollectionHold: true }, trx);
+    const result = await applyAccountCreditToInvoice({ invoiceId, createdBy, refuseWhenCollectionHold: true, partialOnly: expectedVersion?.neverSettles }, trx);
     // When a seam-time apply FULLY covers the invoice (now prepaid / paid_at), run
     // the same post-payment side effects the manual apply-credit + record-payment
     // paths run — otherwise a credit-covered invoice keeps dunning followups armed
@@ -762,11 +764,19 @@ async function autoApplyAccountCreditIfEnabled(invoiceId, { createdBy = 'system'
  * must not put a full-price pay link in front of the customer.
  */
 async function autoApplyWouldApply(invoice, dbh = db) {
+  try { return (await plannedAutoApply(invoice, dbh)).applyAmt > 0; } catch { return true; }
+}
+async function plannedAutoApply(invoice, dbh) {
+  if (!require('../config/feature-gates').gates.autoApplyAccountCredit) return {};
+  if (!(await customerAutoApplyEnabled(invoice.customer_id, dbh))) return {};
+  const balance = await getBalance(invoice.customer_id, dbh);
+  return computeApplication({ total: invoice.total, creditApplied: invoice.credit_applied, amountPaid: invoice.amount_paid, balance });
+}
+// Whether that draw would pay the whole invoice. No draw is made beside a card payment in progress or a payment plan. Not known = yes.
+async function autoApplyWouldCover(invoice, dbh = db) {
   try {
-    if (!require('../config/feature-gates').gates.autoApplyAccountCredit) return false;
-    if (!(await customerAutoApplyEnabled(invoice.customer_id, dbh))) return false;
-    const balance = await getBalance(invoice.customer_id, dbh);
-    return computeApplication({ total: invoice.total, creditApplied: invoice.credit_applied, amountPaid: invoice.amount_paid, balance }).applyAmt > 0;
+    if (!(await plannedAutoApply(invoice, dbh)).fullyCovered) return false;
+    return !invoice.stripe_payment_intent_id && !(await dbh('payment_plans').where({ invoice_id: invoice.id, status: 'active' }).first('id'));
   } catch { return true; }
 }
 
@@ -874,6 +884,7 @@ module.exports = {
   applyAccountCreditToInvoice,
   autoApplyAccountCreditIfEnabled,
   autoApplyWouldApply,
+  autoApplyWouldCover,
   runPostFullCoverageSideEffects,
   reverseAppliedCredit,
   reverseCreditAndStampPayer,

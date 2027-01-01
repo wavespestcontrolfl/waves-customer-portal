@@ -1335,7 +1335,7 @@ describe('treatment guide (GATE_LAWN_TREATMENT_GUIDE)', () => {
       const byKind = Object.fromEntries(result.cards.map((card) => [card.kind, card]));
       expect(byKind.weeds).toMatchObject({ finding: 'Your note names dollarweed.', productIds: [P_LEAD, P_CERT], detail: 'Test Lead WG, Test Cert Herbicide' });
       expect(byKind.fungus).toMatchObject({ productIds: [P_ART], detail: 'Test Artavia — mapped large patch', items: [expect.objectContaining({ productId: P_ART })] });
-      expect(byKind.chinch).toMatchObject({ productIds: [P_ARENA], check: 'Check first: at the sunny edge of the damaged patch, push a bottomless can 3 in into the soil at 4 spots, fill with water and count for 5 minutes. Do not count big-eyed bugs (wide head, bulging eyes). Write the count in the notes.', actionLabel: 'Found at the edge. Add it' });
+      expect(byKind.chinch).toMatchObject({ productIds: [P_ARENA], check: 'Check first: at one sunny spot where yellow grass meets green, part the grass and look at the soil. None showing: flood it with plain water from the hose or the truck and watch for 5 minutes. Look for small black bugs with white wings, or orange-red young ones with a white stripe, not big-eyed bugs (wide head, bulging eyes). Write found or not found in the notes.', actionLabel: 'Found at the edge. Add it' });
       expect(byKind.caterpillars).toMatchObject({ productIds: [P_ACE] });
       expect(byKind.dry_spots).toMatchObject({ productIds: [P_DISP] });
     });

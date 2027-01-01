@@ -24,6 +24,7 @@ const { publicPortalUrl } = require('../utils/portal-url');
 const AnnualPrepayRenewals = require('../services/annual-prepay-renewals');
 const { technicianServicesCustomer, isTechnicianRequest, technicianCurrentVisitFilter, technicianMayChargeCardOnFile } = require('../services/technician-visit-scope');
 const { techHandlesBilling, billingAccess, alertTechBilling, bellForCommitted, invoiceForCaller, money, customerOfInvoice } = require('../services/tech-billing');
+const { techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller } = require('../services/tech-invoices');
 const { applyCustomerSearchFilter, applyCustomerNameOrder, normalizedSearch } = require('../services/customer-list-search');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 
@@ -35,22 +36,26 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 // the flow false-fails into recovery. (2) Card on file at the visit
 // (charge-card-quote and charge-card), only while GATE_TECH_CARD_ON_FILE is
 // on; each handler pins a technician to its own visit today. (3) Record a
-// payment and void, for a technician who handles billing (tech-billing.js),
-// on an invoice of a customer on their route. Named GET
-// siblings (/stats, list, search, recipients, attachments, credit-context,
-// followup) and every other mutation require the admin role.
+// payment, void, send, receipt, files and reminders, for a technician who
+// handles billing (tech-billing.js, tech-invoices.js), on an invoice of a
+// customer on their route, and that one customer's list. The other named GET
+// siblings (/stats, search, credit-context) and every other mutation
+// require the admin role.
 // The id must be a UUID, in any letter case: Express matches routes without
 // regard to case, so a name test let "/Stats" reach GET /stats (technician
 // visibility audit H8, 2026-11-04).
 const INVOICE_ID_SEGMENT = '[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}';
 const SINGLE_INVOICE_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i');
 const CARD_ON_FILE_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(charge-card|charge-card-quote)$`, 'i');
-const TECH_BILLING_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(record-payment|void)$`, 'i');
+const TECH_BILLING_RE = {
+  GET: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(recipients|followup|attachments|attachments/${INVOICE_ID_SEGMENT}/url))?$`, 'i'),
+  POST: new RegExp(`^/${INVOICE_ID_SEGMENT}/(record-payment|void|send|send-receipt|attachments|followup/(pause|resume))$`, 'i'),
+  DELETE: new RegExp(`^/${INVOICE_ID_SEGMENT}/attachments/${INVOICE_ID_SEGMENT}$`, 'i'),
+};
 function staffInvoiceExemption(req) {
-  if (req.method === 'GET') return SINGLE_INVOICE_GET_RE.test(req.path);
-  if (req.method !== 'POST') return false;
-  if (CARD_ON_FILE_POST_RE.test(req.path)) return techCardOnFileLive();
-  return TECH_BILLING_POST_RE.test(req.path) && techHandlesBilling(req);
+  if (req.method === 'GET' && SINGLE_INVOICE_GET_RE.test(req.path)) return true;
+  if (req.method === 'POST' && CARD_ON_FILE_POST_RE.test(req.path)) return techCardOnFileLive();
+  return Boolean(TECH_BILLING_RE[req.method]?.test(req.path)) && techHandlesBilling(req);
 }
 router.use((req, res, next) => (staffInvoiceExemption(req) ? next() : requireAdmin(req, res, next)));
 
@@ -543,13 +548,13 @@ async function getInvoiceDeliveryRecipients(invoiceId) {
   };
 }
 
-async function saveBillingRecipientPreference(customerId, { email, name }) {
+async function saveBillingRecipientPreference(customerId, { email, name }, conn = db) {
   const updates = {
     billing_email: email,
     billing_contact_name: name || null,
     updated_at: new Date(),
   };
-  await db.transaction(async (trx) => {
+  await conn.transaction(async (trx) => {
     const existing = await trx('notification_prefs')
       .where({ customer_id: customerId })
       .forUpdate()
@@ -581,7 +586,7 @@ router.get('/stats', async (req, res, next) => {
 });
 
 // GET / — list invoices
-router.get('/', async (req, res, next) => {
+router.get('/', techInvoiceList, async (req, res, next) => {
   try {
     const {
       status,
@@ -620,6 +625,7 @@ router.get('/', async (req, res, next) => {
     });
     // The Invoices page shows "Undo payment" only while GATE_UNDO_MANUAL_PAYMENT is on, and lets the amount be typed (a part payment) only
     // while GATE_PARTIAL_PAYMENTS is on.
+    if (isTechnicianRequest(req)) return res.json({ invoices: await techInvoices(req, invoices), total, page: pageNum });
     res.json({ invoices, total, page: pageNum, undoPaymentEnabled: undoManualPaymentLive(), partialPaymentsEnabled: partialPaymentsLive() });
   } catch (err) { next(err); }
 });
@@ -975,10 +981,12 @@ router.post('/payment-notices/:id/ignore', requireAdmin, async (req, res, next) 
   } catch (err) { next(err); }
 });
 
-router.get('/:id/recipients', requireAdmin, async (req, res, next) => {
+router.get('/:id/recipients', billingAccess(customerOfInvoice), mayActOnInvoice('send'), async (req, res, next) => {
   try {
     const recipients = await getInvoiceDeliveryRecipients(req.params.id);
     if (!recipients) return res.status(404).json({ error: 'Invoice not found' });
+    // A payer named since the check above: who they are stays with the office.
+    if (recipients.payerBilled && isTechnicianRequest(req)) return res.status(409).json({ error: 'Cannot send an invoice billed to a third party. Ask the office.' });
     res.json(recipients);
   } catch (err) { next(err); }
 });
@@ -1023,6 +1031,7 @@ router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
     if (!invoice) return res.status(404).json({ error: 'Not found' });
+    if (wantsFullInvoice(req)) return await answerFullInvoice(req, res, invoice);
     if (!(await technicianMayReadInvoice(req, invoice))) {
       return res.status(404).json({ error: 'Not found' });
     }
@@ -1045,7 +1054,7 @@ router.get('/:id', async (req, res, next) => {
 });
 
 // GET /:id/attachments — list invoice-level files
-router.get('/:id/attachments', async (req, res, next) => {
+router.get('/:id/attachments', billingAccess(customerOfInvoice), async (req, res, next) => {
   try {
     const invoice = await db('invoices').where({ id: req.params.id }).first('id');
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
@@ -1055,15 +1064,16 @@ router.get('/:id/attachments', async (req, res, next) => {
 });
 
 // POST /:id/attachments — upload up to 10 files / 25 MB total per invoice
-router.post('/:id/attachments', requireAdmin, attachmentUpload.array('attachments', InvoiceAttachments.MAX_ATTACHMENT_COUNT), normalizeAttachmentUploadError, async (req, res, next) => {
+router.post('/:id/attachments', billingAccess(customerOfInvoice), mayActOnInvoice('add files to'), attachmentUpload.array('attachments', InvoiceAttachments.MAX_ATTACHMENT_COUNT), normalizeAttachmentUploadError, async (req, res, next) => {
   try {
     const invoice = await db('invoices').where({ id: req.params.id }).first();
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
     const attachments = await InvoiceAttachments.upload(invoice, req.files || [], {
-      uploadedByTechId: req.technicianId || null,
+      uploadedByTechId: req.technicianId || null, mayChange: lockedInvoiceCheck(req, 'add files to'),
     });
     await db('activity_log').insert({
       customer_id: invoice.customer_id,
+      admin_user_id: req.technicianId || null,
       action: 'invoice_attachment_uploaded',
       description: `Attached ${attachments.length} file${attachments.length === 1 ? '' : 's'} to invoice ${invoice.invoice_number}`,
     }).catch((err) => logger.warn(`[admin-invoices] attachment activity_log insert failed: ${err.message}`));
@@ -1072,7 +1082,7 @@ router.post('/:id/attachments', requireAdmin, attachmentUpload.array('attachment
 });
 
 // GET /:id/attachments/:attachmentId/url — signed S3 URL for admin preview/download
-router.get('/:id/attachments/:attachmentId/url', async (req, res, next) => {
+router.get('/:id/attachments/:attachmentId/url', billingAccess(customerOfInvoice), async (req, res, next) => {
   try {
     const attachment = await InvoiceAttachments.getForInvoice(req.params.id, req.params.attachmentId);
     if (!attachment) return res.status(404).json({ error: 'Attachment not found' });
@@ -1082,13 +1092,14 @@ router.get('/:id/attachments/:attachmentId/url', async (req, res, next) => {
 });
 
 // DELETE /:id/attachments/:attachmentId — remove invoice attachment
-router.delete('/:id/attachments/:attachmentId', requireAdmin, async (req, res, next) => {
+router.delete('/:id/attachments/:attachmentId', billingAccess(customerOfInvoice), async (req, res, next) => {
   try {
     const invoice = await db('invoices').where({ id: req.params.id }).first();
     if (!invoice) return res.status(404).json({ error: 'Invoice not found' });
-    const removed = await InvoiceAttachments.remove(req.params.id, req.params.attachmentId);
+    const removed = await InvoiceAttachments.remove(req.params.id, req.params.attachmentId, { mayChange: lockedInvoiceCheck(req, 'remove files from') });
     await db('activity_log').insert({
       customer_id: invoice.customer_id,
+      admin_user_id: req.technicianId || null,
       action: 'invoice_attachment_deleted',
       description: `Removed ${removed.file_name} from invoice ${invoice.invoice_number}`,
     }).catch((err) => logger.warn(`[admin-invoices] attachment delete activity_log insert failed: ${err.message}`));
@@ -1925,7 +1936,7 @@ router.put('/:id', requireAdmin, invoiceUpdateHandler);
 // Either channel failing alone doesn't abort the other — returns per-
 // channel status so the UI can toast accordingly. Missing phone / email
 // on the customer record is treated as "channel skipped", not an error.
-router.post('/:id/send', requireAdmin, invoiceSendHandler);
+router.post('/:id/send', billingAccess(customerOfInvoice), techInvoiceSend, invoiceSendHandler);
 function validateSendCcEmail(invoiceCcEmail) {
   if (invoiceCcEmail != null && typeof invoiceCcEmail !== 'string') {
     return { error: 'The CC must be one email address' };
@@ -1950,7 +1961,8 @@ function shouldPersistOverrideBillingRecipient(shouldSave, overrideEmail, result
   );
 }
 
-async function persistBillingRecipientAfterSend(invoiceId, { email, name }) {
+async function persistBillingRecipientAfterSend(req, { email, name }) {
+  const invoiceId = req.params.id;
   try {
     const invoice = await db('invoices')
       .where({ id: invoiceId })
@@ -1959,7 +1971,11 @@ async function persistBillingRecipientAfterSend(invoiceId, { email, name }) {
     // Third-party Bill-To / withdrawn invoice: never persist an AP address onto
     // the homeowner's billing recipient prefs.
     if (!invoice || invoice.payer_id || invoice.payer_statement_id || invoiceWithdrawnFromCustomer(invoice)) return;
-    await saveBillingRecipientPreference(invoice.customer_id, { email, name });
+    await onTheirInvoice(req, 'send', async (trx) => {
+      // A technician's: only on the customer it was sent to, still the invoice's own, and not over an address the office just saved.
+      if (trx && ((await trx('invoices').where({ id: invoiceId }).first('customer_id')).customer_id !== req.techSentTo || !await req.techStillReached(trx))) return;
+      await saveBillingRecipientPreference(req.techSentTo || invoice.customer_id, { email, name }, trx);
+    });
   } catch (err) {
     logger.warn(`[admin-invoices:send] saveBillingRecipientPreference failed for invoice ${invoiceId} (${err?.code || err?.name || 'error'})`);
   }
@@ -1977,6 +1993,7 @@ function buildInvoiceSendOptions({
     overridesReviewHold,
     operatorInitiated: true,
     actorTechnicianId: req.technicianId || null,
+    ...req.techSend,
     ...(req.ibApprovedSend ? {
       expectedTotal: req.ibApprovedSend.expectedTotal,
       expectedRecipients: req.ibApprovedSend.recipients,
@@ -2102,7 +2119,7 @@ async function invoiceSendHandler(req, res, next) {
       });
     }
     if (shouldPersistOverrideBillingRecipient(shouldSaveBillingRecipient, overrideEmail, result)) {
-      await persistBillingRecipientAfterSend(id, { email: overrideEmail, name: overrideName });
+      await persistBillingRecipientAfterSend(req, { email: overrideEmail, name: overrideName });
     }
     res.json(result);
   } catch (err) {
@@ -3037,14 +3054,15 @@ router.post('/:id/unarchive', requireAdmin, invoiceUnarchiveHandler);
 // invoice. Hits the branded email + the invoice_receipt SMS template, then
 // stamps invoices.receipt_sent_at so the UI can mark the service closed.
 // Body: { memo?: string (≤400 chars), via?: 'email'|'sms'|'both' (default 'both') }
-router.post('/:id/send-receipt', requireAdmin, async (req, res, next) => {
+router.post('/:id/send-receipt', billingAccess(customerOfInvoice), async (req, res, next) => {
   try {
     const { memo, via = 'both' } = req.body || {};
     // The one writer, shared with the Intelligence Bar resend_receipt tool.
-    const { status, body, delivery } = await sendInvoiceReceipt(req.params.id, { memo, via, actorTechnicianId: req.technicianId || null });
+    const { status, body, delivery } = await sendInvoiceReceipt(req.params.id, { memo, via, actorTechnicianId: req.technicianId || null, ...techReceiptProof(req) });
     // Per-leg certainty ('sent' | 'not_sent' | 'unknown' | 'not_requested') rides along so the dialog
     // never offers to resend a text or email that may already have reached the customer.
-    res.status(status).json(body && delivery ? { ...body, delivery } : body);
+    const answer = body && delivery ? { ...body, delivery } : body;
+    res.status(status).json(isTechnicianRequest(req) ? await techReceiptAnswer(req, answer) : answer);
   } catch (err) { next(err); }
 });
 
@@ -3238,7 +3256,7 @@ const recordPaymentHandler = async (req, res, next) => {
     next(err);
   }
 };
-router.post('/:id/record-payment', billingAccess(customerOfInvoice), recordPaymentHandler);
+router.post('/:id/record-payment', billingAccess(customerOfInvoice), mayRecordPayment, recordPaymentHandler);
 
 // GET /:id/undo-payment — can the manual payment on this invoice be undone? The Invoices page asks before it opens the confirm, so the
 // rules live in one place (services/invoice-manual-payment-undo.js). 404 while GATE_UNDO_MANUAL_PAYMENT is off.
@@ -4317,7 +4335,7 @@ const FollowUps = require('../services/invoice-followups');
 const followupConfig = require('../config/invoice-followups');
 
 // GET /:id/followup — current sequence state + config
-router.get('/:id/followup', async (req, res, next) => {
+router.get('/:id/followup', billingAccess(customerOfInvoice), async (req, res, next) => {
   try {
     const seq = await db('invoice_followup_sequences').where({ invoice_id: req.params.id }).first();
     // A customer on combined reminders (customer-dunning/wiring.js): the panel shows the combined step
@@ -4328,7 +4346,7 @@ router.get('/:id/followup', async (req, res, next) => {
     const customerSchedule = seq
       ? await Wiring.customerScheduleSummary(seq.customer_id)
       : await Wiring.customerScheduleSummaryForInvoice(req.params.id);
-    res.json({
+    res.json(remindersForCaller(req, {
       sequence: seq || null,
       customerSchedule,
       // Config-field rename: steps now expose daysAfterSend (PR #106
@@ -4342,7 +4360,7 @@ router.get('/:id/followup', async (req, res, next) => {
         daysAfterDue: s.daysAfterSend,
       })),
       autopayFailureThreshold: followupConfig.autopayFailureThreshold,
-    });
+    }));
   } catch (err) { next(err); }
 });
 
@@ -4368,7 +4386,7 @@ const invoiceFollowupPauseHandler = async (req, res, next) => {
     res.json({ ok: true });
   } catch (err) { next(err); }
 };
-router.post('/:id/followup/pause', requireAdmin, invoiceFollowupPauseHandler);
+router.post('/:id/followup/pause', billingAccess(customerOfInvoice), techReminders('pause'), invoiceFollowupPauseHandler);
 
 // POST /:id/followup/resume
 const invoiceFollowupResumeHandler = async (req, res, next) => {
@@ -4380,7 +4398,7 @@ const invoiceFollowupResumeHandler = async (req, res, next) => {
     res.json({ ok: true });
   } catch (err) { next(err); }
 };
-router.post('/:id/followup/resume', requireAdmin, invoiceFollowupResumeHandler);
+router.post('/:id/followup/resume', billingAccess(customerOfInvoice), techReminders('resume'), invoiceFollowupResumeHandler);
 
 // POST /:id/followup/stop
 const invoiceFollowupStopHandler = async (req, res, next) => {

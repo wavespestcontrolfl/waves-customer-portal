@@ -10,6 +10,8 @@ const { excludeHeld } = require('./visit-hold');
 const { spreaderForLine } = require('./spreader-settings');
 const { rateSteps, calculatorUses } = require('../config/label-rate-steps');
 const { SPOTS, MEALYBUG } = require('../config/lawn-card-spots');
+const { CHINCH_STEPS } = require('../config/lawn-chinch-count');
+const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 const { lawnV13Live } = require('../config/feature-gates');
 const { etCalendarDayOf } = require('../utils/datetime-et');
 
@@ -19,6 +21,9 @@ const CELSIUS_ALONE_WATER = 1; // 2 only in the Certainty mix (owner 2026-12-28,
 const PICTURES = { gun: 'LESCO lawn spray gun', blower: 'Milwaukee M18 leaf blower', sign: 'Waves yard sign' };
 const GRASS = { st_augustine: /st\.? augustine/i, bermuda: /bermuda/i, zoysia: /zoysia/i };
 const ANY_GRASS = /\bon (?:bermuda|zoysia|st\.? augustine)/i;
+
+// The Pest ID pictures of one approved entry.
+const photosOf = (slug) => { const entry = approvedStaffEntry(slug); return entry ? staffEntry(entry).libraryPhotos : []; };
 
 // The card is the v13 program's: another program's lines are not read by it.
 const isLawn = ({ programKey }) => lawnV13Live() && TRACKS.includes(programKey);
@@ -124,6 +129,7 @@ function lawnCard({ grass, month, primary, secondary }, { seen = {}, nextDay = n
     // What "This step is wrong" can name (sop-step-reports.js).
     parts: ['Bring', 'Check', ...ways, weeds && 'Spots: Weeds', ...spots.map(({ see }) => `Spots: ${see}`), 'Finish'].filter(Boolean),
     month, ways, whole, weeds, spots, seen, nextDay,
+    chinch: spots.some(({ see }) => see === 'Chinch bugs') ? { steps: CHINCH_STEPS, photos: photosOf('chinch-bug'), bigEyed: photosOf('big-eyed-bug') } : null,
     gear: gearOf(ways, weeds, spots, oneTime),
     pictures: Object.fromEntries(Object.entries(PICTURES).map(([key, name]) => [key, productThumb(name)])),
   };

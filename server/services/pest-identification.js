@@ -204,7 +204,7 @@ const PEST_LIBRARY = [
     urgency: 'high',
     service_line: 'lawn', service_key: 'lawnPestControl', service_label: 'Lawn Pest Control',
     blurb: 'Chinch bugs kill St. Augustine grass in expanding yellow-to-brown patches, usually starting in the sunniest, driest spots. Caught early, the lawn recovers; left alone, patches merge fast.',
-    tech_notes: 'Float test at patch margin (not center). Distinguish drought stress — check irrigation coverage first. Treat margins outward per protocol.',
+    tech_notes: 'Check one spot at patch margin (not center): part the grass, then flood it with plain water and watch 5 min. Distinguish drought stress — check irrigation coverage first. Treat margins outward per protocol.',
   }),
   entry('sod-webworm', 'Sod Webworms / Armyworms', 'lawn_pests', 'insect', {
     aliases: ['sod webworm', 'armyworm', 'army worm', 'webworm', 'lawn caterpillar', 'tropical sod webworm'],

@@ -165,16 +165,16 @@ function classifyEstimateSmsIntent(body, context = {}) {
 
   const firstName = firstNameFrom(context.customer?.first_name
     || greetingFirstToken({ customerName: context.estimate?.customer_name, customer: context.customer }));
+  // A scope question has no canned answer: one fixed sentence about a quarterly visit never fit what was asked (owner 2027-01-01).
+  const plainYes = accepted && !serviceQuestion;
   let suggestedMessage = null;
   if (homeQuestion && scheduleWindow) {
     suggestedMessage = `Hello ${firstName}! You do not need to be home for the first visit as long as we have access to the exterior areas. I can look at openings for that week and send you the best available options.`;
   } else if (homeQuestion) {
     suggestedMessage = `Hello ${firstName}! You do not need to be home for most exterior quarterly visits as long as we have access to the outside areas. We document the service and send the report after completion.`;
-  } else if (serviceQuestion) {
-    suggestedMessage = `Hello ${firstName}! A typical quarterly visit includes exterior sweep-downs, foundation and entry-point treatment, and treatment around bedding areas and shrubs where needed. The service report documents what was completed.`;
-  } else if (accepted && scheduleWindow) {
+  } else if (plainYes && scheduleWindow) {
     suggestedMessage = `Hello ${firstName}! Sounds good. I can look at openings for that week and send you the best available options before we lock in the first visit.`;
-  } else if (accepted) {
+  } else if (plainYes) {
     suggestedMessage = `Hello ${firstName}! Sounds good. I can help get the estimate marked accepted and confirm the next scheduling step.`;
   }
 
@@ -408,7 +408,14 @@ const HOLD_LOOKBACK_MS = 3 * 24 * 60 * 60 * 1000;
 async function recentCustomerTexts(customer) {
   return db('sms_log').where({ customer_id: customer.id, direction: 'inbound' })
     .where('created_at', '>=', new Date(Date.now() - HOLD_LOOKBACK_MS))
-    .orderBy('created_at', 'desc').select('id', 'message_body', 'person_check');
+    .orderBy('created_at', 'desc').select('id', 'message_body', 'person_check', 'metadata', 'created_at');
+}
+// The drafter cannot see a photo, and its words often come as the next text ("is this normal?"). An unreadable record counts as a photo.
+const PHOTO_LOOKBACK_MS = 60 * 60 * 1000;
+async function photoJustSent({ customer, smsLogId }) {
+  const { mediaCountFromMetadata } = require('./sms-gratitude-context');
+  return (await recentCustomerTexts(customer)).some((row) => mediaCountFromMetadata(row.metadata) !== 0
+    && (row.id === smsLogId || Date.now() - new Date(row.created_at).getTime() <= PHOTO_LOOKBACK_MS));
 }
 // "Cancel Tuesday, can we do Friday instead?" moves one visit; it does not leave.
 const withoutMovedVisit = (text) => (REBOOK_RE.test(text)
@@ -680,9 +687,11 @@ async function heldForPerson({ customer, smsLogId, body: given }) {
   return verdict !== 'no' || handOffWords(body);
 }
 
-/** Whether a draft may be written at all: nobody has to answer it in person, and today's limit has room. */
+/** Whether a draft may be written at all: nobody has to answer it in person, no photo came with it, and today's limit has room. */
 async function admitDraft({ customer, smsLogId, body }) {
-  if (!(await heldForPerson({ customer, smsLogId, body }))) return require('./sms-draft-spend').takeDraft();
+  // The person check runs first even with a photo: its answer also holds the customer's later texts.
+  const held = (await heldForPerson({ customer, smsLogId, body })) || (await photoJustSent({ customer, smsLogId }));
+  if (!held) return require('./sms-draft-spend').takeDraft();
   logger.info(`[estimate-conversion-agent] no LLM review draft: held for a person (customer=${customer.id})`);
   return false;
 }

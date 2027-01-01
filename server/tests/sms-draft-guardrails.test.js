@@ -37,7 +37,7 @@ function smsLog(rows) {
   return rows;
 }
 let nextId = 0;
-const text = (message_body, minutesAgo, more) => ({ id: `s${nextId += 1}`, person_check: null, customer_id: 'c1', direction: 'inbound', from_phone: PHONE, message_body, created_at: new Date(Date.now() - minutesAgo * 60000), ...more });
+const text = (message_body, minutesAgo, more) => ({ id: `s${nextId += 1}`, person_check: null, customer_id: 'c1', direction: 'inbound', from_phone: PHONE, metadata: { media: [] }, message_body, created_at: new Date(Date.now() - minutesAgo * 60000), ...more });
 
 describe('texts held for a person', () => {
   test.each([
@@ -191,6 +191,24 @@ describe('texts held for a person', () => {
       expect(await mode(null, 'auto_send')).toBe('auto_send');
       smsLog([{ ...now('Thanks'), person_check: 'no' }, text('Forget it', 2000, { person_check: 'yes' })]);
       expect(await mode(null, 'auto_send')).toBe('shadow');
+    });
+
+    test('a photo with the text, or sent in the hour before it from any phone, goes to a person', async () => {
+      const photo = { metadata: JSON.stringify({ media: [{ key: 'sms-media/inbound/1.jpg' }] }) };
+      const ask = 'Is this normal?';
+      const answer = async (...rows) => { smsLog(rows); return admit(ask); };
+      expect(await answer(now(ask))).toBe(true);
+      expect(await answer({ ...now(ask), ...photo })).toBe(false);
+      expect(await answer(now(ask), text('', 5, { ...photo, from_phone: '+19415550199' }))).toBe(false);
+      expect(await answer(now(ask), text('', 90, photo))).toBe(true);
+      expect(await answer({ ...now(ask), metadata: null })).toBe(false); // an unreadable record counts as a photo
+    });
+
+    test('a complaint written under a photo still holds the texts after it', async () => {
+      verdict(true);
+      const rows = smsLog([{ ...now('Look at this'), metadata: { media: [{ key: 'sms-media/inbound/1.jpg' }] } }]);
+      expect(await admit('Look at this')).toBe(false);
+      expect(rows[0].person_check).toBe('yes');
     });
 
     test('moving a visit does not hold the texts after it', async () => {

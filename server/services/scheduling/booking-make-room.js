@@ -520,8 +520,11 @@ async function routeKeepsWindows(candidate, { conn, env, request, caches }) {
     // GATE_TECH_SHIFT_HOURS: the route with the new visit keeps the technician's shift end too (route_shift_end): the
     // visit ends by it when the route reaches it late, and it moves no stop to end after it.
     ...(candidate.shiftEndMin != null ? { shiftEndMin: candidate.shiftEndMin } : {}),
-    // The slack every route-proven hour keeps (booking-route-offers.js).
-    ...(toldWindowOn(env) ? { everyStopMargin: require('./shared-arrival-windows').ARRIVAL_MARGIN_MIN } : {}),
+    // The slack every route-proven hour keeps (booking-route-offers.js), the stops this booking moves included.
+    ...(toldWindowOn(env) ? {
+      everyStopMargin: require('./shared-arrival-windows').ARRIVAL_MARGIN_MIN,
+      rowsBefore: new Map(context.rows.filter((row) => moved.has(String(row.id))).map((row) => [row.id, row])),
+    } : {}),
   });
   if (result?.feasible !== true) return `route_${result?.reason || 'unknown'}`;
   // The engine compares the route with and without the new visit, and both have the moved stops at their new hours.
@@ -596,8 +599,8 @@ async function moveBlockedReason(move, { conn, env, day, techId, budget = NO_LIM
     if (loaded.blocked) return loaded.blocked;
     prefs = loaded.prefs;
     pref = loaded.pref;
-  } catch (err) {
-    return err?.code === 'PREFS_UNAVAILABLE' ? 'reminders_off' : 'prefs_unreadable';
+  } catch {
+    return 'prefs_unreadable';
   }
   void prefs;
   return pref && !(move.toMin >= pref.startMin && move.toMin < pref.endMin) ? 'preference' : null;
