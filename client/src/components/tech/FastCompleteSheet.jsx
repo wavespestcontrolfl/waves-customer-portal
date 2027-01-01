@@ -969,6 +969,35 @@ function patchedRow(row, patch, ctx, visitMethod = DEFAULT_METHOD) {
 
 const withPatches = (rows, patches) => rows.map((row) => (patches[row.productId] ? { ...row, ...patches[row.productId] } : row));
 
+// The bait a station visit puts down: its row, put on the sheet by a station or by the amount typed on its own line.
+function useBaitRows({ ctx, serviceType, lane, setRows, removedIdsRef }) {
+  const baitRowOf = useCallback((stationBait, forStations = true) => {
+    const product = ctx.products.find((row) => String(row.id) === String(stationBait?.productId));
+    return product ? { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement', forStations } : null;
+  }, [ctx.products, serviceType, lane]);
+  const autoAddBaitRow = useCallback((stationBait, forStations) => {
+    const bait = removedIdsRef.current.has(String(stationBait?.productId)) ? null : baitRowOf(stationBait, forStations);
+    if (!bait) return false;
+    let inserted = false;
+    setRows((prev) => {
+      if (prev.some((row) => String(row.productId) === String(bait.productId))) return prev;
+      inserted = true;
+      return [...prev, bait];
+    });
+    return inserted;
+  }, [baitRowOf, setRows, removedIdsRef]);
+  // Bait typed on the visit's own line: an amount puts it on the record, an emptied one takes it off.
+  const setBait = useCallback((bait, patch) => {
+    setRows((prev) => {
+      const others = prev.filter((row) => String(row.productId) !== String(bait.productId));
+      if (patch.totalAmount === '') return others;
+      const here = prev.find((row) => !others.includes(row)) || bait;
+      return [...others, patchedRow({ ...here, active: true }, { ...patch, amountFilled: '', amountByHand: true }, ctx, 'bait_placement')];
+    });
+  }, [ctx, setRows]);
+  return { baitRowOf, autoAddBaitRow, setBait };
+}
+
 // The products on the sheet: the house mix it opened with, plus what the tech
 // added from the picker. One product, one row (/complete keeps only the
 // first row per product); an added product's editor is open while the tech
@@ -1012,30 +1041,7 @@ export function useProductRows(ctx, serviceType, lane = null, { restoredFromUndo
     setRows((prev) => (prev.some((row) => String(row.productId) === String(product.id)) ? prev : [...prev, ...atMixedRate([addedRow(product, visitMethod, set)], ctx.visit?.id)]));
     setEditingId(product.id);
   }, [ctx, addedRow]);
-  const baitRowOf = useCallback((stationBait, forStations = true) => {
-    const product = ctx.products.find((row) => String(row.id) === String(stationBait?.productId));
-    return product ? { ...productRow(product, { serviceType, totalAmount: '', visitMethod: 'bait_placement', added: true, lane }), methodInput: 'bait_placement', forStations } : null;
-  }, [ctx.products, serviceType, lane]);
-  const autoAddBaitRow = useCallback((stationBait, forStations) => {
-    const bait = removedIdsRef.current.has(String(stationBait?.productId)) ? null : baitRowOf(stationBait, forStations);
-    if (!bait) return false;
-    let inserted = false;
-    setRows((prev) => {
-      if (prev.some((row) => String(row.productId) === String(bait.productId))) return prev;
-      inserted = true;
-      return [...prev, bait];
-    });
-    return inserted;
-  }, [baitRowOf]);
-  // Bait typed on the visit's own line: an amount puts it on the record, an emptied one takes it off.
-  const setBait = useCallback((bait, patch) => {
-    setRows((prev) => {
-      const others = prev.filter((row) => String(row.productId) !== String(bait.productId));
-      if (patch.totalAmount === '') return others;
-      const here = prev.find((row) => !others.includes(row)) || bait;
-      return [...others, patchedRow({ ...here, active: true }, { ...patch, amountFilled: '', amountByHand: true }, ctx, 'bait_placement')];
-    });
-  }, [ctx]);
+  const { baitRowOf, autoAddBaitRow, setBait } = useBaitRows({ ctx, serviceType, lane, setRows, removedIdsRef });
   const scaleRows = useCallback((patches) => {
     setRows((prev) => withPatches(prev, patches));
   }, []);
