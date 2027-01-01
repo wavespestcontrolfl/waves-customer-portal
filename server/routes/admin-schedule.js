@@ -7626,7 +7626,6 @@ router.get('/', async (req, res, next) => {
       loadTechHomesByCustomerIds(db, req, services.map((s) => s.customer_id)),
       prepPhotosLive ? loadCustomerSentPhotos(services) : null,
       require('../services/email-bounce-notice').markBouncedEmails(services),
-      require('../services/property-sizing-sync').attachPropertySizing(db, services),
     ]);
     // After the reads above, not with them: one opened day must not hold every database connection (20).
     const dayNow = new Date();
@@ -7635,6 +7634,8 @@ router.get('/', async (req, res, next) => {
       prepaidAppliedBatchPromise, paymentMethodsBatchPromise, openInvoiceCandidatesPromise,
       monthlyDuesBatchPromise, dayPreferencesPromise,
     } = startDayViewBatches(db, services, loadBatchCheckoutInvoices, { now: dayNow, dateStr: date, withCodeSources: isTechnicianRequest(req) });
+    // Here and not with the reads above: its savepoints and the completion profiles' must not overlap on one connection.
+    await require('../services/property-sizing-sync').attachPropertySizing(db, services);
 
     // Trace-eligibility flag for the tech portal's per-row "🛰️ Zone"
     // button (GATE_TRACE_ELIGIBILITY, dark): resolved from the catalog key
