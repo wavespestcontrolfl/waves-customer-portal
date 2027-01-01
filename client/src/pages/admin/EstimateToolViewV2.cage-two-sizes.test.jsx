@@ -137,7 +137,7 @@ describe('Pool Cage Size box on a calculate result with no property lookup', () 
 describe('Pool Cage Size box on a fresh editor', () => {
   const openFresh = () => {
     render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
-    fireEvent.change(screen.getByLabelText('Pool cage'), { target: { value: 'YES' } });
+    fireEvent.click(screen.getByRole('switch', { name: 'Pool cage' }));
   };
 
   it('shows two options before any lookup or calculate when the startup read says two sizes', async () => {
@@ -185,14 +185,14 @@ describe('Pool Cage Size box on a fresh editor', () => {
 
 // Reuse paths: the saved size of the estimate just opened must not follow the editor into the next one.
 describe('Pool Cage Size box after a reuse path', () => {
-  const setCageYes = () => fireEvent.change(screen.getByLabelText('Pool cage'), { target: { value: 'YES' } });
+  const setCageYes = () => fireEvent.click(screen.getByRole('switch', { name: 'Pool cage' }));
 
   it('"Next estimate (keep services)" offers only Medium and Large (the saved Oversized is not carried over)', async () => {
     startupRow = { poolCageTwoSizes: true };
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     fireEvent.click(screen.getByRole('button', { name: /Next estimate \(keep services\)/ }));
-    await waitFor(() => expect(screen.getByLabelText('Pool cage')).toHaveValue('NO'));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Pool cage' })).not.toBeChecked());
     setCageYes();
     // The fresh builder reads the gate again.
     await waitFor(async () => expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']));
@@ -205,7 +205,7 @@ describe('Pool Cage Size box after a reuse path', () => {
     reopen('OVERSIZED', { poolCageTwoSizes: true });
     expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE', 'OVERSIZED']);
     fireEvent.click(screen.getByRole('button', { name: /Add another property/ }));
-    await waitFor(() => expect(screen.getByLabelText('Pool cage')).toHaveValue('NO'));
+    await waitFor(() => expect(screen.getByRole('switch', { name: 'Pool cage' })).not.toBeChecked());
     setCageYes();
     // The fresh builder reads the gate again.
     await waitFor(async () => expect(await sizeValues()).toEqual(['MEDIUM', 'LARGE']));

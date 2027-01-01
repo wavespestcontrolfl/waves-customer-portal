@@ -5,7 +5,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { MemoryRouter } from "react-router-dom";
-import { cleanup, fireEvent, render, waitFor } from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import { PIN_CATEGORIES, pinPriceLabel } from "../../lib/exclusionStudioModel";
@@ -86,7 +86,7 @@ describe("Whole-home rodent seal choice", () => {
   it("a commercial property shows a manual quote and no guarantee promise", async () => {
     const { container, findByTestId } = await openExclusion({ data: {}, exclusionWholeHome: true });
     await waitFor(() => expect(container.querySelector("#estimate-exclSealScope")).toBeTruthy());
-    fireEvent.change(document.getElementById("estimate-isCommercial"), { target: { value: "YES" } });
+    fireEvent.click(screen.getByRole("switch", { name: "Commercial" }));
     // The retired small-commercial pilot choice is gone: nothing read it.
     expect(document.getElementById("estimate-commercialPricingMode")).toBeNull();
     fireEvent.change(container.querySelector("#estimate-exclSealScope"), { target: { value: "whole_home" } });

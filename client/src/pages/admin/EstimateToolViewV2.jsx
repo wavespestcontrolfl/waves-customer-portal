@@ -1854,6 +1854,13 @@ function FormSwitch({ k, label }) {
   return <div className="mb-1"><SwitchRow label={label} checked={!!form[k]} onChange={() => toggle(k)} /></div>;
 }
 
+// On or off, saved and sent as "YES" or "NO". `states` is a fact about each position: [off, on].
+function YesNoSwitch({ k, label, states = [] }) {
+  const { form, set } = useContext(FormCtx);
+  const on = form[k] === "YES";
+  return <div className="mb-1"><SwitchRow label={label} detail={states[Number(on)]} checked={on} onChange={(next) => set(k, next ? "YES" : "NO")} /></div>;
+}
+
 // Section header within the Create Estimate form.
 function PanelTitle({ children }) {
   return (
@@ -2576,16 +2583,16 @@ function BeetleFields({ form, isWalkupScope, estimate }) {
     <>
       <FormSwitch k="svcBeetle" label="Powderpost Beetle Treatment Service" />
       {form.svcBeetle && (
-        <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 grid grid-cols-1 sm:grid-cols-2 gap-x-3">
-          <Field label="What are the beetles in?" id="estimate-beetleItem" className="mb-4"><SelectV2 k="beetleItem" options={BEETLE_ITEM_OPTIONS} /></Field>
-          {need.floorBase && <Field label="What is under the floor?" id="estimate-beetleFloorBase" className="mb-4"><SelectV2 k="beetleFloorBase" options={BEETLE_FLOOR_OPTIONS} /></Field>}
+        <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200 grid grid-cols-2 gap-x-3">
+          <Field label="What are the beetles in?" id="estimate-beetleItem" className="mb-4 col-span-2 sm:col-span-1"><SelectV2 k="beetleItem" options={BEETLE_ITEM_OPTIONS} /></Field>
+          {need.floorBase && <Field label="What is under the floor?" id="estimate-beetleFloorBase" className="mb-4 col-span-2 sm:col-span-1"><SelectV2 k="beetleFloorBase" options={BEETLE_FLOOR_OPTIONS} /></Field>}
           {need.area && <Field label="Room size (sq ft)" id="estimate-beetleAreaSqFt" className="mb-4"><InputV2 k="beetleAreaSqFt" type="number" min="1" /></Field>}
           {need.walls && <Field label="Wall length (ft)" id="estimate-beetleWallLinearFt" className="mb-4"><InputV2 k="beetleWallLinearFt" type="number" min="1" /></Field>}
           {need.walls && <Field label="Wall height (ft)" id="estimate-beetleWallHeightFt" className="mb-4"><InputV2 k="beetleWallHeightFt" type="number" min="1" /></Field>}
           {need.vendorCost && <Field label="Cost to replace it" id="estimate-beetleReplacementCost" className="mb-4"><InputV2 k="beetleReplacementCost" type="number" min="1" /></Field>}
           <OfficeOnly hide={isWalkupScope}>
             {need.vendorCost && <Field label="Vendor cost" id="estimate-beetleSubcontractCost" className="mb-4"><InputV2 k="beetleSubcontractCost" type="number" min="1" /></Field>}
-            {need.review && <div className="sm:col-span-2"><FormSwitch k="beetlePriceReviewed" label="Owner reviewed this heat price. The estimate cannot be sent until this is checked." /></div>}
+            {need.review && <div className="col-span-2"><FormSwitch k="beetlePriceReviewed" label="Owner reviewed this heat price. The estimate cannot be sent until this is checked." /></div>}
           </OfficeOnly>
           {need.vendorCost && estimate?.beetleFurnitureAdvice && <p className="m-0 text-14 font-medium text-ink-primary sm:col-span-2">{estimate.beetleFurnitureAdvice}</p>}
         </div>
@@ -7323,15 +7330,7 @@ function EstimateToolViewV2({
                   ]}
                 />
               </Field>{" "}
-              <Field label="Commercial" id="estimate-isCommercial" className="mb-4">
-                <SelectV2
-                  k="isCommercial"
-                  options={[
-                    { value: "NO", label: "No" },
-                    { value: "YES", label: "Yes" },
-                  ]}
-                />
-              </Field>
+              <YesNoSwitch k="isCommercial" label="Commercial" />
               {(commercialDetected || form.commercialSubtype) && (
                 <Field label="Commercial subtype" id="estimate-commercialSubtype" className="mb-4">
                   <InputV2 k="commercialSubtype" />
@@ -7427,7 +7426,7 @@ function EstimateToolViewV2({
                   <OfficeOnly hide={isWalkupScope}><div className="mt-2"><Button variant="primary" size="sm" disabled={saving || generating} title="Generates and saves a draft estimate, then opens the line-item proposal builder" onClick={openProposalBuilder}>{generating ? "Generating…" : saving ? "Saving…" : "Save draft & build commercial proposal"}</Button></div></OfficeOnly>
                 </div>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 {" "}
                 <Field label="Home sq ft" id="estimate-homeSqFt" className="mb-4" help={commercialSuiteSizeNote(enrichedProfile)}>
                   <InputV2 k="homeSqFt" type="number" />
@@ -7441,6 +7440,7 @@ function EstimateToolViewV2({
                   <InputV2 k="stories" type="number" min="1" max="4" />
                 </Field>{" "}
               </div>{" "}
+              <div className="grid grid-cols-2 sm:grid-cols-1 gap-x-3">
               <Field label="Lot sq ft" id="estimate-lotSqFt" className="mb-4">
                 <InputV2 k="lotSqFt" type="number" />
               </Field>
@@ -7465,10 +7465,11 @@ function EstimateToolViewV2({
                   </button>
                 )}</OfficeOnly>
               </div>
+              </div>
               {(form.svcTs || form.svcInjection) && (
                 <>
                   {" "}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                     {" "}
                     {form.svcTs && (
                       <Field label="Bed area (sq ft)" id="estimate-bedArea" className="mb-4">
@@ -7533,27 +7534,8 @@ function EstimateToolViewV2({
             <div>
               {" "}
               <PanelTitle>Property features</PanelTitle>{" "}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-                {" "}
-                <Field label="Pool" id="estimate-hasPool" className="mb-4">
-                  <SelectV2
-                    k="hasPool"
-                    options={[
-                      { value: "NO", label: "No" },
-                      { value: "YES", label: "Yes" },
-                    ]}
-                  />
-                </Field>{" "}
-                <Field label="Pool cage" id="estimate-hasPoolCage" className="mb-4">
-                  <SelectV2
-                    k="hasPoolCage"
-                    options={[
-                      { value: "NO", label: "No" },
-                      { value: "YES", label: "Yes" },
-                    ]}
-                  />
-                </Field>{" "}
-              </div>
+              <YesNoSwitch k="hasPool" label="Pool" />
+              <YesNoSwitch k="hasPoolCage" label="Pool cage" />
               {form.hasPoolCage === "YES" && (
                 <Field label="Pool cage size" id="estimate-poolCageSize" className="mb-4">
                   <SelectV2
@@ -7562,7 +7544,7 @@ function EstimateToolViewV2({
                   />
                 </Field>
               )}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+              <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                 {" "}
                 <Field label="Shrub density" id="estimate-shrubDensity" className="mb-4">
                   <SelectV2
@@ -7597,7 +7579,7 @@ function EstimateToolViewV2({
                   />
                 </Field>{" "}
               </div>{" "}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div className="grid grid-cols-2 gap-3">
                 {" "}
                 <Field label="Near water" id="estimate-nearWater" className="mb-4">
                   <SelectV2
@@ -7619,30 +7601,8 @@ function EstimateToolViewV2({
                   />
                 </Field>{" "}
               </div>{" "}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                {" "}
-                <Field label="After hours" id="estimate-isAfterHours" className="mb-4">
-                  <SelectV2
-                    k="isAfterHours"
-                    options={[
-                      { value: "NO", label: "No, business hours" },
-                      {
-                        value: "YES",
-                        label: "Yes, evenings/weekends/holidays",
-                      },
-                    ]}
-                  />
-                </Field>{" "}
-                <Field label="Recurring customer" id="estimate-isRecurringCustomer" className="mb-4">
-                  <SelectV2
-                    k="isRecurringCustomer"
-                    options={[
-                      { value: "NO", label: "No, new customer" },
-                      { value: "YES", label: "Yes, 15% off one-time" },
-                    ]}
-                  />
-                </Field>{" "}
-              </div>{" "}
+              <YesNoSwitch k="isAfterHours" label="After hours" states={["Business hours", "Evenings, weekends, holidays"]} />
+              <YesNoSwitch k="isRecurringCustomer" label="Recurring customer" states={["New customer", "15% off one-time"]} />{" "}
             </div>
             </section>
             {/* Services */}
@@ -7957,10 +7917,10 @@ function EstimateToolViewV2({
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   {" "}
                   <div
-                    className="grid grid-cols-1 sm:grid-cols-3 gap-3"
+                    className="grid grid-cols-2 sm:grid-cols-3 gap-3"
                   >
                     {form.svcMosquito && (
-                      <Field label="Program" id="estimate-mosquitoProgram" className="mb-4">
+                      <Field label="Program" id="estimate-mosquitoProgram" className="mb-4 col-span-2 sm:col-span-1">
                         <SelectV2
                           k="mosquitoProgram"
                           options={[
@@ -8048,8 +8008,8 @@ function EstimateToolViewV2({
                   )}
                   {form.svcMisting && (
                     <div data-testid="misting-inputs" className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                        <Field label="System" id="estimate-mistingTier" className="mb-4">
+                      <div className="grid grid-cols-2 gap-3">
+                        <Field label="System" id="estimate-mistingTier" className="mb-4 col-span-2 sm:col-span-1">
                           <SelectV2
                             k="mistingTier"
                             options={[
@@ -8058,7 +8018,7 @@ function EstimateToolViewV2({
                             ]}
                           />
                         </Field>
-                        <Field label="Refill solution" id="estimate-mistingSolution" className="mb-4">
+                        <Field label="Refill solution" id="estimate-mistingSolution" className="mb-4 col-span-2 sm:col-span-1">
                           <SelectV2
                             k="mistingSolution"
                             options={[
@@ -8191,7 +8151,7 @@ function EstimateToolViewV2({
                   )}
                   {form.svcTermiteBait && (
                     <>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-2 gap-3">
                         <Field label="Footprint sq ft" id="estimate-termiteFootprintSqFt" className="mb-4">
                           <InputV2
                             k="termiteFootprintSqFt"
@@ -8272,7 +8232,7 @@ function EstimateToolViewV2({
                           />
                         </Field>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-2 gap-3">
                         <Field label="Perimeter LF" id="estimate-trenchingPerimeterLF" className="mb-4">
                           <InputV2
                             k="trenchingPerimeterLF"
@@ -8286,7 +8246,7 @@ function EstimateToolViewV2({
                           />
                         </Field>
                       </div>
-                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                      <div className="grid grid-cols-2 gap-3">
                         <Field label="Dirt trench LF" id="estimate-trenchingDirtLF" className="mb-4">
                           <InputV2
                             k="trenchingDirtLF"
@@ -8728,8 +8688,8 @@ function EstimateToolViewV2({
                 </div>
               )}
               <FormSwitch k="svcWasp" label="Bee / Wasp Nest Removal Service" />
-              {form.svcWasp && <div className="ml-7 mb-4 grid grid-cols-1 sm:grid-cols-2 gap-x-3">
-                <Field label="Species" id="estimate-stingSpecies" className="mb-4">
+              {form.svcWasp && <div className="ml-7 mb-4 grid grid-cols-2 gap-x-3">
+                <Field label="Species" id="estimate-stingSpecies" className="mb-4 col-span-2 sm:col-span-1">
                   <SelectV2 k="stingSpecies" options={[
                   { value: "PAPER_WASP", label: "Paper wasps" }, { value: "YJ_AERIAL", label: "Yellow jackets, aerial" },
                   { value: "YJ_GROUND", label: "Yellow jackets, ground" }, { value: "MUD_DAUBER", label: "Mud daubers" },
@@ -8758,11 +8718,7 @@ function EstimateToolViewV2({
                   { value: "GROUND", label: "Ground" }, { value: "MID", label: "Mid-level" }, { value: "HIGH", label: "High" },
                 ]} />
                 </Field>
-                <Field label="Confined space" id="estimate-stingConfined" className="mb-4">
-                  <SelectV2 k="stingConfined" options={[
-                  { value: "NO", label: "No" }, { value: "YES", label: "Yes" },
-                ]} />
-                </Field>
+                <div className="col-span-2"><YesNoSwitch k="stingConfined" label="Confined space" /></div>
               </div>}
               <FormSwitch k="svcBedbug" label="Bed Bug Treatment Service" />
               {form.svcBedbug && (
@@ -8784,7 +8740,7 @@ function EstimateToolViewV2({
                       />
                     </Field>{" "}
                   </div>{" "}
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
                     <Field label="Severity" id="estimate-bedbugSeverity" className="mb-4">
                       <SelectV2
                         k="bedbugSeverity"
@@ -8820,7 +8776,7 @@ function EstimateToolViewV2({
                     </Field>
                   </div>
                   {form.bedbugMethod !== "CHEMICAL" && (
-                    <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 mt-3">
+                    <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 mt-3">
                       <Field label="Equipment" id="estimate-bedbugEquipment" className="mb-4">
                         <SelectV2
                           k="bedbugEquipment"
@@ -8867,8 +8823,8 @@ function EstimateToolViewV2({
               {form.svcTrapOnlyRetainer && (<>
                 <FormSwitch k="svcTrapOnlyRetainer" label="Customer declined exclusion / trap-only monitoring" />
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                    <Field label="Retainer plan" id="estimate-trapOnlyRetainerPlan" className="mb-4">
+                  <div className="grid grid-cols-2 gap-3">
+                    <Field label="Retainer plan" id="estimate-trapOnlyRetainerPlan" className="mb-4 col-span-2 sm:col-span-1">
                       <SelectV2
                         k="trapOnlyRetainerPlan"
                         options={[
@@ -8878,7 +8834,7 @@ function EstimateToolViewV2({
                         ]}
                       />
                     </Field>
-                    <Field label="Billing" id="estimate-trapOnlyRetainerBilling" className="mb-4">
+                    <Field label="Billing" id="estimate-trapOnlyRetainerBilling" className="mb-4 col-span-2 sm:col-span-1">
                       <SelectV2
                         k="trapOnlyRetainerBilling"
                         options={[
@@ -8893,7 +8849,7 @@ function EstimateToolViewV2({
                     <Field label="Extra response callbacks" id="estimate-trapOnlyExtraCallbackCount" className="mb-4">
                       <InputV2 k="trapOnlyExtraCallbackCount" type="number" min="0" />
                     </Field>
-                    <div className="sm:col-span-2">
+                    <div className="col-span-2">
                       <FormSwitch k="trapOnlyAttachedToCompletedTrappingJob" label="Attached to completed trapping job (waive setup)" />
                     </div>
                   </div>
@@ -8928,7 +8884,7 @@ function EstimateToolViewV2({
               {form.svcRodentSanitation && (
                 <div className="ml-7 mb-2 p-3 bg-zinc-50 rounded-xs border-hairline border-zinc-200">
                   {" "}
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                     {" "}
                     <Field label="Tier" id="estimate-sanitationTier" className="mb-4">
                       <SelectV2
@@ -8950,14 +8906,14 @@ function EstimateToolViewV2({
                         ]}
                       />
                     </Field>{" "}
-                    <Field label="Affected sq ft" id="estimate-sanitationArea" className="mb-4">
+                    <Field label="Affected sq ft" id="estimate-sanitationArea" className="mb-4 col-span-2 sm:col-span-1">
                       <InputV2
                         k="sanitationArea"
                         type="number"
                         min="0"
                       />
                     </Field>{" "}
-                    <Field label="Insulation / debris removal (cu ft)" id="estimate-sanitationDebris" className="mb-4">
+                    <Field label="Insulation / debris removal (cu ft)" id="estimate-sanitationDebris" className="mb-4 col-span-2 sm:col-span-1">
                       <InputV2 k="sanitationDebris" type="number" min="0" />
                     </Field>{" "}
                   </div>{" "}
@@ -9000,7 +8956,7 @@ function EstimateToolViewV2({
                     </Field>
                   </div>
                   <p className="text-14 text-zinc-400 font-medium">Bird Boxes</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                  <div className="grid grid-cols-2 sm:grid-cols-3 gap-3">
                     <Field label={`Standard: ${perBox(boxRates, "standard")}`} id="estimate-exclStandardBirdBox" className="mb-4">
                       <InputV2 k="exclStandardBirdBox" type="number" min="0" />
                     </Field>
@@ -9012,7 +8968,7 @@ function EstimateToolViewV2({
                     </Field>
                   </div>
                   <p className="text-14 text-zinc-400 font-medium">Linear Mesh (LF)</p>
-                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                  <div className="grid grid-cols-2 gap-3">
                     <Field label="Soft material: $14/LF" id="estimate-exclMeshSoftLF" className="mb-4">
                       <InputV2 k="exclMeshSoftLF" type="number" min="0" />
                     </Field>
@@ -9020,7 +8976,7 @@ function EstimateToolViewV2({
                       <InputV2 k="exclMeshConcreteLF" type="number" min="0" />
                     </Field>
                   </div>
-                  <OfficeOnly hide={isWalkupScope}><Field label="Waive Inspection ($75)?" id="estimate-exclWaive" className="mb-4"><SelectV2 k="exclWaive" options={[{ value: "NO", label: "No, charge $75 (credits toward treatment)" }, { value: "YES", label: "Yes, booking work" }]} /></Field></OfficeOnly>
+                  <OfficeOnly hide={isWalkupScope}><YesNoSwitch k="exclWaive" label="Waive Inspection ($75)?" states={["Charge $75 (credits toward treatment)", "Booking work"]} /></OfficeOnly>
                 </div>
               )}
               <FormSwitch k="svcRodentGuarantee" label="Rodent Guarantee Service" />
@@ -9139,7 +9095,7 @@ function EstimateToolViewV2({
                     </div>
                   ) : null;
                 })()}
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+              <div className="grid grid-cols-2 gap-2">
                 {" "}
                 <Field label="Type" id="estimate-manualDiscountType" className="mb-4">
                   <SelectV2
@@ -9158,7 +9114,7 @@ function EstimateToolViewV2({
                     min="0"
                   />
                 </Field>{" "}
-                <div className="sm:col-span-2">
+                <div className="col-span-2">
                   {" "}
                   <Field label="Label (shown on estimate)" id="estimate-manualDiscountLabel" className="mb-4">
                     <InputV2
@@ -9166,7 +9122,7 @@ function EstimateToolViewV2({
                     />
                   </Field>{" "}
                 </div>{" "}
-                <div className="sm:col-span-2">
+                <div className="col-span-2">
                   {" "}
                   <Field label="Internal reason" id="estimate-manualDiscountInternalReason" className="mb-4">
                     <InputV2
