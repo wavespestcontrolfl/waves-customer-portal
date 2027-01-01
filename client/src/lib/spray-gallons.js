@@ -8,7 +8,7 @@ import { houseMixKey } from './fast-complete-dosage';
 import { convertAmount, gallonsDose, gallonsOf } from './lawn-weed-gallons';
 import { PER_GALLON } from './pest-tanks';
 import { visitGallonRate } from './visit-rates';
-import { testedBandRate } from './protocol-completion-defaults';
+import { cardRateOf } from './protocol-completion-defaults';
 import { SPRAYERS } from './protocol-mix-amounts';
 import { isPerBasisUnit, isPerGallonUnit, prefillRateCeiling, resolveRatePrefill } from './product-rate-prefill';
 
@@ -29,7 +29,7 @@ export function pestBandNote(rows, ctx) {
  */
 export function mixRateFor(product, ctx) {
   const { cardDefaults, houseMix } = ctx;
-  const card = testedBandRate(bandOf(ctx), product) || cardDefaults?.cardRates?.find((rate) => String(rate.id) === String(product.id));
+  const card = cardRateOf(cardDefaults?.cardRates, bandOf(ctx), product);
   if (card) return card.cardStartRate;
   return houseMix || cardDefaults?.programKey === 'pest' ? PER_GALLON[houseMixKey(product.name)] : undefined;
 }
