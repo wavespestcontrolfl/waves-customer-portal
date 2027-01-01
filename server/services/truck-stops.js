@@ -15,15 +15,15 @@ const gasStations = require('./gas-stations');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString, dateOnlyWeekday, addDateOnlyDays, formatDateOnly } = require('../utils/date-only');
 
-// The two branches the company uses (owner 2026-12-24), with siteone.com's own address. Both open Monday to Friday, 7 to 4; their
+// The two branches the company uses (owner 2026-12-24), with siteone.com's own address and its lot on the county's map. Both open Monday to Friday, 7 to 4; their
 // Saturday hours are seasonal and off now (owner 2026-12-24). Minutes of the day, by weekday from Sunday.
 const HOURS = [null, ...Array(5).fill([7 * 60, 16 * 60]), null];
 // Closed on the six big holidays too (owner 2026-12-30: skip "weekends and holidays"), and on the weekday beside one that falls on a weekend.
 const HOLIDAYS = new Set(['new_years_day', 'memorial_day', 'independence_day', 'labor_day', 'thanksgiving', 'christmas']);
 const BESIDE = { 1: -1, 5: 1 }; // Monday for a Sunday's, Friday for a Saturday's
 const SITEONE = {
-  238: { name: 'Lakewood Ranch', address: '5115 Lena Rd, Bradenton, FL 34211' },
-  9: { name: 'Sarasota', address: '6055 Clark Center Ave, Sarasota, FL 34238' },
+  238: { name: 'Lakewood Ranch', address: '5115 Lena Rd, Bradenton, FL 34211', pin: { lat: 27.4492041, lng: -82.4552068 } },
+  9: { name: 'Sarasota', address: '6055 Clark Center Ave, Sarasota, FL 34238', pin: { lat: 27.2663203, lng: -82.4754249 } },
 };
 const usualBranch = () => process.env.SITEONE_APPROVED_STORE_ID || '238';
 
@@ -221,4 +221,4 @@ async function addedStops({ technicianId = null, date, ahead = false, now = new 
 const LAST_DAY = 14;
 const canPlan = (date, now = new Date()) => date >= etDateString(now) && dateOnlyString(date) <= etDateString(addETDays(now, LAST_DAY));
 
-module.exports = { siteOneStop, branchIn, storeHours, shortDay, lockStore, gasFor, addStop, endStops, refitStops, addedStops, stopAhead, canPlan };
+module.exports = { SITEONE, siteOneStop, branchIn, storeHours, shortDay, lockStore, gasFor, addStop, endStops, refitStops, addedStops, stopAhead, canPlan };

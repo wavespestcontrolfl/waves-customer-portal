@@ -29,6 +29,7 @@ const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
 const { syncedAdSpend } = require('./lead-attribution');
+const { siteOneLine } = require('./siteone-runs');
 const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
@@ -139,14 +140,14 @@ async function uncostedByRecord(db, rows) {
     .map((use) => ({ product_id: use.product_id, qty: use.quantity_applied, unit: use.quantity_unit, line: 0 }))]));
 }
 
-/** Today's cost card of every technician in the visits, or the owner's card for one who has none. No cards, so no Yours column, while job costing has them switched off. */
-async function cardsByTechnician(db, technicianIds, today) {
-  if (!featureGates.techCostRatesLive()) return new Map();
-  const { resolveOwnerTechnician } = require('./ops-buyer-metrics');
-  const owner = await resolveOwnerTechnician(db);
-  const fallback = owner.id ? await loadVisitRates(db, owner.id, today) : null;
-  const cards = new Map();
-  for (const id of technicianIds) cards.set(id, (id && await loadVisitRates(db, id, today)) || fallback);
+/** Today's cost card of every technician in the visits, or the owner's card for one who has none. No cards, so no Yours column, while job costing has them switched off. `cards`: the ones this request already read. */
+async function cardsByTechnician(db, technicianIds, today, cards = new Map()) {
+  if (!featureGates.techCostRatesLive()) return cards;
+  if (!cards.has('owner')) {
+    const owner = await require('./ops-buyer-metrics').resolveOwnerTechnician(db);
+    cards.set('owner', owner.id ? await loadVisitRates(db, owner.id, today) : null);
+  }
+  for (const id of technicianIds) if (!cards.has(id)) cards.set(id, (id && await loadVisitRates(db, id, today)) || cards.get('owner'));
   return cards;
 }
 
@@ -415,13 +416,13 @@ async function pricedVisits(db, from, to) {
     cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
     plans: await plansOf(db, rows),
   };
-  return { buyerRate, visits: rows.map((row) => priceVisit(row, context)) };
+  return { buyerRate, cards: context.cards, visits: rows.map((row) => priceVisit(row, context)) };
 }
 
 async function readMargins(db, months, now) {
   const list = monthsBetween(now, months);
   const [from, to] = [`${list[0]}-01`, etDateString(now)];
-  const { buyerRate, visits } = await pricedVisits(db, from, to);
+  const { buyerRate, cards, visits } = await pricedVisits(db, from, to);
   const catalog = await catalogOf(db, visits, now);
   const rowOf = (key, name) => {
     const own = visits.filter((visit) => visit.key === key);
@@ -446,6 +447,8 @@ async function readMargins(db, months, now) {
     total,
     office: await officeLine(db, visits, from, buyerRate),
     ads: await adLines(db, from, to),
+    // Yesterday is the last day whose trips are linked.
+    siteOne: await siteOneLine(db, { from, to: etDateString(addETDays(now, -1)), days: visits.map((visit) => visit.day), buyerRate, cardCents, cardsOf: (ids) => cardsByTechnician(db, ids, to, cards) }),
     leftOut: Number((await visitsLeftOut(db, from, etDateString(addETDays(now, -1))).count('* as n').first()).n), // today's costs can still come
     reconciled: await addsUp(db, { from, to, total, shown: [...services, ...free] }),
   };

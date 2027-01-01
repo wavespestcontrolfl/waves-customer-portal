@@ -162,6 +162,37 @@ function Ads({ ads, billed }) {
   );
 }
 
+/** How many stops a month had, and what its GPS does not show. */
+function stopFacts({ stops, untimed, noGps }) {
+  if (stops == null) return "No GPS";
+  return [plural(stops, "stop"), untimed > 0 && `${untimed} without a time`, noGps > 0 && `${plural(noGps, "work day")} without GPS`].filter(Boolean).join(", ");
+}
+
+/** The van's trips to SiteOne. They stay off the services. */
+function StoreRuns({ siteOne }) {
+  const [open, setOpen] = useState(false);
+  const { stops, months, minutes, miles, yours, buyer, known } = siteOne;
+  if (!months.length) return null;
+  const blind = months.filter((month) => month.stops == null).length;
+  const both = (from, part = "cost") => ({ yours: from.yours && money(from.yours[part]), buyer: from.buyer && money(from.buyer[part]) });
+  const facts = known ? <><span className="block">{plural(stops, "stop")}</span>{blind > 0 && <span className="block">{plural(blind, "month")} without GPS</span>}</> : "No GPS";
+  return (
+    <Card role="group" aria-label="Store runs" className="max-w-[720px] overflow-hidden">
+      <Heads>Store runs</Heads>
+      <PricingRow name="SiteOne" facts={facts} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={known ? siteOne : {}} />}>
+        <div className="space-y-4 pb-4">
+          {known && <div>
+            <CostLine name="Labor" from={`${hours(minutes)} at the store`} {...both(siteOne, "labor")} />
+            <CostLine name="Driving" from={plural(miles, "mile")} {...both(siteOne, "drive")} />
+            <CostLine name="Van" from="Van cost card" yours={yours && money(yours.van)} buyer={buyer && "In labor"} />
+          </div>}
+          <div>{months.map((month) => <CostLine key={month.month} name={longMonth(`${month.month}-01`)} from={stopFacts(month)} {...both(month)} />)}</div>
+        </div>
+      </PricingRow>
+    </Card>
+  );
+}
+
 function FreeVisits({ rows, driveMinutes }) {
   return (
     <Card role="group" aria-label="Cost of free visits" className="max-w-[720px] overflow-hidden">
@@ -183,6 +214,7 @@ function Margins({ value, old }) {
       </ChartSlides>
       <PlannedMargins services={value.planned} target={value.targetPct} />
       <Ads ads={value.ads} billed={value.total.billed} />
+      <StoreRuns siteOne={value.siteOne} />
       <FreeVisits rows={value.free} driveMinutes={value.plannedDriveMinutes} />
     </div>
   );
