@@ -189,15 +189,14 @@ postgres('the suggested reply waits for the customer to finish', () => {
 
 test('the send checks read every text a joined draft answers', async () => {
   const amounts = jest.spyOn(require('../services/sms-amount-recheck'), 'outgoingAmountsStale').mockResolvedValue({ stale: true, reason: 'stop here' });
-  const sms = { body: 'I already paid. Can you come Friday?' };
+  const all = 'I already paid. Can you come Friday?';
   const last = 'Can you come Friday?';
-  const readBy = async (joined) => {
+  const readBy = async (input_snapshot) => {
     await agentDecisionSendBlockReason({
-      decision: { customer_id: 'c1', prompt_version: 'house_voice_v12', inbound_message: last, suggested_message: 'Yes.', input_snapshot: { sms: { ...sms, ...joined } } },
-      outgoingBody: 'Yes.',
+      decision: { customer_id: 'c1', prompt_version: 'house_voice_v12', inbound_message: last, suggested_message: 'Yes.', input_snapshot }, outgoingBody: 'Yes.',
     });
     return amounts.mock.calls.at(-1)[0].inboundMessage;
   };
-  await expect(readBy({ joined_sms_log_ids: ['a'] })).resolves.toBe(sms.body);
-  await expect(readBy({})).resolves.toBe(last);
+  await expect(readBy({ sms: { body: all } })).resolves.toBe(all);
+  await expect(readBy({ sms: {} })).resolves.toBe(last); // a card saved without the words
 });

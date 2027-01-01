@@ -32,16 +32,13 @@ function bodyIsStaffEdited(storedDraft, outgoingBody) {
 
 // The customer's own inbound wording for this decision - what scopes the
 // payment-status detector and names the invoice a Zelle offer is about.
-// `decision.inbound_message` is the linked
-// sms_log row's body (verifyAgentDecisionForSend's own select, joined at
-// query time); input_snapshot's `sms.body` is the same text stashed at
-// draft time and covers a decision the caller selected without that join.
-// A draft that answers several texts at once (sms-settled-texts.js) is linked to the last one: its words are the snapshot's.
+// input_snapshot's `sms.body` is the text the draft was written for: every customer text it answers, which can be several sent
+// in a row (sms-settled-texts.js). `decision.inbound_message` is only the linked sms_log row, the last of them: it covers a
+// decision saved with no such snapshot.
 function resolveInboundMessage(decision) {
-  const sms = parseInputSnapshot(decision?.input_snapshot)?.sms;
-  if (!sms?.joined_sms_log_ids?.length && typeof decision?.inbound_message === 'string' && decision.inbound_message) return decision.inbound_message;
-  const fromSnapshot = sms?.body;
-  return typeof fromSnapshot === 'string' ? fromSnapshot : null;
+  const answered = parseInputSnapshot(decision?.input_snapshot)?.sms?.body;
+  if (typeof answered === 'string' && answered) return answered;
+  return typeof decision?.inbound_message === 'string' ? decision.inbound_message : null;
 }
 
 // OPEN TIMES: a draft that offered appointment times persists the exact
