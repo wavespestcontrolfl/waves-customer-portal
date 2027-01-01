@@ -12,7 +12,6 @@ const { isInServiceAreaBox } = require('./service-area');
 const { isClosedHoliday } = require('./scheduling/holidays');
 const { STOP_MINUTES, stopError, minuteOf, loadRouteDay, bestSlot } = require('./truck-stop-plan');
 const gasStations = require('./gas-stations');
-const { DEAD_VEHICLE_STATUSES } = require('./truck-kit');
 const { etDateString, addETDays } = require('../utils/datetime-et');
 const { dateOnlyString, dateOnlyWeekday, addDateOnlyDays, formatDateOnly } = require('../utils/date-only');
 
@@ -84,6 +83,8 @@ const forgetOldPins = (conn, now) => conn('calendar_reminders').where({ stop_key
 
 // The size the truck's own record holds (Equipment, specs).
 async function tankSize(technicianId, conn) {
+  // Loaded here: payments load this file through the alerts, and the truck check brings photo storage with it.
+  const { DEAD_VEHICLE_STATUSES } = require('./truck-kit');
   const truck = await conn('equipment').where({ category: 'vehicle', assigned_to: technicianId }).whereNotIn('status', DEAD_VEHICLE_STATUSES).orderBy('name').first('specs');
   return Number(truck?.specs?.gas_tank_gal);
 }
