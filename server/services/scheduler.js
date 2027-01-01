@@ -10308,28 +10308,6 @@ function initScheduledJobs() {
   }, { timezone: 'America/New_York' });
 
   // =========================================================================
-  // DAILY 6:40PM — Stale-visit sweep (past-dated open appointments)
-  // =========================================================================
-  // Runs after the 6PM missed-appointment check on purpose: that check only
-  // covers a yesterday→today window of pending/confirmed rows, so anything
-  // older accumulates silently (250 open past-dated rows in the July 2026
-  // audit). Detection only — one deduped admin bell, never a row mutation.
-  // Gated (GATE_STALE_VISIT_SWEEP) and cross-replica serialized inside the
-  // sweep itself, like the WDO attention sweep.
-  cron.schedule('40 18 * * *', async () => {
-    logger.info('Running: stale-visit sweep');
-    try {
-      const { runStaleVisitSweep } = require('./stale-visit-sweep');
-      const result = await runStaleVisitSweep();
-      if (result?.rang) {
-        logger.info(`Stale-visit sweep rang: ${result.items} open past-dated visit(s)`);
-      }
-    } catch (err) {
-      logger.error(`Stale-visit sweep failed: ${err.message}`);
-    }
-  }, { timezone: 'America/New_York' });
-
-  // =========================================================================
   // DAILY 4:23AM — IB retention. Threads use IB_THREAD_RETENTION_DAYS
   // (default 365); tasks use their stored 30-day expiry. The sweep runs with
   // either write gate off so pre-existing conversation data still ages out.

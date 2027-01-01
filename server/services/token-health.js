@@ -12,6 +12,9 @@ const MODELS = require('../config/models');
 const { TYPESAFE_SYSTEMONE_API, TYPESAFE_PINNED_MODEL_RE, WORKERS_AI_ACCOUNTS_API, workersAiDecisionModel } = require('./llm/call');
 
 const { etDateString } = require('../utils/datetime-et');
+const { ADMIN_INTEGRATIONS } = require('../config/integration-registry');
+const { listWords, fitAction } = require('./admin-alert-names');
+const { MAX_WHY_CHARS } = require('./admin-alert-compose');
 const { OPS_PLATFORMS, checkOpsPlatform, checkAllOps, workingUntil } = require('./token-health-ops');
 
 const GBP_LOCATION_KEYS = ['LWR', 'PARRISH', 'SARASOTA', 'VENICE'];
@@ -28,6 +31,7 @@ const OWNER_ALERT_KEY = 'owner-alert:credential-check';
 const EXPIRING = 'expiring-soon';
 // What the owner hears about: a key that stopped working, and one about to.
 const isFailure = (r) => ['expired', 'error', EXPIRING].includes(r.status);
+const platformName = (platform) => ADMIN_INTEGRATIONS.find((entry) => entry.health?.key === platform)?.name.replace(/ \(.*\)$/, '') || platform.replace(/_/g, ' ');
 const tokenAlertKey = (platform) => `token_alert:${platform}`;
 
 // Every platform checkAll() maintains. Rows outside this set are deprecated
@@ -1019,16 +1023,14 @@ async function recheckErrors(results, delayMs) {
   return settled;
 }
 
-// The bell rows, one per failing platform (dedupe key token_alert:<platform>), through the alert episodes
-// helper (admin-alert-episodes.js). Before, every failing morning wrote a new row and no row ever closed: a
-// LinkedIn token rang 80 mornings in a row, and a one-time provider error stayed open after the next check
-// passed. Now a failure that stands keeps its one row (new text rewrites it and rings again), a platform whose
-// check passes closes its row, and a failure that comes back after a pass rings again. ALERT_EPISODES off (the
-// close and reopen kill switch every episodes caller reads) is the write as it was, with no close.
-const PASSED_RESOLUTION = 'Cleared: the credential check passed';
+// Claude's row for a platform whose check broke (dedupe key token_alert:<platform>), through the alert episodes helper
+// (admin-alert-episodes.js): one standing row, closed when the platform passes, rung again when it breaks again. An
+// expired or expiring key gets none: only a person can renew it, and the owner's row names it (owner 2027-01-01,
+// "one alert per problem"). ALERT_EPISODES off is a plain write with no close.
+const PASSED_RESOLUTION = 'Cleared: the check passed, or the key is on the owner\'s list to renew';
 
 async function settleTokenAlerts(results) {
-  const failures = results.filter(isFailure);
+  const failures = results.filter((r) => r.status === 'error');
   const live = require('../config/feature-gates').alertEpisodesLive();
   if (!failures.length && !live) return;
   try {
@@ -1046,7 +1048,7 @@ async function settleTokenAlerts(results) {
       const row = await episodes.raiseAdminAlertWithReopen('token_alert', title(f), body(f), { ...opts, dedupeKey: tokenAlertKey(f.platform), refreshOnDedupe: true });
       if (row?.id) keyed.push(f.platform);
     }
-    const passed = results.filter((r) => r.status === 'healthy').map((r) => r.platform);
+    const passed = results.filter((r) => ['healthy', 'expired', EXPIRING].includes(r.status)).map((r) => r.platform);
     const closed = (Number(await episodes.closeAdminAlertKeys(db, passed.map(tokenAlertKey), 'credential_check_passed', { resolution: PASSED_RESOLUTION })) || 0)
       + await closeUnkeyedRows(episodes, passed, 'credential_check_passed', PASSED_RESOLUTION)
       + await closeUnkeyedRows(episodes, keyed, 'credential_alert_keyed', 'Replaced by the one standing alert row of this platform');
@@ -1067,6 +1069,24 @@ async function closeUnkeyedRows(episodes, platforms, reason, resolution) {
   const ids = rows.filter((r) => platforms.some((platform) => String(r.title).startsWith(`${platform} credential `))).map((r) => r.id);
   if (!ids.length) return 0;
   return Number(await episodes.closeAdminAlertIds(db, ids, reason, { resolution })) || 0;
+}
+
+// What the owner's row says: which key to renew, by the service's own name ("renew the Mercury key").
+const namesOf = (results, statuses) => results.filter((r) => statuses.includes(r.status)).map((r) => platformName(r.platform));
+function credentialWords(failures) {
+  // One sentence whatever the mix: the alert rule refuses a second one. Too long with names: counts, so no group is cut off.
+  const groups = [[['expired'], 'refused our key'], [['error'], 'did not pass the 7 AM check'], [[EXPIRING], 'will need a new key soon']]
+    .map(([statuses, how]) => [namesOf(failures, statuses), how]).filter(([who]) => who.length);
+  const sentence = (say) => `${groups.map(([who, how]) => `${say(who)} ${how}`).join('; ')}.`;
+  const named = sentence((who) => listWords(who.slice(0, 3), who.length - 3));
+  const why = named.length <= MAX_WHY_CHARS ? named : sentence((who) => who.length);
+  const renew = namesOf(failures, ['expired', EXPIRING]);
+  const names = renew.length ? renew : namesOf(failures, ['error']);
+  const many = (one, more) => (names.length === 1 ? [(who) => one(who)] : [() => more(names.length)]);
+  const words = renew.length
+    ? many((who) => `renew the ${who} key`, (n) => `renew ${n} service keys`)
+    : many((who) => `check why ${who} failed`, (n) => `check why ${n} services failed`);
+  return { action: fitAction('System', names[0], words), why };
 }
 
 // ── Public API ──
@@ -1172,17 +1192,10 @@ const TokenHealthService = {
       await require('./ops-digest-fall-off').retireIfClean(OWNER_ALERT_KEY);
       return { failures: 0, total: results.length };
     }
-    const soon = failures.filter((r) => r.status === EXPIRING).length;
-    const failed = failures.length - soon;
-    const why = [
-      failed && `${failed} credential${failed === 1 ? '' : 's'} failed the 7 AM check.`,
-      soon && `${soon} credential${soon === 1 ? ' expires' : 's expire'} soon.`,
-    ].filter(Boolean).join(' ');
     const msg = `Token Alert: ${failures.length} credential(s) need attention:\n` +
       failures.map(f => `- ${f.platform}: ${f.status} — ${f.lastError || 'check dashboard'}`).join('\n');
     await require('./owner-alerts').recordOwnerAlert('credential-check', {
-      action: failed ? 'renew an expired credential' : 'renew a credential that expires soon',
-      why,
+      ...credentialWords(failures),
       subject: { type: 'check', id: 'credential-check' },
       text: msg,
       link: '/admin/settings?tab=integrations',

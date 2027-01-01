@@ -3503,10 +3503,6 @@ const gates = {
   // Call-time reader is cardDetailsSyncLive() below (dark in prod and dev; test-open unless 'false').
   cardDetailsSync: isTest ? process.env.GATE_CARD_DETAILS_SYNC !== 'false' : process.env.GATE_CARD_DETAILS_SYNC === 'true',
 
-  // Stale-visit sweep — nightly admin bell for past-dated appointments still
-  // sitting in an open status (pending/confirmed/en_route/on_site).
-  // Detection-only: never mutates the rows, no customer contact.
-  staleVisitSweep: isProd ? process.env.GATE_STALE_VISIT_SWEEP === 'true' : true,
   // "Visit not closed out" Action Queue cards (owner 2026-10-03): the 6 PM
   // missed-appointment check logs every visit still open at that hour; with
   // this on, each one also raises a dispatch card where a person rebooks it,
