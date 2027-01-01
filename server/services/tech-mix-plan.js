@@ -7,7 +7,7 @@
  *   4-gal FlowZone backpack, and 1-gal B&G sprayer.
  * - Tree & Shrub plan visits never use a 110-gal tank (2026-12-26): FlowZone #2 or #3, or the B&G.
  * - Termite pre-treats go out of Tank #2 with the Udor (2026-12-27), by the label's volume and not a rate per 1,000 sq ft.
- * - 65-gal tank is fresh water only (eye-flush / rinse, NEVER chemical mix).
+ * - The 50-gal tank (on file as 65 until 2027-01-01) is fresh water only (eye-flush / rinse, NEVER chemical mix).
  * - Pro-Trade 2-gal handheld sprayer is retired.
  * - All mix-safety alerts are warning-only and never block finishing a visit.
  * - No forced morning water-test / calibration prompts.
