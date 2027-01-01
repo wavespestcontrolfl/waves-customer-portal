@@ -1054,6 +1054,8 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 /* The bait station map in a visit (FastCompleteStationMap.jsx). The full form's map tool sizes its
    buttons and its own card inline for a desk; here the buttons are finger-sized and the visit's card is the card. */
 .tech-station-map, .tech-station-map-question { display: grid; gap: 12px; min-width: 0; }
+.tech-service-pages { overflow-x: clip; scroll-margin-top: 0; }
+.tech-service-page-names { position: sticky; top: -16px; z-index: 3; margin: 0 -18px 12px; background: var(--tech-page); }
 .tech-station-map--page:not(:last-child) { margin-bottom: 12px; }
 .tech-station-map--page > div:first-child > div:first-child { display: none !important; }
 .tech-station-map--page svg[data-in-use="false"] { touch-action: pan-y !important; }
@@ -1139,3 +1141,11 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-product-tabs .tech-tank-surfactant { margin: 12px 0 0; font-size: 16px; }
 .tech-order-notice { position: fixed; inset: auto 16px calc(152px + env(safe-area-inset-bottom, 0px)); z-index: 1002; display: flex; align-items: center; justify-content: space-between; gap: 12px; max-width: 420px; min-height: 56px; margin: 0 auto; padding: 4px 4px 4px 16px; border: 1px solid var(--tech-border-strong); border-radius: 14px; background: var(--tech-card); box-shadow: 0 8px 28px rgba(0, 0, 0, .24); color: var(--tech-text); font-size: 16px; font-weight: 600; }
 .tech-order-notice-error { color: var(--tech-error-text); font-weight: 400; }
+
+/* A map that is always on the page: its zoom buttons sit under the picture, so they never cover a pin. */
+.tech-station-map--page .station-zoom { position: static !important; flex-direction: row !important; padding: 8px 0 0; }
+.tech-station-map--page .station-zoom-level { display: none; }
+.tech-station-map--page div:has(> .station-zoom) { border: 0 !important; background: transparent !important; }
+.tech-station-map--page .station-zoom button { border: 1px solid var(--tech-border-strong) !important; background: var(--tech-card) !important; color: var(--tech-text) !important; }
+/* The full form's tool draws its own buttons: on the Complete sheet, adding one is the yellow button every other screen has. */
+.tech-station-map .station-add:not(:disabled) { border: 1px solid var(--waves-gold-border, #e0bd00) !important; border-radius: 10px !important; background: var(--waves-gold, #ffd700) !important; color: var(--waves-gold-ink, #04395e) !important; }

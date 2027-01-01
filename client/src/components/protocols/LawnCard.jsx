@@ -54,7 +54,7 @@ const NO_RATE = "Check the label rate for this pest";
 
 // The rates one product has on this card, one per use. Every use the same: the product has one strength here.
 function hasOneRate(name, { spots, whole }) {
-  const rates = [...spots.flatMap(({ uses }) => uses).filter(({ product, held }) => product === name && !held), ...whole.filter((row) => row.name === name)].map(({ rate }) => rate);
+  const rates = [...spots.flatMap(({ uses }) => uses).filter(({ product, held, mound }) => product === name && !held && !mound), ...whole.filter((row) => row.name === name)].map(({ rate }) => rate);
   const known = new Set(rates.map((rate) => rate && [rate.low, rate.high, rate.unit].join()));
   return rates.length < 2 || (known.size === 1 && !known.has(null));
 }
@@ -108,7 +108,7 @@ function wholeRows(whole, products, visitId) {
 }
 const Whole = ({ rows }) => rows.map(({ name, picture, note, value }) => <Product key={name} url={picture} name={name} note={note} value={value} />);
 
-const SPOT_GEAR = ["weed_backpack", "bg_sprayer", "hand_spreader"];
+const SPOT_GEAR = ["weed_backpack", "bg_sprayer"];
 function Bring({ ways, rows, weeds, gear, pictures, chinch, layer }) {
   const [opens, page] = useEquipmentSteps(Object.fromEntries(Object.entries(gear).map(([key, { steps }]) => [key, steps])), layer);
   const piece = (key, more) => gear[key] && <Item url={gear[key].photo} name={gear[key].name} onOpen={opens(key, gear[key].name)} {...more} />;
@@ -124,7 +124,6 @@ function Bring({ ways, rows, weeds, gear, pictures, chinch, layer }) {
     {SPOT_GEAR.some((key) => gear[key]) && <RowCard title="Spots">
       {piece("weed_backpack", { name: "FlowZone #1", note: "Weeds only" })}
       {piece("bg_sprayer", { note: "Every other spot" })}
-      {piece("hand_spreader", { note: "Mole cricket bait" })}
       {piece("flowzone_battery", { note: "Charged" })}
     </RowCard>}
     <RowCard title="Safety">
@@ -242,8 +241,9 @@ function Weeds({ weeds, rateFor }) {
   </>;
 }
 
-// A granule goes by the area it is spread on, a spray by one fill of the B&G and what that covers.
-function useAmount({ rate, held, product }, see, rateFor) {
+// A granule goes by the area it is spread on, a spray by one fill of the B&G and what that covers, a drench by the mound.
+function useAmount({ rate, mound, held, product }, see, rateFor) {
+  if (mound) return { title: `${mound.gal} gal, 1 mound`, value: `${mound.flOz} fl oz` };
   const own = !held && rateFor(product, rate, see);
   if (!own?.low) return { title: "Use", note: own?.note };
   if (/^lb/.test(own.unit)) return { title: "Spread", value: `${pounds(own.low)} per 1,000 sq ft`, note: [`${pounds(own.low / 2)} for 500 sq ft`, own.note].filter(Boolean).join(". ") };
@@ -267,12 +267,12 @@ function Spots({ weeds, spots, seen, open, go, onOpen, rateFor }) {
     const spot = spots.find(({ see }) => see === open);
     return <>
       <h2 className="m-0 text-18 font-medium text-zinc-900">{open}</h2>
-      {spot ? spot.uses.map((use) => <SpotUse key={use.product} use={use} see={open} rateFor={rateFor} />) : <Weeds weeds={weeds} rateFor={rateFor} />}
+      {spot ? spot.uses.map((use) => <SpotUse key={`${use.product} ${use.when}`} use={use} see={open} rateFor={rateFor} />) : <Weeds weeds={weeds} rateFor={rateFor} />}
       <Button variant="ghost" density="touch" className="w-full" onClick={() => onOpen(null)}>Back</Button>
     </>;
   }
   const all = [weeds && { see: "Weeds", picture: weeds.mix[0].picture, note: weeds.alone ? "Celsius alone" : "Celsius mix" },
-    ...spots.map(({ see, note, uses }) => ({ see, picture: uses[0].picture, note: [note, uses.map(({ product }) => staffProductName(product).first).join(", ")].filter(Boolean).join(". ") }))].filter(Boolean);
+    ...spots.map(({ see, note, uses }) => ({ see, picture: uses[0].picture, note: [note, [...new Set(uses.map(({ product }) => staffProductName(product).first))].join(", ")].filter(Boolean).join(". ") }))].filter(Boolean);
   const row = ({ see, picture, note }) => <Item key={see} url={picture} name={see} note={[seen[see], note].filter(Boolean).join(". ")} onOpen={() => onOpen(see)} />;
   const known = all.filter(({ see }) => seen[see]);
   return <>

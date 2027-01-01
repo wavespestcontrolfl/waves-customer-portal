@@ -15,4 +15,5 @@
 .lawn-photo-menus { display: grid; gap: 8px; padding: 12px; }
 .lawn-photo-menus > label { flex-direction: row; align-items: center; justify-content: space-between; gap: 12px; }
 .lawn-photo-menus .ui-control { flex: 0 1 172px; width: 172px; }
-@media (min-width: 768px) { .lawn-shot-slide, .lawn-shot-slide:only-child { flex: 1 1 0; } }
+/* Side by side where they fit; in a narrow pop-up they keep room for their words and slide. */
+@media (min-width: 768px) { .lawn-shot-slide, .lawn-shot-slide:only-child { flex: 1 0 220px; } }

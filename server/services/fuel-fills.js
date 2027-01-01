@@ -19,6 +19,7 @@
  *                 the level fell FILL_PERCENT more than the trip burned); or with a trip whose gallons are not on file and could hide a fill
  *               - after its last reading, parked or not, until the next one
  *               - always, for a truck with trips and no reading at all
+ *               - always, for a truck with no tank size on its record (Equipment, specs)
  *             Such a charge is never given to a fill for certain, but for the one that shows in that same gap of that same truck when nothing
  *             else fits either. It waits while a next reading can still show the fill, and is unknown otherwise. A truck marked retired, sold
  *             or lost takes no gas after its last trip
@@ -31,7 +32,6 @@ const { fuelCharges } = require('./vehicle-mileage');
 const { distanceMeters } = require('./gps-arrival-detector');
 const { addETDays, etDateString, parseETDateTime } = require('../utils/datetime-et');
 
-const TANK_GALLONS = 25; // the Transit (owner 2027-01-01). The gas card reads each truck's own size from its record.
 const FILL_PERCENT = 15;
 const POST_DAYS = 5;
 const MIN_PRICE = 2;
@@ -43,7 +43,6 @@ const GONE = ['retired', 'sold', 'lost'];
 const [FIRST_DAY, LAST_DAY] = ['0000-01-01', '9999-12-31'];
 
 const round = (value, places = 2) => Math.round(value * 10 ** places) / 10 ** places;
-const leastFill = (FILL_PERCENT / 100) * TANK_GALLONS;
 const shift = (day, days) => etDateString(addETDays(parseETDateTime(`${day}T12:00`), days));
 
 const readings = (conn) => conn('vehicle_fuel_readings as r')
@@ -53,12 +52,13 @@ const readings = (conn) => conn('vehicle_fuel_readings as r')
     m.start_lat::float AS start_lat, m.start_lng::float AS start_lng, m.end_lat::float AS end_lat, m.end_lng::float AS end_lng`));
 
 /**
- * Each vehicle with a trip since the gauge was kept: its last day, the days with a trip that has no gauge reading, and whether it is gone. The log
+ * Each vehicle with a trip since the gauge was kept: its last day, the tank size of its newest truck, the days with a trip that has no gauge reading, and whether it is gone. The log
  * does not hold when a trip ended, so the day is as close as it gets.
  */
 const loggedTrucks = (conn, since) => conn('mileage_log as m').leftJoin('equipment as e', 'e.id', 'm.equipment_id')
   .where('m.trip_date', '>=', since).whereNotNull('m.vehicle_id').groupBy('m.vehicle_id')
   .select('m.vehicle_id', conn.raw(`MAX(m.trip_date)::text AS last_day, (ARRAY_AGG(e.status ORDER BY m.trip_date DESC, m.created_at DESC))[1] = ANY(?) AS gone,
+    (ARRAY_AGG(CASE WHEN jsonb_typeof(e.specs->'gas_tank_gal') = 'number' THEN (e.specs->>'gas_tank_gal')::float END ORDER BY m.trip_date DESC, m.created_at DESC) FILTER (WHERE e.id IS NOT NULL))[1] AS tank,
     COALESCE(ARRAY_AGG(DISTINCT m.trip_date::text) FILTER (WHERE NOT EXISTS (SELECT 1 FROM vehicle_fuel_readings r WHERE r.bouncie_trip_id = m.bouncie_trip_id AND r.vehicle_imei = m.vehicle_id)), '{}') AS missed`, [GONE]));
 
 /** Where the truck stood between two trips, or null when the second did not begin where the first ended. No GPS signal reads as 0, 0. */
@@ -69,8 +69,9 @@ function placeBetween(before, after) {
 }
 
 /** What two trip ends of one vehicle in a row tell: the fill between them, and the gap when one may not show. `missed` is the days it has a trip with no reading. Pure. */
-function between(before, after, missed) {
-  const gallons = ((after.percent - before.percent) / 100) * TANK_GALLONS + (after.burned || 0);
+function between(before, after, { missed, tank }) {
+  const leastFill = (FILL_PERCENT / 100) * tank;
+  const gallons = ((after.percent - before.percent) / 100) * tank + (after.burned || 0);
   const [day, lastDay] = [before, after].map((row) => etDateString(row.trip_ended_at));
   const paidBy = shift(lastDay, POST_DAYS);
   const unlogged = gallons <= -leastFill || missed.some((one) => one >= day && one <= lastDay);
@@ -79,19 +80,19 @@ function between(before, after, missed) {
   const gap = { from: day, to: paidBy, status: 'unknown' };
   if (gallons < leastFill) return { gap: !place || (atLeast && gallons + after.miles / MIN_MPG >= leastFill) ? gap : null };
   const fill = {
-    id: after.id, vehicle: after.vehicle_name || before.vehicle_name || null, place, gallons: round(gallons, 1), atLeast,
+    id: after.id, vehicle: after.vehicle_name || before.vehicle_name || null, place, gallons: round(gallons, 1), tankGallons: tank, atLeast,
     percentBefore: before.percent, percentAfter: after.percent, filledAfter: before.trip_ended_at, filledBefore: after.trip_ended_at, day, lastDay, paidBy,
   };
   return { fill, gap: atLeast ? { ...gap, fill: fill.id } : null };
 }
 
 /** One truck: the fills its gauge shows, and the days a charge can be for one it does not. Pure. */
-function tankOf(rows, { missed = [], gone = false, last_day: lastTrip = FIRST_DAY } = {}) {
+function tankOf(rows, { missed = [], gone = false, tank, last_day: lastTrip = FIRST_DAY } = {}) {
   const days = rows.map((row) => etDateString(row.trip_ended_at));
   const lastDay = [...days, lastTrip].sort().at(-1);
   const until = gone ? shift(lastDay, POST_DAYS) : LAST_DAY;
-  if (!rows.length) return { fills: [], unseen: [{ from: FIRST_DAY, to: until, status: 'unknown' }] };
-  const steps = rows.slice(1).map((row, i) => between(rows[i], row, missed));
+  if (!rows.length || !(tank > 0)) return { fills: [], unseen: [{ from: FIRST_DAY, to: until, status: 'unknown' }] };
+  const steps = rows.slice(1).map((row, i) => between(rows[i], row, { missed, tank }));
   return {
     fills: steps.flatMap(({ fill }) => fill || []),
     unseen: [
@@ -111,7 +112,7 @@ function tanksOf(rows, trucks) {
 const inWindow = (fill, charge) => charge.day >= fill.day && charge.day <= fill.paidBy;
 const priceOf = (fill, charge) => charge.cost / fill.gallons;
 /** A fill known only as "at least" can be up to a whole tank, so a charge that buys a full one at MAX_PRICE still may be its. */
-const believable = (fill, charge) => priceOf(fill, charge) >= MIN_PRICE && charge.cost <= MAX_PRICE * (fill.atLeast ? Math.max(fill.gallons, TANK_GALLONS) : fill.gallons);
+const believable = (fill, charge) => priceOf(fill, charge) >= MIN_PRICE && charge.cost <= MAX_PRICE * (fill.atLeast ? Math.max(fill.gallons, fill.tankGallons) : fill.gallons);
 const couldPay = (fill, charge) => inWindow(fill, charge) && believable(fill, charge);
 
 /** Gives `fill` a charge, moving other fills to another of theirs when that frees one. `payer` is charge -> fill, `tried` the charges already looked at. */
@@ -196,7 +197,7 @@ function matchFills(fills, charges, { unseen, today }) {
  */
 async function fuelFills({ from, to, now = new Date() }, conn = db) {
   const ends = await conn('vehicle_fuel_readings').min('trip_ended_at as first').first();
-  if (!ends.first) return { tankGallons: TANK_GALLONS, since: null, fills: [], charges: [] };
+  if (!ends.first) return { since: null, fills: [], charges: [] };
   const since = etDateString(ends.first);
   const [rows, trucks, paid] = await Promise.all([readings(conn), loggedTrucks(conn, since), fuelCharges({ from: since }, conn)]);
   const charges = paid.filter(({ cost }) => cost > HOLD_DOLLARS).sort((a, b) => a.day.localeCompare(b.day) || a.id.localeCompare(b.id));
@@ -205,7 +206,6 @@ async function fuelFills({ from, to, now = new Date() }, conn = db) {
   const asked = ({ day }) => day >= from && day <= to;
   const newest = (a, b) => b.day.localeCompare(a.day);
   return {
-    tankGallons: TANK_GALLONS,
     since,
     fills: matched.fills.filter(asked).sort(newest),
     charges: matched.charges.filter(asked).sort(newest),

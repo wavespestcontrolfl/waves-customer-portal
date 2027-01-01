@@ -1,6 +1,8 @@
-// Opens the customer Home screen with one request instead of 20 (docs/speed-rules.md rule 1).
+import READS from '../../../shared/opening-reads.json';
+
+// Opens a customer screen (Home, Visits, Billing or Plan) with one request (docs/speed-rules.md rule 1).
 //
-// GET /home-open sends each home read's answer as one line, as soon as it is ready. The cards still ask for their own
+// GET /home-open sends the answer to each of its reads as one line, as soon as it is ready. The cards still ask for their own
 // read through api.request: the first ask for each gets the line that came (or is coming), and every later ask goes to
 // the server as before. A missing, old or refused (401) line, or an opening that fails, gives null: the ordinary
 // request then runs, with its own sign-in renewal and errors.
@@ -8,23 +10,21 @@ const MAX_AGE_MS = 15000;
 // One silent connection must not hold up every card: after this long with nothing new, each card asks for itself.
 const SILENT_MS = 5000;
 
-// The same list as server/routes/home-open.js (homeOpening.test.js compares them).
-export const homeReads = (customerId) => [
-  '/auth/me', '/auth/properties?scope=saved',
-  '/schedule/next', '/tracking/today', '/services?limit=1&propertyScoped=1',
-  '/billing/balance', '/billing/autopay',
-  '/requests', `/lawn-health/${customerId}`, '/property-score', '/property-alerts',
-  '/customer-notifications/unread-count', '/portal-messages/unread-count', '/photo-id',
-  '/misting-system', '/yard-wrapped', '/property/pet-name-ask', '/satisfaction/review-card',
-  '/property-recommendations', '/feed/newsletter', '/feed/blog?limit=6',
-];
-// Asked only when a visit is on today's tracker, which shows them.
-const trackerReads = ['/property/preferences', '/feed/weather'];
+// Billing reads Auto Pay for its totals and again for the Auto Pay card, a moment apart: one line answers both.
+const READ_TWICE = { billing: '/billing/autopay' };
 
-// The addresses that open on Home (PortalPage reads the same ?tab=). Any other tab asks for its own data.
-export function opensHome({ pathname, search }) {
+// Every read the server may send for a screen (server/routes/home-open.js reads the same list).
+export const openingReads = (screen, customerId) => [
+  ...READS[screen], ...(screen === 'home' ? READS.whenTracked : []), ...(READS.whenWalletOpen[screen] || []),
+].map((path) => path.replace(':customerId', customerId));
+
+// The screen an address opens (PortalPage reads the same ?tab=). Null: a tab that asks for its own data.
+export function openingScreen({ pathname, search }) {
   const tab = new URLSearchParams(search).get('tab');
-  return pathname === '/' && (!tab || tab === 'dashboard' || tab === 'request');
+  if (pathname !== '/') return null;
+  if (!tab || tab === 'dashboard' || tab === 'request') return 'home';
+  if (tab === 'schedule') return 'visits';
+  return ['visits', 'billing', 'plan'].includes(tab) ? tab : null;
 }
 
 async function readLines(response, onPart, onLine) {
@@ -40,11 +40,11 @@ async function readLines(response, onPart, onLine) {
 }
 
 // `send` resolves to the streamed response. `isCurrent` says whether the login that opened this is still the one in use.
-export function startHomeOpening({ customerId, send, isCurrent }) {
-  const reads = new Map([...homeReads(customerId), ...trackerReads].map((path) => {
+export function startHomeOpening({ screen = 'home', customerId, send, isCurrent }) {
+  const reads = new Map(openingReads(screen, customerId).map((path) => {
     let settle;
     const answer = new Promise((resolve) => { settle = resolve; });
-    return [path, { answer, settle }];
+    return [path, { answer, settle, uses: path === READ_TWICE[screen] ? 2 : 1 }];
   }));
   const all = [...reads.values()];
   const stop = new AbortController();
@@ -61,11 +61,11 @@ export function startHomeOpening({ customerId, send, isCurrent }) {
     }
   })();
   return {
-    // The answer to one read, once. Null: ask the server.
+    // The answer to one read, once (READ_TWICE: twice). Null: ask the server.
     async take(path) {
       const read = reads.get(path);
-      if (!read || read.taken) return null;
-      read.taken = true;
+      if (!read?.uses) return null;
+      read.uses -= 1;
       const line = await read.answer;
       if (!line || line.status === 401 || Date.now() - line.at > MAX_AGE_MS || !isCurrent()) return null;
       return new Response(JSON.stringify(line.body), { status: line.status, headers: { 'Content-Type': 'application/json' } });

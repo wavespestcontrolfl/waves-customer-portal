@@ -6,6 +6,7 @@
  * invoice line, the mapped estimate row and the tax-label lookup all read the
  * same words; the engine line carries the catalog key so nothing guesses.
  */
+const bedWeeds = require('../models/migrations/20270101130000_bed_weeds_stonewall');
 const migration = require('../models/migrations/20261008200000_area_addon_catalog_rows');
 const migration20k = require('../models/migrations/20261130031500_fire_ant_catalog_20k_sync');
 const { AREA_ADDONS } = require('../services/pricing-engine/constants');
@@ -99,10 +100,18 @@ afterEach(() => {
   else process.env.GATE_AREA_ADDONS = savedGate;
 });
 
+// 20270101130000 renamed and repriced the bed row after the seed.
+async function upAndMoved(db) {
+  await migration.up(fakeKnex(db));
+  const row = svcRow(db, bedWeeds.SERVICE_KEY);
+  db.service_taxability.find((r) => r.service_key === bedWeeds.SERVICE_KEY).service_label = bedWeeds.SERVICE.name;
+  Object.assign(row, bedWeeds.SERVICE);
+}
+
 describe('20261008200000 area add-on catalog rows', () => {
   test('up() inserts six rows keyed area_addon_<addOnKey> with names equal to the pricer line names', async () => {
     const db = emptyDb();
-    await migration.up(fakeKnex(db));
+    await upAndMoved(db);
     expect(db.services.map((r) => r.service_key).sort()).toEqual(ALL_KEYS);
     for (const [key, cfg] of ADDONS) {
       expect(cfg.serviceKey).toBe(`area_addon_${key}`);
@@ -126,7 +135,7 @@ describe('20261008200000 area add-on catalog rows', () => {
 
   test('the mapped estimate row names the same catalog row and carries the same words', async () => {
     const db = emptyDb();
-    await migration.up(fakeKnex(db));
+    await upAndMoved(db);
     {
       const estimate = generateEstimate({
         homeSqFt: 2000,
@@ -149,7 +158,7 @@ describe('20261008200000 area add-on catalog rows', () => {
 
   test('price fields are engine outputs: base is the smallest own-visit tier, range spans same-visit low to own-visit high', async () => {
     const db = emptyDb();
-    await migration.up(fakeKnex(db));
+    await upAndMoved(db);
     await migration20k.up(fakeKnex(db));
     {
       for (const [key, cfg] of ADDONS) {
@@ -165,7 +174,7 @@ describe('20261008200000 area add-on catalog rows', () => {
 
   test('durations cover the engine on-site minutes at the largest tier, with a 30-minute floor', async () => {
     const db = emptyDb();
-    await migration.up(fakeKnex(db));
+    await upAndMoved(db);
     await migration20k.up(fakeKnex(db));
     for (const [, cfg] of ADDONS) {
       const topK = (cfg.tiers ? cfg.tiers[cfg.tiers.length - 1] : 0) / 1000;
@@ -180,7 +189,7 @@ describe('20261008200000 area add-on catalog rows', () => {
 
   test('every row has a generic active service-report profile and resolves it by name with no service_id', async () => {
     const db = emptyDb();
-    await migration.up(fakeKnex(db));
+    await upAndMoved(db);
     expect(db.service_completion_profiles.map((r) => r.service_key).sort()).toEqual(ALL_KEYS);
     for (const [, cfg] of ADDONS) {
       expect(db.service_completion_profiles.find((r) => r.service_key === cfg.serviceKey)).toMatchObject({
@@ -198,7 +207,7 @@ describe('20261008200000 area add-on catalog rows', () => {
 
   test('the completion-lane registry classifies every row as an owner-decided generic one-time lane with no flags', async () => {
     const db = emptyDb();
-    await migration.up(fakeKnex(db));
+    await upAndMoved(db);
     for (const [, cfg] of ADDONS) {
       const profile = db.service_completion_profiles.find((r) => r.service_key === cfg.serviceKey);
       const verdict = classifyCatalogRow({
@@ -215,7 +224,7 @@ describe('20261008200000 area add-on catalog rows', () => {
 
   test('tax follows dethatching: taxable commercial, residential not taxed, label equals the catalog name', async () => {
     const db = emptyDb();
-    await migration.up(fakeKnex(db));
+    await upAndMoved(db);
     expect(db.service_taxability.map((r) => r.service_key).sort()).toEqual(ALL_KEYS);
     for (const [key, cfg] of ADDONS) {
       expect(db.service_taxability.find((r) => r.service_key === cfg.serviceKey)).toMatchObject({

@@ -1,6 +1,6 @@
 'use strict';
 
-const { person, onCustomer, phone, plusDaysET } = require('./common');
+const { person, onCustomer, freshPhone, plusDaysET } = require('./common');
 const { uuid } = require('../ib-workflow-fixtures');
 
 const stockItem = async (cast) => {
@@ -35,7 +35,7 @@ module.exports = {
   add_customer: {
     actor: 'tech', context: 'tech',
     seed: async (cast) => {
-      const s = { phone: phone(Math.floor(Math.random() * 9000) + 1000) };
+      const s = { phone: freshPhone() };
       cast.onRetire((db) => db('customers').where({ phone: s.phone }).update({ deleted_at: new Date(), active: false }));
       return s;
     },

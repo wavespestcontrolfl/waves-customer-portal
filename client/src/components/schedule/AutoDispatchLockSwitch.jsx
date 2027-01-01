@@ -1,4 +1,4 @@
-import { Switch } from "../ui";
+import { Switch, SwitchRow } from "../ui";
 
 // "Lock from auto-dispatch": the one lock switch on every appointment form (owner 2026-12-24).
 //
@@ -41,10 +41,12 @@ export function lockMoveFields(service, locked) {
   };
 }
 
-// `service`: the visit of a save that does not move it; a row that offers no lock shows nothing.
-export default function AutoDispatchLockSwitch({ checked, onChange, disabled, service = null }) {
+// `service`: the visit of a save that does not move it; a row that offers no lock shows nothing. `plain`: no box,
+// for a form whose section is the box.
+export default function AutoDispatchLockSwitch({ checked, onChange, disabled, service = null, plain = false }) {
   if (service && !lockOffered(service)) return null;
   const on = checked === true;
+  if (plain) return <div><SwitchRow label="Lock from auto-dispatch" checked={on} disabled={disabled} onChange={onChange} /></div>;
   // A label, so a tap anywhere on the row turns it.
   return (
     <label

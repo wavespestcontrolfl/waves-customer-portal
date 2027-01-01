@@ -32,6 +32,8 @@ jest.mock('../services/stripe', () => ({ chargeInvoiceWithSavedCard: jest.fn(),
   retrievePaymentIntent: jest.fn(async () => null),
   cancelPaymentIntent: jest.fn(async () => null),
 }));
+// The completion starts the cost calculation and does not wait for it, so the real one can outlive this file and fail the run.
+jest.mock('../services/job-costing', () => ({ ...jest.requireActual('../services/job-costing'), calculateJobCost: jest.fn(async () => {}) }));
 jest.mock('../services/feature-flags', () => ({ isUserFeatureEnabled: jest.fn(async () => false) }));
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ suppressed: true })) }));
 jest.mock('../services/push-notifications', () => ({ sendToAdminUsers: jest.fn(async () => ({ sent: 0 })) }));
