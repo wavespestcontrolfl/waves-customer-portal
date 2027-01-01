@@ -191,12 +191,11 @@ test('the send checks read every text a joined draft answers', async () => {
   const amounts = jest.spyOn(require('../services/sms-amount-recheck'), 'outgoingAmountsStale').mockResolvedValue({ stale: true, reason: 'stop here' });
   const all = 'I already paid. Can you come Friday?';
   const last = 'Can you come Friday?';
-  const readBy = async (input_snapshot) => {
-    await agentDecisionSendBlockReason({
-      decision: { customer_id: 'c1', prompt_version: 'house_voice_v12', inbound_message: last, suggested_message: 'Yes.', input_snapshot }, outgoingBody: 'Yes.',
-    });
-    return amounts.mock.calls.at(-1)[0].inboundMessage;
+  const readBy = async (prompt_version, input_snapshot, outgoingBody) => {
+    amounts.mockClear();
+    await agentDecisionSendBlockReason({ decision: { customer_id: 'c1', prompt_version, inbound_message: last, suggested_message: outgoingBody, input_snapshot }, outgoingBody });
+    return amounts.mock.calls[0][0].inboundMessage;
   };
-  await expect(readBy({ sms: { body: all } })).resolves.toBe(all);
-  await expect(readBy({ sms: {} })).resolves.toBe(last); // a card saved without the words
+  await expect(readBy('house_voice_v12', { sms: { body: all } }, 'Yes.')).resolves.toBe(all);
+  await expect(readBy('house_voice_v8', {}, 'You can pay by Zelle.')).resolves.toBe(last); // an older card, saved without the words
 });
