@@ -672,12 +672,33 @@ function bookedReserviceFacts(line, booked, movable, dayOnly = false) {
 // means no free offer, and so does anything short of an active pest report
 // (isActivePestReport, the SMS flow's own predicate) in the pest line:
 // "Do you cover ants?" names a pest but reports nothing.
-function reportRefusal(customerMessage, line, input) {
+// `coveredLanes` is read only for a fire ant report (fireAntCoverage): the lawn plan covers those (owner 2027-01-01), and the
+// classifier itself proves the report, so it needs no quote from the model.
+function reportRefusal(customerMessage, line, input, coveredLanes) {
   const { reportedReserviceLanes, reportedReserviceExcludedSpecialty, isActivePestReport } = require('../reservice-scheduler');
   const text = String(customerMessage || '');
-  if (reportedReserviceExcludedSpecialty(text)) return RESERVICE_SPECIALTY;
-  if (line === 'lawn') return lawnReportRefusal(text, input);
-  return isActivePestReport(text) && reportedReserviceLanes(text).includes(line) ? null : RESERVICE_HAND_OFF;
+  if (reportedReserviceExcludedSpecialty(text, coveredLanes)) return RESERVICE_SPECIALTY;
+  if (line === 'lawn' && !isLawnFireAntReport(text, coveredLanes)) return lawnReportRefusal(text, input);
+  return isActivePestReport(text) && reportedReserviceLanes(text, coveredLanes).includes(line) ? null : RESERVICE_HAND_OFF;
+}
+
+function isLawnFireAntReport(text, coveredLanes) {
+  const { laneForFireAntReport, isActivePestReport } = require('../reservice-scheduler');
+  return laneForFireAntReport(text, null, coveredLanes) === 'lawn' && isActivePestReport(text);
+}
+// Every line the customer's plans cover, booked ones included. A failed read is [], which hands the report to a person.
+async function fireAntCoverage(customerId, text, turn) {
+  const { RESERVICE_FIRE_ANT_RE, loadReserviceLaneAvailability } = require('../reservice-scheduler');
+  if (!RESERVICE_FIRE_ANT_RE.test(String(text || ''))) return [];
+  const read = (database) => loadReserviceLaneAvailability(customerId, database);
+  try {
+    const { eligible, open } = turn ? await turn.transaction('fire ant coverage', read) : await read(db);
+    return [...new Set([...eligible, ...Object.keys(open)])];
+  } catch (err) {
+    if (isToolCancellation(err)) throw err;
+    logger.warn(`[ai-assistant] fire ant coverage read failed: ${err.message}`);
+    return [];
+  }
 }
 
 // Lawn (owner ruling 2026-10-03): the model judges whether the customer is
@@ -709,10 +730,12 @@ function reserviceLineOf(input) {
 }
 
 async function offerReservice(customerId, input, actions, { secondaryProperty = true, customerMessage = '' } = {}, turn = null) {
-  const line = reserviceLineOf(input);
-  if (!customerId || !line || !Array.isArray(actions)) return RESERVICE_HAND_OFF;
+  const pickedLine = reserviceLineOf(input);
+  if (!customerId || !pickedLine || !Array.isArray(actions)) return RESERVICE_HAND_OFF;
   if (!reserviceSurfaceOpen({ secondaryProperty })) return RESERVICE_HAND_OFF;
-  const refusal = reportRefusal(customerMessage, line, input);
+  const coveredLanes = await fireAntCoverage(customerId, customerMessage, turn);
+  const line = require('../reservice-scheduler').laneForFireAntReport(customerMessage, pickedLine, coveredLanes);
+  const refusal = reportRefusal(customerMessage, line, input, coveredLanes);
   if (refusal) return refusal;
   const read = (database) => offerReserviceResult(customerId, line, database);
   let decision;

@@ -88,14 +88,18 @@ describe('one request opens Home', () => {
     if (token) localStorage.setItem('waves_token', token);
     pendingForever();
     await mount();
-    return api.startHomeOpening.mock.calls.length;
+    return api.startHomeOpening.mock.calls.filter(([screen]) => screen).length;
   };
+  it('opens Billing with its own reads', async () => {
+    expect(await opened('/?tab=billing')).toBe(1);
+    expect(api.startHomeOpening).toHaveBeenCalledWith('billing');
+  });
   it('starts before the account is read', async () => {
     expect(await opened('/')).toBe(1);
     expect(api.startHomeOpening.mock.invocationCallOrder[0]).toBeLessThan(api.getMe.mock.invocationCallOrder[0]);
   });
   it.each([
-    ['another tab', '/?tab=billing', TOKEN],
+    ['a tab that asks for its own data', '/?tab=refer', TOKEN],
     ['a contact of the account, who sees less', '/', makeToken({ customerId: 'cust-1', sessionId: 'fam-1', contactKey: '9415550100' })],
     ['nobody signed in', '/', null],
   ])('does not start for %s', async (_who, address, token) => {

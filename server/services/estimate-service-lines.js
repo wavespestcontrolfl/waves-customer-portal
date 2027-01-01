@@ -1,3 +1,5 @@
+const { withoutBedWeeds } = require('../utils/bed-weed-plan-identity');
+
 const SERVICE_LINE_LABELS = {
   commercial_pest: 'Commercial Pest Control',
   commercial_lawn: 'Commercial Turf Treatment Program',
@@ -7,6 +9,7 @@ const SERVICE_LINE_LABELS = {
   commercial_rodent_bait: 'Commercial Rodent Bait Stations',
   pest: 'Pest Control',
   lawn: 'Lawn Care',
+  bed_weed_control: 'Bed Weed Control',
   mosquito: 'Mosquito',
   tree_shrub: 'Tree & Shrub',
   palm_injection: 'Palm Injection',
@@ -31,6 +34,7 @@ const SERVICE_LINE_PATTERNS = [
   ['mosquito', /mosquito/],
   ['rodent', /rodent|rat|mouse|mice/],
   ['palm_injection', /\bpalm\s*injection\b|\bpalm\s*treatment\b|\blethal\s*bronzing\b|\bpalms?\b/],
+  ['bed_weed_control', /\bbed\s*weed\s*control\b/],
   ['lawn', /lawn|turf|fertili[sz]|weed|topdress|top\s*dress|dethatch|plugging|overseed/],
   ['tree_shrub', /tree|shrub|ornamental/],
   ['pest', /pest|exterminator|roach|cockroach|palmetto\s+knockdown|flea|wasp|bed\s*bug|bedbug|ant|spider|silverfish|earwig|general/],
@@ -64,7 +68,8 @@ function serviceKeysFromText(...parts) {
   const text = cleanText(parts.filter(Boolean).join(' '));
   if (!text) return [];
   const keys = SERVICE_LINE_PATTERNS
-    .filter(([, pattern]) => pattern.test(text))
+    // Bed weed control is not lawn work, though its name says "weed".
+    .filter(([key, pattern]) => pattern.test(key === 'lawn' ? withoutBedWeeds(text) : text))
     .map(([key]) => key);
   return keys.filter((key) => {
     // When a commercial key matched, drop its residential counterpart — the

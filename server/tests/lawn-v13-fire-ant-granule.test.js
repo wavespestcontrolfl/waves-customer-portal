@@ -4,7 +4,6 @@
 const fs = require('fs');
 const path = require('path');
 const { parse } = require('csv-parse/sync');
-const v13 = require('../config/lawn-protocol-v13.json');
 const migration = require('../models/migrations/20261009100000_lawn_v13_fire_ant_granule');
 const matrix = require('../models/migrations/20261007180000_lawn_v13_matrix_adds');
 const { validateRule, resolveWateringRule } = require('../services/service-report/lawn-watering-rule');
@@ -12,9 +11,6 @@ const { approvedReportProductFacts } = require('../services/service-report/repor
 const { PRODUCT_CLASS, normalizeProductName } = require('../config/lawn-expectations');
 
 const { GRANULE } = migration;
-const TRACKS = Object.keys(v13);
-const lines = (text) => String(text || '').split('\n').filter(Boolean);
-const addOnLines = (track, month) => lines(v13[track].visits.find((v) => v.month === month).secondary).filter((l) => l.startsWith(GRANULE));
 
 // The catalog row as the seeds leave it (20260530000022 and the WaveGuard alias seeds), the fields this change reads.
 const TOPCHOICE_ROW = {
@@ -25,46 +21,7 @@ const TOPCHOICE_ROW = {
   service_report_summary: 'Topchoice was used for fire ant management according to label directions, restricted-use requirements, and technician service notes.',
 };
 
-describe('the recipe: the fire ant granule in April and October of every track', () => {
-  test('the old Advion fire ant bait text is gone from the recipe, and nothing else is named in its place (Advion Insect Granule, the mole cricket bait, is a different product, owner 2026-10-23)', () => {
-    expect(JSON.stringify(v13)).not.toMatch(/Advion Fire Ant|fire ant bait|Maxforce/i);
-  });
-
-  test.each(TRACKS)('%s: one secondary line in April and in October, none in any other month, never in a primary line', (track) => {
-    for (const visit of v13[track].visits) {
-      const found = addOnLines(track, visit.month);
-      expect({ month: visit.month, count: found.length }).toEqual({ month: visit.month, count: ['Apr', 'Oct'].includes(visit.month) ? 1 : 0 });
-      expect(lines(visit.primary).some((l) => l.startsWith(GRANULE))).toBe(false);
-    }
-  });
-
-  test('the line carries every label and program fact the owner asked for, and nothing else', () => {
-    const [line] = addOnLines('st_augustine', 'Apr');
-    expect(line).toBe(addOnLines('st_augustine', 'Oct')[0]);
-    for (const part of [
-      'optional add-on, office prices it',
-      '2 lb per 1,000 sq ft (87 lb per acre)',
-      'with a spreader, as its own pass',
-      "never blended with the month's granular",
-      'the label says not to apply it in combination with other materials',
-      'one application per lawn per year, so April or October, not both',
-      'water in after application, within 24 hours',
-      'not when rain is predicted in the next 24 hours',
-      'not within 15 ft of fresh water or 60 ft of tidal water',
-      'restricted use product, a certified applicator applies or supervises',
-    ]) expect(line).toContain(part);
-    expect(line.endsWith('on request only')).toBe(true);
-    // No claim beyond fire ants (the label's one-year length of control is not a program claim).
-    expect(line).not.toMatch(/flea|tick|nuisance|mole cricket|guarantee|control|year of/i);
-  });
-
-  test('the notes line names Topchoice, April or October, once a year, office priced, outside the base visit', () => {
-    for (const track of TRACKS) {
-      const notes = v13[track].notes.filter((n) => /Fire ant/.test(n));
-      expect(notes).toEqual(['Fire ant granule (Topchoice Granular Insecticide) is an optional add-on in April or October, both spreader visits, one application per lawn per year. The office prices it. It is not part of the base visit.']);
-    }
-  });
-
+describe('the fire ant granule (off the lawn plan since owner 2027-01-01; the catalog row and its limits stay)', () => {
   test('the 2 lb per 1,000 sq ft rate is the label\'s 87 lb per acre (87 / 43.56 = 1.997), one application is 2 lb a year', () => {
     expect(Math.round((87 / 43.56) * 100) / 100).toBe(2);
     expect(migration.ROW.rate).toBe(2);
@@ -149,15 +106,9 @@ describe('the other files that name the product', () => {
     expect(hits).toHaveLength(1);
     expect(hits[0]).toMatchObject({ Vendor: 'SiteOne', Size: '50 lb', Category: 'Insecticide', 'Category Section': 'Lawn Care' });
   });
-
-  test('the inventory readiness list for the v13 recipe names Topchoice, not Advion', () => {
-    const source = fs.readFileSync(path.join(__dirname, '../routes/admin-inventory.js'), 'utf8');
-    expect(source).toContain("['v13_fire_ant_granule', 'Topchoice Granular Insecticide', 'pesticide', 'insecticide granule']");
-    expect(source).not.toContain('v13_advion_fire_ant');
-  });
 });
 
-describe('the gate-off recipe (protocols.json) carries the same Topchoice label rules', () => {
+describe('the gate-off recipe (protocols.json) carries the Topchoice label rules', () => {
   const legacy = require('../config/protocols.json');
   const lawnTexts = () => {
     const found = [];
@@ -195,8 +146,8 @@ describe('the gate-off recipe (protocols.json) carries the same Topchoice label 
     expect(joined).not.toMatch(/\d\s*lb per/);
   });
 
-  // Every restriction clause the Topchoice lines state. The gate-on (v13) lines and the gate-off (legacy) lines must carry ALL of them,
-  // so a clause dropped from either recipe fails here, not in review.
+  // Every restriction clause the Topchoice lines state. The legacy lines must carry ALL of them, so a dropped clause fails here,
+  // not in review.
   const CLAUSES = {
     'its own pass': 'own pass',
     'not combined with other materials (label)': 'the label says not to apply it in combination with other materials',
@@ -207,13 +158,11 @@ describe('the gate-off recipe (protocols.json) carries the same Topchoice label 
     'restricted use': 'restricted use product, a certified applicator applies or supervises',
   };
 
-  test('the v13 recipe (every track, April and October) and every legacy Topchoice string carry every restriction clause', () => {
+  test('every legacy Topchoice string carry every restriction clause', () => {
     const legacyTexts = lawnTexts().map((entry) => ({ where: entry.where, text: entry.text }));
-    const v13Texts = TRACKS.flatMap((track) => ['Apr', 'Oct'].map((month) => ({ where: `v13/${track}/${month}`, text: addOnLines(track, month)[0] })));
     expect(legacyTexts).toHaveLength(5);
-    expect(v13Texts).toHaveLength(6);
     const missing = [];
-    for (const { where, text } of [...legacyTexts, ...v13Texts]) {
+    for (const { where, text } of legacyTexts) {
       for (const [name, clause] of Object.entries(CLAUSES)) if (!String(text).includes(clause)) missing.push(`${where}: ${name}`);
     }
     expect(missing).toEqual([]);

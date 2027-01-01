@@ -85,7 +85,7 @@ describe('StationMarkingStep', () => {
       <StationMarkingStep {...baseProps} stations={[]} onAddStation={onAddStation} />,
     );
     const svg = stubSvgRect(container);
-    fireEvent.click(screen.getByText('Add stations'));
+    fireEvent.click(screen.getByText('+ Station'));
     firePointer(svg, 'pointerup', 320, 170);
     firePointer(svg, 'pointerup', 160, 85);
     expect(onAddStation).toHaveBeenNthCalledWith(1, { cx: 0.5, cy: 0.5 });
@@ -117,7 +117,7 @@ describe('StationMarkingStep', () => {
       />,
     );
     const svg2 = stubSvgRect(c2);
-    fireEvent.click([...c2.querySelectorAll('button')].find((b) => b.textContent === 'Add stations'));
+    fireEvent.click([...c2.querySelectorAll('button')].find((b) => b.textContent === '+ Station'));
     firePointer(svg2, 'pointerup', 160, 170); // dead on station 1 — ignored
     expect(onAddStation).not.toHaveBeenCalled();
     firePointer(svg2, 'pointerup', 480, 170); // empty ground — adds
@@ -308,7 +308,7 @@ describe('StationMarkingStep', () => {
       );
       const svg = stubSvgRect(container);
       fireEvent.click(screen.getByRole('button', { name: 'Zoom in' })); // view 160 85 320 170
-      fireEvent.click(screen.getByText('Add stations'));
+      fireEvent.click(screen.getByText('+ Station'));
       // Same client point that reads 0.25/0.25 at full view.
       firePointer(svg, 'pointerup', 160, 85);
       expect(onAddStation).toHaveBeenCalledWith({ cx: 0.375, cy: 0.375 });
@@ -321,7 +321,7 @@ describe('StationMarkingStep', () => {
       );
       const svg = stubSvgRect(container);
       fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-      fireEvent.click(screen.getByText('Add stations'));
+      fireEvent.click(screen.getByText('+ Station'));
 
       firePointer(svg, 'pointerdown', 320, 170);
       firePointer(svg, 'pointermove', 420, 170);
@@ -338,7 +338,7 @@ describe('StationMarkingStep', () => {
       );
       const svg = stubSvgRect(container);
       fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-      fireEvent.click(screen.getByText('Add stations'));
+      fireEvent.click(screen.getByText('+ Station'));
 
       firePointer(svg, 'pointerdown', 320, 170);
       firePointer(svg, 'pointermove', 324, 170); // 4 client px — under the slop
@@ -364,7 +364,7 @@ describe('StationMarkingStep', () => {
         left: 0, top: 0, width: 340, height: 181, right: 340, bottom: 181, x: 0, y: 0,
       });
       fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-      fireEvent.click(screen.getByText('Add stations'));
+      fireEvent.click(screen.getByText('+ Station'));
 
       firePointer(svg, 'pointerdown', 170, 90);
       firePointer(svg, 'pointermove', 174, 90); // 4 real px of thumb shake
@@ -393,7 +393,7 @@ describe('StationMarkingStep', () => {
       expect(screen.getByText('Station 1:')).toBeInTheDocument();
 
       fireEvent.click(screen.getByRole('button', { name: 'Zoom in' }));
-      fireEvent.click(screen.getByText('Add stations'));
+      fireEvent.click(screen.getByText('+ Station'));
       // 2×: the same 16 units now sits 32 client px out, clear of the pin.
       firePointer(svg, 'pointerup', 352, 170);
       expect(onAddStation).toHaveBeenCalledWith({ cx: 0.525, cy: 0.5 });
@@ -405,7 +405,7 @@ describe('StationMarkingStep', () => {
         <StationMarkingStep {...baseProps} stations={[]} onAddStation={onAddStation} />,
       );
       const svg = stubSvgRect(container);
-      fireEvent.click(screen.getByText('Add stations'));
+      fireEvent.click(screen.getByText('+ Station'));
       firePointer(svg, 'pointerdown', 160, 85);
       firePointer(svg, 'pointermove', 320, 170);
       firePointer(svg, 'pointerup', 320, 170);
@@ -468,7 +468,7 @@ describe('StationMarkingStep', () => {
         />,
       );
       const svg = stubSvgRect(container);
-      fireEvent.click(screen.getByText('Add stations'));
+      fireEvent.click(screen.getByText('+ Station'));
       firePointer(svg, 'pointerdown', 160, 170);
       firePointer(svg, 'pointermove', 320, 170);
       firePointer(svg, 'pointerup', 320, 170);

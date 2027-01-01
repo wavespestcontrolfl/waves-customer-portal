@@ -180,9 +180,9 @@ describe("invoice row bar", () => {
       expect(screen.queryByText(/WPC-QA-001/)).not.toBeInTheDocument();
     });
 
-    it("offers sending, a payment, a void and files, and nothing that is the office's", async () => {
+    it("offers a payment, a void and files on a bill with a plan, no sending, and nothing that is the office's", async () => {
       await expandInvoice({ active_payment_plan: { id: "plan-example" } }, THEIRS);
-      expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "More", "Payment", "Resend", "Void"]);
+      expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "Apply credit", "Cancel plan", "More", "Payment", "Void"]);
       for (const name of ["Record check", "Show all", "Archived", "Dashboard"]) expect(words()).not.toContain(name);
       expect(calls().filter((path) => /payment-notices|check-deposits|charts/.test(path))).toEqual([]);
     });
@@ -205,6 +205,27 @@ describe("invoice row bar", () => {
       await waitFor(() => expect(calls()).toContain(`/api/admin/invoices/${baseInvoice.id}/record-payment`));
       const [, { body }] = fetch.mock.calls.find(([url]) => String(url).endsWith("/record-payment"));
       expect(JSON.parse(body)).toMatchObject({ method: "cash", totalSeen: 100 });
+    });
+
+    it("pays a bill with the customer's credit, without the office's setup fee switch", async () => {
+      const real = fetch.getMockImplementation();
+      fetch.mockImplementation(async (input, options) => (String(input).includes(`/admin/customers/${customer.id}/credits`) ? response({ balance: 200, ledger: [] }) : real(input, options)));
+      await expandInvoice({ customer_id: customer.id }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "Payment", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Apply credit", exact: true }));
+      const box = await screen.findByRole("dialog", { name: "Apply account credit" });
+      await within(box).findByText("$200.00");
+      expect(within(box).queryByText(/setup fee/i)).not.toBeInTheDocument();
+      fireEvent.click(within(box).getByRole("button", { name: "Apply & mark prepaid" }));
+      await waitFor(() => expect(calls()).toContain(`/api/admin/invoices/${baseInvoice.id}/apply-credit`));
+      expect(calls().filter((path) => /credit-context/.test(path))).toEqual([]);
+    });
+
+    it("sets up a payment plan", async () => {
+      await expandInvoice({}, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "Payment", exact: true }));
+      fireEvent.click(screen.getByRole("button", { name: "Payment plan", exact: true }));
+      expect(await screen.findByRole("button", { name: "Create & email plan" })).toBeEnabled();
     });
 
     it.each([["active", ["Pause"]], ["paused", ["Resume"]], ["stopped", []]])("reminders that are %s offer %j", async (status, offers) => {

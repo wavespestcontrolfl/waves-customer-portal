@@ -14,6 +14,7 @@
  *  - Overlapping previously sequential tails (servedLastContactDate, S3 photo
  *    presigning outside the DB limiter, and annualPrepayEstimateSuggestion).
  */
+const { COMPLETED_RECORD_SQL, VISIT_COUNT_SQL } = require('../customer-visit-history');
 
 const DB_CONCURRENCY_LIMIT = 6;
 const confirmedAnnualPrepayTableDbs = new WeakSet();
@@ -223,10 +224,10 @@ function loadSharedCustomer360Sources({ db, c, req, isTechnician, currentYear, f
     visitStatsPromise: limitDb(() => Promise.resolve(
       db('service_records')
         .where({ customer_id: c.id })
-        .whereRaw("COALESCE(service_records.status, 'completed') = 'completed'")
+        .whereRaw(COMPLETED_RECORD_SQL)
         .whereNotNull('service_date')
         .first(
-          db.raw('COUNT(DISTINCT service_date)::int AS count'),
+          db.raw(`${VISIT_COUNT_SQL} AS count`),
           db.raw('MIN(service_date) AS first_date'),
           db.raw('MAX(service_date) AS last_date'),
         ),

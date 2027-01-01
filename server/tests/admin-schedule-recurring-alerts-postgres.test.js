@@ -172,4 +172,33 @@ describeOrSkip('recurring end-of-plan alerts on GET /api/admin/schedule/recurrin
     }
     expect(await countQueries()).toBe(before);
   });
+
+  test('plans that stay on the list are read together, and say what each one says read on its own', async () => {
+    const { refreshRecurringPlanAlert } = require('../routes/admin-schedule')._test;
+    const past = { day: -100, status: 'completed' };
+    let prepaidVisit;
+    const covers = jest.spyOn(require('../services/annual-prepay-renewals'), 'annualPrepayCoversVisit')
+      .mockImplementation(async (visit) => visit?.id === prepaidVisit);
+    let queries = 0;
+    const onQuery = () => { queries += 1; };
+    const read = async () => { queries = 0; const alerts = await fetchAlerts(); return { alerts, queries }; };
+    db.on('query', onQuery);
+    try {
+      await read();
+      const before = await read();
+      for (let i = 0; i < 6; i += 1) await addPlan(`staysFixed${i}`, { visits: [past, { day: 3 + i, status: 'pending' }] });
+      // The last visit that happened decides the date: not a cancelled one, nor an extra one outside the plan.
+      await addPlan('staysDry', { ongoing: true, visits: [past, { day: -30, status: 'completed' }, { day: 9, status: 'cancelled' }, { day: -5, status: 'completed', booster: true }] });
+      await addPlan('prepaid', { visits: [past, { day: 4, status: 'pending' }] });
+      prepaidVisit = visitIds[visitIds.length - 1];
+      const after = await read();
+      expect(after.alerts).toHaveLength(before.alerts.length + 7);
+      expect(after.queries).toBe(before.queries);
+      expect(after.alerts.some((alert) => alert.parentId === plans.prepaid)).toBe(false);
+      expect(after.alerts.find((alert) => alert.parentId === plans.staysDry)).toMatchObject({ remainingVisits: 0, lastVisitDate: day(-30) });
+      for (const alert of after.alerts) {
+        expect(JSON.parse(JSON.stringify(await refreshRecurringPlanAlert(db, alert)))).toEqual(alert);
+      }
+    } finally { db.removeListener('query', onQuery); covers.mockRestore(); }
+  });
 });

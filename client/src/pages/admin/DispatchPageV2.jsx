@@ -130,7 +130,7 @@ import {
   isETToday as isETTodayStr,
 } from "../../lib/timezone";
 import { adminFetch, isRateLimitError } from "../../utils/admin-fetch";
-import { alsoFinishFields } from "../../lib/finish-with-pest";
+import { alsoFinishFields, lawnBesideTreeShrub } from "../../lib/finish-with-pest";
 import { useFeatureFlagReady } from "../../hooks/useFeatureFlag";
 import { offersInspectionCredit, reportFlowFields, stationMapKnownOff, stationMapKnownOn } from "../../lib/pest-fast-complete";
 import {
@@ -144,6 +144,7 @@ import {
 import RoutedFastSheet from "../../components/tech/RoutedFastSheet";
 import { shortAddress } from "../tech/visitBrief";
 import { serviceWindowLabel } from "../tech/routeStops";
+import { treeShrubSheetService } from "../tech/treeShrubSheetService";
 import { lawnSheetService } from "../tech/lawnSheetService";
 
 // Tap-only sheets, modals, and secondary tabs stay out of the initial Schedule
@@ -446,7 +447,7 @@ function modalCustomerFrom(record) {
   };
 }
 
-const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng", "service"];
+const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng", "service", "servicePicked"];
 
 // The address picked on the call card for a caller with no customer record.
 function bookingLinkAddress(searchParams) {
@@ -475,6 +476,7 @@ function parseBookingLinkQuery(searchParams) {
     linkedTechId: searchParams.get("techId") || undefined,
     linkedAddress: customerId ? undefined : bookingLinkAddress(searchParams),
     linkedService: searchParams.get("service")?.trim() || undefined,
+    servicePicked: searchParams.get("servicePicked") === "1",
   };
 }
 
@@ -486,7 +488,7 @@ function buildBookingLinkDefaults(link, customer, openKey) {
     ...(link.linkedPropertyId ? { propertyId: link.linkedPropertyId } : {}),
     ...(link.linkedTechId ? { techId: link.linkedTechId } : {}),
     ...(link.linkedAddress ? { address: link.linkedAddress } : {}),
-    ...(link.linkedService ? { serviceName: link.linkedService } : {}),
+    ...(link.linkedService ? { service: { name: link.linkedService, picked: link.servicePicked } } : {}),
     customer,
     ...(customer && link.chooseTime && !link.linkedWindow ? { requireTimeChoice: true } : {}),
   };
@@ -1754,7 +1756,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
             defaultCustomer={newApptDefaults?.customer} defaultAddress={newApptDefaults?.address}
-            defaultInternalNotes={newApptDefaults?.internalNotes} defaultServiceName={newApptDefaults?.serviceName} defaultPayer={newApptDefaults?.payer}
+            defaultInternalNotes={newApptDefaults?.internalNotes} defaultService={newApptDefaults?.service} defaultPayer={newApptDefaults?.payer}
             // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
             defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}
             // GATE_NEW_CALLER_BOOKING: Book saves a new caller's visit by address, no customer yet.
@@ -2043,23 +2045,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
       {treeShrubFastService && (
         <FastCompleteTreeShrubSheet
           key={treeShrubFastService.id}
-          service={{
-            id: treeShrubFastService.id,
-            customerName: treeShrubFastService.customer_name || treeShrubFastService.customerName,
-            serviceType: treeShrubFastService.service_type || treeShrubFastService.serviceType,
-            address: shortAddress(treeShrubFastService.address) || treeShrubFastService.address || "",
-            timeLabel: serviceWindowLabel(treeShrubFastService) || "",
-            // The Wrap-up: the customer for the next visit, the Time on-site clock, and the billing keys.
-            ...wrapUpSheetFields(treeShrubFastService),
-            // The stop's gate and access codes for the sheet header.
-            ...accessSheetFields(treeShrubFastService), ...holds.sheetFields(treeShrubFastService),
-            // The visit the user opened, checked against the live context
-            routedCustomerId: treeShrubFastService.customerId || treeShrubFastService.customer_id || null,
-            routedScheduledDate: treeShrubFastService.scheduledDate || treeShrubFastService.scheduled_date || null,
-            routedPropertyId: "propertyId" in treeShrubFastService ? treeShrubFastService.propertyId : undefined,
-            routedAddress: typeof treeShrubFastService.address === "string" ? treeShrubFastService.address : null,
-            completionInvoiceAlreadySent: !!treeShrubFastService.completionInvoiceAlreadySent,
-          }}
+          service={{ ...treeShrubSheetService(treeShrubFastService), ...holds.sheetFields(treeShrubFastService), ...lawnBesideTreeShrub(treeShrubFastService, services, { stationMapOff, stationSheetOn }) }}
           request={adminFetch}
           operatorId={fastCompleteOperatorId}
           onClose={closeFastSheet(setTreeShrubFastService)}

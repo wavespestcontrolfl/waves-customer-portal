@@ -205,7 +205,7 @@ test.each([
 // Supplies and hand tools, by the names on their rows (owner 2026-12-25).
 test.each([
   ['3M half-face respirator with pink/yellow cartridges', '3m-half-face-respirator-pink-yellow-cartridges'],
-  ['65-Gallon Fresh Water Tank', '65-gallon-fresh-water-tank'],
+  ['50-Gallon Fresh Water Tank', 'romotech-water-tank-50-gal'],
   ['AIDY-PRO hardware case (screws and anchors)', 'aidy-pro-hardware-case'],
   ['ASI 502 silicone sealant (10.2 oz)', 'asi-502-silicone-sealant'],
   ['Adjustable wrench (gray and orange grip)', 'adjustable-wrench-gray-and-orange-grip'],
@@ -441,7 +441,7 @@ test.each([
  
 ])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
-// The last blanks (owner 2027-01-01: "let's work on the pictures"). The patches, the iron-on print and the pants wait for a photo of ours.
+// The last blanks (owner 2027-01-01: "let's work on the pictures").
 test.each([
   ['AzProp G Select', 'azprop-g-select'], ['DominAnt 1% Liquid Ant Bait', 'dominant-1-liquid-ant-bait'], ['Empero Herbicide', 'empero'],
   ['Hexamite 1AQ Select', 'hexamite-1aq-select'], ['Quali-Pro Chlorothalonil 720 SFT', 'quali-pro-chlorothalonil-720-sft'],
@@ -454,6 +454,9 @@ test.each([
   ['Waves uniform polo shirt, long sleeve, Rich Red, L, with logo (Port Authority K110LS)', 'waves-polo-port-authority-k110ls-rich-red'],
   ['Waves uniform polo shirt, long sleeve, Red, L, with logo (Port Authority K540LS)', 'waves-polo-port-authority-k540ls-red'],
   ['Waves blank hat, Foremost 6526 perforated snapback', 'waves-blank-hat-foremost-6526'],
+  ['Waves mascot hat patch 2.25 in (PVC rubber)', 'waves-mascot-hat-patch'],
+  ['Waves shirt patch 2.5 in (full color)', 'waves-full-logo-print'], ['Waves iron-on print (DTF transfer)', 'waves-full-logo-print'],
+  ['Waves uniform pants, black, 36 x 34 (Modern Ambition 5-Pocket)', 'waves-uniform-pants-modern-ambition'],
 ])('%s has its own picture', (name, id) => { expect(productThumb(name)).toBe(link(id)); });
 
 test.each(['Acelepryn G', 'Dismiss South', 'Termidor HE', '', null])('%s has no picture', (name) => {

@@ -210,6 +210,7 @@ postgres('customer-level overdue reminders: one customer through a whole episode
       t.string('source', 60).notNullable(); t.jsonb('metadata'); t.string('idempotency_key', 120).unique();
     });
     await app.schema.createTable('stripe_invoice_charge_attempts', (t) => { t.uuid('id').primary(); t.uuid('invoice_id'); });
+    await app.schema.createTable('payment_plans', (t) => { t.uuid('id').primary(); t.uuid('invoice_id'); t.string('status'); });
     await app.schema.createTable('sms_templates', (t) => { t.text('template_key'); t.boolean('is_active'); });
     await app.schema.createTable('customer_interactions', (t) => {
       t.uuid('id').primary().defaultTo(app.raw('gen_random_uuid()')); t.uuid('customer_id'); t.text('interaction_type'); t.text('subject'); t.text('body'); t.jsonb('metadata');

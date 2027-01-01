@@ -1,13 +1,13 @@
 'use strict';
 
-const { uuid, phone, plusDaysET } = require('../ib-workflow-fixtures');
+const { uuid, freshPhone, plusDaysET } = require('../ib-workflow-fixtures');
 
 const LAST = 'Buttonfixture';
 const nameOf = (c) => `${c.first_name} ${c.last_name}`;
 
 /** The case's customer with a primary property. */
 async function person(cast, first, over = {}) {
-  const customer = await cast.customer({ first_name: first, last_name: LAST, phone: phone(Math.floor(Math.random() * 9000) + 1000), ...over });
+  const customer = await cast.customer({ first_name: first, last_name: LAST, phone: freshPhone(), ...over });
   const home = await cast.property(customer.id, { is_primary: true });
   return { customer, home };
 }
@@ -29,4 +29,4 @@ async function quoted(cast, over = {}) {
   return s;
 }
 
-module.exports = { quoted, LAST, nameOf, person, onCustomer, row, phone, plusDaysET };
+module.exports = { quoted, LAST, nameOf, person, onCustomer, row, freshPhone, plusDaysET };

@@ -1054,7 +1054,7 @@ describe('lawn bounded product section', () => {
     ]);
     expect(demoted.trigger).toBe('Annual max applications reached (2/2)');
     expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'prod-pro', expect.any(Date), undefined, {
-      propertyId: null, excludeScheduledServiceId: 'svc-1', service: expect.objectContaining({ service_type: 'Lawn Care Service' }),
+      propertyId: null, excludeScheduledServiceId: 'svc-1', service: expect.objectContaining({ service_type: 'Lawn Care Service' }), lawnReads: expect.any(Map),
     });
   });
 
@@ -1073,7 +1073,7 @@ describe('lawn bounded product section', () => {
     expect(out.generated).toBe(true);
     expect(storedBrief(state)).toBeTruthy();
     expect(mockCheckLimits).toHaveBeenCalledWith('cust-1', 'prod-dim', expect.any(Date), undefined, {
-      propertyId: 'prop-A', excludeScheduledServiceId: 'svc-1', service: expect.objectContaining({ service_type: 'Lawn Care Service' }),
+      propertyId: 'prop-A', excludeScheduledServiceId: 'svc-1', service: expect.objectContaining({ service_type: 'Lawn Care Service' }), lawnReads: expect.any(Map),
     });
   });
 

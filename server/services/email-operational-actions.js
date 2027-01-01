@@ -4,8 +4,9 @@
 // (~/comms-promises-plan-20260928.md), reusing the SMS operational-actions
 // lane's extractor/verify/ground functions behind its OWN intake and
 // refresh loop (coordinator correction #3, 2026-09-29: "architecture (b)
-// approved ... do NOT copy the SMS refresh loop's logic"). Obligations
-// only — no profile-fact capture (owner scope, 2026-09-28).
+// approved ... do NOT copy the SMS refresh loop's logic"). A customer's
+// lasting request saves itself on their profile, as a text's does (owner
+// 2027-01-01, saveEmailNotes); codes stay with access-code-capture.js.
 //
 // Two populations, both landing in call_commitments via email_id:
 //  - ASKS: inbound emails already classified customer_request / complaint /
@@ -30,15 +31,23 @@ const { runExclusive } = require('../utils/cron-lock');
 const { hashExtractionSource, recordExtractionAttempt, shouldSkipExtraction, TERMINAL_STATUSES } = require('./data-hygiene/source-extraction-store');
 const { extractSmsOperations, VERSION: EXTRACTOR_VERSION } = require('./sms-operational-extractor');
 const { loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, PAYMENT_WITNESS_KINDS } = require('./sms-commitment-fulfillment');
-const { ringOverdueBell, keptLate, resolveDueDeadline, sourceAlertVerdict } = require('./sms-operational-actions');
+const { ringOverdueBell, keptLate, resolveDueDeadline, sourceAlertVerdict, applyFacts, bellExceptions, reviewBellCopy } = require('./sms-operational-actions');
+const { NOTE_FIELDS } = require('./message-note-save');
+const { domainFromAddress } = require('./email/spam-blocker');
+const { hasAlignedAuth } = require('./email/inbox-hygiene');
 const { emailCustomerLink, personSentFilter } = require('./email/email-customer-link');
 const { stripQuotedAndSignature, emailPlainText, ownSubjectsInThreads, settledSql } = require('./email/email-strip');
 const NotificationService = require('./notification-service');
-const { validStructuredFields } = require('./admin-alert-compose');
+const { raiseAdminAlert, validStructuredFields } = require('./admin-alert-compose');
 const { evaluateObsoleteCommitment, buildObsoleteFulfillment } = require('./commitment-obsolete-check');
 
 const VERSION = `${EXTRACTOR_VERSION}:email`;
 const enabled = () => gateEnvValue('GATE_EMAIL_OPERATIONAL_ACTIONS');
+// The reader writes an email's notes only while its gate is on and the email came at or after the activation time.
+const readerWritesEmailFrom = (receivedAt) => {
+  const since = gateEnvTimestamp('GATE_EMAIL_OPERATIONAL_ACTIONS_SINCE');
+  return enabled() && Boolean(since) && new Date(receivedAt) >= since;
+};
 const SENT_LINK_GRACE_MS = 15 * 60 * 1000;
 // lead_inquiry included (owner diagnostic, 2026-09-29): the classifier's
 // lead_inquiry label is written for a NEW lead by default, but an EXISTING
@@ -112,8 +121,40 @@ async function extractForEmail(email, { direction, properties = [] }) {
     captureAdditionalProperties: false, channel: 'email' });
 }
 
+// The notes in a customer's email, saved by the text reader's own rules (applyFacts). The sender proves who wrote it
+// only when the address is on exactly one live customer, this one: a linked email can come from anybody in the
+// thread. The From line is typed text, so Gmail must also have authenticated the email as that address's domain (the
+// check access-code-capture.js makes before it writes a profile). What the rules hold back rings one bell per email, with the text bell's Save and One visit only buttons.
+// Runs inside recordEmailOperations' transaction, which holds the property-preferences lock.
+async function saveEmailNotes(trx, { email, source, customer, direction, facts = [], properties }) {
+  const notes = direction === 'inbound' ? facts.filter((fact) => NOTE_FIELDS.has(fact.field)) : [];
+  if (!notes.length) return [];
+  const sender = String(source.from_address || '').trim().toLowerCase();
+  const owners = sender ? await trx('customers').whereNull('deleted_at')
+    .whereRaw("lower(btrim(coalesce(email, ''))) = ?", [sender]).limit(2).pluck('id') : [];
+  const current = await trx('property_preferences').where({ customer_id: customer.id }).forUpdate().first();
+  const senderUnproven = !hasAlignedAuth(source.authentication_results, domainFromAddress(sender), { strict: true });
+  const message = { id: email.id, channel: 'email', customer_id: customer.id, created_at: email.received_at,
+    message_body: [subjectOf(email), stripQuotedAndSignature(emailPlainText(email))].filter(Boolean).join('\n') };
+  const outcomes = await applyFacts(trx, message, notes, { properties, current: current || {}, senderUnproven,
+    senderIsPrimary: owners.length === 1 && String(owners[0]) === String(customer.id) });
+  const exceptions = bellExceptions(outcomes);
+  if (!exceptions.length) return outcomes;
+  const copy = reviewBellCopy({ customer, exceptions, channel: 'email' });
+  const bell = await raiseAdminAlert('alert', {
+    area: 'Comms', action: copy.action, why: copy.why, severity: 'needs-you',
+    link: `/admin/customers?customerId=${encodeURIComponent(customer.id)}&tab=comms`,
+    subject: { type: 'customer', id: String(customer.id) }, doneWhen: 'text_note_checked', who: 'person',
+    buttons: require('./sms-text-note-buttons').textNoteButtons(),
+  }, { trx, bell: true, dedupeKey: `email-property-instructions:${email.id}`, detail: copy.detail,
+    metadata: { customerId: customer.id, email_id: email.id,
+      fields: exceptions.map((fact) => fact.field), reasons: [...new Set(exceptions.map((fact) => fact.outcome))] } });
+  if (!bell.id) throw new Error('email_note_bell_not_persisted');
+  return outcomes;
+}
+
 // Mirrors recordMessageOperations's shape (customer lock, transaction, the
-// call_commitments insert), simplified: no fact capture. Obligations only.
+// call_commitments insert), simplified.
 // `properties` is the SAME active-properties list extractForEmail was given
 // for this email (loaded by the caller before the extraction call, so the
 // SMS single-property rule below judges the model against the properties it
@@ -121,7 +162,9 @@ async function extractForEmail(email, { direction, properties = [] }) {
 async function recordEmailOperations(conn, email, extracted, { direction = 'inbound', properties = [] } = {}) {
   return conn.transaction(async (trx) => {
     await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['email-operational-actions', String(email.customer_id)]);
-    const customer = await trx('customers').where({ id: email.customer_id }).whereNull('deleted_at').forUpdate().first('id');
+    // The profile writers' lock, before the customer row, as the text reader takes it.
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(email.customer_id)]);
+    const customer = await trx('customers').where({ id: email.customer_id }).whereNull('deleted_at').forUpdate().first();
     if (!customer) return { skipped: 'customer_unavailable' };
     // Recheck under the lock what the extraction was run against, as
     // recordMessageOperations does: the gate, and the source still being the
@@ -129,7 +172,7 @@ async function recordEmailOperations(conn, email, extracted, { direction = 'inbo
     // classification; a staff send's re-resolved recipient link).
     if (!enabled()) return { skipped: 'gate_off' };
     const source = await trx('emails').where({ id: email.id }).forUpdate()
-      .first('id', 'operational_analysis', 'customer_id', 'classification', 'body_text', 'body_html', 'gmail_thread_id', 'to_address', 'cc_address', 'bcc_address', 'subject', 'received_at');
+      .first('id', 'operational_analysis', 'customer_id', 'classification', 'from_address', 'authentication_results', 'body_text', 'body_html', 'gmail_thread_id', 'to_address', 'cc_address', 'bcc_address', 'subject', 'received_at');
     if (!source || source.operational_analysis || emailPlainText(source) !== emailPlainText(email)
       || subjectOf(await withOwnSubject(trx, source)) !== subjectOf(email)) return { skipped: 'source_changed' };
     const stillOwned = direction === 'outbound'
@@ -175,13 +218,14 @@ async function recordEmailOperations(conn, email, extracted, { direction = 'inbo
         };
       })).onConflict(['email_id', 'commitment_key']).ignore();
     }
+    const facts = await saveEmailNotes(trx, { email, source, customer, direction, facts: extracted.facts, properties });
     await trx('emails').where({ id: email.id }).update({
-      operational_analysis: { version: VERSION, processed_at: new Date().toISOString(), dropped: extracted.dropped },
+      operational_analysis: { version: VERSION, processed_at: new Date().toISOString(), facts, dropped: extracted.dropped },
     });
     await recordExtractionAttempt({ trx, source_type: RECEIPT_SOURCE_TYPE, source_id: email.id,
       extractor_version: VERSION, source_hash: sourceHash(email),
-      status: 'ok', proposal_count: obligations.length });
-    return { recorded: obligations.length };
+      status: 'ok', proposal_count: obligations.length + facts.length });
+    return { recorded: obligations.length, saved: facts.filter((fact) => fact.outcome === 'applied').length };
   });
 }
 
@@ -791,4 +835,4 @@ async function refreshEmailCommitments({ now = new Date(), conn = db, verify = v
   return counts;
 }
 
-module.exports = { runEmailOperationalActions, refreshEmailCommitments, recordEmailOperations, extractForEmail, eligibleAskEmail, closeEmailCommitmentAlerts, restoreEmailCommitmentAlerts, emailThreadAlertKey, VERSION };
+module.exports = { readerWritesEmailFrom, runEmailOperationalActions, refreshEmailCommitments, recordEmailOperations, extractForEmail, eligibleAskEmail, closeEmailCommitmentAlerts, restoreEmailCommitmentAlerts, emailThreadAlertKey, VERSION };

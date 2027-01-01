@@ -1,6 +1,8 @@
 // GATE_LAWN_CHINCH_TETRINO_RATE (owner 2026-10-22): the gate reader, the rule's config, chinchTetrinoRate / visitNutrientTargets (the
 // one place the plan and the tank sheet read the May Tetrino rate from), the rows and notes helpers, the archived-recipe match and
 // the trouble-area read. Synthetic knex and trouble-area store; no database.
+// The May Tetrino line left the live recipe (owner 2027-01-01); its code is still tested here.
+jest.mock('../config/lawn-protocol-v13.json', () => require('./helpers/lawn-v13-with-tetrino'));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 const mockHasArea = jest.fn();
 const mockPropertyOf = jest.fn();

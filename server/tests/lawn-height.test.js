@@ -1,6 +1,6 @@
 /**
  * Lawn size from the county photo and the height survey, on a made-up home in open water: a 100 by 120 foot lot with a
- * 50 by 40 foot house, a 10 foot strip and then a road along its south side. Nothing here is a real place.
+ * 50 by 40 foot house, a 10 foot strip and then a 24 foot road along its south side. Nothing here is a real place.
  */
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 
@@ -12,7 +12,7 @@ const model = require('../services/property-lookup/lawn-height-model.json');
 const { grassChance } = require('../services/property-lookup/lawn-height-math');
 const { listTiles } = require('../services/property-lookup/lawn-height-points');
 const {
-  applyLawnHeightPrice, carryLawnHeight, measureHome, recordLawnHeight,
+  applyLawnHeightPrice, carryLawnHeight, measureHome, recordLawnHeight, startFirstQuoteLawn,
 } = require('../services/property-lookup/lawn-height');
 const {
   applyLiveManateePixelTurf, reapplyStoredManateePixelTurf, resolvePixelTurfFieldsForEngine,
@@ -29,15 +29,18 @@ const LOT = [at(0, 0), at(100, 0), at(100, 120), at(0, 120), at(0, 0)];
 const HOME = { parcelId: 'SYNTHETIC-1', county: 'Sarasota', polygon: [LOT] };
 const PROFILE = { propertyType: 'Single Family', yearBuilt: 2005, lotSqFt: 12000, estimatedTurfSf: 7000, turfSource: 'vision' };
 
-const COLORS = { grass: [104, 116, 82], road: [150, 150, 150], roof: [196, 190, 186] };
+const HARD_TO_TELL = [120, 122, 104];
+const COLORS = { grass: [98, 122, 74], road: [150, 150, 150], roof: [196, 190, 186] };
 
 function groundAt(east, north) {
   if (east > 25 && east < 75 && north > 40 && north < 80) return 'roof';
-  return north < -10 ? 'road' : 'grass';
+  return north < -10 && north > -34 ? 'road' : 'grass';
 }
+const box = (west, south, east, north) => [at(west, south), at(east, south), at(east, north), at(west, north), at(west, south)];
+const NEIGHBORS = [[box(-100, 0, 0, 120)], [box(100, 0, 200, 120)], [box(0, 120, 100, 240)]];
 
 /** Paints the photo the county would return for the asked frame. */
-function paintPhoto(query, colors) {
+function paintPhoto(query, colors, ground) {
   const [left, bottom, , top] = query.get('bbox').split(',').map(Number);
   const [w, h] = query.get('size').split(',').map(Number);
   const [x0, y0] = wgs84ToFloridaWestFeet(LNG, LAT);
@@ -45,19 +48,19 @@ function paintPhoto(query, colors) {
   for (let i = 0; i < w * h; i += 1) {
     const east = left + ((i % w) + 0.5) / 2 - x0;
     const north = top - (Math.floor(i / w) + 0.5) / 2 - y0;
-    const shade = ((i * 7919) % 13) - 6;
-    colors[groundAt(east, north)].forEach((c, band) => { bytes[i * 3 + band] = c + shade; });
+    const shade = ((i * 7919) % 25) - 12; // Grain, as a real photo has.
+    colors[ground(east, north)].forEach((c, band) => { bytes[i * 3 + band] = c + shade; });
   }
   expect(top - bottom).toBeCloseTo(h / 2, 3);
   return sharp(bytes, { raw: { width: w, height: h, channels: 3 } }).png().toBuffer();
 }
 
-function fakeSources({ colors = COLORS, lots = [[LOT]] } = {}) {
+function fakeSources({ colors = COLORS, lots = [[LOT], ...NEIGHBORS], ground = groundAt } = {}) {
   const json = (body) => ({ ok: true, json: async () => body });
   return jest.fn(async (url) => {
     const { pathname, searchParams } = new URL(url);
     if (pathname.endsWith('/exportImage') || pathname.endsWith('/export')) {
-      const png = await paintPhoto(searchParams, colors);
+      const png = await paintPhoto(searchParams, colors, ground);
       return { ok: true, arrayBuffer: async () => png };
     }
     if (pathname.endsWith('/query')) {
@@ -109,15 +112,60 @@ describe('measuring a home', () => {
     expect(reading.highSf).toBeGreaterThan(reading.totalSf);
   }, 30000);
 
-  test('a neighbor lot beside the home adds no strip', async () => {
-    const neighbor = [at(0, 0), at(0, -60), at(100, -60), at(100, 0), at(0, 0)];
-    expect((await measure({}, {}, { lots: [[LOT], [neighbor]] })).stripSf).toBe(0);
+  test('the strip runs to the edge of the road, however wide it is', async () => {
+    const wide = (east, north) => (north < 0 && north > -32 ? 'grass' : north <= -32 && north > -56 ? 'road' : groundAt(east, north));
+    const { stripSf } = await measure({}, {}, { ground: wide });
+    expect(stripSf).toBeGreaterThan(2700);
+    expect(stripSf).toBeLessThan(3500); // 100 by 32 feet.
   }, 30000);
 
-  test('a home built after the height survey is flagged and gets the wider range', async () => {
-    const reading = await measure({ yearBuilt: 2022 });
-    expect(reading.reasons).toContain('newer_than_heights');
+  test('a driveway across the strip is left out and does not shorten it', async () => {
+    const drive = (east, north) => (east > 40 && east < 60 && north < 10 && north > -34 ? 'road' : groundAt(east, north));
+    const [whole, cut] = [(await measure()).stripSf, (await measure({}, {}, { ground: drive })).stripSf];
+    expect(cut).toBeGreaterThan(whole * 0.65);
+    expect(cut).toBeLessThan(whole * 0.9);
+  }, 30000);
+
+  test('with no road in sight, Sarasota land that is on no lot is a street and Manatee land is not', async () => {
+    const noRoad = (east, north) => (north < 0 ? 'grass' : groundAt(east, north));
+    const { stripSf } = await measure({}, {}, { ground: noRoad });
+    expect(stripSf).toBeGreaterThan(1000);
+    expect(stripSf).toBeLessThan(1300); // 100 by 12 feet, on the one side without a neighbor.
+    expect((await measure({}, { county: 'Manatee' }, { ground: noRoad })).stripSf).toBe(0);
+  }, 30000);
+
+  test('what lies far past the lot line does not change how the lawn is read', async () => {
+    const far = (east, north) => (east < -26 || east > 126 || north < -36 || north > 146 ? 'roof' : groundAt(east, north));
+    expect((await measure({}, {}, { ground: far })).inLotSf).toBe((await measure()).inLotSf);
+  }, 30000);
+
+  test('gray ground beside open water is a shore, not a road', async () => {
+    const shore = (east, north) => (north > 135 && north < 160 ? 'road' : groundAt(east, north)); // No survey points past 160.
+    const lots = [[LOT], NEIGHBORS[0], NEIGHBORS[1]];
+    expect((await measure({}, {}, { lots, ground: shore })).stripSf).toBe((await measure()).stripSf);
+  }, 30000);
+
+  test('a neighbor lot beside the home adds no strip, even with a road beyond it', async () => {
+    const lots = [[LOT], ...NEIGHBORS, [box(0, -10, 100, 0)]];
+    expect((await measure({}, {}, { lots })).stripSf).toBe(0);
+  }, 30000);
+
+  test('a home built after the height survey is read from the photo alone, and can still be trusted', async () => {
+    const [before, after] = [await measure({ yearBuilt: 2005 }), await measure({ yearBuilt: 2022 })];
+    expect(after.reasons).toEqual([]);
+    expect(after.inLotSf).not.toBe(before.inLotSf);
+    expect(after.lowSf).toBe(Math.round(after.totalSf * 0.8));
+  }, 30000);
+
+  test('ground that could be grass or not is flagged and gets the wider range', async () => {
+    const reading = await measure({}, {}, { colors: { ...COLORS, grass: HARD_TO_TELL } });
+    expect(reading.reasons).toContain('hard_to_read');
     expect(reading.lowSf).toBe(Math.round(reading.totalSf * 0.6));
+  }, 30000);
+
+  test('a small lawn on a big lot is flagged', async () => {
+    const pavedLot = (east, north) => (north > 25 ? 'roof' : groundAt(east, north));
+    expect((await measure({}, {}, { ground: pavedLot })).reasons).toContain('little_grass');
   }, 30000);
 
   test('bare sand is flagged', async () => {
@@ -165,8 +213,8 @@ const READING = {
   status: 'ok', version: model.version, photoYear: 2026, yearBuilt: 2005, lookupLotSqFt: 12000,
   inLotSf: 5000, stripSf: 400, totalSf: 5400, reasons: [],
 };
-const lookup = ({ reading = null, ...enriched } = {}) => ({
-  propertyRecord: { _parcel: HOME, ...(reading && { _lawnHeight: reading }) }, enriched: { ...PROFILE, ...enriched },
+const lookup = ({ reading = null, county = 'Manatee', ...enriched } = {}) => ({
+  propertyRecord: { _parcel: { ...HOME, county }, ...(reading && { _lawnHeight: reading }) }, enriched: { ...PROFILE, ...enriched },
 });
 
 describe('recording', () => {
@@ -220,6 +268,14 @@ describe('pricing', () => {
     expect(result.enriched).toEqual(before);
   });
 
+  test.each(['GATE_LAWN_HEIGHT_RECORD', 'GATE_LAWN_HEIGHT_PRICING'])('%s on: a lookup that found no property still works', async (gate) => {
+    on(gate);
+    const result = { propertyRecord: null, enriched: { ...PROFILE } };
+    await carryLawnHeight(result, jest.fn(), startFirstQuoteLawn(null, jest.fn()));
+    expect(applyLawnHeightPrice(result)).toBe(false);
+    expect(result.enriched).toEqual(PROFILE);
+  });
+
   test('on: a saved size with no doubts is what the quote prices from', () => {
     on('GATE_LAWN_HEIGHT_PRICING');
     const result = lookup({ reading: READING, countyTurfCeilingSf: 6000 });
@@ -235,9 +291,7 @@ describe('pricing', () => {
     on('GATE_LAWN_HEIGHT_PRICING');
     on('GATE_MANATEE_PIXEL_TURF_LIVE');
     const result = lookup();
-    Object.assign(result.propertyRecord, {
-      _parcel: { ...HOME, county: 'Manatee' }, _pixelTurf: { inLotSf: 6000, stripSf: 100, totalSf: 6100 },
-    });
+    result.propertyRecord._pixelTurf = { inLotSf: 6000, stripSf: 100, totalSf: 6100 };
     await carryLawnHeight(result, async () => READING);
     const fetchImpl = jest.fn();
     expect(await applyLiveManateePixelTurf(result, { fetchImpl })).toBe(false);
@@ -248,6 +302,7 @@ describe('pricing', () => {
   });
 
   test.each([
+    ['a Sarasota home', { reading: READING, county: 'Sarasota' }],
     ['a doubt', { reading: { ...READING, reasons: ['hard_to_read'] } }],
     ['no size', { reading: { ...READING, status: 'fallback' } }],
     ['an older model', { reading: { ...READING, version: 'old' } }],
@@ -259,6 +314,79 @@ describe('pricing', () => {
     on('GATE_LAWN_HEIGHT_PRICING');
     const result = lookup(input);
     expect(applyLawnHeightPrice(result)).toBe(false);
+    expect(result.enriched.estimatedTurfSf).toBe(7000);
+  });
+});
+
+describe('a first quote', () => {
+  const SIZE = { status: 'ok', inLotSf: 5000, stripSf: 400, totalSf: 5400, reasons: [] };
+  const none = async () => undefined;
+  const start = (result, find = none, runWorker = async () => SIZE) => startFirstQuoteLawn(
+    { propertyType: 'Single Family', yearBuilt: 2005, ...result.propertyRecord }, find, { fetchImpl: fakeSources(), runWorker },
+  );
+
+  test.each([
+    ['the pricing switch is off', 'GATE_LAWN_HEIGHT_RECORD', 'Manatee'],
+    ['the home is in Sarasota', 'GATE_LAWN_HEIGHT_PRICING', 'Sarasota'],
+  ])('nothing starts when %s', (_, gate, county) => {
+    on(gate);
+    const find = jest.fn(none);
+    expect(start(lookup({ county }), find)).toBeNull();
+    expect(find).not.toHaveBeenCalled();
+  });
+
+  test.each(['Manatee', 'Charlotte'])('on: a %s lot never seen before is measured and priced in the same lookup', async (county) => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    const result = lookup({ county });
+    await carryLawnHeight(result, none, start(result));
+    expect(result.enriched).toMatchObject({ estimatedTurfSf: 5400, turfMethod: 'county_photo_height' });
+    expect(result.propertyRecord._lawnHeight).toMatchObject({ totalSf: 5400, todaySf: 7000, todaySource: 'vision', lookupLotSqFt: 12000 });
+  });
+
+  test('on: a lot with a saved size is not measured again', async () => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    const [result, runWorker] = [lookup(), jest.fn()];
+    await carryLawnHeight(result, none, start(result, async () => READING, runWorker));
+    expect(runWorker).not.toHaveBeenCalled();
+    expect(result.enriched.estimatedTurfSf).toBe(5400);
+  });
+
+  test('on: a slow one holds the quote 2 seconds at most, and the home keeps today\'s size', async () => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    const result = lookup();
+    const startedAt = Date.now();
+    await carryLawnHeight(result, none, new Promise(() => {}));
+    expect(Date.now() - startedAt).toBeLessThan(2500);
+    expect(result.enriched.estimatedTurfSf).toBe(7000);
+    expect(result.propertyRecord._lawnHeight).toBeUndefined();
+  });
+
+  test('on: a size that comes too late for the quote is still stored, and not measured twice', async () => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    on('GATE_LAWN_HEIGHT_RECORD');
+    let finish;
+    const runWorker = jest.fn(() => new Promise((resolve) => { finish = () => resolve(SIZE); }));
+    const [result, attach, other] = [lookup(), jest.fn(), jest.fn()];
+    await carryLawnHeight(result, none, start(result, none, runWorker));
+    const stored = recordLawnHeight({ result, attach, fetchImpl: fakeSources(), runWorker });
+    const elsewhere = { ...lookup(), propertyRecord: { _parcel: { ...HOME, parcelId: 'another' } } };
+    await recordLawnHeight({ result: elsewhere, attach: other, fetchImpl: fakeSources(), runWorker });
+    expect(attach).not.toHaveBeenCalled();
+    finish();
+    await stored;
+    expect(attach).toHaveBeenCalledWith(expect.objectContaining({ totalSf: 5400, todaySf: 7000, lookupLotSqFt: 12000 }));
+    expect(runWorker).toHaveBeenCalledTimes(1);
+    expect(other).not.toHaveBeenCalled();
+    expect(result.enriched.estimatedTurfSf).toBe(7000);
+  });
+
+  test.each([
+    ['a saved size that cannot be read', async () => { throw new Error('down'); }, async () => SIZE],
+    ['a measuring that crashes', none, async () => { throw new Error('crash'); }],
+  ])('on: %s leaves the lookup working with today\'s size', async (_, find, runWorker) => {
+    on('GATE_LAWN_HEIGHT_PRICING');
+    const result = lookup();
+    await carryLawnHeight(result, find, start(result, find, runWorker));
     expect(result.enriched.estimatedTurfSf).toBe(7000);
   });
 });

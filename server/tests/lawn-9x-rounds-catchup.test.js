@@ -7,6 +7,8 @@
 // blocks the plan; the completion attributes a recorded 2EW to the catch-up's row; the tank sheet reads the same decision.
 const v13 = require('../config/lawn-protocol-v13.json');
 
+// The May Tetrino line left the live recipe (owner 2027-01-01); its code is still tested here.
+jest.mock('../config/lawn-protocol-v13.json', () => require('./helpers/lawn-v13-with-tetrino'));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn(), debug: jest.fn() }));
 jest.mock('../config/lawn-v13-count-caps', () => ({
   ...jest.requireActual('../config/lawn-v13-count-caps'),

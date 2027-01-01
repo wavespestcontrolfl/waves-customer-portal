@@ -38,7 +38,7 @@ describe('service report failure alerts', () => {
     const knex = makeKnex({
       existingNotification: null,
       serviceRow: {
-        customer_id: 'cust-1', service_type: 'Lawn Care', service_date: '2026-05-16',
+        customer_id: 'cust-1', service_type: 'Lawn Care', service_date: new Date('2026-05-16T00:00:00Z'),
         first_name: 'Van', last_name: 'Lee',
       },
     });

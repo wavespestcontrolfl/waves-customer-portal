@@ -43,6 +43,7 @@ const journeys = [
   require('./journeys/prepay-at-booking-matches-quoted-total'),
   // Only opens screens, so it runs once every other journey is done with the records.
   require('./journeys/screens-open-with-few-requests'),
+  require('./journeys/lists-do-not-look-up-row-by-row'),
 ];
 
 // The journeys book visits for "today" and look for them there minutes later. A run that would cross midnight in

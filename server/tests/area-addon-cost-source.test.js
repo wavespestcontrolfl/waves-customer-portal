@@ -37,10 +37,8 @@ const unitPriceOf = (product) => {
   return { amount: Number(amount.replace(/,/g, '')), unit: unit.trim().replace(/\s+/g, '_'), vendor: row.Vendor };
 };
 
-// The rate a price was set at, where the product now goes down lighter at the same price (Snapshot 3.4 lb, owner 2026-12-28).
-const PRICED_AT = { bed_pre_emergent: 3.45 };
+// The bed add-on's Stonewall is not here: no vendor in the file sells it, its price was read on a store page.
 const EXPECTED = [
-  ['bed_pre_emergent', 'Snapshot 2.5TG', 'lb'],
   ['lawn_insect_spot', 'Arena 50 WDG', 'oz'],
   ['fire_ant_yard', 'Topchoice Granular Insecticide', 'lb'],
   ['lawn_insect_preventive', 'Acelepryn Insecticide', 'fl_oz'],
@@ -57,7 +55,7 @@ describe('area add-on product costs come from pricing.csv', () => {
     const facts = factsOf(product);
     expect(facts).toMatchObject({ rateUnit: unit });
     const material = areaAddOnPricingDefaults().items[key].materialPer1000;
-    expect(Math.abs(price.amount * (PRICED_AT[key] || facts.ratePer1000) - material)).toBeLessThan(0.02);
+    expect(Math.abs(price.amount * facts.ratePer1000 - material)).toBeLessThan(0.02);
   });
 
   test.each(EXPECTED)('%s: %s has exactly ONE SiteOne line in the file (a second line of the pair never imports)', (key, product) => {
@@ -70,7 +68,7 @@ describe('area add-on product costs come from pricing.csv', () => {
     expect(winner.vendor).toBe('SiteOne');
     expect(Math.abs(winner.amount - unitPriceOf(product).amount)).toBeLessThan(0.01);
     const facts = factsOf(product);
-    expect(Math.abs(winner.amount * (PRICED_AT[key] || facts.ratePer1000) - areaAddOnPricingDefaults().items[key].materialPer1000)).toBeLessThan(0.02);
+    expect(Math.abs(winner.amount * facts.ratePer1000 - areaAddOnPricingDefaults().items[key].materialPer1000)).toBeLessThan(0.02);
   });
 
   test('Arena 50 WDG is two vendors; the SiteOne line is a distinct key and the cheaper per ounce', () => {

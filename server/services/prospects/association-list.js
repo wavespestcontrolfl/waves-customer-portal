@@ -61,4 +61,4 @@ async function managerAssociations(key) {
   return rows.map(toRow);
 }
 
-module.exports = { VIEWS, SYNC_JOB, lastRead, listAssociations, managerAssociations };
+module.exports = { VIEWS, lastRead, listAssociations, managerAssociations };
