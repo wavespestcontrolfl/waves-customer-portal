@@ -104,24 +104,25 @@ export function techTipSourceLabels(tip) {
   return [...new Set((tip?.citations || []).map((citation) => citation?.label).filter(Boolean))].join(", ");
 }
 
-// The tips a sheet may start with, best first (owner 2026-12-24): the interesting ones (`hook`), then this service's
-// own (one with a blog post leads), then its line's own group, then the rest in the picker's order. A lawn visit ranks
-// by today's findings, so there the server's order already places the interesting ones. Never one whose words claim
-// work this visit may not have done (`namesWork`) or one covered by the customer's settings (`condition`). Ones this
-// customer already had go last. A visit sold for one pest (`ownTipsOnly`, owner 2026-12-31) starts only with its service's own
+// The tips a sheet may start with, best first (owner 2026-12-24): this service's own before its line's group, then the rest in the picker's
+// order, so a palm injection never opens on a tip for every tree (owner 2026-12-31). Within each, the interesting ones (`hook`) lead,
+// then one with a blog post. A lawn visit ranks by today's findings, so there the server's order already places the interesting ones.
+// Never one whose words claim work this visit may not have done (`namesWork`) or one covered by the customer's settings (`condition`).
+// Ones this customer already had go last. A visit sold for one pest (`ownTipsOnly`, owner 2026-12-31) starts only with its service's own
 // tips, so a cockroach treatment never opens on a spider tip or post. One that speaks of the roach bait (`needsBait`) waits until gel
 // bait is on the visit (`gelBait`, owner 2026-12-31).
 function tipsForService(library, { gelBait = false } = {}) {
   const groups = rotatedTipGroups(library);
-  const tipsIn = (pick) => groups.filter(pick).flatMap((group) => group.tips || []);
+  const fits = (tip) => !tip.namesWork && !tip.condition && (gelBait || !tip.needsBait);
+  const tipsIn = (pick) => groups.filter(pick).flatMap((group) => group.tips || []).filter(fits);
+  const hooksFirst = (tips) => (library?.line === 'lawn' ? tips : [...tips.filter((tip) => tip.hook), ...tips.filter((tip) => !tip.hook)]);
   const service = tipsIn((group) => group.id === 'for_service');
   const hasPost = (tip) => Boolean(library?.blogPosts?.[tip.id]);
   const isLine = (group) => group.id === library?.line;
-  const ordered = [
-    ...service.filter(hasPost), ...service.filter((tip) => !hasPost(tip)),
-    ...(library?.ownTipsOnly ? [] : [...tipsIn(isLine), ...tipsIn((group) => group.id !== 'for_service' && !isLine(group))]),
-  ].filter((tip) => !tip.namesWork && !tip.condition && (gelBait || !tip.needsBait));
-  const tips = library?.line === 'lawn' ? ordered : [...ordered.filter((tip) => tip.hook), ...ordered.filter((tip) => !tip.hook)];
+  const own = [...service.filter(hasPost), ...service.filter((tip) => !hasPost(tip))];
+  const rest = library?.ownTipsOnly ? [] : [...tipsIn(isLine), ...tipsIn((group) => group.id !== 'for_service' && !isLine(group))];
+  // A general pest visit covers every pest, so its interesting tips lead from either list.
+  const tips = library?.line === 'pest' ? hooksFirst([...own, ...rest]) : [...hooksFirst(own), ...hooksFirst(rest)];
   return unsentTipsFirst(tips, library?.lastSent);
 }
 
@@ -130,10 +131,14 @@ export const suggestedTipId = (library, visit) => tipsForService(library, visit)
 
 /**
  * The post that goes with the starting tip: its own, else the first one this service's tips link to. One this customer
- * already had waits until every other was sent; then the one sent longest ago comes back (owner 2026-12-29).
+ * already had waits until every other was sent; then the one sent longest ago comes back (owner 2026-12-29). Off a pest visit, the posts
+ * are this service's own when it has any, so a mosquito visit never brings the spider post a porch light tip names (owner 2026-12-31).
  */
 export function suggestedPost(library) {
-  const posts = tipsForService(library).map(({ id }) => library?.blogPosts?.[id]).filter(Boolean);
+  const service = (library?.groups || []).filter((group) => group.id === 'for_service').flatMap((group) => group.tips || []);
+  const tips = tipsForService(library);
+  const own = library?.line === 'pest' ? [] : tips.filter((tip) => service.includes(tip) && library?.blogPosts?.[tip.id]);
+  const posts = (own.length ? own : tips).map(({ id }) => library?.blogPosts?.[id]).filter(Boolean);
   const sent = library?.lastSentPosts || {};
   return posts.sort((a, b) => String(sent[a.url] || '').localeCompare(String(sent[b.url] || '')))[0] || null;
 }

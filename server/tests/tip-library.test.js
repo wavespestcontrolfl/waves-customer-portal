@@ -1110,3 +1110,21 @@ describe('a visit sold for one pest starts with its own tips', () => {
     expect(TIPS.filter((tip) => own.tips.some((t) => t.id === tip.id) && tip.blog?.path).map((tip) => tip.blog.path)).toContain('/pest-control/get-rid-of-german-cockroaches/');
   });
 });
+
+describe('a job that shares another service’s tips leads with them (owner 2026-12-31)', () => {
+  const lead = (serviceLine, serviceKey) => (tipsForVisit({ serviceLine, serviceKey, date: '2027-01-05' }).groups.find((group) => group.id === 'for_service')?.tips || []).map((tip) => tip.id);
+  test('a misting system visit of any kind opens on mosquito and misting tips', () => {
+    for (const key of ['mosquito_misting_system', 'mosquito_misting_install', 'mosquito_misting_refill', 'mosquito_misting_service']) {
+      expect(lead('mosquito', key)).toEqual(expect.arrayContaining(['ms_nozzles_clear', 'ms_mist_times', 'mq_eggs_wait']));
+    }
+    expect(lead('mosquito', 'mosquito_monthly')).not.toContain('ms_nozzles_clear');
+  });
+  test('honey bee removal gets the bee tips, never the wasp ones', () => {
+    expect(lead('pest', 'honey_bee_removal').sort()).toEqual(['bw_dont_seal_active', 'bw_resting_swarm']);
+  });
+  test('the fire ant yard add-on gets the fire ant tips that do not speak of bait: it puts down Topchoice', () => {
+    const tips = lead('pest', 'area_addon_fire_ant_yard');
+    expect([...tips].sort()).toEqual(['fa_queen_eggs', 'fa_shovel_myth', 'fa_spot_a_mound']);
+    expect(TIPS.filter((tip) => tips.includes(tip.id) && /\bbait\b/i.test(tip.copy))).toEqual([]);
+  });
+});
