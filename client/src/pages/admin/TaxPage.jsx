@@ -40,6 +40,7 @@ import { swipeHold } from "../../components/admin/PageSwipe";
 import LedgerInboxTab from "./tax/LedgerInboxTab";
 import TaxIncome from "./tax/TaxIncome";
 import SharedBillsPanel from "./tax/SharedBillsPanel";
+import TripForm from "./tax/TripForm";
 import { BarRows, Exhibit } from "../../components/dashboard/exhibits";
 import { bankCoverageHeadline } from "../../lib/moneyHeadlines";
 import ChartsTab from "../../components/dashboard/ChartsTab";
@@ -1865,20 +1866,10 @@ function MileageTotals({ read }) {
   return (
     <>
       {read.error && (
-        <div
-          style={{
-            background: "var(--waves-tint-alert-bg)",
-            border: "1px solid var(--waves-ring-alert)",
-            borderRadius: 8,
-            padding: "12px 16px",
-            marginBottom: 16,
-            color: "var(--waves-ring-alert)",
-            fontSize: 14,
-          }}
-        >
+        <ActionFeedback error className="mb-4" onRetry={read.reread}>
           Couldn't load mileage totals ({midSentence(read.error.message)}). YTD figures are unknown,
           not zero.
-        </div>
+        </ActionFeedback>
       )}
       <KeptRoom id="tax|mileage" waiting={!stats && !read.error}>
       {!read.error && stats?.totalTrips > 0 && (
@@ -1893,6 +1884,14 @@ function MileageTotals({ read }) {
     </>
   );
 }
+const blankTrip = () => ({
+  tripDate: null,
+  startAddress: "",
+  endAddress: "",
+  distanceMiles: "",
+  purpose: "business",
+  notes: "",
+});
 export function MileageTab() {
   const actionRef = useRef(false);
   const [pendingAction, setPendingAction] = useState("");
@@ -1907,15 +1906,9 @@ export function MileageTab() {
   const [selected, setSelected] = useState(() => new Set());
   const { ask, dialog, inform } = useAdminDialogs(selected);
   const [classifying, setClassifying] = useState(false);
-  // Field names are POST /admin/tax/mileage's own: the form is the body.
-  const [form, setForm] = useState({
-    tripDate: etDateString(),
-    startAddress: "",
-    endAddress: "",
-    distanceMiles: "",
-    purpose: "business",
-    notes: "",
-  });
+  const [showAdd, setShowAdd] = useState(false);
+  const [draft, setForm] = useState(blankTrip);
+  const form = startsToday(draft, "tripDate");
   const load = () => { setSelected(new Set()); list.reread(); totals.reread(); };
   const bulkClassify = async (purpose) => {
     if (actionRef.current) return;
@@ -1999,13 +1992,8 @@ export function MileageTab() {
           method: "POST",
           body: JSON.stringify(form),
         });
-        setForm((f) => ({
-          ...f,
-          startAddress: "",
-          endAddress: "",
-          distanceMiles: "",
-          notes: "",
-        }));
+        setShowAdd(false);
+        setForm(blankTrip());
         load();
       } catch (e) {
         setActionError(`Failed: ${e.message}`);
@@ -2019,16 +2007,7 @@ export function MileageTab() {
     <div>
       {dialog}
       <MileageTotals read={totals} />
-      {/* Classification review bar */}
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          marginBottom: 12,
-          flexWrap: "wrap",
-          alignItems: "flex-end",
-        }}
-      >
+      <div className="mb-3 flex items-end justify-between gap-2">
         <Field label="Show" className="min-w-0">
           <Select data-swipe-free
             value={purposeFilter}
@@ -2041,6 +2020,43 @@ export function MileageTab() {
             <option value="personal">Personal</option>
           </Select>
         </Field>
+        <div className="flex gap-2">
+          <Button
+            onClick={handleSync}
+            disabled={!!pendingAction || syncing}
+            type="button"
+            className="min-w-[88px]"
+            aria-label="Sync from Bouncie"
+            loading={pendingAction === "handleSync"}
+          >
+            Sync
+          </Button>
+          <MobileCreateAction
+            onClick={() => { setActionError(""); setShowAdd(true); }}
+            type="button"
+            className="min-w-[88px]"
+            aria-label="Add trip"
+            disabled={!!pendingAction || showAdd}
+          >
+            + Trip
+          </MobileCreateAction>
+        </div>
+      </div>
+      {showAdd && (
+        <MobileInlineFormReveal>
+          <TripForm
+            form={form}
+            set={(patch) => setForm((f) => ({ ...f, ...patch }))}
+            busy={!!pendingAction}
+            saving={pendingAction === "handleAdd"}
+            onSave={handleAdd}
+            onClose={() => { setActionError(""); setShowAdd(false); }}
+          />
+        </MobileInlineFormReveal>
+      )}
+      {/* One place for the message: under Sync and Save, above Mark business. */}
+      {actionError && <ActionFeedback error className="mb-4 whitespace-pre-wrap">{actionError}</ActionFeedback>}
+      <div className="mb-3 flex flex-wrap items-center gap-2">
         {/* out of the table header: the header row is hidden on a phone */}
         {entries.length > 0 && !list.error && (
           <SwitchRow
@@ -2052,14 +2068,11 @@ export function MileageTab() {
         )}
         {selected.size > 0 && (
           <>
-            <span className="inline-flex min-h-11 items-center" style={{ fontSize: 14, color: "var(--text-secondary)" }}>
-              {selected.size} selected
-            </span>
+            <span className="text-ink-secondary">{selected.size} selected</span>
             <Button
               onClick={() => bulkClassify("business")}
               disabled={!!pendingAction || classifying}
               type="button"
-              variant="primary"
               className="min-w-11 max-sm:grow max-sm:basis-[calc(50%-5px)]"
             >
               Mark business
@@ -2075,145 +2088,11 @@ export function MileageTab() {
           </>
         )}
       </div>
-
-      {/* Sync + Add: the message sits here, beside the buttons that raise it */}
-      {actionError && <ActionFeedback error className="mb-4 whitespace-pre-wrap">{actionError}</ActionFeedback>}
-      <div
-        style={{
-          display: "flex",
-          gap: 8,
-          marginBottom: 16,
-          flexWrap: "wrap",
-          alignItems: "flex-end",
-        }}
-      >
-        {" "}
-        <Button
-          onClick={handleSync}
-          disabled={!!pendingAction || syncing}
-          type="button"
-          variant="primary"
-          className="min-w-11"
-          loading={pendingAction === "handleSync"}
-        >
-          {" Sync from Bouncie"}
-        </Button>{" "}
-        <div
-          style={{
-            display: "flex",
-            flexWrap: "wrap",
-            gap: 10,
-            alignItems: "flex-end",
-          }}
-        >
-          {" "}
-          <div className="max-sm:basis-full">
-            <Field label="Date" className="min-w-0">
-              <Input
-                type="date"
-                value={form.tripDate}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    tripDate: e.target.value,
-                  }))
-                }
-                className="sm:w-[150px]"
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div className="max-sm:basis-full">
-            <Field label="From" className="min-w-0">
-              <Input
-                value={form.startAddress}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    startAddress: e.target.value,
-                  }))
-                }
-                placeholder="Start"
-                className="sm:w-[140px]"
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div className="max-sm:basis-full">
-            <Field label="To" className="min-w-0">
-              <Input
-                value={form.endAddress}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    endAddress: e.target.value,
-                  }))
-                }
-                placeholder="End"
-                className="sm:w-[140px]"
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <div className="max-sm:flex-1">
-            <Field label="Miles" className="min-w-0">
-              <Input
-                type="number"
-                value={form.distanceMiles}
-                onChange={(e) =>
-                  setForm((f) => ({
-                    ...f,
-                    distanceMiles: e.target.value,
-                  }))
-                }
-                placeholder="0.0"
-                step="0.1"
-                className="sm:w-[70px]"
-                disabled={!!pendingAction}
-              />
-            </Field>
-          </div>{" "}
-          <Field label="Trip purpose" className="min-w-0 max-sm:flex-1">
-            <Select
-              value={form.purpose}
-              onChange={(e) =>
-                setForm((f) => ({
-                  ...f,
-                  purpose: e.target.value,
-                }))
-              }
-              disabled={!!pendingAction}
-            >
-              <option value="business">Business</option>
-              <option value="personal">Personal</option>
-              <option value="commute">Commute</option>
-            </Select>
-          </Field>{" "}
-          <Button
-            onClick={handleAdd}
-            type="button"
-            variant="primary"
-            className="min-w-11"
-            disabled={!!pendingAction}
-            loading={pendingAction === "handleAdd"}
-          >
-            + Add
-          </Button>{" "}
-        </div>{" "}
-      </div>
-      {/* Entries */}
       <TaxRows read={list} what="mileage entries">
       {entries.length === 0 ? (
         purposeFilter !== "all" && <p className="m-0 text-ink-secondary">No trips match.</p>
       ) : (
-        <Card
-          style={{
-            overflow: "hidden",
-            overflowX: "auto",
-            WebkitOverflowScrolling: "touch",
-          }}
-        >
-          {" "}
+        <Card>
           <Table layout="records">
             <THead>
               <TR>
@@ -2226,17 +2105,7 @@ export function MileageTab() {
                   "Purpose",
                   "Deduction",
                   "Source",
-                ].map((h) => (
-                  <TH
-                    key={h}
-                    style={{
-                      color: "var(--text-secondary)",
-                      textAlign: "left",
-                    }}
-                  >
-                    {h}
-                  </TH>
-                ))}
+                ].map((h) => <TH key={h}>{h}</TH>)}
               </TR>
             </THead>
             <TBody>
@@ -2246,9 +2115,6 @@ export function MileageTab() {
                 <TR
                   key={e.id || i}
                   className="max-[1100px]:!grid-cols-[minmax(0,1fr)_auto]"
-                  style={{
-                    borderBottom: "1px solid var(--border-subtle)",
-                  }}
                 >
                   <TD className="max-[1100px]:col-start-2 max-[1100px]:row-start-1">
                     <Switch
@@ -2266,17 +2132,13 @@ export function MileageTab() {
                     />
                   </TD>
                   <TD data-label="Date" className="max-[1100px]:col-start-1 max-[1100px]:row-start-1 max-[1100px]:self-center">{fmtD(e.tripDate || e.trip_date)}</TD>
-                  <TD data-label="From" className="break-words max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
+                  <TD data-label="From" className="break-words text-ink-secondary max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]">
                     {e.startAddress || e.start_address || "—"}
                   </TD>
-                  <TD data-label="To" className="break-words max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]" style={{ color: "var(--text-secondary)" }}>
+                  <TD data-label="To" className="break-words text-ink-secondary max-[1100px]:col-span-2 min-[1101px]:max-w-[150px]">
                     {e.endAddress || e.end_address || "—"}
                   </TD>
-                  <TD data-label="Miles" className="max-[1100px]:col-span-2"
-                    style={{
-                      color: "var(--text-primary)",
-                    }}
-                  >
+                  <TD data-label="Miles" className="max-[1100px]:col-span-2">
                     {parseFloat(
                       e.distanceMiles ?? e.distance_miles ?? 0,
                     ).toFixed(1)}
@@ -2284,11 +2146,7 @@ export function MileageTab() {
                   <TD data-label="Purpose" className="max-[1100px]:col-span-2">
                     <Badge tone="neutral">{humanize(e.purpose)}</Badge>
                   </TD>
-                  <TD data-label="Deduction" className="max-[1100px]:col-span-2"
-                    style={{
-                      color: "var(--text-primary)",
-                    }}
-                  >
+                  <TD data-label="Deduction" className="max-[1100px]:col-span-2">
                     {fmtM(e.deductionAmount ?? e.deduction_amount)}
                   </TD>
                   <TD data-label="Source" className="max-[1100px]:col-span-2">
@@ -2297,7 +2155,7 @@ export function MileageTab() {
                 </TR>
               ))}
             </TBody>
-          </Table>{" "}
+          </Table>
         </Card>
       )}
       </TaxRows>
