@@ -39,7 +39,7 @@ it("shows a field hold on both layouts even after a technician requested the pro
   expect(screen.getAllByText("On hold")).toHaveLength(2);
   expect(screen.queryByText("Selected")).not.toBeInTheDocument();
   expect(screen.queryByText(/appear once a sprayer/)).not.toBeInTheDocument();
-  expect(screen.queryByText("Area Mix")).not.toBeInTheDocument();
+  expect(screen.queryByText("Area mix")).not.toBeInTheDocument();
 });
 
 it("a blocked mix shows the block message as an alert and in the mixing order, not the generic hint", () => {

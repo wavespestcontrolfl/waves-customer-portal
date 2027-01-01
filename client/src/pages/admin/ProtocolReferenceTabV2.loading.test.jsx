@@ -58,13 +58,13 @@ it('keeps a default-track failure distinct from a catalog failure and allows man
   expect(screen.queryByText('Failed to load protocol catalog')).not.toBeInTheDocument();
   trackFails=false;
   fireEvent.click(await screen.findByRole('option', { name: 'Lawn, 0 visits' }));
-  await screen.findByText('Tier Legend');
+  await screen.findByText('Tier legend');
 });
 
 it('preserves individual protocol rollback and retry after a successful catalog',async () => {
   catalogFails=false;
   render(<ProtocolReferenceTabV2 />);
-  await screen.findByText('Tier Legend');
+  await screen.findByText('Tier legend');
   trackFails=true;
   fireEvent.click(screen.getByRole('option', { name: 'Synthetic Pest, 0 templates' }));
   await screen.findByText(/Couldn't load that protocol/);
