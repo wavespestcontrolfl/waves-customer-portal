@@ -12,7 +12,6 @@ import { Button, Tab, TabList, Tabs } from "../ui";
 import SheetRows, { OpenRow, RowCard } from "./SheetRows";
 
 const HEAVY = ["More than 20 live bugs", "2 or more rooms", "Bugs off the bed: sofa, baseboards, outlets, wall hangings", "Heavy clutter, or prep not done", "Attached unit, neighbor not checked", "Bug bombs, a failed treatment, or older than 3 months"];
-const BIN = "Lidded bin for the tools";
 
 const Picture = ({ url, name }) => (url ? <ProductPhoto url={url} size={56} enlarge={name} />
   : <span className="flex h-14 w-14 shrink-0 items-center justify-center text-ink-secondary"><Package size={28} aria-hidden /></span>);
@@ -22,7 +21,7 @@ const Piece = ({ of: { name, photo }, ...row }) => <Item url={photo} name={name}
 const Names = ({ title, names }) => <RowCard title={title}>{names.map((name) => <OpenRow key={name} name={name} />)}</RowCard>;
 
 const InspectionBring = ({ gear }) => <>
-  <RowCard title="Inspect"><Piece of={gear.flashlight} /><Piece of={gear.interceptor_cups} /><Item name={BIN} /></RowCard>
+  <RowCard title="Inspect"><Piece of={gear.flashlight} /><Piece of={gear.interceptor_cups} /></RowCard>
   <RowCard title="Safety"><Piece of={gear.gloves} /></RowCard>
 </>;
 
@@ -44,7 +43,6 @@ function Bring({ gear, mix, dust, first, later, layer }) {
       <Piece of={gear.bags} name="Bags for the vacuum waste" />
       {first && <Piece of={gear.interceptor_cups} />}
       {first && <Piece of={gear.encasement} name="Encasements, if bought" />}
-      <Item name={BIN} />
     </RowCard>
     <RowCard title="Safety">
       <Piece of={gear.gloves} />

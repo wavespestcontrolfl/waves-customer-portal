@@ -86,7 +86,7 @@ function Bring({ card, place, mix, layer }) {
     <RowCard title="Site">
       <Item url={pictures.light} name="Milwaukee light" />
       {place === "Attic" && <Item url={pictures.ladder} name="Ladder" />}
-      {!framing && <Item name="Plastic sheeting" />}
+      {place === "Crawlspace" && <Item name="Drop cloth" />}
       <Item url={pictures.probe} name="Probe or screwdriver" />
       <Item url={pictures.tape} name="Tape measure" />
       <Item url={pictures.spillKit} name="Spill kit" />
@@ -102,7 +102,7 @@ const LOOK = ["Bare wood only. It cannot soak through paint, stain or sealer", "
 const CHECK = {
   Attic: [
     ["Look", LOOK],
-    ["Set up", ["Leave the tank downstairs", "Keep the hose off your way out", "Lay plastic over insulation, ducts and stored items", "Keep people and pets out until the wood is dry"]],
+    ["Set up", ["Leave the tank downstairs", "Keep the hose off your way out", "Keep people and pets out until the wood is dry"]],
     ["Heat", ["Start early, before the attic gets hot", "Dizzy, sick or confused? Get out and call for help"]],
   ],
   Framing: [
@@ -111,7 +111,7 @@ const CHECK = {
   ],
   Crawlspace: [
     ["Look", LOOK],
-    ["Set up", ["Keep the hose off your way out", "Lay plastic over ducts and stored items", "Keep people and pets out until the wood is dry"]],
+    ["Set up", ["Keep the hose off your way out", "Spraying wood above you? Put a drop cloth under it", "Keep people and pets out until the wood is dry"]],
   ],
 };
 const Check = ({ place }) => CHECK[place].map(([title, lines]) => <SheetRows key={title} title={title} lines={lines} />);
