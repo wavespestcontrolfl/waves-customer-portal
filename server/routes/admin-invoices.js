@@ -9,7 +9,7 @@ const InvoiceService = require('../services/invoice');
 const InvoiceAttachments = require('../services/invoice-attachments');
 const { sendInvoiceReceipt } = require('../services/invoice-receipt-resend');
 const db = require('../models/db');
-const { VALID_PAYMENT_METHODS, recordManualPayment, retireOpenPaymentIntentBeforeSettlement } = require('../services/invoice-manual-payment');
+const { VALID_PAYMENT_METHODS, recordManualPayment } = require('../services/invoice-manual-payment');
 const { undoManualPayment, describeManualPaymentUndo } = require('../services/invoice-manual-payment-undo');
 const { undoManualPaymentLive, partialPaymentsLive, techCardOnFileLive, checkoutTenderReceiptLive } = require('../config/feature-gates');
 const logger = require('../services/logger');
@@ -37,7 +37,7 @@ router.use(adminAuthenticate, requireTechOrAdmin);
 // the flow false-fails into recovery. (2) Card on file at the visit
 // (charge-card-quote and charge-card), only while GATE_TECH_CARD_ON_FILE is
 // on; each handler pins a technician to its own visit today. (3) Record a
-// payment, void, create, edit, send, schedule, receipt, files, reminders, credit and payment plans, for a technician who
+// payment, void, create, edit, send, schedule, receipt, files, reminders, credit, payment plans and a prepaid year, for a technician who
 // handles billing (tech-billing.js, tech-invoices.js), on an invoice of a
 // customer on their route, and that one customer's list. The other named GET
 // siblings (/stats, search, credit-context) and every other mutation
@@ -50,9 +50,9 @@ const SINGLE_INVOICE_GET_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i');
 const CARD_ON_FILE_POST_RE = new RegExp(`^/${INVOICE_ID_SEGMENT}/(charge-card|charge-card-quote)$`, 'i');
 const TECH_BILLING_RE = {
   GET: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(recipients|followup|attachments|attachments/${INVOICE_ID_SEGMENT}/url)|service-records/${INVOICE_ID_SEGMENT})?$`, 'i'),
-  POST: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(record-payment|void|send|schedule-send|send-receipt|attachments|followup/(pause|resume)|apply-credit|payment-plan|payment-plan/cancel))?$`, 'i'),
+  POST: new RegExp(`^/(${INVOICE_ID_SEGMENT}/(record-payment|void|send|schedule-send|send-receipt|attachments|followup/(pause|resume)|apply-credit|payment-plan|payment-plan/cancel|annual-prepay))?$`, 'i'),
   PUT: new RegExp(`^/${INVOICE_ID_SEGMENT}$`, 'i'),
-  DELETE: new RegExp(`^/${INVOICE_ID_SEGMENT}/attachments/${INVOICE_ID_SEGMENT}$`, 'i'),
+  DELETE: new RegExp(`^/${INVOICE_ID_SEGMENT}/(attachments/${INVOICE_ID_SEGMENT}|annual-prepay)$`, 'i'),
 };
 function staffInvoiceExemption(req) {
   if (req.method === 'GET' && SINGLE_INVOICE_GET_RE.test(req.path)) return true;
@@ -1033,6 +1033,8 @@ router.get('/:id', async (req, res, next) => {
   try {
     const invoice = await InvoiceService.getById(req.params.id);
     if (!invoice) return res.status(404).json({ error: 'Not found' });
+    // Coverage-service suggestion for the annual-prepay modal (real recurring service, not the invoice title).
+    if (wantsFullInvoice(req) || !isTechnicianRequest(req)) invoice.suggested_coverage = await suggestCoverageServiceType(invoice.customer_id);
     if (wantsFullInvoice(req)) return await answerFullInvoice(req, res, invoice);
     if (!(await technicianMayReadInvoice(req, invoice))) {
       return res.status(404).json({ error: 'Not found' });
@@ -1048,9 +1050,6 @@ router.get('/:id', async (req, res, next) => {
       invoice.tech_card_on_file = techCardOnFileLive() && await technicianMayChargeCardOnFile(req, invoice);
       return res.json(techSafeInvoicePayload(invoice));
     }
-    // Coverage-service suggestion for the annual-prepay modal (real recurring
-    // service, not the invoice title). Modal-only; safe to attach for admin GETs.
-    invoice.suggested_coverage = await suggestCoverageServiceType(invoice.customer_id);
     res.json(invoice);
   } catch (err) { next(err); }
 });
@@ -2460,7 +2459,7 @@ router.post('/:id/unvoid', requireAdmin, invoiceUnvoidHandler);
 // are supplied, the linked term also seeds/auto-stamps that many scheduled
 // visits prepaid on payment (the same coverage behavior as the Customer 360
 // annual-prepay flow). Omitting them preserves the legacy display-only flag.
-router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
+router.post('/:id/annual-prepay', billingAccess(customerOfInvoice), techInvoiceAction('prepay'), async (req, res, next) => {
   try {
     const {
       termStart, termEnd, months, planLabel, prepayAmount, monthlyRate,
@@ -2572,7 +2571,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
     // a display-only flag owns no visits, so it skips the guard.
     let term;
     try {
-      term = await db.transaction(async (trx) => {
+      term = saved(req, await db.transaction(async (trx) => {
         // Codex #4971 round-20 P1 (charge.js:925): this route can edit an
         // EXISTING term's term_start/term_end/prepay_amount (the "existing"
         // branch of createTermForAnnualPrepay below), which is exactly the
@@ -2586,10 +2585,10 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         // invoice, so it finds the term this edit is actually about even
         // though the term id itself isn't known yet at this point.
         await AnnualPrepayRenewals.acquireTermiteGateAtEntry(trx, { invoiceIds: [invoice.id] });
-        await trx.raw(
-          'SELECT pg_advisory_xact_lock(?, hashtext(?))',
-          [ANNUAL_PREPAY_LOCK_NS, String(invoice.customer_id)],
-        );
+        // Before the overlap lock, as Customer 360 takes them: what a technician's check of the other plans holds.
+        await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?), hashtext(?::text))', ['property-preferences', String(invoice.customer_id)]);
+        await trx.raw('SELECT pg_advisory_xact_lock(?, hashtext(?))', [ANNUAL_PREPAY_LOCK_NS, String(invoice.customer_id)]);
+        await heldForTech(req, trx, invoice.id);
         // The term's owner comes from the LOCKED invoice row (Codex #3109
         // r26): a merge-undo can repoint this invoice while the request is
         // in flight, and a term minted with the pre-transaction owner
@@ -2719,7 +2718,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
           coverageCadence: resolvedCadence,
           conn: trx,
         });
-      });
+      }));
     } catch (err) {
       if (err && err.annualPrepayOverlap) return res.status(409).json(err.annualPrepayOverlap);
       if (err && err.noticedRenewalAmount) return res.status(409).json(err.noticedRenewalAmount);
@@ -2748,7 +2747,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
 //   carrying a rodent setup fee is refused: its own flow owns collection and
 //   the charges it replaced — voiding it is the way to end it.
 // Re-marking later re-activates a term this route cancelled.
-router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
+router.delete('/:id/annual-prepay', billingAccess(customerOfInvoice), techInvoiceAction('unprepay'), async (req, res, next) => {
   const refuse = (message) => {
     const err = new Error(message);
     err.statusCode = 409;
@@ -2787,13 +2786,7 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
       // InvoiceService.update runs for a retotal (server/services/invoice.js)
       // — a card-on-file charge's payments row carries no invoice_id at all,
       // only dispute_invoice_id stamped at dispute time.
-      || await conn('payments')
-        .whereIn('status', ['paid', 'processing', 'disputed'])
-        .whereRaw(
-          "(metadata::jsonb ->> 'invoice_id' = ? OR metadata::jsonb ->> 'dispute_invoice_id' = ? OR metadata::jsonb ->> 'waves_invoice_id' = ?)",
-          [row.id, row.id, row.id],
-        )
-        .first('id');
+      || await require('../services/invoice-manual-payment').paymentRowOnInvoice(conn, row.id);
     if (paymentOnInvoice) {
       return 'This annual prepay has a payment on it, so removing the flag would leave that payment on the invoice while the covered visits are billed again. To end the coverage, refund the invoice — a refund cancels the coverage and returns the money.';
     }
@@ -2832,7 +2825,7 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
     // remove; the PI id is re-checked under the invoice lock below.
     const openPiId = invoice.stripe_payment_intent_id || null;
     if (invoice.annual_prepay_term_id) {
-      const openPi = await retireOpenPaymentIntentBeforeSettlement(invoice, { action: 'removing the annual prepay flag' });
+      const openPi = await retireForCaller(req, invoice, { action: 'removing the annual prepay flag' });
       if (openPi) return res.status(openPi.status).json({ error: openPi.error });
     }
 
@@ -2840,11 +2833,12 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
     // Settlement stopped their reminders and the reopen skips the re-arm
     // inside a transaction, so it runs after commit (below).
     let coveredInvoiceIds = [];
-    const txResult = await db.transaction(async (trx) => {
+    const txResult = saved(req, await db.transaction(async (trx) => {
       // Chokepoint B (pre-push lock order): the parent-decision gate for the
       // termite term this flag removal cancels is the FIRST lock — gate →
       // customer → invoice → term, the charge path's own order.
       await AnnualPrepayRenewals.acquireTermiteGateAtEntry(trx, { invoiceIds: [invoice.id] });
+      await heldForTech(req, trx, invoice.id);
       // Customer before invoice — the order reverse-prepaid and apply-credit
       // take, and the cancel below locks the customer too — then re-read the
       // invoice under its own lock: a payment landing on it waits for us.
@@ -2884,8 +2878,7 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         .where({ id: invoice.id })
         .update({
           annual_prepay_term_id: null,
-          ...(termId && openPiId ? { stripe_payment_intent_id: null } : {}),
-          updated_at: new Date(),
+          ...(termId && openPiId ? { stripe_payment_intent_id: null } : {}), updated_at: new Date(),
         });
       if (termId) {
         coveredInvoiceIds = await trx('invoices')
@@ -2933,7 +2926,7 @@ router.delete('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
           .update({ dispute_suspended_at: null, updated_at: new Date() });
       }
       return null;
-    });
+    }));
 
     if (txResult?.chargeReconciliationPending) {
       return res.status(409).json({ error: txResult.chargeReconciliationPending });

@@ -33,11 +33,16 @@ const LINE_KEYS = ['description', 'quantity', 'unit_price', 'amount', 'category'
   'stored_discount_source', 'stacking_regime', 'stack_group', 'stack_sort_kind', 'stack_sort_value', 'stack_sort_cap',
   'custom_discount_amount', 'custom_discount_percentage', 'is_waveguard_tier_discount'];
 const SERVER_LINE_KEYS = ['property_address', 'membership_dues_month', 'off_booking'];
+const PREPAY_KEYS = ['termStart', 'coverageMonths', 'planLabel', 'prepayAmount', 'coverageServiceType', 'coverageVisitCount', 'coverageCadence'];
 const EDITABLE = ['draft', 'scheduled', 'sent', 'viewed', 'overdue'];
 const linesOf = (value) => (typeof value === 'string' ? JSON.parse(value) : value) || [];
 
 const canEdit = (invoice) => EDITABLE.includes(invoice.status) && !invoice.stripe_payment_intent_id && !invoice.annual_prepay_term_id
   && linesOf(invoice.line_items).every((line) => Object.keys(line).every((key) => LINE_KEYS.includes(key) || SERVER_LINE_KEYS.includes(key)));
+
+// Nothing paid on it, and not a bill that was made for the year: that one is voided (tech-annual-prepay.js refuses the same).
+const canUndoYear = (invoice) => EDITABLE.includes(invoice.status) && ![invoice.credit_applied, invoice.amount_paid].some(Number)
+  && !linesOf(invoice.line_items).some(({ category }) => ['Annual prepay', 'deposit_credit'].includes(category));
 
 function techInvoice(invoice, { payerBilled, readOnly, editable }) {
   const { customer, active_payment_plan: plan, scheduled_send_error: sendError } = invoice;
@@ -55,6 +60,9 @@ function techInvoice(invoice, { payerBilled, readOnly, editable }) {
     // What the customer reads on the bill and in its email: invoices.notes is printed on both, it is no private note. The one that
     // ties a bill to its estimate is a record for our own code, so neither of them is shown it.
     notes: customerVisibleInvoiceNotes(invoice.notes), notes_locked: isAcceptMintNote(invoice.notes), email_message: invoice.email_message,
+    // What the prepaid year's form opens with.
+    annual_prepay: invoice.annual_prepay ? { ...pick(invoice.annual_prepay, PREPAY_KEYS), removable: canUndoYear(invoice) } : null,
+    suggested_coverage: invoice.suggested_coverage,
     review_hold: isStaleClaimReviewHold(invoice),
     chemical_review_hold: invoiceHeldForChemicalReview(invoice),
     ...(sendError ? { scheduled_send_error: 'Ask the office.' } : {}),
@@ -446,4 +454,4 @@ async function onTheirCustomer(req, control, run) {
   return answer;
 }
 
-module.exports = { ring, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };
+module.exports = { ring, linesOf, namesEstimate, ESTIMATE_NOTE, techInvoiceCreate, techInvoiceEdit, techInvoiceSchedule, scheduleTheirs, onTheirCustomer, techInvoices, techInvoiceList, wantsFullInvoice, answerFullInvoice, mayActOnInvoice, mayRecordPayment, lockedInvoiceCheck, onTheirInvoice, techInvoiceSend, techReceiptAnswer, techReceiptProof, techReminders, remindersForCaller };

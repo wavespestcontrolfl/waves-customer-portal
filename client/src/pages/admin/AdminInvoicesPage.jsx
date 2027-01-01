@@ -276,7 +276,7 @@ function invoicePayerActions(inv, canCollect, isAdminUser, cardOnFile) {
 }
 
 // What a technician who handles billing may do with a customer's invoice (server/services/tech-invoices.js): send it, take cash or a
-// check, use account credit, set up a payment plan, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
+// check, use account credit, set up a payment plan, make it a prepaid year, edit or void it. One a third party pays, held for the office, or of a customer with no visit on their route, is only read.
 function technicianInvoiceActions(can, { review_hold: reviewHold, read_only: noVisit, active_payment_plan: plan }) {
   const { payerBilled, chemicalReviewHold } = can;
   if (payerBilled || chemicalReviewHold || reviewHold || noVisit) return { payerBilled, chemicalReviewHold, readOnly: true };
@@ -4206,6 +4206,12 @@ function UndoPaymentModal({ invoice, onClose, onUndone }) {
   );
 }
 
+// By whether the office is asking: a technician's year always names its service.
+// The server says of a technician's copy whether this year can be undone by them.
+const canRemoveYear = (office, year) => Boolean(year && (office || year.removable));
+const COVERAGE_PROBLEM = { true: "Enter 1 to 24 visits for this service, or clear the service name.", false: "Enter the service and 1 to 24 visits." };
+const COVERED_SERVICE_LABEL = { true: "Service name on the schedule (optional)", false: "Service name on the schedule" };
+
 // Cadence → default visit count, mirroring the Customer 360 annual-prepay form
 // (and the server's coverageCadence normalization). Picking a cadence presets
 // the visit count; the operator can still override it.
@@ -4392,6 +4398,7 @@ function AnnualPrepayModal({
     const preset = ANNUAL_PREPAY_CADENCE_VISITS[value];
     if (preset) setVisitCount(preset);
   };
+  const office = useIsStaffAdmin();
   const trimmedService = serviceType.trim();
   const parsedVisits = parseInt(visitCount, 10);
   const coverageVisitsValid =
@@ -4399,7 +4406,7 @@ function AnnualPrepayModal({
   // A service type with no valid visit count is incomplete coverage: the server
   // would store the service type but skip stamping (which needs both), leaving
   // an invoice that still re-bills its visits. Block the save in that state.
-  const coverageInvalid = trimmedService !== "" && !coverageVisitsValid;
+  const coverageInvalid = trimmedService ? !coverageVisitsValid : ![office, existing, loading, readError].some(Boolean);
   const handleSave = async () => {
     if (loading || readError) return;
     if (savingRef.current) return;
@@ -4411,7 +4418,7 @@ function AnnualPrepayModal({
       await sendWithNoticedAmountConfirm((ack) => adminFetch(`/admin/invoices/${invoice.id}/annual-prepay`, {
         method: "POST",
         body: JSON.stringify({
-          ...ack,
+          ...ack, customerId: invoice.customer_id, // a technician's is held to the customer this box showed
           termStart: start || undefined,
           months: Number(months) || undefined,
           planLabel: planLabel.trim() || undefined,
@@ -4456,7 +4463,7 @@ function AnnualPrepayModal({
     setRemoving(true);
     try {
       await adminFetch(`/admin/invoices/${invoice.id}/annual-prepay`, {
-        method: "DELETE",
+        method: "DELETE", body: JSON.stringify({ customerId: invoice.customer_id, termStart: start }), // a technician's is held to the year this box showed
       });
       onSaved("Annual prepay removed");
     } catch (err) {
@@ -4466,13 +4473,13 @@ function AnnualPrepayModal({
       setRemoving(false);
     }
   };
-  const locked = loading || !!readError || saving || removing;
+  const moving = saving || removing;
+  const busy = [loading, readError, moving].some(Boolean);
+  // A technician makes the bill a prepaid year as it is, or undoes that. Only the office changes one.
+  const mayChange = office || !existing;
+  const locked = busy || !mayChange;
   return (
-    <Dialog
-      open={true}
-      layer={400}
-      onClose={saving || removing ? undefined : onClose}
-    >
+    <Dialog open={true} layer={400} onClose={moving ? undefined : onClose}>
       {confirmDialog}
       <DialogBody className="space-y-4 text-ui-body text-zinc-900">
         <DialogTitle>
@@ -4516,7 +4523,7 @@ function AnnualPrepayModal({
             disabled={locked}
           />
         </Field>
-        <Field label={<>Service name on the schedule (optional)</>} className="min-w-0">
+        <Field label={COVERED_SERVICE_LABEL[office]} className="min-w-0">
           <Input
             value={serviceType}
             onChange={(e) => setServiceType(e.target.value.slice(0, 100))}
@@ -4573,7 +4580,7 @@ function AnnualPrepayModal({
             }}
             className="text-ui-body text-alert-fg"
           >
-            Enter 1 to 24 visits for this service, or clear the service name.
+            {COVERAGE_PROBLEM[office]}
           </div>
         )}
         <Field label={<>Plan label</>} className="min-w-0">
@@ -4590,22 +4597,22 @@ function AnnualPrepayModal({
             step="0.01"
             value={amount}
             onChange={(e) => setAmount(e.target.value)}
-            disabled={locked}
+            disabled={locked || !office}
           />
         </Field>
-        {existing && (
-          <TapButton onClick={handleRemove} disabled={locked} variant="ghost" className="w-full">
+        {canRemoveYear(office, existing) && (
+          <TapButton onClick={handleRemove} disabled={busy} variant="ghost" className="w-full">
             {removing ? "Removing…" : "Remove annual prepay"}
           </TapButton>
         )}
       </DialogBody>
       <DialogFooter>
-        <TapButton onClick={onClose} disabled={saving || removing} variant="ghost">
+        <TapButton onClick={onClose} disabled={moving} variant="ghost">
           Cancel
         </TapButton>
-        <TapButton onClick={handleSave} loading={saving} disabled={locked || coverageInvalid}>
+        {mayChange && <TapButton onClick={handleSave} loading={saving} disabled={busy || coverageInvalid}>
           {existing ? "Update" : "Mark prepaid"}
-        </TapButton>
+        </TapButton>}
       </DialogFooter>
     </Dialog>
   );
