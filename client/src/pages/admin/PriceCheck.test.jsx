@@ -20,14 +20,14 @@ afterEach(cleanup);
 it("puts a price that is off first, and says its answer in words", async () => {
   show();
   expect((await group("Services")).getAllByRole("button").map((row) => row.textContent)).toEqual([
-    "Pest Control71 of 148 won, $44 a monthToo high", "Lawn Care14 of 34 won, $72 a monthToo low",
-    "Rodent Trapping, one time13 of 26 won, $395About right", "Mosquito3 of 9 won, $65 a monthNot enough data",
+    "Recurring pest71 of 148 won, $44 a monthToo high", "Recurring lawn14 of 34 won, $72 a monthToo low",
+    "Rodent trapping13 of 26 won, $395About right", "Recurring mosquito3 of 9 won, $65 a monthNot enough data",
   ]);
 });
 
 it("opens a service to its numbers, then to one size of home", async () => {
   show();
-  fireEvent.click((await group("Services")).getByRole("button", { name: /^Pest Control/ }));
+  fireEvent.click((await group("Services")).getByRole("button", { name: /^Recurring pest/ }));
   expect(screen.getByText("Price for a 45% margin").parentElement.parentElement).toHaveTextContent("$27.20 a month");
   expect((await group("Services")).getByText("70 estimates")).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: /^1,500 to 2,499 sq ft/ }));
@@ -59,7 +59,7 @@ it("offers a retry when the read fails", async () => {
 });
 
 it("writes the chart lines from the numbers", () => {
-  expect(costOfHigherPrices(fixture.services).say).toBe("Pest Control wins 36% at higher prices, 59% at lower ones");
+  expect(costOfHigherPrices(fixture.services).say).toBe("Recurring pest wins 36% at higher prices, 59% at lower ones");
   expect(costOfHigherPrices(fixture.services.slice(2, 3))).toBeNull();
   expect(costOfHigherPrices([{ ...fixture.services[3], dearer: { of: 12, rate: 1 } }]).say).toBe("Higher prices did not lose sales in any service");
   expect(openedAndLost(fixture.services).say).toBe("28 lost estimates had been opened 5 times or more");
