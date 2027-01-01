@@ -308,8 +308,8 @@ function visitForPrepayCoverage(row) {
 // What already pays for a listed visit, checked as strictly as Bill checks it, as a
 // Set: 'covered' (it leaves the list, even when the other read failed), or either or
 // both of 'coverage_unchecked' (a read failed) and 'combined_invoice' (that invoice
-// needs a review). Two sets read once for the list spare a visit the checks that can only answer "no": `prepayCustomers`
-// (customersWithPrepayYear) and `combinedVisits` (visitsWithFirstApplicationCandidate). Null checks every visit.
+// needs a review). Two sets, read once by coverageStates, spare a visit the checks that can only answer "no". A set that
+// could not be read is null and checks every visit.
 async function coverageState(r, { prepayCustomers, combinedVisits }) {
   // A discounted annual-prepay slice is intentionally < the undiscounted
   // estimated_price, so a LIVE-covered annual visit passes the "not fully
@@ -343,6 +343,15 @@ async function coverageState(r, { prepayCustomers, combinedVisits }) {
   if (!prepayRead || combined === 'error') state.add('coverage_unchecked');
   if (combined === 'needs_review') state.add('combined_invoice');
   return state;
+}
+
+async function coverageStates(rows) {
+  const [prepayCustomers, combinedVisits] = await Promise.all([
+    require('../services/annual-prepay-renewals').customersWithPrepayYear(rows.map((r) => r.customer_id), db).catch(() => null),
+    require('../services/estimate-first-application-invoice')
+      .visitsWithFirstApplicationCandidate(rows.map((r) => r.scheduled_service_id), db).catch(() => null),
+  ]);
+  return Promise.all(rows.map((r) => coverageState(r, { prepayCustomers, combinedVisits })));
 }
 
 async function assertVisitNotPrepaidForDismiss(visit, trx) {
@@ -432,12 +441,7 @@ async function listUninvoicedLeaks(days) {
     )
     .orderBy('ss.completed_at', 'desc');
 
-  const [prepayCustomers, combinedVisits] = await Promise.all([
-    require('../services/annual-prepay-renewals').customersWithPrepayYear(rows.map((r) => r.customer_id), db).catch(() => null),
-    require('../services/estimate-first-application-invoice')
-      .visitsWithFirstApplicationCandidate(rows.map((r) => r.scheduled_service_id), db).catch(() => null),
-  ]);
-  const states = await Promise.all(rows.map((r) => coverageState(r, { prepayCustomers, combinedVisits })));
+  const states = await coverageStates(rows);
   const coverage = new Map(rows.map((r, i) => [String(r.scheduled_service_id), states[i]]));
   const activeRows = rows.filter((_, i) => !states[i].has('covered'));
   const prepayBillByVisit = await coveringPrepayBills(activeRows, coverage);
