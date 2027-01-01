@@ -40,17 +40,34 @@ async function stocked(items, conn) {
   return matches.filter(({ matched }) => matched).map(({ product }) => product);
 }
 
-/** The orders Amazon last said are late: { number, by, names }. One that shipped, came or was canceled since is not. */
-async function lateAmazonOrders({ conn = db, now = new Date() } = {}) {
-  const last = new Map();
-  for (const email of await amazonEmails(conn, { days: LATE_DAYS, now })) {
-    const text = extractText(email);
-    const { orderNumber, items } = parseAmazonOrder(email);
-    const late = LATE.test(email.subject) && /Your Shipment is Delayed/i.test(text);
-    if (orderNumber) last.set(orderNumber, late && { number: orderNumber, by: arrivesBy(text), items });
+const saysLate = (email) => LATE.test(email.subject) && /Your Shipment is Delayed/i.test(extractText(email));
+
+// What is still late in one order, product by product: its boxes ship apart. An email that names no product cannot say which box it is
+// about, so it counts for all of them.
+async function stillLate(emails, conn) {
+  const late = new Map();
+  for (const email of emails) {
+    const { items } = parseAmazonOrder(email);
+    const by = arrivesBy(extractText(email));
+    const isLate = saysLate(email);
+    if (!isLate && !items.length) late.clear();
+    for (const { id, name } of await stocked(items, conn)) {
+      if (isLate) late.set(id, { name, by });
+      else late.delete(id);
+    }
   }
-  const late = [...last.values()].filter(Boolean);
-  const orders = await Promise.all(late.map(async ({ items, ...order }) => ({ ...order, names: (await stocked(items, conn)).map(({ name }) => name) })));
+  return [...late.values()];
+}
+
+/** The orders with a product Amazon last said is late: { number, by, names }. What shipped, came or was canceled since is not. `by` is the last of their days, or null while one has none. */
+async function lateAmazonOrders({ conn = db, now = new Date() } = {}) {
+  const emails = (await amazonEmails(conn, { days: LATE_DAYS, now })).map((email) => ({ ...email, number: parseAmazonOrder(email).orderNumber }));
+  const numbers = [...new Set(emails.filter(saysLate).map(({ number }) => number).filter(Boolean))];
+  const orders = await Promise.all(numbers.map(async (number) => {
+    const late = await stillLate(emails.filter((email) => email.number === number), conn);
+    const days = late.map(({ by }) => by);
+    return { number, by: days.includes(null) ? null : days.sort().pop(), names: late.map(({ name }) => name) };
+  }));
   return orders.filter(({ names }) => names.length);
 }
 

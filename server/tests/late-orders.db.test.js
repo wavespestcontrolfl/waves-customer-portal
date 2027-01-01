@@ -35,7 +35,7 @@ const SKIP = !process.env.DATABASE_URL;
   });
   const delayed = (at = ago(2), title) => amazon(`Delay in shipping your order \u200e#${NUMBER}\u200e`, at, body("Your Shipment is Delayed\nWe're encountering a delay in delivering your order.", title));
   const newDay = (at = ago(1)) => amazon(`Delivery estimate update for your Amazon order \u200e#${NUMBER}\u200e`, at, body('Your Shipment is Delayed\nWe will write when it ships.\n\nNow Arriving Tuesday, November 17, 2026 at 3:00 am - Wednesday, November 18, 2026 at 3:00 am'));
-  const shipped = (at) => amazon('Shipped: "Synthetic"', at, body('Your package was shipped!'), { from: 'shipment-tracking@amazon.com' });
+  const shipped = (at, title) => amazon('Shipped: "Synthetic"', at, body('Your package was shipped!', title), { from: 'shipment-tracking@amazon.com' });
   const canceled = (at = ago(0, 1), title) => amazon('Items cancelled successfully: \u20662\u2069 "Synthetic..."', at, body('Your items were cancelled\n\nCancelled\n\nYour order was cancelled.', title), { from: 'order-update@amazon.com' });
   const late = () => loadLate({ conn: mockTrx, now: NOW });
   const siteOne = (number, placedDaysAgo, over = {}) => mockTrx('siteone_orders').insert({
@@ -83,6 +83,23 @@ const SKIP = !process.env.DATABASE_URL;
     expect(await late()).toHaveLength(1);
     await canceled();
     expect(await late()).toEqual([]);
+  });
+
+  test('Amazon: another box of the same order changes nothing for what is still late', async () => {
+    const other = `Qwervane ${randomUUID().slice(0, 8)} Concentrate`;
+    await insert('products_catalog', { name: other, active: true, category: 'Synthetic', inventory_unit: 'oz', container_size: '32 oz', inventory_on_hand: 1 });
+    const words = async () => (await late()).map(({ spec }) => spec.why);
+    await delayed(ago(3));
+    await delayed(ago(2), other);
+    await shipped(ago(1, 5), 'Round Duster Head, 9 Inch');
+    expect(await words()).toEqual(['2 products have no new date yet.']);
+    await shipped(ago(1, 4), other);
+    expect(await words()).toEqual([`${name} has no new date yet.`]);
+    await canceled(ago(1, 3), other);
+    expect(await words()).toHaveLength(1);
+    // Amazon's short email, which names no product: it may be this one.
+    await amazon('Delivered: 1 Lawn & Garden item', ago(1, 2), `Your package was delivered!\n\nOrder #\n${NUMBER}\n`, { from: 'order-update@amazon.com' });
+    expect(await words()).toEqual([]);
   });
 
   test('a product we do not stock, and an email Gmail could not confirm, say nothing', async () => {
