@@ -4819,7 +4819,7 @@ async function rescheduleAppointment(input, actionContext = {}) {
       original_window: appt.window_start ? `${appt.window_start}-${appt.window_end}` : null,
       new_window: newStart
         ? (newWindowEnd ? `${newStart}-${newWindowEnd}` : newStart)
-        : null,
+        : null, occurrence_technician_id: committedTechId,
       notes: reason || null,
     });
   } catch (err) {

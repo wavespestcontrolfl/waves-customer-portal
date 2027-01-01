@@ -39,7 +39,7 @@ The message that started you has three lines: Job, Run and Start. Use them only 
 
 ## Add a job
 
-Add it to `JOBS` and write its page in `docs/claude-jobs/`. Give it a `weekday`, or none to run it every day. Times are Eastern. After one good run from the portal, turn off the scheduled task it replaces, or the work is done twice. This repository is public: no customer details, keys or task ids in a page.
+Every repeating job goes here, never straight into one Claude account ([decision](design/decisions/2026-12-31-a-repeating-job-goes-on-the-portals-list.md)). Add it to `JOBS` and write its page in `docs/claude-jobs/`. Give it a `weekday`, or none to run it every day. Times are Eastern. After one good run from the portal, turn off the scheduled task it replaces, or the work is done twice. This repository is public: no customer details, keys or task ids in a page.
 
 # His answer starts Claude
 

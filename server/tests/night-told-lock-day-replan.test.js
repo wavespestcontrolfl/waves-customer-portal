@@ -169,11 +169,15 @@ describe('fixedReason with the told-lock context', () => {
     expect(_internals.fixedReason(stop({ customer_confirmed: true }), base())).toBeNull();
   });
 
-  test('first_or_one_time vs recurring_first_visit (owner 2026-12-15)', () => {
+  test('first_or_one_time without the unified night locks; a first visit follows the told rule (owner 2027-01-01)', () => {
     expect(_internals.fixedReason(stop({ is_recurring: false }), base())).toBe('first_or_one_time');
     expect(_internals.fixedReason(stop({ is_recurring: null }), base())).toBe('first_or_one_time');
-    expect(_internals.fixedReason(stop({ is_recurring: true, recurring_parent_id: null }), base())).toBe('recurring_first_visit');
-    expect(_internals.fixedReason(stop({ is_recurring: true, recurring_parent_id: undefined }), base())).toBe('recurring_first_visit');
+    expect(_internals.fixedReason(stop({ is_recurring: true, recurring_parent_id: null }), base())).toBe('first_or_one_time');
+    const night = (extra = {}) => base({ unifiedNightLocks: true, ...extra });
+    const first = stop({ is_recurring: true, recurring_parent_id: null });
+    expect(_internals.fixedReason(first, night())).toBeNull();
+    expect(_internals.fixedReason(first, night({ told: new Set(['s1']) }))).toBe('time_told');
+    expect(_internals.fixedReason(first, night({ personPlaced: new Set(['s1']) }))).toBe('person_placed');
   });
 
   test('person_placed', () => {
@@ -267,9 +271,9 @@ describe('shadow run: the fixed list records each reason', () => {
     const rows = withParent({ a: { customer_confirmed: true }, b: { recurring_parent_id: null } });
     const { conn, inserts } = fakeConn({ stopsByDate: { [TOMORROW]: rows } });
     await runDayReplanIfEnabled({ now: NOW, conn });
-    // a (confirmed, owner 2026-11-22) is movable; b (recurring Visit 1, owner 2026-12-15),
+    // a (confirmed, owner 2026-11-22) is movable; so is b (a first visit, owner 2027-01-01);
     // c (person_placed), and d (time_told) stay fixed.
-    expect(fixedOf(inserts)).toEqual([['b', 'recurring_first_visit'], ['c', 'person_placed'], ['d', 'time_told']]);
+    expect(fixedOf(inserts)).toEqual([['c', 'person_placed'], ['d', 'time_told']]);
   });
 
   test('a person-placed history that cannot be read keeps every stop fixed', async () => {
@@ -372,12 +376,16 @@ describe('2-hour told shift: a stop told an hour may start up to 2 hours later t
     expect(_internals.fixedReason(stop('09:00:00'), base({ toldStart: undefined }))).toBe('time_told');
   });
 
-  test('a one-time visit told an hour gets the same 2 hours; a recurring Visit 1 stays recurring_first_visit', () => {
+  test('a one-time visit told an hour gets the same 2 hours; so does a plan\'s first visit', () => {
     expect(_internals.fixedReason(stop('10:00:00', { is_recurring: false }), base())).toBeNull();
     expect(_internals.fixedReason(stop('12:00:00', { is_recurring: false }), base())).toBe('first_or_one_time');
     expect(_internals.fixedReason(stop('08:00:00', { is_recurring: false }), base())).toBe('first_or_one_time');
-    expect(_internals.fixedReason(stop('10:00:00', { is_recurring: true, recurring_parent_id: null }), base())).toBe('recurring_first_visit');
-    expect(_internals.fixedReason(stop('10:00:00', { is_recurring: true, recurring_parent_id: null }), base({ toldStart: new Map() }))).toBe('recurring_first_visit');
+    const first = { is_recurring: true, recurring_parent_id: null };
+    const night = (extra = {}) => base({ unifiedNightLocks: true, ...extra });
+    expect(_internals.fixedReason(stop('10:00:00', first), night())).toBeNull();
+    expect(_internals.fixedReason(stop('08:00:00', first), night())).toBe('time_told');
+    expect(_internals.fixedReason(stop('12:00:00', first), night())).toBe('time_told');
+    expect(_internals.fixedReason(stop('10:00:00', first), night({ toldStart: new Map() }))).toBe('time_told');
   });
 
   test('a time the customer picked or asked for still holds (person_placed, set_time)', () => {

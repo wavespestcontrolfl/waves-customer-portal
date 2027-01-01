@@ -59,17 +59,16 @@ describe('tierMoveWindow — radius ∩ drift budget ∩ destination floor', () 
     expect(w).toEqual({ dateFrom: '2026-08-28', dateTo: '2026-09-07' });
   });
 
-  test('destination legality: the window never dips under today+5', () => {
-    // 7 days out (tier 2, ±3): orig-3 = today+4 — illegal; floor at today+5.
-    const w = tierMoveWindow({ origDate: '2026-08-20', anchorDate: '2026-08-20', today, radius: 3 });
-    expect(w).toEqual({ dateFrom: '2026-08-18', dateTo: '2026-08-23' });
-    expect(w.dateFrom >= '2026-08-18').toBe(true); // today+5
+  test('destination legality: the window never dips under today+4', () => {
+    // 6 days out, ±3: orig-3 = today+3 — illegal; floor at today+4.
+    const w = tierMoveWindow({ origDate: '2026-08-19', anchorDate: '2026-08-19', today, radius: 3 });
+    expect(w).toEqual({ dateFrom: '2026-08-17', dateTo: '2026-08-22' });
   });
 
   test('moving later is always inside the radius; earlier is floored', () => {
     const w = tierMoveWindow({ origDate: '2026-08-19', anchorDate: '2026-08-19', today, radius: 3 });
-    // orig-3 = 08-16 < today+5 = 08-18 → floored
-    expect(w.dateFrom).toBe('2026-08-18');
+    // orig-3 = 08-16 < today+4 = 08-17 → floored
+    expect(w.dateFrom).toBe('2026-08-17');
     expect(w.dateTo).toBe('2026-08-22');
   });
 
@@ -112,7 +111,7 @@ describe('tierMoveWindow — radius ∩ drift budget ∩ destination floor', () 
 
   test('constants match the approved policy', () => {
     expect(DRIFT_BUDGET_DAYS).toBe(5);
-    expect(MIN_DESTINATION_DAYS_OUT).toBe(5);
+    expect(MIN_DESTINATION_DAYS_OUT).toBe(4);
   });
 });
 

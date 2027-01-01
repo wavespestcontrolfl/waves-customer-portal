@@ -71,15 +71,25 @@ describe('visit-promise-chokepoint (Step 3A writer backstop)', () => {
       .resolves.toMatchObject({ checked: true, changed: 0 });
   });
 
-  test('refuses bare writeMoves calls bypassing recheckVisit for Visit 1, staff lock, multi-hour block, 24h reminder, signup email, and bad told shift', async () => {
+  test('refuses bare writeMoves calls bypassing recheckVisit for a first visit told a time, staff lock, multi-hour block, 24h reminder, signup email, and bad told shift', async () => {
     const baseDeps = { now: () => NOW, trackTokenExpiry: () => new Date('2026-12-20T00:00:00Z') };
 
-    // 1. Recurring Visit 1
+    // 1. Recurring first visit told 10 AM: 9 AM is refused, 11 AM is inside the +2h window (owner 2027-01-01)
     const v1 = row('v1', 0.01, 10, { scheduled_date: '2026-12-18', is_recurring: true, recurring_parent_id: null });
     const w1 = makeTrx([v1]);
-    await expect(dayReplanApply.writeMoves(w1.trx, baseDeps, { dateStr: '2026-12-18', moves: [{ id: 'v1', toStart: 11 * 60, widthMin: 60 }] }))
-      .rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'recurring_first_visit' });
+    const told10 = new Date('2026-12-18T15:00:00Z');
+    toldVisits.loadPromiseFacts.mockResolvedValueOnce(new Map([['v1', { level: 'hour', start: told10, firstStart: told10 }]]));
+    await expect(dayReplanApply.writeMoves(w1.trx, baseDeps, { dateStr: '2026-12-18', moves: [{ id: 'v1', toStart: 9 * 60, widthMin: 60 }] }))
+      .rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'time_told' });
     expect(w1.db.updates).toHaveLength(0);
+    toldVisits.loadPromiseFacts.mockResolvedValueOnce(new Map([['v1', { level: 'hour', start: told10, firstStart: told10 }]]));
+    await expect(assertAutomatedVisitMovesAllowed(makeTrx([v1]).trx, [{ id: 'v1', date: '2026-12-18', windowStart: '11:00' }], { initiatedBy: 'day_replan', now: NOW }))
+      .resolves.toMatchObject({ checked: true, changed: 1 });
+    // Its day stays, and the day-moving run may not change its hour either.
+    for (const [date, initiatedBy] of [['2026-12-19', 'day_replan'], ['2026-12-18', 'auto_dispatch']]) {
+      await expect(assertAutomatedVisitMovesAllowed(makeTrx([v1]).trx, [{ id: 'v1', date, windowStart: '11:00' }], { initiatedBy, now: NOW }))
+        .rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'recurring_first_visit' });
+    }
 
     // 2. Staff locked / excluded
     const locked = row('v2', 0.01, 10, { scheduled_date: '2026-12-18', auto_dispatch_locked: true });
