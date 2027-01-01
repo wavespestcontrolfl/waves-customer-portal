@@ -9,6 +9,7 @@ Context for Claude Code sessions working on the waves-customer-portal monorepo.
 - **Before you say "live", "on" or "fixed"**, run `node scripts/live-check.js <PR number or GATE_NAME>` and use the words after SAY. Never name a release time.
 - **Finish the whole goal, and leave nothing out (owner 2026-12-30).** Before you say you are done, go through everything Adam asked in the chat, and each item on any list or picture he shared, not only your last PR. Do what he already said yes to. Tell him, without being asked, what is still open, what you chose not to do and why, and what waits on him. This adds no work he did not ask for (rules 1 and 2). `scripts/agent-finish-check.js` sends you back once if you say nothing is left.
 - **When you tell Adam you will check something later,** save it with `promise_check` and its answer with `answer_check` ([how](docs/claude-portal-access.md)). He does not reopen finished chats (owner 2026-12-30). A hook stops a one-time task that does not say `Check: <id>`.
+- **When Adam says "continue" some work,** read its note first (`find_notes`). Save yours with `save_note` after each finished step and before a turn ends with work left; mark it finished when done ([how](docs/claude-portal-access.md)). Either of his accounts can then carry it on.
 - Start the app only when the authorized task needs runtime verification.
   Read-only audits and explanations do not require startup.
 - Before startup, verify the selected checkout, command hooks, database

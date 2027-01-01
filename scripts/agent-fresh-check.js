@@ -10,6 +10,8 @@
  * on this branch's work. Up to 100 notes land in a day, so a note counts only when it names a file the branch changes, or its title
  * shares two words with the branch name and those files.
  * Each change is told once per worktree, so the push goes through the second time.
+ * `start` also says when a cloud machine was set up by an older scripts/cloud-setup.sh: Claude reuses a machine for about two days.
+ * `tick` also reminds a chat with unmerged work that has saved no note for a while (save_note). It only tells; it stops nothing.
  * It never fails a session. When main cannot be reached it says so once, because the rules here may then be old.
  *
  * Codex and people run it by hand before a push: `node scripts/agent-fresh-check.js push`
@@ -22,6 +24,7 @@ const path = require('path');
 const MAIN = 'refs/remotes/origin/main';
 const TICK_MS = 20 * 60 * 1000;
 const FETCH_MS = 5000;
+const NOTE_MS = 45 * 60 * 1000;
 const SHOWN = 12;
 const NOTES = 'docs/design/decisions';
 const UNREACHED = 'Main could not be reached, so the rules and rulings here may be old. Say so before you rely on them.';
@@ -162,6 +165,28 @@ function check(mode, cwd, now = Date.now()) {
   return warn.concat(mode === 'start' ? startText(cwd, main, found) : report(found));
 }
 
+/** What to run when this machine was set up by older files than this checkout has. Only scripts/cloud-setup.sh leaves the list it reads. */
+function oldSetup(home = os.homedir()) {
+  const portal = path.resolve(__dirname, '..');
+  const list = path.join(home, '.claude/cloud-setup-version');
+  if (!fs.existsSync(list)) return [];
+  const old = lines(fs.readFileSync(list, 'utf8')).map((line) => line.split(' ')).filter(([version, name]) => (
+    // The copied hooks run only in a chat with several repositories (portal-hook.sh).
+    (name !== '.claude/settings.json' || process.env.WAVES_PORTAL_HOOK) && git(portal, ['hash-object', name]) !== version));
+  return old.length ? [`This cloud machine was set up by an older ${old.map(([, name]) => name).join(' and ')}. Before other work, run: cd "${path.dirname(portal)}" && bash "${path.basename(portal)}/scripts/cloud-setup.sh"`] : [];
+}
+
+/** A reminder when this chat has work that is not on main and saved no note in NOTE_MS. Its first tool starts the clock. */
+function noteReminder({ session_id: session, tool_name: tool, tool_input: given }, cwd) {
+  const file = path.join(os.tmpdir(), `agent-note-${String(session).replace(/[^\w-]/g, '')}`);
+  const saving = /\bsave_note\b|__save_note$/.test(`${given?.command || ''} ${tool}`);
+  const last = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs;
+  if (!saving && Date.now() - last < NOTE_MS) return [];
+  fs.writeFileSync(file, '');
+  if (saving || !last || !names(cwd, `${MAIN}...HEAD`).concat(names(cwd, 'HEAD')).length) return [];
+  return ['This chat has work and has saved no note for a while. If the work is not finished, save where it stands with save_note (docs/claude-portal-access.md), so a chat on either account can carry it on. Then go on.'];
+}
+
 function hookInput() {
   if (process.stdin.isTTY) return {};
   try {
@@ -183,7 +208,8 @@ function main(mode) {
   if (mode === 'tick' && input.agent_id) return 0;
   if (mode === 'push' && !byHand) cwd = pushDir(String(input.tool_input?.command || ''), cwd);
   if (!cwd) return 0;
-  const text = check(mode, cwd).join('\n');
+  const more = { start: () => oldSetup(), tick: () => noteReminder(input, cwd) }[mode];
+  const text = check(mode, cwd).concat(more ? more() : []).join('\n');
   if (!text) return 0;
   if (mode === 'push') {
     process.stderr.write(`${text}\nPush stopped once. Read those changes, merge main if they touch your work, then push again.\n`);
