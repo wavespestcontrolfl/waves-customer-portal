@@ -3229,7 +3229,7 @@ class SmartRebooker {
         // the slot above and this scope are one snapshot, pinned by the CAS
         occurrence_service_type: service.service_type || null,
         occurrence_service_id: service.service_id || null,
-        occurrence_property_id: service.property_id || null, occurrence_technician_id: service.technician_id || null,
+        occurrence_property_id: service.property_id || null, occurrence_technician_id: service.technician_id,
       });
       // An unassigned visit that gains a technician here closes its open
       // unassigned_overdue alerts in this transaction, as assignDispatchJob

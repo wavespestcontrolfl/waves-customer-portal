@@ -1664,7 +1664,7 @@ function insertMoveAudit(conn, c, dateStr, reason) {
     initiated_by: 'admin_ib',
     original_window: window,
     new_window: window,
-    occurrence_technician_id: s.technician_id || null,
+    occurrence_technician_id: s.technician_id,
     notes: reason || null,
   });
 }

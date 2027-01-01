@@ -12697,8 +12697,7 @@ router.post('/bulk-action', requireAdmin, async (req, res, next) => {
                   const ws = updates.window_start || svc.window_start;
                   const we = updates.window_end || svc.window_end;
                   return ws ? (we ? `${ws}-${we}` : String(ws)) : null;
-                })(),
-                occurrence_technician_id: svc.technician_id || null,
+                })(), occurrence_technician_id: svc.technician_id,
               });
               callFollowUpShiftFrom = svc.scheduled_date;
               // prevDate (the normalized observed date) is hoisted above the
