@@ -145,7 +145,6 @@ it('names a day by its visits, opens it, and carries the month summary at every 
   render(<MonthViewV2 date="2026-07-06" onDateClick={onDateClick} />);
   fireEvent.click(await screen.findByText('visit', { selector: '.sr-only' }));
   expect(onDateClick).toHaveBeenCalledWith('2026-07-06');
-  for (const text of ['Total Services', 'Fixture Tech']) {
-    expect(screen.getByText(text).closest('.hidden')).toBeNull();
-  }
+  expect(screen.getByText('Fixture Tech').closest('.hidden')).toBeNull();
+  for (const text of ['Total Services', 'Completed', 'Pending', 'Unique Customers']) expect(screen.queryByText(text)).toBeNull();
 });

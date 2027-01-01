@@ -19,7 +19,7 @@ const CLAIMS = [
 
 const SEND_BACK = [
   'You told Adam that nothing is left. Check that against his whole goal, not your last PR or step:',
-  '1. Read every message he sent in this chat again, with each picture, link and list he shared. Write down each thing he asked for and each item on those lists.',
+  '1. Read every message he sent in this chat again, with each picture, link and list he shared. Write down each thing he asked for and each item on those lists, and put them in `asks` of the portal note (docs/questions-for-adam.md).',
   '2. Add what you put off, skipped, could not check, or said you would do later.',
   '3. For each one, look at the proof now: done, not done, or waiting on Adam.',
   '4. Do what is not done if he already said yes to it. Do not build anything he did not ask for, and ask first for anything on the "Always ask Adam" list in CLAUDE.md.',

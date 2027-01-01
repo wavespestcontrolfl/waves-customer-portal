@@ -22,7 +22,8 @@ const tools = [{
   description: `Cancel or skip one of the technician's own visits, as Cancel appointment on Schedule does. It returns a PREVIEW first and changes nothing.
 Skip is for a visit of a repeating plan: no make-up visit, no text. Cancel is for every other visit. Ask which when it is a plan visit and they did not say.
 Pass waive_fee only when they said to waive or to charge the late-cancel fee; this tool asks when one can apply. Pass text_customer false only when they said not to text.
-One visit only. Ending a whole plan and a no-show are not done here.
+A visit can be linked with others of theirs that day (one stop, like lawn and pest): cancel then asks which, both or only this one. Pass linked_visits only as they said. A skip is for one visit.
+Ending a whole plan and a no-show are not done here.
 Use for: "cancel the Smith visit tomorrow", "skip her March visit", "cancel it and waive the fee".`,
   input_schema: {
     type: 'object',
@@ -31,6 +32,7 @@ Use for: "cancel the Smith visit tomorrow", "skip her March visit", "cancel it a
       action: { type: 'string', enum: ['cancel', 'skip'] },
       waive_fee: { type: 'boolean', description: 'true = waive the late-cancel fee, false = charge it. Only as they said' },
       text_customer: { type: 'boolean', description: 'false = no cancellation text' },
+      linked_visits: { type: 'string', enum: ['all', 'only_this_one'], description: 'Cancel only, when the tool asked: all of the linked visits, or this one alone' },
       note: { type: 'string', maxLength: 500, description: "Why, in the technician's own words" },
     },
     required: ['service_id', 'action'],
@@ -101,11 +103,11 @@ function feeOf(fee, waive) {
 }
 
 /** What the app's own save takes along with this visit, as the card says it: linked visits, unpaid bills, an inspection credit, a make-up visit.
- * Of the linked visits a skip takes only the second one of a package. A read that fails throws: it never passes for "nothing". */
-async function takenAlong(visit, skip) {
+ * Of the linked visits a skip takes only the second one of a package. `listed`: jobs the card already names. A read that fails throws: it never passes for "nothing". */
+async function takenAlong(visit, skip, listed = []) {
   const serviceId = visit.id;
   const { applyCallFollowUpCancelFilter, PACKAGE_FOLLOWUP_SOURCE_ACTION } = require('../call-booking-catalog');
-  const linked = applyCallFollowUpCancelFilter(db('scheduled_services'), serviceId).orderBy('id').select('id', 'scheduled_date', 'service_type');
+  const linked = applyCallFollowUpCancelFilter(db('scheduled_services'), serviceId).whereNotIn('id', listed).orderBy('id').select('id', 'scheduled_date', 'service_type');
   if (skip) linked.where({ source_action: PACKAGE_FOLLOWUP_SOURCE_ACTION });
   const alsoCanceled = await linked;
   const visits = alsoCanceled.map((row) => `Also cancels the linked visit on ${dateOnlyString(row.scheduled_date)}: ${row.service_type}`);
@@ -126,35 +128,101 @@ async function takenAlong(visit, skip) {
 /** The visit as the card shows it (customer, service, day, start time) and its status, in one line to compare. */
 const asShown = (visit) => [visit.status, ...Object.values(visitFacts(visit))].join(' | ');
 
+const askWhich = (all) => `Ask which, and name the customer. ${all === 'both' ? 'Both' : 'All'} = the same call with linked_visits "all"; only this one = "only_this_one".`;
+/** The jobs linked with this visit that they may cancel with it (the window's own offer): { offer } = all of them go, { stays } =
+ * this one alone and what its card says stays, { ask } = the question first. */
+async function linkedWith(visit, input, who) {
+  const all = input.linked_visits === 'all';
+  const offer = input.action === 'skip' ? null : await require('../linked-visits-cancel').cancelOffer(callerOf(who), visit.id);
+  if (!offer) return all ? { ask: refusal('No other open job of theirs goes with this visit now. Cancel it alone.', 'not_linked') } : { stays: [] };
+  if (all) return { offer };
+  const { linkedQuestion, staysLines } = require('./linked-visits-tools');
+  const { ask, stays } = await linkedQuestion('cancel', visit.id, { onlyThisOne: input.linked_visits === 'only_this_one', actionContext: { staff: callerOf(who) }, ask: askWhich });
+  return ask ? { ask } : { stays: staysLines(stays, 'cancel') };
+}
+
+/** The one late-cancel fee of each home, as the app works it out for the job that carries it. { fees } | { ask } | { failed }. */
+async function feesOf(offer, waive, signIn) {
+  const fees = [];
+  const asks = [];
+  for (const id of offer.feeVisitIds) {
+    const { answer, ...failed } = await callApp('GET', `/api/admin/dispatch/${id}/card-hold`, signIn);
+    if (!answer) return { failed };
+    const { place } = offer.jobs.find((job) => job.id === id);
+    const { fee, ask } = feeOf(answer, waive);
+    if (ask) asks.push(`${place ? `${place}: ` : ''}${ask.error}`);
+    else if (fee) fees.push(`${fee}${place ? ` (${place})` : ''}`);
+  }
+  // One answer for every home; the Schedule's window asks each.
+  if (asks.length > 1) asks.push('The answer counts for all of them. To waive only one, they cancel on the Schedule.');
+  return asks.length ? { ask: refusal(asks.join(' '), 'fee_choice_needed') } : { fees };
+}
+
+/** The card for all of the linked jobs: each one, one fee per home, and what goes with any of them. */
+async function previewAll(visit, offer, input, who, signIn) {
+  const { fees, ask, failed } = await feesOf(offer, input.waive_fee, signIn);
+  if (!fees) return ask || failed;
+  const listed = offer.jobs.map((job) => job.id);
+  const also = new Set();
+  for (const id of listed) for (const line of await takenAlong(await ownOpenVisit(who, id), false, listed)) also.add(line);
+  const { stamp, feeVisitIds } = offer;
+  const jobs = offer.jobs.map(({ service, start, place }) => ({ service, start: start && String(start).slice(0, 5), place }));
+  return {
+    preview: true, tool: 'cancel_my_visit', skip: false, ...visitFacts(visit), jobs, fee: fees.join('. ') || null, fees, also: [...also], visit_note: input.note, notifies_customer: input.text_customer !== false,
+    // The stamp is the window's: these jobs as they stand, and each home's fee. The app checks it again with the jobs locked.
+    _version: { serviceId: visit.id, shown: asShown(visit), fees, also: [...also], stamp, feeVisitIds },
+    note: 'PREVIEW ONLY: the visits are still on the schedule.',
+  };
+}
+
 async function previewCancel(input, who, signIn) {
   const visit = await ownOpenVisit(who, input.service_id);
   if (!visit) return NOT_OPEN;
   const skip = input.action === 'skip';
+  const { ask: which, offer, stays } = await linkedWith(visit, input, who);
+  if (which) return which;
+  if (offer) return previewAll(visit, offer, input, who, signIn);
   const { answer, ...failed } = await callApp('GET', `/api/admin/dispatch/${visit.id}/card-hold${skip ? '?skip=1' : ''}`, signIn);
   if (!answer) return failed;
   if (skip && !answer.skip?.eligible) return refusal(answer.skip?.message || 'It could not be checked if this visit can be skipped. Try again.', 'cannot_skip');
   const { fee, ask } = skip ? { fee: null } : feeOf(answer, input.waive_fee);
   if (ask) return ask;
-  const texts = !skip && input.text_customer !== false;
   const also = await takenAlong(visit, skip);
   return {
-    preview: true, tool: 'cancel_my_visit', skip, ...visitFacts(visit), fee, also, visit_note: input.note, notifies_customer: texts,
+    preview: true, tool: 'cancel_my_visit', skip, ...visitFacts(visit), fee, also, stays, visit_note: input.note, notifies_customer: !skip && input.text_customer !== false,
     next_visit: skip ? answer.skip.nextVisitDate : null,
-    // What the card approves: this visit, at this time, as it stood, with this fee and what goes with it.
-    _version: { serviceId: visit.id, shown: asShown(visit), fee, also },
+    // What the card approves: this visit, at this time, as it stood, with this fee, what goes with it and what stays.
+    _version: { serviceId: visit.id, shown: asShown(visit), fee, also, stays },
     note: 'PREVIEW ONLY: the visit is still on the schedule.',
   };
 }
 
 /** Between the card and the tap the late-cancel window can start, or a visit or bill be added: what the card did not show is
  * never charged or canceled. */
-async function moreThanShown(visit, approved, input, signIn) {
+async function moreThanShown(visit, approved, input, who, signIn) {
   const skip = input.action === 'skip';
   if (JSON.stringify(await takenAlong(visit, skip)) !== JSON.stringify(approved.also)) return OUTDATED;
   if (skip) return null;
+  const { stays } = await linkedWith(visit, { action: 'cancel', linked_visits: 'only_this_one' }, who);
+  if (String(stays) !== String(approved.stays || [])) return OUTDATED;
   const { answer, ...failed } = await callApp('GET', `/api/admin/dispatch/${approved.serviceId}/card-hold`, signIn);
   if (!answer) return failed;
   return feeOf(answer, input.waive_fee).fee === approved.fee ? null : OUTDATED;
+}
+
+// The tap of the card for all of them: read again, and sent only when it is still the card they saw.
+async function cancelAll(visit, approved, input, who, signIn) {
+  const { offer } = await linkedWith(visit, input, who);
+  if (offer?.stamp !== approved.stamp) return OUTDATED;
+  const now = await previewAll(visit, offer, input, who, signIn);
+  if (now.error && now.code !== 'fee_choice_needed') return now;
+  if (now.error || String([now.fees, now.also]) !== String([approved.fees, approved.also])) return OUTDATED;
+  const { answer, ...failed } = await callApp('POST', `/api/admin/dispatch/${visit.id}/cancel-together`, signIn, {
+    stamp: approved.stamp, notifyCustomer: input.text_customer !== false, waiveFeeFor: input.waive_fee === true ? approved.feeVisitIds : [], notes: input.note || 'Cancelled from Ask Waves',
+  });
+  if (!answer) return failed;
+  const warning = require('./linked-visits-tools').textWarning(answer);
+  return { success: true, ...(warning ? { warning } : {}) };
 }
 
 async function cancelVisit(input, who, signIn) {
@@ -162,8 +230,9 @@ async function cancelVisit(input, who, signIn) {
   const approved = input._verified_visit;
   const visit = approved?.serviceId && await ownOpenVisit(who, approved.serviceId);
   if (!visit || asShown(visit) !== approved.shown) return OUTDATED;
+  if (approved.stamp) return cancelAll(visit, approved, input, who, signIn);
   const skip = input.action === 'skip';
-  const changed = await moreThanShown(visit, approved, input, signIn);
+  const changed = await moreThanShown(visit, approved, input, who, signIn);
   if (changed) return changed;
   const { answer, ...failed } = await callApp('PUT', `/api/admin/dispatch/${visit.id}/status`, signIn, {
     status: skip ? 'skipped' : 'cancelled', notes: input.note || `${skip ? 'Skipped' : 'Cancelled'} from Ask Waves`,
@@ -291,16 +360,21 @@ async function takePayment(input, who, signIn) {
 const visitLine = (card) => [`On ${card.date}`, card.start && `at ${card.start}`].filter(Boolean).join(' ');
 const contactOf = (card) => {
   if (card.skip) return 'No text goes to the customer and no make-up visit is booked';
-  return card.notifies_customer ? 'The customer gets the usual cancellation text' : 'The customer is not texted';
+  if (!card.notifies_customer) return 'The customer is not texted';
+  return card.jobs ? 'The customer gets one text about all of these. A job that texts someone else gets its own' : 'The customer gets the usual cancellation text';
 };
 const paidWith = (card) => ({ cash: 'Cash', check: `Check${card.check_number ? ` ${card.check_number}` : ''}`, saved_card: card.saved_card })[card.how];
 const byCredit = (card) => card.how === 'saved_card' && card.total === 0;
 const receiptOf = (card) => (card.notifies_customer ? 'The customer gets a receipt' : 'No receipt is sent');
 const TOLD = 'The admins are told';
 
+const whatGoes = (card) => (card.jobs
+  ? [`For ${card.name}: ${card.jobs.length === 2 ? 'both' : `all ${card.jobs.length}`} or none`, ...card.jobs.map((job) => `Cancels ${job.service} ${visitLine({ date: card.date, start: job.start }).replace('On', 'on')}${job.place ? `, ${job.place}` : ''}`)]
+  : [`${card.skip ? 'Skips' : 'Cancels'} ${card.service} for ${card.name}`, visitLine(card)]);
+
 const lines = {
   cancel_my_visit: (card) => [
-    `${card.skip ? 'Skips' : 'Cancels'} ${card.service} for ${card.name}`, visitLine(card), card.fee, ...card.also,
+    ...whatGoes(card), ...(card.fees || [card.fee]), ...card.also, ...(card.stays || []),
     card.next_visit && `Next visit of the plan: ${card.next_visit}`, card.visit_note && `Note: "${card.visit_note}"`, contactOf(card), TOLD,
   ],
   change_visit_price: (card) => [

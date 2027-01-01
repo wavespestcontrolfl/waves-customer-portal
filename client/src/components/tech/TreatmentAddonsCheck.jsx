@@ -125,7 +125,7 @@ export function useTreatmentAddonsCheck(addons, unavailable = false) {
     Object.assign(body, notDoneField());
     return body;
   }, [list, answers, notDoneField]);
-  return { addons: list, unavailable, answers, setAnswer, holdReason, withNote, appendTo, completionPanelHold, notDoneField, applyToCompletionBody };
+  return { addons: list, answered: Object.keys(answers).length > 0, unavailable, answers, setAnswer, holdReason, withNote, appendTo, completionPanelHold, notDoneField, applyToCompletionBody };
 }
 
 function NestCheckRow({ addon, ans, locked, setAnswer }) {

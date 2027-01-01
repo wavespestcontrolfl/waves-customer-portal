@@ -2169,7 +2169,7 @@ export function LawnFastForm({ stop, service, request, troubleAnchor, catalog, c
   const stockCheck = (stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (
           <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
         );
-  const touched = [assessmentId, progress.photos, progress.assessed, gaugeHeightIn != null, products.productEdits, form.lawnSqft, traced].some(Boolean);
+  const touched = [assessmentId, progress.photos, progress.assessed, gaugeHeightIn != null, products.productEdits, form.lawnSqft, traced, addonCheck.answered].some(Boolean);
   useStopPart(stop, { missing: missingReason, touched, barAction, buildBody, setForm });
   if (stop) {
     return (

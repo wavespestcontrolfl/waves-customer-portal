@@ -1,18 +1,10 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  Bell,
-  Check,
-  Clock,
-  ExternalLink,
-  MapPin,
-  Plus,
-  RotateCcw,
-  X,
-} from "lucide-react";
-import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface } from "../ui";
+import { ExternalLink, Plus, X } from "lucide-react";
+import { Badge, Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface } from "../ui";
 import { HoldUntilFresh } from "../../hooks/usePhoneListReturn";
 import useVisiblePageRefresh from "../../hooks/useVisiblePageRefresh";
 import useKeptRead from "../../hooks/useKeptRead";
+import { formatETDateOnly } from "../../lib/timezone";
 import { filterOutInlinedReminders } from "./inlineReminders";
 
 function formatTime12(hhmm) {
@@ -75,13 +67,9 @@ function ReminderMetaLine({ item, selectedDate }) {
   const showDate = item.reminderDate && selectedDate && item.reminderDate !== selectedDate;
   return (
     <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[14px] text-ink-secondary">
-      {timeLabel && (
-        <span className="inline-flex items-center gap-1">
-          <Clock className="h-3.5 w-3.5" aria-hidden="true" />
-          {timeLabel}
-        </span>
-      )}
-      {showDate && <span>Date: {item.reminderDate}</span>}
+      <span>{item.kind === "drive_by" ? "Drive-by" : "Reminder"}</span>
+      {timeLabel && <span>{timeLabel}</span>}
+      {showDate && <span>{formatETDateOnly(item.reminderDate, { weekday: "short", month: "short", day: "numeric" })}</span>}
       <span>For {item.assignedToName}</span>
       {item.createdById !== item.assignedToId && <span>From {item.createdByName}</span>}
     </div>
@@ -97,48 +85,21 @@ function ReminderEditButton({ item, isBusy, onEdit }) {
 
 function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatusChange, onEdit }) {
   const isBusy = busyId === item.id;
-  const isDriveBy = item.kind === "drive_by";
   const isPending = item.status === "pending_approval";
   const isCompleted = item.status === "completed";
 
   return (
-    <div
-      className={`rounded-lg border px-3 py-2.5 ${
-        isPending
-          ? "waves-tint-warn"
-          : isCompleted
-            ? "border-[var(--border-default)] bg-surface-page text-ink-secondary"
-            : "border-[var(--border-default)] bg-surface-card"
-      }`}
-    >
+    <div className="border-0 border-t border-solid border-[var(--border-default)] py-3 first:border-t-0">
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0 flex-1 basis-52">
-          <div className="flex flex-wrap items-center gap-2">
-            <span
-              className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[14px] font-medium ${
-                isDriveBy ? "bg-[var(--waves-ice)] text-[var(--waves-ocean)]" : "bg-zinc-100 text-zinc-800"
-              }`}
-            >
-              {isDriveBy ? (
-                <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-              ) : (
-                <Bell className="h-3.5 w-3.5" aria-hidden="true" />
-              )}
-              {isDriveBy ? "Drive-by" : "Reminder"}
-            </span>
-            {isPending && (
-              <span className="rounded-full bg-warn-bg px-2 py-0.5 text-[14px] font-medium text-warn-fg">
-                {isAdmin ? "Needs approval" : "Waiting on office"}
-              </span>
-            )}
-          </div>
           <p
-            className={`mt-1 text-[15px] font-medium ${
+            className={`text-[15px] font-medium ${
               isCompleted ? "line-through text-ink-secondary" : "text-ink-primary"
             }`}
           >
             {item.title}
           </p>
+          {isPending && <Badge density="comfortable" tone={isAdmin ? "alert" : "strong"}>{isAdmin ? "Needs approval" : "Waiting on office"}</Badge>}
           <ReminderMetaLine item={item} selectedDate={selectedDate} />
           <ReminderPlace item={item} />
           {item.notes && <p className="mt-1 text-[14px] text-ink-secondary">{item.notes}</p>}
@@ -151,7 +112,6 @@ function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatus
                 disabled={isBusy}
                 onClick={() => onApprove(item.id, "approve")}
               >
-                <Check className="h-4 w-4" aria-hidden="true" />
                 Approve
               </Button>
               <Button density="comfortable" variant="ghost"
@@ -159,7 +119,6 @@ function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatus
                 disabled={isBusy}
                 onClick={() => onApprove(item.id, "decline")}
               >
-                <X className="h-4 w-4" aria-hidden="true" />
                 Decline
               </Button>
             </>
@@ -181,7 +140,6 @@ function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatus
                 disabled={isBusy}
                 onClick={() => onStatusChange(item.id, "completed")}
               >
-                <Check className="h-4 w-4" aria-hidden="true" />
                 Done
               </Button>
               <Button density="comfortable" variant="ghost"
@@ -200,7 +158,6 @@ function ReminderCard({ item, selectedDate, isAdmin, busyId, onApprove, onStatus
               disabled={isBusy}
               onClick={() => onStatusChange(item.id, "active")}
             >
-              <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
               Reopen
             </Button>
           )}
@@ -238,11 +195,9 @@ function ReminderKindButtons({ kind, onChange }) {
   return (
     <div className="grid grid-cols-2 gap-2">
       <Button onClick={() => onChange("reminder")} aria-pressed={kind === "reminder"} className="!px-2">
-        <Bell className="h-4 w-4" aria-hidden="true" />
         Reminder
       </Button>
       <Button onClick={() => onChange("drive_by")} aria-pressed={kind === "drive_by"} className="!px-2">
-        <MapPin className="h-4 w-4" aria-hidden="true" />
         Drive-by
       </Button>
     </div>
@@ -349,7 +304,7 @@ function AddReminderForm({
   }, [form.assignedToId, currentUserId, teammates, setField]);
 
   const needsApproval = Boolean(!initialValues && !isAdmin && form.assignedToId && currentUserId && String(form.assignedToId) !== String(currentUserId));
-  const submitText = submitLabel || (needsApproval ? "Send for Approval" : "Save Reminder");
+  const submitText = submitLabel || (needsApproval ? "Send for approval" : "Save reminder");
 
   const handleFormSubmit = (e) => {
     e.preventDefault();
@@ -394,7 +349,7 @@ function ReminderSectionList({
   return (
     <>
       {openItems.length > 0 && (
-        <div className="mt-2.5 space-y-2">
+        <div className="mt-1">
           {openItems.map((item) => (
             <ReminderCard
               key={item.id}
@@ -419,7 +374,7 @@ function ReminderSectionList({
             {showCompleted ? `Hide completed (${completed.length})` : `Show completed (${completed.length})`}
           </button>
           {showCompleted && (
-            <div className="mt-1.5 space-y-2">
+            <div>
               {completed.map((item) => (
                 <ReminderCard
                   key={item.id}
@@ -491,23 +446,18 @@ export function ReminderModalPanel({
   };
 
   return (
-    <div className="space-y-2">
-      <p className="text-[14px] text-ink-secondary">
-        30 minutes each
-      </p>
-      <AddReminderForm
-        date={date}
-        defaultTime={defaultTime}
-        defaultAssignedToId={defaultAssignedToId}
-        isAdmin={isAdmin}
-        currentUserId={currentUserId}
-        teammates={teammates}
-        submitting={submitting}
-        error={error}
-        onSubmit={handleSubmit}
-        onCancel={onCancel}
-      />
-    </div>
+    <AddReminderForm
+      date={date}
+      defaultTime={defaultTime}
+      defaultAssignedToId={defaultAssignedToId}
+      isAdmin={isAdmin}
+      currentUserId={currentUserId}
+      teammates={teammates}
+      submitting={submitting}
+      error={error}
+      onSubmit={handleSubmit}
+      onCancel={onCancel}
+    />
   );
 }
 
@@ -525,7 +475,7 @@ export function ReminderModal({ reminder, ...props }) {
   return (
     <Dialog open onClose={onClose}>
       <DialogHeader className="px-4 py-3 border-[var(--border-default)]">
-        <DialogTitle className="font-semibold">Add Reminder</DialogTitle>
+        <DialogTitle className="font-semibold">Add reminder</DialogTitle>
       </DialogHeader>
       <DialogBody className="p-4 max-md:portrait:pb-[140px]">
         <ReminderModalPanel {...{ date, isAdmin, currentUserId, request }} onCancel={onClose}
@@ -567,7 +517,7 @@ export function EditReminderModal({
   return (
     <Dialog open onClose={onClose}>
       <DialogHeader className="flex items-center justify-between gap-2 px-4 py-3 border-[var(--border-default)]">
-        <DialogTitle className="font-semibold">Edit Reminder</DialogTitle>
+        <DialogTitle className="font-semibold">Edit reminder</DialogTitle>
         <Button density="comfortable" variant="ghost"
           type="button"
           onClick={onClose}
@@ -582,7 +532,7 @@ export function EditReminderModal({
           date={reminder.reminderDate}
           initialValues={reminder}
           allowReassign={isAdmin}
-          submitLabel="Save Changes"
+          submitLabel="Save"
           isAdmin={isAdmin}
           currentUserId={currentUserId}
           teammates={technicians}
@@ -622,36 +572,17 @@ function hasVisibleReminderContent({ pending, active, completed, showForm, error
   );
 }
 
-function RemindersStripHeader({
-  pendingCount,
-  activeCount,
-  allowCreate,
-  showForm,
-  onToggleForm,
-}) {
+function RemindersStripHeader({ allowCreate, onToggleForm }) {
   return (
     <div className="flex flex-wrap items-center justify-between gap-2">
-      <div className="flex flex-wrap items-center gap-2">
-        <h2 className="text-[15px] font-semibold text-ink-primary">Reminders &amp; Drive-Bys</h2>
-        <span className="text-[14px] text-ink-secondary">30 minutes each</span>
-        {pendingCount > 0 && (
-          <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-[14px] font-medium text-amber-900">
-            {pendingCount} pending
-          </span>
-        )}
-        {activeCount > 0 && (
-          <span className="rounded-full bg-zinc-100 px-2.5 py-0.5 text-[14px] font-medium text-zinc-700">
-            {activeCount} active
-          </span>
-        )}
-      </div>
+      <h2 className="text-[15px] font-semibold text-ink-primary">Reminders and drive-bys</h2>
       {allowCreate && (
         <Button density="comfortable"
           type="button"
           onClick={onToggleForm}
         >
           <Plus className="h-4 w-4" aria-hidden="true" />
-          Add Reminder
+          Add reminder
         </Button>
       )}
     </div>
@@ -758,11 +689,8 @@ export default function CalendarRemindersStrip({
   if (hideWhenEmpty && !hasVisibleReminderContent({ pending, active: topActive, completed, showForm, error, loadError })) return null;
 
   return (
-    <section aria-label="Reminders and Drive-Bys" className="ui-card mb-3 rounded-md border border-[var(--border-default)] bg-surface-card p-4 [overflow-wrap:anywhere]">
-      <RemindersStripHeader
-        pendingCount={pending.length} activeCount={topActive.length} allowCreate={allowCreate}
-        showForm={showForm} onToggleForm={showForm ? () => setShowForm(false) : openForm}
-      />
+    <section aria-label="Reminders and drive-bys" className="ui-card mb-3 rounded-md border border-[var(--border-default)] bg-surface-card p-4 [overflow-wrap:anywhere]">
+      <RemindersStripHeader allowCreate={allowCreate} onToggleForm={showForm ? () => setShowForm(false) : openForm} />
 
       {!showForm && error && (
         <div role="alert" className="mt-2 text-14 text-alert-fg">

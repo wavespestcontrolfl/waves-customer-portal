@@ -21412,6 +21412,7 @@ async function acquireRecurringSeriesMaintenanceLock(conn, parentId, wait = true
 // anchors can never drift apart again. `exceptIds` leaves rows out of the
 // search: a frequency change asks for the latest live visit BEFORE the
 // pending ones it may replace (changeSeriesFrequencyWithLocks).
+const SERIES_POSITION_SQL = 'COALESCE(date_exception_cadence_date, recurring_dispatch_due_date, scheduled_date)';
 function latestLiveSeriesVisit(conn, parentId, exceptIds = []) {
   const query = conn('scheduled_services')
     .where(function () { this.where('recurring_parent_id', parentId).orWhere('id', parentId); })
@@ -21427,7 +21428,7 @@ function latestLiveSeriesVisit(conn, parentId, exceptIds = []) {
     // days away still occupies its recurring_dispatch_due_date. Matters only
     // when 2+ live rows compete for "latest" (e.g. a booster sitting past an
     // exception's raw moved date).
-    .orderBy(conn.raw('COALESCE(date_exception_cadence_date, recurring_dispatch_due_date, scheduled_date)'), 'desc')
+    .orderBy(conn.raw(SERIES_POSITION_SQL), 'desc')
     .first();
 }
 
@@ -21743,17 +21744,17 @@ const SECURE_PREPAY_COVERAGE_COLUMNS = ['customer_id', 'scheduled_date', 'window
 // comment above) and returns every held term, grouped by customer id.
 async function lockAndLoadHeldPrepayTerms(conn, customerIds) {
   const { ANNUAL_PREPAY_LOCK_NS } = require('./admin-customers')._private;
-  for (const customerId of customerIds) {
-    const lockResult = await conn.raw(
-      'SELECT pg_try_advisory_xact_lock(?, hashtext(?)) AS locked',
-      [ANNUAL_PREPAY_LOCK_NS, String(customerId)],
+  // Every customer's try-lock in one look-up: none of them waits, and one miss refuses the whole save, which gives
+  // back the rest.
+  const lockResult = await conn.raw(
+    'SELECT bool_and(pg_try_advisory_xact_lock(?, hashtext(customer_id))) AS locked FROM unnest(?::text[]) AS customer_id',
+    [ANNUAL_PREPAY_LOCK_NS, customerIds.map(String)],
+  );
+  if (!advisoryTryLockAcquired(lockResult)) {
+    throw Object.assign(
+      new Error('An annual prepay selection for this customer is being confirmed right now — try the price change again in a moment.'),
+      { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
     );
-    if (!advisoryTryLockAcquired(lockResult)) {
-      throw Object.assign(
-        new Error('An annual prepay selection for this customer is being confirmed right now — try the price change again in a moment.'),
-        { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
-      );
-    }
   }
   // Every term that holds money at the price it was minted with, whose
   // canonical coverage decides which visits it stamps:
@@ -30619,57 +30620,69 @@ function whereAlertableCustomer(query, prefix = '') {
     });
 }
 
+// What the alert check asks about one plan, each read when it is needed: an action's own fresh look. The list answers the
+// same questions from groupedPlanReads.
+function freshPlanReads(conn) {
+  const series = (parentId) => conn('scheduled_services')
+    .where(function () { this.where('recurring_parent_id', parentId).orWhere('id', parentId); });
+  return {
+    parent: (parentId) => conn('scheduled_services').where({ id: parentId }).first(),
+    alertableCustomer: (parent) => conn('customers')
+      .where({ id: parent.customer_id }).modify(whereAlertableCustomer).first('id'),
+    profile: (template) => resolveCompletionProfileForScheduledService(template, conn, { strict: true }),
+    decision: (parent) => conn('recurring_plan_alerts')
+      .where({ recurring_parent_id: parent.id, customer_id: parent.customer_id })
+      .whereNotNull('resolved_at').orderBy('resolved_at', 'desc').orderBy('id', 'desc').first(),
+    upcoming: (parentId) => countUpcomingSeriesVisits(conn, parentId),
+    latestLive: (parentId) => latestLiveSeriesVisit(conn, parentId),
+    completed: (parentId) => series(parentId).where({ is_recurring: true, status: 'completed' }).first('id'),
+    lastVisit: (parentId, remainingVisits) => series(parentId)
+      .where('is_recurring', true)
+      .modify((query) => remainingVisits > 0
+        ? query.whereIn('status', UPCOMING_VISIT_STATUSES)
+        : query.whereNotIn('status', ['cancelled', 'rescheduled']))
+      .orderBy('scheduled_date', 'desc').first(),
+  };
+}
+
 // Shared read/action fence: only an explicit plan decision stops a series;
 // individually cancelled appointments do not establish that decision.
-async function recurringAlertTemplate(conn, parent, cols) {
+async function recurringAlertTemplate(parent, cols, reads) {
   if (!parent?.is_recurring || !parent.recurring_pattern
     || parent.recurring_pattern === 'one_time') return null;
-  const customer = await conn('customers')
-    .where({ id: parent.customer_id }).modify(whereAlertableCustomer).first('id');
-  if (!customer) return null;
+  if (!await reads.alertableCustomer(parent)) return null;
   const template = overlayRecurringTemplateOverrides(parent, cols);
-  const profile = await resolveCompletionProfileForScheduledService(template, conn, { strict: true });
+  const profile = await reads.profile(template);
   if (profile.billingType === 'one_time') return null;
-  const decision = await conn('recurring_plan_alerts')
-    .where({ recurring_parent_id: parent.id, customer_id: parent.customer_id })
-    .whereNotNull('resolved_at').orderBy('resolved_at', 'desc').orderBy('id', 'desc').first();
+  const decision = await reads.decision(parent);
   if (decision?.resolved_action === 'cancel_series') return null;
   if (decision?.resolved_action === 'let_lapse'
-    && await countUpcomingSeriesVisits(conn, parent.id) === 0) return null;
+    && await reads.upcoming(parent.id) === 0) return null;
   return template;
 }
 
 // Queue rows are historical hints, not current plan eligibility. Revalidate
 // derived rows too, so both sources share the same customer/catalog fences.
-async function refreshRecurringPlanAlert(conn, alert, cols) {
-  const parent = await conn('scheduled_services').where({ id: alert.parentId }).first();
+async function refreshRecurringPlanAlert(conn, alert, cols, reads = freshPlanReads(conn)) {
+  const parent = await reads.parent(alert.parentId);
   cols ||= await conn('scheduled_services').columnInfo();
-  const template = await recurringAlertTemplate(conn, parent, cols);
+  const template = await recurringAlertTemplate(parent, cols, reads);
   if (!template || String(alert.customerId) !== String(parent.customer_id)) return null;
   // A lapse is an explicit operational hold, not an ending reminder. Keep
   // its resolution available even after visits are added or prepaid.
   if (alert.alertType === 'plan_lapsed') {
-    const latest = await latestLiveSeriesVisit(conn, parent.id);
+    const latest = await reads.latestLive(parent.id);
     return { ...alert, lastVisitDate: dateOnly(latest?.scheduled_date),
-      remainingVisits: await countUpcomingSeriesVisits(conn, parent.id),
+      remainingVisits: await reads.upcoming(parent.id),
       serviceType: template.service_type, pattern: template.recurring_pattern };
   }
 
   // An accepted estimate awaiting its first service is not a renewal.
-  const completedVisit = await conn('scheduled_services')
-    .where(function () { this.where('recurring_parent_id', parent.id).orWhere('id', parent.id); })
-    .where({ is_recurring: true, status: 'completed' }).first('id');
-  if (!completedVisit) return null;
+  if (!await reads.completed(parent.id)) return null;
 
-  const remainingVisits = await countUpcomingSeriesVisits(conn, parent.id);
+  const remainingVisits = await reads.upcoming(parent.id);
   if (remainingVisits > (parent.recurring_ongoing ? 0 : 1)) return null;
-  const lastVisit = await conn('scheduled_services')
-    .where(function () { this.where('recurring_parent_id', parent.id).orWhere('id', parent.id); })
-    .where('is_recurring', true)
-    .modify((query) => remainingVisits > 0
-      ? query.whereIn('status', UPCOMING_VISIT_STATUSES)
-      : query.whereNotIn('status', ['cancelled', 'rescheduled']))
-    .orderBy('scheduled_date', 'desc').first();
+  const lastVisit = await reads.lastVisit(parent.id, remainingVisits);
   // Use the current end of the series, not the historical anchor's paid
   // allocation. A term ID can survive refunds or a switch to per-application.
   const { annualPrepayCoversVisit } = require('../services/annual-prepay-renewals');
@@ -30680,8 +30693,9 @@ async function refreshRecurringPlanAlert(conn, alert, cols) {
 }
 
 
-// Of these alerts, the ones refreshRecurringPlanAlert could still keep, in one read. It drops only what that check is
-// certain to drop (customer, plan decision, no finished visit, visits still ahead); the check decides on the rest.
+// Of these alerts, the ones refreshRecurringPlanAlert could still keep, in one read, and what that read knows of each
+// plan. It drops only what that check is certain to drop (customer, plan decision, no finished visit, visits still
+// ahead); the check decides on the rest.
 async function alertsWorthChecking(conn, alerts) {
   const today = etDateString();
   const plans = await conn('scheduled_services as p')
@@ -30701,19 +30715,58 @@ async function alertsWorthChecking(conn, alerts) {
     .modify((query) => whereAlertableCustomer(query, 'c.'))
     .whereRaw("decision.resolved_action IS DISTINCT FROM 'cancel_series'")
     .whereRaw("NOT (decision.resolved_action IS NOT DISTINCT FROM 'let_lapse' AND series.upcoming = 0)")
-    .select('p.id', 'p.customer_id', 'p.recurring_ongoing', 'series.*');
+    .select('p.id', 'p.customer_id', 'p.recurring_ongoing', 'series.*', 'decision.resolved_action');
   const planById = new Map(plans.map((plan) => [String(plan.id), plan]));
   const soon = etDateString(addETDays(new Date(), 14));
-  return alerts.filter((alert) => {
+  const worthChecking = alerts.filter((alert) => {
     const plan = planById.get(String(alert.parentId));
     if (!plan || String(plan.customer_id) !== String(alert.customerId)) return false;
     if (alert.alertType === 'plan_lapsed') return true;
     const upcoming = Number(plan.upcoming);
     return plan.completed && upcoming <= (plan.recurring_ongoing ? 0 : 1) && !(upcoming && dateOnly(plan.latest) > soon);
   });
+  return { worthChecking, planById };
 }
 
-// The alerts that still apply, as they stand now: narrowed in one read, then checked a few at a time.
+// freshPlanReads for a whole list, from grouped reads. `planById` (alertsWorthChecking) already holds only plans whose
+// customer may be alerted, with their plan decision, upcoming count and whether a visit was finished.
+async function groupedPlanReads(conn, parentIds, planById, cols) {
+  const ids = [...new Set(parentIds.map(String))];
+  const ahead = ids.filter((id) => Number(planById.get(id).upcoming) > 0);
+  const [parents, ends] = await Promise.all([
+    conn('scheduled_services').whereIn('id', ids),
+    conn('scheduled_services as p')
+      .joinRaw(`LEFT JOIN LATERAL (SELECT scheduled_date FROM scheduled_services v
+        WHERE (v.recurring_parent_id = p.id OR v.id = p.id) AND v.is_recurring AND v.status NOT IN ('cancelled', 'rescheduled')
+        ORDER BY ${SERIES_POSITION_SQL} DESC LIMIT 1) AS live ON true`)
+      .joinRaw(`LEFT JOIN LATERAL (SELECT v.* FROM scheduled_services v
+        WHERE (v.recurring_parent_id = p.id OR v.id = p.id) AND v.is_recurring
+          AND CASE WHEN p.id = ANY(?::uuid[]) THEN v.status = ANY(?) ELSE v.status NOT IN ('cancelled', 'rescheduled') END
+        ORDER BY v.scheduled_date DESC LIMIT 1) AS last ON true`, [ahead, UPCOMING_VISIT_STATUSES])
+      .whereIn('p.id', ids)
+      .select('last.*', 'p.id as plan_id', 'live.scheduled_date as live_date'),
+  ]);
+  const parentById = new Map(parents.map((parent) => [String(parent.id), parent]));
+  const endsById = new Map(ends.map((end) => [String(end.plan_id), end]));
+  const profile = await completionProfileReader(
+    parents.map((parent) => overlayRecurringTemplateOverrides(parent, cols)), freshPlanReads(conn).profile, conn,
+  );
+  const planOf = (parentId) => planById.get(String(parentId));
+  const endOf = (parentId) => endsById.get(String(parentId));
+  return {
+    parent: (parentId) => parentById.get(String(parentId)),
+    alertableCustomer: () => true,
+    profile,
+    decision: (parent) => planOf(parent.id),
+    upcoming: (parentId) => Number(planOf(parentId).upcoming),
+    latestLive: (parentId) => ({ scheduled_date: endOf(parentId).live_date }),
+    completed: (parentId) => planOf(parentId).completed,
+    lastVisit: (parentId) => (endOf(parentId).id ? endOf(parentId) : undefined),
+  };
+}
+
+// The alerts that still apply, as they stand now: narrowed and read in groups, then checked a few at a time (what is
+// left to read is whether a prepaid year covers the last visit). If a grouped read fails, every alert reads its own plan.
 async function currentRecurringAlerts(conn, alerts, knownCols) {
   if (!alerts.length) return [];
   const cols = knownCols || await conn('scheduled_services').columnInfo().catch(() => null);
@@ -30721,14 +30774,20 @@ async function currentRecurringAlerts(conn, alerts, knownCols) {
     logger.warn('[recurring-alerts] schema lookup failed; skipping recurring alerts');
     return [];
   }
-  const worthChecking = await alertsWorthChecking(conn, alerts).catch((e) => {
+  let toCheck = alerts;
+  let reads;
+  try {
+    const { worthChecking, planById } = await alertsWorthChecking(conn, alerts);
+    toCheck = worthChecking;
+    if (!toCheck.length) return [];
+    reads = await groupedPlanReads(conn, toCheck.map((alert) => alert.parentId), planById, cols);
+  } catch (e) {
     logger.warn(`[recurring-alerts] grouped check failed: ${e.message}`);
-    return alerts;
-  });
+  }
   const current = [];
-  for (let offset = 0; offset < worthChecking.length; offset += 5) {
-    const batch = await Promise.all(worthChecking.slice(offset, offset + 5)
-      .map(alert => refreshRecurringPlanAlert(conn, alert, cols).catch(() => {
+  for (let offset = 0; offset < toCheck.length; offset += 8) {
+    const batch = await Promise.all(toCheck.slice(offset, offset + 8)
+      .map(alert => refreshRecurringPlanAlert(conn, alert, cols, reads).catch(() => {
         logger.warn(`[recurring-alerts] revalidation failed for alert ${alert.id}`);
         return null;
       })));
@@ -30754,26 +30813,46 @@ router.get('/recurring-anomalies', requireAdmin, async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
+// Parent id -> the last date that actually occupied a slot = the plan's last activity (any row of the series that is
+// not cancelled or rescheduled).
+async function lastLiveSeriesDates(conn, parentIds) {
+  const rows = await conn('scheduled_services')
+    .where(function () { this.whereIn('recurring_parent_id', parentIds).orWhereIn('id', parentIds); })
+    .whereNotIn('status', ['cancelled', 'rescheduled'])
+    .groupByRaw('COALESCE(recurring_parent_id, id)')
+    .select(conn.raw('COALESCE(recurring_parent_id, id) AS parent_id'), conn.raw('max(scheduled_date) AS last_date'));
+  return new Map(rows.map((row) => [String(row.parent_id), row.last_date]));
+}
+
+// Starts a read now, beside the others. It is awaited, and a failure is handled, where its answer is used.
+function startRead(query) {
+  const read = query.then((answer) => answer);
+  read.catch(() => {});
+  return read;
+}
+
 // requireAdmin: office triage queue — joins customer identity across the
 // whole recurring book, and its actions (renew/cancel/switch) are office
 // decisions.
 router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
   try {
     const alerts = [];
+    const columnsRead = startRead(db('scheduled_services').columnInfo());
 
     // 1. Open alerts in the queue
+    const openQueueRead = startRead(db('recurring_plan_alerts as a')
+      .leftJoin('customers as c', 'a.customer_id', 'c.id')
+      .leftJoin('scheduled_services as s', 'a.recurring_parent_id', 's.id')
+      .whereNull('a.resolved_at')
+      .select(
+        'a.id', 'a.recurring_parent_id', 'a.customer_id', 'a.alert_type',
+        'a.last_visit_date', 'a.recurring_pattern', 'a.remaining_visits', 'a.created_at',
+        'c.first_name', 'c.last_name', 'c.phone', 'c.email',
+        's.service_type',
+      )
+      .orderBy('a.created_at', 'desc'));
     try {
-      const open = await db('recurring_plan_alerts as a')
-        .leftJoin('customers as c', 'a.customer_id', 'c.id')
-        .leftJoin('scheduled_services as s', 'a.recurring_parent_id', 's.id')
-        .whereNull('a.resolved_at')
-        .select(
-          'a.id', 'a.recurring_parent_id', 'a.customer_id', 'a.alert_type',
-          'a.last_visit_date', 'a.recurring_pattern', 'a.remaining_visits', 'a.created_at',
-          'c.first_name', 'c.last_name', 'c.phone', 'c.email',
-          's.service_type',
-        )
-        .orderBy('a.created_at', 'desc');
+      const open = await openQueueRead;
       alerts.push(...open.map(a => ({
         id: a.id,
         source: 'queue',
@@ -30796,18 +30875,12 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
     // drop anyway (whereAlertableCustomer).
     let scheduledCols = null;
     try {
-      const cols = await db('scheduled_services').columnInfo();
+      const cols = await columnsRead;
       scheduledCols = cols;
       if (cols.recurring_ongoing) {
         const today = etDateString();
         const soonStr = etDateString(addETDays(new Date(), 14));
-        // An old owner's queue row cannot suppress this owner's derived alert:
-        // an open queue row counts only for the same plan AND customer.
-        const openQueueKeys = new Set((await db('recurring_plan_alerts').whereNull('resolved_at')
-          .select('recurring_parent_id', 'customer_id'))
-          .map((row) => `${row.recurring_parent_id}:${row.customer_id}`));
-        const hasOpenQueueRow = (plan) => openQueueKeys.has(`${plan.id}:${plan.customer_id}`);
-        const ending = await db('scheduled_services as s')
+        const endingRead = startRead(db('scheduled_services as s')
           .leftJoin('customers as c', 's.customer_id', 'c.id')
           .where('s.is_recurring', true)
           .where(function () { this.where('s.recurring_ongoing', false).orWhereNull('s.recurring_ongoing'); })
@@ -30816,35 +30889,7 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
           .select(
             's.id', 's.customer_id', 's.service_type', 's.recurring_pattern', 's.scheduled_date',
             'c.first_name', 'c.last_name', 'c.phone', 'c.email',
-          );
-        // Confirmed visits are upcoming too — counting only pending made a
-        // customer-confirmed plan read as ending and raised false alerts.
-        const endingStats = await upcomingSeriesVisitStats(db, ending.map((plan) => plan.id), today);
-
-        for (const plan of ending) {
-          const upcoming = endingStats.get(String(plan.id));
-          if (!upcoming) continue;
-          if (dateOnly(upcoming.latest) > soonStr) continue;
-          const pendingCount = upcoming.count;
-          if (pendingCount > 1) continue;
-          if (hasOpenQueueRow(plan)) continue;
-
-          alerts.push({
-            id: `derived-${plan.id}`,
-            source: 'derived',
-            parentId: plan.id,
-            customerId: plan.customer_id,
-            customerName: `${plan.first_name || ''} ${plan.last_name || ''}`.trim(),
-            phone: plan.phone, email: plan.email,
-            serviceType: plan.service_type,
-            alertType: 'plan_ending_soon',
-            lastVisitDate: dateOnly(upcoming.latest),
-            pattern: plan.recurring_pattern,
-            remainingVisits: pendingCount,
-            createdAt: null,
-          });
-        }
-
+          ));
         // 2b. Derived: ONGOING plans whose series is EXHAUSTED (zero upcoming
         // pending/confirmed visits). The completion-time auto-extend only
         // fires when a visit completes, so a series that already ran dry has
@@ -30853,7 +30898,7 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
         // recurring_ongoing parents by design, and its latestPending guard
         // skips zero-upcoming series anyway. Surfacing them as
         // plan_ending-style alerts lets the office one-click extend.
-        const exhausted = await db('scheduled_services as s')
+        const exhaustedRead = startRead(db('scheduled_services as s')
           .leftJoin('customers as c', 's.customer_id', 'c.id')
           .where('s.is_recurring', true)
           .where('s.recurring_ongoing', true)
@@ -30870,23 +30915,45 @@ router.get('/recurring-alerts', requireAdmin, async (req, res, next) => {
           .select(
             's.id', 's.customer_id', 's.service_type', 's.recurring_pattern', 's.scheduled_date',
             'c.first_name', 'c.last_name', 'c.phone', 'c.email',
-          );
+          ));
+        // An old owner's queue row cannot suppress this owner's derived alert:
+        // an open queue row counts only for the same plan AND customer.
+        const openQueueKeys = new Set((await openQueueRead)
+          .map((row) => `${row.recurring_parent_id}:${row.customer_id}`));
+        const hasOpenQueueRow = (plan) => openQueueKeys.has(`${plan.id}:${plan.customer_id}`);
+        const ending = await endingRead;
+        // Confirmed visits are upcoming too — counting only pending made a
+        // customer-confirmed plan read as ending and raised false alerts.
+        const endingStats = await upcomingSeriesVisitStats(db, ending.map((plan) => plan.id), today);
+
+        const endsSoon = (upcoming) => upcoming && upcoming.count <= 1 && !(dateOnly(upcoming.latest) > soonStr);
+        for (const plan of ending.filter((p) => endsSoon(endingStats.get(String(p.id))) && !hasOpenQueueRow(p))) {
+          const upcoming = endingStats.get(String(plan.id));
+          alerts.push({
+            id: `derived-${plan.id}`,
+            source: 'derived',
+            parentId: plan.id,
+            customerId: plan.customer_id,
+            customerName: `${plan.first_name || ''} ${plan.last_name || ''}`.trim(),
+            phone: plan.phone, email: plan.email,
+            serviceType: plan.service_type,
+            alertType: 'plan_ending_soon',
+            lastVisitDate: dateOnly(upcoming.latest),
+            pattern: plan.recurring_pattern,
+            remainingVisits: upcoming.count,
+            createdAt: null,
+          });
+        }
+
+        const exhausted = await exhaustedRead;
         const exhaustedIds = exhausted.map((plan) => plan.id);
         // Re-confirm with the shared counter's filters (single source of truth
         // for what counts as "upcoming") before alerting.
-        const exhaustedStats = await upcomingSeriesVisitStats(db, exhaustedIds, today);
-        // Last date that actually occupied a slot = the plan's last activity
-        // (any row of the series that is not cancelled or rescheduled).
-        const lastLiveDates = new Map((await db('scheduled_services')
-          .where(function () { this.whereIn('recurring_parent_id', exhaustedIds).orWhereIn('id', exhaustedIds); })
-          .whereNotIn('status', ['cancelled', 'rescheduled'])
-          .groupByRaw('COALESCE(recurring_parent_id, id)')
-          .select(db.raw('COALESCE(recurring_parent_id, id) AS parent_id'), db.raw('max(scheduled_date) AS last_date')))
-          .map((row) => [String(row.parent_id), row.last_date]));
-        for (const plan of exhausted) {
-          // Any upcoming visit (a stats entry) means the series has not run dry.
-          if (exhaustedStats.has(String(plan.id))) continue;
-          if (hasOpenQueueRow(plan)) continue;
+        const [exhaustedStats, lastLiveDates] = await Promise.all([
+          upcomingSeriesVisitStats(db, exhaustedIds, today), lastLiveSeriesDates(db, exhaustedIds),
+        ]);
+        // Any upcoming visit (a stats entry) means the series has not run dry.
+        for (const plan of exhausted.filter((p) => !exhaustedStats.has(String(p.id)) && !hasOpenQueueRow(p))) {
           alerts.push({
             id: `derived-${plan.id}`,
             source: 'derived',

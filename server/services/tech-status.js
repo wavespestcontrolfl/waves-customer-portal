@@ -30,7 +30,7 @@
 const db = require('../models/db');
 const { getIo } = require('../sockets');
 const logger = require('./logger');
-const { FUTURE_TIMESTAMP_TOLERANCE_MS } = require('./customer-tracking-eta');
+const { FUTURE_TIMESTAMP_TOLERANCE_MS, straightLineEta } = require('./customer-tracking-eta');
 
 const ROOM = 'dispatch:admins';
 const EVENT = 'dispatch:tech_status';
@@ -325,9 +325,8 @@ async function pingTechLocation({ tech_id, lat, lng, ignition, speed_mph, report
 
   // ETA enrichment: when the tech is en_route/driving toward an
   // assigned current_job, look up the job's lat/lng (or the customer's
-  // geocoded address as fallback) and compute a haversine ETA.
-  // Matches the formula in admin-dispatch.js computeTechEta — keep
-  // them in sync if you change one. Failure paths return eta_minutes
+  // geocoded address as fallback) and compute the same straight-line ETA
+  // as the Board's own read (computeTechEta). Failure paths return eta_minutes
   // null; never block the ping broadcast on this enrichment.
   // The primary-home fallback only applies when the visit's stamped
   // address doesn't DIVERGE from the primary — a divergent stamped
@@ -344,12 +343,7 @@ async function pingTechLocation({ tech_id, lat, lng, ignition, speed_mph, report
           db.raw(`COALESCE(s.lat, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.latitude END) AS lat`),
           db.raw(`COALESCE(s.lng, CASE WHEN NOT ${stampedDivergesSql('s', 'c')} THEN c.longitude END) AS lng`)
         );
-      if (job && job.lat != null && job.lng != null) {
-        eta_minutes = haversineEtaMinutes(
-          Number(row.lat), Number(row.lng),
-          Number(job.lat), Number(job.lng)
-        );
-      }
+      if (job) eta_minutes = straightLineEta(row.lat, row.lng, job.lat, job.lng)?.minutes ?? null;
     } catch (err) {
       logger.warn(`[tech-status] ETA enrichment failed: ${err.message}`);
     }
@@ -365,19 +359,6 @@ async function pingTechLocation({ tech_id, lat, lng, ignition, speed_mph, report
   }
 
   return enrichedRow;
-}
-
-// Haversine ETA in whole minutes — must match admin-dispatch.js
-// computeTechEta exactly. Road factor 1.4× at 30 mph; floored at 1.
-function haversineEtaMinutes(fromLat, fromLng, toLat, toLng) {
-  if ([fromLat, fromLng, toLat, toLng].some((v) => v == null || Number.isNaN(v))) return null;
-  const R = 3959;
-  const dLat = (toLat - fromLat) * Math.PI / 180;
-  const dLng = (toLng - fromLng) * Math.PI / 180;
-  const a = Math.sin(dLat / 2) ** 2
-    + Math.cos(fromLat * Math.PI / 180) * Math.cos(toLat * Math.PI / 180) * Math.sin(dLng / 2) ** 2;
-  const distMi = R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 1.4;
-  return Math.max(1, Math.round((distMi / 30) * 60));
 }
 
 // Read only: the technician's status row as the GPS arrival detector reads it

@@ -217,7 +217,7 @@ describe("approvals week switch", () => {
     expect(toast).not.toHaveBeenCalledWith(expect.stringContaining("Load failed"));
     expect(screen.getByText("Oct 26 to Nov 1, 2026")).toBeInTheDocument();
     expect(screen.queryByText("Previous week technician")).not.toBeInTheDocument();
-    expect(screen.queryByRole("button", { name: "Select all pending" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Select pending" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: /selected/ })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Approve" })).not.toBeInTheDocument();
     expect(screen.queryByText(/No timesheets for/)).not.toBeInTheDocument();

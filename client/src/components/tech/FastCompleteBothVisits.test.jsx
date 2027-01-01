@@ -29,6 +29,7 @@ vi.mock('../../pages/admin/SchedulePage', () => ({ StationMarkingStep: () => nul
 
 import { sprayBothTanks } from './productLinesTestKit';
 import FastCompleteSheet from './FastCompleteSheet';
+import FastCompleteTreeShrubSheet from './FastCompleteTreeShrubSheet';
 import { getFastCompletionAttempt, putFastCompletionAttempt } from '../../lib/completion-resume-store';
 
 beforeEach(() => { globalThis.indexedDB = new IDBFactory(); vi.spyOn(window, 'scrollTo').mockImplementation(() => {}); });
@@ -664,4 +665,168 @@ test('a pest visit with only a lawn visit at its stop has the two pages', async 
   await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
   await press('Send and finish');
   await waitFor(() => expect(request.completes().map(({ path }) => path.split('/')[3])).toEqual(['svc-pest', 'svc-lawn']), { timeout: 5000 });
+});
+
+// The tree and shrub page is its own sheet's form, tested here as it stands on the stop's sheet.
+describe('the stop’s tree and shrub visit has its own page', () => {
+  const TREE = { id: 'svc-ts', customerName: 'Pat Jones', serviceType: 'Tree & Shrub Program', address: '123 Main St', typedType: 'tree_shrub' };
+  const WITH_TREE = { ...SERVICE, alsoFinish: [SERVICE.alsoFinish, TREE] };
+  const ALL = { ...SERVICE, alsoFinish: [TREE, { id: 'svc-lawn', customerName: 'Pat Jones', serviceType: 'Every 6 Weeks Lawn Care', address: '123 Main St', typedType: 'lawn' }] };
+  const withTree = (fastContext) => {
+    const base = makeRequest();
+    const request = vi.fn(async (path, options) => (path.endsWith('/tree-shrub/fast-context') ? {
+      eligible: true, reason: null, warnings: [], lastVisit: { products: [] },
+      service: { ...STOP, id: 'svc-ts', catalogServiceId: 'cat-ts', serviceType: 'Tree & Shrub Program' },
+      products: [
+        { id: 'iron', name: 'Chelated Iron Plus', category: 'micronutrient', service_lines: ['tree_shrub'], tsFlags: {} },
+        { id: 'heritage', name: 'Heritage G', category: 'fungicide', service_lines: ['tree_shrub'], formulation: 'granular', tsFlags: {} },
+      ],
+      // Last time's amount puts a product on by itself.
+      monthProducts: [{ productId: 'iron', method: 'foliar_spray', lastAmount: { totalAmount: 1, amountUnit: 'fl_oz', serviceDate: '2026-11-01' } }, { productId: 'heritage', method: 'soil_drench' }],
+      ...fastContext,
+    } : base(path, options)));
+    return Object.assign(request, { completes: base.completes, body: base.body });
+  };
+  const treePage = () => screen.getByRole('group', { name: 'Tree & shrub' });
+  const openTree = async ({ bait = true } = {}) => {
+    if (bait) setAmount(CONTRAC);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
+    openPage('Tree & shrub');
+    await screen.findByRole('button', { name: /^Chelated Iron Plus/ }, { timeout: 5000 });
+  };
+  const finish = async () => {
+    await press('Done');
+    await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
+  };
+  const sent = (request) => request.completes().map(({ path }) => path.split('/')[3]);
+
+  test('a product tapped there finishes it, with its own products, after the pest visit', async () => {
+    const request = withTree();
+    await toReport(request, { service: WITH_TREE });
+    expect(pageNames()).toEqual(['Pest', 'Rodent', 'Tree & shrub']);
+    await openTree();
+    fireEvent.click(screen.getByRole('button', { name: /^Heritage G/ }));
+    await screen.findByText('Tree & shrub: Enter the amount for Heritage G.');
+    fireEvent.change(within(treePage()).getAllByLabelText('How much?').at(-1), { target: { value: '4' } });
+    await finish();
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait', 'svc-ts']), { timeout: 5000 });
+    const { body } = request.completes()[2];
+    expect(body.products.map(({ productId }) => productId)).toEqual(['iron', 'heritage']);
+    expect(body).toMatchObject({ requestReview: false, technicianNotes: NOTE, structuredFindings: { type: 'tree_shrub' } });
+    expect(request.completes()[0].body.products.map(({ productId }) => productId)).not.toContain('iron');
+    // The tip and the blog post are the pest visit's.
+    expect(request.mock.calls.filter(([path]) => /svc-ts\/(tech-tips|blog-posts)/.test(path))).toEqual([]);
+  });
+
+  test('opened and left alone, it stays open, even with last time’s product on', async () => {
+    const request = withTree();
+    await toReport(request, { service: WITH_TREE });
+    await openTree();
+    await finish();
+    expect(screen.getByText('Tree & Shrub Program stays open')).toBeTruthy();
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait']), { timeout: 5000 });
+  });
+
+  test('an insect answer alone finishes it: nobody has to tap a product again', async () => {
+    const request = withTree({
+      pestCheck: { insectTypes: [] },
+      products: [{ id: 'merit', name: 'Merit 2F', category: 'insecticide', service_lines: ['tree_shrub'], tsFlags: { insectFamily: true } }],
+      monthProducts: [{ productId: 'merit', method: 'foliar_spray', lastAmount: { totalAmount: 1, amountUnit: 'fl_oz', serviceDate: '2026-11-01' } }],
+    });
+    await toReport(request, { service: WITH_TREE });
+    setAmount(CONTRAC);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: NOTE } });
+    openPage('Tree & shrub');
+    await screen.findByText('Live insects found?', {}, { timeout: 5000 });
+    fireEvent.click(within(treePage()).getByRole('button', { name: 'No' }));
+    await finish();
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait', 'svc-ts']), { timeout: 5000 });
+  });
+
+  test('one that cannot be finished here says why and holds nothing', async () => {
+    const request = withTree({ eligible: false, reason: 'already_completed' });
+    await toReport(request, { service: WITH_TREE });
+    setAmount(CONTRAC);
+    fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: `${NOTE} Did the trees and shrubs.` } });
+    openPage('Tree & shrub');
+    await waitFor(() => expect(screen.queryByText(/^Tree & shrub: Loading/)).toBeNull(), { timeout: 5000 });
+    await finish();
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-bait']), { timeout: 5000 });
+  });
+
+  test('with a lawn too, both are finished in turn, the lawn last', async () => {
+    const request = withTree();
+    await toReport(request, { service: ALL });
+    expect(pageNames()).toEqual(['Pest', 'Tree & shrub', 'Lawn']);
+    await openTree({ bait: false });
+    fireEvent.click(screen.getByRole('button', { name: /^Chelated Iron Plus/ }));
+    fireEvent.change(within(treePage()).getAllByLabelText('How much?')[0], { target: { value: '2' } });
+    openPage('Lawn');
+    fireEvent.click(await screen.findByRole('button', { name: 'Lawn photos' }, { timeout: 5000 }));
+    await press('Confirm photos');
+    await finish();
+    await press('Send and finish');
+    await waitFor(() => expect(sent(request)).toEqual(['svc-pest', 'svc-ts', 'svc-lawn']), { timeout: 5000 });
+  });
+
+  // No pest visit at the stop: the tree and shrub sheet leads, with no report step.
+  describe('and leads a stop with a lawn and no pest visit', () => {
+    const LEADS = { ...TREE, alsoFinish: [{ id: 'svc-lawn', customerName: 'Pat Jones', serviceType: 'Every 6 Weeks Lawn Care', address: '123 Main St', typedType: 'lawn' }] };
+    const openLead = async (service = LEADS) => {
+      const request = withTree();
+      const onCompleted = vi.fn();
+      request.mockImplementation(((own) => async (path, options) => (path.startsWith('/admin/dispatch/products/catalog') ? { products: CATALOG } : own(path, options)))(request.getMockImplementation()));
+      render(<FastCompleteTreeShrubSheet service={service} request={request} operatorId="tech-a" onClose={() => {}} onCompleted={onCompleted} />);
+      await screen.findByRole('button', { name: /^Chelated Iron Plus/ }, { timeout: 5000 });
+      return { request, onCompleted };
+    };
+    const reads = (request) => request.mock.calls.map(([path]) => path).filter((path) => path.includes('products/catalog'));
+
+    test('one button sends both, each as its own visit, and the lawn asks for no review', async () => {
+      const { request } = await openLead();
+      expect(pageNames()).toEqual(['Tree & shrub', 'Lawn']);
+      expect(screen.queryByRole('button', { name: 'Send and finish' })).toBeNull();
+      fireEvent.change(screen.getByLabelText('Tell me about the visit'), { target: { value: 'Fed the palms.' } });
+      await press('Next');
+      fireEvent.click(await screen.findByRole('button', { name: 'Lawn photos' }, { timeout: 5000 }));
+      expect(screen.getByLabelText('Lawn products').textContent).toBe(String(CATALOG.length));
+      await press('Confirm photos');
+      await press('Send and finish');
+      await screen.findByText('Both visits are finished.', {}, { timeout: 5000 });
+      expect(sent(request)).toEqual(['svc-ts', 'svc-lawn']);
+      const [tree, lawn] = request.completes().map(({ body }) => body);
+      expect(tree.alsoFinish).toBeUndefined();
+      expect(tree.products.map(({ productId }) => productId)).toEqual(['iron']);
+      expect(lawn).toMatchObject({ products: [{ productId: 'celsius' }], requestReview: false, technicianNotes: 'Fed the palms.' });
+      expect(reads(request)).toHaveLength(1);
+    });
+
+    test('an untouched lawn is named before it is left open', async () => {
+      const { request } = await openLead();
+      await press('Next');
+      await screen.findByRole('button', { name: 'Lawn photos' }, { timeout: 5000 });
+      expect(screen.getByText('Every 6 Weeks Lawn Care stays open')).toBeTruthy();
+      await press('Send and finish');
+      await waitFor(() => expect(sent(request)).toEqual(['svc-ts']), { timeout: 5000 });
+    });
+
+    test('what the lawn still needs holds the button', async () => {
+      await openLead();
+      await press('Next');
+      fireEvent.click(await screen.findByRole('button', { name: 'No products' }, { timeout: 5000 }));
+      await screen.findByText('Lawn: Add products.');
+      expect(button('Send and finish').disabled).toBe(true);
+    });
+
+    test('alone at its stop, the sheet is as it was and reads no lawn products', async () => {
+      const { request } = await openLead(TREE);
+      expect(screen.queryByRole('tab', { name: 'Lawn' })).toBeNull();
+      expect(button('Send and finish').disabled).toBe(false);
+      expect(reads(request)).toEqual([]);
+    });
+  });
 });

@@ -171,7 +171,7 @@ import {
 } from './FastCompleteBothVisits';
 import { ReportExtras, VisitExtras } from './FastCompleteVisitExtras';
 import { StopFooter, StopPages, StopSteps, useReportCards, useStopSheet } from './FastCompleteStopSheet';
-import { LAWN, STATION_VISIT_TYPES } from '../../lib/finish-with-pest';
+import { isFormVisit, LAWN, STATION_VISIT_TYPES } from '../../lib/finish-with-pest';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
 import { Button, Field, Input, ActionFeedback } from '../ui';
@@ -816,6 +816,8 @@ const photoTypeFor = (service) => (isDiagnosticInspectionVisit(routedTypedOf(ser
 
 // A lawn visit at the same stop has its page on this sheet: the one product read brings what that page needs too.
 const hasLawnPage = (service) => [service?.alsoFinish || []].flat().some(({ typedType }) => typedType === LAWN);
+// A lawn or tree and shrub visit's own form on a page of the sheet.
+const hasFormPage = (service) => [service?.alsoFinish || []].flat().some(({ typedType }) => isFormVisit(typedType));
 const sheetProductsOf = (service) => (hasLawnPage(service) ? 'common_products,lawn_products' : 'common_products');
 
 // The context a sheet opens on, for the visit the schedule routed it with (nothing is read for no visit).
@@ -922,12 +924,12 @@ export default function FastCompleteSheet({ service, request, operatorId, onClos
       )) || sheetOverlay}
     >
       <SheetHeader bodyContact titleId={titleId} service={service} visit={ctx.visit} contact={ctx.contact} done={!!done} locked={locked} dictationPending={dictationPending || photoBusy || voiceBusy || tracing} submitting={[submitting, voiceBusy, wrapChecking, tracing].some(Boolean)} onFullForm={onFullForm} onClose={close} fullFormOffered={fullFormOffered} />
-      <SheetBody service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photoManager} onOverlay={setSheetOverlay} dictationPending={dictationPending} onDictationPending={setDictationPending} onPhotoBusy={setPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={setFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onVoiceBusy={setVoiceBusy} onWrapChecking={setWrapChecking} onTracing={setTracing} onPaymentOpen={setPaymentOpen} />
+      <SheetBody service={service} operatorId={operatorId} request={request} ctx={ctx} submission={submission} locked={locked} photos={photoManager} onOverlay={setSheetOverlay} dictationPending={dictationPending} onDictationPending={setDictationPending} onPhotoBusy={setPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={setFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled === true} onVoiceBusy={setVoiceBusy} onWrapChecking={setWrapChecking} onTracing={setTracing} onPaymentOpen={setPaymentOpen} />
     </FastCompleteFrame>
   );
 }
 
-function SheetBody({ service, request, ctx, submission, locked, photos, onOverlay, dictationPending, onDictationPending, onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onVoiceBusy, onWrapChecking, onTracing, onPaymentOpen }) {
+function SheetBody({ service, operatorId, request, ctx, submission, locked, photos, onOverlay, dictationPending, onDictationPending, onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onVoiceBusy, onWrapChecking, onTracing, onPaymentOpen }) {
   const reportFlow = service?.reportFlow === true;
   // The report flow keeps its form mounted through the saved view: what the
   // tech marked shows there.
@@ -953,7 +955,7 @@ function SheetBody({ service, request, ctx, submission, locked, photos, onOverla
       <StagedSheetBody submission={submission} driveway={service.driveway} ctx={ctx}>
         <DrivewayProgressStrip driveway={service?.driveway} />
         <PreviewGuardNotice ctx={ctx} />
-        <ReportFlowSheet service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />
+        <ReportFlowSheet operatorId={operatorId} service={service} request={request} ctx={ctx} submission={submission} locked={locked} photos={photos} onOverlay={onOverlay} dictationPending={dictationPending} onDictationPending={onDictationPending} onPhotoBusy={onPhotoBusy} onCompleted={onCompleted} onFullForm={onFullForm} onFullFormNeeded={onFullFormNeeded} isMobile={isMobile} voiceFillEnabled={voiceFillEnabled} onWrapChecking={onWrapChecking} onTracing={onTracing} onPaymentOpen={onPaymentOpen} />
       </StagedSheetBody>
     );
   }
@@ -2404,7 +2406,7 @@ function ReportFlowSheet({ ctx, ...props }) {
 }
 
 function ReportFlowForm({
-  service, request, ctx, talk, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
+  service, operatorId, request, ctx, talk, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
   onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onWrapChecking, onTracing, onPaymentOpen,
 }) {
   // Only opened for a visit in the report flow (service.reportFlow), so the
@@ -2441,7 +2443,7 @@ function ReportFlowForm({
   // A lane or typed visit's own record (or none: a pest visit).
   const recordState = useVisitRecord(service, request, form.note, { ctx, active });
   const { lane, mode, record } = recordState;
-  const stopSheet = useStopSheet({ ctx, recordState, service, note: form.note, setForm, lawn: { products: ctx.stopCatalog, request, submission: submission.lawn, isMobile, dictationPending, onDictationPending, onOverlay } });
+  const stopSheet = useStopSheet({ ctx, recordState, service, note: form.note, setForm, forms: { products: ctx.stopCatalog, request, operatorId, submissions: submission.forms, isMobile, dictationPending, onDictationPending, onOverlay } });
   const { stop } = stopSheet;
   const { stationBaits, baitAutoAdded } = useStationBaitAutoAdd({
     recordState, ctx, autoAddBaitRow: products.autoAddBaitRow,
@@ -2460,9 +2462,9 @@ function ReportFlowForm({
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
   const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(stop, service), request, base, ...pestWrapRows(active, draft), omitAutoTiming: true, noPayLink: noPayLinkOn(stop, isReservice), reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
-  // The lawn's page keeps nothing over a reload, so a stop with one opens on its pages again.
-  const withLawn = hasLawnPage(service);
-  const [step, setStep] = useDraftState('step', 'visit', (kept) => (draft && !withLawn ? kept : 'visit'));
+  // Such a page gives its completion from its own form, so a stop with one opens on its pages again.
+  const withForm = hasFormPage(service);
+  const [step, setStep] = useDraftState('step', 'visit', (kept) => (draft && !withForm ? kept : 'visit'));
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
   // plain pest visit a spray's way is the note's own read; on a lane or typed
@@ -2670,7 +2672,7 @@ function ReportFlowForm({
   const extras = { several: stopSheet.several, stop, lines: talk.on, wrapUp, tips: diagUi.tips, blog, form, setForm, tipBlog, request, service, clipEnabled: voiceFill };
   return (
     <StopSteps
-      keep={withLawn} onReport={step === 'report'}
+      keep={withForm} onReport={step === 'report'}
       report={() => (
       <ReportStep
         extras={extras} onDictationPending={onDictationPending}
@@ -2921,7 +2923,7 @@ function VisitStep({
         request={request} hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
         sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
         editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-        phase1={phase1} stationBaits={stationBaits} baitOnItsPage={stopSheet.several} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
+        phase1={phase1} stationBaits={stationBaits} baitOnItsPage={stopSheet.baitOnPages} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
       />
       <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
       <TreatmentAddonsSection check={addonCheck} locked={locked} />

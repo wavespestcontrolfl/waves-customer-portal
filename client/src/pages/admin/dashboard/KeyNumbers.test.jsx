@@ -22,6 +22,19 @@ describe("the Overview", () => {
     expect(screen.queryByRole("link")).not.toBeInTheDocument();
   });
 
+  it("leaves out a card whose feed has nothing, but not a warning it carries", () => {
+    const empty = { ...values, buyerView: { series: [] }, capAlloc: { channels: [] }, recurringPlansBridge: { months: [] }, revenueByMonth: { months: [] }, compare: {} };
+    const services = (unpriced) => ({ months: [{ month: "2026-12-01", services: {}, unpriced }] });
+    render(<KeyNumbers values={{ ...empty, revenueByService: services(0) }} errors={{}} />);
+    for (const title of ["Revenue", "Services", "Recurring revenue", "Customers won", "Profit"]) expect(screen.queryByText(title)).not.toBeInTheDocument();
+    expect(screen.getByText("Cash")).toBeInTheDocument(); // still loading
+    expect(screen.queryByText("No data yet")).not.toBeInTheDocument();
+    cleanup();
+    render(<KeyNumbers values={{ ...empty, revenueByService: services(3) }} errors={{}} />);
+    expect(screen.getByText("No priced work yet")).toBeInTheDocument();
+    expect(screen.getByText("3 visits have no price yet")).toBeInTheDocument();
+  });
+
   it("offers a retry when a number could not be read, but not for a forecast the person may not see", () => {
     const onRetry = vi.fn();
     render(<KeyNumbers values={values} errors={{ capAlloc: new Error("x") }} onRetry={onRetry} />);

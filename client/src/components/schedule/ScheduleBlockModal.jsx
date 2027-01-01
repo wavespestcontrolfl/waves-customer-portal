@@ -1,10 +1,10 @@
 // admin-ui-standard: v1
 import React, { useEffect, useMemo, useRef, useState } from "react";
-import { X, Trash2 } from "lucide-react";
+import { X } from "lucide-react";
 import { Button, Dialog, DialogBody, DialogHeader, DialogTitle, Input, Select, UiSurface, useConfirmDialog } from "../ui";
 import { getAdminAuthToken } from "../../lib/adminAuth";
 import { parseHHMMToMin } from "../../lib/arrivalWindowDisplay";
-import { etNowMinutes, isETToday } from "../../lib/timezone";
+import { etNowMinutes, formatETDateOnly, isETToday } from "../../lib/timezone";
 import { minsToHHMM } from "./inlineReminders";
 import { NOT_OCCUPYING, occupiedRange } from "./openHours";
 
@@ -41,7 +41,7 @@ function UpcomingBlocksSection({ loading, blocks, busy, onEdit, onDelete }) {
   if (!loading && blocks.length === 0) return null;
   return (
     <div className="border-t border-[var(--border-default)] pt-4">
-      <h3 className="text-16 font-semibold text-ink-primary mb-2">Upcoming Blocks</h3>
+      <h3 className="text-16 font-semibold text-ink-primary mb-2">Upcoming</h3>
       {loading ? (
         <p className="text-14 text-ink-secondary">Loading blocks...</p>
       ) : (
@@ -51,7 +51,7 @@ function UpcomingBlocksSection({ loading, blocks, busy, onEdit, onDelete }) {
               <div className="min-w-0">
                 <p className="text-14 font-medium text-ink-primary [overflow-wrap:anywhere]">{b.title}</p>
                 <p className="text-14 text-ink-secondary">
-                  {b.date} · {formatTime12(b.start_time)}–{formatTime12(b.end_time)} ET · {b.technician_name}
+                  {formatETDateOnly(b.date, { weekday: "short", month: "short", day: "numeric" })} · {formatTime12(b.start_time)}–{formatTime12(b.end_time)} ET · {b.technician_name}
                 </p>
                 <p className="text-14 text-ink-secondary">
                   {blockAlertSummary(b)}
@@ -70,10 +70,9 @@ function UpcomingBlocksSection({ loading, blocks, busy, onEdit, onDelete }) {
                   variant="ghost"
                   onClick={() => onDelete(b)}
                   disabled={busy}
-                  aria-label={`Remove ${b.title}`}
-                  className="ui-icon-action shrink-0"
+                  aria-label={`Delete ${b.title}`}
                 >
-                  <Trash2 className="w-4 h-4" />
+                  Delete
                 </Button>
               </div>
             </li>
@@ -294,7 +293,6 @@ export default function ScheduleBlockModal({
                 type="text"
                 maxLength={80}
                 required
-                placeholder="e.g. CareerSource OJT call"
                 value={title}
                 onChange={(e) => setTitle(e.target.value)}
               />
@@ -364,7 +362,6 @@ export default function ScheduleBlockModal({
                 id="block-notes"
                 type="text"
                 maxLength={255}
-                placeholder="Call link, phone number, or prep note"
                 value={notes}
                 onChange={(e) => setNotes(e.target.value)}
               />

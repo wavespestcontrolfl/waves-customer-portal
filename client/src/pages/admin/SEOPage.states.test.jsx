@@ -84,6 +84,7 @@ describe("SEO read views", () => {
     ["Health", "?workspace=technical&view=site-audit", "/admin/seo/audit", "Site audit unavailable", "Site audit"],
     ["Advisor", "?workspace=command&view=advisor", "/admin/seo/advisor", "SEO advisor unavailable", "AI advisor"],
     ["Links", "?workspace=authority&view=backlinks", "/admin/seo/backlinks", "Backlinks unavailable", null],
+    ["Mentions", "?view=backlinks&linksTab=llm", "/admin/seo/llm-mentions", "Mentions unavailable", "No recent AI answers"],
   ])("%s shows a failed read as unavailable, then the normal view after Try again (SEO-05)", async (_view, search, path, failure, empty) => {
     let failing = true;
     route([[path, () => (failing ? outage() : respond({}))]]);
@@ -292,7 +293,7 @@ describe("Links", () => {
     expect(screen.getByRole("button", { name: "Retry" })).toBeInTheDocument();
   });
 
-  it("Mentions shows its history tables open, twenty rows at a time, and writes no line for an empty list", async () => {
+  it("Mentions shows its history tables open, twenty rows at a time, and leaves out an empty list", async () => {
     const day = (n) => ({ key: `2026-12-${String(n).padStart(2, "0")} · one · model-a`, citationRate: 0.5, mentionRate: 0.5, measured: 2, total: 2 });
     route([
       ["/admin/seo/llm-mentions", () => respond({
@@ -302,14 +303,14 @@ describe("Links", () => {
       })],
     ]);
     renderPage("?view=backlinks&linksTab=llm");
-    const history = await screen.findByRole("table", { name: "Daily benchmark observations by engine and model" });
+    const history = await screen.findByRole("table", { name: "Daily benchmark by engine and model" });
     expect(history).toBeVisible();
-    expect(screen.getByRole("table", { name: "All managed queries by engine" })).toBeVisible();
+    expect(screen.getByRole("table", { name: "All questions by engine" })).toBeVisible();
     expect(within(history).getAllByRole("row")).toHaveLength(21);
     fireEvent.click(screen.getByRole("button", { name: "Load" }));
     expect(within(history).getAllByRole("row")).toHaveLength(24);
-    // Empty lists keep their titles and say nothing else.
-    expect(screen.getByRole("heading", { name: "Competitors mentioned" })).toBeInTheDocument();
+    // An empty list shows nothing at all.
+    expect(screen.queryByText("Competitors mentioned")).not.toBeInTheDocument();
     expect(screen.queryByText(/yet\.$|^None detected/)).not.toBeInTheDocument();
   });
 });
