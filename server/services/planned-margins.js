@@ -4,6 +4,8 @@
  * Should is the live quote price of the sample home, the target minutes, the planned drive, the pricing labor rate and the planned
  * amount of each product at today's catalog price. Nothing in plannedServices comes from a visit: no logged minute, drive, product or
  * bill. A price match, a price change or a product swapped in the program moves it. Before office costs, as on the rest of the screen.
+ * A lawn is the exception once it has visits: lawns differ too much for one home, so Should is then those same lawns, each at its own size
+ * and month (besideMade). The months listed under it stay the sample home.
  *
  * Lawn follows a swap in the program by itself. Pest, mosquito, roach, flea and rodent bait read the amounts stored for one visit
  * (service_product_usage), because their protocol cards give a strength and not how much a visit uses. protocol-list-watch.js raises
@@ -15,9 +17,10 @@ const { NEW_TERMITE_BAIT_OFFER } = require('./pricing-engine/new-termite-bait-of
 const jobCosting = require('./job-costing');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
-const { PLANNED_DRIVE_MINUTES, quotedProducts } = require('./planned-costs');
+const { PLANNED_DRIVE_MINUTES, lawnSteps, pricedLawnProgram, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { readUsageRows } = require('./tech-scorecard-siteone-use');
+const { mapInTurns } = require('../utils/yield-to-loop');
 
 // The home every row is for (owner 2026-12-30). It has no trees or palms: how many a usual home has is not on file.
 const HOME = Object.freeze({ home: 2150, lot: 12000, lawn: 8545, beds: 1400 });
@@ -72,6 +75,9 @@ const SERVICES = [
   { key: 'bee_wasp', name: 'Bee and wasp nest', booked: 'Bee / Wasp Nest Removal Service', services: { stinging: {} }, products: ({ catalog }) => named(catalog, NEST_SPRAY) },
   { key: 'wdo', name: 'WDO inspection', booked: 'WDO Inspection Service', services: { wdo: {} }, products: () => [] },
 ];
+
+/** The names whose visits have a row here: a cost put on any other name would not be on the screen. */
+const SHOWN_NAMES = new Set(SERVICES.flatMap(({ booked, secondBooked }) => [booked, secondBooked]).filter(Boolean));
 
 /** Services with a fact only the owner has. Each says which one, never a guess. */
 const WAITING = [
@@ -130,7 +136,7 @@ function lawnVisits(count, year, serviceType) {
   });
 }
 
-const minutesOf = (visit) => jobCosting.standardLaborMinutesFor({ ...visit, property_sizing: SIZING });
+const minutesOf = (visit, lawn = HOME.lawn) => jobCosting.standardLaborMinutesFor({ ...visit, property_sizing: { ...SIZING, turfSqFt: lawn } });
 
 /** The month's spot spray as one product: the surfactant is in its cost. */
 function spotOf(catalog, month) {
@@ -139,9 +145,9 @@ function spotOf(catalog, month) {
 }
 
 /** The lawn plan visit by visit, each with its own products and minutes. */
-async function lawnYear(service, { db, catalog, year }) {
+async function lawnYear(service, { db, catalog, year, lawnProgram }) {
   const booked = lawnVisits(service.lawnFreq, year, service.booked);
-  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear: service.lawnFreq, sizes: HOME });
+  const program = await quotedProducts(db, { key: 'lawn', booked, visitsPerYear: service.lawnFreq, sizes: HOME, priced: lawnProgram });
   if (!program) return null;
   const thousands = HOME.lawn / 1000;
   return booked.map((visit, i) => ({
@@ -155,8 +161,8 @@ const minutesOfTrips = ({ booked, secondBooked = booked, trips = 1, minutesOn },
   ? minutesOn(line) : Array.from({ length: trips }, (_, i) => minutesOf({ service_type: i ? secondBooked : booked, followup_included: i > 0 })));
 
 /** The price of one row in the live engine: a visit of a plan, or the whole job. */
-function quoted({ services, lawnFreq, everyLine }) {
-  const { lineItems = [] } = pricingEngine.generateEstimate({ ...ENGINE_HOME, services, ...(lawnFreq && { lawnFreq }) });
+function quoted({ services, lawnFreq, everyLine }, lawn = HOME.lawn) {
+  const { lineItems = [] } = pricingEngine.generateEstimate({ ...ENGINE_HOME, lawnSqFt: lawn, measuredTurfSf: lawn, services, ...(lawnFreq && { lawnFreq }) });
   const [line] = lineItems;
   return { line, price: everyLine ? sum(lineItems, ({ price }) => price) : Number(line?.perVisit ?? line?.perApp ?? line?.price ?? line?.total) };
 }
@@ -181,6 +187,9 @@ async function plannedLawn(service, price, context) {
   if (waiting) return { waiting };
   const cost = ({ products }) => sum(products, (product) => product.cost);
   return {
+    sampleLawn: HOME.lawn,
+    // What besideMade needs to hold the real lawns to, so that it reads nothing twice. It is not sent to the screen.
+    forOwnLawns: { rate: context.rate, program: context.lawnProgram, spots: new Map(Array.from({ length: 12 }, (_, i) => [i + 1, spotOf(context.catalog, i + 1).cost])) },
     should: basis({ price, minutes: sum(year, ({ minutes }) => minutes) / year.length, products: sum(year, cost) / year.length }, context.rate),
     months: year.map((visit) => ({ month: visit.month, items: visit.products, ...basis({ price, minutes: visit.minutes, products: cost(visit) }, context.rate) })),
   };
@@ -203,15 +212,21 @@ async function plannedService(service, context) {
   return { ...row, ...(service.lawnFreq ? await plannedLawn(service, quote.price, context) : plannedJob(service, quote, context)) };
 }
 
-async function readPlanned(db, now) {
+/** The products the program names itself, by name. */
+async function namedCatalog(db) {
   const products = [CARTRIDGE, FOAM, BORA_CARE, ...[...CELSIUS, ...ARENA, ...NEST_SPRAY].map(([name]) => name)];
   const rows = await db('products_catalog').where({ active: true }).whereIn('name', products).select('id', 'name', 'cost_per_unit', 'cost_unit', 'best_price', 'unit_size_oz', 'container_size', 'inventory_unit');
+  return new Map(rows.map((row) => [row.name, row]));
+}
+
+async function readPlanned(db, now) {
   const context = {
     db,
     year: Number(etDateString(now).slice(0, 4)),
     rate: await resolveConfiguredLaborRate(db, { preferPricingConfig: true }),
     usage: await readUsageRows(db),
-    catalog: new Map(rows.map((row) => [row.name, row])),
+    lawnProgram: await pricedLawnProgram(db),
+    catalog: await namedCatalog(db),
   };
   const planned = [];
   for (const service of SERVICES) planned.push(await plannedService(service, context));
@@ -237,21 +252,49 @@ async function plannedServices(db, { now = new Date() } = {}) {
 /** The visits of a job booked under two names, as one. */
 const added = (one, two) => Object.fromEntries(Object.entries(one).map(([part, value]) => [part, part === 'buyer' ? added(value, two.buyer) : value + two[part]]));
 
-/** What the average visit made, those billed $0 included, at the buyer's rate as in the rest of the screen (real-margins.js `byName`). */
+/** What the average visit made, those billed $0 included. A free return is no visit here: its cost is spread over the visits that caused it, at the buyer's rate as in the rest of the screen (real-margins.js `byName`). */
 function madeOf(own) {
   if (!own) return null;
-  const { visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer } = own;
+  const { visits, returns, unbilled, noProducts, noTime, estimatedTime, feesUnknown, billed, products, other, fees, onJobMinutes, driveMinutes, buyer } = own;
   const each = (total) => round(total / visits);
   return {
-    visits, unbilled, noProducts, noTime, estimatedTime, price: each(billed), minutes: each(onJobMinutes), labor: each(buyer.labor), driveMinutes: each(driveMinutes), drive: each(buyer.drive),
-    products: each(products), other: each(other), kept: each(buyer.kept), marginPct: billed > 0 ? round((buyer.kept / billed) * 100) : null,
+    visits, returns, unbilled, noProducts, noTime, estimatedTime, feesUnknown, price: each(billed), minutes: each(onJobMinutes), labor: each(buyer.labor), driveMinutes: each(driveMinutes), drive: each(buyer.drive),
+    products: each(products), other: each(other), fees: each(fees), returnsCost: each(buyer.returns), kept: each(buyer.kept), marginPct: billed > 0 ? round((buyer.kept / billed) * 100) : null,
   };
 }
 
-const partsOf = ({ visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } }) => (
-  { visits, unbilled, noProducts, noTime, estimatedTime, billed, products, other, onJobMinutes, driveMinutes, buyer: { labor, drive, kept } });
+const partsOf = ({ visits, returns, unbilled, noProducts, noTime, estimatedTime, feesUnknown, billed, products, other, fees, onJobMinutes, driveMinutes, buyer: { labor, drive, returns: returnsCost, kept } }) => (
+  { visits, returns, unbilled, noProducts, noTime, estimatedTime, feesUnknown, billed, products, other, fees, onJobMinutes, driveMinutes, buyer: { labor, drive, returns: returnsCost, kept } });
 
-/** The services list of the screen: each goal beside its own visits. */
-const besideMade = (planned, byName) => planned.map(({ booked, ...service }) => ({ ...service, made: madeOf(booked?.map((name) => byName[name]).filter(Boolean).map(partsOf).reduce((one, two) => (one ? added(one, two) : two), null)) }));
+/** The goal of a lawn plan over the lawns it was done on: each visit's price, minutes and products at its own size, in its own month. Null with none.
+ * The spot spray goes by the calendar, the whole-lawn products by the step the visit was finished on.
+ * Each size is priced once, and other requests get their turn in between. */
+async function ownLawnsGoal(service, steps, { rate, spots }) {
+  const sizes = [...new Set(steps.map(({ lawn_sqft: lawn }) => lawn))];
+  const prices = new Map(await mapInTurns(sizes, (lawn) => [lawn, quoted(service, lawn).price]));
+  const visits = steps.map(({ lawn_sqft: lawn, cents, ...visit }) => ({
+    price: prices.get(lawn), minutes: minutesOf(visit, lawn), spot: spots.get(visit.calendarMonth), cents,
+  })).filter(({ price, minutes, spot, cents }) => price > 0 && minutes != null && spot != null && cents != null);
+  if (!visits.length) return null;
+  const each = (valueOf) => sum(visits, valueOf) / visits.length;
+  return { lawns: visits.length, should: basis({ price: each(({ price }) => price), minutes: each(({ minutes }) => minutes), products: each(({ cents, spot }) => cents / 100 + spot) }, rate) };
+}
 
-module.exports = { besideMade, plannedServices, spotSpray };
+/** The services list of the screen: each goal beside its own visits. `noGoal` counts the lawn visits with no size or plan on file, which its goal leaves out. */
+async function besideMade(db, planned, byName) {
+  const ownOf = (booked) => booked?.map((name) => byName[name]).filter(Boolean) || [];
+  const plans = new Map(SERVICES.filter(({ lawnFreq }) => lawnFreq).map((service) => [service.key, service]));
+  const yearly = new Map(planned.filter(({ key }) => plans.has(key)).flatMap(({ key, booked }) => ownOf(booked).flatMap(({ visitIds }) => visitIds).map((id) => [id, plans.get(key).lawnFreq])));
+  const program = planned.find(({ forOwnLawns }) => forOwnLawns)?.forOwnLawns.program;
+  const steps = program ? await lawnSteps(db, [...yearly.keys()], yearly, program) : [];
+  return mapInTurns(planned, async ({ booked, forOwnLawns, ...row }) => {
+    const own = ownOf(booked);
+    const made = madeOf(own.map(partsOf).reduce((one, two) => (one ? added(one, two) : two), null));
+    const ids = new Set(own.flatMap(({ visitIds }) => visitIds));
+    if (!made || !forOwnLawns) return { ...row, made };
+    const goal = await ownLawnsGoal(plans.get(row.key), steps.filter(({ id }) => ids.has(id)), forOwnLawns);
+    return { ...row, should: goal?.should || row.should, made: { ...made, noGoal: made.visits - (goal?.lawns || 0) } };
+  });
+}
+
+module.exports = { SHOWN_NAMES, besideMade, plannedServices, spotSpray };
