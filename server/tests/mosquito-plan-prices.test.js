@@ -91,10 +91,10 @@ describe('a new quote', () => {
 
   test('a cost or Settings change does not move the price', () => {
     const { MOSQUITO } = require('../services/pricing-engine/constants');
-    const kept = [MOSQUITO.productCosts.polyzoneOz, MOSQUITO.basePrices.SMALL];
-    MOSQUITO.productCosts.polyzoneOz *= 3; MOSQUITO.basePrices.SMALL = [200, 190];
+    const kept = [MOSQUITO.productCosts.adjournOz, MOSQUITO.basePrices.SMALL];
+    MOSQUITO.productCosts.adjournOz *= 3; MOSQUITO.basePrices.SMALL = [200, 190];
     const moved = visits(quote(10000));
-    [MOSQUITO.productCosts.polyzoneOz, MOSQUITO.basePrices.SMALL] = kept;
+    [MOSQUITO.productCosts.adjournOz, MOSQUITO.basePrices.SMALL] = kept;
     expect(moved).toEqual(NEW_10000);
   });
 });

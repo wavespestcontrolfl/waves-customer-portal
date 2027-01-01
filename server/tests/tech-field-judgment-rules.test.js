@@ -255,7 +255,7 @@ describe('Tech field judgment rules — KB seed migration & protocols.json', () 
     expect(mosquitoCard).toBeDefined();
     expect(Array.from(mosquitoCard.snippet).length).toBeLessThanOrEqual(2500);
     expect(mosquitoCard.snippet).toMatch(/Visit \d+/);
-    expect(mosquitoCard.snippet).toMatch(/hold BOTH PolyZone and Tekko Pro until day 21/i);
+    expect(mosquitoCard.snippet).toMatch(/hold BOTH Adjourn and Tekko Pro until day 21/i);
     expect(mosquitoCard.snippet).toMatch(/ONLY when adults are resting/i);
     expect(mosquitoCard.snippet).toMatch(/December to February only when adults are present/i);
     expect(mosquitoCard.snippet).toMatch(/no repeat inside 7 days/i);

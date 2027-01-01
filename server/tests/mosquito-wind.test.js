@@ -17,7 +17,7 @@ test('every place that says a wind limit for mosquito spraying says the same one
 
 test('no spray in the program has a label that stops sooner', () => {
   const sprayed = [...new Set(rates.map(({ epa }) => epa))].map((epa) => LABEL_RAIN_RULES[epa]).filter((rule) => rule?.wind);
-  expect(sprayed.map(({ product }) => product).sort()).toEqual(['LESCO Crosscheck Plus', 'Suspend Polyzone', 'Tekko Pro IGR']);
+  expect(sprayed.map(({ product }) => product).sort()).toEqual(['Adjourn SC', 'LESCO Crosscheck Plus', 'Tekko Pro IGR']);
   for (const { product, wind } of sprayed) {
     const line = [].concat(wind).find(({ services }) => !services || services.test('Mosquito Barrier Treatment'));
     expect([product, line.mph >= LIMIT]).toEqual([product, true]);

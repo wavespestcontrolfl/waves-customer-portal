@@ -5315,9 +5315,9 @@ function mosquitoCostMinutes(sprayedSqFt, gallons) {
   return Math.ceil(minutes / std.roundToMinutes - 1e-9) * std.roundToMinutes;
 }
 
-// The average visit of the planned year: the first visit's mix, then bifenthrin and PolyZone in turn (12 visits are 1, 6 and 5).
+// The average visit of the planned year: the first visit's mix, then bifenthrin (12 visits are 1 and 11).
 function mosquitoPlannedVisit(sprayedSqFt, visits) {
-  const counts = { start: 1, bifenthrin: Math.ceil((visits - 1) / 2), polyzone: Math.floor((visits - 1) / 2) };
+  const counts = { start: 1, bifenthrin: visits - 1 };
   const year = { material: 0, minutes: 0 };
   for (const [mix, count] of Object.entries(counts)) {
     const { sqFtPerGallon, ozPerGallon } = MOSQUITO.productUsage.mixes[mix];
@@ -5539,7 +5539,7 @@ function priceMosquito(property, options = {}) {
       annualAddOns,
     },
     costs: {
-      adulticide: 'Deltamethrin and bifenthrin in turn',
+      adulticide: 'Deltamethrin first, then bifenthrin',
       igr: 'Pyriproxyfen + Novaluron',
       materialPerVisit,
       addOnCost: Math.round(addOnCost * 100) / 100,

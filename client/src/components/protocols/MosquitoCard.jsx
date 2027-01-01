@@ -61,7 +61,7 @@ const KeepOff = () => <RowCard title="Keep off">
 
 // The two notes of a home with both products inside their wait are one line each.
 const noteLines = (note) => (note ? note.split(/(?<=\.) (?=[A-Z])/) : []);
-const WAITING = ["Bifenthrin went down in the last 28 days", "PolyZone went down in the last 21 days"];
+const WAITING = ["Bifenthrin went down in the last 28 days", "Adjourn or PolyZone went down in the last 21 days"];
 
 // How long each product in the tank waits, whatever is known of the home.
 const Again = ({ waits, products }) => <RowCard title="Do not spray again">
@@ -133,7 +133,7 @@ function Spray({ kind, go, ...card }) {
     {callback && <RowCard title="Do not spray">
       <OpenRow name="Crosscheck, low rate" value="Last 7 days" />
       <OpenRow name="Any bifenthrin plan spray" value="Last 28 days" />
-      <OpenRow name="PolyZone or Tekko Pro" value="Before day 21" />
+      <OpenRow name="Adjourn, PolyZone or Tekko Pro" value="Before day 21" />
       <OpenRow name="Only because it rained" />
     </RowCard>}
     <Tank {...card} />

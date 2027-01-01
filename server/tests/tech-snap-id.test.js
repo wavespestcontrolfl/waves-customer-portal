@@ -199,7 +199,7 @@ describe('tech-snap-id — deterministic protocols.json grounding', () => {
     expect(taurus.sprayVolume).toMatch(/2 qt per 160 linear ft/i);
 
     const mosquito = lookupWavesProtocol('mosquito');
-    const polyzone = mosquito.approvedProducts.find((p) => p.name === 'Suspend Polyzone');
+    const polyzone = mosquito.approvedProducts.find((p) => p.name === 'Adjourn SC');
     expect(polyzone.rate).toBe('1.1 fl oz/gal');
     expect(polyzone.sprayVolume).toMatch(/1 gal per 1,500 sq ft/i);
 
