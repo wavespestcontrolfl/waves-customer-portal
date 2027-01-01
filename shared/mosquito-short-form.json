@@ -4,7 +4,7 @@
     "start": {
       "sqftPerGallon": 1500,
       "products": [
-        { "name": "Suspend Polyzone", "where": "Barrier spray", "flOzPerGallon": 1.1 },
+        { "name": "Adjourn SC", "where": "Barrier spray", "flOzPerGallon": 1.1 },
         { "name": "Tekko Pro IGR", "where": "Barrier spray", "flOzPerGallon": 1 },
         { "name": "Summit Mosquito Dunk Tablets", "where": "Water you can’t dump" }
       ]
@@ -19,7 +19,7 @@
     "polyzone": {
       "sqftPerGallon": 1000,
       "products": [
-        { "name": "Suspend Polyzone", "where": "Barrier spray", "flOzPerGallon": 0.75 },
+        { "name": "Adjourn SC", "where": "Barrier spray", "flOzPerGallon": 0.75 },
         { "name": "Summit Mosquito Dunk Tablets", "where": "Water you can’t dump" }
       ]
     },

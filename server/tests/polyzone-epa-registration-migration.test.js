@@ -4,7 +4,6 @@ const mockRecordAuditEvent = jest.fn(async () => {});
 jest.mock('../services/audit-log', () => ({ recordAuditEvent: (...args) => mockRecordAuditEvent(...args) }));
 
 const migration = require('../models/migrations/20261126170100_polyzone_epa_registration.js');
-const protocols = require('../config/protocols.json');
 const { labelUseRate } = require('../utils/protocol-label-rate');
 
 function fakeKnex(rows, { beforeUpdate } = {}) {
@@ -40,7 +39,7 @@ describe('20261126170100 Suspend PolyZone EPA registration', () => {
   afterEach(() => jest.restoreAllMocks());
 
   test('a migration-built row moves to 101563-143 with one audit event; the card line then gets its label rate', async () => {
-    const polyzoneLine = Object.values(protocols.mosquito.visits[0].lineMeta).find((meta) => meta.catalogProductHints?.includes('Suspend Polyzone'));
+    const polyzoneLine = { labelRatePerGallon: { amount: 1.1, unit: 'fl_oz', use: 'mosquitoes', epa: '101563-143' } };
     expect(labelUseRate(polyzoneLine, seeded)).toBeNull();
     const { knex, db } = fakeKnex([seeded]);
     await migration.up(knex);

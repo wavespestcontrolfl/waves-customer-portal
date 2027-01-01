@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react';
 import { afterEach, expect, it, vi } from 'vitest';
 import { adminFetch } from '../../../utils/admin-fetch';
 import StopSlide from './StopSlide';
@@ -17,29 +17,89 @@ const show = (errand, more = {}) => {
 };
 const sent = () => adminFetch.mock.calls.map(([path, { method, body }]) => [method, path, JSON.parse(body)]);
 
-it('a store is added in one tap, and a refusal is said on its card', async () => {
-  adminFetch.mockRejectedValueOnce(new Error('It does not fit in the next 7 days.')).mockResolvedValueOnce({ id: 'r' });
+it('a store says when its stop would go, is added in one tap, and a refusal is said on its card', async () => {
+  adminFetch.mockResolvedValueOnce({ date: '2099-01-05', time: '09:40', addedMin: 6 }).mockRejectedValueOnce(new Error('It does not fit in the next 7 days.')).mockResolvedValueOnce({ id: 'r' });
   const plan = show(store);
+  expect(await screen.findByText('Mon, Jan 5, 9:40 AM, adds 6 min')).toBeTruthy();
   const add = screen.getByRole('button', { name: 'Add stop: Stop at SiteOne (Sarasota)' });
   fireEvent.click(add);
   expect((await screen.findByRole('alert')).textContent).toContain('does not fit');
   expect(plan.onChange).not.toHaveBeenCalled();
   fireEvent.click(add);
   await waitFor(() => expect(plan.onChange).toHaveBeenCalled());
-  expect(sent()[1]).toEqual(['POST', '/tech/truck-day/stops', { technicianId: 't1', date: '2099-01-02', stopKey: 'siteone:9' }]);
+  const body = { technicianId: 't1', date: '2099-01-02', stopKey: 'siteone:9' };
+  expect([sent()[0], sent()[2]]).toEqual([['POST', '/tech/truck-day/stops/preview', body], ['POST', '/tech/truck-day/stops', body]]);
 });
 
-it('gas is looked up only when asked for, and the picked station is what is sent', async () => {
-  adminFetch.mockResolvedValueOnce({ stations: [{ placeId: 'p-1', name: 'Sample Gas', price: 2.89, pricedAt: new Date().toISOString(), addedMin: 9, lat: 27.4, lng: -82.4 }] }).mockResolvedValueOnce({ id: 'r' });
-  const plan = show(gas);
-  expect(adminFetch).not.toHaveBeenCalled();
-  fireEvent.click(screen.getByRole('button', { name: 'Find gas' }));
-  expect(await screen.findByText('$2.89 (today), adds 9 min')).toBeTruthy();
+const card = (errand, technicianId, plan = {}) => <ul><StopSlide errand={errand} technicianId={technicianId} plan={{ date: '2099-01-04', gasPrices: true, onChange: vi.fn(), ...plan }} /></ul>;
+
+it('a store\'s time is asked again when the day is read again, and goes once it no longer fits', async () => {
+  adminFetch.mockResolvedValueOnce({ date: '2099-01-04', time: '09:40', addedMin: 6 }).mockResolvedValueOnce({ date: '2099-01-04', time: '13:00', addedMin: 2 }).mockRejectedValueOnce(new Error('No.'));
+  const { rerender } = render(card(store, 't1', { read: {} }));
+  expect(await screen.findByText('9:40 AM, adds 6 min')).toBeTruthy();
+  rerender(card(store, 't1', { read: {} }));
+  expect(await screen.findByText('1:00 PM, adds 2 min')).toBeTruthy();
+  rerender(card(store, 't1', { read: {} }));
+  await waitFor(() => expect(screen.queryByText(/adds 2 min/)).toBeNull());
+});
+
+it('an open card looks gas up again once the hour is up, and after a failure only on a tap', async () => {
+  const clock = vi.spyOn(Date, 'now');
+  const start = Date.now();
+  adminFetch.mockResolvedValueOnce({ gallons: 20, stations: [station(1)] }).mockResolvedValueOnce({ gallons: 20, stations: [station(2)] }).mockRejectedValueOnce(new Error('Gas prices did not load.'));
+  const { rerender } = render(card(gas, 'hourly', { read: {} }));
+  const readAgain = async (minutes) => { clock.mockReturnValue(start + minutes * 60000); await act(async () => rerender(card(gas, 'hourly', { read: {} }))); };
+  expect(await screen.findByText('Sample Gas 1')).toBeTruthy();
+  await readAgain(30);
+  expect(adminFetch).toHaveBeenCalledTimes(1);
+  await readAgain(61);
+  expect(screen.getByText('Sample Gas 2')).toBeTruthy();
+  await readAgain(122);
+  expect(screen.getByRole('alert').textContent).toContain('did not load');
+  await readAgain(124);
+  expect(adminFetch).toHaveBeenCalledTimes(3);
+  clock.mockRestore();
+});
+
+it('a slow gas answer for the last truck never lands on the one now open', async () => {
+  let late;
+  adminFetch.mockReturnValueOnce(new Promise((resolve) => { late = resolve; })).mockResolvedValueOnce({ gallons: 20, stations: [station(2)] });
+  const { rerender } = render(card(gas, 'slow'));
+  rerender(card(gas, 'next'));
+  expect(await screen.findByText('Sample Gas 2')).toBeTruthy();
+  await act(async () => late({ gallons: 3, stations: [station(1)] }));
+  expect(screen.queryByText('Sample Gas 1')).toBeNull();
+  expect(screen.getByText('About 20 gal, $58')).toBeTruthy();
+});
+
+const station = (n, over = {}) => ({ placeId: `p-${n}`, name: `Sample Gas ${n}`, price: 2.89, pricedAt: new Date().toISOString(), addedMin: 9, lat: 27.4, lng: -82.4, ...over });
+
+it('the best station shows by itself with the gallons the tank needs, and one lookup serves the day', async () => {
+  adminFetch.mockResolvedValueOnce({ gallons: 19, stations: [station(1), station(2, { price: null })] }).mockResolvedValueOnce({ id: 'r' });
+  show(gas);
+  expect(await screen.findByText('Sample Gas 1')).toBeTruthy();
+  expect(screen.getByText('$2.89 (today), adds 9 min')).toBeTruthy();
+  expect(screen.getByText('About 19 gal, $55')).toBeTruthy();
   expect(screen.getByText('Google Maps')).toBeTruthy();
-  fireEvent.click(screen.getByRole('button', { name: 'Add Sample Gas' }));
+  expect(screen.queryByText('Sample Gas 2')).toBeNull();
+  cleanup();
+  const plan = show(gas);
+  fireEvent.click(await screen.findByRole('button', { name: 'More gas stations' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Add Sample Gas 2' }));
   await waitFor(() => expect(plan.onChange).toHaveBeenCalled());
-  expect(sent()[1][2]).toEqual({ technicianId: 't1', date: '2099-01-02', stopKey: 'gas', station: { placeId: 'p-1', lat: 27.4, lng: -82.4 } });
-  expect(screen.queryByRole('dialog')).toBeNull();
+  expect(sent()).toEqual([
+    ['POST', '/tech/truck-day/gas', { technicianId: 't1', date: '2099-01-02' }],
+    ['POST', '/tech/truck-day/stops', { technicianId: 't1', date: '2099-01-02', stopKey: 'gas', station: { placeId: 'p-2', lat: 27.4, lng: -82.4 } }],
+  ]);
+});
+
+it('a failed lookup says so and can be tried again; no station on the route says that', async () => {
+  adminFetch.mockRejectedValueOnce(new Error('The gas level did not load. Try again.')).mockResolvedValueOnce({ gallons: 19, stations: [] });
+  show(gas, { date: '2099-01-03' });
+  expect((await screen.findByRole('alert')).textContent).toContain('did not load');
+  fireEvent.click(screen.getByRole('button', { name: 'Find gas' }));
+  expect(await screen.findByText('No station fits the route.')).toBeTruthy();
+  expect(screen.queryByRole('button')).toBeNull();
 });
 
 it('an added stop says when, with Directions and Remove; with gas prices off or the store taken there is nothing to tap', async () => {
@@ -66,24 +126,28 @@ it('a stop on a later day says which', () => {
 
 const ready = (products = []) => ({ ...store, key: 'M900000001', store: { ...store.store, ready: { number: 'M900000001', by: '2099-01-09', products } } });
 const NAME = 'SiteOne order ready (Sarasota)';
+// The card asks first when its stop would go; these are about what comes after.
+const noTime = () => adminFetch.mockRejectedValueOnce(new Error('No time.'));
 const openOrder = () => { fireEvent.click(screen.getByRole('button', { name: NAME })); return within(screen.getByRole('dialog')); };
 
 it('an order that is ready says until when, and a tap shows its number, what is in it and Picked up', async () => {
   adminFetch.mockResolvedValue({ number: 'M900000001' });
+  noTime();
   const plan = show(ready([{ productId: 'p1', name: 'Product A', amountText: '1 × 1 gal' }, { productId: 'p1', name: 'Product A', amountText: '2 × 1 gal' }]));
   expect(screen.getByText('Pick up by Fri, Jan 9')).toBeTruthy();
   expect(screen.getByRole('button', { name: `Add stop: ${NAME}` })).toBeTruthy();
   const order = openOrder();
   expect(order.getByRole('heading', { name: 'SiteOne #M900000001' })).toBeTruthy();
   expect(order.getAllByRole('listitem').map((item) => [item.textContent, item.querySelector('img').getAttribute('src')])).toEqual([['Product A1 × 1 gal', '/photo-of-p1'], ['Product A2 × 1 gal', '/photo-of-p1']]);
-  expect(adminFetch).not.toHaveBeenCalled();
+  expect(adminFetch).toHaveBeenCalledTimes(1);
   fireEvent.click(order.getByRole('button', { name: 'Picked up' }));
   await waitFor(() => expect(plan.onPickedUp).toHaveBeenCalledTimes(1));
-  expect(sent()).toEqual([['POST', '/tech/truck-day/picked-up', { number: 'M900000001' }]]);
+  expect(sent().slice(1)).toEqual([['POST', '/tech/truck-day/picked-up', { number: 'M900000001' }]]);
   expect(screen.queryByRole('dialog')).toBeNull();
 });
 
 it('one with its number alone lists nothing, and a tap that was not saved says so there, once', async () => {
+  noTime();
   adminFetch.mockRejectedValueOnce(new Error('No connection.'));
   const plan = show(ready());
   const order = openOrder();
@@ -95,11 +159,12 @@ it('one with its number alone lists nothing, and a tap that was not saved says s
 });
 
 it('Add stop on it names the order, so one collected meanwhile is refused', async () => {
+  noTime();
   adminFetch.mockRejectedValueOnce(new Error('The order is not there any more.'));
   show(ready());
   fireEvent.click(screen.getByRole('button', { name: `Add stop: ${NAME}` }));
   expect((await screen.findByRole('alert')).textContent).toContain('The order is not there any more.');
-  expect(sent()).toEqual([['POST', '/tech/truck-day/stops', { technicianId: 't1', date: '2099-01-02', stopKey: 'siteone:9', number: 'M900000001' }]]);
+  expect(sent().slice(1)).toEqual([['POST', '/tech/truck-day/stops', { technicianId: 't1', date: '2099-01-02', stopKey: 'siteone:9', number: 'M900000001' }]]);
 });
 
 it('it opens as well once it is on a route, mine or someone else\'s', () => {

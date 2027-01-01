@@ -21,7 +21,7 @@ jest.mock('../services/account-membership-email', () => ({
 const db = require('../models/db');
 const notificationsRoute = require('../routes/notifications');
 
-const { notificationPrefsDbUpdates, stripPromoted24hEcho, preferencePayload, preferenceChangeItems, CHANNEL_DB_COLUMNS } = notificationsRoute._private;
+const { notificationPrefsDbUpdates, stripPromotedEchoes, preferencePayload, preferenceChangeItems, CHANNEL_DB_COLUMNS } = notificationsRoute._private;
 const { resolvePrimaryProfileId } = require('../services/account-properties');
 
 describe('notification preference updates', () => {
@@ -433,7 +433,7 @@ describe('GATE_REMINDER_24H_ALWAYS_EMAIL portal sync and opt-out', () => {
     const updates = { weatherAlerts: false, serviceReminder24hChannel: 'both' };
     const channelDbUpdates = { service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true };
 
-    expect(stripPromoted24hEcho(updates, channelDbUpdates, untouchedRow)).toBe(true);
+    stripPromotedEchoes(updates, channelDbUpdates, untouchedRow);
     expect(channelDbUpdates).toEqual({});
     expect(updates).toEqual({ weatherAlerts: false });
 
@@ -441,13 +441,70 @@ describe('GATE_REMINDER_24H_ALWAYS_EMAIL portal sync and opt-out', () => {
     const optedOutRow = { ...untouchedRow, service_reminder_24h_channel_explicit: true };
     const reoptUpdates = { serviceReminder24hChannel: 'both' };
     const reoptChannelDb = { service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true };
-    expect(stripPromoted24hEcho(reoptUpdates, reoptChannelDb, optedOutRow)).toBe(false);
+    stripPromotedEchoes(reoptUpdates, reoptChannelDb, optedOutRow);
     expect(reoptChannelDb).toEqual({ service_reminder_24h_channel: 'both', service_reminder_24h_channel_explicit: true });
 
     // Deliberately tapping 'sms' (opt-out) is NEVER stripped
     const optOutUpdates = { serviceReminder24hChannel: 'sms' };
     const optOutChannelDb = { service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true };
-    expect(stripPromoted24hEcho(optOutUpdates, optOutChannelDb, untouchedRow)).toBe(false);
+    stripPromotedEchoes(optOutUpdates, optOutChannelDb, untouchedRow);
     expect(optOutChannelDb).toEqual({ service_reminder_24h_channel: 'sms', service_reminder_24h_channel_explicit: true });
+  });
+});
+
+describe.each([
+  ['on the way', 'GATE_EN_ROUTE_TEXT_AND_EMAIL', 'en_route_channel', 'enRouteChannel'],
+  ['arrived', 'GATE_TECH_ARRIVED_TEXT_AND_EMAIL', 'tech_arrived_channel', 'techArrivedChannel'],
+])('%s: Text & Email as the untouched default', (_name, gate, column, key) => {
+  const GATES = ['GATE_EN_ROUTE_TEXT_AND_EMAIL', 'GATE_TECH_ARRIVED_TEXT_AND_EMAIL'];
+  const saved = Object.fromEntries(GATES.map((g) => [g, process.env[g]]));
+  const shown = (row, options = {}) => preferencePayload({ [column]: 'sms', ...row }, options)[key];
+
+  beforeEach(() => { GATES.forEach((g) => delete process.env[g]); });
+  afterEach(() => {
+    GATES.forEach((g) => { if (saved[g] === undefined) delete process.env[g]; else process.env[g] = saved[g]; });
+  });
+
+  test('only exactly "true" switches it on, and only for this notice', () => {
+    for (const value of ['', 'false', '1', 'TRUE']) {
+      process.env[gate] = value;
+      expect(shown()).toBe('sms');
+    }
+    process.env[gate] = 'true';
+    expect(shown()).toBe('both');
+    const other = key === 'enRouteChannel' ? 'techArrivedChannel' : 'enRouteChannel';
+    expect(preferencePayload({}, {})[other]).toBe('sms');
+  });
+
+  test('a choice, an opt-out or no email keeps what the customer has', () => {
+    process.env[gate] = 'true';
+    expect(shown({ [`${column}_explicit`]: true })).toBe('sms');
+    expect(shown({ sms_enabled: false })).toBe('sms');
+    expect(shown({ email_enabled: false })).toBe('sms');
+    expect(shown({}, { ownerEmailEnabled: false })).toBe('sms');
+    expect(shown({}, { channelEmailAvailable: false })).toBe('sms');
+    expect(shown({ [column]: 'email' })).toBe('email');
+    expect(shown({ [column]: 'push' }, { appPreferences: true })).toBe('push');
+    expect(shown({ [column]: 'push' }, { appPreferences: false })).toBe('sms');
+  });
+
+  test('saving another setting never turns the default into a choice', () => {
+    process.env[gate] = 'true';
+    const updates = { weatherAlerts: false, [key]: 'both' };
+    const channelDbUpdates = { [column]: 'both', [`${column}_explicit`]: true };
+    stripPromotedEchoes(updates, channelDbUpdates, { [column]: 'sms', [`${column}_explicit`]: false });
+    expect(updates).toEqual({ weatherAlerts: false });
+    expect(channelDbUpdates).toEqual({});
+  });
+
+  test('tapping Text is saved as a choice and logged', () => {
+    process.env[gate] = 'true';
+    const before = { [column]: 'sms', [`${column}_explicit`]: false };
+    const dbUpdates = notificationPrefsDbUpdates({ [key]: 'sms' }, before);
+    expect(dbUpdates).toEqual({ [column]: 'sms', [`${column}_explicit`]: true });
+    const after = preferencePayload({ ...before, ...dbUpdates });
+    expect(after[key]).toBe('sms');
+    expect(preferenceChangeItems({ [key]: 'sms' }, before, after, { scope: 'Account' }))
+      .toEqual([expect.objectContaining({ key, oldValue: 'Text & Email', newValue: 'Text' })]);
   });
 });

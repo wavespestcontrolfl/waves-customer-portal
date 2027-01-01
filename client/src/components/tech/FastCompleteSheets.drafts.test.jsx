@@ -69,7 +69,7 @@ const complete = async () => { fireEvent.click(document.querySelector('.tech-vis
 
 const MOSQUITO = {
   '/mosquito/fast-context': { enabled: true, eligible: true, service: { ...VISIT, serviceKey: 'mosquito_monthly' }, wrapUp: true, typed: false, yardSqft: 6500, products: [
-    { id: 'poly', name: 'Suspend Polyzone', category: 'insecticide' }, { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' }, { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
+    { id: 'poly', name: 'Adjourn SC', category: 'insecticide' }, { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR' }, { id: 'dunk', name: 'Summit Mosquito Dunk Tablets', category: 'mosquito' },
   ] },
 };
 const TERMITE = {

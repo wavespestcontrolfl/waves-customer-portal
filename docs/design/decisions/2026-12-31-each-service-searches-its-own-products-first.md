@@ -4,7 +4,7 @@
 
 | Service | Its products |
 | --- | --- |
-| Mosquito | Those tagged mosquito in Inventory, Suspend Polyzone now among them |
+| Mosquito | Those tagged mosquito in Inventory, Suspend Polyzone and, since 2027-01-01, Adjourn SC among them |
 | Termite treatment, and a WDO inspection that treated | Those tagged termite, without stations and cartridges |
 | Termite stations | The stations, cartridges and HexPro |
 | Before a slab | Taurus SC, Navigator SC, Termidor SC, Bora-Care. Not Crosscheck Plus |

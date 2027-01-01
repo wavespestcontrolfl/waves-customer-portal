@@ -48,7 +48,7 @@ function gasOf(vehicle, now) {
 }
 
 // Technician id -> the gas level of the vehicle their tracker is in, only where there is one.
-async function gasByTechnician(technicianIds, { conn, now }) {
+async function gasByTechnician(technicianIds, { conn = db, now = new Date() } = {}) {
   const vehicles = await trackerVehicles(now);
   if (!vehicles.length || !technicianIds.length) return {};
   const byImei = new Map(vehicles.map((v) => [String(v.imei).trim(), v]));
@@ -189,4 +189,4 @@ async function truckDay({ technicianId = null, day = null, now = new Date(), con
   return { date, trucks: await Promise.all(trucks.map((truck) => truckRow(truck, { conn, date }))), gas, missingGateCodes, water, stock, gearPhotos: gearPhotos(), pickups: waiting, addedStops: added, gasPrices: require('./gas-stations').available() };
 }
 
-module.exports = { truckDay, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };
+module.exports = { truckDay, gasByTechnician, _test: { gasOf, visitsMissingGateCode, resetGas: () => { gasRead = null; } } };

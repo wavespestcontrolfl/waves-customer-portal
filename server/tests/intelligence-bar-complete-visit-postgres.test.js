@@ -192,12 +192,15 @@ postgres('complete_visit on real Postgres', () => {
   test.each([
     ['rodent_trapping', { price: 195 }, { traps: { set: 6, rodent: 'Roof rat' } }, []],
     ['rodent_trapping_followup', {}, { traps: { checked: 2, caught: 1, caught_in: [1], not_reached: [3], rodent: 'Roof rat' } }, []],
-    ['mosquito_monthly', { is_recurring: true }, { tank_gallons: 3 }, [['Suspend Polyzone', 3.3], ['Tekko Pro IGR', 3]]],
+    ['mosquito_monthly', { is_recurring: true }, { tank_gallons: 3 }, [['Adjourn SC', 3.3], ['Tekko Pro IGR', 3]]],
     ['mosquito_monthly', { is_recurring: true }, { products: [{ name: 'dunk', amount: 2, unit: 'each' }] }, [['Summit Mosquito Dunk Tablets', 2]]],
     ['mosquito_one_time', {}, { products: [{ name: 'Suspend Polyzone', amount: 3, unit: 'fl oz' }] }, [['Suspend Polyzone', 3]]],
     ['termite_trenching', { price: 900 }, { products: [{ name: 'Termidor SC' }], termite: { feet: 120, depth_ft: 1, notice_posted: true } }, [['Termidor SC', 38.4]]],
     ['foam_drill', {}, { products: [{ name: 'Termidor Foam', amount: 20, unit: 'oz' }], termite: { notice_posted: true, areas: ['Wall void'] } }, [['Termidor Foam', 20]]],
   ])('%s: completes with its own findings, prints the approved report and texts once', async (key, { price = null, ...visit }, said, used) => {
+    // The office added Adjourn in Inventory, so a new database has none.
+    const adjourn = { name: 'Adjourn SC', active: true };
+    if (!(await mockPg('products_catalog').where(adjourn).first('id'))) await mockPg('products_catalog').insert({ ...adjourn, category: 'insecticide', formulation: 'SC', epa_reg_number: '91234-243' });
     const f = await seed(key, { price, visit: { is_recurring: false, ...visit } });
     const mapped = Boolean(said.traps?.caught_in);
     if (mapped) {

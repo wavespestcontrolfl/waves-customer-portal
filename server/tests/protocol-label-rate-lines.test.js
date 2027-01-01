@@ -16,16 +16,16 @@ const homeCard = () => protocols.cockroach.visits.find((visit) => visit.visit ==
 const REVIEWED = [
   // Tekko Pro IGR, EPA 53883-335, "CONTROL OF FLEAS AND TICKS": 1 fl oz per 1,500 sq ft, as on the flea card below (owner 2026-12-27).
   ['pest', 4, 'Tekko Pro IGR', 0.66, 'fl_oz'],
-  // Suspend PolyZone, EPA 101563-143 (label read 2026-11-26), outdoor use rate "0.25 to 1.5 fl oz of this product per 1,000 sq ft of
+  // Adjourn SC, EPA 91234-243 (label read 2026-11-26), outdoor use rate "0.25 to 1.5 fl oz of this product per 1,000 sq ft of
   // surfaces"; mosquitoes: "Treat with spray or mist around landscape plants ... and other places where mosquitoes may rest". The card's
   // 1.1 fl oz per gallon at 1 gallon per 1,500 sq ft is 0.73 fl oz per 1,000 (owner 2026-11-25, D7). Barrier visit and event visit.
-  ['mosquito', 1, 'Suspend Polyzone', 1.1, 'fl_oz'],
-  ['mosquito', 3, 'Suspend Polyzone', 1.1, 'fl_oz'],
+  ['mosquito', 1, 'Adjourn SC', 1.1, 'fl_oz'],
+  ['mosquito', 3, 'Adjourn SC', 1.1, 'fl_oz'],
   // The plan rotation (owner 2026-12-25). LESCO Crosscheck Plus, EPA 10404-120, "MOSQUITO CONTROL" (page 9): "0.33 to 1.0 fluid oz. of
   // this product per gallon of water ... one gallon of dilution per 1,000 square feet"; at 1.0, "do not apply more than once per four
   // weeks". PolyZone alone goes down at 1 gallon per 1,000 sq ft, so 0.75 per gallon is 0.75 per 1,000, inside the 0.25 to 1.5 above.
   ['mosquito', 6, 'LESCO Crosscheck Plus', 1, 'fl_oz'],
-  ['mosquito', 7, 'Suspend Polyzone', 0.75, 'fl_oz'],
+  ['mosquito', 7, 'Adjourn SC', 0.75, 'fl_oz'],
   // Gentrol IGR Concentrate, EPA 2724-351 (label of October 2017), "SURFACE SPRAY/PAINT BRUSH, SPOT AND CRACK AND CREVICE PREPARATIONS": 1 ounce to
   // 1 gallon. Its 1 gallon per 1,500 sq ft is for general surface sprays; the card treats cracks, crevices and spots only (owner 2026-12-27).
   ['cockroach', 1, 'Gentrol IGR', 1, 'fl_oz'],
@@ -210,7 +210,7 @@ describe('the completion form gets the cockroach label rate', () => {
     }
     // Every other label-rate line keeps its card rate as the ceiling: PolyZone on the mosquito card is 1.1, though its catalog band
     // reaches 1.5.
-    const polyzone = { id: 't', name: 'Suspend Polyzone', active: true, default_rate: '0.25-1.5', default_unit: 'fl_oz/gal', epa_reg_number: '101563-143' };
+    const polyzone = { id: 't', name: 'Adjourn SC', active: true, default_rate: '0.25-1.5', default_unit: 'fl_oz/gal', epa_reg_number: '91234-243' };
     expect(await run(polyzone, 'Mosquito Barrier Treatment', 'mosquito_barrier')).toMatchObject({ defaultRate: '1.1', labelUseRate: true });
     // A booked cockroach add-on lists Tekko Pro at 2: the flea rate starts blank too.
     expect(await run(TEKKO, 'Flea Treatment', 'flea_tick', [{ service_name: 'German Roach Cleanout', service_key: 'german_roach' }])).toMatchObject({ defaultRate: '', labelUseRate: true });

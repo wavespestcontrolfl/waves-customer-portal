@@ -56,13 +56,22 @@ const VISIT_DAY = '2027-03-31';
     db, { id, customer_id: cust, property_id: property, scheduled_date: VISIT_DAY, service_type: 'Monthly Mosquito Control Service' }, { serviceKey: 'mosquito_monthly' },
   )).mix;
 
-  it('reads the mosquito sprays in turn, and any bifenthrin by its ingredient from another service', async () => {
+  it('reads the mosquito sprays, and any bifenthrin by its ingredient from another service', async () => {
     const cust = randomUUID();
     expect(await mixFor(cust)).toBe('start');
     await spray({ cust, day: '2027-03-01', ...POLY });
     expect(await mixFor(cust)).toBe('bifenthrin');
     await spray({ cust, day: '2027-03-10', name: 'Sample generic 7.9 F', ingredient: 'bifenthrin', service: 'Quarterly Pest Control' });
     expect(await mixFor(cust)).toBe('polyzone');
+  });
+
+  it('counts Adjourn as the spray it replaced, and a dust with the same active not at all', async () => {
+    const cust = randomUUID();
+    await spray({ cust, day: '2027-03-20', name: 'Delta Dust', ingredient: 'Deltamethrin 0.05%', service: 'Quarterly Pest Control' });
+    expect(await mixFor(cust)).toBe('start');
+    await spray({ cust, day: '2027-03-20', name: 'Adjourn SC', ingredient: 'Deltamethrin 4.75%' });
+    await spray({ cust, day: '2027-03-25', ...CROSS });
+    expect(await mixFor(cust)).toBe('none');
   });
 
   it('leaves out a retracted row, another product, a later day and this visit’s own record', async () => {
@@ -80,7 +89,7 @@ const VISIT_DAY = '2027-03-31';
     expect(await mixFor(cust, { property: propA })).toBe('start');
     await spray({ cust, day: '2027-03-02', ...POLY });
     expect(await mixFor(cust, { property: propA })).toBe('bifenthrin');
-    await spray({ cust: randomUUID(), property: propA, day: '2027-03-03', ...CROSS });
+    await spray({ cust: randomUUID(), property: propA, day: '2027-03-04', ...CROSS });
     expect(await mixFor(cust, { property: propA })).toBe('polyzone');
   });
 });

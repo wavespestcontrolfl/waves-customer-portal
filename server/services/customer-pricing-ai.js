@@ -634,6 +634,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
   let lookupFootprintUnknown = false;
   let lookupHomeSqFtAdopted = false;
   let lookupStoriesSource = null;
+  let { firstFloor } = { ...propertySeed }; // the county's first floor: the sold estimate's, or the lookup's below; the engine checks it against the home priced
 
   // The gate used to be (!homeSqFt || !lotSqFt), which meant a customer
   // whose row carried both was NEVER looked up — and therefore priced
@@ -698,6 +699,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
       // number the lookup itself said to verify first. Stored profile
       // values still win ahead of the fill either way.
       if (lookupDimensionIsTrustworthy(p, 'homeSqFt')) {
+        firstFloor = p.firstFloor;
         const before = homeSqFt;
         homeSqFt = positiveNumber(homeSqFt, p.homeSqFt, record.squareFootage);
         // An aggregate parcel whose story count is unknown keeps its SUMMED
@@ -1111,9 +1113,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
   // carries provenance without any verify flag, and a non-direct or
   // low-confidence inference must price as 'estimated', not 'lookup'.
   const resolvedStoriesSource = stories
-    ? (storiesFromSeed
-      ? (propertySeed?.storiesSource || 'estimated')
-      : storiesSourceForPricing({ stories, storiesEvidence }))
+    ? (storiesFromSeed ? propertySeed.storiesSource || 'estimated' : storiesSourceForPricing({ stories, storiesEvidence }))
     : 'default';
   const lookupFootprintTrusted = lookupHomeSqFtAdopted && !lookupFootprintUnknown
     && TRUSTED_FOOTPRINT_STORIES_SOURCES.has(resolvedStoriesSource)
@@ -1126,7 +1126,7 @@ async function resolvePropertyContext({ customer, turfProfile, propertyLookup, p
     // a lawn the profile measured as absent.
     lawnSqFt: lawnKnownZero ? 0 : (lawnSqFt || undefined),
     stories: stories || 1,
-    storiesSource: resolvedStoriesSource,
+    storiesSource: resolvedStoriesSource, firstFloor,
     propertyType,
     features,
     pestPhotoFacts,
