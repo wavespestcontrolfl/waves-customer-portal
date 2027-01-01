@@ -87,6 +87,12 @@ it('a quote for the picked service fills in with its own price', async () => {
   expect(searches).toHaveLength(0);
 });
 
+it('of two open quotes, the one for the picked service fills in', async () => {
+  const sent = { ...QUOTE, status: 'sent', bookable: true, sentAt: new Date(Date.now() - 86400000).toISOString() };
+  open({ estimates: [sent, { ...sent, id: 'est-2', lines: [{ ...QUOTE.lines[0], name: ROACH.name, price: 275, cadence: 'one_time' }] }], picked: true });
+  expect(await screen.findByDisplayValue('275')).toBeInTheDocument();
+});
+
 it('booster months are sliders that stay open while months are picked', async () => {
   open({ estimates: [QUOTE] });
   const months = await screen.findByRole('button', { name: 'Booster months' });
