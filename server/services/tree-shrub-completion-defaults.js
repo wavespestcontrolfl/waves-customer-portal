@@ -117,6 +117,13 @@ function treeShrubDueReason(key, history, scheduledDate, propertyId, zone = 'oth
   return null;
 }
 
+// Both plans feed palms 3 times a year (owner 2027-01-01), so the 4-visit plan's winter visit puts none down.
+const WINTER_MONTHS = ['12', '01', '02'];
+function winterPalmHold(key, scheduled) {
+  if (!['f8012', 'f0016'].includes(key) || scheduled.recurring_pattern !== 'quarterly') return null;
+  return WINTER_MONTHS.includes(etCalendarDayOf(scheduled.scheduled_date).slice(5, 7)) ? 'No palm food at the winter visit on the 4-visit plan.' : null;
+}
+
 // The customer's recorded applications, in the shape treeShrubDueReason reads. Uses the existing closeout ledger. A
 // missing table/read is an unavailable history, never proof that the property has had no applications.
 // `excludeRecordId` leaves out the closeout being judged (it is already in the ledger when the check runs after the save).
@@ -168,7 +175,7 @@ async function filterTreeShrubDefaults({ db, scheduled, entries: listed, bedBarr
   const allowed = [], holds = [];
   for (const entry of entries) {
     if (!['snapshot', 'f8012', 'f0016', 'f13013'].includes(entry.treeShrubKey)) continue;
-    const reason = treeShrubDueReason(entry.treeShrubKey, normalized, scheduled.scheduled_date, scheduled.property_id, zone);
+    const reason = treeShrubDueReason(entry.treeShrubKey, normalized, scheduled.scheduled_date, scheduled.property_id, zone) || winterPalmHold(entry.treeShrubKey, scheduled);
     if (reason) holds.push({ name: entry.name, reason });
     else allowed.push(entry);
   }
