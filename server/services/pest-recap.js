@@ -42,6 +42,7 @@ const { isValidRateUnit } = require('./inventory-units');
 const { completionSuppliesOwedMarker } = require('./supplies-consumption');
 const { promoteStagedServicePhotos } = require('./service-photos');
 const { etDateString, addETDays, dateOnlyString } = require('../utils/datetime-et');
+const { readsTogether } = require('./reads-together');
 
 const PEST_CONTROL_CATEGORY = 'pest_control';
 
@@ -482,25 +483,8 @@ function onSiteAtField(svc) {
   return value ? { onSiteAt: value } : {};
 }
 
-async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false } = {}) {
-  const { ok, reason, svc, profile, eligible } = await resolveEligibility(serviceId, knex);
-  if (!ok) return { ok: false, reason };
-
-  // Started first so the aggregate overlaps the reads below.
-  const commonProductsLoad = includeCommonProducts ? loadCommonProducts(svc, knex) : null;
-
-  const timeline = await knex('job_status_history')
-    .where({ job_id: serviceId })
-    .orderBy('transitioned_at', 'asc')
-    .select('from_status', 'to_status', 'transitioned_at')
-    .catch(() => []);
-
-  let catalogLoadFailed = false;
-  const products = await loadRecapCatalogProducts(knex).catch(() => {
-    catalogLoadFailed = true;
-    return [];
-  });
-
+// What is already recorded on the visit: `{ existingRecord, existingRecordLoadFailed, existingProducts, productsLoadFailed }`.
+async function loadRecorded(serviceId, knex) {
   // A FAILED lookup is not "no record" (codex P1 r15): reporting null on
   // a transient error would let the modal treat a real completed visit as
   // fresh and submit an authoritative empty set that erases and retracts
@@ -546,19 +530,47 @@ async function buildRecapContext(serviceId, knex = db, { includeCommonProducts =
   }
 
   if (existingProducts.length) await attachLedgerFacts(existingRecord.id, existingProducts, knex);
+  return { existingRecord, existingRecordLoadFailed, existingProducts, productsLoadFailed };
+}
+
+async function buildRecapContext(serviceId, knex = db, { includeCommonProducts = false } = {}) {
+  const { ok, reason, svc, profile, eligible } = await resolveEligibility(serviceId, knex);
+  if (!ok) return { ok: false, reason };
+
+  // Started first so the aggregate overlaps the reads below.
+  const commonProductsLoad = includeCommonProducts ? loadCommonProducts(svc, knex) : null;
+
+  // These do not need each other. Each that may fail says so itself.
+  let catalogLoadFailed = false;
+  const [timeline, products, recorded, sheet, materials] = await readsTogether(knex, [
+    () => knex('job_status_history')
+      .where({ job_id: serviceId })
+      .orderBy('transitioned_at', 'asc')
+      .select('from_status', 'to_status', 'transitioned_at')
+      .catch(() => []),
+    () => loadRecapCatalogProducts(knex).catch(() => {
+      catalogLoadFailed = true;
+      return [];
+    }),
+    () => loadRecorded(serviceId, knex),
+    // The record the Fast Complete sheet reads from the note (null for both:
+    // none). The recap's own `eligible` stays pest control only.
+    () => sheetRecordFor(profile, svc, knex),
+    // The supplies the visit can count; they are optional, so a failed read leaves them out.
+    () => require('./visit-stock-usage').sheetMaterials(knex, profile).catch(() => []),
+  ]);
+  const { existingRecord, existingRecordLoadFailed, existingProducts, productsLoadFailed } = recorded;
+  const { lane, typedType, boraCareField, hasSheetRecord } = sheet;
 
   // null when the caller did not ask for the list.
   const commonProducts = await commonProductsLoad;
 
-  // The record the Fast Complete sheet reads from the note (null for both:
-  // none). The recap's own `eligible` stays pest control only.
-  const { lane, typedType, boraCareField, hasSheetRecord } = await sheetRecordFor(profile, svc, knex);
-  const traceOnReport = hasSheetRecord ? await visitTraceOnReport(svc, profile, lane, knex) : undefined;
-  const dosageHints = includeCommonProducts
-    ? await require('./closeout-dosage-hints').loadCloseoutDosageHints(knex, svc, { profile, catalog: products })
-    : null;
-  // The supplies the visit can count; they are optional, so a failed read leaves them out.
-  const materials = await require('./visit-stock-usage').sheetMaterials(knex, profile).catch(() => []);
+  const [traceOnReport, dosageHints] = await readsTogether(knex, [
+    () => (hasSheetRecord ? visitTraceOnReport(svc, profile, lane, knex) : undefined),
+    () => (includeCommonProducts
+      ? require('./closeout-dosage-hints').loadCloseoutDosageHints(knex, svc, { profile, catalog: products })
+      : null),
+  ]);
 
   return {
     ok: true,

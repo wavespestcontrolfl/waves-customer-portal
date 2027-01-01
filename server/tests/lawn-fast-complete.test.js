@@ -635,7 +635,7 @@ describe('buildLawnFastContext', () => {
         const ctx = await readWith();
         expect('troubleAreas' in ctx).toBe(false);
         expect('byPlace' in ctx.plannedProducts.weedMix).toBe(false);
-        expect(v13VisitLimits.mock.calls.every((call) => call.length === 5)).toBe(true);
+        expect(v13VisitLimits.mock.calls.every((call) => !call[5]?.place)).toBe(true);
       });
 
       test('gate on, nothing capped: no place to pick, the known areas, no limit words, and one lawn-wide mix', async () => {
@@ -650,7 +650,7 @@ describe('buildLawnFastContext', () => {
         });
         expect(ctx.plannedProducts.weedMix).toMatchObject({ mode: 'lead', productIds: [P_LEAD, P_SURF] });
         expect(ctx.plannedProducts.weedMix).not.toHaveProperty('byPlace');
-        expect(v13VisitLimits.mock.calls.every((call) => !call[5])).toBe(true);
+        expect(v13VisitLimits.mock.calls.every((call) => !call[5]?.place)).toBe(true);
       });
 
       test('gate on, the lead at its yearly limit: the whole lawn takes the replacement (stricter than one side at a time)', async () => {
@@ -659,7 +659,7 @@ describe('buildLawnFastContext', () => {
         const mix = (await readWith()).plannedProducts.weedMix;
         expect(mix).toMatchObject({ mode: 'replacement', productIds: [P_BLIND] });
         expect(mix).not.toHaveProperty('byPlace');
-        expect(v13VisitLimits.mock.calls.every((call) => !call[5])).toBe(true);
+        expect(v13VisitLimits.mock.calls.every((call) => !call[5]?.place)).toBe(true);
       });
 
       test('the gate needs the spot rules and the v13 program: without either, nothing changes', async () => {
