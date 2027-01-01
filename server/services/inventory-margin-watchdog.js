@@ -56,7 +56,7 @@ const WATCHED_SERVICES = Object.freeze([
     engineServiceKey: 'mosquito',
     inventoryServiceKey: 'mosquito',
     serviceTypesOverride: ['Mosquito Treatment - Monthly Plan'],
-    productsPerType: 3, // PolyZone, Crosscheck Plus and Tekko Pro share the one list
+    productsPerType: 3, // Adjourn, Crosscheck Plus and Tekko Pro share the one list
     label: 'Mosquito Control (12x)',
     engineServices: { mosquito: { tier: 'monthly12' } },
     visitsPerYear: 12,

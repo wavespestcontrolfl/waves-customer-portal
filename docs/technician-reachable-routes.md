@@ -584,6 +584,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | GET | `/api/tech/timetracking/weekly` | tech-timetracking |
 | GET | `/api/tech/truck-check` | tech-truck-check |
 | POST | `/api/tech/truck-check` | tech-truck-check |
+| GET | `/api/tech/truck-check/insurance` | tech-truck-check |
 | POST | `/api/tech/truck-check/photos` | tech-truck-check |
 | GET | `/api/tech/truck-day` | tech-truck-day |
 | POST | `/api/tech/truck-day/count` | tech-truck-day |
@@ -591,6 +592,7 @@ Allow-list buckets: session, own-visits, reports-read, estimates, own-time, own-
 | POST | `/api/tech/truck-day/picked-up` | tech-truck-day |
 | GET | `/api/tech/truck-day/ready` | tech-truck-day |
 | POST | `/api/tech/truck-day/stops` | tech-truck-day |
+| POST | `/api/tech/truck-day/stops/preview` | tech-truck-day |
 | POST | `/api/tech/truck-photo-check` | tech-truck-photo-check |
 | POST | `/api/tech/truck-photo-check/:checkId/disagree` | tech-truck-photo-check |
 | POST | `/api/tech/truck-photo-check/:checkId/retake` | tech-truck-photo-check |

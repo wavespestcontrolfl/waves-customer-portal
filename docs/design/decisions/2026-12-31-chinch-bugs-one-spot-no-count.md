@@ -6,6 +6,8 @@
 
 **Reasoning:** Clemson says the damage shows first in full sun close to hard surfaces. The University of Florida says dry lawn edges and full sun, and to look where brown grass meets green. Both describe water held in a can, and Florida says to check at least 4 places. The owner chose the faster way. Products, rates, yearly limits and the recheck at 5 and 12 days do not change.
 
-**Not changed:** the customer tip about checking with a coffee can, which is for homeowners. Customer pages that say chinch bugs are "counted" wait for the owner's wording.
+**Not changed:** the customer tip about checking with a coffee can, which is for homeowners.
+
+**Customer wording (owner yes, 2027-01-01):** customer pages say live chinch bugs are "seen", not "counted", and a quick look for live bugs replaces the float test.
 
 **Revisit if:** rechecks or callbacks show chinch bugs missed at the first visit.

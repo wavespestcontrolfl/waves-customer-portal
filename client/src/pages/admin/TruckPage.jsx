@@ -12,6 +12,7 @@ import useIsMobile from '../../hooks/useIsMobile';
 import { getAdminUser } from '../../lib/adminAuth';
 import { etDateString } from '../../lib/timezone';
 import TruckCheck from './truck/TruckCheck';
+import InsuranceCard from './truck/InsuranceCard';
 import TruckPhotos from './truck/TruckPhotos';
 import { TruckFirst, TruckList, TruckNeeds, truckName } from './truck/TruckViews';
 import useTruckDay from './truck/useTruckDay';
@@ -76,8 +77,8 @@ export default function TruckPage({ renderHubHeader, onPickedUp }) {
   const isAdmin = role === 'admin';
   const wide = !useIsMobile(1024);
   const [params, setParams] = useSearchParams();
-  const { rows, day, later, gasPrices, pickDay, error, reload, recheck } = useTruckDay();
-  const plan = { date: day, gasPrices, onChange: reload, onPickedUp: () => Promise.all([reload(), onPickedUp?.()]) };
+  const { rows, day, later, gasPrices, read, pickDay, error, reload, recheck } = useTruckDay();
+  const plan = { date: day, gasPrices, read, onChange: reload, onPickedUp: () => Promise.all([reload(), onPickedUp?.()]) };
   const change = (changes) => setParams((had) => withParams(had, changes), { replace: true });
   const [saved, setSaved] = useState('');
   const openCheck = (check) => { setSaved(''); change({ check }); };
@@ -86,7 +87,7 @@ export default function TruckPage({ renderHubHeader, onPickedUp }) {
 
   return (
     <UiSurface density="comfortable" className="min-h-full text-14 text-zinc-900 pb-36 md:pb-6">
-      {renderHubHeader({ actions: [{ label: 'Check', onClick: () => openCheck('1') }, { label: 'Photos', onClick: () => openCheck('photos') }] })}
+      {renderHubHeader({ actions: [{ label: 'Check', onClick: () => openCheck('1') }, { label: 'Photos', onClick: () => openCheck('photos') }, { label: 'Insurance', onClick: () => openCheck('insurance') }] })}
       <StockOrdersProvider isAdmin={isAdmin} onStale={recheck}>
         {day && <MobileDayStrip date={day} min={etDateString()} onSelect={pickDay} />}
         {saved && <ActionFeedback className="mb-4">{saved}</ActionFeedback>}
@@ -98,6 +99,7 @@ export default function TruckPage({ renderHubHeader, onPickedUp }) {
       {/* A link can open it too: the reminder that a check is due, and old links to its former page. */}
       {params.get('check') === '1' && <TruckCheck isAdmin={isAdmin} onClose={closeCheck} onSaved={() => savedCheck('Truck check saved.')} />}
       {params.get('check') === 'photos' && <TruckPhotos onClose={closeCheck} onSaved={() => savedCheck('Truck photos saved.')} />}
+      {params.get('check') === 'insurance' && <InsuranceCard onClose={closeCheck} />}
     </UiSurface>
   );
 }

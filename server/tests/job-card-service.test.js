@@ -2943,8 +2943,8 @@ describe('follow-up PR: add-on lines + tank-search spray check', () => {
 
   // Owner 2026-11-26: a volume stated over another area is normalized before the rig comparison.
   test('a line stating 1 gallon per 1,500 sq ft (the mosquito barrier card): a rig at 1 gal per 1,000 sq ft is compared to it', async () => {
-    const protocols = { pest: { visits: [{ visit: 1, month: 'Any', primary: 'Barrier: Suspend Polyzone 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft' }] } };
-    const polyzone = { id: 'pz', name: 'Suspend Polyzone', default_rate: '0.5-1.1', default_unit: 'fl_oz/gal', label_verified_at: '2026-07-12' };
+    const protocols = { pest: { visits: [{ visit: 1, month: 'Any', primary: 'Barrier: Adjourn SC 1.1 fl oz per gallon, 1 gallon per 1,500 sq ft, with the mist blower from the ground up to 10 ft' }] } };
+    const polyzone = { id: 'pz', name: 'Adjourn SC', default_rate: '0.5-1.1', default_unit: 'fl_oz/gal', label_verified_at: '2026-07-12' };
     const rig = { id: 'cal-1', equipment_system_id: 'sys-1', system_type: 'backpack', system_name: 'Mist blower', carrier_gal_per_1000: 1, calibration_status: 'field_verified', tank_capacity_gal: '4.00' };
     const rows = { scheduled_services: [{ customer_id: 'c1', scheduled_date: '2026-12-09', service_type: 'Quarterly Pest Control', service_category: 'pest_control', service_key: 'pest_general_quarterly' }], products_catalog: [polyzone], equipment_calibrations: [rig], equipment_systems: [{ id: 'sys-1', name: 'Mist blower', system_type: 'backpack', tank_capacity_gal: '4.00' }], product_aliases: [], scheduled_service_addons: [] };
     const dbh = (t) => {
@@ -3805,7 +3805,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
           secondary: '',
           notes: '',
           mixRates: [
-            { product: 'Suspend Polyzone', where: 'Shaded foliage', perGallon: { amount: 1.1, unit: 'fl oz' }, sprayers: ['flowzone_4_gal'], epa: '101563-143' },
+            { product: 'Adjourn SC', where: 'Shaded foliage', perGallon: { amount: 1.1, unit: 'fl oz' }, sprayers: ['flowzone_4_gal'], epa: '91234-243' },
             { product: 'Tekko Pro IGR', where: 'Same tank', perGallon: { amount: 1, unit: 'fl oz' }, sprayers: ['flowzone_4_gal'], epa: '53883-335' },
             { product: 'Demand CS', where: 'Over ceiling', perGallon: { amount: 1.5, unit: 'fl oz' }, sprayers: ['bg_1_gal'] },
             { product: 'Duplicate Item', where: 'Ambiguous', perGallon: { amount: 1, unit: 'fl oz' }, sprayers: ['bg_1_gal'] },
@@ -3826,7 +3826,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       },
     };
     const catalog = [
-      { id: 'cat-poly', name: 'Suspend PolyZone', label_verified_at: null, epa_reg_number: '101563-143' },
+      { id: 'cat-poly', name: 'Adjourn SC', label_verified_at: null, epa_reg_number: '91234-243' },
       { id: 'cat-tekko', name: 'Tekko Pro IGR', label_verified_at: '2026-08-01T00:00:00Z', default_rate: '1', default_unit: 'fl_oz/gal', epa_reg_number: '53883-335' },
       { id: 'cat-tekko-other', name: 'Tekko Pro IGR', label_verified_at: null, epa_reg_number: '99999-1' },
       { id: 'cat-demand', name: 'Demand CS', label_verified_at: '2026-08-01T00:00:00Z', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
@@ -3843,7 +3843,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       dbh: () => ({}),
     });
     expect(out.procedure.mixRates).toEqual([
-      expect.objectContaining({ product: 'Suspend Polyzone', productId: 'cat-poly', labelWarning: 'Label rate not yet verified' }),
+      expect.objectContaining({ product: 'Adjourn SC', productId: 'cat-poly', labelWarning: 'Label rate not yet verified' }),
       expect.objectContaining({ product: 'Tekko Pro IGR', productId: 'cat-tekko' }),
       expect.objectContaining({ product: 'Demand CS', productId: 'cat-demand', labelWarning: 'Protocol dilution exceeds verified catalog label rate — confirm label before mixing.' }),
       expect.objectContaining({ product: 'Duplicate Item', productId: null }),
@@ -3903,7 +3903,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     // Database-precision 0.667 gal/1,000 matches 1 gal per 1,500 sq ft cleanly when FlowZone is compatible.
     const matchedFlowZone = {
       mixRates: [{
-        product: 'Suspend Polyzone',
+        product: 'Adjourn SC',
         sprayers: ['flowzone_4_gal'],
         perGallon: { amount: 1.1, unit: 'fl oz' },
         sprayVolume: '1 gal per 1,500 sq ft',
@@ -3920,7 +3920,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
     // Assigned truck rig skips FlowZone-only mosquito dosage check without falsely prohibiting Termidor 100-gal tank rows.
     const truckMismatch = {
       mixRates: [{
-        product: 'Suspend Polyzone',
+        product: 'Adjourn SC',
         sprayers: ['flowzone_4_gal'],
         perGallon: { amount: 1.1, unit: 'fl oz' },
         sprayVolume: '1 gal per 1,500 sq ft',
@@ -4740,7 +4740,7 @@ describe('rodent trap work: steps only, with the safety rules', () => {
       deps: { getRecentCalls: async () => [], getHourly: async () => readinessHourly },
       now: new Date('2028-03-10T15:00:00Z'),
     });
-    expect(JSON.stringify(mosquitoTurnCard.protocol.procedure)).toContain('Suspend PolyZone 0.75 fl oz per gallon');
+    expect(JSON.stringify(mosquitoTurnCard.protocol.procedure)).toContain('Adjourn SC 0.75 fl oz per gallon');
     expect(mosquitoTurnCard.protocol.procedure.safety[0]).toBe('Bifenthrin went down here on Feb 29, so none before Mar 28.');
 
     // Per-service results also suppress the generic ratePerGallon and emit the label tank-table note when a 100-gal override fires.

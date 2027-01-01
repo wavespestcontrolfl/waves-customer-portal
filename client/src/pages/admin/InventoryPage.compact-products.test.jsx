@@ -225,8 +225,8 @@ describe('Inventory compact layout and products controls', () => {
       : original(url, opts));
     mount('tab=products', 'admin');
     const low = await screen.findByRole('button', { name: /Low Stock 2/ });
-    // Missing Documents sits between them (owner 2026-12-27, shown the screen).
-    const queues = low.nextElementSibling.nextElementSibling;
+    // Missing Documents (owner 2026-12-27, shown the screen) and Generics (owner 2027-01-01) sit between them.
+    const queues = low.nextElementSibling.nextElementSibling.nextElementSibling;
     expect(queues).toHaveAccessibleName('0 Pending Approvals');
     expect(queues.nextElementSibling).toHaveAccessibleName('0 Order');
   });
