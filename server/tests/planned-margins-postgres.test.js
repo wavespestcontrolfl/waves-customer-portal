@@ -117,6 +117,20 @@ postgres('planned margins (live Postgres)', () => {
     expect(both.months).toEqual(sample.months);
   });
 
+  it('prices lawns of one size once, however many visits they had', async () => {
+    const LAWN = 'Monthly Lawn Care Service';
+    for (let i = 0; i < 4; i += 1) await visits(1, 69, LAWN);
+    await trx('scheduled_services').where({ service_type: LAWN }).update({ recurring_pattern: 'monthly' });
+    const customers = [...new Set(await trx('job_costs').pluck('customer_id'))];
+    await trx('customer_turf_profiles').insert(customers.map((customer_id) => ({ customer_id, lawn_sqft: 6123, active: true, grass_type: 'st_augustine' })));
+    const priced = jest.spyOn(require('../services/pricing-engine'), 'generateEstimate');
+    const { made } = await row('lawn_12');
+    const ownSize = priced.mock.calls.filter(([{ lawnSqFt }]) => lawnSqFt === 6123);
+    priced.mockRestore();
+    expect(made).toMatchObject({ visits: 4, noGoal: 0 });
+    expect(ownSize).toHaveLength(1);
+  });
+
   it('takes the spot spray of a nine-visit lawn from the calendar, not from its round', async () => {
     const LAWN = 'Every 6 Weeks Lawn Care Service';
     await visits(1, 69, LAWN);

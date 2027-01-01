@@ -20,6 +20,7 @@ const { LAWN_ROUNDS_9, ROUNDS_PER_YEAR, roundStart } = require('./lawn-rounds');
 const { PLANNED_DRIVE_MINUTES, lawnSteps, pricedLawnProgram, quotedProducts } = require('./planned-costs');
 const { costLineWithBlockWeight, usageOncePerPackage } = require('./product-costing');
 const { readUsageRows } = require('./tech-scorecard-siteone-use');
+const { mapInTurns } = require('../utils/yield-to-loop');
 
 // The home every row is for (owner 2026-12-30). It has no trees or palms: how many a usual home has is not on file.
 const HOME = Object.freeze({ home: 2150, lot: 12000, lawn: 8545, beds: 1400 });
@@ -266,10 +267,13 @@ const partsOf = ({ visits, returns, unbilled, noProducts, noTime, estimatedTime,
   { visits, returns, unbilled, noProducts, noTime, estimatedTime, feesUnknown, billed, products, other, fees, onJobMinutes, driveMinutes, buyer: { labor, drive, returns: returnsCost, kept } });
 
 /** The goal of a lawn plan over the lawns it was done on: each visit's price, minutes and products at its own size, in its own month. Null with none.
- * The spot spray goes by the calendar, the whole-lawn products by the step the visit was finished on. */
-function ownLawnsGoal(service, steps, { rate, spots }) {
+ * The spot spray goes by the calendar, the whole-lawn products by the step the visit was finished on.
+ * Each size is priced once, and other requests get their turn in between. */
+async function ownLawnsGoal(service, steps, { rate, spots }) {
+  const sizes = [...new Set(steps.map(({ lawn_sqft: lawn }) => lawn))];
+  const prices = new Map(await mapInTurns(sizes, (lawn) => [lawn, quoted(service, lawn).price]));
   const visits = steps.map(({ lawn_sqft: lawn, cents, ...visit }) => ({
-    price: quoted(service, lawn).price, minutes: minutesOf(visit, lawn), spot: spots.get(visit.calendarMonth), cents,
+    price: prices.get(lawn), minutes: minutesOf(visit, lawn), spot: spots.get(visit.calendarMonth), cents,
   })).filter(({ price, minutes, spot, cents }) => price > 0 && minutes != null && spot != null && cents != null);
   if (!visits.length) return null;
   const each = (valueOf) => sum(visits, valueOf) / visits.length;
@@ -283,12 +287,12 @@ async function besideMade(db, planned, byName) {
   const yearly = new Map(planned.filter(({ key }) => plans.has(key)).flatMap(({ key, booked }) => ownOf(booked).flatMap(({ visitIds }) => visitIds).map((id) => [id, plans.get(key).lawnFreq])));
   const program = planned.find(({ forOwnLawns }) => forOwnLawns)?.forOwnLawns.program;
   const steps = program ? await lawnSteps(db, [...yearly.keys()], yearly, program) : [];
-  return planned.map(({ booked, forOwnLawns, ...row }) => {
+  return mapInTurns(planned, async ({ booked, forOwnLawns, ...row }) => {
     const own = ownOf(booked);
     const made = madeOf(own.map(partsOf).reduce((one, two) => (one ? added(one, two) : two), null));
     const ids = new Set(own.flatMap(({ visitIds }) => visitIds));
     if (!made || !forOwnLawns) return { ...row, made };
-    const goal = ownLawnsGoal(plans.get(row.key), steps.filter(({ id }) => ids.has(id)), forOwnLawns);
+    const goal = await ownLawnsGoal(plans.get(row.key), steps.filter(({ id }) => ids.has(id)), forOwnLawns);
     return { ...row, should: goal?.should || row.should, made: { ...made, noGoal: made.visits - (goal?.lawns || 0) } };
   });
 }
