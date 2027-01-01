@@ -1064,12 +1064,12 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await bells(3);
     expect(await told(/billed a prepaid year of Quarterly Pest Control \(\$400\.00\)/)).toBe(true);
     expect(await told(/recorded a prepaid year of Quarterly Pest Control \(\$400\.00\)/)).toBe(true);
-    // Saved, and the step after it failed: the admins are told all the same.
+    // Saved, and the step after it failed: it is said to be saved, and the admins are told all the same.
     const cash = await household();
     mockAuditFails = true;
     const failed = await call('POST', `/customers/${cash}/annual-prepay`, { ...YEAR, method: 'cash' });
     mockAuditFails = false;
-    expect([failed.status, (await termsOf(cash)).length]).toEqual([500, 1]);
+    expect([failed, (await termsOf(cash)).length]).toEqual([{ status: 201, body: expect.objectContaining({ success: true, sendNext: false }) }, 1]);
     expect((await bells(4)).filter((title) => /annual prepay/.test(title))).toHaveLength(3);
     // A second year over the same dates.
     for (const [path, more] of PREPAYS) expect((await call('POST', `/customers/${paid}/${path}`, { ...YEAR, ...more, termStart: etDateString(), allowOverlap: true })).status).toBe(409);
@@ -1103,14 +1103,23 @@ postgres('the Invoices page of a technician who handles billing', () => {
     // A year that names no service would skip the check against the years they have, and take one over.
     for (const coverageServiceType of [undefined, '  ']) expect((await mark({ coverageServiceType, coverageVisitCount: undefined })).body.error).toMatch(/Choose the service/);
     // Money already on the bill would start the year at once.
-    for (const fields of [{ status: 'paid', paid_at: new Date() }, { status: 'prepaid' }, { paid_at: new Date() }, { credit_applied: 100 }, { status: 'processing' }]) {
+    for (const fields of [{ status: 'paid', paid_at: new Date() }, { status: 'prepaid' }, { paid_at: new Date() }, { payment_recorded_at: new Date() }, { credit_applied: 100 }, { status: 'processing' }]) {
       await db('invoices').where({ id: mine.id }).update(fields);
       expect((await mark()).body.error).toMatch(/has a payment on it/);
-      await db('invoices').where({ id: mine.id }).update({ status: 'sent', paid_at: null, credit_applied: 0 });
+      await db('invoices').where({ id: mine.id }).update({ status: 'sent', paid_at: null, payment_recorded_at: null, credit_applied: 0 });
     }
-    const [disputed] = await db('payments').insert({ customer_id: customerId, amount: 400, status: 'disputed', payment_date: days(0), metadata: { invoice_id: mine.id } }).returning('id');
-    expect((await mark()).body.error).toMatch(/has a payment on it/);
-    await db('payments').where({ id: disputed.id }).del();
+    for (const status of ['paid', 'processing', 'disputed']) {
+      const [payment] = await db('payments').insert({ customer_id: customerId, amount: 400, status, payment_date: days(0), metadata: { invoice_id: mine.id } }).returning('id');
+      expect((await mark()).body.error).toMatch(/has a payment on it/);
+      await db('payments').where({ id: payment.id }).del();
+    }
+    // A card payment open, or a charge nobody knows the end of.
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: 'pi_synthetic' });
+    expect((await mark()).body.error).toMatch(/card payment open/);
+    await db('invoices').where({ id: mine.id }).update({ stripe_payment_intent_id: null });
+    const charges = jest.spyOn(require('../services/stripe'), 'assertNoInvoiceChargeReconciliationPending').mockRejectedValueOnce(Object.assign(new Error('x'), { code: 'STRIPE_AMBIGUOUS_OUTCOME' }));
+    expect((await mark()).body.error).toMatch(/card payment open/);
+    charges.mockRestore();
     // Somebody else pays for the customer, though this bill's own visit is theirs to pay.
     const [payer] = await db('payers').insert({ display_name: 'Synthetic Property Management' }).returning('id');
     const [visit] = await db('scheduled_services').where({ customer_id: customerId }).select('id');
@@ -1131,7 +1140,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify(mine.line_items) });
     // A year that only the year itself ties to this bill.
     const [loose] = await db('annual_prepay_terms').insert({ customer_id: customerId, prepay_invoice_id: mine.id, plan_label: 'Synthetic', term_start: '2001-01-01', term_end: '2002-01-01', prepay_amount: 400, status: 'payment_pending' }).returning('id');
-    expect((await mark()).body.error).toMatch(/already a prepaid year/);
+    expect((await mark()).body.error).toMatch(/already has a prepaid year/);
     await db('annual_prepay_terms').where({ id: loose.id }).del();
     // A plan no longer sold that they never had, and a station setup still to bill.
     expect((await mark({ coverageServiceType: 'Lawn Care', planLabel: 'Lawn Care', coverageVisitCount: 4 })).body.error).toMatch(/retired for new sales/);
@@ -1155,7 +1164,7 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(await mark({ monthlyRate: 1 })).toEqual({ status: 200, body: { ok: true } });
     expect(await termsOf(customerId)).toEqual([expect.objectContaining({ prepay_amount: '400.00', monthly_rate: null, status: 'payment_pending' })]);
     expect((await call('GET', `/invoices/${mine.id}?full=1`)).body.annual_prepay).toMatchObject({ coverageServiceType: 'Quarterly Pest Control', coverageVisitCount: 4, termStart: expect.stringMatching(new RegExp(`^${etDateString()}`)) });
-    expect((await mark()).body.error).toMatch(/already a prepaid year/);
+    expect((await mark()).body.error).toMatch(/already has a prepaid year/);
 
     await giveAway(mine);
     expect((await unmark()).status).toBe(404);
@@ -1173,6 +1182,15 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect((await whileSaved(unmark)).status).toBe(409);
     // Not the year, or the customer, the box showed.
     for (const body of [{ customerId: randomUUID() }, { customerId: undefined }, { termStart: days(1) }, { termStart: undefined }]) expect((await unmark(mine.id, body)).body.error).toMatch(/prepaid year changed/);
+    // A yearly plan's own bill, and one the office put on a payment plan.
+    for (const field of [{ annual_plan_version: 1 }, { renewed_from_term_id: (await termsOf(customerId))[0].id }]) {
+      await db('annual_prepay_terms').where({ customer_id: customerId }).update(field);
+      expect((await unmark()).body.error).toMatch(/yearly plan/);
+      await db('annual_prepay_terms').where({ customer_id: customerId }).update({ annual_plan_version: null, renewed_from_term_id: null });
+    }
+    const [later] = await db('payment_plans').insert({ invoice_id: mine.id, customer_id: customerId, total_balance: 400, payment_amount: 200, payment_frequency: 'monthly', plan_start_date: days(0), next_payment_date: days(7), status: 'active' }).returning('id');
+    expect((await unmark()).body.error).toMatch(/on a payment plan/);
+    await db('payment_plans').where({ id: later.id }).del();
     // Billed as a year, or with a deposit on it: undoing would leave a bill for nothing, or money with no year.
     for (const [line, why] of [[{ category: 'Annual prepay' }, /Void it instead/], [{ category: 'deposit_credit', amount: -1 }, /deposit on it/]]) {
       await db('invoices').where({ id: mine.id }).update({ line_items: JSON.stringify([{ ...LINE, ...line }]) });
@@ -1183,9 +1201,10 @@ postgres('the Invoices page of a technician who handles billing', () => {
     expect(await unmark()).toEqual({ status: 200, body: { ok: true } });
     expect(await termId()).toBeNull();
     expect((await unmark()).body.error).toMatch(/not a prepaid year any more/);
-    // One undone may be made again.
-    expect([(await mark()).status, (await unmark()).status]).toEqual([200, 200]);
-    expect(await bells(4)).toHaveLength(4);
+    // One undone is made again by the office.
+    expect((await mark()).body.error).toMatch(/already has a prepaid year/);
+    await db('annual_prepay_terms').where({ customer_id: customerId }).del();
+    expect(await bells(2)).toHaveLength(2);
     expect(await told(/marked a prepaid year \(\$400\.00\)/)).toBe(true);
     expect(await told(/removed the prepaid year/)).toBe(true);
 

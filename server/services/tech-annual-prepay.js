@@ -7,8 +7,8 @@
 const db = require('../models/db');
 const { billingTech, money } = require('./tech-billing');
 const { lockedInvoiceCheck, linesOf, namesEstimate, ring, ESTIMATE_NOTE } = require('./tech-invoices');
-const { homesVisited } = require('./customers/tech-customer-home');
-const { unsettledDispute } = require('./invoice-manual-payment');
+const { accountProvesSinglePremises } = require('./reservice-property-scope');
+const { paymentRowOnInvoice } = require('./invoice-manual-payment');
 const { resolveForInvoice } = require('./payer');
 const { isInvoiceCollectibleStatus, invoiceAmountDue, invoiceDepositCreditCents } = require('./invoice-helpers');
 const { visitBusy } = require('./technician-visit-scope');
@@ -36,12 +36,15 @@ const officeAmount = ({ code, ...answer }) => (code === 'RENEWAL_AMOUNT_NOTICED'
 
 // The year covers the whole account. So nobody else may pay for the customer or for any visit still to come, and the account must
 // provably be one home: a second one can be known only from a visit or an estimate. The visits are held, so neither changes first.
-async function wholeAccountTheirs(trx, req, customerId) {
+async function wholeAccountTheirs(trx, customerId) {
   const { payerId } = await resolveForInvoice({ database: trx, customerId, throwOnError: true });
   const payers = await trx('scheduled_services').where({ customer_id: customerId }).whereNotIn('status', TERMINAL_STATUSES).forUpdate().noWait().pluck('payer_id').catch(visitBusy);
   if ([payerId, ...payers].some(Boolean)) throw refused('Someone else pays for this customer. Ask the office.');
-  const { single } = await homesVisited(req, customerId, trx, { lock: true });
-  if (!single) throw refused('This customer may have more than one home. Ask the office.');
+  if (!await accountProvesSinglePremises(trx, customerId)) throw refused('This customer may have more than one home. Ask the office.');
+}
+
+async function refusePlanned(trx, { id }) {
+  if (await trx('payment_plans').where({ invoice_id: id, status: 'active' }).first('id')) throw refused('This invoice is on a payment plan. Ask the office.');
 }
 
 // Undoing a year changes what the whole account owes, as making one does. One billed as a year has nothing else to ask for, so it
@@ -49,11 +52,13 @@ async function wholeAccountTheirs(trx, req, customerId) {
 async function refuseUnmark(trx, invoice, req) {
   const { annual_prepay_term_id: marked, customer_id: customerId } = invoice;
   if (!marked) throw refused('This invoice is not a prepaid year any more. Open it again.');
-  const term = await trx('annual_prepay_terms').where({ id: marked }).first('term_start');
+  const term = await trx('annual_prepay_terms').where({ id: marked }).first('term_start', 'renewed_from_term_id', 'annual_plan_version');
   if (req.body.customerId !== customerId || req.body.termStart !== dateOnlyString(term?.term_start)) throw refused('This prepaid year changed. Open the invoice again.');
+  if (term.renewed_from_term_id || term.annual_plan_version) throw refused('This is the customer\'s yearly plan, not a bill made a prepaid year. Ask the office.');
   if (linesOf(invoice.line_items).some(({ category }) => category === 'Annual prepay')) throw refused('This invoice was made for a prepaid year. Void it instead.');
   if (invoiceDepositCreditCents(invoice)) throw refused('This invoice has a deposit on it. Ask the office.');
-  await wholeAccountTheirs(trx, req, customerId);
+  await refusePlanned(trx, invoice);
+  await wholeAccountTheirs(trx, customerId);
 }
 
 // What the customer page asks of a new year (routes/admin-customers.js), for one made from a bill: a plan still sold or already
@@ -70,36 +75,34 @@ async function refuseYear(trx, { customerId, coverageServiceType, planLabel, cov
 
 // Money already on a bill was paid for something else, and would start the year at once.
 async function refuseSettled(trx, invoice) {
-  const { status, paid_at: paidAt, total } = invoice;
-  const settled = paidAt || !isInvoiceCollectibleStatus(status) || invoiceAmountDue(invoice) !== Number(total) || invoiceDepositCreditCents(invoice) || await unsettledDispute(trx, invoice);
+  const { id, status, paid_at: paidAt, payment_recorded_at: recordedAt, total } = invoice;
+  const settled = paidAt || recordedAt || !isInvoiceCollectibleStatus(status) || invoiceAmountDue(invoice) !== Number(total) || invoiceDepositCreditCents(invoice) || await paymentRowOnInvoice(trx, id);
   if (settled) throw refused('This invoice has a payment on it. Ask the office to make it a prepaid year.');
 }
 
-// A bill of theirs becoming a prepaid year, for its own total. One that already is a year is the office's to change: the year can
-// be the only side that says so. One that was undone may be made again.
+// A bill of theirs becoming a prepaid year, for its own total. One that is a year, or was, is the office's to change: the year
+// can be the only side that says so. What else may be going on with the bill is asked after this (tech-credit-plans.js).
 async function refuseMark(trx, invoice, req) {
   const { id, total, customer_id: customerId } = invoice;
   const { planLabel, coverageCadence, coverageVisitCount: visitCount } = req.body;
   const coverageServiceType = String(req.body.coverageServiceType || '').trim();
   if (req.body.customerId !== customerId) throw refused('This invoice belongs to another customer now. Open it again.');
-  const year = await trx('annual_prepay_terms').where({ prepay_invoice_id: id }).whereRaw("(status <> 'cancelled' OR renewal_decision IS NOT NULL)").first('id');
-  if (invoice.annual_prepay_term_id || year) throw refused('This invoice is already a prepaid year. Ask the office to change it.');
+  const year = await trx('annual_prepay_terms').where({ prepay_invoice_id: id }).first('id');
+  if (invoice.annual_prepay_term_id || year) throw refused('This invoice already has a prepaid year. Ask the office to change it.');
   await refuseSettled(trx, invoice);
   // A year that names no service is not checked against the years they already have.
   if (!coverageServiceType) throw refused('Choose the service this year covers.');
-  if (await trx('payment_plans').where({ invoice_id: id, status: 'active' }).first('id')) throw refused('This invoice is on a payment plan. Ask the office.');
+  await refusePlanned(trx, invoice);
   if (Number(req.body.prepayAmount) !== Number(total)) throw refused('The prepaid amount is the invoice total. Open the invoice again.');
   if ([planLabel, coverageServiceType].some(namesEstimate)) throw refused(ESTIMATE_NOTE);
-  await wholeAccountTheirs(trx, req, customerId);
+  await wholeAccountTheirs(trx, customerId);
   await refuseYear(trx, { customerId, coverageServiceType, planLabel: planLabel || invoice.title, coverageCadence, visitCount, scheduledServiceId: invoice.scheduled_service_id });
 }
 
-// Once for a year that was saved: a refused one left no bill, and one whose answer then failed is told all the same.
-async function ringSaved(req, id, { did, credit = 0 }) {
-  const bill = await db('invoices').where({ id }).first('total').catch(() => null);
-  if (!bill) return;
-  const term = await db('annual_prepay_terms').where({ prepay_invoice_id: id }).first('coverage_service_type').catch(() => null);
-  await ring(req, { invoiceId: id, what: 'annual prepay', did: `${did} ${term?.coverage_service_type || 'service'} (${money(Number(bill.total) + credit)})` });
+// Once for a year that was saved.
+async function ringSaved(req, bill, did) {
+  const term = await db('annual_prepay_terms').where({ prepay_invoice_id: bill.id }).first('coverage_service_type').catch(() => null);
+  await ring(req, { invoiceId: bill.id, what: 'annual prepay', did: `${did} ${term?.coverage_service_type || 'service'} (${money(Number(bill.total) + invoiceDepositCreditCents(bill) / 100)})` });
 }
 
 const techAnnualPrepay = (name) => (req, res, next) => {
@@ -116,14 +119,17 @@ const techAnnualPrepay = (name) => (req, res, next) => {
   req.techHold = async (trx, invoice) => {
     made = invoice.id;
     await theirs(trx, made);
-    await wholeAccountTheirs(trx, req, customerId);
+    await wholeAccountTheirs(trx, customerId);
   };
   const send = res.json.bind(res);
-  res.json = (answer) => {
-    const { invoice, appliedDepositCredit: credit } = answer;
-    if (made) void ringSaved(req, made, { did, credit });
-    if (!invoice) return send(pick(officeAmount(answer), REFUSAL));
-    return send({ success: true, invoice: pick(invoice, ['id', 'invoice_number', 'total']), ...pick(answer, ['settledByDepositCredit', 'warnings']), sendNext: name === 'invoice' && !answer.settledByDepositCredit });
+  // A refused year left no bill. One whose bill is there was saved, whatever failed after it: told as a failure, it would be made twice.
+  res.json = async (answer) => {
+    const bill = (made && await db('invoices').where({ id: made }).first().catch(() => null)) || answer.invoice;
+    if (!bill) return send(pick(officeAmount(answer), REFUSAL));
+    void ringSaved(req, bill, did);
+    const settledByDepositCredit = bill.status === 'prepaid';
+    res.status(201);
+    return send({ success: true, invoice: pick(bill, ['id', 'invoice_number', 'total']), settledByDepositCredit, ...pick(answer, ['warnings']), sendNext: name === 'invoice' && !settledByDepositCredit });
   };
   return next();
 };

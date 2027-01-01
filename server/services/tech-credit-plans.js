@@ -46,17 +46,29 @@ async function refuseCredit(trx, invoice, _req, otherMayBeOpen = true) {
   return svc;
 }
 
+// Anything that is collecting the bill, or may have: an open card payment, a charge not yet settled, and all that stops credit.
+async function refuseBusy(trx, invoice) {
+  if (invoice.stripe_payment_intent_id) throw refused(OPEN_CARD);
+  const svc = await refuseCredit(trx, invoice, null, false);
+  await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx, { readOnly: true })
+    .catch((err) => { throw err.code ? refused(OPEN_CARD) : err; });
+  return svc;
+}
+
 // A plan is for money owed that nothing else is about to collect: not for a bill set to go out later, a card charge not yet
 // settled, a visit still to come (finishing it can charge the card or send the bill), or a prepaid year.
 async function refusePlan(trx, invoice) {
-  if (invoice.stripe_payment_intent_id) throw refused(OPEN_CARD);
+  const svc = await refuseBusy(trx, invoice);
   if (await onPrepayTerm(trx, invoice)) throw refused('This invoice is for a prepaid year. Ask the office to set up a plan.');
   if (invoice.status === 'scheduled' || invoice.scheduled_send_at) throw refused('This invoice is set to go out later. Ask the office to change that first.');
   if (await require('./invoice').queuedPayLinkText(invoice.id, { database: trx })) throw refused('A text with this invoice is waiting to go out. Ask the office to change that first.');
-  const svc = await refuseCredit(trx, invoice, null, false);
   if (svc && svc.status !== 'completed') throw refused('Finish the visit first, then set up the plan.');
-  await require('./stripe').assertNoInvoiceChargeReconciliationPending(invoice.id, trx, { readOnly: true })
-    .catch((err) => { throw err.code ? refused(OPEN_CARD) : err; });
+}
+
+// A bill becoming a prepaid year, which then waits for all of it: nothing else may be collecting it either.
+async function refusePrepay(trx, invoice, req) {
+  await refuseMark(trx, invoice, req);
+  await refuseBusy(trx, invoice);
 }
 
 // The box names whose invoice it showed and what was due: a bill merged to somebody else, or changed, is not the one they meant.
@@ -82,7 +94,7 @@ const ACTIONS = {
     bell: ({ completedInsteadOfCancelled, alreadyCancelled }) => (completedInsteadOfCancelled || alreadyCancelled ? null : { what: 'payment plan', did: 'cancelled the payment plan' }),
   },
   prepay: {
-    act: 'mark a prepaid year on', answer: ['ok'], also: refuseMark,
+    act: 'mark a prepaid year on', answer: ['ok'], also: refusePrepay,
     body: ['customerId', 'termStart', 'termEnd', 'months', 'planLabel', 'prepayAmount', 'coverageServiceType', 'coverageVisitCount', 'coverageCadence'],
     bell: (term) => (term ? { what: 'annual prepay', did: `marked a prepaid year (${money(term.prepay_amount)})` } : null),
   },

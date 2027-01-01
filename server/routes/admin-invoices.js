@@ -2786,13 +2786,7 @@ router.delete('/:id/annual-prepay', billingAccess(customerOfInvoice), techInvoic
       // InvoiceService.update runs for a retotal (server/services/invoice.js)
       // — a card-on-file charge's payments row carries no invoice_id at all,
       // only dispute_invoice_id stamped at dispute time.
-      || await conn('payments')
-        .whereIn('status', ['paid', 'processing', 'disputed'])
-        .whereRaw(
-          "(metadata::jsonb ->> 'invoice_id' = ? OR metadata::jsonb ->> 'dispute_invoice_id' = ? OR metadata::jsonb ->> 'waves_invoice_id' = ?)",
-          [row.id, row.id, row.id],
-        )
-        .first('id');
+      || await require('../services/invoice-manual-payment').paymentRowOnInvoice(conn, row.id);
     if (paymentOnInvoice) {
       return 'This annual prepay has a payment on it, so removing the flag would leave that payment on the invoice while the covered visits are billed again. To end the coverage, refund the invoice — a refund cancels the coverage and returns the money.';
     }
