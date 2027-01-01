@@ -8,12 +8,13 @@ import SmoothLine from "../../components/dashboard/SmoothLine";
 import { BesideProductPhoto, ProductPhotoById } from "../../components/ProductPhoto";
 import PricingRow from "../../components/admin/PricingRow";
 import { ENOUGH, longMonth } from "../../components/dashboard/slide-parts";
-import { money, monthProduct, plannedProduct, underPlan } from "./margin-heads";
-import { marginRows, whyUnder } from "./margin-groups";
+import { money, monthProduct, plannedProduct, plural, underPlan } from "./margin-heads";
+import { marginRows, partsOf, shortOf, whyUnder } from "./margin-groups";
 
 const COLUMNS = "grid grid-cols-[minmax(0,1fr)_64px_64px] items-baseline gap-x-1 pl-4 pr-12"; // the arrow's room stays free, so figures line up
 const cents = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 const minutes = (n) => `${Math.round(n)} min`;
+const PLENTY = 30; // from 10 visits a margin shows, and under 30 it says that they are few
 const enough = (made) => made?.visits >= ENOUGH;
 const monthName = (month) => longMonth(`2026-${String(month).padStart(2, "0")}-01`);
 
@@ -31,7 +32,7 @@ function Count({ of, part, what, alert }) {
 
 function Costs({ should, made, trips }) {
   const real = enough(made) ? made : null;
-  const both = (part, show) => ({ should: show(should[part]), made: real && show(real[part]) });
+  const both = (part, show) => ({ should: should && show(should[part]), made: real && show(real[part]) });
   return (
     <div>
       <Line name={trips > 1 ? "Price a visit" : "Price"} {...both("price", cents)} />
@@ -93,10 +94,15 @@ function Months({ months, target }) {
   );
 }
 
-function Made({ made, target }) {
-  if (enough(made)) return made.marginPct == null ? <span className="text-14 font-normal text-alert-fg">No bill</span> : <Percent value={made.marginPct} target={target} />;
-  return <span className="text-14 font-normal text-ink-secondary">{made?.visits ? "Few visits" : "No visits"}</span>;
-}
+const Made = ({ made, target }) => {
+  if (!enough(made)) return <span className="text-14 font-normal text-ink-secondary">{made?.visits ? "Too few" : "No visits"}</span>;
+  return (
+    <span>
+      {made.marginPct == null ? <span className="text-14 font-normal text-alert-fg">No bill</span> : <Percent value={made.marginPct} target={target} />}
+      {made.visits < PLENTY && <span className="block text-14 font-normal text-ink-secondary">Few visits</span>}
+    </span>
+  );
+};
 
 const Figure = ({ should, made, target }) => (
   <span className="grid shrink-0 grid-cols-[64px_64px] items-baseline gap-x-1 text-right text-16 font-semibold text-ink-primary">
@@ -104,11 +110,28 @@ const Figure = ({ should, made, target }) => (
   </span>
 );
 
-function Service({ service: { name, should, made, months, items, trips = 1 }, target }) {
+/** The visits of a row and what they fell short. A plan or a job has the goal price of the whole job first. */
+function Facts({ service, price }) {
+  const { should, made, missing } = service;
+  const short = shortOf(service);
+  return (
+    <>
+      {[price && should && money(should.price * (service.trips || 1)), made && plural(made.visits, "visit")].filter(Boolean).join(", ")}
+      {short && <>, <span className="whitespace-nowrap">{`${money(short)} short`}</span></>}
+      {missing && <span className="block text-alert-fg">{missing}</span>}
+    </>
+  );
+}
+
+const Why = ({ why }) => why && <Exhibit card={false} className="px-4 pb-3 pt-3" headline={why}><BarRows rows={why.rows} /></Exhibit>;
+
+function Service({ service, target }) {
+  const { name, single, should, made, months, items, trips = 1 } = service;
   const [open, setOpen] = useState(false);
   return (
-    <PricingRow name={name} facts={`${money(should.price * trips)}, ${minutes(should.minutes * trips)}`} open={open} onToggle={() => setOpen(!open)} figure={<Figure should={should} made={made} target={target} />}>
+    <PricingRow name={name} facts={<Facts service={service} price={!single} />} open={open} onToggle={() => setOpen(!open)} figure={<Figure should={should} made={made} target={target} />}>
       <div className="space-y-3 pb-4">
+        {single && <Why why={whyUnder(service)} />}
         <Costs should={should} made={made} trips={trips} />
         {months && <Months months={months} target={target} />}
         {items?.length > 0 && <div>{items.map((product) => <Product key={product.id} product={product} />)}</div>}
@@ -123,15 +146,19 @@ const Waiting = ({ name, waiting }) => (
 
 const Row = ({ service, target }) => (service.waiting ? <Waiting name={service.name} waiting={service.waiting} /> : <Service service={service} target={target} />);
 
-/** A service sold as several plans: why it is under its goal, then each plan. */
-function Plans({ service, target }) {
+/** A service with several plans or jobs: where its shortfall comes from, then each of them. */
+function Lines({ service, target }) {
   const [open, setOpen] = useState(false);
-  const why = whyUnder(service);
   return (
-    <PricingRow name={service.name} facts={service.missing && <span className="text-alert-fg">{service.missing}</span>} open={open} onToggle={() => setOpen(!open)} figure={<Figure {...service} target={target} />}>
-      <div className="pb-4">
-        {why && <Exhibit card={false} className="px-4 pb-3 pt-3" headline={why}><BarRows rows={why.rows} /></Exhibit>}
-        {service.plans.map((plan) => <Row key={plan.key} service={plan} target={target} />)}
+    <PricingRow name={service.name} facts={<Facts service={service} />} open={open} onToggle={() => setOpen(!open)} figure={<Figure should={service.should} made={service.made} target={target} />}>
+      <div className="border-b border-zinc-200 pb-4">
+        <Why why={whyUnder(service)} />
+        {partsOf(service).map(([title, lines]) => (
+          <section key={title || lines[0]?.key || "other"} aria-label={title || undefined}>
+            {title && <h3 className="m-0 border-t border-zinc-200 px-4 pb-1 pt-4 text-14 font-semibold text-[var(--waves-navy)]">{title}</h3>}
+            {lines.map((line) => <Row key={line.key} service={line} target={target} />)}
+          </section>
+        ))}
       </div>
     </PricingRow>
   );
@@ -143,19 +170,11 @@ export function UnderPlan({ services }) {
   return head && <Exhibit headline={head}><BarRows rows={head.rows} /></Exhibit>;
 }
 
-const SECTIONS = [["Recurring", ({ recurring }) => recurring], ["One-time", ({ recurring }) => !recurring]];
-
 export default function PlannedMargins({ services, target }) {
-  const rows = marginRows(services);
   return (
     <Card role="group" aria-label="Margin before office" className="max-w-[720px] overflow-hidden">
       <div className={cn(COLUMNS, "py-2 text-14 font-medium text-ink-secondary")}><span>Margin before office</span><span className="text-right">Should</span><span className="text-right">Made</span></div>
-      {SECTIONS.map(([title, belongs]) => (
-        <section key={title} aria-label={title}>
-          <h3 className="m-0 border-t border-zinc-200 px-4 pb-1 pt-4 text-14 font-semibold text-[var(--waves-navy)]">{title}</h3>
-          {rows.filter(belongs).map((service) => (service.plans ? <Plans key={service.key} service={service} target={target} /> : <Row key={service.key} service={service} target={target} />))}
-        </section>
-      ))}
+      {marginRows(services).map((service) => (service.lines ? <Lines key={service.key} service={service} target={target} /> : <Row key={service.key} service={service} target={target} />))}
     </Card>
   );
 }

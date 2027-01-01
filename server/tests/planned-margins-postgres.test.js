@@ -14,7 +14,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 
 const { randomUUID } = require('node:crypto');
 const { getRealMargins } = require('../services/real-margins');
-const { besideMade, plannedServices } = require('../services/planned-margins');
+const { besideMade, otherVisits, plannedServices } = require('../services/planned-margins');
 
 jest.setTimeout(60000);
 const NOW = new Date('2026-12-28T17:00:00Z');
@@ -202,12 +202,28 @@ postgres('planned margins (live Postgres)', () => {
     expect((await plan('trenching')).waiting).toBe('No jobs yet');
   });
 
-  it('names the plans of a service for the row that adds them up, and keeps one-time jobs apart', async () => {
+  it('puts every line under one service, and keeps the plans apart from the one-time jobs', async () => {
     const planned = await plannedServices(trx, { now: NOW });
-    const names = (of) => planned.filter((service) => service.of === of).map(({ name }) => name);
-    expect(names('Pest')).toEqual(['Quarterly', 'Bi-monthly', 'Monthly']);
-    expect(names('Lawn')).toEqual(['9 visits', '12 visits']);
-    expect(planned.filter(({ recurring }) => recurring).map(({ key }) => key)).toEqual(['pest_quarterly', 'pest_bimonthly', 'pest_monthly', 'lawn_9', 'lawn_12', 'tree_shrub', 'mosquito', 'rodent_bait', 'termite_bait']);
+    const lines = (repeats) => Object.fromEntries([...new Set(planned.map(({ of }) => of))].map((of) => [of, planned.filter((line) => line.of === of && Boolean(line.recurring) === repeats).map(({ key }) => key)]));
+    expect(lines(true)).toEqual({ Pest: ['pest_quarterly', 'pest_bimonthly', 'pest_monthly'], 'One-time pest': [], Lawn: ['lawn_9', 'lawn_12'], 'Tree and shrub': ['tree_shrub'], Mosquito: ['mosquito'], Rodent: ['rodent_bait'], Termite: ['termite_bait'], 'Specialty pest': [] });
+    expect(lines(false)).toEqual({ Pest: [], 'One-time pest': ['one_time_pest'], Lawn: [], 'Tree and shrub': [], Mosquito: [], Rodent: ['rodent_trapping', 'exclusion'], Termite: ['termite_foam', 'bora_care', 'wdo', 'trenching'], 'Specialty pest': ['cockroach', 'flea', 'bed_bug', 'bee_wasp'] });
+  });
+
+  it('shows every visit and every dollar once: on its line, as another visit of its service, or as a free one', async () => {
+    await visits(3, 100);
+    await visits(2, 350, 'Rodent Trapping Service');
+    await visits(4, 90, 'Pest Control'); // no schedule: it could be any plan
+    await visits(1, 400, 'Rodent Sanitation Service');
+    await visits(1, 80, 'Gutter Cleaning');
+    await visits(1, 0, 'Waves Assessment');
+    const { byName, free, total } = await getRealMargins(trx, { now: NOW });
+    const others = otherVisits(byName);
+    expect(others.map(({ of, noPlan, made }) => [of, noPlan, made.visits, made.price]).sort()).toEqual([['Other', true, 1, 80], ['Pest', true, 4, 90], ['Rodent', true, 1, 400]]);
+    const shown = [...besideMade(await plannedServices(trx, { now: NOW }), byName), ...others].filter(({ made }) => made);
+    const add = (valueOf) => shown.reduce((sum, { made }) => sum + valueOf(made), 0);
+    expect(add(({ visits: count }) => count) + free.reduce((sum, row) => sum + row.visits, 0)).toBe(total.visits);
+    expect(total.visits).toBe(12);
+    expect(add(({ visits: count, price }) => count * price)).toBeCloseTo(total.billed, 2);
   });
 
   it('counts a visit booked under an older name of the same service', async () => {

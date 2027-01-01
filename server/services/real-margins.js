@@ -442,7 +442,7 @@ async function readMargins(db, months, now) {
     services,
     free,
     // The visits of each service by its name today: one row of planned-margins.js. Free returns and looks have rows of their own.
-    byName: Object.fromEntries([...named].map(([name, own]) => [name, { ...figures(own, buyerRate), unbilled: own.filter((visit) => !(visit.billed > 0)).length }])),
+    byName: Object.fromEntries([...named].map(([name, own]) => [name, { key: own[0].key, ...figures(own, buyerRate), unbilled: own.filter((visit) => !(visit.billed > 0)).length }])),
     total,
     office: await officeLine(db, visits, from, buyerRate),
     ads: await adLines(db, from, to),
