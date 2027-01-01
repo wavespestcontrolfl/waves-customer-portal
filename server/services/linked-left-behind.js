@@ -6,6 +6,7 @@
  * job here, as far from this one as it was, with the usual moved text. That visit alone: its plan's other visits stay.
  */
 const db = require('../models/db');
+const logger = require('./logger');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
 const { dateOnlyString } = require('../utils/date-only');
 const { etDateString, sameDayWindowElapsed } = require('../utils/datetime-et');
@@ -15,24 +16,29 @@ const same = (a, b) => String(a) === String(b);
 const clock = (total) => `${String(Math.floor(total / 60)).padStart(2, '0')}:${String(total % 60).padStart(2, '0')}`;
 const refuse = (status, code, message) => Object.assign(new Error(message), { isOperational: true, status, code });
 
-// Open visits of this customer, at this home with this technician: each with its last move and the office's Unlink.
+// Open visits of this customer: each with the moves that took it to another day, newest first, when it came to the day it is on
+// (`since`), and the office's Link and Unlink.
 async function openVisits(conn, customerId) {
   const rows = await conn('scheduled_services as s').leftJoin('linked_day_choices as l', 'l.scheduled_service_id', 's.id')
     .where('s.customer_id', customerId).whereIn('s.status', ['pending', 'confirmed']).where('s.scheduled_date', '>=', etDateString())
-    .whereNull('s.visit_id').whereNotNull('s.window_start').whereNotNull('s.window_end').select('s.*', 'l.unlinked');
+    .whereNull('s.visit_id').whereNotNull('s.window_start').whereNotNull('s.window_end').select('s.*', 'l.unlinked', 'l.visit_group');
   const { rowIsHeld } = require('./visit-hold');
   const open = rows.filter((row) => !row.unlinked && !rowIsHeld(row));
-  const moves = await conn('reschedule_log').distinctOn('scheduled_service_id').whereIn('scheduled_service_id', open.map((row) => row.id))
-    .whereNotNull('original_date').orderBy([{ column: 'scheduled_service_id' }, { column: 'created_at', order: 'desc' }]);
-  return open.map((row) => ({ ...row, day: dateOnlyString(row.scheduled_date), from: parseWindowMinutes(row.window_start), to: parseWindowMinutes(row.window_end), move: moves.find((one) => same(one.scheduled_service_id, row.id)) }));
+  const moves = await conn('reschedule_log').whereIn('scheduled_service_id', open.map((row) => row.id)).whereRaw('original_date <> new_date').orderBy('created_at', 'desc');
+  return open.map((row) => {
+    const left = moves.filter((one) => same(one.scheduled_service_id, row.id));
+    return { ...row, day: dateOnlyString(row.scheduled_date), from: parseWindowMinutes(row.window_start), to: parseWindowMinutes(row.window_end), left, since: left[0]?.created_at || row.created_at };
+  });
 }
 
-// Minutes from `stayed` to where `left` started before its move took it off that day, or null when they were not one visit.
-// A job that came to the day after the other had left was never with it.
-function distance(left, stayed) {
-  const was = left.move && dateOnlyString(left.move.original_date) === stayed.day ? parseWindowMinutes(left.move.original_window) : null;
-  if (was == null || (stayed.move && stayed.move.created_at > left.move.created_at && dateOnlyString(stayed.move.original_date) !== stayed.day)) return null;
-  return Math.abs(was - stayed.from) <= MAX_DRIVEWAY_WINDOW_GAP_MIN ? was - stayed.from : null;
+// Minutes from `stayed` to where `gone` started before a move took it off that day, or null when they were not one visit: too far
+// apart without the office's own Link, or `stayed` was booked there or came there only after `gone` had left.
+function distance(gone, stayed) {
+  const move = gone.left.find((one) => dateOnlyString(one.original_date) === stayed.day);
+  const was = move && stayed.since <= move.created_at ? parseWindowMinutes(move.original_window) : null;
+  if (was == null) return null;
+  const byHand = Boolean(gone.visit_group) && gone.visit_group === stayed.visit_group;
+  return byHand || Math.abs(was - stayed.from) <= MAX_DRIVEWAY_WINDOW_GAP_MIN ? was - stayed.from : null;
 }
 
 /** The jobs left behind by, or that left, the visit `id`: [{ job, day, start, end }], `start` and `end` where each lands beside it. */
@@ -62,19 +68,35 @@ async function behindRows(req, id, conn = db) {
   }));
 }
 
+const changed = () => refuse(409, 'jobs_changed', 'These jobs changed. Check the list and try again.');
+
 /** The office's tap, given the landing its box showed. Answers what staff must know: a warning, or a text that did not go out. */
 async function bringHere(req, id, { jobId, day, start }) {
-  const found = (await leftBehind(db, id)).find((one) => same(one.job.id, jobId) && one.day === day && one.start === start);
-  if (!found) throw refuse(409, 'jobs_changed', 'These jobs changed. Check the list and try again.');
-  const { planVisitMoveForStaff, runPlannedVisitMove } = require('../routes/admin-dispatch');
+  const offered = async (conn) => (await leftBehind(conn, id)).find((one) => same(one.job.id, jobId) && one.day === day && one.start === start);
+  const found = await offered(db);
+  if (!found) throw changed();
+  const { planVisitMoveForStaff, applyVisitMoveEffects } = require('../routes/admin-dispatch');
+  const { lockJobs, twice } = require('./linked-visits-move');
   const { job } = found;
   const actor = { techRole: req.techRole, technicianId: req.technicianId };
-  const planned = await planVisitMoveForStaff({
+  const { plan, status, body: refusal } = await planVisitMoveForStaff({
     serviceId: job.id, newDate: day, newWindow: { start, end: found.end }, notifyCustomer: true, seriesPolicy: 'single', body: {}, actor,
-    expect: { customer_id: job.customer_id, status: job.status, scheduled_date: job.day, window_start: job.window_start },
+    expect: { customer_id: job.customer_id, status: job.status },
   });
-  if (!planned.plan) throw refuse(planned.status, planned.body.code, planned.body.error);
-  const { body } = await runPlannedVisitMove({ plan: planned.plan, serviceId: job.id, newDate: day, reasonCode: 'admin', notifyCustomer: true, actor });
+  if (!plan) throw refuse(status, refusal.code, refusal.error);
+  const ids = [id, job.id];
+  // Addresses are looked up here, never while the days are locked.
+  if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, ids);
+  const { roadSpender: _paidRoads, ...options } = plan.rescheduleOptions;
+  const days = [job.day, day].sort();
+  const result = await twice(() => db.transaction(async (trx) => {
+    await lockJobs(trx, { customerId: job.customer_id, days, ids, moving: ids, routes: days.map((date) => ({ techId: job.technician_id, date })) });
+    if (!await offered(trx)) throw changed(); // either visit moved, or an Unlink, while the locks were awaited
+    return require('./rebooker').reschedule(job.id, day, plan.effectiveWindow, 'admin', 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, trx });
+  }));
+  // Saved by now: nothing below may answer that it did not move.
+  await Promise.resolve().then(result.postCommit).catch((err) => logger.error(`[linked-left-behind] follow-through failed for ${job.id}: ${err.message}`));
+  const { body } = await applyVisitMoveEffects({ result, plan, serviceId: job.id, newDate: day, notifyCustomer: true, actor });
   return [...(body.warnings || []), body.notificationError].filter(Boolean);
 }
 

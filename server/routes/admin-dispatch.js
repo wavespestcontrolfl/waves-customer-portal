@@ -8769,6 +8769,7 @@ module.exports.normalizeHHMM = normalizeHHMM;
 module.exports.rescheduleReminderTime = rescheduleReminderTime;
 module.exports.planVisitMoveForStaff = planVisitMoveForStaff;
 module.exports.runPlannedVisitMove = runPlannedVisitMove;
+module.exports.applyVisitMoveEffects = applyVisitMoveEffects;
 module.exports.quickMoveReply = quickMoveReply;
 module.exports._test = {
   pastRescheduleDateError,
