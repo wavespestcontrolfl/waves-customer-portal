@@ -121,7 +121,8 @@ postgres('planned costs (live Postgres)', () => {
     const reads = new Map();
     for (const { month } of (await pricedLawnProgram(trx)).visits) {
       const alone = await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month);
-      expect([...await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month, { reads })]).toEqual([...alone]);
+      expect(alone.size).toBeGreaterThan(0);
+      expect(await engine.loadV13RowsForMonth(trx, LAWN_V13_ANY_GRASS_TRACK, month, { reads })).toEqual(alone); // maps: rows that share a sort number come in any order
     }
     const asked = [];
     trx.on('query', ({ sql }) => asked.push(sql));
