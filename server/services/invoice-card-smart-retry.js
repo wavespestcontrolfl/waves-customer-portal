@@ -599,7 +599,6 @@ function buildSmartRetryChargeOptions(invoice, state, visitScopeOpts, { createdA
     requireAutopayForCustomerId: invoice.customer_id,
     ...visitScopeOpts,
     refuseWhenDunningStopped: true,
-    refuseWhenActivePaymentPlan: true,
     refuseWhenAutopayOptedOut: true,
     assertBeforeMoneyMoves: buildLockedRetryStateVerifier({
       invoiceId: invoice.id,

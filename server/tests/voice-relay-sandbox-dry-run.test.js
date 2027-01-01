@@ -13,6 +13,8 @@ jest.mock('../services/conversations', () => ({ syncVoiceMessageForCall: jest.fn
 // The re-service dedupe reads through the scheduler (its own db handle); the
 // sandbox boundary sits behind them, so they answer "nothing open" here.
 jest.mock('../services/reservice-scheduler', () => ({
+  RESERVICE_FIRE_ANT_RE: jest.requireActual('../services/reservice-scheduler').RESERVICE_FIRE_ANT_RE,
+  laneForFireAntReport: jest.requireActual('../services/reservice-scheduler').laneForFireAntReport,
   openReserviceCallbacks: jest.fn(async () => ({})),
   reserviceLanesForCustomer: jest.fn(async () => []),
   openCallbackExistsForLane: jest.fn(async () => false),

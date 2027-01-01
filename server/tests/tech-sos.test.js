@@ -69,7 +69,7 @@ describe('/api/tech/sos routes', () => {
   test('POST /api/tech/sos/alert records urgent ringing owner alert and audit log', async () => {
     const res = await postJson(buildApp(), '/api/tech/sos/alert', {
       category: 'chemical_exposure',
-      note: 'Flushing eyes at 65-gal fresh-water tank',
+      note: 'Flushing eyes at 50-gal fresh-water tank',
       serviceId: 'row:svc-123',
     });
     expect(res.status).toBe(201);

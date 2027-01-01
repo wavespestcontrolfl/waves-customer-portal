@@ -14,6 +14,10 @@ const crypto = require('crypto');
 const MARK = 'ib-workflow-baseline';
 const uuid = () => crypto.randomUUID();
 const phone = (last4) => `+1941555${String(last4).padStart(4, '0')}`;
+// A number no other row of this run has. Drawn at random, two customers could share one, and the second then
+// gets no referral link: a number belongs to one referrer.
+let drawn = Math.floor(Math.random() * 9000);
+const freshPhone = () => phone(1000 + (drawn++ % 9000));
 
 // Calendar in America/New_York, the business's own clock.
 // A weekday far enough ahead that no other suite's rows can share its calendar day.
@@ -74,7 +78,7 @@ class Cast {
   async customer(over = {}) {
     const id = over.id || uuid();
     const row = {
-      id, first_name: 'Synthetic', last_name: 'Customer', phone: phone(Math.floor(Math.random() * 9000) + 1000),
+      id, first_name: 'Synthetic', last_name: 'Customer', phone: freshPhone(),
       email: `${id.slice(0, 8)}@example.invalid`, address_line1: '1 Example Grove', city: 'Sarasota', state: 'FL', zip: '34236',
       lead_source_detail: MARK, active: true, ...over,
     };
@@ -96,7 +100,7 @@ class Cast {
   async lead(over = {}) {
     const id = over.id || uuid();
     const row = {
-      id, first_name: null, last_name: 'Lead', phone: phone(Math.floor(Math.random() * 9000) + 1000), status: 'new',
+      id, first_name: null, last_name: 'Lead', phone: freshPhone(), status: 'new',
       lead_synopsis: MARK, first_contact_at: new Date(Date.now() - 72 * 3600000), updated_at: new Date(Date.now() - 72 * 3600000), ...over,
     };
     await this.db('leads').insert(row);
@@ -244,4 +248,4 @@ async function sweepStale(db, keepTechnicianIds = []) {
   await db('notifications').whereRaw("metadata->>'fixture' = ?", [MARK]).whereNull('done_at').update({ done_at: now, done_by: MARK });
 }
 
-module.exports = { CLOCK_ANCHOR, clockDate, MARK, STOCK_SKU_PREFIX, removeStockRows, removeBillingRows, Cast, uuid, phone, todayET, plusDaysET, nextWeekdayET, farWeekdayET, sweepStale };
+module.exports = { CLOCK_ANCHOR, clockDate, MARK, STOCK_SKU_PREFIX, removeStockRows, removeBillingRows, Cast, uuid, phone, freshPhone, todayET, plusDaysET, nextWeekdayET, farWeekdayET, sweepStale };

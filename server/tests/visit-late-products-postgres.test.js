@@ -824,6 +824,59 @@ postgres('products saved on a finished visit', () => {
     }
   });
 
+  describe('a finished bee and wasp visit (owner 2027-01-01)', () => {
+    const BEE_WASP = 'Bee / Wasp Nest Removal Service';
+    // The catalog service a booking carries, and a booking that carries none.
+    const LINKS = { 'linked to its catalog service': (own) => own.catalogId, 'with no catalog service': () => null };
+
+    test.each(Object.entries(LINKS))('%s: takes a product as a pest visit does, and the customer hears and owes nothing', async (_name, link) => {
+      f = await seed({ serviceType: BEE_WASP, category: 'specialty' });
+      await finish(f, []);
+      const day = await moveBack(f, 5);
+      await mockPg('scheduled_services').where({ id: f.serviceId }).update({ service_id: link(f) });
+      expect(await readLateProducts(f.serviceId)).toMatchObject({ eligible: true, line: 'pest', serviceType: BEE_WASP, products: [] });
+      const invoices = () => mockPg('invoices').where({ customer_id: f.customerId });
+      const visit = () => mockPg('scheduled_services').where({ id: f.serviceId }).first();
+      const before = { invoices: await invoices(), visit: await visit() };
+      for (const send of [sendCustomerMessage, sendTemplate, enrollPostService, chargeInvoiceWithSavedCard]) send.mockClear();
+      const { products } = await save(f, { products: [line(f, 'late', 4)] });
+      // The amount only: no rate, area or target nobody gave.
+      expect(products).toEqual([expect.objectContaining({ productId: f.productIds.late, totalAmount: 4, amountUnit: 'fl_oz', rate: null, areaValue: null, targets: [] })]);
+      const [ledger] = await history(f, 'late');
+      expect([ledger.application_date.toISOString().slice(0, 10), num(ledger.quantity_applied), ledger.quantity_unit]).toEqual([day, 4, 'fl_oz']);
+      expect(await stock(f, 'late')).toBe(96);
+      expect(await visitProductCost(f)).toBeCloseTo(8, 2);
+      for (const send of [sendCustomerMessage, sendTemplate, enrollPostService, chargeInvoiceWithSavedCard]) expect(send).not.toHaveBeenCalled();
+      expect({ invoices: await invoices(), visit: await visit() }).toEqual(before);
+    });
+
+    test('a product counted after the visit keeps its count, and its cost still goes to the visit', async () => {
+      f = await seed({ serviceType: BEE_WASP, category: 'specialty' });
+      await finish(f, []);
+      await moveBack(f, 5);
+      await mockPg('products_catalog').where({ id: f.productIds.late }).update({ inventory_on_hand: 50 });
+      await mockPg('product_inventory_movements').insert({ product_id: f.productIds.late, movement_type: 'correction', quantity: -50, unit: 'fl_oz',
+        stock_before: 100, stock_after: 50, metadata: { source: 'owner_count' } });
+      await save(f, { products: [line(f, 'late', 4)] });
+      expect(await stock(f, 'late')).toBe(50);
+      expect(await visitProductCost(f)).toBeCloseTo(8, 2);
+    });
+
+    test('only that service, and only from October 1', async () => {
+      f = await seed({ serviceType: BEE_WASP, category: 'specialty' });
+      await finish(f, []);
+      for (const link of Object.values(LINKS)) {
+        for (const service_type of ['Mud Dauber Nest Removal Service', 'Honey Bee Removal Service', 'Bed Bug Treatment Service', 'Tick Control Service', 'Bee / Wasp Nest Removal Inspection']) {
+          await mockPg('scheduled_services').where({ id: f.serviceId }).update({ service_type, service_id: link(f) });
+          expect([service_type, await readLateProducts(f.serviceId)]).toEqual([service_type, { eligible: false }]);
+        }
+      }
+      await mockPg('scheduled_services').where({ id: f.serviceId }).update({ service_type: BEE_WASP });
+      await mockPg('service_records').where({ scheduled_service_id: f.serviceId }).update({ service_date: '2026-09-30' });
+      expect(await readLateProducts(f.serviceId)).toEqual({ eligible: false });
+    });
+  });
+
   test('a removed or swapped line id, a product twice and an unreadable amount are refused', async () => {
     f = await seed();
     await finish(f, [line(f, 'first', 3)]);

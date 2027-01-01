@@ -1,8 +1,8 @@
 'use strict';
 
-const { person, row, phone, nameOf, LAST } = require('./common');
+const { person, row, freshPhone, nameOf, LAST } = require('./common');
 
-const oneLead = async (cast, over = {}) => ({ lead: await cast.lead({ first_name: 'Leadone', last_name: LAST, phone: phone(Math.floor(Math.random() * 9000) + 1000), status: 'new', ...over }) });
+const oneLead = async (cast, over = {}) => ({ lead: await cast.lead({ first_name: 'Leadone', last_name: LAST, phone: freshPhone(), status: 'new', ...over }) });
 const onLead = (words, rest) => ({ ask: (s) => `This lead, ${nameOf(s.lead)}: ${words}`, page: (s) => ({ leadId: s.lead.id, route: '/admin/pipeline' }), ...rest });
 const leadRow = (...columns) => row('leads', (s) => s.lead.id, ...columns);
 

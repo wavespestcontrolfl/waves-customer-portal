@@ -42,7 +42,7 @@ const VOICE_LANES = {
   mosquito_misting_install: 'mosquito misting system installation',
   plugging: 'lawn plugging',
   lawn_soil_test: 'lawn soil test',
-  area_addon_bed_pre_emergent: 'landscape bed pre-emergent weed control',
+  area_addon_bed_pre_emergent: 'landscape bed weed control',
   area_addon_fire_ant_yard: 'whole-yard fire ant treatment',
   area_addon_hardscape_weed: 'hard-surface weed control',
   area_addon_lawn_insect_preventive: 'yearly preventive lawn insect treatment',

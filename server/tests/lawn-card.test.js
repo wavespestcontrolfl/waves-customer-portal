@@ -61,32 +61,32 @@ test('a use on another grass is left out', async () => {
 test('spot rates and water are those of the use\'s own words', async () => {
   const july = await card('Jul');
   expect(uses(july, 'Fairy ring')[0].rate).toEqual({ low: 0.5, high: 0.7, unit: 'oz', gal: 2 });
-  expect(uses(july, 'Mole crickets')[0].rate).toEqual({ low: 3, high: null, unit: 'lb', gal: null });
-  expect(uses(july, 'Chinch bugs').map(({ product, rate }) => [product, rate])).toEqual([['Arena 50 WDG', { low: 6.2, high: null, unit: 'g', gal: 4 }], ['Tetrino Insecticide', { low: 0.367, high: null, unit: 'fl oz', gal: 2 }], ['Suprado Insecticide', { low: 2.2, high: 3, unit: 'fl oz', gal: 4 }]]);
+  expect(uses(july, 'Mole crickets')[0].rate).toEqual({ low: 0.5, high: 1, unit: 'fl oz', gal: 2 });
+  expect(uses(july, 'Chinch bugs').map(({ product, rate }) => [product, rate])).toEqual([['Arena 50 WDG', { low: 6.2, high: null, unit: 'g', gal: 4 }], ['Dylox 420 SL T&O Insecticide', { low: 6.9, high: null, unit: 'fl oz', gal: 2 }]]);
   expect(uses(await card('Apr'), 'Chinch bugs')[0].rate).toEqual({ low: 6.2, high: null, unit: 'g', gal: 4 });
   expect(uses(await card('Oct', 'zoysia'), 'Dollar spot')[0].rate).toEqual({ low: 0.3, high: 0.5, unit: 'oz', gal: 2 });
   expect(uses(await card('Oct'), 'Take-all')[0].rate).toEqual({ low: 3, high: null, unit: 'fl oz', gal: 5 });
 });
 
-test('a line that names no rate has the mix sheet\'s for that pest, on every grass (owner 2026-12-29)', async () => {
-  const dylox = { low: 3, high: null, unit: 'lb', gal: null };
-  const crosscheck = { low: 0.18, high: 0.25, unit: 'fl oz', gal: 2 }; // EPA 10404-120, armyworms, cutworms and sod webworms
+test('grubs are Arena at 8.3 g, then Dylox 420 SL; caterpillars have no Crosscheck; each mound has its own amount (owner 2027-01-01)', async () => {
   for (const grass of Object.keys(v13)) {
     const october = await card('Oct', grass);
-    for (const see of ['Grubs', 'Mole crickets']) expect(uses(october, see).find(({ product }) => /Dylox/.test(product)).rate).toEqual(dylox);
-    for (const month of ['Jul', 'Oct', 'Nov']) expect(uses(await card(month, grass), 'Caterpillars').find(({ product }) => /Crosscheck/.test(product)).rate).toEqual(crosscheck);
+    expect(uses(october, 'Grubs').map(({ product, rate }) => [product, rate])).toEqual([['Arena 50 WDG', { low: 8.3, high: null, unit: 'g', gal: 4 }], ['Dylox 420 SL T&O Insecticide', { low: 6.9, high: null, unit: 'fl oz', gal: 2 }]]);
+    expect(uses(october, 'Mole crickets')).toBeUndefined();
+    expect(uses(october, 'Caterpillars').map(({ product }) => product)).toEqual(['Acelepryn Insecticide']);
+    for (const month of MONTHS) expect(uses(await card(month, grass), 'Fire ant mounds').map(({ product, mound, when }) => [product, mound, when])).toEqual([
+      ['LESCO Crosscheck Plus', { gal: 1, flOz: 1 }, 'Up to 12 in across'], ['LESCO Crosscheck Plus', { gal: 2, flOz: 1 }, 'Over 12 in across']]);
   }
 });
 
-test('chinch bugs are Arena, then Tetrino, in every month from April to October, and Tetrino is a FlowZone product (owner 2026-12-29)', async () => {
+test('chinch bugs are Arena, then Dylox 420 SL, in every month from April to October (owner 2027-01-01)', async () => {
   for (const grass of Object.keys(v13)) {
     for (const month of ['Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct']) {
       const chinch = uses(await card(month, grass), 'Chinch bugs');
-      expect([grass, month, chinch.map(({ product }) => product)]).toEqual([grass, month, ['Arena 50 WDG', 'Tetrino Insecticide', 'Suprado Insecticide']]);
-      expect(chinch[1].how).toContain('FlowZone #2 or #3');
+      expect([grass, month, chinch.map(({ product }) => product)]).toEqual([grass, month, ['Arena 50 WDG', 'Dylox 420 SL T&O Insecticide']]);
+      expect(chinch[1].tell).toEqual(['Water it in today, ¼ in']);
     }
   }
-  expect(uses(await card('May'), 'Grubs')[0].how).toContain('FlowZone #2 or #3');
 });
 
 test('Velista for dollar spot always says its lowest rate needs a second fungicide, as every line of that use does', async () => {
@@ -129,7 +129,7 @@ test('every picture is there, and the equipment is the month\'s', async () => {
   }
   expect(Object.keys((await card('Jan')).gear)).toEqual(expect.arrayContaining(['lawn_rig', 'lawn_gun_tip']));
   expect((await card('Feb')).gear.lawn_rig).toBeUndefined();
-  expect((await card('Jul')).gear.hand_spreader.steps).toBeTruthy();
+  expect((await card('Jul')).gear.hand_spreader).toBeUndefined();
 });
 
 test('a visit adds the areas on file, what the last visit treated and the day of the next one', async () => {

@@ -131,7 +131,7 @@ async function lockJobs(trx, { customerId, days, routes, ids, moving }) {
   }
 }
 
-async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
+async function moveInOneTransaction({ req, id, stamp, date, plans, reason, overlaps }) {
   const [{ job: first }] = plans;
   const days = [...new Set([dateOnlyString(first.scheduled_date), date])].sort();
   const ids = plans.map(({ job }) => job.id);
@@ -142,7 +142,7 @@ async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
     const results = [];
     // Linked jobs never clash with each other: two may share an hour.
     for (const { job, window, options } of plans) {
-      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx }));
+      results.push(await require('./rebooker').reschedule(job.id, date, window, reason, 'admin', { ...options, ...overlaps[job.id], excludeServiceIds: ids, locationsReady: true, skipCallFollowUpShift: true, trx }));
     }
     return results;
   });
@@ -234,8 +234,9 @@ async function planTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
 
 /**
  * POST /admin/dispatch/:serviceId/move-together. Throws (code jobs_changed, no_fit or the move's own) with nothing moved.
+ * `overlaps`: a card's { [jobId]: { expectConflictSnapshot } }, so a visit booked there since refuses the move.
  */
-async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, reasonCode, technicianId, body }) {
+async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer, reasonCode, technicianId, body, overlaps = {} }) {
   if (!linkedVisitsTogetherLive() || typeof stamp !== 'string') throw changed();
   const notify = notifyCustomer !== false;
   if (await doneBefore(req, id, stamp, { newDate, newWindow, technicianId })) {
@@ -245,7 +246,7 @@ async function moveTogether(req, id, { stamp, newDate, newWindow, notifyCustomer
   const ids = plans.map(({ job }) => job.id);
   // Addresses are looked up here, never while the days are locked.
   if (require('./scheduling/arrival-route').arrivalWindowRoutingEnabled()) await require('./scheduling/day-stops').preloadServiceLocations(db, ids);
-  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin' }));
+  const results = await twice(() => moveInOneTransaction({ req, id, stamp, date: newDate, plans, reason: reasonCode || 'admin', overlaps }));
   // Saved by now: nothing below may answer that the jobs did not move.
   const { current, left } = await followThrough(req, id, plans, results, { newDate, notify });
   const notice = notify && current.length > 0 && (await quietly('text', id, () => tellCustomer(current, newDate)) || { sent: false, error: 'The text could not be sent.' });
@@ -268,4 +269,4 @@ async function planMoveAfterEdit(req, id, move) {
   };
 }
 
-module.exports = { stampOf, moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };
+module.exports = { MOVED_TEXT, stampOf, moveOffer, planTogether, moveTogether, planMoveAfterEdit, lockJobs, twice, followUpsLeft };
