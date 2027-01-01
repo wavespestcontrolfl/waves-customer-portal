@@ -7,6 +7,8 @@
  * the linked ids its box showed (409 when they changed since): admins only. Texts and charges nobody.
  * POST /send { stamp } = the office's Send: the finished jobs go out now, with their invoice, charge, text and email
  * (linked-day-release.js, seconds later); admins only.
+ * POST /bring { jobId, day, start } = "Bring here" on a linked job left behind on another day (services/linked-left-behind.js):
+ * that one visit moves next to this one and the customer gets the usual moved text; admins only. 409 with nothing moved.
  */
 const express = require('express');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
@@ -33,6 +35,15 @@ router.post('/', requireAdmin, async (req, res, next) => {
 
 router.post('/send', requireAdmin, async (req, res, next) => {
   try { send(res, await requestSend(req, req.params.visitId, { stamp: req.body?.stamp })); } catch (err) { failed(err, res, next); }
+});
+
+router.post('/bring', requireAdmin, async (req, res, next) => {
+  try {
+    const visit = await readBox(req, req.params.visitId);
+    if (!visit) return send(res, null);
+    const notes = await require('../services/linked-left-behind').bringHere(req, req.params.visitId, { jobId: req.body?.jobId, day: req.body?.day, start: req.body?.start });
+    return send(res, { ...await readBox(req, req.params.visitId), notes });
+  } catch (err) { return failed(err.statusCode && !err.isOperational ? Object.assign(err, { isOperational: true, status: err.statusCode }) : err, res, next); }
 });
 
 module.exports = router;

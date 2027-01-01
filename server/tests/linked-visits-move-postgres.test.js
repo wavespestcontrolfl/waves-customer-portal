@@ -60,6 +60,7 @@ postgres('moving linked jobs together', () => {
     app.use(express.json());
     app.use('/d', require('../routes/admin-dispatch'));
     app.use('/s', require('../routes/admin-schedule'));
+    app.use('/b/:visitId', require('../routes/admin-same-day-jobs'));
     app.use((err, _req, res, _next) => res.status(err.status || err.statusCode || 500).json({ error: err.message, code: err.code }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   });
@@ -673,6 +674,75 @@ postgres('moving linked jobs together', () => {
       expect(await slot(lawn)).toBe(`${day} 08:00-09:00`);
       expect(await notes()).toContain('Side gate sticks');
       expect(mockTexts).toHaveLength(0);
+    });
+  });
+
+  describe('Bring here: a linked job left on another day', () => {
+    const box = async (job, body) => {
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/b/${job.id}${body ? '/bring' : ''}`, body && { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: res.status, body: await res.json() };
+    };
+    const behind = async (job) => (await box(job)).body.box?.behind;
+    // Everything here is one transaction, so the history's own clock stands still: each move is a minute after the last.
+    let minute;
+    beforeEach(() => { minute = 0; });
+    const moveOne = async (job, newDate, newWindow = '13:00-14:00') => {
+      const seen = (await trx('reschedule_log').select('id')).map((row) => row.id);
+      expect((await call(`${job.id}/reschedule`, { newDate, newWindow, notifyCustomer: false })).status).toBe(200);
+      minute += 1;
+      await trx('reschedule_log').whereNotIn('id', seen).update({ created_at: new Date(Date.now() + minute * 60000) });
+    };
+
+    test('both boxes offer it, and the tap puts the job back at its distance with one text', async () => {
+      expect(await behind(lawn)).toBeUndefined();
+      await moveOne(lawn, next);
+      expect(await behind(lawn)).toEqual([{ id: pest.id, title: 'Pest Control', day, bring: { day: next, start: '14:00', end: '15:00' } }]);
+      expect(await behind(pest)).toEqual([{ id: lawn.id, title: 'Lawn Care', day: next, bring: { day, start: '08:00', end: '09:00' } }]);
+      const done = await box(lawn, { jobId: pest.id, day: next, start: '14:00' });
+      expect(done.status).toBe(200);
+      expect([await slot(lawn), await slot(pest)]).toEqual([`${next} 13:00-14:00`, `${next} 14:00-15:00`]);
+      expect(done.body.box.behind).toBeUndefined();
+      expect(done.body.box.visit).toMatchObject({ count: 2 });
+      expect(mockTexts.map((text) => text.metadata.scheduled_service_id)).toEqual([pest.id]);
+    });
+
+    test('a list that changed moves nothing and texts nobody', async () => {
+      await moveOne(lawn, next);
+      await moveOne(lawn, next, '15:00-16:00');
+      expect(await box(lawn, { jobId: pest.id, day: next, start: '14:00' })).toMatchObject({ status: 409, body: { code: 'jobs_changed' } });
+      expect(await slot(pest)).toBe(`${day} 09:00-10:00`);
+      expect(mockTexts).toHaveLength(0);
+    });
+
+    test('not for an unlinked, finished or held job, one of another technician or home, or one that came after the other left', async () => {
+      await moveOne(lawn, next);
+      const without = async (change) => { await change(); const found = await behind(lawn); return found; };
+      const update = (fields) => () => trx('scheduled_services').where({ id: pest.id }).update(fields);
+      expect(await without(update({ status: 'completed' }))).toBeUndefined();
+      expect(await without(update({ status: 'confirmed', property_id: null }))).toBeUndefined();
+      expect(await without(update({ property_id: homeId, technician_id: mockStaff.id }))).toBeUndefined();
+      await update({ technician_id: lawn.technician_id })();
+      expect(await behind(lawn)).toHaveLength(1);
+      await trx('linked_day_choices').insert({ scheduled_service_id: pest.id, service_date: day, unlinked: true });
+      expect(await behind(lawn)).toBeUndefined();
+      await trx('linked_day_choices').del();
+      await moveOne(pest, etDateString(addETDays(new Date(), 5)));
+      await moveOne(pest, day, '09:00-10:00');
+      expect(await behind(lawn)).toBeUndefined();
+    });
+
+    test('a technician sees the job and no button, and cannot bring it', async () => {
+      await moveOne(lawn, next);
+      mockStaff = await trx('technicians').where({ id: lawn.technician_id }).first();
+      expect(await behind(lawn)).toEqual([{ id: pest.id, title: 'Pest Control', day }]);
+      expect((await box(lawn, { jobId: pest.id, day: next, start: '14:00' })).status).toBe(403);
+      expect(await slot(pest)).toBe(`${day} 09:00-10:00`);
+    });
+
+    test('switched off, nothing is offered', async () => {
+      await moveOne(lawn, next);
+      process.env.GATE_LINKED_VISITS_TOGETHER = 'false';
+      expect(await behind(lawn)).toBeUndefined();
     });
   });
 });
