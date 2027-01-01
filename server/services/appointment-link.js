@@ -51,8 +51,8 @@ function dayListKey({ id, customer_id: customerId }, day) {
 
 function dayListKeyValid(svc, day, key) {
   const expected = dayListKey(svc, day);
-  if (!expected || typeof key !== 'string' || key.length !== expected.length) return false;
-  return crypto.timingSafeEqual(Buffer.from(key), Buffer.from(expected));
+  const given = Buffer.from(typeof key === 'string' ? key : '');
+  return Boolean(expected) && given.length === expected.length && crypto.timingSafeEqual(given, Buffer.from(expected));
 }
 
 // Path and short-code identity of the link. The day link has its own `kind`, so no other message about the visit reuses it.

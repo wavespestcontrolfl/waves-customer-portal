@@ -96,7 +96,7 @@ it('nothing can be approved from last cards, and a failed read takes them away',
   failing = '/admin/timesheets/pending';
   waiting = [];
   render(TABS.approvals[0]);
-  expect(screen.getByRole('button', { name: 'Select all pending' })).toBeDisabled();
+  expect(screen.getByRole('button', { name: 'Select pending' })).toBeDisabled();
   expect(screen.getByText(/5\.0h overtime/)).toBeInTheDocument();
   await answerAll();
   expect(await screen.findByText(/Could not load timesheets for/)).toBeInTheDocument();

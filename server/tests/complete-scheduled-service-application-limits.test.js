@@ -399,6 +399,18 @@ describe('the office notification for a finding (raised through the admin alert 
     expect(unavailable[3].metadata).toMatchObject({ doneWhen: 'limits_checked', subject: { type: 'visit', id: SERVICE_ID } });
   });
 
+  test('the alert names the customer, and a name with an initial or a date still leaves the office its alert', async () => {
+    const notify = notifyFor();
+    const whyFor = async (first_name, last_name) => {
+      notify.mockClear();
+      await notifyOfficeOfLimitFindings({ svc: { ...service, first_name, last_name }, record, findings: [over] });
+      return notify.mock.calls.map(([, , why]) => why);
+    };
+    expect(await whyFor('Pat', 'Example')).toEqual(['Pat Example: Celsius WG is over its yearly limit: 2 of 2 already used.']);
+    expect(await whyFor('J.', 'Fixture')).toEqual(['J Fixture: Celsius WG is over its yearly limit: 2 of 2 already used.']);
+    expect(await whyFor('Moved', '2026-12-01')).toEqual(['Celsius WG is over its yearly limit: 2 of 2 already used.']);
+  });
+
   test('a product over both limits rings once per limit type, the interval one worded in days', async () => {
     const notify = notifyFor();
     await notifyOfficeOfLimitFindings({ svc: service, record, findings: [over, { ...over, limitType: 'min_interval_days', current: 19, max: 60 }] });

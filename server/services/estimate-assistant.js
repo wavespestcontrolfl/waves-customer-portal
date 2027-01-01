@@ -89,6 +89,7 @@ function normalizeServiceName(value) {
   const key = raw.toLowerCase().replace(/[_-]+/g, ' ');
   if (/\bpalms?\b|\bpalm injection\b/.test(key)) return 'Palm Injection';
   if (/rodent/.test(key) && /bait|station|monitor/.test(key)) return 'Rodent Bait Stations';
+  if (/\bbed weed control\b/.test(key)) return 'Bed Weed Control';
   if (/lawn|turf|weed|fung/.test(key)) return 'Lawn Care';
   if (/mosquito/.test(key)) return 'Mosquito Control';
   if (/termite/.test(key)) return 'Termite Service';

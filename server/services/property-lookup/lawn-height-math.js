@@ -36,8 +36,11 @@ function extreme(grid, w, h, size, sign) {
   return pass(pass(grid, 1, w, h, w), w, h, w, 1);
 }
 
-function percentile(grid, share) {
-  const sorted = Float32Array.from(grid).sort();
+/** Read from the photo less its outer `trim` feet, the part of a wide photo the model's training photos did not have. */
+function percentile(grid, share, w, trim) {
+  const h = grid.length / w;
+  const inner = (v, i) => i % w >= trim && i % w < w - trim && i >= trim * w && i < (h - trim) * w;
+  const sorted = Float32Array.from(trim ? grid.filter(inner) : grid).sort();
   return sorted[Math.floor((sorted.length - 1) * share)];
 }
 
@@ -128,11 +131,11 @@ function colorCells(rgb, w, h) {
   return out;
 }
 
-function colorLayers(cells, w, h) {
+function colorLayers(cells, w, h, trim) {
   const { r, g, b, spread } = cells;
   const bright = r.map((v, i) => (v + g[i] + b[i]) / 3);
   const green = r.map((v, i) => (2 * g[i] - v - b[i]) / (3 * bright[i] + 1));
-  const middle = percentile(bright, 0.5) + 1;
+  const middle = percentile(bright, 0.5, w, trim) + 1;
   const layers = [
     r.map((v, i) => v / (bright[i] + 1)),
     g.map((v, i) => v / (bright[i] + 1)),
@@ -151,9 +154,9 @@ function colorLayers(cells, w, h) {
   return layers;
 }
 
-function heightLayers(height, w, h) {
+function heightLayers(height, w, h, trim) {
   const { top, strength } = height;
-  const scale = percentile(strength, 0.9) + 1;
+  const scale = percentile(strength, 0.9, w, trim) + 1;
   const shine = strength.map((v) => v / scale);
   const layers = [
     top, extreme(extreme(top, w, h, 3, 1), w, h, 3, -1),
@@ -175,18 +178,19 @@ const HEIGHT_LAYER_COUNT = 11;
 const LAYER = Object.freeze({ bright: 3, green: 4, redOverBlue: 5, heightMean: 28 });
 
 /** One grid per model input. The height inputs are missing (NaN) when `height` is null. */
-function cellFeatures({ rgb, height, w, h }) {
+function cellFeatures({ rgb, height, w, h, trim = 0 }) {
   const missing = new Float32Array(w * h).fill(NaN);
   return [
-    ...colorLayers(colorCells(rgb, w, h), w, h),
-    ...(height ? heightLayers(height, w, h) : Array.from({ length: HEIGHT_LAYER_COUNT }, () => missing)),
+    ...colorLayers(colorCells(rgb, w, h), w, h, trim),
+    ...(height ? heightLayers(height, w, h, trim) : Array.from({ length: HEIGHT_LAYER_COUNT }, () => missing)),
   ];
 }
 
-/** The chance (0 to 1) that each cell is mowed grass. */
-function grassChance(layers, model) {
+/** The chance (0 to 1) that each cell is mowed grass. Cells left out of `wanted` stay 0: this is the slowest step. */
+function grassChance(layers, model, wanted = null) {
   const out = new Float32Array(layers[0].length);
   for (let i = 0; i < out.length; i += 1) {
+    if (wanted && !wanted[i]) continue;
     let score = model.base;
     for (const tree of model.trees) {
       let node = 0;

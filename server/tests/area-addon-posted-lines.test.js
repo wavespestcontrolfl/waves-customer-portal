@@ -136,14 +136,14 @@ describe('assertPostedAreaAddOnsSold: the posted add-ons against the locked esti
 
   // Codex round 28: one estimate sells one application of an add-on.
   test('the same add-on twice (two lines, or the visit\'s own service and a line) is refused', () => {
-    const message = 'Bed Pre-Emergent Weed Control is on this appointment more than once. An estimate sells one application: remove the extra line.';
+    const message = 'One-Time Bed Weed Control is on this appointment more than once. An estimate sells one application: remove the extra line.';
     expect(() => rows.assertPostedAreaAddOnsSold(both, [{ key: WEB }, { key: BED, price: both.prices[BED] }, { key: BED, price: both.prices[BED] }])).toThrow(expect.objectContaining({ status: 409, code: 'AREA_ADDON_DUPLICATE', message }));
     expect(() => rows.assertPostedAreaAddOnsSold(both, [{ key: WEB, price: both.prices[WEB] }, { key: WEB, price: both.prices[WEB] }])).toThrow(refused('AREA_ADDON_DUPLICATE'));
   });
 
   test('an add-on the revised estimate no longer sells is refused with the staff message, whether it is the visit\'s own service or a line', () => {
     const revised = estimateSelling([{ key: 'web_sweep' }]);
-    const message = 'Bed Pre-Emergent Weed Control is not sold on the linked estimate any more. The estimate changed after this appointment was built: reopen the estimate and build the appointment again.';
+    const message = 'One-Time Bed Weed Control is not sold on the linked estimate any more. The estimate changed after this appointment was built: reopen the estimate and build the appointment again.';
     expect(() => rows.assertPostedAreaAddOnsSold(revised, [{ key: WEB }, { key: BED, price: both.prices[BED] }])).toThrow(expect.objectContaining({ code: 'AREA_ADDON_NOT_ON_ESTIMATE', message }));
     expect(() => rows.assertPostedAreaAddOnsSold(revised, [{ key: BED }])).toThrow(refused('AREA_ADDON_NOT_ON_ESTIMATE'));
   });
@@ -154,7 +154,7 @@ describe('assertPostedAreaAddOnsSold: the posted add-ons against the locked esti
   });
 
   test('a stale price is refused: the sold price must equal the posted gross price', () => {
-    const message = 'The price of Bed Pre-Emergent Weed Control on the estimate changed after this appointment was built: reopen the estimate and build the appointment again.';
+    const message = 'The price of One-Time Bed Weed Control on the estimate changed after this appointment was built: reopen the estimate and build the appointment again.';
     expect(() => rows.assertPostedAreaAddOnsSold(both, [{ key: BED, price: both.prices[BED] + 10 }])).toThrow(expect.objectContaining({ code: 'AREA_ADDON_PRICE_CHANGED', message }));
     expect(() => rows.assertPostedAreaAddOnsSold(both, [{ key: BED, price: null }])).toThrow(refused('AREA_ADDON_PRICE_CHANGED'));
     expect(() => rows.assertPostedAreaAddOnsSold(both, [{ key: WEB }, { key: BED, price: String(both.prices[BED]) }])).not.toThrow();

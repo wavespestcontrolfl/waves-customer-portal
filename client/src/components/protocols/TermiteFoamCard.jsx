@@ -28,8 +28,8 @@ function Bring({ cans, labelUrl, pictures, steps, layer }) {
       <Item url={pictures.battery} name="Milwaukee battery" />
       <Item url={pictures.bit} name="1/4 in bit" note="Drywall and wood" />
       <Item url={pictures.masonryBit} name="3/8 in masonry bit" note="Concrete" />
-      <Item url={pictures.spackling} name="Spackling" note="Drywall" />
-      <Item url={pictures.woodFiller} name="Wood filler" note="Wood" />
+      <Item url={pictures.spackling} name="DAP DryDex spackling" note="Drywall" />
+      <Item url={pictures.woodFiller} name="DAP Plastic Wood-X" note="Wood filler" />
       <Item url={pictures.plugs} name="3/8 in plastic plugs" note="Concrete" />
       <Item url={pictures.vacuum} name="Hoover vacuum" />
     </RowCard>
@@ -89,7 +89,7 @@ const Foam = ({ job }) => <>
 </>;
 
 const Finish = ({ job, epa, holes }) => <>
-  <SheetRows title="Holes" lines={[job === "Inside" ? "Plug every hole in rooms people use" : "Plug every hole rain can reach", job === "Outside" && "No foam left on the surface", "Dust is cleaned up"]} />
+  <SheetRows title="Holes" lines={[job === "Inside" ? "Plug every hole in rooms people use" : "Plug every hole rain can reach", job === "Inside" && "Fill drywall holes with DAP DryDex spackling", "Fill wood holes with DAP Plastic Wood-X", job === "Outside" && "Paint over the filler once it is dry", job === "Outside" && "No foam left on the surface", "Dust is cleaned up"]} />
   <SheetRows title="Photos" lines={["Before", "After", job === "Inside" && "Old pellets, then clean them up"]} />
   <RowCard title="Log">
     <OpenRow name="Product" value="Termidor Foam" />

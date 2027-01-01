@@ -9,7 +9,7 @@ describe('admin estimate roach UI copy', () => {
   test('the live admin estimator offers roach activity without explaining copy', () => {
     const source = readRepoFile('client/src/pages/admin/EstimateToolViewV2.jsx');
 
-    expect(source).toContain('label="Roach Activity"');
+    expect(source).toContain('label="Roach activity"');
     expect(source).toContain('Native / Palmetto / American roaches');
     expect(source).toContain('German roaches');
     expect(source).not.toContain('per-visit multiplier.');
@@ -20,10 +20,10 @@ describe('admin estimate roach UI copy', () => {
     const source = readRepoFile('client/src/pages/admin/EstimateToolViewV2.jsx');
 
     expect(source).not.toContain('Standalone Native Cockroach Treatment');
-    expect(source).toMatch(/isCommercialEstimateInput\(form\) \? \(\s*<Field label="Service Type"/);
+    expect(source).toMatch(/isCommercialEstimateInput\(form\) \? \(\s*<Field label="Service type"/);
     expect(source).toContain('German Roach Cleanout');
     expect(source).toContain('Cockroach Treatment Service');
-    expect(source).toContain('Service Type');
+    expect(source).toContain('Service type');
 
     // One home price (owner 2026-12-26): the form no longer asks how bad it is.
     expect(source).not.toMatch(/germanRoachSeverity|Infestation Severity|\$450|\$550/);

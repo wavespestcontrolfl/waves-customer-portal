@@ -49,6 +49,7 @@ const { last10 } = require('./messaging/deferred-recipient-identity');
 const { excludeUnresolvedSendReservations } = require('./messaging/review-ask-reservation');
 const { promiseMetaOf } = require('./time-promise');
 const { linkedVisitsTogetherLive } = require('../config/feature-gates');
+const { createTeller, resumedText, heldBodyNow, closeOthers } = require('./rain-out-together');
 const { etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
 const { addDateOnlyDays, dateOnlyString, validDateOnly } = require('../utils/date-only');
 
@@ -1110,9 +1111,9 @@ async function findExistingBatchNotice(conn, eventKey) {
   return query.first('id', 'status', 'scheduled_for');
 }
 
-async function reconcilePriorBatchNotice(conn, eventKey) {
+async function reconcilePriorBatchNotice(conn, eventKey, noticeKey = null) {
   try {
-    const existing = await findExistingBatchNotice(conn, eventKey);
+    const existing = await findExistingBatchNotice(conn, eventKey) || (noticeKey && await findExistingBatchNotice(conn, noticeKey));
     if (!existing) return { outcome: 'none' };
     if (existing.status === 'scheduled') {
       return {
@@ -1142,7 +1143,7 @@ async function reconcilePriorBatchNotice(conn, eventKey) {
 function buildDeferredBatchSmsRow({
   customer, serviceId, body, scheduledFor, messageType, templateKey, reasonCode,
   chosenDate, chosenWindow, actorUserId, batchKey, approvedAt, isPickLink,
-  dayPromise, dayMeta, promisedWindowUnknown, eventKey,
+  dayPromise, dayMeta, promisedWindowUnknown, eventKey, sharedMeta,
 }) {
   const TWILIO_NUMBERS = require('../config/twilio-numbers');
   return {
@@ -1176,6 +1177,7 @@ function buildDeferredBatchSmsRow({
       ...(Number.isFinite(dayMeta?.move_notice_slot_ms) ? { move_notice_slot_ms: dayMeta.move_notice_slot_ms } : {}),
       ...(promisedWindowUnknown ? { promised_window_unknown: true } : {}),
       requires_registered_dispatch: true,
+      ...sharedMeta,
     }),
   };
 }
@@ -1183,7 +1185,7 @@ function buildDeferredBatchSmsRow({
 async function queueDeferredBatchSms({
   conn, customer, serviceId, body, scheduledFor, messageType, templateKey, reasonCode,
   chosenDate, chosenWindow, actorUserId, batchKey, approvedAt, isPickLink = false,
-  dayRungSendArgs = null, dayMeta = null, claimCommit = null,
+  dayRungSendArgs = null, dayMeta = null, claimCommit = null, sharedMeta = {},
 }) {
   const dayPromise = promiseMetaOf(dayMeta);
   const promisedWindowUnknown = dayRungSendArgs?.promisedWindowUnknown === true || dayPromise.promise_level === 'day';
@@ -1191,7 +1193,7 @@ async function queueDeferredBatchSms({
   const row = buildDeferredBatchSmsRow({
     customer, serviceId, body, scheduledFor, messageType, templateKey, reasonCode,
     chosenDate, chosenWindow, actorUserId, batchKey, approvedAt, isPickLink,
-    dayPromise, dayMeta, promisedWindowUnknown, eventKey,
+    dayPromise, dayMeta, promisedWindowUnknown, eventKey, sharedMeta,
   });
   const runInTx = (fn) => (typeof conn.transaction === 'function' ? conn.transaction(fn) : fn(conn));
   return runInTx(async (trx) => {
@@ -1386,9 +1388,11 @@ async function replayDeferredBatchSms(meta, {
     promisedWindowUnknown, conn, lookupServiceSlotFn,
   });
   if (!slotGuard.ok) return slotGuard.result;
-  return sendFn({
+  const text = await heldBodyNow(meta, conn).catch(() => null);
+  if (!text) return { sent: false, blocked: true, code: 'SLOT_GUARD_LOOKUP_FAILED', retryable: true };
+  const sent = await sendFn({
     to: verified.toPhone,
-    body: meta.message_body,
+    body: text.body,
     channel: 'sms',
     audience: 'customer',
     purpose: 'appointment',
@@ -1399,8 +1403,10 @@ async function replayDeferredBatchSms(meta, {
     ...(promisedWindowUnknown ? { promisedWindowUnknown: true } : {}),
     identityTrustLevel: 'phone_matches_customer',
     operatorInitiated: true,
-    metadata: buildReplaySmsMetadata(meta, dayPromise),
+    metadata: { ...buildReplaySmsMetadata(meta, dayPromise), ...text.metadata },
   });
+  await closeOthers(sent, text.others);
+  return sent;
 }
 
 // ── Per-stop commit executors ──────────────────────────────────────────────
@@ -2021,10 +2027,10 @@ function formatQueuedMovedSmsResult(queued) {
 }
 
 async function queueDeferredMovedStopSms({
-  conn, customer, job, chosen, sourceDate, reasonCode, actorUserId, batchKey, deliveryNow, rainOut, forecastHealth, claimCommit,
+  conn, customer, job, chosen, sourceDate, reasonCode, actorUserId, batchKey, deliveryNow, rainOut, forecastHealth, claimCommit, together,
 }) {
   const releaseAt = nextBatchTextReleaseET(deliveryNow);
-  const rendered = await rainOut.sendMovedSms({
+  const render = (about = {}) => rainOut.sendMovedSms({
     job,
     customer,
     reasonCode,
@@ -2036,16 +2042,20 @@ async function queueDeferredMovedStopSms({
     sourceDate,
     renderOnly: true,
     now: releaseAt,
+    ...about,
   });
+  const rendered = await render();
   if (!rendered?.rendered || !rendered.body) {
     return { smsSent: false, smsDeferred: false, smsReason: rendered?.reason || 'render_failed' };
   }
+  const { body, meta, delayMs = 0 } = await (together ? together.heldText(render, rendered) : rendered);
   const queued = await queueDeferredBatchSms({
     conn,
     customer,
     serviceId: job.id,
-    body: rendered.body,
-    scheduledFor: releaseAt,
+    body,
+    sharedMeta: meta,
+    scheduledFor: new Date(releaseAt.getTime() + delayMs),
     messageType: rendered.renderedKey || 'rain_out_moved_v2',
     templateKey: rendered.templateKey || rendered.renderedKey || 'rain_out_moved_v2',
     reasonCode,
@@ -2064,7 +2074,7 @@ async function queueDeferredMovedStopSms({
 
 async function notifyMovedBatchStop({
   job, target, sourceDate, reasonCode, actorUserId, batchKey, now, getNow = null, conn, rainOut, forecastHealth,
-  claimCommit = null,
+  claimCommit = null, together = null,
 }) {
   const deliveryNow = typeof getNow === 'function' ? getNow() : now;
   const customer = {
@@ -2092,11 +2102,12 @@ async function notifyMovedBatchStop({
       sourceDate,
       now: deliveryNow,
       notificationEventKey: batchNotificationEventKey(batchKey, job.id, false),
+      ...together?.send,
     });
     return { smsSent: sent?.sent === true, smsDeferred: false, smsReason: sent?.sent ? null : (sent?.reason || 'not_sent') };
   }
   return queueDeferredMovedStopSms({
-    conn, customer, job, chosen, sourceDate, reasonCode, actorUserId, batchKey, deliveryNow, rainOut, forecastHealth, claimCommit,
+    conn, customer, job, chosen, sourceDate, reasonCode, actorUserId, batchKey, deliveryNow, rainOut, forecastHealth, claimCommit, together,
   });
 }
 
@@ -2344,10 +2355,10 @@ async function revalidateMovedStopForNotice({ conn, serviceId, target, requirePh
 }
 
 async function prepareRecoveredMovedStop({
-  conn, id, notifyCustomer, eventKey, target, loadStopByIdFn, preloadedLiveRow = null,
+  conn, id, notifyCustomer, eventKey, noticeKey = null, target, loadStopByIdFn, preloadedLiveRow = null,
 }) {
   if (notifyCustomer !== false) {
-    const prior = await reconcilePriorBatchNotice(conn, eventKey);
+    const prior = await reconcilePriorBatchNotice(conn, eventKey, noticeKey);
     if (prior.outcome === 'reconcile_failed') {
       return { action: 'short_circuit', sms: { ...prior.sms, _keepRetryable: true } };
     }
@@ -2416,6 +2427,7 @@ async function finalizeMovedStopClaim({
         notifyCustomer,
         jobSnapshot: jobNotifySnapshot(job),
         target,
+        noticeKey: claim.existing?.noticeKey, shared: claim.existing?.shared,
       },
       { expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: finishNow, claimLeaseMs: 0 },
     );
@@ -2476,7 +2488,7 @@ function hasValidRecipientPhone(job) {
 }
 
 async function syncAndDeliverMovedNotice({
-  id, activeJob, target, moved, claim, ctx, deliveryNow, skipNoticeSms,
+  id, activeJob, target, moved, claim, ctx, deliveryNow, skipNoticeSms, together = null, told = null,
 }) {
   const {
     date, reasonCode, actorUserId, cleanBatchKey, notifyCustomer, conn, rainOut, forecastHealth, claimLeaseMs,
@@ -2506,9 +2518,9 @@ async function syncAndDeliverMovedNotice({
   const claimCommit = deferredMoveClaimCommit({
     batchKey: cleanBatchKey, id, moved, claim, now: deliveryNow, claimLeaseMs,
   });
-  const sms = await safeNotifyMovedStop({
+  const sms = told || await safeNotifyMovedStop({
     notifyCustomer, job: activeJob, target, sourceDate: date, reasonCode, actorUserId,
-    batchKey: cleanBatchKey, now: deliveryNow, getNow: () => deliveryNow, conn, rainOut, forecastHealth, claimCommit,
+    batchKey: cleanBatchKey, now: deliveryNow, getNow: () => deliveryNow, conn, rainOut, forecastHealth, claimCommit, together,
   });
   if (willNotifyNow && reminderSynced && !sms.smsSent) {
     await rearmReminderWindowsFn(reminderGuards, reminderFallbackEntry(id, moved.newDate, moved.newWindow));
@@ -2516,10 +2528,11 @@ async function syncAndDeliverMovedNotice({
   return { reminderSynced, skipReminderEffects: false, sms };
 }
 
-async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false, preloadedLiveRow = null }) {
+// `together`, `told`, `at`: rain-out-together.js, for jobs that share one text.
+async function finishMovedStopNotification({ id, job, target, moved, claim, ctx, recovered = false, preloadedLiveRow = null, at = null, ...shared }) {
   const { cleanBatchKey, notifyCustomer, now, getNow, conn, qualityDates, loadStopByIdFn } = ctx;
   const readNow = typeof getNow === 'function' ? getNow : () => now;
-  const deliveryNow = readNow();
+  const deliveryNow = at || readNow();
   const eventKey = batchNotificationEventKey(cleanBatchKey, id, false);
   const expectedTarget = target?.date && target?.window?.start ? target : { date: moved.newDate, window: moved.newWindow };
 
@@ -2527,7 +2540,7 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
   let skipNoticeSms = null;
   if (recovered) {
     const prep = await prepareRecoveredMovedStop({
-      conn, id, notifyCustomer, eventKey, target: expectedTarget, loadStopByIdFn, preloadedLiveRow,
+      conn, id, notifyCustomer, eventKey, noticeKey: claim.existing?.noticeKey, target: expectedTarget, loadStopByIdFn, preloadedLiveRow,
     });
     if (prep.action === 'short_circuit') {
       return finalizeMovedStopClaim({
@@ -2541,7 +2554,7 @@ async function finishMovedStopNotification({ id, job, target, moved, claim, ctx,
 
   qualityDates.add(moved.newDate);
   const { reminderSynced, skipReminderEffects, sms } = await syncAndDeliverMovedNotice({
-    id, activeJob, target, moved, claim, ctx, deliveryNow, skipNoticeSms,
+    id, activeJob, target, moved, claim, ctx, deliveryNow, skipNoticeSms, ...shared,
   });
   return finalizeMovedStopClaim({
     id, job: activeJob, target, moved, claim, ctx, recovered, reminderSynced, skipReminderEffects, sms, finishNow: readNow(),
@@ -2694,7 +2707,7 @@ async function commitClaimedStop(id, job, claim, ctx) {
   }
   leaseState.raw = movedSaved.raw;
 
-  return finishMovedStopNotification({ id, job, target: reqMove.target, moved, claim: leaseState, ctx });
+  return ctx.teller.tell({ id, job, target: reqMove.target, moved, claim: leaseState });
 }
 
 async function resumeMovedStop(id, claim, ex, ctx) {
@@ -2719,6 +2732,7 @@ async function resumeMovedStop(id, claim, ex, ctx) {
     claim,
     ctx: { ...ctx, date: ex.sourceDate || date, reasonCode: ex.reasonCode || reasonCode, notifyCustomer: ex.notifyCustomer !== false && notifyCustomer },
     recovered: true,
+    ...await resumedText(ex.shared, { id, conn: ctx.conn, sendsNow: isInsideBatchTextWindow(ctx.getNow()) }),
   });
 }
 
@@ -3069,8 +3083,8 @@ function summarizeBatchCommit({ cleanBatchKey, date, results, callList, outdoorH
     movedCount: movedRows.length,
     pickHandoffCount: pickRows.length,
     skippedIdempotentCount: skippedRows.length,
-    sentSmsCount: results.filter((r) => r.smsSent === true).length,
-    deferredSmsCount: results.filter((r) => r.smsDeferred === true).length,
+    sentSmsCount: results.filter((r) => r.smsSent === true && !r.toldWith).length,
+    deferredSmsCount: results.filter((r) => r.smsDeferred === true && !r.toldWith).length,
     callListCount: callList.length,
     failedCount: failedRows.length,
     needsAttentionCount: needsAttention.length,
@@ -3099,7 +3113,7 @@ function resolveCommitDeps(deps) {
     captureReminderGuardsFn: deps.captureReminderGuards || defaultCaptureReminderGuards,
     rearmReminderWindowsFn: deps.rearmReminderWindows || defaultRearmReminderWindows,
     sendSmsFn: deps.sendSms || sendCustomerMessage,
-    buildLinkFn: deps.buildRescheduleLink || buildRescheduleLink,
+    buildLinkFn: deps.buildRescheduleLink || buildRescheduleLink, openLinkedJobs: deps.openLinkedJobs, labelOf: deps.labelOf,
     claimLeaseMs: Number.isFinite(deps.claimLeaseMs) && deps.claimLeaseMs > 0 ? deps.claimLeaseMs : DEFAULT_CLAIM_LEASE_MS,
   };
 }
@@ -3159,6 +3173,25 @@ async function prepareCommitStopContext({
   };
 }
 
+// Linked jobs share one text (rain-out-together.js). `hold` renews a waiting job's claim and saves on it what a retry needs to know of that text.
+function tellerFor(ctx, requestedIds, d) {
+  const { cleanBatchKey, conn, claimLeaseMs, getNow: readNow } = ctx;
+  const hold = async ({ id, claim }, text) => {
+    const saved = await updateBatchStopRecord(conn, cleanBatchKey, id, { ...parseStopClaim(claim.raw), ...text }, {
+      expectedRaw: claim.raw, leaseToken: claim.leaseToken, now: readNow(), claimLeaseMs,
+    });
+    if (saved.updated) claim.raw = saved.raw;
+    return saved.updated;
+  };
+  return createTeller({
+    requestedIds, liveById: ctx.liveById, notifyCustomer: ctx.notifyCustomer, conn, hold, readNow,
+    finish: (entry) => finishMovedStopNotification({ ...entry, ctx }),
+    lost: (entry) => finalizeMovedStopClaim({ ...entry, ctx, reminderSynced: false, finishNow: readNow(), sms: { smsSent: false, smsDeferred: false, leaseLost: true, smsReason: 'lease_lost' } }),
+    keyOf: (id) => batchNotificationEventKey(cleanBatchKey, id, false),
+    loadLinkedFn: d.openLinkedJobs, labelFn: d.labelOf,
+  });
+}
+
 /**
  * Commit a 1-tap Post-Rain Route Mover batch.
  */
@@ -3195,7 +3228,8 @@ async function commitBatchRainOut({
   const outdoorHold = await saveOptionalOutdoorHold({
     pauseOutdoorSelfBook, isPastSourceDate, date, resolvedBlock, technicianId, cleanBatchKey, actorUserId, conn, todayStr, saveHoldFn: d.saveHoldFn,
   });
-  for (const id of requestedIds) results.push(await commitOneStop(id, stopCtx));
+  stopCtx.teller = tellerFor(stopCtx, requestedIds, d);
+  for (const id of requestedIds) results.push(...await stopCtx.teller.after(id, await commitOneStop(id, stopCtx)));
 
   return summarizeBatchCommit({ cleanBatchKey, date, results, callList, outdoorHold, qualityDates });
 }

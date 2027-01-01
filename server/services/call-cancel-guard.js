@@ -34,28 +34,55 @@ const realConversation = (call) => isRealConversation(call, parseExtraction(call
  * @returns {Promise<null|{callId:string, at:string, summary:string|null}>}
  */
 async function latestCancelCall(customerId, { now = new Date(), phone = null } = {}) {
-  if (!customerId && !phone) return null;
-  const recent = await db('call_log')
+  // An id typed in capitals is the same id to the database, so it has to be to the comparison below.
+  return (await latestCancelCalls([{ customerId: customerId && String(customerId).toLowerCase(), phone }], { now }))[0];
+}
+
+// The same answer for each of `people` ([{ customerId, phone }]), in their order, read together.
+async function latestCancelCalls(people, { now = new Date() } = {}) {
+  const customerIds = [...new Set(people.map((person) => person.customerId).filter(Boolean))];
+  const phones = [...new Set(people.map((person) => person.phone).filter(Boolean))];
+  if (!customerIds.length && !phones.length) return people.map(() => null);
+  const calls = await db('call_log')
     .where({ processing_status: 'processed' })
     .where((q) => {
-      if (customerId) q.where({ customer_id: customerId });
-      if (phone) q.orWhere({ from_phone: phone }).orWhere({ to_phone: phone });
+      if (customerIds.length) q.whereIn('customer_id', customerIds);
+      if (phones.length) q.orWhereIn('from_phone', phones).orWhereIn('to_phone', phones);
     })
     .where('created_at', '>=', new Date(now.getTime() - NOTICE_WINDOW_DAYS * DAY_MS))
     .modify((qb) => whereNotSandboxCall(qb))
     .orderBy('created_at', 'desc')
-    .limit(NOTICE_SCAN_LIMIT)
-    .select('id', 'created_at', 'processing_status', 'answered_by', 'ai_extraction_enriched');
-  const latest = recent.find(realConversation);
-  if (!latest) return null;
-  // The newest cancel card decides (a reprocess can file a second one; a dismissal of the newer one wins).
-  const card = await db('triage_items')
-    .where({ call_log_id: latest.id, reason_code: CANCEL_REASON })
-    .orderBy('created_at', 'desc')
-    .orderBy('id', 'desc')
-    .first('summary', 'status');
-  if (!card || !COUNTED_CANCEL_CARD_STATUSES.includes(card.status)) return null;
-  return { callId: latest.id, at: new Date(latest.created_at).toISOString(), summary: card.summary || null };
+    .select('id', 'customer_id', 'from_phone', 'to_phone', 'created_at', 'processing_status', 'answered_by');
+  const recentOf = ({ customerId, phone }) => calls
+    .filter((call) => (customerId && call.customer_id === customerId) || (phone && [call.from_phone, call.to_phone].includes(phone)))
+    .slice(0, NOTICE_SCAN_LIMIT);
+  const recent = people.map(recentOf);
+  const cardByCall = await newestCancelCards([...new Set(recent.flat().map((call) => call.id))]);
+  const counted = (call) => COUNTED_CANCEL_CARD_STATUSES.includes(cardByCall.get(call.id)?.status);
+  // The long part of a call is read only for people with a cancel card that stands: nobody else can have a notice.
+  const standing = recent.map((theirs) => (theirs.some(counted) ? theirs : []));
+  const extractionById = await extractionsOf(standing.flat().map((call) => call.id));
+  return standing.map((theirs) => {
+    const latest = theirs.find((call) => realConversation({ ...call, ai_extraction_enriched: extractionById.get(call.id) }));
+    if (!latest || !counted(latest)) return null;
+    return { callId: latest.id, at: new Date(latest.created_at).toISOString(), summary: cardByCall.get(latest.id).summary || null };
+  });
 }
 
-module.exports = { latestCancelCall };
+// Call id -> its newest cancel card, which decides (a reprocess can file a second one; a dismissal of the newer one wins).
+async function newestCancelCards(callIds) {
+  const cards = callIds.length ? await db('triage_items')
+    .whereIn('call_log_id', callIds)
+    .where({ reason_code: CANCEL_REASON })
+    .orderBy('created_at', 'asc')
+    .orderBy('id', 'asc')
+    .select('call_log_id', 'summary', 'status') : [];
+  return new Map(cards.map((card) => [card.call_log_id, card]));
+}
+
+async function extractionsOf(callIds) {
+  const rows = callIds.length ? await db('call_log').whereIn('id', [...new Set(callIds)]).select('id', 'ai_extraction_enriched') : [];
+  return new Map(rows.map((row) => [row.id, row.ai_extraction_enriched]));
+}
+
+module.exports = { latestCancelCall, latestCancelCalls };

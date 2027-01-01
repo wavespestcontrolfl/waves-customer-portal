@@ -3,6 +3,8 @@
 // completion-default gates say. Pinned older visits and a missing staged row get
 // no calculated products and a block; the staged visit gets the row's rate and
 // its sunny-turf limit. Synthetic data only.
+// The May Tetrino line left the live recipe (owner 2027-01-01); its code is still tested here.
+jest.mock('../config/lawn-protocol-v13.json', () => require('./helpers/lawn-v13-with-tetrino'));
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const { buildPlanForService } = require('../services/waveguard-plan-engine');
 const { LAWN_V13_VERSION, visitProtocolQuery } = require('../services/lawn-program');

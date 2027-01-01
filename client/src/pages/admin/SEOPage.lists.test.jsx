@@ -179,7 +179,7 @@ describe("Links, Mentions", () => {
   it("opens each long list on twenty rows, with its own Load", async () => {
     answer({ "/admin/seo/llm-mentions": dash });
     renderPage("?view=backlinks&linksTab=llm");
-    await screen.findByText("Latest answer evidence");
+    await screen.findByText("Latest answers");
     const count = (pattern) => screen.queryAllByText(pattern).length;
     expect(count(/^synthetic question \d\d/)).toBe(20);
     expect(count(/^Synthetic Rival \d\d$/)).toBe(20);
@@ -196,13 +196,13 @@ describe("Links, Mentions", () => {
     const grid = [answers[0], { ...answers[1], check_date: "2026-12-14T00:00:00.000Z" }, answers[2]];
     answer({ "/admin/seo/llm-mentions": { ...dash, grid } });
     renderPage("?view=backlinks&linksTab=llm");
-    expect(await screen.findByText("25 active queries observed across 1 engines · last measured Dec 14, 2026")).toBeInTheDocument();
+    expect(await screen.findByText("25 questions, 1 engine · last measured Dec 14, 2026")).toBeInTheDocument();
   });
 
   it("says no day when there is no answer to date it by", async () => {
     answer({ "/admin/seo/llm-mentions": { ...dash, grid: [] } });
     renderPage("?view=backlinks&linksTab=llm");
-    expect(await screen.findByText("25 active queries observed across 1 engines")).toBeInTheDocument();
+    expect(await screen.findByText("25 questions, 1 engine")).toBeInTheDocument();
   });
 });
 
@@ -274,18 +274,66 @@ describe("Analytics", () => {
   });
 });
 
+describe("Links, empty and failed", () => {
+  it("counts only the citation states that have listings", async () => {
+    answer({ "/admin/seo/backlinks": {
+      citations: [{ id: 1, directory_name: "Synthetic Directory", status: "fetch-blocked", status_detail: { reason: "challenge" } }],
+      citationStats: { total: 1, verified: 0, mismatched: 0, "fetch-blocked": 1, unverified: 0, missing: 0 },
+    } });
+    renderPage("?view=backlinks&linksTab=citations");
+    expect(await screen.findByText("Unreadable 1")).toBeInTheDocument();
+    expect(screen.getByText("Bot challenge or captcha")).toBeInTheDocument();
+    expect(screen.queryByText(/^(Verified|Mismatched|Unverified|Missing) /)).not.toBeInTheDocument();
+  });
+
+  it("shows a gap without a rating it does not have, and says when there are none", async () => {
+    answer({ "/admin/seo/backlinks": { competitorGaps: [
+      { id: 1, source_domain: "one.example.org", competitor_domain: "rival.example.com", source_domain_rating: 41, anchor_text: "pest help" },
+      { id: 2, source_domain: "two.example.org", competitor_domain: "rival.example.com", source_domain_rating: null, anchor_text: null },
+    ] } });
+    renderPage("?view=backlinks&linksTab=gaps");
+    expect(await screen.findByText("Competitor gaps (2)")).toBeInTheDocument();
+    expect(screen.getAllByText(/^DR/)).toHaveLength(1);
+    expect(screen.getByText("Links to rival.example.com")).toBeInTheDocument();
+
+    cleanup();
+    answer({ "/admin/seo/backlinks": { competitorGaps: [] } });
+    renderPage("?view=backlinks&linksTab=gaps");
+    expect(await screen.findByText("No competitor gaps")).toBeInTheDocument();
+    expect(screen.queryByText(/\(0\)/)).not.toBeInTheDocument();
+  });
+
+  it("says Mentions has nothing once, with no card titles", async () => {
+    answer({ "/admin/seo/llm-mentions": {
+      summary: { queriesTracked: 0, platforms: [] }, benchmark: { observedQuestions: 0, questions: 40 }, entity: { observedQuestions: 0, byQuestion: [{ key: "q", observed: 0 }] },
+      citedUrlHealth: { candidates: 0, checked: 0, bad: 0, badUrls: [] }, citedPageRanking: { since: "2026-12-01", pages: [], placements: [] }, grid: [],
+    } });
+    renderPage("?view=backlinks&linksTab=llm");
+    expect(await screen.findByText("No recent AI answers")).toBeInTheDocument();
+    expect(screen.queryAllByRole("heading", { level: 3 })).toHaveLength(0);
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+  });
+
+  it("says a part of Mentions the server could not read failed, never that it is empty", async () => {
+    answer({ "/admin/seo/llm-mentions": { grid: [], citedPageRanking: null, citedUrlHealth: null } });
+    renderPage("?view=backlinks&linksTab=llm");
+    expect(await screen.findByRole("alert")).toHaveTextContent("Some cited pages could not be loaded.");
+    expect(within(screen.getByRole("alert")).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+  });
+});
+
 describe("Links, Overview", () => {
   it("keeps the link scan and the link totals off the other Links tabs", async () => {
     answer({ "/admin/seo/backlinks": { total: 7, citations: [], citationStats: { total: 0 } } });
     renderPage("?view=backlinks");
     expect(await screen.findByRole("button", { name: "Scan" })).toBeInTheDocument();
-    expect(screen.getByText("Total links")).toBeInTheDocument();
+    expect(screen.getByText("Critical")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: "Citations" }));
-    expect(await screen.findByText("Directory citations (0)")).toBeInTheDocument();
+    expect(await screen.findByText("No citations yet")).toBeInTheDocument();
     expect(screen.queryByRole("searchbox", { name: "Search citations" })).not.toBeInTheDocument();
     expect(screen.queryByRole("button", { name: "Scan" })).not.toBeInTheDocument();
-    expect(screen.queryByText("Total links")).not.toBeInTheDocument();
+    expect(screen.queryByText("Critical")).not.toBeInTheDocument();
   });
 });
 

@@ -216,7 +216,7 @@ const propertyEditRule = input => !String(input?.label ?? '').trim();
 // moves every later visit of the plan too: a bulk change, so it keeps its card.
 function rescheduleRule(input, preview) {
   const pin = preview?.pinned_appointment;
-  return Boolean(pin && typeof pin === 'object' && !pin.visit_id && !preview.series_move);
+  return Boolean(pin && typeof pin === 'object' && !pin.visit_id && !preview.series_move && !preview.linked_stays);
 }
 
 function customerUpdateRule(input, preview) {

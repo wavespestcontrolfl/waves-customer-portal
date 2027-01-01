@@ -488,6 +488,25 @@ describe('snapshot', () => {
     expect(JSON.stringify(logger.warn.mock.calls)).not.toContain('db down');
   });
 
+  test('the next refresh asks the slow wording guard only about what it has not found clean: new lines and banned ones', async () => {
+    const guard = jest.spyOn(require('../services/sms-shadow-drafter'), 'hasBannedCustomerCopy');
+    const clean = [approved(1, CLEAN), approved(2, 'We treat honeybee swarms on request.')];
+    const asked = async (rows) => { guard.mockClear(); await Bank.refreshBankFacts({ dbi: fakeDb(rows), now: () => T0 }); return guard.mock.calls.length; };
+    expect(await asked(clean)).toBeGreaterThan(0);
+    expect(await asked(clean)).toBe(0);
+    expect(Bank.getApprovedBankFacts({ now: T0 })).toHaveLength(2);
+
+    const withBanned = [...clean, approved(3, "Yes, it's safe to go in.")];
+    expect(await asked(withBanned)).toBe(1);
+    expect(await asked(withBanned)).toBe(1);
+    expect(Bank.getApprovedBankFacts({ now: T0 })).toHaveLength(2);
+
+    guard.mockImplementation(() => { throw new Error('guard did not load'); });
+    await asked([...clean, approved(3, 'We service Ruskin on Thursdays.')]);
+    guard.mockRestore();
+    expect(await Bank.refreshBankFacts({ dbi: fakeDb([...clean, approved(3, 'We service Ruskin on Thursdays.')]), now: () => T0 })).toHaveLength(3);
+  });
+
   test('a row written around the service is dropped at load: each hard block, a hash mismatch, a code-line copy, a later duplicate', async () => {
     const rows = [
       approved(1, CLEAN),

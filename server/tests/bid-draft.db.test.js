@@ -149,6 +149,15 @@ const RESULT = { documents: [{ name: 'rfq.pdf', pages: 3, attachment_ids: [] }],
     expect(row1.due_at.toISOString()).toBe('2027-06-22T18:00:00.000Z');
   });
 
+  test('each file goes to the read with the day its email came', async () => {
+    const received = new Date('2026-07-15T18:00:00Z');
+    await mockPg('emails').update({ received_at: received, body_text: 'Please send a proposal by close of business on Monday, July 20.' }).whereIn('id', mockPg('bid_opportunity_emails').where({ bid_id: bidId }).select('email_id'));
+    const { files } = (await call('GET', '')).draft;
+    await call('POST', '', { attachment_ids: files.map(({ id }) => id) });
+    await until('ready');
+    expect(readDocuments.mock.calls[0][0].map(({ sent }) => sent)).toEqual([received, received]);
+  });
+
   test('a read never changes an agency or date the bid has, or anything on a decided bid', async () => {
     const due = new Date('2027-05-01T16:00:00Z');
     await mockPg('bid_opportunities').where({ id: bidId }).update({ gc_or_agency: 'Typed Agency', due_at: due, due_confirmed: true });

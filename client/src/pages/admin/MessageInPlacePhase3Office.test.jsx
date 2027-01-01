@@ -250,7 +250,7 @@ describe("Phase 3 PR 1: in-place SMS from office screens & AdminLayoutV2", () =>
     expect(screen.queryByRole("button", { name: /Open thread/ })).not.toBeInTheDocument();
   });
 
-  it("ReviewVelocityEngine row SMS button opens CustomerSmsPanel in place and hides when no phone", async () => {
+  it("ReviewVelocityEngine row Text button opens CustomerSmsPanel in place and hides when no phone", async () => {
     vi.stubGlobal("fetch", vi.fn((url) => {
       const s = String(url);
       if (s.includes("/admin/reviews/outreach-candidates")) {
@@ -280,7 +280,7 @@ describe("Phase 3 PR 1: in-place SMS from office screens & AdminLayoutV2", () =>
     );
 
     await screen.findByText("Taylor Brooks");
-    const smsButtons = screen.getAllByRole("button", { name: "SMS" });
+    const smsButtons = screen.getAllByRole("button", { name: "Text" });
     expect(smsButtons).toHaveLength(1);
 
     fireEvent.click(smsButtons[0]);

@@ -116,8 +116,9 @@ router.post('/check-limits', async (req, res, next) => {
 
     const serviceContext = pickServiceContext(req.body);
     const results = [];
+    const lawnReads = new Map();
     for (const p of products) {
-      const check = await LimitChecker.checkLimits(customerId, p.productId, new Date(), undefined, { propertyId: propertyId || null, proposal: true, ...serviceContext });
+      const check = await LimitChecker.checkLimits(customerId, p.productId, new Date(), undefined, { propertyId: propertyId || null, proposal: true, ...serviceContext, lawnReads });
       results.push({ productId: p.productId, productName: p.name, ...check });
     }
 

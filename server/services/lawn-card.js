@@ -52,14 +52,14 @@ function sheetRate(product, site) {
 }
 
 // A use on this month's lines, or null. A line's use on another grass is not this lawn's.
-function useOnLines({ line, product, site, when, how = [], stop = [], tell = [] }, { lines, month, grass }) {
+function useOnLines({ line, product, site, mound = null, when, how = [], stop = [], tell = [] }, { lines, month, grass }) {
   const mine = (words) => line.test(words) && (!ANY_GRASS.test(words) || GRASS[grass].test(words));
   const raw = lines.find((each) => nameOf(each) === product && usesOf(each).some(mine));
   if (!raw) return null;
   const words = usesOf(raw).find(mine);
   // Large patch has an amount only in the months whose line says its water.
   const held = /large patch/.test(words) && !lines.some((each) => /large patch/.test(each) && WATER.test(each));
-  return { product, picture: productThumb(product), when: wordsFor(when, month), rate: held ? null : rateOf(raw, words, product) || sheetRate(product, site), held, how, stop, tell };
+  return { product, picture: productThumb(product), when: wordsFor(when, month), rate: held || mound ? null : rateOf(raw, words, product) || sheetRate(product, site), mound, held, how, stop, tell };
 }
 
 const has = (lines, name) => lines.some((each) => nameOf(each).startsWith(name));
@@ -114,8 +114,7 @@ const waysOf = (whole) => ['Spray', 'Spread'].filter((way) => whole.some((row) =
 const leftHome = (oneTime, weeds, spots) => (oneTime ? [!weeds && 'weed_backpack', !spots.length && 'bg_sprayer', !weeds && !spots.length && 'flowzone_battery'] : []);
 function gearOf(ways, weeds, spots, oneTime) {
   const left = leftHome(oneTime, weeds, spots);
-  const keys = LAWN_CARD_GEAR.filter((key) => !left.includes(key) && (key !== 'push_spreader' || ways.includes('Spread')) && (!['lawn_rig', 'lawn_gun_tip'].includes(key) || ways.includes('Spray'))
-    && (key !== 'hand_spreader' || spots.some(({ uses }) => uses.some(({ product }) => product === 'Advion Insect Granule'))));
+  const keys = LAWN_CARD_GEAR.filter((key) => !left.includes(key) && (key !== 'push_spreader' || ways.includes('Spread')) && (!['lawn_rig', 'lawn_gun_tip'].includes(key) || ways.includes('Spray')));
   return Object.fromEntries(withGearPhotos(keys.map((key) => ({ key, name: GEAR[key].name }))).map(({ key, name, photo, steps }) => [key, { name, photo, steps }]));
 }
 

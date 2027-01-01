@@ -66,6 +66,9 @@ function gateNotes(line) {
   return { required: texts(true), notes: texts(false) };
 }
 
+// Another pest's own dose (waveguard-plan-engine.js pestDosesOf).
+const pestDoses = ({ planSpot }) => Object.fromEntries(['grubRatePer1000', 'flOzPerMound'].filter((key) => planSpot?.[key]).map((key) => [key, planSpot[key]]));
+
 /** Spread onto a lawn visit's own product card; nothing on an added service or another line. `isTankMixable`: job-card.js's own test of spray or spread. */
 function lawnDoseForCard(facts, line, isTankMixable) {
   if (!facts.isLawn || line.source) return {};
@@ -79,6 +82,7 @@ function lawnDoseForCard(facts, line, isTankMixable) {
       sqft: treatedSqft || null,
       waterGal: dry ? null : carrierGallons || null,
       rate,
+      ...pestDoses(line),
       ...steps,
       reason,
       conditions,

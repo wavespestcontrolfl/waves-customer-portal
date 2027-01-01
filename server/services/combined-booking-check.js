@@ -97,6 +97,7 @@ const FAMILY_LABELS = {
   termite_bait: 'Termite',
   foam_recurring: 'Termite foam',
   palm_injection: 'Palm',
+  bed_weed_control: 'Bed weeds',
 };
 
 function familyLabel(family) {

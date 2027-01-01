@@ -14,7 +14,7 @@ const NAME = 'synthetic.example';
 const ANSWERS = {
   '/seo/advisor': { report: { date: '2026-12-21', report_data: { grade: 'C', overall_assessment: NAME } } },
   '/seo/rankings-monitor': { window: {}, summary: { pages_tracked: 1, clicks: 4321 }, pages: [] },
-  '/seo/backlinks': { total: 4321, citations: [] },
+  '/seo/backlinks': { total: 4321, warning: 4321, citations: [] },
   '/seo/site-rollup': { totals: { calls: 4321 } },
   '/analytics/overview': { totals: { sessions: 4321 } },
   '/backlink-agent/queue': { items: [{ id: 'q1', url: 'https://synthetic.example', domain: NAME, status: 'pending' }] },
@@ -48,7 +48,7 @@ const mount = (search) => render(<MemoryRouter initialEntries={[`/admin/seo${sea
 it.each([
   ['Advisor', '?view=advisor', NAME, 'Get advice'],
   ['Monitor', '?view=rankings-monitor', '4,321', '28d'],
-  ['Links', '?view=backlinks', '4321', 'Scan'],
+  ['Links', '?view=backlinks', '4,321', 'Scan'],
   ['Agent', '?view=backlinks&linksTab=agent', NAME, 'Add target'],
   ['Sites', '?view=by-site', '4,321', '7d'],
   ['Analytics', '?view=analytics', '4,321', '28d'],

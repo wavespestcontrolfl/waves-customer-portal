@@ -290,7 +290,7 @@ describe("DashboardPageV2 sections", () => {
     // TODAY — the completion tile, then the weekly reports.
     // The completion gauge card repeated the tile and is gone (owner 2026-12-21).
     expect(document.getElementById("today")).toContainElement(
-      screen.getByText("Service Completion"),
+      screen.getByText("Jobs completed"),
     );
     expect(screen.queryByText("Today's Completion")).not.toBeInTheDocument();
     expect(document.getElementById("today")).toContainElement(
@@ -298,9 +298,9 @@ describe("DashboardPageV2 sections", () => {
     );
     expect(screen.queryByText("Weekly Monday BI briefing")).not.toBeInTheDocument();
     // GROWTH
-    await screen.findByText("Google Reviews");
+    await screen.findByText("Google reviews");
     expect(document.getElementById("growth")).toContainElement(
-      screen.getByText("Google Reviews"),
+      screen.getByText("Google reviews"),
     );
     // The SEO screen shows search and site traffic, so Growth no longer repeats it.
     expect(screen.queryByText("Organic search & website traffic")).not.toBeInTheDocument();
@@ -322,10 +322,10 @@ describe("DashboardPageV2 sections", () => {
     // PROFIT — the adjusted-EBITDA bridge is its own card NEXT TO the margin
     // tiles (company-level vs job-level; never combined).
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Tech Utilization"),
+      screen.getByText("Workday spent on jobs"),
     );
     expect(document.getElementById("profit")).toContainElement(
-      screen.getByText("Stops / Hour"),
+      screen.getByText("Stops an hour"),
     );
     // These moved to Services, Customers, Reviews, Invoices and Banking.
     for (const gone of ["Service mix", "Job margin by service line", "Why customers leave", "Accounts receivable aging", "Cash forecast & runway", "Recurring plans trend"]) {
@@ -346,7 +346,7 @@ describe("DashboardPageV2 sections", () => {
     expect(screen.queryByText("No data yet")).not.toBeInTheDocument();
     // RETENTION
     expect(document.getElementById("retention")).toContainElement(
-      screen.getByText("14d Re-Service (30d)"),
+      screen.getByText("Re-services within 14 days"),
     );
     expect(document.getElementById("retention")).toContainElement(
       screen.getByText("Monthly dues grow 7% a month on average"),
@@ -366,13 +366,13 @@ describe("DashboardPageV2 sections", () => {
     );
     // CASH
     expect(document.getElementById("cash")).toContainElement(
-      screen.getByText("Prepaid Owed"),
+      screen.getByText("Prepaid work owed"),
     );
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("May ’26 snapshot"),
     );
     // Unsent drafts are their own number, in red while any wait.
-    expect(screen.getByText("Unsent Drafts").closest(".ui-card, [class*=rounded]")).toHaveTextContent("1 invoice, 3+ days old");
+    expect(screen.getByText("Unsent drafts").closest(".ui-card, [class*=rounded]")).toHaveTextContent("1 invoice, 3+ days old");
     expect(document.getElementById("cash")).toContainElement(
       screen.getByText("Billing health"),
     );
@@ -489,28 +489,28 @@ describe("DashboardPageV2 sections", () => {
       ? Promise.resolve({ days: 90, series: { completion_rate: [{ value: 40 }, { value: 50 }] } })
       : fetchFixture(path, options));
     renderPage();
-    const label = await screen.findByText("Service Completion");
+    const label = await screen.findByText("Jobs completed");
     await waitFor(() => expect(label.parentElement.querySelector("polyline")).toBeInTheDocument());
     fireEvent.click(screen.getByRole("button", { name: "7 days" }));
-    await waitFor(() => expect(within(document.getElementById("today")).getByText("Service Completion").parentElement.querySelector("polyline")).toBeNull());
+    await waitFor(() => expect(within(document.getElementById("today")).getByText("Jobs completed").parentElement.querySelector("polyline")).toBeNull());
   });
 
   it("hides the owner-only months of cash on 403 without locking other admins out of the dashboard", async () => {
     renderPage();
-    expect((await screen.findByText("Months of Cash")).parentElement).toHaveTextContent("3.2");
+    expect((await screen.findByText("Months of cash")).parentElement).toHaveTextContent("3.2");
     cleanup();
     clearAdminReadCache();
     const fetchFixture = adminFetch.getMockImplementation();
     const forbidden = Object.assign(new Error("Forbidden"), { status: 403 });
     adminFetch.mockImplementation((path, options) => (path.split("?")[0] === "/admin/dashboard/cash-runway" ? Promise.reject(forbidden) : fetchFixture(path, options)));
     renderPage();
-    await screen.findByText("Unsent Drafts");
+    await screen.findByText("Unsent drafts");
     await act(async () => {});
-    expect(screen.queryByText("Months of Cash")).not.toBeInTheDocument();
+    expect(screen.queryByText("Months of cash")).not.toBeInTheDocument();
     expect(screen.queryByText("Dashboard access requires an admin account.")).not.toBeInTheDocument();
   });
 
-  it("says unavailable, never zero, for every number the server could not read", async () => {
+  it("shows a dash, never zero, for every number the server could not read, and says so once a section", async () => {
     const fetchFixture = adminFetch.getMockImplementation();
     const answers = {
       "/admin/dashboard/core-kpis": {
@@ -548,13 +548,18 @@ describe("DashboardPageV2 sections", () => {
     expect(await screen.findByText("Could not load revenue by city.", {}, { timeout: 20000 })).toBeInTheDocument();
     expect(screen.getByText("Could not load tech leaderboard.")).toBeInTheDocument();
     for (const label of [
-      "Google Reviews", "Call → Booking", "Net Plan Revenue", "Net Customers", "Plan customers kept",
-      "Collection Rate", "AR Days", "Autopay Coverage",
+      "Google reviews", "Calls booked", "Net plan revenue", "Net customers", "Plan customers kept",
+      "Collection rate", "Average days unpaid", "On autopay",
     ]) {
       const tile = screen.getAllByText(label).filter((node) => node.tagName !== "H2").map((node) => node.parentElement.textContent)
         .find((text) => text.startsWith(label) && text.includes("—"));
-      expect(tile, label).toMatch(/unavailable$/);
+      expect(tile, label).toBe(`${label}—`);
     }
-    expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent("unavailable");
+    expect(screen.getByText(/Online time-picker conversion/)).toHaveTextContent(/: —$/);
+    for (const what of ["growth", "retention", "cash", "weekly"]) {
+      const line = screen.getByText(`Some ${what} numbers could not be loaded.`).closest("[role=alert]");
+      expect(within(line).getByRole("button", { name: "Retry" })).toBeInTheDocument();
+    }
+    expect(screen.queryByText(/unavailable/i)).not.toBeInTheDocument();
   }, 30000);
 });

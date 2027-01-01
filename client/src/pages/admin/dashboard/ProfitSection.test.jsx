@@ -49,7 +49,7 @@ it("keeps the leaderboard off with 3 technicians when no visit is complete yet",
 
 it("names the job-by-job margin apart from the books' gross margin", () => {
   mount(2, { financial: { activeTechs: 2, grossMarginWeighted: 61.6, jobsDone: 9 } });
-  expect(screen.getByText("Job Margin")).toBeInTheDocument();
+  expect(screen.getByText("Job margin")).toBeInTheDocument();
   expect(screen.getByText("62%")).toBeInTheDocument();
   expect(screen.queryByText(/gross margin/i)).not.toBeInTheDocument();
 });
@@ -57,8 +57,8 @@ it("names the job-by-job margin apart from the books' gross margin", () => {
 it("shows the owner's own field hours with where they come from, and nothing when they are not known", () => {
   const tile = (ownerReliance) => render(<MemoryRouter><ProfitSection kpis={{ financial: {} }} opsMetrics={{ errors: {}, ownerReliance }} /></MemoryRouter>);
   tile({ ownerFieldHoursPerWeek: { last4Weeks: 21.54, sources: { last4Weeks: "stops_standard" } } });
-  expect(screen.getByText("Your Field Hours").parentElement).toHaveTextContent("21.5ha week, last 4 weeks · estimated from stops");
+  expect(screen.getByText("Your field hours").parentElement).toHaveTextContent("21.5ha week, last 4 weeks · estimated from stops");
   cleanup();
   tile(null);
-  expect(screen.queryByText("Your Field Hours")).not.toBeInTheDocument();
+  expect(screen.queryByText("Your field hours")).not.toBeInTheDocument();
 });

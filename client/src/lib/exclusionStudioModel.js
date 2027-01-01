@@ -15,14 +15,15 @@ export const RUN_KINDS = Object.freeze({
 export const PIN_CATEGORIES = Object.freeze({
   standard_point: { key: 'standard_point', label: 'Standard Entry Point', priceLabel: '$75', defaultCaption: 'Seal the gap with 1/4-inch galvanized steel mesh, fastened with screws and washers' },
   roof_high_point: { key: 'roof_high_point', label: 'Roof / High Entry Point', priceLabel: '$150+', defaultCaption: 'Seal the gap where the roof lines meet with 1/4-inch galvanized steel mesh, fastened with screws and washers' },
-  standard_bird_box: { key: 'standard_bird_box', label: 'Standard Bird Box', priceLabel: '$150', defaultCaption: 'Install custom-fitted metal bird box exclusion at roof return' },
-  tile_high_bird_box: { key: 'tile_high_bird_box', label: 'Tile / High Bird Box', priceLabel: '$210', defaultCaption: 'Install tile-profile metal bird box at elevated roof intersection' },
-  custom_bird_box: { key: 'custom_bird_box', label: 'Custom Oversized Bird Box', priceLabel: '$250+', defaultCaption: 'Fabricate and install oversized metal bird box at complex roof joint' },
+  standard_bird_box: { key: 'standard_bird_box', label: 'Standard Bird Box', boxRate: 'standard', defaultCaption: 'Install custom-fitted metal bird box exclusion at roof return' },
+  tile_high_bird_box: { key: 'tile_high_bird_box', label: 'Tile / High Bird Box', boxRate: 'tileHighAccess', defaultCaption: 'Install tile-profile metal bird box at elevated roof intersection' },
+  custom_bird_box: { key: 'custom_bird_box', label: 'Custom Oversized Bird Box', boxRate: 'customOversized', defaultCaption: 'Fabricate and install oversized metal bird box at complex roof joint' },
   advisory: { key: 'advisory', label: 'Note / Photo Only (No Charge)', priceLabel: '$0', defaultCaption: 'Documented site finding for homeowner reference' },
 });
-// Entry points on a spot repair charge the server's spot price when it sends one; every other pin keeps its own label.
+// Entry points on a spot repair charge the server's spot price when it sends one, and bird boxes the server's prices; every other pin keeps its own label.
 const SPOT_PRICE_LABELS = Object.freeze({ standard_point: (price) => `$${price}`, roof_high_point: (price) => `$${price}+` });
-export const pinPriceLabel = (category, spotPrice) => {
+export const pinPriceLabel = (category, spotPrice, boxRates) => {
+  if (category.boxRate) return boxRates ? `$${boxRates[category.boxRate]}${category.key === 'custom_bird_box' ? '+' : ''}` : 'price not loaded';
   const label = SPOT_PRICE_LABELS[category.key];
   if (label && spotPrice === false) return 'price not loaded';
   return label && spotPrice ? label(spotPrice) : category.priceLabel;
