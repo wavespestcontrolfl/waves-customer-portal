@@ -27,6 +27,7 @@ const { adminAuthenticate, requireTechOrAdmin, requireAdmin } = require('../midd
 const { sendCharts } = require('../services/chart-window');
 const { billingAccess, billingTech, alertTechBilling, alertUnsettledRefund, refundablePayment, refundForCaller, money, customerOfProfile } = require('../services/tech-billing');
 const { techPauseClear } = require('../services/tech-credit-plans');
+const { techAnnualPrepay, checkedPrepay } = require('../services/tech-annual-prepay');
 const logger = require('../services/logger');
 const { findSoundAlikeCustomers, shouldSearchSoundAlike } = require('../services/customer-name-search');
 const { stageLifecycleStamps } = require('../services/customer-stages');
@@ -1996,28 +1997,7 @@ function parseAnnualPrepayVisitCount(value) {
   return { visitCount: Math.min(count, 24) };
 }
 
-// Retired-for-sale plans (quarterly T&S) prepay only for a customer already
-// on that plan — the shared booking gate (codex r16 on #4786). The labels
-// handed to it: the posted service type and plan label, plus the plan AS THE
-// TERM WILL RUN IT — inferCoverageCadence over the same three fields
-// createTermForAnnualPrepay stores. An omitted visitCount defaults to 4 and
-// four stored "Tree & Shrub Care" visits infer a quarterly schedule, so the
-// effective count and cadence must reach the gate, never only the posted
-// ones (codex r17 P1). Both prepay endpoints (invoice and recorded payment)
-// read this one helper.
-function annualPrepayRetiredPlanLabels({ coverageServiceType, planLabel, coverageCadence, visitCount }) {
-  const { inferCoverageCadence } = require('../services/annual-prepay-renewals');
-  const effectiveCadence = inferCoverageCadence({
-    coverage_cadence: coverageCadence,
-    coverage_service_type: coverageServiceType,
-    coverage_visit_count: visitCount,
-  });
-  // The synthesized label carries the cadence the term will actually run at
-  // (explicit, else the label's, else the visit count's — a defaulted
-  // four-visit T&S term reads quarterly), never the raw count token: "4x"
-  // under an explicit bimonthly override is not the retired plan (codex r27).
-  return [coverageServiceType, planLabel, `${coverageServiceType} ${effectiveCadence}`];
-}
+const { annualPrepayRetiredPlanLabels } = require('../services/prepay-cadence');
 
 function parseDateOnlyInput(value, field) {
   if (value === undefined || value === null || value === '') return { date: null };
@@ -2117,7 +2097,7 @@ function mapAnnualPrepayTerm(term) {
 
 // The Billing tab as a technician reads it, for the customer screen and the Intelligence Bar.
 const billingForTechnician = (req, customerId) => require('../services/customers/tech-customer-billing')
-  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi });
+  .techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi, annualPrepayTermSetupFeeFallback });
 
 function adminNotificationPrefsDbUpdates(body = {}, existing = {}) {
   const dbUpdates = {};
@@ -6296,7 +6276,7 @@ router.patch('/:id/restore', requireAdmin, async (req, res, next) => {
 // invoice it mints, so the operator enters the FULL plan amount instead of
 // hand-netting the deposit. Read-only; the authoritative read happens again
 // inside the mint transaction.
-router.get('/:id/deposit-credit', requireAdmin, async (req, res, next) => {
+router.get('/:id/deposit-credit', billingAccess(customerOfProfile), async (req, res, next) => {
   try {
     const { pendingDepositCreditForCustomer } = require('../services/estimate-deposits');
     const credit = await pendingDepositCreditForCustomer(req.params.id);
@@ -6344,7 +6324,7 @@ function readAnnualPrepayScopeRequest(body) {
 // unpaid annual prepay invoice. The linked annual_prepay_terms row stays
 // payment_pending until Stripe/manual payment marks the invoice paid; the
 // payment lifecycle then activates the term and stamps covered visits prepaid.
-router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) => {
+router.post('/:id/annual-prepay-invoice', billingAccess(customerOfProfile), techAnnualPrepay('invoice'), async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -6638,7 +6618,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
         }
         pendingCredit = { ...credit, estimateId: requestedCreditEstimateId };
       }
-      invoice = await InvoiceService.create({
+      invoice = await checkedPrepay(req, trx, await InvoiceService.create({
         database: trx,
         customerId: customer.id,
         title: `${coverageServiceType} - Annual Prepay`,
@@ -6661,7 +6641,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
         ...(pendingCredit
           ? { depositCredit: { amount: pendingCredit.amount, estimateId: pendingCredit.estimateId } }
           : {}),
-      });
+      }));
       // Consume exactly what create() applied (it caps the request; payer-billed
       // invoices apply 0 and the ledger stays untouched). A mismatch means the
       // ledger moved under us — roll the whole mint back rather than leave a
@@ -6828,7 +6808,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
       });
       if (!term) throw new Error('Annual prepay term could not be created');
 
-      await trx('activity_log').insert({
+      await trx.transaction((log) => log('activity_log').insert({
         customer_id: customer.id,
         action: 'annual_prepay_invoice_created',
         description: `Annual prepay invoice ${invoice.invoice_number} created for ${coverageServiceType}: $${amount.toFixed(2)} covering ${visitCount} visit(s)`
@@ -6848,7 +6828,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
           term_start: termStart,
           term_end: termEnd,
         }),
-      }).catch((err) => logger.warn(`[customers:annual-prepay-invoice] activity_log insert failed: ${err.message}`));
+      })).catch((err) => logger.warn(`[customers:annual-prepay-invoice] activity_log insert failed: ${err.message}`));
     });
 
     // A credit-settled invoice has no webhook behind it — run the payment
@@ -6866,7 +6846,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
     let delivery = null;
     // Nothing to collect on a credit-settled invoice — never send a pay link
     // for $0 due.
-    if (!chargeInPerson && !settledByDepositCredit) {
+    if (![chargeInPerson, settledByDepositCredit, req.sendsNext].some(Boolean)) {
       try {
         delivery = await InvoiceService.sendViaSMSAndEmail(invoice.id, { operatorInitiated: true, holdExempt: 'operator' });
       } catch (err) {
@@ -6934,7 +6914,7 @@ router.post('/:id/annual-prepay-invoice', requireAdmin, async (req, res, next) =
 // POST /api/admin/customers/:id/annual-prepay - record a 12-month prepay that
 // has already been collected, create the paid invoice, and activate/extend the
 // annual prepay term used by renewal alerts and Customer 360.
-router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
+router.post('/:id/annual-prepay', billingAccess(customerOfProfile), techAnnualPrepay('record'), async (req, res, next) => {
   try {
     const customer = await db('customers').where({ id: req.params.id }).whereNull('deleted_at').first();
     if (!customer) return res.status(404).json({ error: 'Customer not found' });
@@ -7110,7 +7090,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         coverageErr.switchConflict = true;
         throw coverageErr;
       }
-      const invoice = await InvoiceService.create({
+      const invoice = await checkedPrepay(req, trx, await InvoiceService.create({
         database: trx,
         customerId: customer.id,
         // Annual prepay is created and PAID in this same transaction (below), so
@@ -7133,7 +7113,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         }] : [])],
         notes: invoiceNotes,
         dueDate: termStart,
-      });
+      }));
 
       const [updatedInvoice] = await trx('invoices')
         .where({ id: invoice.id })
@@ -7218,8 +7198,8 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
           invoice_id: updatedInvoice.id,
           annual_prepay_term_id: term.id,
           source: 'customer360_annual_prepay',
-          method,
-          reference: reference || null,
+          method, reference: reference || null,
+          check_deposit_id: await require('../services/check-deposit-auto').recordAutomaticCheck(trx, { method, invoice: updatedInvoice, amount: updatedInvoice.total, reference, recordedByTechnicianId: req.technicianId }),
           term_start: termStart,
           term_end: termEnd,
           coverage_service_type: coverageServiceType,
@@ -7228,7 +7208,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
         }),
       }).returning('*');
 
-      await trx('activity_log').insert({
+      await trx.transaction((log) => log('activity_log').insert({
         customer_id: customer.id,
         action: 'annual_prepay_recorded',
         description: `Annual prepay recorded for ${coverageServiceType}: $${Number(updatedInvoice.total).toFixed(2)} covering ${visitCount} visit(s) via ${method.replace(/_/g, ' ')}`,
@@ -7243,7 +7223,7 @@ router.post('/:id/annual-prepay', requireAdmin, async (req, res, next) => {
           term_start: termStart,
           term_end: termEnd,
         }),
-      }).catch((err) => logger.warn(`[customers:annual-prepay] activity_log insert failed: ${err.message}`));
+      })).catch((err) => logger.warn(`[customers:annual-prepay] activity_log insert failed: ${err.message}`));
 
       if (sendReceipt) {
         // Persist delivery with the payment so a restart cannot lose its receipt.

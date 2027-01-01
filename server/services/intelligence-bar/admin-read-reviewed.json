@@ -382,7 +382,7 @@
       ],
       "signals": [],
       "unresolved": [],
-      "hash": "cfe6065a0c9f9fb1897df17c3b6c758e"
+      "hash": "5b8739a668157066571204106da82e21"
     },
     {
       "endpoint": "/admin/customers/:id/estimates-summary",
@@ -1349,7 +1349,7 @@
         "shared/search-period.cjs#iso (depth limit)",
         "shared/search-period.cjs#ms (depth limit)"
       ],
-      "hash": "4360e25b680d5e2ec5a02a8217ef70bf"
+      "hash": "57c88108641180d330e2c728a1870fbb"
     },
     {
       "endpoint": "/admin/invoices/:id",
@@ -1486,7 +1486,7 @@
         "services/visit-completion-packets.js#trx.forShare",
         "utils/datetime-et.js#etParts (depth limit)"
       ],
-      "hash": "ff7d3781c0ac8f8994c708b5d5205345"
+      "hash": "2e38d6915585e52a88c3a74ee3f52a44"
     },
     {
       "endpoint": "/admin/invoices/:id/attachments",
@@ -1500,7 +1500,7 @@
       "unresolved": [
         "routes/admin-invoices.js#middleware billingAccess()"
       ],
-      "hash": "5af06f0866a16b21d2b534234cb2a852"
+      "hash": "37440ed8376133d4247cd1b18feeebe1"
     },
     {
       "endpoint": "/admin/invoices/:id/credit-context",
@@ -1512,7 +1512,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "d2e94d43bba28d5add184f671e507ef9"
+      "hash": "dcc37817de4cf22091680c4ec09771eb"
     },
     {
       "endpoint": "/admin/invoices/:id/receipt-address",
@@ -1524,7 +1524,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "5440e3e49bb092b11a2bf16aab96bc06"
+      "hash": "30c636ebef12cdab101ae812bda7e2c0"
     },
     {
       "endpoint": "/admin/invoices/:id/recipients",
@@ -1565,7 +1565,7 @@
         "routes/admin-invoices.js#middleware mayActOnInvoice()",
         "services/messaging/validators/payer-recipient.js#SEND_FINALIZABLE_STATUSES.includes"
       ],
-      "hash": "fb909021150362987f9a862f4cc8ac9e"
+      "hash": "8560c3e2617f350c640560df1e9902ec"
     },
     {
       "endpoint": "/admin/invoices/customers/search",
@@ -1589,7 +1589,7 @@
         "services/intelligence-bar/name-match.js#simFn",
         "services/intelligence-bar/name-match.js#soundsOf"
       ],
-      "hash": "98f09ff270e0d72d475a66e607d3505b"
+      "hash": "a74680c2b2e00d2fb678e36ec46b0158"
     },
     {
       "endpoint": "/admin/invoices/service-records/:customerId",
@@ -1601,7 +1601,7 @@
       },
       "signals": [],
       "unresolved": [],
-      "hash": "86125e1c1b6a0a9204eb504d0fe9a46c"
+      "hash": "a89f1f758f7f4066265dd0e4fe5c9033"
     },
     {
       "endpoint": "/admin/invoices/stats",
@@ -1618,7 +1618,7 @@
         "services/invoice.js#database.transaction",
         "services/invoice.js#read"
       ],
-      "hash": "ffb716ca489114f6c592c3243e4e91f4"
+      "hash": "dc546a4a0935f6d195d1a4c872235fb1"
     },
     {
       "endpoint": "/admin/job-forms/templates/by-service/:serviceType",
