@@ -4,6 +4,8 @@ require('./config/load-env')();
 require("./instrument.js");
 // AI credit key pool (GATE_AI_CREDIT_KEYS, dark): wraps globalThis.fetch once, before any module builds an Anthropic client.
 require('./services/llm/credit-key-pool').installCreditKeyPool();
+// Names what freezes the server, one recording per release: it must start before the rest of the code loads.
+if (process.env.NODE_ENV === 'production' && process.env.GATE_FREEZE_RECORDER !== 'false') require('./services/freeze-recorder').startFreezeRecorder();
 const Sentry = require("@sentry/node");
 
 // Prevent unhandled promise rejections from crashing the process

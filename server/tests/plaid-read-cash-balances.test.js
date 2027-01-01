@@ -102,6 +102,24 @@ describe('readCashBalances', () => {
     expect(out.unavailable).toEqual([{ institution_name: 'Synthetic Bank', reason: 'needs_confirmation', may_hold_card: false }]);
   });
 
+  test('asks every bank at the same time, keeps their order, and one that fails leaves the others in', async () => {
+    mockState.items = [item(), item({ id: 'item-2', institution_name: 'Second Bank', access_token_enc: 'enc-2' }), item({ id: 'item-3', institution_name: 'Third Bank', access_token_enc: 'enc-3' })];
+    mockState.decrypt['enc-3'] = 'access-token-3';
+    mockState.accounts = [stored(), stored({ plaid_item_id: 'item-2', account_id: 'acc-2', mask: '2222' }), stored({ plaid_item_id: 'item-3', account_id: 'acc-3' })];
+    const waiting = {};
+    plaid.getAccounts.mockImplementation((token) => new Promise((resolve, reject) => { waiting[token] = { resolve, reject }; }));
+    const reading = plaidSync.readCashBalances();
+    await new Promise((resolve) => { setImmediate(resolve); });
+    expect(Object.keys(waiting).sort()).toEqual(['access-token-1', 'access-token-2', 'access-token-3']);
+    const account = (id, available) => ({ accounts: [{ account_id: id, type: 'depository', balances: { available, current: available } }] });
+    waiting['access-token-3'].reject(new Error('synthetic Plaid failure'));
+    waiting['access-token-2'].resolve(account('acc-2', 20));
+    waiting['access-token-1'].resolve(account('acc-1', 10));
+    const out = await reading;
+    expect(out.accounts.map(a => [a.mask, a.available])).toEqual([['1111', 10], ['2222', 20]]);
+    expect(out.unavailable).toEqual([{ institution_name: 'Third Bank', reason: 'error', may_hold_card: false }]);
+  });
+
   test('login_required skips the Plaid call', async () => {
     mockState.items = [item({ status: 'login_required' })];
     const out = await plaidSync.readCashBalances();
