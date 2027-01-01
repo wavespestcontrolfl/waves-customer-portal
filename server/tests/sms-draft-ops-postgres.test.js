@@ -123,6 +123,13 @@ postgres('text draft scripts, on real tables', () => {
       expect(generate).not.toHaveBeenCalled();
     });
 
+    test('drafts a Yes that answers our own question, and masks an invoice number', async () => {
+      await draft('Yes', { draft_response: 'Invoice WPC-2026-0001 is open.', facts_block: 'CUSTOMER: active\nRECENT SMS THREAD:\n[WAVES] Does Tuesday at 9 work?\n[CUSTOMER] Yes', created_at: new Date(at(0).getTime() + 1000) });
+      const lines = await go(jest.fn(async () => ({ parsed: { reply: 'See you Tuesday.' }, passes: 1, converged: true })), '--run');
+      expect(lines[0]).toMatchObject({ skipped: 2, to_draft: 2 });
+      expect(lines.find((line) => line.text === 'Yes')).toMatchObject({ old: 'Invoice [document] is open.', reply: 'See you Tuesday.' });
+    });
+
     test('writes the reply again from the facts of that day, beside the old one', async () => {
       const generate = jest.fn(async () => ({ parsed: { reply: '', missing_info: 'palm service' }, passes: 1, converged: true }));
       const lines = await go(generate, '--run');

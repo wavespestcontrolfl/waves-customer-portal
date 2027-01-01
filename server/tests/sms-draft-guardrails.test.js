@@ -313,7 +313,8 @@ describe('texts that need no reply', () => {
     'Okay \ud83d\udc4d', 'No worries, thank you. Talk to you next year.', 'TEXT', 'Text.', 'text'])('%s costs nothing', (body) => expect(skipped(body)).toBe(true));
   test.each(['Thanks! When is the next one?', 'Ok but the ants are still here', 'Thank you, please call me', 'Ok, I need to cancel Tuesday', 'Thanks, how much is that?',
     'Gate code is changed', 'Text me the price', 'Ok. Roaches in the garage too', 'Thanks. Saw a rat in the attic last night', 'Perfect, go ahead and sign me up',
-    'ok book it', 'Thanks I already sent the check', 'Ok tomorrow', 'Thanks for nothing'])('%s still gets a draft', (body) => expect(skipped(body)).toBe(false));
+    'ok book it', 'Thanks I already sent the check', 'Ok tomorrow', 'Thanks for nothing',
+    'Ok. 请改到周五', 'Ok ❓', 'Thanks 🚨', 'Gracias, ok mañana'])('%s still gets a draft', (body) => expect(skipped(body)).toBe(false));
   test('a closer that answers our question still gets a draft; a bare TEXT never does', () => {
     expect(skipped('Ok see you then', sent('Does Tuesday at 9 work?'))).toBe(false);
     expect(skipped('TEXT', sent('Would you like to call or text? Reply CALL or TEXT.'))).toBe(true);

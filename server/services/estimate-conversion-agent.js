@@ -436,10 +436,11 @@ const CLOSING_WORDS = new Set(("thanks thank thx you u so soo sooo much very ok 
   + "yes yep sir maam mam adam virginia guys all yall team have has merry christmas happy new year holidays holiday sunday weekend day one evening night to your yours family too as well hope and the again will do we'll i'll "
   + "talk soon next appreciate appreciated it for notification update got take care bless god like plan").split(' '));
 function readsAsCloser(body) {
-  const { isCourtesyOnly, isQuietSmsReaction } = require('./sms-intent');
+  const { ACK_EMOJI_RE, isCourtesyOnly, isQuietSmsReaction } = require('./sms-intent');
   if (isCourtesyOnly(body, { awaitingAnswer: false }) || isQuietSmsReaction(body)) return true;
-  const text = String(body || '').replace(/[\u2018\u2019]/g, "'");
-  if (!CLOSER_WORD_RE.test(text) || /[?\d]/.test(text)) return false;
+  const text = String(body || '').replace(ACK_EMOJI_RE, ' ').replace(/[\u2018\u2019]/g, "'").replace(/[\u2026\ufe0f\u200d\u2600\u{1F384}]/gu, ' ');
+  // another language, a digit, a question mark or any other symbol ("Ok. 请改到周五", "Ok ❓") is more than closing words
+  if (!CLOSER_WORD_RE.test(text) || /[^a-z\s'".,!:;()-]/i.test(text)) return false;
   return (text.replace(SEE_YOU_RE, ' ').toLowerCase().match(/[a-z']+/g) || []).every((word) => CLOSING_WORDS.has(word));
 }
 function noReplyNeeded(decision, recentSmsThread = [], body = '') {

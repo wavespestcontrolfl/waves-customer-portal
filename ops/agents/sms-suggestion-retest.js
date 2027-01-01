@@ -9,7 +9,7 @@
 //     node ops/agents/sms-suggestion-retest.js [--days=30] [--until=<ISO time>] [--texts=80] [--run]
 //
 // Without --run it calls no model and only counts. A text costs at most three drafts and three fact checks, about 11 cents at the
-// December 2026 prices, so 80 texts (the most it takes) stay under $9. Names, numbers and addresses are masked in what it prints.
+// December 2026 prices, so 80 texts (the most it takes) stay under $9. Names, numbers, addresses and invoice numbers are masked in what it prints.
 if (require.main === module) {
   if (!process.env.DATABASE_PUBLIC_URL) {
     console.error('DATABASE_PUBLIC_URL is not set. Run: railway run --service Postgres -- railway run --service waves-customer-portal node ops/agents/sms-suggestion-retest.js');
@@ -53,11 +53,18 @@ async function loadDrafts(dbi, { days, until }) {
   return rows;
 }
 
+// Our last text before this one, from the thread in the facts of that day: a "Yes" that answers our question is drafted, never skipped.
+function lastFromUs(factsBlock) {
+  const thread = factsBlock.split(/^RECENT SMS THREAD:$/m).pop();
+  const ours = thread.split(/^(?=\[(?:CUSTOMER|WAVES)\] )/m).filter((line) => line.startsWith('[WAVES] ')).pop();
+  return ours ? [{ direction: 'outbound', body: ours.slice('[WAVES] '.length).trim() }] : [];
+}
+
 /** What the live lane does before any paid draft: a closer is skipped, and the word list leaves some texts to a person. */
 function splitByRule(rows, { noReplyNeeded, needsPerson, route }) {
   const outcome = (row) => {
     if (needsPerson(row.inbound_message)) return 'person';
-    return noReplyNeeded(route(row.inbound_message, { customer: {} }).decision, [], row.inbound_message) ? 'skipped' : 'draft';
+    return noReplyNeeded(route(row.inbound_message, { customer: {} }).decision, lastFromUs(row.facts_block), row.inbound_message) ? 'skipped' : 'draft';
   };
   const labelled = rows.map((row) => ({ row, outcome: outcome(row) }));
   return (name) => labelled.filter((r) => r.outcome === name).map((r) => r.row);
@@ -77,7 +84,7 @@ async function redraft(row, generate) {
 }
 
 async function redraftAll(rows, generate, log) {
-  const redact = (text, row) => require(server('services/eval/waves-ai-replay')).redactCorpusText(text || '', { customer: row });
+  const redact = (text, row) => require(server('services/eval/waves-ai-replay')).redactCorpusText(text || '', { customer: row }).replace(/\b(?:WPC|EST)-\d{4}-\d+\b/gi, '[document]');
   const queue = [...rows];
   const worker = async () => {
     for (let row = queue.shift(); row; row = queue.shift()) {

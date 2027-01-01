@@ -5576,16 +5576,18 @@ function validateBillingDisputeHandling({ reply, inboundMessage = '', intendedAc
 }
 // A customer who says they paid is never told the opposite from our records: the record may be wrong, so a person looks (owner 2027-01-01).
 const SAYS_PAID_RE = new RegExp([
-  // "I paid", "my wife used Zelle", "I already mailed the check"; not "have I paid", "if I paid", "you sent me a payment link"
-  "(?<!\\b(?:have|had|if|when|once|after)\\s+)\\b(?:i|we|he|she|wife|husband)(?:['’]ve)?(?:\\s+(?:have|has|already|just))*\\s+(?:paid|zelled|did\\s+pay|(?:sent|mailed|gave|made|used)\\b.{0,25}\\b(?:check|payment|cash|zelle))\\b",
-  "\\balready\\s+(?:been\\s+)?paid\\b|^\\W*paid\\b",
+  // "I paid", "my wife used Zelle", "I already mailed the check"; not "not sure if I paid", "you sent me a payment link"
+  "(?<!\\b(?:if|whether)\\s+)\\b(?:i|we|he|she|wife|husband)(?:['’]ve)?(?:\\s+(?:have|has|already|just))*\\s+(?:paid|zelled|did\\s+pay|(?:sent|mailed|gave|made|used)\\b.{0,25}\\b(?:check|payment|cash|zelle))\\b",
+  "(?<!\\b(?:if|whether)\\s+(?:\\S+\\s+){1,3})\\balready\\s+(?:been\\s+)?paid\\b|^\\W*paid\\b",
   "\\bpayment\\s+(?:went\\s+through|was\\s+(?:sent|made))\\b",
-  // "that invoice was paid last week", not "has it been paid?"
-  "(?<!(?:^|[.?!,]\\s*)(?:has|have|is|was|can|could)\\b.{0,40})\\b(?:was|been)\\s+paid\\b",
+  "\\b(?:was|been)\\s+paid\\b",
 ].join('|'), 'i');
+// "Have I already paid this?", "has it been paid?" ask; they do not say it
+const ASKS_IF_RE = /^\W*(?:(?:hi|hey|hello)\b(?:\s+\w+)?\s+)?(?:has|have|had|is|was|did|can|could|if|when|once|after)\s+(?:i|we|it|this|that|he|she|you|they|my|our|the)\b/i;
+const saysPaid = (text) => String(text || '').split(/[.?!,\n]+/).some((part) => SAYS_PAID_RE.test(part) && !ASKS_IF_RE.test(part));
 const DENIES_PAYMENT_RE = /\bdon['’]t see (?:any|a) payments?\b|\bhas \$[\d,.]+ due\b|\byour account balance is \$/i;
 function validatePaidClaim({ reply, inboundMessage = '' }) {
-  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS') || !DENIES_PAYMENT_RE.test(String(reply || '')) || !SAYS_PAID_RE.test(String(inboundMessage || ''))) return { ok: true, violations: [] };
+  if (!gateEnvValue('GATE_SMS_REAL_ANSWERS') || !DENIES_PAYMENT_RE.test(String(reply || '')) || !saysPaid(inboundMessage)) return { ok: true, violations: [] };
   return { ok: false, violations: ['the customer says they already paid, and the reply says our records show otherwise - return kind ABSTAIN with an empty reply and {"type":"escalate","note":"needs_person"}'] };
 }
 function abstainAllowed({ parsed, factsBlock, inboundMessage, context, inboundPhone }) {

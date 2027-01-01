@@ -274,6 +274,8 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
       ['That invoice was paid last week', NONE],
       ['I made the payment Friday', NONE],
       ['Paid', 'Your account balance is $120.00.'],
+      ['Have already paid that one', NONE],
+      ['Hey Adam we paid this when you came over did it not process?', NONE],
     ])('%s is not answered with our record', (inbound, reply) => expect(refused(inbound, reply)).toBe(true));
 
     test.each([
@@ -283,6 +285,9 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
       ['Can it be paid by card? What is my balance?', 'Your account balance is $120.00.'],
       ['Have I paid this month?', NONE],
       ['Has that invoice been paid?', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
+      ['Have I already paid this invoice?', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
+      ['Hi Adam, has this already been paid?', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
+      ['Not sure if I already paid this', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
       ['I paid on Monday, did you get it?', 'We received your $120.00 payment on Dec 28, 2026.'],
       ['I already paid that', 'Your account has no balance due.'],
     ])('%s can still be answered', (inbound, reply) => expect(refused(inbound, reply)).toBe(false));
