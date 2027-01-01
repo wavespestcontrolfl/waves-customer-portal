@@ -357,7 +357,7 @@ describe("Links outreach board", () => {
 
     // Approvals read their own address, so the failed view does not hold them back.
     fireEvent.click(screen.getByRole("button", { name: "Approval" }));
-    expect(await screen.findByText("Drafts awaiting approval (0)")).toBeInTheDocument();
+    expect(await screen.findByText("Drafts awaiting approval")).toBeInTheDocument();
     expect(screen.queryByText(/No drafts to approve/)).not.toBeInTheDocument();
     expect(screen.queryByText(/Link prospects unavailable/)).not.toBeInTheDocument();
 
@@ -489,7 +489,7 @@ describe("Links agent", () => {
   it("says why a press failed, on the line the load uses, and reads the lists again", async () => {
     route([[posts("/admin/backlink-agent/verify-emails"), outage]]);
     renderPage("?view=backlinks&linksTab=agent");
-    const press = await screen.findByRole("button", { name: "Verify emails" });
+    const press = await screen.findByRole("button", { name: "Check email" });
     const reads = requested("/admin/backlink-agent/queue").length;
 
     fireEvent.click(press);
@@ -539,8 +539,8 @@ describe("Links agent", () => {
 
   it("keeps its three actions on one row that swipes, each label on one line", async () => {
     renderPage("?view=backlinks&linksTab=agent");
-    const row = (await screen.findByRole("button", { name: "Verify emails" })).parentElement;
-    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Process queue (0)", "Check X targets", "Verify emails"]);
+    const row = (await screen.findByRole("button", { name: "Check email" })).parentElement;
+    expect(within(row).getAllByRole("button").map((b) => b.textContent)).toEqual(["Process queue", "Check X", "Check email"]);
     expect(screen.getByText("Investigate first")).toBeInTheDocument();
     expect(row).toHaveClass("u-scroll-strip", "[&>*]:whitespace-nowrap");
   });
