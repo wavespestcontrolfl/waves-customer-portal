@@ -1666,7 +1666,7 @@
  {
   "slug": "cat-flea",
   "answer": "use",
-  "check": "Walk in white socks",
+  "check": "Walk the room and look",
   "sign": "Tiny, dark, jumps",
   "where": "Floors, and where pets rest.",
   "never": "Never spray the pet.",

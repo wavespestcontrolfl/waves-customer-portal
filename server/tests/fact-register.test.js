@@ -1152,3 +1152,19 @@ describe('codex round 20 — what the widened rules must still leave alone', () 
   });
 });
 
+
+describe('facts saved from chats (owner 2027-01-01)', () => {
+  const { CHAT_FACTS } = require('../services/email-division/chat-facts');
+  const { sanitizeVettedScienceFact } = require('../services/customer-knowledge-bridge');
+
+  test.each(CHAT_FACTS.map((fact) => [fact.slug, fact]))('%s is in the register, and a customer draft can use it whole', (_slug, fact) => {
+    expect(FACTS).toContain(fact);
+    const row = {
+      slug: fact.slug, source: SOURCE, status: 'active', active: true, title: fact.title, summary: fact.quote, content: fact.content, tags: fact.tags,
+      metadata: { source_url: fact.sourceUrls[0], source_urls: fact.sourceUrls, register_hash: _internals.factFingerprint(fact), derived: false, expires_on: fact.expiresOn || null },
+    };
+    const draft = sanitizeVettedScienceFact(row, fact.verifiedOn);
+    expect(draft).toMatchObject({ source: 'science_fact', sourceId: fact.slug });
+    expect(draft.text).not.toMatch(/\.\.\.$|copy must/i);
+  });
+});

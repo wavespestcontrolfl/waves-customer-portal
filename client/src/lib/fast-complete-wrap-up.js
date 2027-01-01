@@ -63,19 +63,17 @@ export const REVIEW_TIME_MISSING_MESSAGE = 'Choose a review request time.';
 
 // Will the completion invoice, and who pays: the schedule row's own facts. A confirmed third-party
 // payer gets the banner.
-// `notBilled`: a bait station inspection only, for which the server mints no invoice and charges no card.
 // `backdated`: a backdated closeout charges no card, so there is no card choice to make.
-export function wrapUpBilling(service, notBilled, visitOutcome = 'completed', backdated = false) {
-  if (notBilled) return { willInvoice: false, reviewAwaitsPayment: false, payerBanner: null };
+export function wrapUpBilling(service, backdated = false) {
   const visit = service || {};
   const lane = (!backdated && visit.billingLane) || {};
-  const { willInvoice, reviewAwaitsPayment } = completionInvoicePrediction({ service: visit, visitPrice: visit.estimatedPrice, visitOutcome });
+  const { willInvoice, reviewAwaitsPayment } = completionInvoicePrediction({ service: visit, visitPrice: visit.estimatedPrice });
   const payer = visit.billedToPayer;
   const payerBanner = payer
     ? `Billed to ${payer.name || 'a third-party payer'} — don't collect payment on site. The invoice goes to the payer, and the customer's completion text gets no pay link.`
     : null;
   const activeCardHold = lane.activeCardHold === true;
-  const canSkipCardCharge = lane.canSkipCardCharge === true && !activeCardHold && !payer && isChargeableSkipOutcome(visitOutcome);
+  const canSkipCardCharge = lane.canSkipCardCharge === true && !activeCardHold && !payer;
   return {
     // `alsoInvoices`: the visit finished on the same sheet sends the customer a bill (FastCompleteBothVisits.jsx).
     willInvoice: willInvoice || visit.alsoInvoices === true,
