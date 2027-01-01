@@ -136,6 +136,13 @@ postgres('payroll bank match in the bank import', () => {
       expect(await trx('expenses').where({ category_id: cat.id }).count('* as n').first()).toMatchObject({ n: '0' });
     });
 
+    it('an overpayment carried over from the last Form 941 is no bank payment: a debit of the same amount stays open', async () => {
+      await trx('tax_filing_calendar').where({ id: filingId }).update({ filing_type: 'payroll_941_credit', status: 'paid', amount_paid: '350.00' });
+      const id = await line('IRS USATAXPYMT 270012345', '350.00', '2026-11-13');
+      await bankImport.runDeterministicMatching();
+      expect(await row(id)).toMatchObject({ status: 'unmatched', matched_tax_filing_id: null });
+    });
+
     it('links the exact net pay and the EFTPS deposit, suggests the one-cent line, and leaves the rest alone', async () => {
       const ids = await seedLines();
       const summary = await bankImport.runDeterministicMatching();

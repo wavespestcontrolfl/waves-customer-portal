@@ -666,6 +666,7 @@
  *   GATE_PAYROLL_MERCURY_STATUS=true (basic payroll option A, owner plan 2026-10-30: Waves works out each W-2 paycheck and Mercury sends it only after the owner approves it in the Mercury app. Needs GATE_PAYROLL. This is the read-only half: the 15-minute poller that reads each payment's approval request and transaction from Mercury, the recipient check when a Mercury recipient id is saved on a technician, the warnings before a send, and the payment chips on the pay run. Needs the env MERCURY_API_TOKEN (a custom token with read scopes and Send Money with Approval) and MERCURY_ACCOUNT_ID; MERCURY_API_BASE defaults to https://api.mercury.com/api/v1. The token, account number, routing number and any Mercury answer are never logged or stored. Read at call time via payrollMercuryStatusLive(), strict 'true', dark by default; off = no Mercury call at all and every payroll output and route is byte for byte today's; rollback = unset. Sends nothing to a customer or staff member.)
  *   GATE_PAYROLL_MERCURY_PAY=true (basic payroll option A, owner plan 2026-10-30. Needs GATE_PAYROLL and GATE_PAYROLL_MERCURY_STATUS. Turns on Send to Mercury and Send again on a finalized pay run: for each bank-transfer paycheck with a Mercury recipient id the portal asks Mercury for an APPROVAL REQUEST (POST request-send-money); no money moves until a different Mercury user approves it in the Mercury app, and this gate never calls Mercury's direct send (GATE_PAYROLL_AUTO_PAY does). A request is never sent twice by code: a lost answer becomes an 'unknown' payment the owner resolves. Read at call time via payrollMercuryPayLive(), strict 'true', dark by default; off = no request is ever made; rollback = unset (existing payment rows stay and still block a void).)
  *   GATE_PAYROLL_AUTO_PAY=off|shadow|true (automatic paychecks, owner 2027-01-01: "We don't want to do anything by hand. It needs to be autonomous." Needs GATE_PAYROLL, GATE_PAYROLL_MERCURY_STATUS and GATE_PAYROLL_MERCURY_PAY. The day before pay goes out the portal approves last week's hours that have no open question, drafts the run and rings the owner with the numbers and Hold; the next morning, if nothing is wrong, it makes the run final and sends each bank-transfer paycheck once with Mercury's direct send, with no approval in Mercury. shadow = everything except finalize and send. Needs the env MERCURY_SEND_TOKEN, PAYROLL_AUTO_PAY_MAX_CHECK_DOLLARS and PAYROLL_AUTO_PAY_MAX_WEEK_DOLLARS, the owner's saved limits and his OK of each payee; any one missing = nothing is sent. Read at call time via payrollAutoPayMode(). Unset = off, and turning it off stops the next send at once. Turning it on is the owner's separate yes.)
+ *   GATE_PAYROLL_EFILE=off|test|true (payroll returns the portal files itself, owner 2027-01-01: "I want it fully autonomous", "Keep in the portal". Needs GATE_PAYROLL and GATE_PAYROLL_TAX_CALENDAR. Form 941 so far: when the quarter is over and its deposits are paid, a notice rings with the totals and Hold, and the next business day the return goes to the IRS through the e-file service (TaxBandits, about $6 a return). test = the service's test site, and the tax calendar is never touched. Read at call time via payrollEfileMode(); off in every environment. Undo = unset; a return already sent stays sent.)
  *   GATE_BUG_ID_EXTENSION=true (owner 2026-10-31, "Let's do the insect identification": the Chrome extension's bug identifier, POST /api/public/bug-id-extension/identify. Anonymous and worldwide, so no lead capture, no pricing, no row and no stored photo; 1–3 photos go to the v2 species-catalog pest engine (identifyPestV2, Gemini-only ladder, as the customer app) and only its customer-facing v2 answer comes back. Paid vision per request, bounded by 6/hour and 15/day per IP plus one worldwide daily cap of its own (PUBLIC_LLM_DAILY_CAP_BUG_ID_EXTENSION, default 100, bucket bug-id-extension) that counts whatever GATE_PUBLIC_LLM_SHARED_CAP says and fails closed. Read at call time via bugIdExtensionLive(), strict 'true', dark by default; off = the whole /api/public/bug-id-extension surface answers 404 before cors(), any limiter or body parser. Sends nothing to anyone. Kill switch: unset.)
  *   GATE_OFFICE_CHAT=true (owner 2026-12-22: a technician's Message office button on Today and his thread at the top of the owner's SMS list. Questions reach the owner login only, as staff app alerts; stored in staff_chat_messages, apart from customer texts, and never sent to a customer. Off = no button, no thread, routes answer enabled:false or 404. Read at call time via officeChatLive())
  *   GATE_TECH_SNAP_ID=true (Identify, the photo button on Schedule > SOPs: enables GET /api/tech/snap-id {enabled:true} and POST /api/tech/snap-id/analyze for 1-tap photo identification of pests, weeds/lawn issues, chemical labels, and gate codes with deterministic Waves protocol lookup from protocols.json. Stateless: stores no photos, writes no DB or customer records, and sends no customer messages. Has a gate as a paid vision API spend guard [Gemini vision primary, Claude vision fallback] and instant kill switch. Read at call time via techSnapIdLive(), strict 'true', dark by default; off = GET reports {enabled:false} and POST answers 404, zero vision calls. Kill = unset.)
@@ -3133,6 +3134,8 @@ const gates = {
   payrollMercuryPay: process.env.GATE_PAYROLL_MERCURY_PAY === 'true',
   // Automatic paychecks (owner 2027-01-01). OFF in every environment; off|shadow|true, read at call time via payrollAutoPayMode().
   payrollAutoPay: process.env.GATE_PAYROLL_AUTO_PAY === 'true',
+  // Payroll returns the portal files itself (owner 2027-01-01). OFF in every environment; off|test|true, read at call time via payrollEfileMode().
+  payrollEfile: process.env.GATE_PAYROLL_EFILE === 'true',
 
   // Public lawn watering calculator API (owner 2026-10-31, backlink tools plan step 2, 'ok go, approved'): GET
   // /api/public/watering-plan. OFF in every environment; boot-log entry only, the call-time reader is
@@ -7289,6 +7292,7 @@ const NON_TRUE_MODE_GATES = Object.freeze({
   GATE_ONETIME_PLAN_OFFER: { values: new Set(['off', 'shadow', 'live']), caseSensitive: true },
   GATE_REVIEW_AUTO_REPLY: { values: new Set(['off', 'shadow', 'auto']) },
   GATE_PAYROLL_AUTO_PAY: { values: new Set(['off', 'shadow', 'true']), caseSensitive: true },
+  GATE_PAYROLL_EFILE: { values: new Set(['off', 'test', 'true']), caseSensitive: true },
   GATE_VISIT_ACCESS_FLAGS: { values: new Set(['off', 'shadow', 'on']) },
   GATE_ASK_WAVES_JEV_CHECK: { values: new Set(['off', 'shadow', 'enforce']) },
   GATE_LSA_LEAD_FEEDBACK: { values: new Set(['off', 'shadow', 'live']) },
@@ -7800,6 +7804,13 @@ function payrollMercuryPayLive() {
 function payrollAutoPayMode() {
   if (!payrollLive() || !payrollMercuryPayLive()) return 'off';
   return { true: 'live', shadow: 'shadow' }[process.env.GATE_PAYROLL_AUTO_PAY] || 'off';
+}
+
+// GATE_PAYROLL_EFILE read at CALL time: 'live' only for exactly 'true', 'test' for 'test', anything else 'off'; 'off' too while
+// payroll or its tax calendar is off. Only 'live' can send a return to the IRS.
+function payrollEfileMode() {
+  if (!payrollLive() || !payrollTaxCalendarLive()) return 'off';
+  return { true: 'live', test: 'test' }[process.env.GATE_PAYROLL_EFILE] || 'off';
 }
 
 // GATE_PAYROLL_FORM_FIGURES read at CALL time — strict 'true' only, so an unset
@@ -8507,6 +8518,8 @@ module.exports.payrollMercuryStatusLive = payrollMercuryStatusLive;
 module.exports.payrollMercuryPayLive = payrollMercuryPayLive;
 // GATE_PAYROLL_AUTO_PAY reader, on its own line so gate PRs never conflict.
 module.exports.payrollAutoPayMode = payrollAutoPayMode;
+// GATE_PAYROLL_EFILE reader, on its own line so gate PRs never conflict.
+module.exports.payrollEfileMode = payrollEfileMode;
 // GATE_PAYROLL_FORM_FIGURES reader, on its own line so gate PRs never conflict.
 module.exports.payrollFormFiguresLive = payrollFormFiguresLive;
 // GATE_PAYROLL_TIME_OFF reader, on its own line so gate PRs never conflict.

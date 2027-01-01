@@ -249,6 +249,8 @@ const RERING = [
     decision: 'expire: only a failed text (30003 or 30005) to the same number sent after the row\'s newest failure (metadata.lastFailureAt) raises it again; a retried or late callback does not' },
   { emitter: 'social-post-queue', files: ['services/social-post-queue.js'], prefixes: ['social-post:'], kind: 'event',
     decision: 'expire: only the same post failing again after someone fixed it raises it again; it stays under Not posted on the Social page' },
+  { emitter: 'payroll-efile', files: ['services/payroll-efile.js'], prefixes: ['tax-efile:'], kind: 'periodic',
+    decision: 'expire: the daily filing job raises it again while the return needs someone, and the filing deadline has its own bells' },
   // The send key first: 'payroll-mercury-key' is a prefix of its key too, and the first match wins.
   { emitter: 'payroll-mercury-key-send', files: ['services/payroll-mercury-alerts.js'], prefixes: ['payroll-mercury-key-send'], kind: 'event',
     decision: 'expire: only a new Send to Mercury that Mercury refuses for the key raises it again' },

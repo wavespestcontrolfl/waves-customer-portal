@@ -20,6 +20,8 @@ const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 
 const KEY = 'payroll:941_deposit:';
 const DONE = ['filed', 'paid'];
+// What the IRS owes back from the quarter before (Form 941 line 15, applied to the next return): paid, but never by the bank.
+const CREDIT = 'payroll_941_credit';
 const CUSHION_PERCENT = 20;
 const ROUND_UP_TO_CENTS = 1000;
 const FULL_WEEK_MINUTES = 2400;
@@ -81,15 +83,15 @@ function expectedCents(month, { today, lastPaid, recent, weeks }) {
 const withCushion = (cents) => Math.ceil((cents * (100 + CUSHION_PERCENT)) / 100 / ROUND_UP_TO_CENTS) * ROUND_UP_TO_CENTS;
 
 // What is still to schedule: the gap once something is scheduled, the exact tax once the month is paid out, else the
-// tax so far plus the paydays to come, set high.
-function toSchedule({ taxCents, scheduledCents, expected }) {
-  if (scheduledCents > 0) return Math.max(0, taxCents - scheduledCents);
-  return expected > 0 ? withCushion(taxCents + expected) : taxCents;
+// tax so far plus the paydays to come, set high. A credit from the quarter before comes off each.
+function toSchedule({ taxCents, scheduledCents, creditCents, expected }) {
+  const needed = scheduledCents > 0 || expected === 0 ? taxCents : withCushion(taxCents + expected);
+  return Math.max(0, needed - scheduledCents - creditCents);
 }
 
 const depositRows = (conn, months) => conn('tax_filing_calendar').where('source_key', 'like', `${KEY}%`)
   .whereRaw(`substr(source_key, ${KEY.length + 1}, 7) = ANY(?)`, [months]).orderBy('source_key')
-  .select('id', 'source_key', 'title', 'status', 'amount_due', 'amount_paid', 'confirmation_number', day('due_date'), day('paid_date'));
+  .select('id', 'source_key', 'filing_type', 'title', 'status', 'amount_due', 'amount_paid', 'confirmation_number', day('due_date'), day('paid_date'));
 
 async function readInputs(conn, months) {
   const taxSql = ['federal_income_tax_cents', 'social_security_cents', 'medicare_cents', 'additional_medicare_cents',
@@ -117,15 +119,17 @@ async function depositPlan({ conn = db, today = etDateString() } = {}) {
     const mine = rows.filter((row) => monthOfKey(row.source_key) === month);
     const paid = mine.filter(isDone);
     const waiting = paid.filter((row) => row.paid_date > today);
-    const scheduledCents = paid.reduce((sum, row) => sum + paidCents(row), 0);
+    const centsOf = (rowsOf) => rowsOf.reduce((sum, row) => sum + paidCents(row), 0);
+    const creditCents = centsOf(paid.filter((row) => row.filing_type === CREDIT));
+    const scheduledCents = centsOf(paid) - creditCents;
     const taxCents = paydays.filter((p) => p.date.startsWith(month)).reduce((sum, p) => sum + p.cents, 0);
     const blank = blankRow(month);
     return {
       month,
       label: blank.period_label,
       payOn: payDayFor(blank.due_date, today),
-      toScheduleCents: toSchedule({ taxCents, scheduledCents, expected: expectedCents(month, facts) }),
-      short: scheduledCents > 0 && taxCents > scheduledCents,
+      toScheduleCents: toSchedule({ taxCents, scheduledCents, creditCents, expected: expectedCents(month, facts) }),
+      short: scheduledCents > 0 && taxCents > scheduledCents + creditCents,
       payments: waiting.map((row) => ({ id: row.id, cents: paidCents(row), payOn: row.paid_date })),
       // the calendar rows this month stands for, so the page lists each once
       filingIds: [...waiting, ...mine.filter((row) => !isDone(row))].map((row) => row.id),
@@ -151,15 +155,15 @@ function checkedDeposits(input, months) {
 const lock = (trx) => trx.raw("SELECT pg_advisory_xact_lock(hashtext('payroll-tax-calendar'))");
 
 const audit = (trx, actorId, action, id, metadata) => recordAuditEvent({
-  trx, critical: true, actor_type: 'admin', actor_id: actorId, action, resource_type: 'tax_filing', resource_id: id, metadata,
+  trx, critical: true, actor_type: actorId ? 'admin' : 'system', actor_id: actorId, action, resource_type: 'tax_filing', resource_id: id, metadata,
 });
 
-async function saveDeposit(trx, { month, cents, number }, { rows, today, actorId }) {
+async function saveDeposit(trx, { month, cents, number, ...fixed }, { rows, today, actorId }) {
   const mine = rows.filter((row) => monthOfKey(row.source_key) === month);
   const open = mine.find((row) => !isDone(row));
   const blank = blankRow(month);
   const paid = {
-    status: 'paid', amount_paid: (cents / 100).toFixed(2), paid_date: payDayFor(blank.due_date, today), confirmation_number: number,
+    status: 'paid', amount_paid: (cents / 100).toFixed(2), paid_date: payDayFor(blank.due_date, today), confirmation_number: number, ...fixed,
   };
   let id = open?.id;
   if (open) {
@@ -171,6 +175,18 @@ async function saveDeposit(trx, { month, cents, number }, { rows, today, actorId
   }
   await audit(trx, actorId, 'payroll.deposit_scheduled', id, { month, cents });
   return id;
+}
+
+// An accepted Form 941 whose overpayment goes to the next return: it pays the next quarter's first tax. `quarter`: '2027-Q1'.
+async function saveCredit(trx, { quarter, cents, today }) {
+  const last = Number(quarter.slice(6)) * 3;
+  const month = last === 12 ? `${Number(quarter.slice(0, 4)) + 1}-01` : `${quarter.slice(0, 4)}-${String(last + 1).padStart(2, '0')}`;
+  const name = `${quarter.slice(5)} ${quarter.slice(0, 4)}`;
+  await lock(trx);
+  return saveDeposit(trx, {
+    month, cents, number: `Form 941 ${name}`, filing_type: CREDIT, paid_date: today, title: `Federal payroll tax credit from ${name}`,
+    notes: 'The IRS applies what was paid too much to this quarter (Form 941 line 15).',
+  }, { rows: await depositRows(trx, [month]), today, actorId: null });
 }
 
 async function scheduleDeposits(input, actorId, { conn = db, today = etDateString() } = {}) {
@@ -212,4 +228,4 @@ async function removeDeposit(id, actorId, { conn = db, today = etDateString() } 
   return depositPlan({ conn, today });
 }
 
-module.exports = { depositPlan, scheduleDeposits, removeDeposit, monthsShown };
+module.exports = { depositPlan, scheduleDeposits, removeDeposit, saveCredit };

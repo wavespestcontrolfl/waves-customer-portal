@@ -8496,15 +8496,13 @@ function initScheduledJobs() {
     logger.info('Running: tax deadline alert check');
     try {
       await runExclusive('tax-deadline-alerts', async () => {
-      const now = new Date();
-
-      // Payroll tax rows (GATE_PAYROLL_TAX_CALENDAR; returns at once when off)
-      // so quarters with no pay run and new hires are on the calendar and
-      // get this run's reminder. Never throws.
+      // Payroll tax rows first (GATE_PAYROLL_TAX_CALENDAR), so this run reminds of them; never throws. Last, the
+      // returns the portal files itself (GATE_PAYROLL_EFILE). Each returns at once when off.
       await require('./payroll-tax-calendar').syncPayrollFilingsSafe();
 
       // Owner 2026-10-30: the reminders ring the admin bell, one per row and stage.
-      await require('./tax-deadline-reminders').runTaxDeadlineReminders({ now });
+      await require('./tax-deadline-reminders').runTaxDeadlineReminders({ now: new Date() });
+      await require('./payroll-efile').runDaily();
       });
     } catch (err) {
       logger.error(`Tax deadline alert failed: ${err.message}`);
