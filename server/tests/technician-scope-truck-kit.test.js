@@ -11,6 +11,11 @@ test('a technician reaches GET and POST /api/tech/truck-check, saves its photos,
   expect(technicianMayReach('POST', '/api/tech/truck-check')).toBe(true);
   expect(technicianMayReach('DELETE', '/api/tech/truck-check')).toBe(false);
   expect(technicianMayReach('POST', '/api/tech/truck-check/photos')).toBe(true);
+  expect(technicianMayReach('GET', '/api/tech/truck-check/insurance')).toBe(true);
+  expect(technicianMayReach('POST', '/api/tech/truck-check/insurance')).toBe(false);
+  // The company files themselves stay the office's.
+  expect(technicianMayReach('GET', '/api/admin/timetracking/documents')).toBe(false);
+  expect(technicianMayReach('GET', '/api/admin/timetracking/documents/x/download')).toBe(false);
   expect(technicianMayReach('GET', '/api/tech/truck-check/other')).toBe(false);
   expect(TECHNICIAN_ALLOW_LIST.find((e) => e.pattern.test('/api/tech/truck-check')).bucket).toBe('own-truck');
 });

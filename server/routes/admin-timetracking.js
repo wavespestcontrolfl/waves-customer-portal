@@ -2564,6 +2564,8 @@ async function ensureDocTable() {
       // company_documents.technician_id.
       t.uuid('technician_id');
       t.date('expiration_date');
+      // The vehicle of an insurance file (migration 20270101020000).
+      t.uuid('equipment_id');
       t.index('technician_id');
       t.index('expiration_date');
       t.timestamps(true, true);
@@ -2596,7 +2598,8 @@ router.get('/documents', requireAdmin, async (req, res, next) => {
     let query = db('company_documents')
       .leftJoin('technicians', 'company_documents.technician_id', 'technicians.id')
       .where('company_documents.is_archived', archived === 'only')
-      .select('company_documents.*', 'technicians.name as technician_name')
+      .leftJoin('equipment', 'company_documents.equipment_id', 'equipment.id')
+      .select('company_documents.*', 'technicians.name as technician_name', 'equipment.name as vehicle_name')
       .orderBy('company_documents.created_at', 'desc');
     if (category && category !== 'all') query = query.where('company_documents.category', category);
     if (technicianId === 'company') {
@@ -2612,6 +2615,17 @@ router.get('/documents', requireAdmin, async (req, res, next) => {
 // POST /documents/upload — upload a file. Optional binding:
 //   technicianId — bind to one tech (omit / empty for company-wide)
 //   expirationDate — YYYY-MM-DD for licenses, certs, I-9s with reverify dates
+//   vehicleId — the vehicle an insurance file is for; its technician opens it on the Truck tab
+// The columns to write for it. Only an insurance file belongs to a vehicle, so another category takes it off.
+async function documentVehicle({ vehicleId }, category) {
+  if (category !== undefined && category !== 'insurance') return { equipment_id: null };
+  if (vehicleId === undefined) return {};
+  if (!vehicleId) return { equipment_id: null };
+  const id = String(vehicleId);
+  const found = UUID_PARAM_RE.test(id) && await db('equipment').where({ id, category: 'vehicle' }).first('id');
+  return found ? { equipment_id: id } : { error: 'Vehicle not found' };
+}
+
 function validateDocumentUploadBody(body, file) {
   const { title, category, description, technicianId, expirationDate } = body || {};
   const finalTitle = title !== undefined && String(title).trim()
@@ -2676,6 +2690,8 @@ router.post('/documents/upload', requireAdmin, upload.single('file'), async (req
 
     const bodyCheck = validateDocumentUploadBody(req.body, req.file);
     if (bodyCheck.error) return res.status(400).json({ error: bodyCheck.error });
+    const vehicle = await documentVehicle(req.body, bodyCheck.finalCategory);
+    if (vehicle.error) return res.status(400).json({ error: vehicle.error });
     if (!config.s3?.bucket) return res.status(500).json({ error: 'S3 not configured' });
 
     const ext = fileCheck.ext;
@@ -2701,6 +2717,7 @@ router.post('/documents/upload', requireAdmin, upload.single('file'), async (req
       uploaded_by: req.technicianId || null,
       technician_id: bodyCheck.technicianId,
       expiration_date: bodyCheck.expirationDate,
+      ...vehicle,
     }).returning('*');
 
     await recordAuditEvent({
@@ -2709,7 +2726,7 @@ router.post('/documents/upload', requireAdmin, upload.single('file'), async (req
       action: 'company_document.uploaded',
       resource_type: 'company_documents',
       resource_id: doc.id,
-      metadata: { category: doc.category, file_type: ext, technician_id: doc.technician_id || null },
+      metadata: { category: doc.category, file_type: ext, technician_id: doc.technician_id || null, equipment_id: doc.equipment_id || null },
     });
 
     // Log structural metadata only — titles and filenames for HR
@@ -2765,7 +2782,9 @@ router.put('/documents/:id', requireAdmin, async (req, res, next) => {
     }
     const patch = buildDocumentUpdatePatch(req.body);
     if (patch.error) return res.status(400).json({ error: patch.error });
-    const [doc] = await db('company_documents').where({ id: req.params.id }).update(patch.updates).returning('*');
+    const vehicle = await documentVehicle(req.body, patch.updates.category);
+    if (vehicle.error) return res.status(400).json({ error: vehicle.error });
+    const [doc] = await db('company_documents').where({ id: req.params.id }).update({ ...patch.updates, ...vehicle }).returning('*');
     if (!doc) return res.status(404).json({ error: 'Document not found' });
     await recordAuditEvent({
       actor_type: 'admin',
@@ -2773,7 +2792,7 @@ router.put('/documents/:id', requireAdmin, async (req, res, next) => {
       action: 'company_document.updated',
       resource_type: 'company_documents',
       resource_id: doc.id,
-      metadata: { category: doc.category, technician_id: doc.technician_id || null },
+      metadata: { category: doc.category, technician_id: doc.technician_id || null, equipment_id: doc.equipment_id || null },
     });
     res.json(doc);
   } catch (err) { next(err); }
