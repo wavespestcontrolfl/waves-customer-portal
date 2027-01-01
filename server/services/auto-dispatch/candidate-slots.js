@@ -683,7 +683,6 @@ function latePlacementWithinReturnCutoff(placement, sharedCtx) {
   if (!sharedCtx || !sharedArrivalWindowsLive()) return true;
   const { service, geo, cand, dayStopList, home, departureMin, shift, rampExtraMinutes = 0 } = sharedCtx;
   const policy = packingPolicyForTech({ shift });
-  if (policy.returnByMin == null) return true;
   const endMin = placementEndMin(placement);
   if (endMin <= Math.min(DAY_CLOSE, policy.returnByMin - 60)) return true;
   if (!cand?.technician_id || !geo || service?.visit_id != null || placement.windows.length !== 1) return false;

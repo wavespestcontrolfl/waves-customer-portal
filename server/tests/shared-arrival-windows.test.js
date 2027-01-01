@@ -105,11 +105,12 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
       expect(sharedArrivalWindowsMode()).toBe('off');
     });
 
-    it('has no home-by time for anyone; set work hours close the day and bring the technician back by their end', () => {
-      expect(packingPolicyForTech()).toEqual({ maxPerHour: MAX_STOPS_PER_SHARED_HOUR, closeMin: PACK_CLOSE_MIN, returnByMin: null });
+    it('ends everyone\'s day at 8 PM, drive home included; set work hours close it sooner', () => {
+      expect(packingPolicyForTech()).toEqual({ maxPerHour: MAX_STOPS_PER_SHARED_HOUR, closeMin: PACK_CLOSE_MIN, returnByMin: 20 * 60 });
       const until = (endMin) => packingPolicyForTech({ shift: { startMin: 8 * 60, endMin } });
       expect(until(17 * 60)).toMatchObject({ closeMin: 17 * 60, returnByMin: 17 * 60 });
       expect(until(19 * 60)).toMatchObject({ closeMin: PACK_CLOSE_MIN, returnByMin: 19 * 60 });
+      expect(until(21 * 60)).toMatchObject({ closeMin: PACK_CLOSE_MIN, returnByMin: 20 * 60 });
     });
   });
 
@@ -701,7 +702,7 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
       expect(quality.doubleBookedVisits).toEqual([]);
     });
 
-    it('a 17:00 candidate far from home is open to everyone, and taken only when set work hours end before the drive back', () => {
+    it('a 17:00 candidate far from home is open until the drive back would end after 8 PM or set work hours', () => {
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       const farSouth = makeStop('late-south', '17:00', { lat: 27.2500, lng: -82.5000, est: 40 });
       const placement = { windows: [{ start: '17:00', end: '18:00' }] };
@@ -717,6 +718,9 @@ describe('GATE_SHARED_ARRIVAL_WINDOWS — Phase 1', () => {
       // Back around 18:10.
       expect(candidateSlots.slotTaken(placement, [], baseCtx)).toBe(false);
       expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, shift: { startMin: 8 * 60, endMin: 18 * 60 } })).toBe(true);
+      // Far enough that the van is home after 8:00 PM.
+      const tooFar = { lat: 25.9000, lng: -81.7000 };
+      expect(candidateSlots.slotTaken(placement, [], { ...baseCtx, service: { ...farSouth, ...tooFar }, geo: tooFar })).toBe(true);
     });
 
     it('uses bookedVisitOrLiveHold in loadTechDayForSharedCheck so booked visits with expired hold timestamps stay exclusive', async () => {

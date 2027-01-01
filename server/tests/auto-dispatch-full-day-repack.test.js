@@ -57,7 +57,7 @@ describe('GATE_AUTO_DISPATCH_FULL_DAY_REPACK gate & eligibility', () => {
     expect(featureGates.autoDispatchFullDayRepackMode()).toBe('off');
   });
 
-  test('shared arrival window maxPerHour and the set-hours return gate strictly on sharedWindowsMode === true', () => {
+  test('shared arrival window maxPerHour and the return cutoff gate strictly on sharedWindowsMode === true', () => {
     const shiftEnvOff = {
       openMin: 8 * 60,
       closeMin: 17 * 60,
@@ -82,7 +82,7 @@ describe('GATE_AUTO_DISPATCH_FULL_DAY_REPACK gate & eligibility', () => {
       '2026-12-08',
     );
     expect(pNoSetHours.liveMaxPerHour).toBe(2);
-    expect(pNoSetHours.returnByMin).toBeNull();
+    expect(pNoSetHours.returnByMin).toBe(20 * 60);
   });
 
   test('isEligibleEntry admits only standalone placed flex no_change visits with coords', () => {

@@ -14,7 +14,7 @@
  *      where all four schedules are solved by day-replan's exact planner (`planDay`),
  *      so Part 2 never takes credit for savings that 4:40 AM day-replan gets for free.
  *   2. Thresholds: >= 10 min net saving on first move, >= 15 min on repeat moves.
- *   3. Shared arrival windows: `maxPerHour` and `returnByMin` (back by the end of set hours)
+ *   3. Shared arrival windows: `maxPerHour` and `returnByMin` (back by 8 PM or the end of set hours)
  *      are gated strictly on `sharedArrivalWindowsMode() === 'true'`.
  *   4. Locks & prefs: obeys unified nightly locks (explicit customer_asked_time,
  *      Waves Assessment, staff locks, 24.25h freeze, 24h reminder sent/off, +0..+2h
@@ -232,7 +232,7 @@ function resolveTechDayPolicy(env, techId, dateStr) {
   const firstHour = Math.floor(openMin / 60);
   const policy = packingPolicyForTech({ shift });
   const liveMaxPerHour = env.sharedWindowsMode === 'true' ? (policy.maxPerHour || 2) : 1;
-  const returnByMin = env.sharedWindowsMode === 'true' && policy.returnByMin != null ? policy.returnByMin : null;
+  const returnByMin = env.sharedWindowsMode === 'true' ? policy.returnByMin : null;
   return {
     shift,
     openMin,

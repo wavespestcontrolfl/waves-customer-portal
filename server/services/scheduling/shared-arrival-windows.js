@@ -47,6 +47,8 @@ const MAX_SHARED_PAIR_STRAIGHT_MILES = 4.0;
 // follow the size of the home for every technician, owner 2026-12-25.)
 const MAX_CONSECUTIVE_SHARED_HOURS = 2;
 const PACK_CLOSE_MIN = 18 * 60;
+// The van is home by then (day-replan/route-check.js DISPATCH_DAY_END, arrival-route.js dayEndMin).
+const DAY_END_MIN = 20 * 60;
 const MAX_SHARED_PERMUTATIONS = 64;
 
 /** Call-time gate mode reader; resilient to partial feature-gates mocks in unit tests. */
@@ -183,16 +185,17 @@ function canShareHour(stopOrRow) {
 }
 
 /**
- * Nightly automatic packing policy for one technician-day. Nobody has a home-by time (owner 2026-12-31: "I think we can
- * run late", his own days and technicians' days alike; replaces the 2026-11-29 `home 6`). Set work hours still hold: with
- * an explicit shift the work closes by its end and the technician is back at the start point by then.
+ * Nightly automatic packing policy for one technician-day. Nobody has to be home by 6:00 PM (owner 2026-12-31: "I think
+ * we can run late", his own days and technicians' days alike; replaces the 2026-11-29 `home 6`). The day ends at 8:00 PM,
+ * drive home included. Set work hours still hold: with an explicit shift the work closes by its end and the technician is
+ * back at the start point by then.
  */
 function packingPolicyForTech({ shift = null } = {}) {
   const shiftEnd = shift && Number.isFinite(shift.endMin) ? shift.endMin : null;
   return {
     maxPerHour: MAX_STOPS_PER_SHARED_HOUR,
     closeMin: Math.min(PACK_CLOSE_MIN, shiftEnd ?? PACK_CLOSE_MIN),
-    returnByMin: shiftEnd,
+    returnByMin: Math.min(DAY_END_MIN, shiftEnd ?? DAY_END_MIN),
   };
 }
 
@@ -885,9 +888,9 @@ async function loadServiceCoordsForSharedCheck(conn, serviceId) {
 }
 
 /**
- * Verify a non-overlapping automatic placement brings a technician with set
- * work hours back by the end of them: simulated `returnAtMin <= returnByMin`
- * (fail closed). With no set hours there is no return cutoff and it passes.
+ * Verify a non-overlapping automatic placement brings the technician back by
+ * 8:00 PM, or by the end of set work hours: simulated
+ * `returnAtMin <= returnByMin` (fail closed).
  */
 async function verifyNonOverlappingReturnCutoff(conn, {
   dateStr,
@@ -903,7 +906,6 @@ async function verifyNonOverlappingReturnCutoff(conn, {
       dateStr, techId, shift, loadShift: true, candidateStop,
     });
     const policy = packingPolicyForTech({ shift: day.shift });
-    if (policy.returnByMin == null) return { fits: true, reason: null };
     const endMin = parseHHMM(candidateStop.window_end)
       ?? ((parseHHMM(candidateStop.window_start) ?? 0) + rowSlotWidthMin(candidateStop));
     // Only gate placements that end past 17:00 or in the shift's final hour.
