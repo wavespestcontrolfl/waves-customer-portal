@@ -6,10 +6,14 @@
  *
  * Three things end the wait, each only after the order's newest email, since the rest of an order can be ready on another day: Picked
  * up, Done on the stop at its branch, and SiteOne's invoice, which is sent when the order is handed over. The stop someone added for it
- * then goes as well, once nothing else waits at that branch.
+ * then goes as well, once nothing else waits at that branch. An order SiteOne canceled is over whenever that was read: it has emailed
+ * "ready" about one it had canceled.
  *
  * An order the portal placed is known by its products. The email is SiteOne's own, so the match is our PO or order number in it, else
- * that no other order can be out (onlyOneOut). Any other order, one placed on siteone.com too, has its number alone.
+ * that no other order can be out (onlyOneOut).
+ *
+ * Once the office Mac read the order on the account (siteone-account-orders.js, owner 2027-01-01), its PO, branch and products come from
+ * there, for one placed on siteone.com too. Before that, or with the Mac off, such an order has its number alone.
  */
 const db = require('../../models/db');
 const logger = require('../logger');
@@ -19,6 +23,7 @@ const { orderAmountText } = require('../inventory-order-sizes');
 const { restockMeta } = require('../inventory-restock-queue');
 const { findSiteOneInvoiceEmails, emailInvoices } = require('../purchase-receipts/siteone-invoices');
 const { stopError } = require('../truck-stop-plan');
+const { accountOrders, asProducts, stopOf } = require('./siteone-account-orders');
 const { siteOneStop, branchIn, storeHours, shortDay, lockStore, endStops } = require('../truck-stops');
 const { addDateOnlyDays } = require('../../utils/date-only');
 const { etDateString, addETDays } = require('../../utils/datetime-et');
@@ -28,6 +33,7 @@ const SENDER = 'customersupport@ec.siteone.com';
 const LOOK_BACK_DAYS = 30;
 const KEPT_DAYS = 7; // "Orders must be picked up within 7", the email says
 const READY_IN_MS = 4 * 24 * 60 * 60 * 1000; // the slowest order in a year took a weekend, 2 days 3 hours
+const CANCELED = 'SiteOne canceled it';
 const OWN_EMAIL_MS = 60 * 60 * 1000; // SiteOne says an order "has been submitted" as it is placed
 
 // The sender of an email is typed text, so one that Gmail could not confirm is not read.
@@ -129,7 +135,8 @@ async function endedOrders(conn, orders, since) {
   const ends = [...pickedUp(taps), ...pickedUp(stops), ...await invoicesFor(conn, orders, since)].sort((a, b) => a.at - b.at);
   // Done on a stop is about what the store still kept that day.
   const isFor = (end, { number, stopKey, by }) => (end.stopKey ? end.stopKey === stopKey && etDateString(end.at) <= by : end.number === number);
-  return new Map(orders.map((order) => [order.number, ends.find((end) => end.at >= order.readyAt && isFor(end, order))]).filter(([, end]) => end));
+  const canceled = ({ canceledAt, readyAt }) => canceledAt && { at: new Date(Math.max(canceledAt, readyAt)), why: CANCELED };
+  return new Map(orders.map((order) => [order.number, canceled(order) || ends.find((end) => end.at >= order.readyAt && isFor(end, order))]).filter(([, end]) => end));
 }
 
 // The last day it is kept, or the last one before it that SiteOne is open.
@@ -144,19 +151,46 @@ function lastPickupDay(readyAt) {
  * part, ended, endedAt, waiting }. `by`: the last day to pick it up. `ended`: why it no longer waits, or null. `waiting`: still there to collect.
  * `requestIds` and `products`: only of ours, and no products where a `part` is ready, since the email does not say which.
  */
-async function readyOrders({ conn = db, now = new Date() } = {}) {
+const readyOrders = async (options) => (await siteOneOrders(options)).ready;
+
+/**
+ * Our orders the account lists as open that SiteOne has not said are ready: { number, placedOn, pickupOn, stopKey, branch, requestIds,
+ * products }, the ones we placed with our own request ids.
+ */
+const openOrders = async (options) => (await siteOneOrders(options)).open;
+
+/** Both of them, from one read: { ready, open }. */
+async function siteOneOrders({ conn = db, now = new Date() } = {}) {
   const since = addETDays(now, -LOOK_BACK_DAYS);
-  const { ready, sent } = await orderEmails(conn, since);
+  const [{ ready, sent }, account] = await Promise.all([orderEmails(conn, since), accountOrders(conn, now)]);
+  const told = new Set(ready.map(({ number }) => number));
+  const open = [...account.values()].filter((order) => order.open && !told.has(order.number));
+  if (!ready.length && !open.length) return { ready: [], open: [] };
+  const placed = await portalOrders(conn, since);
+  return { ready: await readyOnes({ ready, sent, account, placed }, { conn, now, since }), open: openOnes(open, placed) };
+}
+
+async function readyOnes({ ready, sent, account, placed }, { conn, now, since }) {
   if (!ready.length) return [];
-  const ours = matchOurs(ready, await portalOrders(conn, since), sent);
+  const ours = matchOurs(ready.map((order) => ({ ...order, text: [order.text, account.get(order.number)?.poNumber].join('\n') })), placed, sent);
   const orders = ready.map(({ number, readyAt, part, text }) => {
     const { branchStoreId, requestIds = [], products = [] } = ours.get(number) || {};
-    return { number, readyAt, by: lastPickupDay(readyAt), ...siteOneStop(branchIn(text) || branchStoreId), requestIds, products: part ? [] : products, part };
+    const { branchStoreId: listed, items = [], canceledAt = null } = account.get(number) || {};
+    const held = products.length ? products : asProducts(items);
+    return { number, readyAt, by: lastPickupDay(readyAt), ...siteOneStop(listed || branchIn(text) || branchStoreId), requestIds, products: part ? [] : held, part, canceledAt };
   });
   const ends = await endedOrders(conn, orders, since);
   return orders.map((order) => {
     const { why: ended = null, at: endedAt = null } = ends.get(order.number) || {};
     return { ...order, ended, endedAt, waiting: !ended && order.by >= etDateString(now) };
+  });
+}
+
+function openOnes(open, placed) {
+  const ours = matchOurs(open.map(({ number, poNumber }) => ({ number, text: [number, poNumber].join('\n'), firstAt: 0 })), placed, []);
+  return open.map((order) => {
+    const { requestIds = [], products = asProducts(order.items) } = ours.get(order.number) || {};
+    return { number: order.number, placedOn: order.placedOn, pickupOn: order.pickupOn, ...stopOf(order), requestIds, products };
   });
 }
 
@@ -173,7 +207,8 @@ async function keptUntil(stopKey, { number, ...options } = {}) {
 // by this request, so every stop there came before it. Else one added since is another trip, and stays.
 async function endStopsAt(trx, { stopKey, tapped = false, now }) {
   const there = (await readyOrders({ conn: trx, now })).filter((order) => order.stopKey === stopKey);
-  const last = Math.max(0, ...there.map(({ endedAt }) => endedAt));
+  // A canceled one is siteone-canceled.js's, which also keeps the stop while another order is still being made there.
+  const last = Math.max(0, ...there.filter(({ ended }) => ended !== CANCELED).map(({ endedAt }) => endedAt));
   if (!last || there.some(({ waiting }) => waiting)) return;
   await endStops(trx, { stopKey, now: new Date(last), addedBy: tapped ? null : new Date(last) });
 }
@@ -215,7 +250,7 @@ async function readyLines(options) {
     logger.warn(`[siteone-ready] the carts say Ordered: ${err.message}`);
     return [];
   });
-  const stateOf = ({ ended, waiting, part }) => (!part && ((ended && 'picked_up') || (waiting && 'ready'))) || 'ordered';
+  const stateOf = ({ ended, waiting, part }) => (!part && ((ended && ended !== CANCELED && 'picked_up') || (waiting && 'ready'))) || 'ordered';
   return new Map(orders.flatMap((order) => order.requestIds.map((id) => [id, { state: stateOf(order), orderNumber: order.number }])));
 }
 
@@ -238,4 +273,4 @@ async function readySettled(conn, numbers) {
 
 const SITEONE_READY_KIND = { prefix: 'siteone-ready:', category: 'inventory', load: () => loadReady(), settled: readySettled };
 
-module.exports = { readyOrders, waitingOrders, keptUntil, pickUp, endCollectedStops, readyLines, loadReady, SITEONE_READY_KIND };
+module.exports = { readyOrders, openOrders, siteOneOrders, waitingOrders, keptUntil, pickUp, endCollectedStops, readyLines, loadReady, SITEONE_READY_KIND };
