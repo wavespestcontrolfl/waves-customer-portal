@@ -51,6 +51,7 @@ const { renderWeekPlanReport, _private: planPrivate } = require('./irrigation-we
 const { currentRestrictionPolicy, resolveRestrictionCounty } = require('../config/irrigation-restrictions');
 const { wateringTimeLine } = require('./lawn-watering-time-line');
 const { etDateString, addETDays, etParts } = require('../utils/datetime-et');
+const { answerWithin } = require('../utils/answer-within');
 
 const LANDING_URL = 'https://www.wavespestcontrol.com/tools/lawn-watering-calculator/';
 const BRAND = 'Waves Pest Control';
@@ -415,7 +416,7 @@ const FULL_TTL_MS = 3 * 60 * 60 * 1000;
 const PARTIAL_RETRY_MS = 15 * 60 * 1000; // one of the two inputs missing
 const NONE_RETRY_MS = 60 * 1000; // both missing: do not hammer a down upstream
 
-const _cache = new Map(); // slug -> { observed, forecast, freshUntil }
+const _cache = new Map(); // slug -> { observed, forecast, day, freshUntil }
 const _inflight = new Map(); // slug -> Promise<entry>
 
 async function fetchWeatherInputs(location, now) {
@@ -438,12 +439,19 @@ async function fetchWeatherInputs(location, now) {
   const at = now.getTime();
   const ttl = observed && forecast ? FULL_TTL_MS : (observed || forecast ? PARTIAL_RETRY_MS : NONE_RETRY_MS);
   // Never past the next ET midnight, when "yesterday" and the plan week move.
-  return { observed, forecast, freshUntil: Math.min(at + ttl, freshUntil(now)) };
+  return { observed, forecast, day: etDateString(now), freshUntil: Math.min(at + ttl, freshUntil(now)) };
 }
 
 async function getWeatherInputs(location, now) {
   const hit = _cache.get(location.slug);
   if (hit && now.getTime() < hit.freshUntil) return hit;
+  // After 2.5 seconds: today's last weather for this place. Its freshness is already past, so nothing keeps the answer.
+  // With no rain reading saved the wait goes on: a plan that counts no rain could say to water a wet lawn.
+  const saved = hit?.observed && hit.day === etDateString(now) ? hit : null;
+  return answerWithin(readWeatherInputs(location, now), () => saved);
+}
+
+function readWeatherInputs(location, now) {
   if (_inflight.has(location.slug)) return _inflight.get(location.slug);
   const pending = fetchWeatherInputs(location, now)
     .then((entry) => {

@@ -13,7 +13,8 @@
 
 const { scorePests, MODEL_VERSION } = require('./pests');
 const { resolveLocation } = require('./locations');
-const { getWeatherSignals, flags } = require('./weather');
+const { getWeatherSignals, signalsSoFar, flags } = require('./weather');
+const { answerWithin } = require('../../utils/answer-within');
 const { historyEnabled, compareForecasts, readPreviousForecast } = require('./history');
 const logger = require('../logger');
 
@@ -168,6 +169,21 @@ async function getForecastWithFreshness({ location, zip } = {}, { now } = {}) {
   return promise;
 }
 
+/**
+ * getForecastWithFreshness for a page that is waiting: after 2.5 seconds it answers with the city's last forecast from
+ * today, else with the weather that has come in so far. Either is already past its freshness (0), so nothing keeps it,
+ * and the full forecast still fills the cache for the next ask.
+ */
+async function getForecastForPage({ location, zip } = {}) {
+  const loc = resolveLocation({ location, zip });
+  return answerWithin(getForecastWithFreshness({ location, zip }), () => {
+    const now = new Date();
+    const saved = _cache.get(`${loc.slug}:${historyEnabled()}`)?.forecast;
+    const forecast = saved?.as_of_date === etParts(now).dateStr ? saved : computeForecast(loc, signalsSoFar(loc), now);
+    return { forecast, freshUntil: 0 };
+  });
+}
+
 /** The live forecast payload alone (see getForecastWithFreshness). */
 async function getForecast(request, options) {
   return (await getForecastWithFreshness(request, options)).forecast;
@@ -213,4 +229,4 @@ function _clearCache() {
   _inFlight.clear();
 } // test hook
 
-module.exports = { getForecast, getForecastWithFreshness, getForecastFast, computeForecast, _clearCache, LANDING, BRAND };
+module.exports = { getForecast, getForecastWithFreshness, getForecastForPage, getForecastFast, computeForecast, _clearCache, LANDING, BRAND };

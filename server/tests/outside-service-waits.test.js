@@ -1,0 +1,160 @@
+/**
+ * Speed rule 6: a public page never waits more than 2.5 seconds on an outside service when there is something to show.
+ * The outside calls are fakes that answer after a set time; the clock is faked, so the waits are exact.
+ */
+jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
+jest.mock('../services/mrms-qpe', () => ({ fetchMrmsDailyRain: jest.fn() }));
+jest.mock('../services/google-business', () => ({ listLocalPosts: jest.fn(async () => []) }));
+jest.mock('../services/service-report/application-conditions', () => ({ fetchServiceWeekWeather: jest.fn() }));
+jest.mock('../services/irrigation-weekly-email', () => ({ fetchUpcomingWeekForecast: jest.fn() }));
+
+const { etDateString } = require('../utils/datetime-et');
+
+const MIN = 60 * 1000;
+const START = new Date('2026-07-15T14:00:00Z'); // 10 AM in Florida
+const after = (ms, value) => new Promise((resolve) => { setTimeout(() => resolve(value), ms); });
+
+// The answer and how long the page waited for it.
+async function timed(start) {
+  const from = Date.now();
+  let done = null;
+  start().then((value) => { done = { value, ms: Date.now() - from }; });
+  for (let i = 0; i < 200 && !done; i += 1) await jest.advanceTimersByTimeAsync(100);
+  return done;
+}
+
+let fetchBefore;
+beforeEach(() => {
+  jest.resetModules();
+  jest.useFakeTimers({ now: START });
+  fetchBefore = global.fetch;
+});
+afterEach(() => {
+  global.fetch = fetchBefore;
+  jest.useRealTimers();
+});
+
+describe('the pest forecast', () => {
+  const PERIODS = [{ isDaytime: true, temperature: 94, probabilityOfPrecipitation: { value: 60 } }];
+  function setup({ nwsMs = 100, rainMs = 100 }) {
+    const waits = { nwsMs, rainMs };
+    global.fetch = jest.fn(async (url) => {
+      await after(waits.nwsMs);
+      const properties = String(url).includes('/points/') ? { forecast: 'https://api.weather.gov/f' } : { periods: PERIODS };
+      return { ok: true, json: async () => ({ properties }) };
+    });
+    require('../services/mrms-qpe').fetchMrmsDailyRain.mockImplementation(({ start }) => after(waits.rainMs, { days: [{ date: start, inches: 1.25 }] }));
+    const { getForecastForPage } = require('../services/pest-forecast/forecast');
+    return { waits, ask: () => timed(() => getForecastForPage({ location: 'bradenton-fl' })) };
+  }
+
+  test('quick services: the full forecast, kept as long as before', async () => {
+    const { value, ms } = await setup({}).ask();
+    expect(ms).toBeLessThan(500);
+    expect(value.forecast.weather).toMatchObject({ temp_high_f: 94, recent_rain_in: 1.25 });
+    expect(value.freshUntil).toBe(START.getTime() + 180 * MIN);
+  });
+
+  test('a slow rain reading: the forecast without it at 2.5 seconds, kept by nobody, and the full one next', async () => {
+    const { ask } = setup({ rainMs: 4000 });
+    const first = await ask();
+    expect(first.ms).toBe(2500);
+    expect(first.value.forecast.weather).toMatchObject({ temp_high_f: 94, recent_rain_in: null });
+    expect(first.value.freshUntil).toBe(0);
+    await jest.advanceTimersByTimeAsync(3000);
+    const next = await ask();
+    expect(next.ms).toBeLessThanOrEqual(100);
+    expect(next.value.forecast.weather.recent_rain_in).toBe(1.25);
+  });
+
+  test('a saved forecast from today is shown before one with missing weather; one from yesterday is not', async () => {
+    const { waits, ask } = setup({});
+    await ask();
+    Object.assign(waits, { nwsMs: 3000, rainMs: 3000 });
+    jest.setSystemTime(START.getTime() + 200 * MIN);
+    const today = await ask();
+    expect(today).toMatchObject({ ms: 2500, value: { freshUntil: 0, forecast: { weather: { recent_rain_in: 1.25 } } } });
+    await jest.advanceTimersByTimeAsync(20000);
+    jest.setSystemTime(START.getTime() + 24 * 60 * MIN);
+    const tomorrow = await ask();
+    expect(tomorrow.ms).toBe(2500);
+    expect(tomorrow.value.forecast.as_of_date).toBe('2026-07-16');
+    expect(tomorrow.value.forecast.weather.recent_rain_in).toBeNull();
+  });
+});
+
+describe('the watering plan', () => {
+  function setup({ rain = { rainInches: 1.2, et0Inches: 1.1, rainSource: 'mrms' }, ms = 100 } = {}) {
+    const waits = { rain, ms };
+    require('../services/service-report/application-conditions').fetchServiceWeekWeather.mockImplementation(() => after(waits.ms, waits.rain));
+    require('../services/irrigation-weekly-email').fetchUpcomingWeekForecast.mockImplementation(() => after(100, { rainInches: 0.4, et0Inches: 1.2, days: 5 }));
+    const { getPublicWateringPlan } = require('../services/public-watering-plan');
+    return { waits, ask: () => timed(() => getPublicWateringPlan({ location: 'bradenton-fl' })) };
+  }
+
+  test('a slow read is answered from the weather saved earlier today, with no time left on it', async () => {
+    const { waits, ask } = setup();
+    const first = await ask();
+    waits.ms = 4000;
+    jest.setSystemTime(START.getTime() + 200 * MIN);
+    const slow = await ask();
+    expect(slow.ms).toBe(2500);
+    expect(slow.value.body).toEqual(first.value.body);
+    expect(slow.value.freshUntil).toBeLessThan(Date.now());
+  });
+
+  test('with no rain saved from today it waits for the rain, so a wet lawn is never told to water', async () => {
+    const { waits, ask } = setup({ ms: 4000 });
+    const cold = await ask();
+    expect(cold.ms).toBe(4000);
+    expect(cold.value.body.rain.last7Inches).toBe(1.2);
+    jest.setSystemTime(START.getTime() + 24 * 60 * MIN);
+    waits.rain = { rainInches: 2, et0Inches: 1, rainSource: 'mrms' };
+    const nextDay = await ask();
+    expect(nextDay.ms).toBe(4000);
+    expect(nextDay.value.body).toMatchObject({ asOf: etDateString(new Date()), rain: { last7Inches: 2 } });
+  });
+});
+
+describe('the social feed', () => {
+  // Only the YouTube source answers here; it marks each reading with its number.
+  function setup() {
+    const waits = { ms: 100 };
+    let reading = 0;
+    process.env.YOUTUBE_CHANNEL_ID = 'test-channel';
+    global.fetch = jest.fn(async () => {
+      reading += 1;
+      const id = `video${reading}`;
+      await after(waits.ms);
+      return { ok: true, status: 200, text: async () => `<feed><entry><yt:videoId>${id}</yt:videoId><title>${id}</title><published>2026-07-01T00:00:00Z</published></entry></feed>`, json: async () => ({}) };
+    });
+    const { getFeed } = require('../services/social-feed');
+    return { waits, ask: () => timed(() => getFeed()) };
+  }
+  afterEach(() => { delete process.env.YOUTUBE_CHANNEL_ID; });
+
+  test('an old copy is shown at once for an hour while the next is read, then only after 2.5 seconds', async () => {
+    const { waits, ask } = setup();
+    const first = await ask();
+    expect(first.value.posts).toHaveLength(1);
+    waits.ms = 4000;
+    jest.setSystemTime(START.getTime() + 30 * MIN);
+    const stale = await ask();
+    expect(stale.ms).toBe(0);
+    expect(stale.value).toBe(first.value);
+    await jest.advanceTimersByTimeAsync(5000);
+    const second = await ask();
+    expect(second.value).not.toBe(first.value);
+    jest.setSystemTime(Date.now() + 3 * 60 * MIN);
+    const old = await ask();
+    expect(old.ms).toBe(2500);
+    expect(old.value).toBe(second.value);
+    await jest.advanceTimersByTimeAsync(5000);
+    waits.ms = 1000;
+    jest.setSystemTime(Date.now() + 3 * 60 * MIN);
+    const quick = await ask();
+    expect(quick.ms).toBe(1000);
+    expect(quick.value.generatedAt > second.value.generatedAt).toBe(true);
+  });
+});
