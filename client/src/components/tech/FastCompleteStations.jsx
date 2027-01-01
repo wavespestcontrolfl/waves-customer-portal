@@ -47,11 +47,13 @@ const settlement = (ok, detail, note) => (ok ? { type: 'readSucceeded', note } :
 export const NO_STATION_GATE = Object.freeze({ generate: '', complete: '' });
 
 // The map on the visit step of a visit with no stations: none.
-export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, capture: null, planCard: () => null, mapCard: () => null });
+export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, stationsTapped: false, capture: null, planCard: () => null, mapCard: () => null });
 // The map as the sheet uses it: whether it is open with edits to save (the sheet
 // waits, as for the tracer), and its card on the visit step.
 export const stationMapOf = (checks) => ({
   stationMapOpen: checks.active && checks.map.open,
+  // Something on the stations was tapped. Planned stations are put in by finishing the visit, so they count as they are.
+  stationsTapped: checks.active && [checks.planned, checks.byHand, checks.map.count, Object.keys(checks.marks.statuses).length].some(Boolean),
   // A first visit's stations can be filmed onto the map (VisitCapture): once some are on record or planned, only what changed is worth a photo.
   capture: checks.active && checks.state === 'ready' && !checks.planned && !checks.pinned.length ? { work: `${checks.program}_stations`, onPlaces: checks.map.addFound } : null,
   // An install's planned stations open at the top of the visit; every other map sits under the note.
@@ -112,7 +114,7 @@ export function useStationChecks({ service, request, enabled = false, note = '' 
     reload();
   };
 
-  const map = useStationMapEdits({ serviceId, request, program, registry, onRosterChanged: rosterChanged, onMoved: reload });
+  const map = useStationMapEdits({ serviceId, request, program, registry, onRosterChanged: rosterChanged, onMoved: reload, inPage: service?.mapInPage === true });
 
   const hold = active ? registryHold(registry, map.open) : '';
   // No hold: the registry is loaded and every station has its pin.
@@ -257,7 +259,7 @@ function ReadActions({ checks, view, locked }) {
 export function StationMapPart({ checks, locked }) {
   const { map, state } = checks;
   if (state !== 'ready' || !map.image) return null;
-  if (map.open) return <StationMapEditor map={map} locked={locked} />;
+  if (map.open || map.inPage) return <StationMapEditor map={map} locked={locked} inPage={map.inPage} hint={map.inPage ? '' : undefined} />;
   return (
     <>
       {map.error && <ActionFeedback error className="tech-visit-feedback">{map.error}</ActionFeedback>}

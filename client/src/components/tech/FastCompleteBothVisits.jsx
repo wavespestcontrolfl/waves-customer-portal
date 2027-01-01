@@ -3,12 +3,13 @@
 // The Complete service sheet of a pest visit that also finishes the same stop's rodent and termite bait station visits
 // (GATE_FINISH_PEST_AND_BAIT, owner 2026-12-24; GATE_FINISH_PEST_AND_TERMITE, owner 2026-12-26): one note, one report,
 // one button, two or three visits (lib/finish-with-pest.js). `service.alsoFinish` lists the bait station visits; without
-// it every part here does nothing.
-import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+// it every part here does nothing. Each service has its own page (FastCompleteServicePages.jsx, owner 2027-01-01): a bait
+// station visit is finished when something on its page was tapped or the note names it, and stays open otherwise.
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import useFastCompleteSubmit, { completionFailureOutcome, genIdempotencyKey } from '../../hooks/useFastCompleteSubmit';
 import { putFastCompletionAttempt } from '../../lib/completion-resume-store';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
-import { isStationProduct, splitBothBodies, STATION_VISIT_TYPES, stationObservations } from '../../lib/finish-with-pest';
+import { isStationProduct, noteNamesVisit, splitBothBodies, STATION_VISIT_TYPES, stationObservations, stationWord } from '../../lib/finish-with-pest';
 import { isReserviceVisit } from '../../lib/pest-fast-complete';
 import { wrapUpBilling } from '../../lib/fast-complete-wrap-up';
 import { collectibleBill, finishedVisitNeeds } from '../../lib/finished-visit-needs';
@@ -26,11 +27,11 @@ const placeOf = (visit) => Math.max(0, STATION_VISIT_TYPES.indexOf(visit.typedTy
 const whyNot = (ctx, submission) => ctx.loadError || ctx.blockedReason
   || (submission.restored ? 'A saved completion for it is waiting on this device.' : '');
 
-function visitView({ bait, ctx, submission, included, setIncluded }) {
+function visitView({ bait, ctx, submission, choice, setChoice }) {
   const reason = whyNot(ctx, submission);
   return {
     bait, type: bait.typedType, visitIdentity: ctx.visitIdentity, stationBait: ctx.dosageHints?.stationBait || null,
-    reason, waiting: !reason && (ctx.loading || submission.recovering), setIncluded, on: included && !reason,
+    reason, waiting: !reason && (ctx.loading || submission.recovering), setChoice, chosen: choice === true, left: choice === false, on: choice !== false && !reason,
   };
 }
 
@@ -69,7 +70,8 @@ async function sendPest(request, keep, isClosed) {
 // One bait station visit's place on the sheet: its context, whether the tech finishes it now, and its own send.
 function useBaitPlace(bait, { request, operatorId, useContext }) {
   const ctx = useContext(bait, request);
-  const [included, setIncluded] = useState(true);
+  // true or false once the technician says so; until then what was tapped or noted decides (stopOf).
+  const [choice, setChoice] = useState(null);
   // The visit a saved send names: the schedule no longer offers it once the pest visit is finished.
   const [saved, setSaved] = useState(null);
   const visit = saved || bait;
@@ -79,7 +81,7 @@ function useBaitPlace(bait, { request, operatorId, useContext }) {
   });
   // Its completion, once the pest visit's send holds one.
   const bodyRef = useRef(null);
-  return { bait, ctx, included, setIncluded, visit, setSaved, submission, bodyRef };
+  return { bait, ctx, choice, setChoice, visit, setSaved, submission, bodyRef };
 }
 
 /** The sheet's context for every visit, and each bait station visit's own send. */
@@ -167,7 +169,7 @@ const sendsBill = (visit) => {
   return willInvoice && !payerBanner;
 };
 
-/** The bait station visits this sheet finishes with the pest visit. */
+/** The bait station visits this sheet finishes with the pest visit; before the note and taps are read, those it can. */
 export const baitVisitsOn = (ctx) => (ctx?.both?.visits || []).filter(({ on }) => on);
 
 /** A re-service's text carries no pay link; a bait station visit finished with it keeps its own. */
@@ -191,14 +193,6 @@ export function useWrapUpService(ctx, service) {
     };
   }, [first, second, service]);
 }
-
-// "both" of two, "all 3" of three, or "2" with a third left open.
-function howMany(ctx) {
-  const count = baitVisitsOn(ctx).length + 1;
-  if (count <= ctx.both.visits.length) return String(count);
-  return count === 2 ? 'both' : `all ${count}`;
-}
-export const sendLabelOf = (ctx, label) => (baitVisitsOn(ctx).length ? `Send and finish ${howMany(ctx)}` : label);
 
 // Each bait station visit's rows marked with its kind; bait its stations added goes when that visit does.
 function markRows(claims, rows) {
@@ -262,74 +256,83 @@ function stationReadOf(parts, { request, factsOf }) {
   };
 }
 
+const hasBait = (rows) => rows.some((row) => Number(row.totalAmount) > 0);
+const isDone = ({ visit, state }, rows, note) => visit.chosen || state.stationsTapped || hasBait(rows) || noteNamesVisit(visit.type, note);
+// The context with only the visits that are done left on.
+function stopOf(ctx, done) {
+  const on = new Set(done.map(({ visit }) => visit.type));
+  return { ...ctx, both: { visits: ctx.both.visits.map((visit) => ({ ...visit, on: on.has(visit.type) })) } };
+}
+
 const cardsOf = (parts, render) => <>{parts.map((part) => <React.Fragment key={part.visit.type}>{render(part)}</React.Fragment>)}</>;
 
 /**
  * The bait station visits' records beside a pest visit's facts. `parts` pairs each visit with its typed record; the pest
  * visit keeps its own mode (none), its own note read and its own billing.
  */
-export function withBaitVisits(parts, { ctx, active, service, request, factsOf, holdsOf }) {
+export function withBaitVisits(shown, { ctx, active, note, service, request, factsOf, holdsOf }) {
   const rowsOf = ({ visit }) => active.filter((row) => row.forBaitVisit === visit.type);
+  // Every visit's page shows; only one that is done is read, written about and sent.
+  const parts = shown.filter((part) => isDone(part, rowsOf(part), note));
   const byType = (valueOf) => Object.fromEntries(parts.map((part) => [part.visit.type, valueOf(part)]));
   return {
     lane: null,
     mode: null,
     schema: null,
+    stop: stopOf(ctx, parts),
     record: byType(({ state }) => state.record),
-    stationBaits: parts.map(({ visit, state }) => ({ type: visit.type, title: visit.bait.baitTitle, stationBait: visit.stationBait, record: state.record })),
+    stationBaits: shown.map(({ visit, state }) => ({ type: visit.type, title: visit.bait.baitTitle, stationBait: visit.stationBait, record: state.record })),
     stationGate: {
       generate: parts.map(({ visit, state }) => saidOf(visit, state.stationGate.generate)).find(Boolean) || '',
       complete: parts.map((part) => completeHoldOf(part, rowsOf(part), holdsOf)).find(Boolean) || '',
     },
     stationRead: stationReadOf(parts, { request, factsOf }),
-    stationsChanged: () => parts.forEach(({ state }) => state.stationsChanged()),
-    stationMapOpen: parts.some(({ state }) => state.stationMapOpen),
-    planCard: (locked) => cardsOf(parts, ({ state }) => state.planCard(locked)),
-    mapCard: (locked) => cardsOf(parts, ({ state }) => state.mapCard(locked)),
+    stationsChanged: () => shown.forEach(({ state }) => state.stationsChanged()),
+    stationMapOpen: shown.some(({ state }) => state.stationMapOpen),
+    // Each on its own page.
+    planCard: () => null,
+    mapCard: () => null,
+    pages: shown.map(({ visit, state }) => ({
+      key: visit.type, label: stationWord(visit.type), cards: (locked) => <>{state.planCard(locked)}{state.mapCard(locked)}</>,
+    })),
     card: ({ draft, ...rest }) => cardsOf(parts, ({ visit, state }) => state.card({ ...rest, draft: draft && { ...draft, facts: draft.facts?.bait?.[visit.type] } })),
     signaturePart: (records) => ({ stations: parts.map(({ visit, state }) => state.signaturePart(records?.[visit.type])) }),
     recordFor: (facts) => byType(({ visit, state }) => state.recordFor(facts.bait?.[visit.type])),
     settle: (facts) => byType(({ visit, state }) => state.settle(facts.bait?.[visit.type])),
     inputs: (filled, facts) => ({ heard: facts, writerExtras: { observations: parts.flatMap((part) => observationsOf(part, filled[part.visit.type])) }, completionExtras: {} }),
-    textFields: {
+    textFields: parts.length ? {
       alsoFinish: {
         hostId: service.id,
         hostPayLinkOff: isReserviceVisit(ctx.visit),
         canSkipCard: canSkipCard(service),
         visits: parts.map((part) => completionPartOf(part, rowsOf(part))),
       },
-    },
+    } : {},
   };
 }
 
-function BaitVisitRow({ visit: { bait, on, reason, setIncluded }, several, locked }) {
-  const name = nameOf(bait);
-  const label = on ? 'Leave open' : 'Add back';
-  return (
-    <>
-      <div className="tech-visit-section-head">
-        <p className={on ? 'tech-lane-value' : 'tech-visit-muted'}>{on ? name : `${name} stays open`}</p>
-        {!reason && (
-          <Button type="button" variant="ghost" className="tech-visit-action" aria-label={several ? `${label}: ${name}` : undefined} disabled={locked} onClick={() => setIncluded(!on)}>{label}</Button>
-        )}
-      </div>
-      {reason && <p className="tech-visit-muted tech-visit-status--warn" role="status">{reason}</p>}
-    </>
-  );
+/** On a bait station visit's own page: leave it for later, or add it back. Nothing to leave until something on it is done. */
+export function LeaveOpen({ stop, type, locked }) {
+  const visit = stop.both.visits.find((one) => one.type === type);
+  if (!visit?.on) return null;
+  return <Button type="button" variant="ghost" className="tech-visit-action tech-visit-wide" aria-label={`Leave open: ${nameOf(visit.bait)}`} disabled={locked} onClick={() => visit.setChoice(false)}>Leave open</Button>;
 }
 
-/** "Finishing both visits": each by name, and the way to leave a bait station visit for later. */
-export function BothVisitsCard({ ctx, service, locked }) {
-  const titleId = useId();
-  if (!ctx.both) return null;
-  const { visits } = ctx.both;
-  return (
-    <section className="tech-visit-card" aria-labelledby={titleId}>
-      <h3 id={titleId} className="tech-visit-section-title">{baitVisitsOn(ctx).length ? `Finishing ${howMany(ctx)} visits` : 'Finishing this visit only'}</h3>
-      <p className="tech-lane-value">{service.serviceType}</p>
-      {visits.map((visit) => <BaitVisitRow key={visit.type} visit={visit} several={visits.length > 1} locked={locked} />)}
+/**
+ * Each bait station visit that Send leaves open, why when it cannot be finished here, and the way to add it back.
+ * `decided`: only those someone left open or that cannot be finished here, before the note and taps have their say.
+ */
+export function StaysOpen({ stop, locked, decided = false }) {
+  const open = (stop?.both?.visits || []).filter(({ on, left, reason }) => !on && (!decided || left || reason));
+  return open.map(({ type, bait, reason, setChoice }) => (
+    <section key={type} className="tech-visit-card" aria-label={`${nameOf(bait)} stays open`}>
+      <div className="tech-visit-section-head">
+        <p className="tech-lane-value">{`${nameOf(bait)} stays open`}</p>
+        {!reason && <Button type="button" variant="ghost" className="tech-visit-action" aria-label={`Add back: ${nameOf(bait)}`} disabled={locked} onClick={() => setChoice(true)}>Add back</Button>}
+      </div>
+      {reason && <p className="tech-visit-muted tech-visit-status--warn" role="status">{reason}</p>}
     </section>
-  );
+  ));
 }
 
 function BaitVisitProblem({ name, submission }) {

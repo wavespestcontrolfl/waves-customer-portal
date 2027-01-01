@@ -32,6 +32,23 @@ const STATION_VISITS = {
   },
 };
 export const STATION_VISIT_TYPES = Object.keys(STATION_VISITS);
+/** A station visit's name on its page of the sheet. */
+export const stationWord = (type) => STATION_VISITS[type].word;
+
+// What a technician says of each kind, and of a visit that was not done.
+const NAMED = {
+  rodent_bait_station: /\b(?:rodents?|rats?|mice|mouse|contrac|bait (?:box(?:es)?|blocks?))\b/i,
+  termite_bait_station: /\b(?:termites?|trelona)\b/i,
+};
+const STATIONS = /\bstations?\b/i;
+const NOT_DONE = /\b(?:did ?n[o'’]?t|could ?n[o'’]?t|could not)\s+(?:do|get to|finish|service)\b|\bskip(?:ped|ping)?\b|\bnot done\b/i;
+
+/** Whether the note says this station visit was done. "Station 3" with no kind named is about every station visit there. */
+export function noteNamesVisit(type, note) {
+  const others = STATION_VISIT_TYPES.filter((other) => other !== type);
+  return String(note || '').split(/[.!?\n]+/).some((sentence) => !NOT_DONE.test(sentence)
+    && (NAMED[type].test(sentence) || (STATIONS.test(sentence) && !others.some((other) => NAMED[other].test(sentence)))));
+}
 
 /** Rodent bait goes on the rodent bait station visit, termite bait on the termite one. */
 export const isStationProduct = (type, product) => STATION_VISITS[type].takes(product);
@@ -63,7 +80,8 @@ export function alsoFinishFields(row, rows, options) {
       ...reportFlowFields(bait, options),
       id: bait.id,
       serviceType: pick(bait, 'service_type', 'serviceType'),
-      // How this visit ended, beside a pest visit that ends its own way.
+      // Its map is open on its own page.
+      mapInPage: true,
       ...titlesOf(bait.completionProfile.findingsType, visits.length > 1),
       // Checked against the live visit, as the pest visit is: a row that moved must not be finished here.
       routedCustomerId: pick(bait, 'customerId', 'customer_id'),

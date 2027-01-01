@@ -74,7 +74,8 @@ function useKeptPins({ name, registry, edits, setEdits, setOpen }) {
   return seqRef;
 }
 
-export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved }) {
+// `inPage`: the map is always on show, so only edits that are not saved hold the sheet.
+export default function useStationMapEdits({ serviceId, request, program, registry, onRosterChanged, onMoved, inPage = false }) {
   const [open, setOpen] = useState(false);
   const [edits, setEdits] = useState(NO_EDITS);
   const [retiring, setRetiring] = useState(null); // the station waiting on "Retire station 4?"
@@ -157,7 +158,7 @@ export default function useStationMapEdits({ serviceId, request, program, regist
 
   return {
     // A plan is always on show; it holds the sheet only while it has edits to save.
-    open: planned ? count > 0 : open,
+    inPage, open: planned || inPage ? count > 0 : open,
     planned, canSave: count > 0 && !unplaced.length && (!planned || stations.length > 0),
     saving, error, retiring, count, program, image, unplaced: planned ? [] : unplaced, cap: registry.cap,
     stations,

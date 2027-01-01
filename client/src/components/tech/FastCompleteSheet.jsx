@@ -137,7 +137,7 @@ import TechTreatmentZoneModal from './TechTreatmentZoneModal';
 import InspectionPdfPreviewButton from './InspectionPdfPreviewButton';
 import { useOutlineReuseSkip } from './OptionalOutlineReuseBanner';
 import useTipBlogPairing, { useSuggestedTip } from './useTipBlogPairing';
-import VisitCapture from './VisitCapture';
+import VisitCapture, { VisitClipButton } from './VisitCapture';
 import { useDraftRef, useDraftRows, useDraftState } from '../../hooks/useSheetDraft';
 import {
   CollectPayment, CustomerTextResult, ConfirmPrompt, CustomerHomeSection, PhotoStripSection,
@@ -167,8 +167,9 @@ import {
   OfficeNote, VoiceFillMicBar, VoiceFillReview, useNoteClip, useProductVoiceFill, useVoiceFillSheet,
 } from './FastCompleteVoiceFill';
 import {
-  BaitVisitResults, BothVisitsCard, baitVisitsOn, baitVisitsWait, noPayLinkOn, sendLabelOf, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisits,
+  BaitVisitResults, LeaveOpen, StaysOpen, baitVisitsOn, baitVisitsWait, noPayLinkOn, sheetRowsOf, useBothSubmissions, useBothVisits, useSheetRows, useWrapUpService, withBaitVisits,
 } from './FastCompleteBothVisits';
+import ServicePages, { pageAt } from './FastCompleteServicePages';
 import { STATION_VISIT_TYPES } from '../../lib/finish-with-pest';
 import { useDictationOutcome } from '../../lib/dictationOutcome';
 import { OneBreathCloseoutStrip, useOneBreathCloseout } from './OneBreathCloseoutAssist';
@@ -1789,10 +1790,12 @@ function sendHolds({ active, draft, writing, perimeterFeet, traceRead, oneTap = 
   ];
 }
 
+const WRITE_LABEL = 'Generate AI report';
+
 // The report action both steps offer: write it the first time, or write it
 // again once the visit changed (a fresh draft); null while it is current.
 function writeAction(draft, stale, writeError) {
-  if (!draft) return { label: writeError ? 'Retry' : 'Generate AI report', fresh: false };
+  if (!draft) return { label: writeError ? 'Retry' : WRITE_LABEL, fresh: false };
   return stale ? { label: 'Rewrite', fresh: true } : null;
 }
 
@@ -2269,7 +2272,7 @@ function useVisitRecord(service, request, note, { ctx, active }) {
   const typedState = useTypedRecord(rodent?.bait || service, request, note);
   const termiteState = useTypedRecord(termite?.bait || null, request, note);
   const parts = [{ visit: rodent, state: typedState }, { visit: termite, state: termiteState }].filter(({ visit }) => visit);
-  if (parts.length) return withBaitVisits(parts, { ctx, active, service, request, factsOf: typedFactsOf, holdsOf: typedRecordHolds });
+  if (parts.length) return withBaitVisits(parts, { ctx, active, note, service, request, factsOf: typedFactsOf, holdsOf: typedRecordHolds });
   return laneState.lane ? laneState : typedState;
 }
 
@@ -2392,6 +2395,13 @@ function ReportFlowSheet({ ctx, ...props }) {
   return <ReportFlowForm {...props} ctx={sheet.ctx} talk={sheet.talk} />;
 }
 
+// Stays true once `now` was: a card that came up to be filled in does not leave at the first tap.
+function useOnceTrue(now) {
+  const [was, setWas] = useState(false);
+  useEffect(() => { if (now) setWas(true); }, [now]);
+  return was || now;
+}
+
 function ReportFlowForm({
   service, request, ctx, talk, submission, locked, photos, onOverlay, dictationPending, onDictationPending,
   onPhotoBusy, onCompleted, onFullForm, onFullFormNeeded, isMobile, voiceFillEnabled, onWrapChecking, onTracing, onPaymentOpen,
@@ -2430,6 +2440,9 @@ function ReportFlowForm({
   // A lane or typed visit's own record (or none: a pest visit).
   const recordState = useVisitRecord(service, request, form.note, { ctx, active });
   const { lane, mode, record } = recordState;
+  // The visits Send finishes: at a stop of several services, those noted or tapped.
+  const { stop = ctx } = recordState;
+  const [page, setPage] = useState('pest');
   const { stationBaits, baitAutoAdded } = useStationBaitAutoAdd({
     recordState, ctx, autoAddBaitRow: products.autoAddBaitRow,
   });
@@ -2441,11 +2454,14 @@ function ReportFlowForm({
   useEffect(() => { if (submitCode === 'station_roster_changed') recordState.stationsChanged(); }, [submitCode]);
   const productLane = productLaneOf(service); const makeBoraCareRow = useCallback((product, extras) => productRow(product, { serviceType: service.serviceType, added: false, lane: productLane, ...extras }), [service.serviceType, productLane]); const boraCare = useBoraCareSheetState(service, ctx, products, makeBoraCareRow); const report = useReportDraft({ request, base, mode, houseMix: ctx.houseMix === true, skipAiRead: boraCare.enabled });
   const { draft, writing } = report;
+  const written = !!draft && !writing;
+  const recordAsked = useOnceTrue(written && !!recordState.stationGate.complete);
+  const baitAsked = useOnceTrue(written && active.some((row) => row.forBaitVisit && !hasAmount(row)));
   useEffect(() => { if (submitCode === 'REPORT_NOTE_OFF') report.noteTurnedOff(); }, [submitCode]);
   // The Wrap-up: the full form's bottom section, on the visit step and the report step (one state). The report flow posted no
   // `reviewTiming` before, so the key stays absent while the timing is Automatic. A re-service
   // (not in ctx.wrapUp) keeps its fixed text.
-  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(ctx, service), request, base, ...pestWrapRows(active, draft), omitAutoTiming: true, noPayLink: noPayLinkOn(ctx, isReservice), reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
+  const wrapUp = useWrapUp({ gate: ctx.wrapUp, submission, service: useWrapUpService(stop, service), request, base, ...pestWrapRows(active, draft), omitAutoTiming: true, noPayLink: noPayLinkOn(stop, isReservice), reviewMarker: isReservice, spotFlagEnabled: phase1, fieldFindingContext: ctx.fieldFindingContext, onChecking: onWrapChecking });
   const [step, setStep] = useDraftState('step', 'visit', (kept) => (draft ? kept : 'visit'));
   // Voice fill (GATE_FAST_COMPLETE_VOICE_FILL): the products the note names are
   // read when the report is written and land as rows the tech confirms. On a
@@ -2589,7 +2605,7 @@ function ReportFlowForm({
   };
   // The tech's answer to each thing the customer told us rides last; absent unless the block loaded items.
   const buildBody = () => ({ ...reportCompletionBody({
-    form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice, ctx)),
+    form: formWithAddons, rows: boraCare.effectiveRows(diagUi.submittedRows(rows)), draft, perimeterFeet: oneTap && !trace.zone ? typedFeetValue : perimeterFeet, trace, visitIdentity: ctx.visitIdentity, tipsAvailable, customerText: wrapUp.fields(reportCustomerText(isReservice, stop)),
     recordFields: recordState.inputs(record, draft?.facts),
     traceOnReport: ctx.traceOnReport, visitPhotos, adjustedMinutes,
   }), ...laneNoPesticideField(lane, rows, ctx.visit), ...recordState.textFields, ...boraCare.completionField(rows), ...materials.field(), ...asks.field(), ...addonCheck.notDoneField(), ...outlineReuse.field(), ...oneBreath.completionOfficeField(draft) });
@@ -2651,10 +2667,15 @@ function ReportFlowForm({
       </SavedView>
     );
   }
+  const extras = { lines: talk.on, wrapUp, tips: diagUi.tips, blog, form, setForm, tipBlog, request, service, clipEnabled: voiceFill };
+  // At a stop of several services the report stands alone: what each record still needs shows only when something is missing,
+  // and then stays while it is filled in.
+  const reportAlone = !!recordState.pages && !!draft;
   if (step === 'report') {
     return (
       <ReportStep
-        wrapUp={wrapUp} service={service} ctx={ctx} onSiteSince={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} phase1={phase1}
+        extras={recordState.pages && <ReportExtras {...extras} locked={locked} onDictationPending={onDictationPending} />}
+        wrapUp={wrapUp} service={service} ctx={ctx} stop={stop} onSiteSince={onSiteSinceOf(service.onSiteAt, ctx.visit, ctx.onSiteAt)} phase1={phase1}
         report={report} stale={stale} action={action} locked={locked} submission={submission}
         generateMissing={generateMissing}
         completeMissing={completeHeld}
@@ -2666,8 +2687,8 @@ function ReportFlowForm({
         traced={!!(mode ? ctx.traceOnReport && trace.zone : stepTrace?.zone)}
         addonCheck={addonCheck}
         productVoice={productVoice}
-        laneCard={recordState.card({ draft, locked, writing })}
-        stationBaitCard={stationBaits.map((bait) => (
+        laneCard={reportAlone && !recordAsked ? null : recordState.card({ draft, locked, writing })}
+        stationBaitCard={(!reportAlone || baitAsked) && stationBaits.map((bait) => (
           <ReportStationBaitCard
             key={bait.stationBait.productId}
             {...bait}
@@ -2736,7 +2757,7 @@ function ReportFlowForm({
       footer={visitFooter.footer}
       writing={writing || preReading} warn={visitFooter.warn} stockButton={stockButton}
       stationBaits={stationBaits} baitAutoAdded={baitAutoAdded} diagUi={diagUi} boraCare={boraCare} materials={materialTiles} adjustedMinutes={adjustedMinutes} onAdjustedMinutes={setAdjustedMinutes}
-      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} inspectionFindingsCard={<><BothVisitsCard ctx={ctx} service={service} locked={locked} />{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{materialsCard(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
+      capture={recordState.capture} stationPlanCard={recordState.planCard([locked, preReading].some(Boolean))} extras={extras} stop={stop} pages={recordState.pages} page={page} onPage={setPage} inspectionFindingsCard={<>{recordState.mapCard([locked, preReading].some(Boolean))}{boraCare.renderSection(locked)}{materialsCard(locked)}{diagUi.findingsCard(recordState, draft, locked, preReading)}<OneBreathCloseoutStrip closeout={oneBreath} locked={locked} /></>} />
   );
 }
 
@@ -2760,13 +2781,13 @@ function TraceFooterButtons({ locked, onRetryTrace, onRemoveTrace, removingTrace
 function ReportStep({
   ctx, wrapUp, service, onSiteSince, phase1 = false, report, stale, action, locked, submission, generateMissing, completeMissing, stockButton, trace, traced, sources, photoCount,
   blogPost, addonCheck, productVoice, laneCard, stationBaitCard = null, onWrite, onSubmit, onTrace, tracer, mapOpen, onRetryTrace, onRemoveTrace, removingTrace, traceError, onBack, onConfirm,
-  onBackFromPrompt, feetField, outlineReuse, pdfPreviewRequest,
+  onBackFromPrompt, feetField, outlineReuse, pdfPreviewRequest, extras = null, stop,
 }) {
   const { draft, writing, writeError } = report;
   const [editing, setEditing] = useState(false);
   const showDraft = draft && !writing;
   let footer = (
-    <CompleteFooter submission={wrapUp.lock(submission)} missingReason={completeMissing.reason} warn={!!completeMissing.stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={sendLabelOf(ctx, SEND_LABEL)} onSubmit={onSubmit}>
+    <CompleteFooter submission={wrapUp.lock(submission)} missingReason={completeMissing.reason} warn={!!completeMissing.stockRow} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={SEND_LABEL} onSubmit={onSubmit}>
       {stockButton}
       <TraceFooterButtons
         locked={locked}
@@ -2821,7 +2842,9 @@ function ReportStep({
         {showDraft && <TraceSection trace={trace} locked={locked} onTrace={onTrace} tracer={tracer} outlineReuse={outlineReuse} />}
         <FeetSprayedField field={feetField} locked={locked} />
         {/* The visit screen has the Wrap-up. It shows here only when the send check found something in it to change. */}
-        {wrapUp.view.notice && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} /></fieldset>}
+        {showDraft && extras}
+        {showDraft && <StaysOpen stop={stop} locked={locked} />}
+        {!extras && wrapUp.view.notice && <fieldset className="tech-visit-form" disabled={locked}><CloseoutExtras wrapUp={wrapUp} /></fieldset>}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
       </VisitBody>
       {footer}
@@ -2831,14 +2854,14 @@ function ReportStep({
 
 function VisitStepProducts({
   hidden, talk, productVoice, products, active, sprayMethod, ctx, productsOpen, setProductsOpen,
-  editAmounts, setEditAmounts, locked, picker, phase1, stationBaits, classic, areaAddOnOwn, boraCare, materials, request,
+  editAmounts, setEditAmounts, locked, picker, phase1, stationBaits, baitOnItsPage = false, classic, areaAddOnOwn, boraCare, materials, request,
 }) {
   const productWarnings = useProductWarnings();
   if (hidden) return null;
   return (
     <>
       <VoiceFillReview voice={productVoice} locked={locked} />
-      {stationBaits.map((bait) => (
+      {!baitOnItsPage && stationBaits.map((bait) => (
         <VisitBait key={bait.stationBait.productId} bait={bait} products={products} locked={locked} quickAmounts={ctx.quickAmounts === true} />
       ))}
       {productsOpen || !classic ? (
@@ -2886,6 +2909,35 @@ function VisitTipAndBlogSection({ lines = false, tips, blog, form, setCustomTip,
   return <>{tip && tip()}{post && post()}</>;
 }
 
+// The tip, the blog post and the wrap-up. `after`: under a finished report, where the review request comes first.
+function VisitExtras({ lines, wrapUp, tips, blog, form, setForm, tipBlog, request, service, clipEnabled, locked, onTipPending, after = false }) {
+  const setCustomTip = useCallback((value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId })), [setForm]);
+  // The tip's own line is heard by the same transcriber as the note.
+  const ownTipRef = useRef(form.customTip);
+  ownTipRef.current = form.customTip;
+  const appendOwnTip = useCallback((text) => setCustomTip(ownTipRef.current.trim() ? `${ownTipRef.current.trimEnd()} ${text}` : text), [setCustomTip]);
+  const tipClip = useNoteClip({ enabled: clipEnabled, request, serviceId: service?.id, onText: appendOwnTip });
+  const tipAndBlog = (
+    <VisitTipAndBlogSection lines={lines}
+      tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
+      mic={{ serviceId: service?.id, onPendingChange: onTipPending, onClip: tipClip.onClip, error: tipClip.error }}
+    />
+  );
+  if (after) return <><CloseoutExtras wrapUp={wrapUp} />{tipAndBlog}</>;
+  return <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]}>{tipAndBlog}</CloseoutExtras>;
+}
+
+// What a stop of several services asks once its report is written (owner 2027-01-01).
+function ReportExtras({ onDictationPending, locked, ...extras }) {
+  const dictating = useDictationSources(onDictationPending);
+  return (
+    <fieldset className="tech-visit-form" disabled={locked}>
+      <VisitExtras {...extras} locked={locked} onTipPending={dictating.tip} after />
+      <VisitClipButton service={extras.service} request={extras.request} locked={locked} />
+    </fieldset>
+  );
+}
+
 // The visit step: talk, products, photos, activity, optional extras,
 // and wrap-up (reordered and collapsed when GATE_FAST_COMPLETE_PHASE1 is on).
 function VisitStep({
@@ -2893,7 +2945,7 @@ function VisitStep({
   onDictationPending, onFullForm, isMobile, onAddProduct, footer, writing, warn, stockButton,
   noteBoxPhotos, photosReadFailed, request, photoHold, onPhotoHold, onPhotosUpdate, onPhotosChanged,
   productVoice, talk, pickCustomer, onNoteBlur, noteClipEnabled = false, noteOutcome, trace, tracer, onTrace,
-  stationBaits, baitAutoAdded, outlineReuse,
+  stationBaits, baitAutoAdded, outlineReuse, extras, stop, pages = null, page, onPage,
   diagUi, boraCare, materials, capture, stationPlanCard, inspectionFindingsCard, adjustedMinutes, onAdjustedMinutes,
 }) {
   const phase1 = ctx.fastCompletePhase1 === true;
@@ -2909,7 +2961,6 @@ function VisitStep({
   }, [baitAutoAdded]);
   const setField = (key, value) => setForm((prev) => ({ ...prev, [key]: value }));
   const dictating = useDictationSources(onDictationPending);
-  const setCustomTip = useCallback((value) => setForm((prev) => ({ ...prev, customTip: value, tipId: value.trim() ? '' : prev.tipId })), [setForm]);
   // Each dictated chunk joins what is already in the box (stable for the mic).
   const appendNote = useCallback(
     (text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })),
@@ -2920,11 +2971,6 @@ function VisitStep({
   const setNoteValue = useCallback((value) => setForm((prev) => ({ ...prev, note: value })), [setForm]);
   const noteClip = useNoteClip({ enabled: noteClipEnabled, request, serviceId: service?.id, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note, outcome: noteOutcome });
   const busy = locked || dictationPending || !!photoHold;
-  // The tip's own line is heard by the same transcriber as the note.
-  const ownTipRef = useRef(form.customTip);
-  ownTipRef.current = form.customTip;
-  const appendOwnTip = useCallback((text) => setCustomTip(ownTipRef.current.trim() ? `${ownTipRef.current.trimEnd()} ${text}` : text), [setCustomTip]);
-  const tipClip = useNoteClip({ enabled: noteClipEnabled, request, serviceId: service?.id, onText: appendOwnTip });
   // The house mix is always on the sheet, so "Used most" lists the rest.
   const pickerCommonProducts = useMemo(() => {
     const mixIds = new Set(ctx.rows.map((row) => String(row.productId)));
@@ -2941,6 +2987,33 @@ function VisitStep({
     // The tiles open on the added product, so its amount is the next thing to enter.
     onPick: (product) => { onAddProduct(product, sprayMethod); setProductsOpen(true); },
   });
+  const ownPage = (
+    <>
+      {inspectionFindingsCard}
+      <VisitStepProducts
+        request={request} hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
+        sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
+        editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
+        phase1={phase1} stationBaits={stationBaits} baitOnItsPage={!!pages} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
+      />
+      <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
+      <TreatmentAddonsSection check={addonCheck} locked={locked} />
+    </>
+  );
+  const pageList = [{ key: 'pest', label: 'Pest', body: ownPage }, ...(pages || []).map(({ key, label, cards }) => ({
+    key,
+    label,
+    body: (
+      <>
+        {cards(locked)}
+        {stationBaits.filter((bait) => bait.type === key).map((bait) => (
+          <VisitBait key={bait.stationBait.productId} bait={bait} products={products} locked={locked} quickAmounts={ctx.quickAmounts === true} />
+        ))}
+        <LeaveOpen stop={stop} type={key} locked={locked} />
+      </>
+    ),
+  }))];
+  const at = pageAt(pageList, page);
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker.coverProps}>
@@ -2968,30 +3041,24 @@ function VisitStep({
               />
             ) : null}
           </VisitNote>
-          <VisitCapture {...captureFor(service, capture)} service={service} request={request} onNote={appendNote} locked={busy} />{inspectionFindingsCard}
-          <VisitStepProducts
-            request={request} hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
-            sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
-            editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-            phase1={phase1} stationBaits={stationBaits} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
-          />
+          <VisitCapture {...captureFor(service, capture)} service={service} request={request} onNote={appendNote} locked={busy} withClip={!pages} />
+          <ServicePages pages={pageList} open={at.open} onOpen={onPage} disabled={busy} />
+          <StaysOpen stop={stop} locked={locked} decided />
           {/* A clip being recorded keeps recording behind the photo manager, so
               photos wait until the dictation is finished. */}
           {!noteBoxPhotos && <PhotoStripSection photos={photos} locked={locked || dictationPending} onOpen={onPhotos} quiet />}
-          <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
-          <TreatmentAddonsSection check={addonCheck} locked={locked} />
           {diagUi.active && <CustomerHomeSection title="Who was on site (required)" includeAgentChoice value={form.customerHome} locked={locked} onChange={pickCustomer} />}
-          <CloseoutExtras wrapUp={wrapUp} optional={[tips, blog.available, form.blogPost]}>
-            <VisitTipAndBlogSection lines={talk.on}
-              tips={tips} blog={blog} form={form} setCustomTip={setCustomTip} tipBlog={tipBlog} locked={locked}
-              mic={{ serviceId: service?.id, onPendingChange: dictating.tip, onClip: tipClip.onClip, error: tipClip.error }}
-            />
-          </CloseoutExtras>
+          {/* At a stop of several services these wait for the report (ReportExtras). */}
+          {!pages && <VisitExtras {...extras} locked={locked} onTipPending={dictating.tip} />}
         </fieldset>
       </VisitBody>
-      <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
-        {stockButton}
-      </StepFooter>
+      {at.next ? (
+        <StepFooter label="Next" disabled={busy} onAction={() => onPage(at.next)} coverProps={picker.coverProps} />
+      ) : (
+        <StepFooter reason={footer.reason} error={footer.error} warn={warn} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />} label={pages && footer.label === WRITE_LABEL ? 'Done' : footer.label} busy={footer.busy} disabled={footer.busy} secondaryAction={footer.secondaryAction} onAction={footer.onAction} coverProps={picker.coverProps}>
+          {stockButton}
+        </StepFooter>
+      )}
       {picker.sheet}
     </div>
   );

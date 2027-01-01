@@ -4,7 +4,7 @@
 // Video and Photos on a Complete service sheet (GATE_VISIT_CAPTURE): the technician films one lap while talking, or takes
 // photos, and AI fills in the note, the named photos and the map (hooks/useVisitCapture.js). Clip is the social video's
 // (GATE_SOCIAL_VIDEOS). A gate that is off takes its buttons away.
-import React, { useRef } from 'react';
+import React, { useMemo, useRef } from 'react';
 import { ActionFeedback, Button } from '../ui';
 import { VisitClip, useVisitClip } from './SocialClipSection';
 import useVisitCapture from '../../hooks/useVisitCapture';
@@ -30,10 +30,10 @@ function Pick({ label, busyLabel = 'Reading', accept, multiple, busy, disabled, 
 }
 
 /** Video, Photos and Clip, for a capture the sheet already holds (useVisitCapture). `offered`: whether this visit films its work. */
-export function CaptureButtons({ capture, locked, offered = capture.enabled }) {
+export function CaptureButtons({ capture, locked, offered = capture.enabled, withClip = true }) {
   const clip = useVisitClip(capture.visit);
-  const picksClip = clip.clip === null;
-  if (!offered && clip.clip === undefined) return null;
+  const picksClip = withClip && clip.clip === null;
+  if (!offered && (!withClip || clip.clip === undefined)) return null;
   return (
     <div className="tech-visit-capture">
       {(offered || picksClip) && (
@@ -43,14 +43,24 @@ export function CaptureButtons({ capture, locked, offered = capture.enabled }) {
           {picksClip && <Pick label="Clip" busyLabel="Uploading" accept="video/mp4,video/quicktime" busy={clip.busy} disabled={locked || clip.busy} onFiles={([file]) => clip.add(file)} />}
         </div>
       )}
-      <VisitClip clip={clip} locked={locked} />
-      {[capture, clip].filter((part) => part.error).map(({ error, retry }) => (
+      {withClip && <VisitClip clip={clip} locked={locked} />}
+      {[capture, withClip && clip].filter((part) => part && part.error).map(({ error, retry }) => (
         <ActionFeedback key={error} error className="tech-visit-feedback" onRetry={retry || undefined}>{error}</ActionFeedback>
       ))}
     </div>
   );
 }
 
-export default function VisitCapture({ service, locked, ...props }) {
-  return <CaptureButtons capture={useVisitCapture({ serviceId: service?.id, ...props })} locked={locked} />;
+// A capture of nothing but the visit itself, so only its clip shows.
+const NO_CAPTURE = { enabled: false, busy: '', error: '', retry: null };
+
+/** The clip alone, where the sheet asks for it apart from the visit's video and photos. */
+export function VisitClipButton({ service, request, locked }) {
+  const visit = useMemo(() => ({ serviceId: service.id, request }), [service.id, request]);
+  return <CaptureButtons capture={{ ...NO_CAPTURE, visit }} locked={locked} />;
+}
+
+/** `withClip` off: the clip is asked for somewhere else on the sheet. */
+export default function VisitCapture({ service, locked, withClip, ...props }) {
+  return <CaptureButtons capture={useVisitCapture({ serviceId: service?.id, ...props })} locked={locked} withClip={withClip} />;
 }
