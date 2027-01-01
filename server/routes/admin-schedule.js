@@ -21744,17 +21744,17 @@ const SECURE_PREPAY_COVERAGE_COLUMNS = ['customer_id', 'scheduled_date', 'window
 // comment above) and returns every held term, grouped by customer id.
 async function lockAndLoadHeldPrepayTerms(conn, customerIds) {
   const { ANNUAL_PREPAY_LOCK_NS } = require('./admin-customers')._private;
-  for (const customerId of customerIds) {
-    const lockResult = await conn.raw(
-      'SELECT pg_try_advisory_xact_lock(?, hashtext(?)) AS locked',
-      [ANNUAL_PREPAY_LOCK_NS, String(customerId)],
+  // Every customer's try-lock in one look-up: none of them waits, and one miss refuses the whole save, which gives
+  // back the rest.
+  const lockResult = await conn.raw(
+    'SELECT bool_and(pg_try_advisory_xact_lock(?, hashtext(customer_id))) AS locked FROM unnest(?::text[]) AS customer_id',
+    [ANNUAL_PREPAY_LOCK_NS, customerIds.map(String)],
+  );
+  if (!advisoryTryLockAcquired(lockResult)) {
+    throw Object.assign(
+      new Error('An annual prepay selection for this customer is being confirmed right now — try the price change again in a moment.'),
+      { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
     );
-    if (!advisoryTryLockAcquired(lockResult)) {
-      throw Object.assign(
-        new Error('An annual prepay selection for this customer is being confirmed right now — try the price change again in a moment.'),
-        { statusCode: 409, isOperational: true, code: 'VISIT_BUSY_RETRY' },
-      );
-    }
   }
   // Every term that holds money at the price it was minted with, whose
   // canonical coverage decides which visits it stamps:
