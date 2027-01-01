@@ -29,13 +29,9 @@ function Pick({ label, busyLabel = 'Reading', accept, multiple, busy, disabled, 
   );
 }
 
-// A clip that is not read yet shows nothing.
-const NO_CLIP = { clip: undefined, busy: false, error: '', retry: null };
-
 /** Video, Photos and Clip, for a capture the sheet already holds (useVisitCapture). `offered`: whether this visit films its work. */
 export function CaptureButtons({ capture, locked, offered = capture.enabled, withClip = true }) {
-  const read = useVisitClip(capture.visit);
-  const clip = withClip ? read : NO_CLIP;
+  const clip = useVisitClip(capture.visit, withClip);
   const picksClip = clip.clip === null;
   if (!offered && clip.clip === undefined) return null;
   return (

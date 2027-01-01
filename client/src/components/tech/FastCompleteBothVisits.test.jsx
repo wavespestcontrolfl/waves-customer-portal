@@ -597,6 +597,8 @@ describe('the stop’s lawn visit has its own page', () => {
     await press('Confirm photos');
     await press('Done');
     await screen.findByText('Report the customer will see', {}, { timeout: 5000 });
+    // The clip is asked for under the report alone.
+    expect(request.mock.calls.filter(([path]) => path.endsWith('/visits/svc-pest/clip'))).toHaveLength(1);
     fireEvent.click(button(/^Back/));
     expect(screen.getByLabelText('Gallons').value).toBe('12');
     expect(screen.getByLabelText('Lawn products').textContent).toBe(String(CATALOG.length));

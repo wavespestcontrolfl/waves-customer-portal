@@ -53,7 +53,7 @@ export const NO_STATION_MAP = Object.freeze({ stationMapOpen: false, stationsTap
 export const stationMapOf = (checks) => ({
   stationMapOpen: checks.active && checks.map.open,
   // Something on the stations was tapped. Planned stations are put in by finishing the visit, so they count as they are.
-  stationsTapped: checks.active && [checks.planned, checks.byHand, checks.map.count, Object.keys(checks.marks.statuses).length].some(Boolean),
+  stationsTapped: checks.active && [checks.planned, checks.byHand, checks.map.count, checks.map.saved, Object.keys(checks.marks.statuses).length].some(Boolean),
   // A first visit's stations can be filmed onto the map (VisitCapture): once some are on record or planned, only what changed is worth a photo.
   capture: checks.active && checks.state === 'ready' && !checks.planned && !checks.pinned.length ? { work: `${checks.program}_stations`, onPlaces: checks.map.addFound } : null,
   // An install's planned stations open at the top of the visit; every other map sits under the note.
