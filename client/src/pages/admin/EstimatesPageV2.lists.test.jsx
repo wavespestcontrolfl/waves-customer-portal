@@ -77,7 +77,7 @@ beforeEach(() => {
           const row = { ...ESTIMATES[0], id: "older", customerName: "Older quote" };
           return response({ estimates: parsed.searchParams.get("selectedQuote") === "older" ? [row] : [ESTIMATES[1]] });
         }
-        if (parsed.searchParams.get("sentOnly") === "1") {
+        if (parsed.searchParams.get("list") === "quotes") {
           return response({ estimates: ESTIMATES, truncated: true });
         }
         return response({ estimates: [], truncated: false });
@@ -110,7 +110,7 @@ it("offers no 1× option or invoice mode on a customer's own plan quote, even on
     const parsed = new URL(String(url), "http://fixture.invalid");
     if (parsed.pathname === "/api/admin/estimates") {
       return response({
-        estimates: parsed.searchParams.get("sentOnly") === "1" ? rows : [],
+        estimates: parsed.searchParams.get("list") === "quotes" ? rows : [],
         truncated: false,
       });
     }
@@ -153,7 +153,7 @@ it("finds a list, a period and an order by typing, with no row of buttons", asyn
     return { ...ESTIMATES[0], id: name, customerId: name, customerName: name, customerPhone: null, status, createdAt: at, sentAt: at, monthlyTotal: 50, ...extra };
   };
   const rows = [quote("New", "sent", 0), quote("Old", "sent", 40), quote("Win", "accepted", 5, { monthlyTotal: 70 }), quote("Loss", "declined", 45)];
-  fetch.mockImplementation(async (url) => response({ estimates: String(url).includes("sentOnly=1") ? rows : [] }));
+  fetch.mockImplementation(async (url) => response({ estimates: String(url).includes("list=quotes") ? rows : [] }));
   const { container } = renderPage("/admin/pipeline");
   await waitFor(() => expect(names(container)).toEqual(["New", "Old"])); // what is still open
   expect(screen.queryByRole("button", { name: /^(All|Drafts|Awaiting|Won|Lost|Archived|Date|Sort)$/ })).toBeNull();
@@ -200,12 +200,9 @@ it("opens ?filter=drafts directly on Drafts with a summary banner and 1-tap Send
   fetch.mockImplementation(async (url, opts = {}) => {
     const parsed = new URL(String(url), "http://fixture.invalid");
     if (parsed.pathname === "/api/admin/estimates" && (!opts.method || opts.method === "GET")) {
-      if (parsed.searchParams.get("sentOnly") === "1") {
-        return response({ estimates: [sentRow], truncated: false });
-      }
-      if (parsed.searchParams.get("status") === "draft") {
+      if (parsed.searchParams.get("list") === "quotes") {
         return response({
-          estimates: drafts.filter((d) => !deletedIds.includes(d.id)),
+          estimates: [sentRow, ...drafts.filter((d) => !deletedIds.includes(d.id))],
           truncated: false,
         });
       }

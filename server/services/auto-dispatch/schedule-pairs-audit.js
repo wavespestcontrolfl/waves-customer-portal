@@ -3,8 +3,7 @@
 /**
  * Two lists for the nightly audit email (owner 2026-12-30, "Yes, fix the old pairs"): hours of one technician that hold
  * two or more customers, with who put each visit there, and homes with two visits on days close together. Read-only.
- * A shared hour is information. It is a fault only when a night tool put a visit into a taken hour after the
- * one-customer-an-hour rule (#10902).
+ * A shared hour is information, never a fault (owner 2026-12-31: a night tool may put two nearby customers in one hour).
  */
 const logger = require('../logger');
 const { heldSqlGuard } = require('../visit-hold');
@@ -20,7 +19,6 @@ const {
   CUSTOMER_INITIATORS, NIGHT_PLACERS, customerRequested, ownsSlot, startOf,
 } = require('./eligibility');
 
-const ONE_PER_HOUR_SINCE = new Date('2026-12-24T08:26:00-05:00');
 const SPLIT_HORIZON_DAYS = 45;
 const SPLIT_MAX_DAYS_APART = 14;
 const SPLIT_MAX_LINES = 15;
@@ -161,22 +159,6 @@ function placedLabel({ placed }) {
 
 const formatSharedHourLine = (h) => `${hourLabel(h)}: ${h.visits.map((v) => `${nameOf(v)}, ${serviceOf(v)} (${placedLabel(v)})`).join('; ')}.`;
 
-// Another customer's visit was already in the hour when the night tool put this one there.
-const nightPutInTakenHour = (visit, visits) => visit.placed?.by === 'night' && visit.placed.at >= ONE_PER_HOUR_SINCE.getTime()
-  && visits.some((o) => String(o.customer_id) !== String(visit.customer_id) && o.placed?.at != null && o.placed.at <= visit.placed.at);
-
-function buildSharedHourIssues(sharedHours) {
-  return (sharedHours || []).flatMap((h) => {
-    const put = h.visits.filter((v) => nightPutInTakenHour(v, h.visits));
-    if (!put.length) return [];
-    const names = (visits) => [...new Set(visits.map(nameOf))].join(' and ');
-    return [{
-      type: 'night_shared_hour', date: h.date, severity: 'high',
-      text: `A night tool put ${names(put)} into an hour that already had another customer: ${formatSharedHourLine(h)}`,
-    }];
-  });
-}
-
 // ------------------------------------------------------------ split-day homes
 
 const planOf = (v) => String(v.recurring_parent_id || v.id);
@@ -265,4 +247,4 @@ const pairsTextSection = (data) => pairSections(data).flatMap(({ heading, lines 
 const pairsHtmlSection = (data, esc) => pairSections(data)
   .flatMap(({ heading, lines }) => [`<h3>${esc(heading)}</h3>`, `<ul>${lines.map((l) => `<li>${esc(l)}</li>`).join('')}</ul>`]);
 
-module.exports = { loadSharedHours, loadSplitDays, findSplitDays, buildSharedHourIssues, pairsTextSection, pairsHtmlSection };
+module.exports = { loadSharedHours, loadSplitDays, findSplitDays, pairsTextSection, pairsHtmlSection };

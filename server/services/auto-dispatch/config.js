@@ -354,7 +354,7 @@ function getAutoDispatchConfig(overrides = {}) {
     // runs — behavior is the legacy flat lock, byte for byte.
     routeTiersEnabled,
     // FLEX-TIER: when true, auto-dispatch's day-move guard is the Flexible
-    // tier (flex-tier.js: 25h night freeze, a ±5-day radius (±7 for a visit that repeats every 8 weeks or less often) clamped by the
+    // tier (flex-tier.js: 25h night freeze, the plan's own radius clamped by the
     // series' adjacent occurrence) instead of the route-tiers days-out
     // ladder. Independent of routeTiersEnabled; guardMode below gives this
     // one precedence when both are somehow on.
@@ -371,13 +371,13 @@ function getAutoDispatchConfig(overrides = {}) {
 }
 
 // What the admin page states for a flex run (AutoDispatchPage policyText), saved in config_snapshot so a run keeps
-// the rule it ran under: the night freeze in hours (the run always passes lock24h, owner 2026-11-03) and the widest
-// band (±7, owner 2026-11-22) and the 2-month band (±6, owner 2026-11-24); flexBandRadius decides which visits get them. A run saved before these fields existed
-// has neither, and the page then states only what every flex run had in common.
+// the rule it ran under: the night freeze in hours (the run always passes lock24h, owner 2026-11-03) and how far
+// each plan's visits may move (flex-tier.js PLAN_MOVE_RULES, by the days between visits). A run saved before a field existed
+// lacks it, and the page then states only what every flex run had in common.
 function flexPolicyFacts(flexTierEnabled) {
   if (!flexTierEnabled) return {};
   const flexTier = require('./flex-tier');
-  return { flexFreezeHours: flexTier.flexFreezeHoursFor(true), flexWideRadiusDays: flexTier.FLEX_TIER_WIDE_RADIUS_DAYS, flexBimonthlyRadiusDays: flexTier.FLEX_TIER_BIMONTHLY_RADIUS_DAYS };
+  return { flexFreezeHours: flexTier.flexFreezeHoursFor(true), flexMoveDaysByPlan: Object.fromEntries(flexTier.PLAN_MOVE_RULES.map((r) => [r.everyDays, r.radiusDays])) };
 }
 
 module.exports = {

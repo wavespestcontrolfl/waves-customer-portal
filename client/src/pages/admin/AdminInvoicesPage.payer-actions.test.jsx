@@ -5,7 +5,7 @@
 import React from "react";
 import "@testing-library/jest-dom/vitest";
 import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
-import { Link, MemoryRouter, Route, Routes } from "react-router-dom";
+import { BrowserRouter, Link, MemoryRouter, Route, Routes } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import AdminInvoicesPage from "./AdminInvoicesPage";
 import { IntelligenceBarPageDataProvider, useIntelligenceBarPageData } from "../../hooks/useIntelligenceBarPageData";
@@ -161,6 +161,14 @@ describe("invoice row bar", () => {
     const calls = () => fetch.mock.calls.map(([url]) => new URL(String(url), "http://localhost").pathname);
     beforeEach(() => localStorage.setItem("waves_admin_user", JSON.stringify({ id: "fixture-user", role: "technician", canManageBilling: true })));
 
+    // What the new-invoice form reads.
+    const answerForm = () => {
+      const real = fetch.getMockImplementation();
+      fetch.mockImplementation(async (input, options) => (String(input).includes(`/admin/customers/${customer.id}?view=booking`)
+        ? response({ customer: { id: customer.id, firstName: "Avery", lastName: "Example", phone: customer.phone, tier: null, propertyType: "residential" } })
+        : String(input).endsWith("/schedule/services-dropdown") ? response({ groups: [{ category: "mosquito", items: [{ name: "Mosquito fallback", base_price: 1 }, { id: "s0", name: "Mosquito retired", base_price: 1, retiredForSale: true }, { id: "s1", name: "Mosquito treatment", base_price: 45, serviceKey: "mosquito", serviceCategory: "mosquito" }] }] }) : real(input, options)));
+    };
+
     // Linked, and not in the list itself.
     it.each([["their customer", customer.id, true], ["somebody else", "someone-else", false]])("opens a linked invoice of %s: %s", async (_, customerId, opens) => {
       rows = [{ ...baseInvoice, customer_id: customerId }];
@@ -175,7 +183,7 @@ describe("invoice row bar", () => {
     it("offers sending, a payment, a void and files, and nothing that is the office's", async () => {
       await expandInvoice({ active_payment_plan: { id: "plan-example" } }, THEIRS);
       expect(offered().filter(Boolean).sort()).toEqual(["Add files", "Add payment", "More", "Payment", "Resend", "Void"]);
-      for (const name of ["Invoice", "Record check", "Show all", "Archived", "Dashboard"]) expect(words()).not.toContain(name);
+      for (const name of ["Record check", "Show all", "Archived", "Dashboard"]) expect(words()).not.toContain(name);
       expect(calls().filter((path) => /payment-notices|check-deposits|charts/.test(path))).toEqual([]);
     });
 
@@ -207,6 +215,50 @@ describe("invoice row bar", () => {
       expect(words().filter((name) => /^(Pause|Resume|Stop|Send next now|Send now)$/.test(name))).toEqual(offers);
     });
 
+    it.each([[true], [undefined]])("offers Edit only when the server says the bill can be edited: %s", async (canEdit) => {
+      await expandInvoice({ can_edit: canEdit }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      expect(Boolean(within(screen.getByRole("dialog", { name: "More" })).queryByRole("button", { name: "Edit" }))).toBe(Boolean(canEdit));
+    });
+
+    it("starts a new invoice for the customer on the page, who cannot be changed, without AI writing or a review request", async () => {
+      answerForm();
+      rows = [baseInvoice];
+      render(<MemoryRouter initialEntries={[THEIRS]}><AdminInvoicesPage /></MemoryRouter>);
+      fireEvent.click(await screen.findByRole("button", { name: "Invoice", exact: true }));
+      await waitFor(() => expect(document.querySelector("[data-workspace='New invoice']")).not.toBeNull());
+      expect(screen.getAllByText(/Avery Example/).length).toBeGreaterThan(0);
+      expect(screen.queryAllByRole("button", { name: /^Change$|with AI/ })).toEqual([]);
+      expect(document.body).not.toHaveTextContent(/review request/i);
+      fireEvent.focus(screen.getByLabelText("Service"));
+      fireEvent.change(screen.getByLabelText("Service"), { target: { value: "mosquito" } });
+      const treatment = await screen.findByRole("button", { name: /Mosquito treatment/ }, { timeout: 3000 });
+      expect(screen.queryByText(/Mosquito (retired|fallback)/)).toBeNull();
+      fireEvent.click(treatment);
+      expect(screen.getByLabelText("Price ($)")).toHaveValue(45);
+      expect(calls().filter((path) => /customers\/search|\/ai$|admin\/services/.test(path))).toEqual([]);
+    });
+
+    it.each([[false, 1], [true, 0]])("an edit says what the form was opened on; with a note that is not theirs (%s) there is no Notes box", async (locked, boxes) => {
+      await expandInvoice({ can_edit: true, updated_at: "v1", notes_locked: locked, line_items: [{ client_id: "a", description: "Ant treatment", quantity: 1, unit_price: 45 }] }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      fireEvent.click(within(screen.getByRole("dialog", { name: "More" })).getByRole("button", { name: "Edit" }));
+      fireEvent.click((await screen.findAllByRole("button", { name: /^Save/ }))[0]);
+      expect(screen.queryAllByLabelText("Notes (optional)")).toHaveLength(boxes);
+      const saved = () => fetch.mock.calls.find(([, options]) => options?.method === "PUT");
+      await waitFor(() => expect(saved()).toBeTruthy());
+      expect(JSON.parse(saved()[1].body)).toMatchObject({ edit_version: "v1" });
+    });
+
+    it("says at once that a bill for a home off the route is the office's to edit", async () => {
+      const real = fetch.getMockImplementation();
+      fetch.mockImplementation(async (input, options) => (String(input).endsWith("/properties") ? response({ properties: [{ id: "main", is_primary: true }] }) : real(input, options)));
+      await expandInvoice({ can_edit: true, line_items: [{ client_id: "a", description: "Ant treatment", quantity: 1, unit_price: 45, property_id: "other" }] }, THEIRS);
+      fireEvent.click(screen.getByRole("button", { name: "More actions" }));
+      fireEvent.click(within(screen.getByRole("dialog", { name: "More" })).getByRole("button", { name: "Edit" }));
+      expect((await screen.findAllByText(/charges for a home off your route/)).length).toBeGreaterThan(0);
+    });
+
     it("starts over on another customer, with nothing of the last one open", async () => {
       rows = [baseInvoice];
       render(<MemoryRouter initialEntries={[THEIRS]}><Link to="/admin/invoices?customerId=someone-else">Next customer</Link><AdminInvoicesPage /></MemoryRouter>);
@@ -216,6 +268,28 @@ describe("invoice row bar", () => {
       fetch.mockImplementation((url, ...rest) => (/customerId=someone-else/.test(String(url)) ? new Promise(() => {}) : answer(url, ...rest)));
       fireEvent.click(screen.getByText("Next customer"));
       await waitFor(() => expect(screen.queryByText(/WPC-QA-001/)).not.toBeInTheDocument());
+    });
+
+    it("asks before another customer's page closes an invoice that is not saved", async () => {
+      const asked = vi.spyOn(window, "confirm").mockReturnValue(false);
+      window.history.replaceState(null, "", THEIRS);
+      answerForm();
+      try {
+        render(<BrowserRouter><Link to="/admin/invoices?customerId=someone-else">Next customer</Link><Link to={`${THEIRS}&from=bell`}>Same customer</Link><AdminInvoicesPage /></BrowserRouter>);
+        fireEvent.click(await screen.findByRole("button", { name: "Invoice" }));
+        fireEvent.change(await screen.findByLabelText("Service"), { target: { value: "Ant treatment" } });
+        // The form counts as unsaved work once it has loaded.
+        await waitFor(() => expect(fireEvent(window, new Event("beforeunload", { cancelable: true }))).toBe(false));
+        fireEvent.click(screen.getByText("Same customer"));
+        expect(asked).not.toHaveBeenCalled();
+        fireEvent.click(screen.getByText("Next customer"));
+        expect(asked).toHaveBeenCalledTimes(1);
+        expect(window.location.search).toMatch(/from=bell/);
+        expect(screen.getByLabelText("Service")).toHaveValue("Ant treatment");
+      } finally {
+        window.history.replaceState(null, "", "/");
+        asked.mockRestore();
+      }
     });
 
     it("needs a customer: without one it opens Customers", async () => {

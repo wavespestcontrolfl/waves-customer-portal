@@ -168,4 +168,31 @@ postgres('costs and margins against a second record (live Postgres)', () => {
     expect(await check('number_costed')).toMatchObject({ off: true, rows: expect.arrayContaining([{ kind: 'no_costs', table: 'scheduled_services', id: expect.any(String) }]), line: 'Costs of finished visits: 2 finished but not on Margins, with no costs or costs it cannot count (Mosquito Service 2003-12-16, Rodent Trapping Service 2003-12-13); '
       + '2 in the last week with no product cost (Pest Control Service 2003-12-15, Visit 2003-12-14); 1 used products with no price, now or on some visits (Sample sticker); 1 used products with an out-of-date price (Sample feed); 1 products on a service plan with no price, or a rate that cannot be priced (Sample spray).' });
   });
+
+  test('a visit that counts another amount than its own bill is named, a setup fee on the bill or a void bill is not', async () => {
+    const LAWN = 'Lawn Care Service';
+    const bill = async (date, revenue, amount, fields = {}) => {
+      const { scheduled_service_id } = await visit(date, LAWN, { revenue });
+      await trx('invoices').insert({
+        token: randomUUID(), invoice_number: `SAMPLE-${randomUUID().slice(0, 8)}`, customer_id, scheduled_service_id, status: 'paid', service_date: date, subtotal: amount, total: amount,
+        line_items: JSON.stringify([{ description: LAWN, quantity: 1, unit_price: amount, amount }]), ...fields,
+      });
+      return scheduled_service_id;
+    };
+    await bill('2003-12-01', 100, 100);
+    await bill('2003-12-02', 100, 100.99); // each screen rounds on its own
+    await bill('2003-12-03', 100, 199, { line_items: JSON.stringify([{ description: LAWN, amount: 100 }, { description: 'One-time setup fee', amount: 99 }]) });
+    await bill('2003-12-04', 100, 60, { status: 'void' });
+    await visit('2003-12-05', LAWN); // no bill: the Billing recovery list has it
+    await bill('2003-09-30', 0, 75); // before the three months
+    expect(await check('number_visit_bills')).toEqual({ off: false, rows: [], line: 'Visits against their bills, 3 months: no visit counts another amount than its bill.' });
+    const unpaid = await bill('2003-12-06', 0, 60.75);
+    const dearer = await bill('2003-12-07', 90, 80, { discount_amount: 10 });
+    await trx('scheduled_services').where({ id: dearer }).update({ estimated_price: 90 }); // its price agrees, its bill does not
+    expect(await check('number_visit_bills')).toEqual({
+      off: true,
+      rows: [dearer, unpaid].map((id) => ({ kind: 'not_its_bill', table: 'scheduled_services', id })),
+      line: `Visits against their bills, 3 months: 2 of 7 count another amount than their bill (${LAWN} 2003-12-07 counted $90.00 and was billed $70.00, ${LAWN} 2003-12-06 counted $0.00 and was billed $60.75).`,
+    });
+  });
 });

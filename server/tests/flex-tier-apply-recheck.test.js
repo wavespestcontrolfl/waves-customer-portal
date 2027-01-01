@@ -382,9 +382,8 @@ describe('stale drift anchor (visit re-dated far from its original date)', () =>
   });
 });
 
-// Owner 2026-11-22: a visit whose plan runs every 2 months or longer gets a
-// ±7-day band; every other visit keeps ±5. The band is read off the visit's
-// own row (recurring_pattern / recurring_interval_days).
+// Owner 2026-12-31: each plan has its own range (flex-tier.js PLAN_MOVE_RULES),
+// read off the visit's own row (recurring_pattern / recurring_interval_days).
 describe('the band is the visit\'s own radius (pass 1)', () => {
   const withPlan = (plan) => ({ ...svc(), ...plan });
   const useRows = (rows, anchor) => db.mockImplementation((table) => {
@@ -395,12 +394,12 @@ describe('the band is the visit\'s own radius (pass 1)', () => {
   });
 
   test.each([
-    ['quarterly', { recurring_pattern: 'quarterly' }, 7],
-    ['bimonthly', { recurring_pattern: 'bimonthly' }, 6], // owner 2026-11-24: "make it 6 for bi monthly"
-    ['custom 56 days', { recurring_pattern: 'custom', recurring_interval_days: 56 }, 6],
-    ['custom 84 days', { recurring_pattern: 'custom', recurring_interval_days: 84 }, 7],
-    ['monthly', { recurring_pattern: 'monthly' }, 5],
-    ['custom 55 days', { recurring_pattern: 'custom', recurring_interval_days: 55 }, 5],
+    ['quarterly', { recurring_pattern: 'quarterly' }, 14],
+    ['bimonthly', { recurring_pattern: 'bimonthly' }, 11],
+    ['6-week lawn', { recurring_pattern: 'lawn_rounds_9' }, 7],
+    ['custom 56 days', { recurring_pattern: 'custom', recurring_interval_days: 56 }, 11],
+    ['custom 84 days', { recurring_pattern: 'custom', recurring_interval_days: 84 }, 14],
+    ['monthly', { recurring_pattern: 'monthly' }, 8],
     ['a row with no pattern', {}, 5],
   ])('%s: window reaches +/-%i days and the audit records it', async (_name, plan, radius) => {
     useRows([withPlan(plan)]);
@@ -413,7 +412,7 @@ describe('the band is the visit\'s own radius (pass 1)', () => {
     expect(ctx.tierWindow.dateTo).toBe(shiftDateStr(VISIT_DATE, radius));
   });
 
-  test('FLEX_WINDOW_EXHAUSTED names the band the visit actually has: a live neighbor inside 56 days reads ±5, also on a quarterly plan', async () => {
+  test('FLEX_WINDOW_EXHAUSTED names the band the visit actually has', async () => {
     // A date-exception visit sitting ahead of its previous occurrence's slot leaves no legal move at all.
     const exception = withPlan({
       recurring_pattern: 'quarterly', date_exception: true, date_exception_cadence_date: shiftDateStr(VISIT_DATE, 10),
@@ -431,10 +430,10 @@ describe('the band is the visit\'s own radius (pass 1)', () => {
     await runAutoDispatch({ mode: 'apply', flexTierEnabled: true });
     const reasons = [...decisions('skipped'), ...decisions('no_change')];
     const exhausted = reasons.find((d) => d.reason_code === 'FLEX_WINDOW_EXHAUSTED');
-    expect(exhausted.reason_description).toContain('within ±5 days');
+    expect(exhausted.reason_description).toContain('within ±14 days');
   });
 
-  test('pass 2 takes the band from its own fresh series read: a plan changed from quarterly to monthly between the passes is re-searched at ±5', async () => {
+  test('pass 2 takes the band from its own fresh series read: a plan changed from quarterly to monthly between the passes is re-searched at ±8', async () => {
     // Every read before the scoring pass sees quarterly; the office changes the plan to monthly while pass 1 scores.
     let pattern = 'quarterly';
     db.mockImplementation((table) => {
@@ -452,9 +451,9 @@ describe('the band is the visit\'s own radius (pass 1)', () => {
     const res = await runAutoDispatch({ mode: 'apply', flexTierEnabled: true });
     expect(res.changed).toBe(1);
     expect(windows.length).toBeGreaterThanOrEqual(2);
-    expect(windows[0].dateTo).toBe(shiftDateStr(VISIT_DATE, 7));
-    expect(windows[windows.length - 1]).toEqual({ dateFrom: shiftDateStr(VISIT_DATE, -5), dateTo: shiftDateStr(VISIT_DATE, 5) });
-    expect(decisions('changed')[0].constraints.route_tiers.radius_days).toBe(5);
+    expect(windows[0].dateTo).toBe(shiftDateStr(VISIT_DATE, 14));
+    expect(windows[windows.length - 1]).toEqual({ dateFrom: shiftDateStr(VISIT_DATE, -8), dateTo: shiftDateStr(VISIT_DATE, 8) });
+    expect(decisions('changed')[0].constraints.route_tiers.radius_days).toBe(8);
   });
 
   test('the band never comes from the pass-1 snapshot alone: a series read that lacks the fact reads ±5', async () => {
@@ -472,33 +471,33 @@ describe('the band is the visit\'s own radius (pass 1)', () => {
     expect(candidateSlots.findValidCandidateSlots.mock.calls[0][2].tierWindow.dateTo).toBe(shiftDateStr(VISIT_DATE, 5));
   });
 
-  test('stale-anchor label: a quarterly visit is stale past 14 days from its original date, and says 14', async () => {
-    useRows([withPlan({ recurring_pattern: 'quarterly' })], shiftDateStr(VISIT_DATE, -15));
+  test('stale-anchor label: a quarterly visit is stale past 28 days from its original date, and says 28', async () => {
+    useRows([withPlan({ recurring_pattern: 'quarterly' })], shiftDateStr(VISIT_DATE, -29));
     candidateSlots.findValidCandidateSlots.mockResolvedValue({ current: CURRENT, candidates: [] });
     await runAutoDispatch({ mode: 'apply', flexTierEnabled: true });
     const [noChange] = decisions('no_change');
     expect(noChange.reason_code).toBe('DRIFT_ANCHOR_STALE');
-    expect(noChange.reason_description).toContain('more than 14 days');
-    expect(noChange.constraints.route_tiers).toMatchObject({ radius_days: 7, anchor_stale: true });
+    expect(noChange.reason_description).toContain('more than 28 days');
+    expect(noChange.constraints.route_tiers).toMatchObject({ radius_days: 14, anchor_stale: true });
   });
 
-  test('stale-anchor label: a monthly visit is stale past 10 days, and says 10', async () => {
-    useRows([withPlan({ recurring_pattern: 'monthly' })], shiftDateStr(VISIT_DATE, -15));
+  test('stale-anchor label: a monthly visit is stale past 16 days, and says 16', async () => {
+    useRows([withPlan({ recurring_pattern: 'monthly' })], shiftDateStr(VISIT_DATE, -17));
     candidateSlots.findValidCandidateSlots.mockResolvedValue({ current: CURRENT, candidates: [] });
     await runAutoDispatch({ mode: 'apply', flexTierEnabled: true });
     const [noChange] = decisions('no_change');
     expect(noChange.reason_code).toBe('DRIFT_ANCHOR_STALE');
-    expect(noChange.reason_description).toContain('more than 10 days');
-    expect(noChange.constraints.route_tiers).toMatchObject({ radius_days: 5, anchor_stale: true });
+    expect(noChange.reason_description).toContain('more than 16 days');
+    expect(noChange.constraints.route_tiers).toMatchObject({ radius_days: 8, anchor_stale: true });
   });
 
-  test('12 days from the original date: stale for a monthly visit (past 10), not for a quarterly one (within 14)', async () => {
+  test('20 days from the original date: stale for a monthly visit (past 16), not for a quarterly one (within 28)', async () => {
     candidateSlots.findValidCandidateSlots.mockResolvedValue({ current: CURRENT, candidates: [] });
-    useRows([withPlan({ recurring_pattern: 'monthly' })], shiftDateStr(VISIT_DATE, -12));
+    useRows([withPlan({ recurring_pattern: 'monthly' })], shiftDateStr(VISIT_DATE, -20));
     await runAutoDispatch({ mode: 'apply', flexTierEnabled: true });
     expect(decisions('no_change')[0].reason_code).toBe('DRIFT_ANCHOR_STALE');
     audit.logDecision.mockClear();
-    useRows([withPlan({ recurring_pattern: 'quarterly' })], shiftDateStr(VISIT_DATE, -12));
+    useRows([withPlan({ recurring_pattern: 'quarterly' })], shiftDateStr(VISIT_DATE, -20));
     await runAutoDispatch({ mode: 'apply', flexTierEnabled: true });
     expect(decisions('no_change')[0].reason_code).toBe('NO_VALID_SLOT');
   });

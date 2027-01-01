@@ -538,12 +538,13 @@ async function gatherPropertySignals(context, { refreshLookup = false, persistLo
       // lookup sizes a commercial suite itself and the pipeline adopts that
       // result below instead of resolving the same suite a second time).
       const { lookupOptionsFor } = require('../property-lookup/lookup-callers');
+      const wholeHome = [context.extraction, context.heard].every((extraction) => !require('./property-facts-shadow')._private.hasSubpremiseSignal({ address, extraction }));
       const lookup = await performPropertyLookup(address, lookupOptionsFor('estimator_engine', {
         ...(refreshLookup ? { refresh: true } : {}),
         // dryRun replays are documented read-only — no cache rows behind.
         ...(persistLookup ? {} : { persist: false }),
         // Never a building's walls for a call about one unit, a re-gather on the composer's address (`heard`) included.
-        termiteBaitWalls: [context.extraction, context.heard].every((extraction) => !require('./property-facts-shadow')._private.hasSubpremiseSignal({ address, extraction })),
+        termiteBaitWalls: wholeHome, countyFirstFloor: wholeHome,
       }));
       propertyRecord = lookup?.propertyRecord || null;
       // The normalized profile carries the pricing feature modifiers the raw

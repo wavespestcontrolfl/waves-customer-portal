@@ -18,7 +18,9 @@ function paymentItems({ inv, can, busy, on }) {
   ].filter(Boolean);
 }
 
-function isEditable(inv) {
+// A technician's copy says it itself (server/services/tech-invoices.js): some bills hold lines only the office may change.
+function isEditable(inv, isAdmin) {
+  if (!isAdmin) return inv.can_edit;
   return (
     EDITABLE_STATUSES.has(inv.status) &&
     !inv.stripe_payment_intent_id &&
@@ -50,7 +52,7 @@ function takeBackItems({ inv, canCollect, canUndoPayment, isAdmin, busy, on }) {
 function moreItems(props) {
   const { inv, can, isAdmin, on, pdf } = props;
   return [
-    isAdmin && isEditable(inv) && { key: "edit", label: "Edit", onClick: () => on.edit(inv) },
+    isEditable(inv, isAdmin) && { key: "edit", label: "Edit", onClick: () => on.edit(inv) },
     can.copyPayLink && { key: "link", label: "Copy link", onClick: () => on.copyLink(inv) },
     pdf && { key: "pdf", label: "Download PDF", onClick: () => window.open(pdf, "_blank", "noopener,noreferrer") },
     isAdmin && { key: "address", label: "Edit address", onClick: () => on.editAddress(inv) },
@@ -118,7 +120,7 @@ function OpenActions(props) {
 }
 
 // The open invoice's buttons: the main step, Payment, More for the rest, and Add files. A technician who handles billing has no
-// editing, prepay, archiving or prepaid reversal.
+// prepay, archiving or prepaid reversal.
 export default function InvoiceRowActions(props) {
   const { inv, isAdmin, busy, on, addFiles } = props;
   return (

@@ -107,6 +107,8 @@ const openSettings = async name => {
   return screen.findByRole('dialog', { name: `Pay settings for ${name}` });
 };
 
+const confirmRemove = async () => fireEvent.click(within(await screen.findByRole('dialog', { name: 'Confirmation' })).getByRole('button', { name: 'Remove' }));
+
 describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
   // Phone first: up to 1100px each day off is a card, and each value names its column. An empty note leaves an
   // empty cell, which the card hides.
@@ -243,10 +245,21 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     });
   });
 
+  it('asks before it removes a day, and Cancel removes nothing', async () => {
+    renderPayroll();
+    fireEvent.click(within(await panel()).getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    const dialog = await screen.findByRole('dialog', { name: 'Confirmation' });
+    expect(dialog).toHaveTextContent(/Remove [\d.]+ hours of (paid time off|holiday|unpaid time off) for Sample Alpha on Oct 14, 2026\?/);
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }));
+    await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull());
+    expect(writes()).toHaveLength(0);
+  });
+
   it('removes a day', async () => {
     renderPayroll();
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    await confirmRemove();
     await waitFor(() => expect(writes()).toHaveLength(1));
     expect(writes()[0]).toMatchObject({ path: '/admin/payroll/time-off/off-1', method: 'DELETE' });
     expect(await screen.findByText('Time off removed.')).toBeInTheDocument();
@@ -409,6 +422,7 @@ describe('Time off panel (GATE_PAYROLL_TIME_OFF on)', () => {
     renderPayroll();
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    await confirmRemove();
     expect(await view.findByRole('alert')).toHaveTextContent("This week's pay run is final. Void it first to change its pay.");
   });
 });
@@ -664,6 +678,7 @@ describe('Time off in the pay run table and stub', () => {
     const before = calls.filter(c => c.path === '/admin/payroll/runs/run-1').length;
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    await confirmRemove();
     await waitFor(() => expect(calls.filter(c => c.path === '/admin/payroll/runs/run-1').length).toBe(before + 1));
   });
 });
@@ -870,6 +885,7 @@ describe('The banks on the time off panel stay current', () => {
     expect(await screen.findByRole('group', { name: 'Confirm finalize' })).toBeInTheDocument();
     // A day off is removed while the prompt is open. The run is read again and lists other hours.
     fireEvent.click(within(await panel()).getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    await confirmRemove();
     expect(await screen.findByText(/2\.00 hours of time off are not paid/)).toBeInTheDocument();
     await waitFor(() => expect(screen.queryByRole('group', { name: 'Confirm finalize' })).toBeNull());
     expect(screen.getByText(CHANGED)).toBeInTheDocument();
@@ -1047,6 +1063,7 @@ describe('The banks on the time off panel stay current', () => {
     renderPayroll();
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    await confirmRemove();
     await waitFor(() => expect(release).toBeTypeOf('function'));
     // The owner picks another week while the removal is on its way.
     fireEvent.change(within(screen.getByRole('form', { name: 'New pay run' })).getByLabelText('Week'), { target: { value: '2026-10-05' } });
@@ -1194,6 +1211,7 @@ describe('The open pay run stays the one the owner picked', () => {
     await screen.findByText('Pay run not found.');
     const beforeChange = firstReads();
     fireEvent.click(within(await panel()).getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    await confirmRemove();
     await waitFor(() => expect(firstReads()).toBe(beforeChange + 1));
     expect(screen.getByLabelText(FIRST)).toBeInTheDocument();
   });
@@ -1332,6 +1350,7 @@ describe('The open pay run stays the one the owner picked', () => {
     const removeADay = async () => {
       const view = within(await panel());
       fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+      await confirmRemove();
       await view.findByText('Time off removed.');
       await waitFor(() => expect(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' })).toBeEnabled());
     };
@@ -1418,6 +1437,7 @@ describe('The open pay run stays the one the owner picked', () => {
     // A day off is removed, and the read of the draft after it fails: its numbers can be from before the change.
     fails = true;
     fireEvent.click(within(await panel()).getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    await confirmRemove();
     expect(await screen.findByText(NOT_READ)).toBeInTheDocument();
     expect(screen.getByRole('button', { name: 'Finalize' })).toBeDisabled();
     // The list reload after the failure clears the failure message. The line on the draft stays.
@@ -1479,6 +1499,7 @@ describe('The open pay run stays the one the owner picked', () => {
     // A time-off change asks for a refresh of the shown run. That read would take the place of the new run.
     const view = within(await panel());
     fireEvent.click(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' }));
+    await confirmRemove();
     await view.findByText('Time off removed.');
     await waitFor(() => expect(view.getByRole('button', { name: 'Remove time off for Sample Alpha on Oct 14, 2026' })).toBeEnabled());
     expect(firstReads()).toBe(before);

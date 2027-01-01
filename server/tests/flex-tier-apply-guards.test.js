@@ -200,10 +200,10 @@ describe('checkFlexOwnBounds on a plan\'s first visit and on a one-time visit', 
     }
   });
 
-  test('a first visit fences its own series and is clamped by its next visit', async () => {
+  test('a first visit fences its own series and never gets closer to a next visit that is already inside the gap', async () => {
     const trx = seriesTrx({ p1: [{ ...parent }, { id: 'c2', recurring_parent_id: 'p1', scheduled_date: dayOffset(12) }] });
     await expect(checkFlexOwnBounds(trx, parent, { date: dayOffset(12) }, 'flex', refuseFactory())).rejects.toMatchObject({ id: 'p1' });
-    await expect(checkFlexOwnBounds(trx, parent, { date: dayOffset(11) }, 'flex', refuseFactory())).resolves.toBeUndefined();
+    await expect(checkFlexOwnBounds(trx, parent, { date: dayOffset(8) }, 'flex', refuseFactory())).resolves.toBeUndefined();
     expect(trx.raw).toHaveBeenCalledWith(expect.any(String), ['recurring-series-maintenance', 'p1']);
   });
 
@@ -220,40 +220,31 @@ describe('checkFlexOwnBounds on a plan\'s first visit and on a one-time visit', 
   });
 });
 
-describe('the band at apply time is the FRESH row\'s own: ±7 for a plan of 2 months or longer, else ±5', () => {
+describe('the band at apply time is the FRESH row\'s own plan\'s', () => {
   const rowOf = (pattern, extra = {}) => ({
     id: 's1', scheduled_date: dayOffset(9), window_start: '09:00', is_recurring: true, recurring_parent_id: 'p1', recurring_pattern: pattern, ...extra,
   });
   // The trx's series read is the fresh one: `fresh` is what the database holds now.
   const trxFor = (fresh) => seriesTrx({ p1: [{ ...fresh }] });
 
-  test('a quarterly visit may move 7 days; 8 days is refused with the ±7 text', async () => {
-    const row = rowOf('quarterly');
-    await expect(checkFlexOwnBounds(trxFor(row), row, { date: dayOffset(16) }, 'flex', refuseFactory())).resolves.toBeUndefined();
-    await expect(checkFlexOwnBounds(trxFor(row), row, { date: dayOffset(17) }, 'flex', refuseFactory()))
-      .rejects.toMatchObject({ id: 's1', why: expect.stringContaining('±7-day flex window') });
+  test.each([['quarterly', 14], ['bimonthly', 11], ['monthly', 8], ['lawn_rounds_9', 7]])('a %s visit may move %i days; one more is refused and names the range', async (pattern, range) => {
+    const row = rowOf(pattern);
+    await expect(checkFlexOwnBounds(trxFor(row), row, { date: dayOffset(9 + range) }, 'flex', refuseFactory())).resolves.toBeUndefined();
+    await expect(checkFlexOwnBounds(trxFor(row), row, { date: dayOffset(10 + range) }, 'flex', refuseFactory()))
+      .rejects.toMatchObject({ id: 's1', why: expect.stringContaining(`±${range}-day flex window`) });
   });
 
-  test('a monthly visit is refused at 6 days with the ±5 text, and may move 5', async () => {
+  test('a move closer than the plan\'s gap to the last finished visit is refused', async () => {
     const row = rowOf('monthly');
-    await expect(checkFlexOwnBounds(trxFor(row), row, { date: dayOffset(14) }, 'flex', refuseFactory())).resolves.toBeUndefined();
-    await expect(checkFlexOwnBounds(trxFor(row), row, { date: dayOffset(15) }, 'flex', refuseFactory()))
-      .rejects.toMatchObject({ id: 's1', why: expect.stringContaining('±5-day flex window') });
+    const trx = () => seriesTrx({ p1: [{ ...row }, { id: 'p1', scheduled_date: dayOffset(-15), status: 'completed', recurring_pattern: 'monthly' }] });
+    await expect(checkFlexOwnBounds(trx(), row, { date: dayOffset(6) }, 'flex', refuseFactory())).resolves.toBeUndefined();
+    await expect(checkFlexOwnBounds(trx(), row, { date: dayOffset(5) }, 'flex', refuseFactory())).rejects.toMatchObject({ id: 's1' });
   });
 
-  test('a row whose pattern changed to monthly after pass 1 is refused at 6 and at 7 days', async () => {
-    const stale = rowOf('quarterly'); // what pass 1 (and the unlocked pre-read) saw
-    const fresh = rowOf('monthly'); // what the locked read sees now
-    for (const days of [15, 16]) {
-      await expect(checkFlexOwnBounds(trxFor(fresh), stale, { date: dayOffset(days) }, 'flex', refuseFactory()))
-        .rejects.toMatchObject({ id: 's1', why: expect.stringContaining('±5-day flex window') });
-    }
-  });
-
-  test('the radius comes from the fresh read, never from the row passed in (a monthly pre-read, a quarterly row now, may move 7)', async () => {
-    const stale = rowOf('monthly');
-    const fresh = rowOf('quarterly');
-    await expect(checkFlexOwnBounds(trxFor(fresh), stale, { date: dayOffset(16) }, 'flex', refuseFactory())).resolves.toBeUndefined();
+  test('the range comes from the fresh read, never from the row passed in', async () => {
+    const [monthly, quarterly] = [rowOf('monthly'), rowOf('quarterly')];
+    await expect(checkFlexOwnBounds(trxFor(monthly), quarterly, { date: dayOffset(18) }, 'flex', refuseFactory())).rejects.toMatchObject({ id: 's1' });
+    await expect(checkFlexOwnBounds(trxFor(quarterly), monthly, { date: dayOffset(18) }, 'flex', refuseFactory())).resolves.toBeUndefined();
   });
 
   test('a fresh row with no pattern reads the narrow band', async () => {
@@ -277,9 +268,9 @@ describe('the band at apply time is the FRESH row\'s own: ±7 for a plan of 2 mo
       const trx = seriesTrx({ p1: [quarterly], p2: [monthly] });
       return checkFlexSiblingBounds(trx, rows, rows, { date }, TODAY, refuseFactory(), targetsOf(rows));
     };
-    await expect(run([quarterly], dayOffset(16))).resolves.toBeUndefined();
-    await expect(run([monthly], dayOffset(15))).rejects.toMatchObject({ id: 's3', why: expect.stringContaining('±5-day flex window') });
-    await expect(run([quarterly, monthly], dayOffset(15))).rejects.toMatchObject({ id: 's3' });
+    await expect(run([quarterly], dayOffset(18))).resolves.toBeUndefined();
+    await expect(run([monthly], dayOffset(18))).rejects.toMatchObject({ id: 's3', why: expect.stringContaining('±8-day flex window') });
+    await expect(run([quarterly, monthly], dayOffset(18))).rejects.toMatchObject({ id: 's3' });
   });
 });
 

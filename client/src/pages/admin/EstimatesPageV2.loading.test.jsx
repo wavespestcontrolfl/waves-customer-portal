@@ -73,7 +73,7 @@ beforeEach(() => {
     if (u.pathname.endsWith("/unarchive")) return mutate();
     if (u.pathname === "/api/admin/estimates") {
       if (u.searchParams.get("archived") === "only" && !u.searchParams.has("status")) return loadArchive();
-      if (u.searchParams.get("sentOnly") === "1") return loadActive();
+      if (u.searchParams.get("list") === "quotes") return loadActive();
       return response({ estimates: [] });
     }
     return response({ resolved: 0, drafted: 0, sources: [] });

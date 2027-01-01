@@ -254,16 +254,33 @@ async function clickStatsByEstimateId(database, ids) {
   return new Map(rows.map((r) => [r.entity_id, r]));
 }
 
+// The rows that went out to the customer, or were on their way.
+function sentOnlyRows() {
+  this.whereNotNull('estimates.sent_at')
+    .orWhereIn('estimates.status', SENT_ONLY_DELIVERY_ATTEMPT_STATUSES)
+    .orWhere('estimates.status', 'accepted')
+    .orWhere(function () {
+      this.where('estimates.status', 'declined')
+        .where(function () {
+          this.whereNotNull('estimates.viewed_at')
+            .orWhereNotNull('estimates.send_method')
+            .orWhereRaw(DECLINED_DELIVERY_WITNESS_SQL);
+        });
+    });
+}
+
 /**
  * The base row selection of GET /admin/estimates: ONE home for the list route and the 9 AM Call today push, so the
  * push counts only rows the Estimates page can load. The page loads sentOnly rows (limit=all, the newest
  * ESTIMATE_LIST_LIMIT by created_at) plus drafts; the caller applies the limit (`.limit(ESTIMATE_LIST_LIMIT)`) or a page.
  *
  * @param {Function} database  knex-like handle
- * @param {{status?: string, sentOnly?: boolean, sources?: string[]|null, archived?: 'hide'|'only'|'all'}} [filters]
+ * @param {{status?: string, sentOnly?: boolean, quotes?: boolean, sources?: string[]|null, archived?: 'hide'|'only'|'all'}} [filters]
  *   archived 'hide' (default) drops archived rows, 'only' keeps only them, 'all' keeps both.
+ *   quotes: every row the Quotes page lists, in one read. Those are the sentOnly rows and drafts, plus archived wins
+ *   (won = won forever). It ignores `archived`. An expired estimate nobody was sent is not listed.
  */
-function estimateListQuery(database, { status, sentOnly = false, sources = null, archived = 'hide' } = {}) {
+function estimateListQuery(database, { status, sentOnly = false, quotes = false, sources = null, archived = 'hide' } = {}) {
   let query = database('estimates')
     .leftJoin('technicians', 'estimates.created_by_technician_id', 'technicians.id')
     .select('estimates.*', 'technicians.name as created_by_name')
@@ -272,22 +289,14 @@ function estimateListQuery(database, { status, sentOnly = false, sources = null,
     .orderBy('estimates.created_at', 'desc')
     .orderBy('estimates.id', 'desc');
   if (status) query = query.where('estimates.status', status);
-  if (sentOnly) {
-    query = query.where(function () {
-      this.whereNotNull('estimates.sent_at')
-        .orWhereIn('estimates.status', SENT_ONLY_DELIVERY_ATTEMPT_STATUSES)
-        .orWhere('estimates.status', 'accepted')
-        .orWhere(function () {
-          this.where('estimates.status', 'declined')
-            .where(function () {
-              this.whereNotNull('estimates.viewed_at')
-                .orWhereNotNull('estimates.send_method')
-                .orWhereRaw(DECLINED_DELIVERY_WITNESS_SQL);
-            });
-        });
-    });
-  }
+  if (sentOnly) query = query.where(sentOnlyRows);
   if (sources) query = query.whereIn('estimates.source', sources);
+  if (quotes) {
+    return query.where((live) => live
+      .where((q) => q.whereNull('estimates.archived_at')
+        .where((out) => out.where(sentOnlyRows).orWhereIn('estimates.status', ['draft', 'viewed'])))
+      .orWhere((won) => won.whereNotNull('estimates.archived_at').where('estimates.status', 'accepted')));
+  }
   if (archived === 'only') query = query.whereNotNull('estimates.archived_at');
   else if (archived !== 'all') query = query.whereNull('estimates.archived_at');
   return query;

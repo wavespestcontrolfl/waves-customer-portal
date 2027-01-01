@@ -34,7 +34,7 @@
  * van's arrival hour, so a stop reached at 09:45, after a fixed 09:00 stop, took 08:00: the plan was accepted and
  * refused on three nights in a row. So an order is feasible only when its hours never go down: a movable stop takes
  * no hour earlier than the hour of the stop before it, and a fixed stop may not follow a stop with a later hour.
- * Two stops share an hour only as booked, or when both are the same customer's (maySharePartnerHour, owner 2026-12-24).
+ * Two nearby stops may share an hour (options.maxPerHour and maxPairMiles; owner 2026-12-31).
  *
  * The current plan is every stop at its current slot (all treated fixed), in slot order, with
  * lateness allowed and reported. The search never ends later than the current plan.
@@ -92,13 +92,13 @@ const DEFAULT_OPTIONS = Object.freeze({
   // The join objective (see the header): most extra drive, and most extra time at the day's end. Unset = off.
   joinAllowanceMin: null,
   // GATE_SHARED_ARRIVAL_WINDOWS (owner 2026-11-29): max standard <=60-min stops allowed to start in the same clock
-  // hour (1 = legacy exclusive hours; 2 = a pair already there is legal). The plan never makes a pair (maySharePartnerHour).
+  // hour (1 = legacy exclusive hours; 2 = two nearby standard stops may share one).
   maxPerHour: 1,
   // Owner 2026-12-19: single 4.0-mile cap + max 2 consecutive automatic shared hours.
   maxPairMiles: MAX_SHARED_PAIR_STRAIGHT_MILES,
   maxConsecutiveSharedHours: MAX_CONSECUTIVE_SHARED_HOURS,
-  // `home 6` cutoff (owner 2026-11-29): when set, the simulated return to origin (last service end + return drive)
-  // must be <= returnByMin. Null = no return-to-origin cap (legacy / admin flexible).
+  // The end of the technician's set work hours: when set, the simulated return to origin (last service end + return drive)
+  // must be <= returnByMin. Null = no return-to-origin cap.
   returnByMin: null,
   overlapClearAllowanceMin: null,
   overlapClearMaxExtraEndMin: null,
@@ -367,16 +367,6 @@ function lastStartHour(ctx, stop) {
   return Math.floor((ctx.opts.closeMin - block) / 60);
 }
 
-/**
- * One customer per hour (owner 2026-12-24): a stop joins an hour another stop holds only when both are the same
- * customer's, or both are booked in that hour today (a pair that exists may stay; the plan never makes one).
- */
-function maySharePartnerHour(stop, partner, hour) {
-  if (!partner) return false;
-  if (stop.customerId != null && String(stop.customerId) === String(partner.customerId)) return true;
-  return Math.floor(stop.slotStartMin / 60) === hour && Math.floor(partner.slotStartMin / 60) === hour;
-}
-
 function hourUsable(ctx, stop, stopIdx, hour, used1, used2, sharedMask, hourFirst) {
   if (hour < ctx.opts.firstHour || hour > lastStartHour(ctx, stop)) return false;
   if (!prefAllows(stop.pref, hour)) return false;
@@ -387,7 +377,7 @@ function hourUsable(ctx, stop, stopIdx, hour, used1, used2, sharedMask, hourFirs
     if ((used2 & mask) !== 0) return false;
     if ((used1 & mask) !== 0) {
       const partnerIdx = hourFirst && hour >= 0 && hour < 24 ? hourFirst[hour] : -1;
-      if (!maySharePartnerHour(stop, ctx.stops[partnerIdx], hour)) return false;
+      if (partnerIdx < 0) return false;
       if (ctx.pairNear && !ctx.pairNear[stopIdx][partnerIdx]) return false;
       if (createsConsecutiveSharedRun(sharedMask, hour, ctx.opts.maxConsecutiveSharedHours)) return false;
     }
@@ -501,7 +491,7 @@ function stepAtState(ctx, cur, idx) {
   if (t < slot) t = slot;
   t += stop.workMin;
   if (t > ctx.dayEndMin) return null;
-  // `home 6` early prune: cannot return to origin by maxReturnAtMin if service itself ends after maxReturnAtMin.
+  // Early prune: cannot return to origin by maxReturnAtMin if service itself ends after maxReturnAtMin.
   if (ctx.maxReturnAtMin != null && t > ctx.maxReturnAtMin) return null;
   // A shift closes the day (closeByWork): a movable stop's simulated work ends by the close, however late in its hour
   // the van arrives. A fixed stop keeps its hour, and the current route is measured as it is (simulateCurrent).

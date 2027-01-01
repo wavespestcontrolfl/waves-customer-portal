@@ -165,8 +165,8 @@ describe("edit-estimate prefill survives the legacy redirect's injected tab para
     fireEvent.click(screen.getByRole("button", { name: "Back" }));
     await waitFor(() => {
       const urls = vi.mocked(fetch).mock.calls.map(([u]) => String(u));
-      expect(urls.some((u) => u.includes("/admin/estimates?status=viewed"))).toBe(true);
-      expect(urls.some((u) => u.includes("/admin/estimates?status=expired"))).toBe(true);
+      // One read holds every row, viewed and expired ones too.
+      expect(urls.filter((u) => u.includes("/admin/estimates?")).map((u) => u.split("?")[1])).toEqual(["list=quotes&limit=all&pricingRisk=1"]);
     });
   });
 });

@@ -3,7 +3,7 @@
 // on. The one-hour slots, today's 8 PM day end and the hour-mode rules stay. Pins the reader,
 // the table under the new value, and two whole days on the shared arrival simulation: a full
 // day of quarterly stops that the whole hour calls late and plan minutes fit, and a 5 PM last
-// stop that capacity mode's 6 PM end (drive home included) refuses and plan-only mode keeps.
+// stop that gets the van home after 6 PM, which every mode keeps (owner 2026-12-31).
 jest.mock('../models/db', () => jest.fn());
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 
@@ -135,10 +135,8 @@ describe('whole days on the shared arrival simulation (hour mode rules)', () => 
     expect(place(lateDay, 17 * 60, 40).feasible).toBe(true);
   });
 
-  test('capacity mode refuses the same stop: its day ends at 6 PM, drive home included', () => {
+  test('capacity mode keeps it too: nobody has to be home by 6 (owner 2026-12-31)', () => {
     setGate('true');
-    expect(place(lateDay, 17 * 60, 40).feasible).toBe(false);
-    // 30 minutes home ends the day at 18:00 exactly, so the 6 PM end is what refused it.
-    expect(place(lateDay, 17 * 60, 30).feasible).toBe(true);
+    expect(place(lateDay, 17 * 60, 40).feasible).toBe(true);
   });
 });

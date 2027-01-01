@@ -67,7 +67,6 @@ const monthlyAverageShared = require('../../shared/estimate-monthly-average.cjs'
 const { isCommercialAutoAcceptEstimate } = require('../services/estimate-commercial-identity');
 const { classifyTermiteScope } = require('../../shared/estimate-termite-scope.cjs');
 const {
-  collapseMirroredRows,
   hasPurchasedTrenchingWarranty,
   includedReentryGuaranteeFields,
   optInTermiteRenewalFields,
@@ -25312,10 +25311,12 @@ function estimateHasCommercialRow(estData = {}) {
     const replay = guaranteeReplayForInputsOnly(estData);
     if (replay.result) roots.push(replay.result);
   }
-  return roots.some((root) => collapseMirroredRows([
+  // Mirrored rows are not collapsed first: a copy never changes whether one is commercial, and the staff list asks
+  // this of every row it holds.
+  return roots.some((root) => [
     root.oneTime?.items, root.oneTime?.specItems, root.results?.oneTime?.items, root.results?.oneTime?.specItems,
     root.specItems, root.lineItems, root.recurring?.services, root.results?.recurring?.services,
-  ]).some((row) => row.isCommercial === true));
+  ].some((rows) => Array.isArray(rows) && rows.some((row) => row?.isCommercial === true)));
 }
 
 // An authored proposal is commercial work, as is any engine-marked row.

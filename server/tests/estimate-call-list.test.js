@@ -750,6 +750,17 @@ describe('estimateListQuery sentOnly scope', () => {
     ]);
   });
 
+  // The Quotes page used to ask for these rows in five overlapping reads. Real SQL, so the brackets are checked too.
+  test('quotes is one read: sent rows, drafts, viewed rows and archived wins', () => {
+    const knex = require('knex')({ client: 'pg' });
+    const where = (filters) => estimateListQuery(knex, filters).toString().split(' where ')[1].split(' order by ')[0];
+    const sent = where({ sentOnly: true }).replace(' and "estimates"."archived_at" is null', '');
+    expect(where({ quotes: true })).toBe(
+      `(("estimates"."archived_at" is null and (${sent} or "estimates"."status" in ('draft', 'viewed')))`
+      + ` or ("estimates"."archived_at" is not null and "estimates"."status" = 'accepted'))`,
+    );
+  });
+
   test('estimateMatchesSentOnlyScope matches SQL scope for accepted, evidenced declined, and never-sent draft declines', () => {
     const { estimateMatchesSentOnlyScope } = adminEstimatesRouter._internals;
     expect(estimateMatchesSentOnlyScope({ status: 'accepted', sent_at: null })).toBe(true);

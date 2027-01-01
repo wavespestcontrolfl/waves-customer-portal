@@ -1,0 +1,3 @@
+[
+  {"id":"ee430540639fca7ccef24240","module":"shared admin","ui":{"file":"client/src/hooks/useCallerAddress.js","line":20,"handler":"useCallerAddress"},"operation":{"method":"GET","endpoint":"/admin/call-screen-pop/times","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"jUtB2mGuZ16ynI2FUOpu2EofYeMnANdbFp0mkur8R3o","exception":{"review":"docs/design/decisions/2027-01-01-the-call-card-finds-times-by-address.md; client/src/components/admin/CallScreenPop.test.jsx","reason":"Reads the best times at the address on the live call card (requireAdmin, GATE_CALL_SCREEN_POP). It writes nothing. Booking stays in New Appointment."}}
+]

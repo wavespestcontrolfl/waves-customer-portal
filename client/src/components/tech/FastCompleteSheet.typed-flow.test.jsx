@@ -868,7 +868,7 @@ describe('a typed visit already invoiced from the payment flow', () => {
 // Owner 2026-12-24: palm injections left the Full form for this sheet.
 describe('a palm injection visit', () => {
   const PALM_PRODUCTS = [
-    { id: 'jet', name: 'Example Palm-Jet', category: 'Micronutrient', application_method: 'trunk_injection', default_rate: '5-30', default_unit: 'ml/palm' },
+    { id: 'jet', name: 'Arborjet Example Palm-Jet', category: 'Micronutrient', service_lines: ['palm'], application_method: 'trunk_injection', default_rate: '5-30', default_unit: 'ml/palm' },
     { id: 'drench', name: 'Example Merit 2F', category: 'Insecticide' },
   ];
   const PALM_SCHEMA = {
@@ -894,8 +894,8 @@ describe('a palm injection visit', () => {
   test('sends the palm record, and an injected product as a trunk injection, never a spray', async () => {
     const request = palmRequest();
     await openSheet(request, PALM);
-    addProduct('Example Palm-Jet', '15', { more: true });
-    const ways = within(screen.getByRole('group', { name: 'Example Palm-Jet' })).getByRole('group', { name: 'How' });
+    addProduct('Arborjet Example Palm-Jet', '15', { more: true });
+    const ways = within(screen.getByRole('group', { name: 'Arborjet Example Palm-Jet' })).getByRole('group', { name: 'How' });
     expect(within(ways).getAllByRole('button').map((way) => way.textContent)).toEqual([
       'Trunk injection', 'Soil drench', 'Foliar spray', 'Granular', 'Spot treatment', 'Broadcast spray',
     ]);
