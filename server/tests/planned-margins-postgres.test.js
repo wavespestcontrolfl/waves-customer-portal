@@ -16,11 +16,14 @@ const { randomUUID } = require('node:crypto');
 const { getRealMargins } = require('../services/real-margins');
 const { besideMade, plannedServices } = require('../services/planned-margins');
 const { lineOf, marginLines, offeredServices } = require('../services/margin-rows');
+const logger = require('../services/logger');
+const pricingEngine = require('../services/pricing-engine');
+const { RODENT, SPECIALTY } = require('../services/pricing-engine/constants');
 
 jest.setTimeout(60000);
 const { LAWN_V13_VERSION } = require('../services/lawn-program');
 const NOW = new Date('2026-12-28T17:00:00Z');
-const SAVED = ['GATE_LAWN_V13', 'GATE_TECH_COST_RATES'].map((name) => [name, process.env[name]]);
+const SAVED = ['GATE_LAWN_V13', 'GATE_TECH_COST_RATES', 'GATE_DEAD_ANIMAL_REMOVAL'].map((name) => [name, process.env[name]]);
 const MICROS = 'LESCO Nutra-TECH T&O Micronutrient Package'; // the whole-lawn product of January
 const PRODUCTS = [MICROS, 'Taurus SC', 'Celsius WG', 'Arena 50 WDG', 'LESCO 90/10 Nonionic Surfactant'];
 const PEST = 'Quarterly Pest Control Service';
@@ -46,6 +49,7 @@ postgres('planned margins (live Postgres)', () => {
   beforeEach(async () => {
     process.env.GATE_LAWN_V13 = 'true';
     process.env.GATE_TECH_COST_RATES = 'false';
+    process.env.GATE_DEAD_ANIMAL_REMOVAL = 'true';
     trx = await database.transaction();
     mockConnection = trx;
     await trx('job_costs').del();
@@ -79,6 +83,41 @@ postgres('planned margins (live Postgres)', () => {
   };
   const lines = async () => besideMade(trx, await plannedServices(trx, { now: NOW }), await getRealMargins(trx, { now: NOW }), await offeredServices(trx));
   const row = async (key) => (await lines()).find((service) => service.key === key);
+
+  it('reads the rates, the lawn program, the amounts and the packages once for the whole screen, and the goals come out the same', async () => {
+    const steps = await trx('lawn_protocol_windows as w').join('lawn_protocols as p', 'p.id', 'w.lawn_protocol_id')
+      .where({ 'p.status': 'staged', 'p.version': LAWN_V13_VERSION, 'p.grass_track': 'st_augustine' }).orderBy('w.month').limit(3).select('w.id', 'p.id as protocol');
+    const micros = await idOf(MICROS);
+    const customer_id = randomUUID();
+    await trx('customers').insert({ id: customer_id, first_name: 'Sample', last_name: 'Customer', phone: '+19415550142' });
+    await trx('customer_turf_profiles').insert({ customer_id, track_key: 'st_augustine', lawn_sqft: 10000, active: true });
+    const book = async (service_type, scheduled = {}, step = null) => {
+      const id = randomUUID();
+      await trx('scheduled_services').insert({ id, customer_id, service_type, status: 'completed', scheduled_date: '2026-12-10', ...scheduled });
+      const [record] = await trx('service_records').insert({ customer_id, service_type, status: 'completed', scheduled_service_id: id, service_date: '2026-12-10' }).returning('id');
+      await trx('job_costs').insert({ customer_id, scheduled_service_id: id, service_record_id: record.id, service_date: '2026-12-10', service_type, revenue: 90, labor_cost: 20, drive_cost: 7, products_cost: 0.2, total_cost: 27.2,
+        products_used: JSON.stringify([{ product_id: micros, qty: 2, unit: 'fl_oz', unit_cost: 0.1, line: 0.2 }]) });
+      if (step) await trx('lawn_protocol_service_completions').insert({ service_record_id: record.id, scheduled_service_id: id, customer_id, protocol_version: LAWN_V13_VERSION, lawn_protocol_window_id: step.id, lawn_protocol_id: step.protocol });
+      return id;
+    };
+    for (const step of steps) await book('Monthly Lawn Care Service', { recurring_pattern: 'monthly' }, step);
+    for (const day of ['2026-02-02', '2026-03-02', '2026-04-02']) await trx('company_financials').insert({ effective_date: day, loaded_labor_rate: 30 });
+    await trx('service_product_usage').where({ service_type: 'Cockroach Treatment' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Cockroach Treatment', product_id: micros, usage_amount: 2, usage_unit: 'fl_oz', notes: '[usage:once_per_package]' });
+    for (let i = 0; i < 2; i += 1) {
+      const first = await book('Cockroach Treatment Service', { recurring_ongoing: false });
+      await book('Cockroach Treatment Service', { recurring_ongoing: false, recurring_parent_id: first });
+    }
+    const asked = [];
+    const note = ({ sql }) => asked.push(sql);
+    trx.on('query', note);
+    const margins = await getRealMargins(trx, { now: NOW });
+    const screen = await besideMade(trx, await plannedServices(trx, { now: NOW, known: margins }), margins, await offeredServices(trx));
+    trx.removeListener('query', note);
+    const times = (pattern) => asked.filter((sql) => pattern.test(sql)).length;
+    expect([/from "company_financials"/, /from "pricing_config" where "config_key" = \$1 limit/, /from "product_aliases" where "product_id" in/, /FROM service_product_usage spu/, /from "scheduled_services" as "ps"/].map(times)).toEqual([1, 1, 1, 1, 1]);
+    expect(screen).toEqual(await lines());
+  });
 
   it('takes every goal from the price, the target minutes, the planned drive and the plan, never from a visit', async () => {
     await pestList();
@@ -346,6 +385,129 @@ postgres('planned margins (live Postgres)', () => {
     expect(nest.should.price).toBeGreaterThan(100);
   });
 
+  /** A live price setting for one test, put back after it. */
+  const withSetting = async (home, name, value, check) => {
+    const saved = home[name];
+    home[name] = value;
+    try { await check(); } finally { home[name] = saved; }
+  };
+
+  /** A product at a made-up package price, in place of the one on file. */
+  const product = async (name, over) => {
+    await trx('products_catalog').where({ name }).update({ name: `Old ${name}` });
+    await trx('products_catalog').insert({ name, active: true, ...over });
+  };
+
+  it('plans the seasonal and the one-time mosquito visit', async () => {
+    await product('Adjourn SC', { best_price: 128, unit_size_oz: 128 });
+    await product('Tekko Pro IGR', { best_price: 256, unit_size_oz: 128 });
+    await trx('service_product_usage').where({ service_type: 'Mosquito Treatment - Seasonal Plan' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Mosquito Treatment - Seasonal Plan', product_id: await idOf('Adjourn SC'), usage_amount: 1, usage_unit: 'fl_oz', usage_per_1000sf: 0.1 });
+    expect((await plan('mosquito_seasonal')).should).toMatchObject({ minutes: 35, products: 1.2 }); // 0.1 fl oz for each of the 12,000 sq ft
+    const once = await plan('one_time_mosquito');
+    // A fifth of the lot is 2,400 sq ft: 1.6 gallons, each with 1.1 fl oz of Adjourn and 1 of Tekko.
+    expect(once.items.map(({ name, amount }) => [name, amount])).toEqual([['Adjourn SC', 1.76], ['Tekko Pro IGR', 1.6]]);
+    expect(once.should).toMatchObject({ minutes: 35, products: 4.96 });
+    expect(once.should.price).toBeGreaterThanOrEqual(199);
+  });
+
+  it('plans the first visit of each station plan: the price that visit bills, its minutes and the stations put in', async () => {
+    await product('EVO Express Rodent Bait Station', { cost_per_unit: 20, cost_unit: 'each' });
+    await product('Trelona ATBS Bait Station', { cost_per_unit: 25, cost_unit: 'each' });
+    await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Rodent Bait', product_id: await idOf('Taurus SC'), usage_amount: 10, usage_unit: 'fl_oz' }); // $1
+    const [quarterly, rodent, termite] = [await plan('rodent_bait'), await plan('rodent_bait_setup'), await plan('termite_setup')];
+    expect(rodent.should).toMatchObject({ price: quarterly.should.price + 99, minutes: 30, products: 101 }); // 5 stations
+    expect(rodent.items.at(-1)).toMatchObject({ amount: 5, unit: 'stations' });
+    expect(termite.should).toMatchObject({ price: 390, minutes: 69, products: 325 }); // 13 stations
+    expect(termite.items).toEqual([expect.objectContaining({ amount: 13, unit: 'stations' })]); // the cartridges come in them
+  });
+
+  it('plans the smaller tree and shrub plan, an extra trap check and recurring foam from the quote', async () => {
+    await product('Termidor Foam', { best_price: 30 });
+    const [shrubs, check, foam] = [await plan('tree_shrub_4'), await plan('rodent_trap_check'), await plan('termite_foam_recurring')];
+    expect(shrubs.should).toMatchObject({ price: 93.5, minutes: 27, products: 0 });
+    expect(check.should).toMatchObject({ price: 95, minutes: 20, products: 0 });
+    expect(foam.should).toMatchObject({ price: 164, minutes: 55, products: 30 });
+  });
+
+  it('plans a trench around the home with the termiticide the quote is priced on', async () => {
+    await product('Taurus SC', { best_price: 78, unit_size_oz: 78 });
+    const { size, items, should } = await plan('trenching');
+    expect(size).toBe('232 ft around the home');
+    expect(items).toEqual([expect.objectContaining({ name: 'Taurus SC', amount: 77.95, cost: expect.closeTo(77.95, 1) })]);
+    expect(should.minutes).toBe(509); // 45, then 1.5 a foot of soil and 3.5 a foot of concrete
+    expect(should.price).toBeGreaterThan(2000);
+  });
+
+  it('plans a dead rodent within reach with the supplies of the quote, and nothing while it is not sold', async () => {
+    expect(await plan('dead_rodent')).toMatchObject({ items: [], should: { price: 199, minutes: 45, products: 12 } });
+    await withSetting(RODENT.deadAnimalRemoval.reachable, 'durationMin', 90, async () => { // the office's own minutes, as the quote has them
+      expect((await plan('dead_rodent')).should).toMatchObject({ price: 199, minutes: 90 });
+    });
+    process.env.GATE_DEAD_ANIMAL_REMOVAL = 'false'; // the quote refuses it then
+    const without = await plan('dead_rodent');
+    expect(without).toMatchObject({ waiting: 'No price' });
+    expect(without.should).toBeUndefined();
+  });
+
+  it('plans the first visit of a rodent station plan at its application alone when the setup fee is $0', async () => {
+    await product('EVO Express Rodent Bait Station', { cost_per_unit: 20, cost_unit: 'each' });
+    await trx('service_product_usage').where({ service_type: 'Rodent Bait' }).del();
+    await trx('service_product_usage').insert({ service_type: 'Rodent Bait', product_id: await idOf('Taurus SC'), usage_amount: 10, usage_unit: 'fl_oz' });
+    const [quarterly, before] = [await plan('rodent_bait'), await plan('rodent_bait_setup')];
+    await withSetting(RODENT, 'baitSetupFee', 0, async () => {
+      const { should, items } = await plan('rodent_bait_setup');
+      expect(should).toMatchObject({ price: quarterly.should.price, minutes: 30, products: before.should.products });
+      expect(items).toEqual(before.items);
+    });
+  });
+
+  it('costs a trench with the product its quote chose', async () => {
+    await product('Termidor SC', { best_price: 156, unit_size_oz: 78 }); // $2 an ounce
+    await withSetting(SPECIALTY.trenching, 'defaultProductKey', 'termidor_sc', async () => {
+      const { items: [used, ...others] } = await plan('trenching');
+      expect(others).toEqual([]);
+      expect(used.name).toBe('Termidor SC');
+      expect(used.cost).toBeCloseTo(used.amount * 2, 1);
+    });
+  });
+
+  it.each([
+    ['the quote throws', () => { throw new Error('refused'); }],
+    ['the quote has no line for it', () => ({ lineItems: [] })],
+    ['its line lacks what the goal reads', () => ({ lineItems: [{ price: 100, perVisit: 100 }] })],
+  ])('keeps the other goals, and logs the one it lacks, when %s', async (_what, answer) => {
+    const before = await plannedServices(trx, { now: NOW });
+    const generate = pricingEngine.generateEstimate;
+    const broken = ['termiteBait', 'trenching'];
+    const quotes = jest.spyOn(pricingEngine, 'generateEstimate').mockImplementation((input) => (broken.some((name) => input.services[name]) ? answer() : generate(input)));
+    const warn = jest.spyOn(logger, 'warn').mockImplementation(() => {});
+    try {
+      const after = await plannedServices(trx, { now: NOW });
+      const lacking = ['termite_bait', 'termite_setup', 'trenching'];
+      for (const key of lacking) {
+        const goal = after.find((service) => service.key === key);
+        expect(goal).toMatchObject({ waiting: expect.any(String) });
+        expect(goal.should).toBeUndefined();
+        expect(warn).toHaveBeenCalledWith(expect.stringContaining(`No goal for ${key}:`));
+      }
+      const others = (all) => all.filter(({ key }) => !lacking.includes(key));
+      expect(others(after)).toEqual(others(before));
+    } finally {
+      quotes.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  it('puts an extra trap check beside its own goal, not beside the trapping job', async () => {
+    await visits(2, 350, 'Rodent Trapping Service');
+    await visits(1, 95, 'Rodent Trap Check - Additional');
+    await trx('job_costs').where({ service_type: 'Rodent Trap Check - Additional' }).update({ products_cost: 0, total_cost: 14 }); // its goal has no product either
+    expect((await row('rodent_trap_check')).made).toMatchObject({ visits: 1, price: 95, noProducts: 0 });
+    expect((await row('rodent_trapping')).made).toMatchObject({ visits: 2, price: 350 });
+  });
+
   it('gives no figure where a price or a list is missing', async () => {
     await pestList();
     await trx('products_catalog').where({ name: MICROS }).update({ best_price: null });
@@ -358,8 +520,9 @@ postgres('planned margins (live Postgres)', () => {
   it('has a row for every service by its plain name, with only the plans of one service together', async () => {
     const rows = {};
     for (const { of, name } of await plannedServices(trx, { now: NOW })) (rows[of] ||= []).push(name);
-    expect(rows).toMatchObject({ 'Recurring pest': ['Quarterly', 'Bi-monthly', 'Monthly'], 'Recurring lawn': ['9 a year', '12 a year'] });
-    expect(Object.keys(rows)).toEqual(['Recurring pest', 'One-time pest', 'Recurring lawn', 'Recurring tree and shrub', 'Recurring mosquito', 'Rodent bait stations', 'Termite bait stations', 'Cockroach', 'Flea', 'Rodent trapping', 'Bed bug', 'Termite foam', 'Bora-Care',
+    expect(rows).toMatchObject({ 'Recurring pest': ['Quarterly', 'Bi-monthly', 'Monthly'], 'Recurring lawn': ['9 a year', '12 a year'], 'Recurring tree and shrub': ['6 a year', '4 a year'], 'Recurring mosquito': ['Monthly', 'Seasonal'], 'Rodent bait stations': ['Quarterly', 'Setup'],
+      'Termite bait stations': ['Yearly', 'Setup'], 'Rodent trapping': ['Rodent trapping', 'Extra check'] });
+    expect(Object.keys(rows)).toEqual(['Recurring pest', 'One-time pest', 'Recurring lawn', 'Recurring tree and shrub', 'Recurring mosquito', 'One-time mosquito', 'Rodent bait stations', 'Termite bait stations', 'Cockroach', 'Flea', 'Rodent trapping', 'Rodent carcass removal', 'Bed bug', 'Termite foam', 'Recurring termite foam', 'Termite trenching', 'Bora-Care',
       'Rodent exclusion', 'Bee and wasp', 'WDO inspection']);
   });
 
@@ -401,7 +564,7 @@ postgres('planned margins (live Postgres)', () => {
     await trx('job_costs').where({ scheduled_service_id: caused.scheduled_service_id }).update({ customer_id: slab.customer_id });
     const { free, total } = await getRealMargins(trx, { now: NOW });
     const shown = (await lines()).filter(({ made }) => made);
-    expect(shown.filter(({ noPlan }) => noPlan).map(({ of, made }) => [of, made.visits, made.price]).sort()).toEqual([['Gutter cleaning', 1, 80], ['Recurring pest', 5, 94], ['Rodent trapping', 1, 95], ['Termite slab pre-treat', 3, 400]]);
+    expect(shown.filter(({ noPlan }) => noPlan).map(({ of, made }) => [of, made.visits, made.price]).sort()).toEqual([['Gutter cleaning', 1, 80], ['Recurring pest', 5, 94], ['Termite slab pre-treat', 3, 400]]);
     const add = (valueOf) => shown.reduce((sum, { made }) => sum + valueOf(made), 0);
     expect(add(({ visits: count }) => count) + add(({ returns }) => returns) + free.reduce((sum, { visits: count }) => sum + count, 0)).toBe(total.visits);
     expect(total.visits).toBe(18);
