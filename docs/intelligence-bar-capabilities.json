@@ -17303,7 +17303,7 @@
       },
       "baselineFingerprint": "YinClvMgXOwJ93iHlWR7Om9yM8T8DQzN1q4kJGjcM98",
       "status": "partially_verified",
-      "reviewedFingerprint": "YinClvMgXOwJ93iHlWR7Om9yM8T8DQzN1q4kJGjcM98",
+      "reviewedFingerprint": "jS_-jyIU5QvQuXX4n2b8WTXFtOLasosHGw1mLlIhQpk",
       "tools": [
         "apply_account_credit"
       ],
@@ -32403,7 +32403,7 @@
       },
       "baselineFingerprint": "MhiynRAoE1cysxPM9aYZ670JQNvxXPvLcxAePsXE5ns",
       "status": "partially_verified",
-      "reviewedFingerprint": "CP2SRidXHEZRVTRYFAtbG_bE0wEkgVjELvPc7aYWpac",
+      "reviewedFingerprint": "n-AoMsiIWu3fuT_AMCwBm2CEp6mmo2O4kzDrRkrAwMU",
       "tools": [
         "create_payment_plan"
       ],
@@ -35061,7 +35061,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "cTiOlnIi_PATTZKjRkXX60a3I4RArpPXGBoxCWtGKnc",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "yBvxeALD_QZZkTJd0cStWMd1Kv_NqoXVT2gjJJoK_tc",
+      "exception": {
+        "review": "2026-12-31 a technician who handles billing uses a customer's own credit",
+        "reason": "The office's read of this invoice's credit and amount due is unchanged; it now sits beside the read a technician uses. The bar has its own apply credit card."
+      }
     },
     {
       "id": "d3fd6c29ea4f5b81491a8002",
@@ -40826,7 +40831,12 @@
         "resolution": "literal_or_template"
       },
       "baselineFingerprint": "R3-BLGl9p345hWRtHz0QRGwpKVYA_EKGAzI8G-3tIrE",
-      "status": "unmapped"
+      "status": "reviewed_exception",
+      "reviewedFingerprint": "c8T7fY3Fjo45T_OvzIS_B242otfJRVggvsptS3BRi-E",
+      "exception": {
+        "review": "2027-01-01 a technician who handles billing clears a pause Auto Pay put on",
+        "reason": "The button now also sends the date of the pause it showed, so a technician cannot clear a newer one. The bar has no card that clears a billing pause."
+      }
     },
     {
       "id": "f518c7b2bfe9eadc11d22b1a",

@@ -1,7 +1,7 @@
 // admin-ui-standard: v1
 // client/src/components/schedule/LateProducts.jsx
 //
-// "Products" on a finished pest or lawn visit (owner 2026-12-30): what was recorded, and the sheet to add, correct or take one off. The same
+// "Products" on a finished pest, bee and wasp or lawn visit (owner 2026-12-30): what was recorded, and the sheet to add, correct or take one off. The same
 // card on the phone's appointment sheet, the side panel and the Edit appointment window, for the office and the visit's own technician.
 // GET /admin/dispatch/:id/late-products says whether the visit has one.
 import { Suspense, useCallback, useEffect, useId, useState } from 'react';

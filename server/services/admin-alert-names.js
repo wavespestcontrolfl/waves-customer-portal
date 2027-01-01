@@ -4,7 +4,7 @@
 // the customer's name leads the headline and the words behind the alert ride in the
 // why, so the bell is actionable without opening anything. Contract:
 // docs/admin-notifications.md. Pure except lookupCustomerName; nothing here rings a bell.
-const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS, cutAtWord } = require('./admin-alert-compose');
+const { MAX_HEADLINE_CHARS, MAX_WHY_CHARS, cutAtWord, breaksAlertRules } = require('./admin-alert-compose');
 
 const DASH = ' — ';
 
@@ -67,6 +67,13 @@ async function nameOnFileForPhone(conn, phone) {
 // headline rule refuses; spaces read the same to a person.
 const tidyName = (name) => String(name || '').replace(/[._]+/g, ' ').replace(/\s+/g, ' ').trim();
 
+// The name as an alert may say it, or '' when the alert rule would refuse it, so a name never costs the alert its bell.
+// An initial loses its full stop: the rule reads "J. Fixture" as two sentences.
+function safeName(name) {
+  const tidy = tidyName(name);
+  return breaksAlertRules(tidy) ? '' : tidy;
+}
+
 // The action half of a headline ("<Area> — <action>"), using the first template whose
 // result fits the 60 characters. Each template takes the name. When none fits, the last
 // template runs with the name cut to what is left.
@@ -121,4 +128,4 @@ function whyWithQuote({ lead = '', quote, tail = '', max = MAX_WHY_CHARS }) {
   return `${lead}“${cutAtWord(quote, room)}”${tail}`;
 }
 
-module.exports = { fullName, lookupCustomerName, realName, nameOnFileForPhone, tidyName, fitAction, listWords, shortDateET, redactedWords, whyWithQuote };
+module.exports = { fullName, lookupCustomerName, realName, nameOnFileForPhone, tidyName, safeName, fitAction, listWords, shortDateET, redactedWords, whyWithQuote };

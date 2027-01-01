@@ -7,7 +7,7 @@ import React, { useEffect, useId, useRef, useState } from 'react';
 import { FieldSwitch } from './FieldSwitch';
 import { houseMixKey } from '../../lib/fast-complete-dosage';
 import { hasAmount } from '../../lib/fast-complete-products';
-import { isChemicalAreaAddOnKey } from '../../lib/areaAddOns';
+import { isAddOnRow } from '../../lib/area-addon-report-rows';
 import { amountPatches, gallonsShown, onOffPatches, pickerRow, strengthPatches, tankGallonsPatches } from '../../lib/amount-gallons';
 import { fieldName } from '../../lib/field-names';
 import { PEST_TABS, boxedSurfactant, isOut, openingTab, pestCards, rowTab, stockWords, tabsShown, surfactantText } from '../../lib/pest-product-tabs';
@@ -132,7 +132,7 @@ function PestProductLine({ row, rows, method, waits, locked, warning, how, card 
   const shown = row.active || waits;
   const change = (patch) => onRow(row.productId, { ...patch, ...ON });
   const { groupRef, tap, shut } = useAmountTap();
-  const measured = shown && !isChemicalAreaAddOnKey(row.lane);
+  const measured = shown && !isAddOnRow(row);
   return (
     <div ref={groupRef} role="group" aria-label={row.name} className="tech-product-line">
       <AmountTile

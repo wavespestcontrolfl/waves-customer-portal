@@ -2,6 +2,7 @@ const db = require('../models/db');
 const logger = require('./logger');
 const { buildPlanForService, customerBillingModeColumnExists } = require('./waveguard-plan-engine');
 const { savepointScope } = require('../utils/savepoint-read');
+const { readOnce } = require('../utils/read-once');
 const { etDateString, addETDays, validCalendarDate } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
 const { describeInventoryConversion } = require('./inventory-units');
@@ -208,8 +209,7 @@ async function buildWaveGuardInventoryForecast({ days = DEFAULT_FORECAST_DAYS, l
       'ss.service_type',
       'ss.scheduled_date',
       'ss.window_start',
-      'c.first_name',
-      'c.last_name',
+      'c.first_name', 'c.last_name',
       'c.address_line1',
       'c.city',
       'c.waveguard_tier',
@@ -248,10 +248,12 @@ async function buildWaveGuardInventoryForecast({ days = DEFAULT_FORECAST_DAYS, l
     return productMap.get(key);
   }
 
+  // The catalog, its other names and the program tables are the same for every visit planned here: one read each.
+  const once = readOnce();
   for (const service of services) {
     try {
       // A savepoint: a query error inside the plan must not abort the transaction the forecast runs in (the buy list's snapshot).
-      const plan = await savepointScope(knex, (k) => buildPlanForService(service.id, { db: k, billingModeColumnExists }));
+      const plan = await savepointScope(knex, (k) => buildPlanForService(service.id, { db: k, billingModeColumnExists, once }));
       const customerName = `${service.first_name || ''} ${service.last_name || ''}`.trim() || 'Customer';
       // Under the lawn completion gates the planner withholds EVERY product
       // when the assigned protocol version/window cannot be resolved

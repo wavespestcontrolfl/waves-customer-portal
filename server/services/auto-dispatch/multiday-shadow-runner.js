@@ -172,7 +172,6 @@ function isRowLocked(row, guards, bounds) {
   const id = String(row.id);
   const lockedSets = [guards.frozenIds, guards.reminderOffIds, guards.proofreaderIds, guards.manualSmsIds];
   return guards.lapsedPlans.has(planKey(row))
-    || (guards.recentLeftDates.get(id)?.size > 0)
     || moveLimit.atLimit(guards.moveCounts, row.id, guards.config)
     || lockedSets.some((s) => s.has(id));
 }
@@ -229,6 +228,7 @@ function toSolverStop(row, guards) {
     durationMin: stopPlanningMinutes(row) + rampExtra,
     locked: !geo || unassigned || hasTimePref || isRowLocked(row, guards, bounds),
     minDate: bounds?.minDate || serviceDate, maxDate: bounds?.maxDate || serviceDate,
+    bannedDates: [...(guards.recentLeftDates.get(String(row.id)) || [])], // never back to a day the night run took it off
     coVisitKey: coVisitKeyOf(row), customerId: row.customer_id, propertyId: row.property_id, homeKey: homeKeyOf(row), routeZone: routeZoneOf(geo, guards), ...prefFields,
   };
 }
@@ -482,7 +482,7 @@ function runSolverOffThread(payload) {
 async function planMonth(snapshot, options) {
   const banned = new Map();
   for (let rounds = 1; ; rounds += 1) {
-    const stops = snapshot.stops.map((s) => ({ ...s, bannedDates: banned.get(s.id) || [] }));
+    const stops = snapshot.stops.map((s) => ({ ...s, bannedDates: [...(s.bannedDates || []), ...(banned.get(s.id) || [])] }));
     const result = { ...(await runSolverOffThread({ stops, days: snapshot.days, todayEt: snapshot.todayEt, options })), rounds };
     if (!result.moves.length) return result;
     const { hours, rejected } = await checkPlanHours(result.moves, snapshot);

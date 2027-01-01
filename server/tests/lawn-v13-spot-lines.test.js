@@ -24,8 +24,6 @@ const lines = (grass, month) => visit(grass, month).secondary.split('\n');
 const lineOf = (grass, month, name) => lines(grass, month).find((l) => l.startsWith(`${name} — `));
 
 const ACELEPRYN_LINE = 'Acelepryn Insecticide — caterpillars, 0.046 to 0.092 fl oz per 1,000 sq ft, recheck in 7 days, delay watering (irrigation) or mowing for 24 hours after application';
-// The recipe names the house bifenthrin LESCO Crosscheck Plus since owner ruling 2026-11-18; the staged rows (N.TAL) are relinked by migration 20261119010000.
-const TALAK_LINE = 'LESCO Crosscheck Plus — bifenthrin for caterpillars, second product if Acelepryn does not hold at the 7-day recheck; delay watering 24 hours';
 const DISPATCH_LINE = 'Dispatch Sprayable Wetting Agent — dry spots only, no water-in needed';
 const CELSIUS_LINE = 'Celsius WG — weed spots, 0.085 oz per 1,000 sq ft, alone: no Certainty and no surfactant (summer), mornings, watered turf only';
 
@@ -48,12 +46,8 @@ describe('spot lines: the recipe', () => {
     expect(lineOf(grass, 'Jul', 'Acelepryn Insecticide')).toBe(lineOf(grass, 'Aug', 'Acelepryn Insecticide'));
   });
 
-  test.each(TRACKS)('%s: Talak for caterpillars in October and November (no chinch wording), and in July since Arena and Tetrino took chinch bugs (owner 2026-12-29)', (grass) => {
-    for (const month of ['Jul', 'Oct', 'Nov']) {
-      expect(lineOf(grass, month, 'LESCO Crosscheck Plus')).toBe(TALAK_LINE);
-      expect(TALAK_LINE).not.toMatch(/chinch|Arena/i);
-    }
-    for (const month of ['Aug', 'Sep', 'Dec', 'Jan']) expect(lineOf(grass, month, 'LESCO Crosscheck Plus')).toBeUndefined();
+  test.each(TRACKS)('%s: Acelepryn is the only caterpillar line (owner 2027-01-01: no Crosscheck)', (grass) => {
+    for (const month of CATERPILLAR_MONTHS) expect(lines(grass, month).filter((line) => /caterpillar/i.test(line))).toEqual([ACELEPRYN_LINE]);
   });
 
   test.each(TRACKS)('%s: dry spots March through October, the Dispatch line word for word as the May line', (grass) => {
@@ -80,7 +74,7 @@ describe('spot lines: the recipe', () => {
 
   test.each(TRACKS)('%s: the track notes say where each line applies', (grass) => {
     const notes = v13Recipe[grass].notes.join('\n');
-    expect(notes).toContain('Caterpillars: Acelepryn, then bifenthrin, with a 7-day recheck. Acelepryn on caterpillars: delay watering (irrigation) or mowing for 24 hours after application. Caterpillar spots run July through November.');
+    expect(notes).toContain('Caterpillars: Asenra (or Acelepryn), with a 7-day recheck. No Crosscheck for caterpillars. Delay watering (irrigation) or mowing for 24 hours after application. Caterpillar spots run July through November.');
     expect(notes).toContain('In February and from June through September the weed spot is Celsius alone: no Certainty and no surfactant.');
     expect(notes).toContain('Dry spots: Dispatch Sprayable, March through October.');
     expect(notes).toMatch(/Blindside Herbicide in its place from November through March \(April through October: no weed spray once the Celsius cap is reached\)/);

@@ -1051,6 +1051,123 @@ describe('products', () => {
     expect(sent.lawnFast).not.toHaveProperty('spotAreas');
   });
 
+  const MOUND_CATALOG = [{ ...RATED[0], default_rate_per_1000: 0.125, default_unit: 'fl_oz/gal', use_site_rates: [{ serviceLines: ['lawn'], carrierGalPer1000: 4 }] }, ...RATED.slice(1)];
+  const openMounds = async (item = {}) => {
+    await openSheet({
+      request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', month: 10, items: [
+        { productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, flOzPerMound: 1, ...item },
+      ] } }) }),
+      props: { catalog: MOUND_CATALOG },
+    });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?'); // opens its section
+  };
+  const typeMounds = (value) => fireEvent.change(screen.getByLabelText('Fire ant mounds'), { target: { value } });
+  const sentTalak = () => completeCalls()[0].body.products.find((p) => p.productId === P_TALAK);
+
+  test('fire ant mounds are counted: each records its own ounces, whatever water it took, and no gallons or square feet', async () => {
+    await openMounds();
+    expect(screen.queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
+    expect(screen.queryByLabelText(AREA_LABEL)).toBeNull();
+    typeMounds('3');
+    expect(cardAmount('Talak 7.9%')).toBe('3 fl oz');
+    await analyzeAndComplete();
+    expect(sentTalak()).toMatchObject({ applicationMethod: 'spot_treatment', totalAmount: 3, amountUnit: 'fl_oz' });
+    expect(sentTalak().areaValue ?? null).toBeNull();
+    expect(sentTalak().sprayedGallons ?? null).toBeNull();
+    expect(sentTalak().sprayEntry).toEqual({ entered: 'amount', typed: ['amount'] });
+  });
+
+  test('an amount typed by hand takes the place of the mounds', async () => {
+    await openMounds();
+    typeMounds('3');
+    typeAmount('Talak 7.9%', '2.5');
+    expect(screen.getByLabelText('Fire ant mounds').value).toBe('');
+    expect(cardAmount('Talak 7.9%')).toBe('2.5 fl oz');
+  });
+
+  test('where the month has a rate for crickets too, the gallons stand until mounds are entered, and come back without them', async () => {
+    await openMounds({ ratePer1000: 0.5, rateUnit: 'fl oz', carrierGalPer1000: 2 });
+    const two = () => within(screen.getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '2' });
+    fireEvent.click(two());
+    expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
+    typeMounds('2');
+    expect(cardAmount('Talak 7.9%')).toBe('2 fl oz');
+    expect(screen.queryByRole('group', { name: 'Gallons sprayed' })).toBeNull();
+    typeMounds('');
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    fireEvent.click(two());
+    expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
+  });
+
+  test('mounds entered after both amounts of a tank were typed stand, and the other product keeps its own', async () => {
+    const spot = { applicationMethod: 'spot_treatment', amount: null, amountUnit: null, rateUnit: 'fl oz' };
+    await openSheet({
+      request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', month: 6, items: [
+        { ...spot, productId: P_TALAK, name: 'Talak 7.9%', ratePer1000: 0.5, carrierGalPer1000: 2, flOzPerMound: 1 }, { ...spot, productId: 'mate', name: 'Other bug spray', ratePer1000: 0.2, carrierGalPer1000: 4 },
+      ] } }) }),
+      props: { catalog: [...MOUND_CATALOG, { ...MOUND_CATALOG[0], id: 'mate', name: 'Other bug spray' }] },
+    });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?'); // opens its section
+    typeAmount('Talak 7.9%', '3');
+    typeAmount('Other bug spray', '5');
+    typeMounds('2');
+    expect(cardAmount('Talak 7.9%')).toBe('2 fl oz');
+    expect(cardAmount('Other bug spray')).toBe('5 fl oz');
+  });
+
+  const openGrubs = (spotTargets) => openSheet({
+    request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, spotTargets, plannedProducts: { source: 'plan', month: 6, items: [
+      { productId: P_TALAK, name: 'Talak 7.9%', applicationMethod: 'spot_treatment', amount: null, amountUnit: null, ratePer1000: 0.2, rateUnit: 'fl oz', carrierGalPer1000: 4, grubRatePer1000: 0.3 },
+    ] } }) }),
+    props: { catalog: RATED },
+  });
+  const grubs = () => screen.getByRole('switch', { name: 'Talak 7.9% on grubs' });
+  const fourGallons = () => fireEvent.click(within(screen.getByRole('group', { name: 'Gallons sprayed' })).getByRole('button', { name: '4' }));
+
+  test('a product with a rate of its own for grubs goes by the pest: chinch bugs until the switch is on, and back', async () => {
+    await openGrubs();
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    fourGallons();
+    expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.3 fl oz');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+  });
+
+  test('with another product typed in its tank, an amount nobody typed still goes by the pest, and a typed one stays', async () => {
+    const MATE = 'Other bug spray';
+    const spot = { applicationMethod: 'spot_treatment', amount: null, amountUnit: null, rateUnit: 'fl oz', carrierGalPer1000: 4 };
+    await openSheet({
+      request: makeRequest({ ctx: context({ spotRules: true, lawnReportFacts: true, plannedProducts: { source: 'plan', month: 6, items: [
+        { ...spot, productId: P_TALAK, name: 'Talak 7.9%', ratePer1000: 0.2, grubRatePer1000: 0.3 }, { ...spot, productId: 'mate', name: MATE, ratePer1000: 0.5 },
+      ] } }) }),
+      props: { catalog: [...RATED, { ...RATED[0], id: 'mate', name: MATE }] },
+    });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?'); // opens its section
+    fourGallons();
+    typeAmount(MATE, '3');
+    expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.3 fl oz');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.2 fl oz');
+    typeAmount('Talak 7.9%', '0.5');
+    fireEvent.click(grubs());
+    expect(cardAmount('Talak 7.9%')).toBe('0.5 fl oz');
+    expect(cardAmount(MATE)).toBe('3 fl oz');
+  });
+
+  test('a grub spray is recorded at the grub rate and for white grubs, whatever strength the mix sheet was left at', async () => {
+    keepVisitRates(VISIT.id, { [P_TALAK]: { label: 'Low', amount: 0.2, unit: 'fl oz', per: '1000', carrier: 4 } }, true);
+    await openGrubs({ v: 1, fungicide: [], insecticide: ['White grubs', 'Southern chinch bugs'] });
+    expect(cardAmount('Talak 7.9%')).toBe('How much?');
+    fourGallons();
+    fireEvent.click(grubs());
+    await analyzeAndComplete();
+    expect(sentTalak()).toMatchObject({ totalAmount: 0.3, amountUnit: 'fl_oz', rate: 0.3, rateUnit: 'fl_oz', targets: ['White grubs'] });
+  });
+
   test('an amount the tech clears stays empty: the figured one does not come back, and the row is recorded without one', async () => {
     await openSheet({ request: makeRequest({ ctx: ONE_TIME() }), props: { catalog: RATED } });
     await addProductByName('Talak 7.9%');
@@ -3219,6 +3336,37 @@ describe('suggested from this lawn', () => {
     await submit();
     expect(sentGuide().cards).toEqual([{ kind: 'chinch', shown: true, checked: 'found', taken: true, productIds: [P_ARENA] }]);
     expect(completeCalls()[0].body.products.filter((p) => p.productId === P_ARENA)).toHaveLength(1);
+  });
+
+  describe('Arena from the chinch bug card, then the grub switch', () => {
+    const targets = { v: 1, fungicide: [], insecticide: ['White grubs', 'Southern chinch bugs'] };
+    const grubItem = { ...ARENA_ITEM, applicationMethod: 'spot_treatment', ratePer1000: 0.22, rateUnit: 'oz', grubRatePer1000: 0.29 };
+    const sendAfter = async (steps) => {
+      answer([{ ...CARDS.chinch(), items: [grubItem] }]);
+      await open(guideContext({ lawnReportTies: true, spotTargets: targets }));
+      await analyze();
+      await suggested();
+      const found = () => fireEvent.click(within(cardGroup('Insects: check for chinch bugs')).getByRole('button', { name: 'Found at the edge. Add it' }));
+      const grubs = () => { fireEvent.click(screen.getByRole('tab', { name: /^Insecticide/ })); fireEvent.click(screen.getByRole('switch', { name: 'Arena on grubs' })); };
+      steps({ found, grubs });
+      typeAmount('Arena 50 WDG', '2');
+      await waitFor(() => expect(completeButton().disabled).toBe(false));
+      await submit();
+      return { sent: completeCalls()[0].body.products.find((p) => p.productId === P_ARENA), card: sentGuide().cards.find((c) => c.kind === 'chinch') };
+    };
+
+    test('on grubs it is sent for white grubs, with no chinch bug find left behind', async () => {
+      const { sent, card } = await sendAfter(({ found, grubs }) => { found(); grubs(); });
+      expect(sent.targets).toEqual(['White grubs']);
+      expect(sent).not.toHaveProperty('targetFind');
+      expect(card.taken).toBe(false);
+    });
+
+    test('switched back, it is the chinch bug find again', async () => {
+      const { sent, card } = await sendAfter(({ found, grubs }) => { found(); grubs(); grubs(); });
+      expect(sent).toMatchObject({ targets: [], targetFind: 'chinch' });
+      expect(card).toMatchObject({ checked: 'found', taken: true, productIds: [P_ARENA] });
+    });
   });
 
   test('the dry-spot card adds the wetting agent with one tap; no check, no dismiss', async () => {

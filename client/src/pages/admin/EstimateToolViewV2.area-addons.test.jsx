@@ -19,7 +19,7 @@ const ADDRESS = "500 Example Court, Venice, FL 34285";
 // A catalog in the server's shape. The names are the server's to change; the
 // tests read whatever this payload says.
 const ITEMS = [
-  { key: "bed_pre_emergent", name: "Bed Pre-Emergent Weed Control", category: "lawn_care", areaLabel: "bed", tiers: [1000, 2000, 3500], limitText: "2 in 12 months", requiresGrassTrack: null },
+  { key: "bed_pre_emergent", name: "One-Time Bed Weed Control", category: "lawn_care", areaLabel: "bed", tiers: [1000, 2000, 3500], limitText: "2 in 12 months", requiresGrassTrack: null },
   { key: "lawn_insect_spot", name: "Lawn Insect Spot Treatment", category: "lawn_care", areaLabel: "treated lawn", tiers: [1000, 2000, 3500], limitText: "2 in 12 months", requiresGrassTrack: "st_augustine" },
   { key: "fire_ant_yard", name: "Fire Ant Yard Treatment", category: "lawn_care", areaLabel: "lawn", tiers: [3000, 5000, 8000], limitText: "1 in 12 months", requiresGrassTrack: null },
   { key: "lawn_insect_preventive", name: "Yearly Lawn Insect Preventive", category: "lawn_care", areaLabel: "lawn", tiers: [3000, 5000, 8000], limitText: "1 in 12 months", requiresGrassTrack: null },
@@ -157,7 +157,7 @@ describe("what a checked row sends", () => {
     await openGroup();
     fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
-    fireEvent.click(box("Bed Pre-Emergent Weed Control"));
+    fireEvent.click(box("One-Time Bed Weed Control"));
     fireEvent.click(box("Web Sweep"));
     // One Visit select for the whole group, not one per row.
     expect(screen.getAllByLabelText("Visit")).toHaveLength(1);
@@ -274,7 +274,7 @@ describe("tier pre-fill", () => {
     renderNew();
     await openGroup();
     await lookUp();
-    fireEvent.click(box("Bed Pre-Emergent Weed Control"));
+    fireEvent.click(box("One-Time Bed Weed Control"));
     expect(screen.getByLabelText("Bed area")).toHaveValue("2000");
     expect(screen.getByText(/Property lookup: about 1,450 sq ft of beds\. Change it if the beds are larger\./)).toBeInTheDocument();
     fireEvent.click(box("Fire Ant Yard Treatment"));
@@ -302,7 +302,7 @@ describe("tier pre-fill", () => {
     await openGroup();
     fireEvent.click(screen.getByRole("switch", { name: "Pest Control", exact: true }));
     await lookUp();
-    fireEvent.click(box("Bed Pre-Emergent Weed Control"));
+    fireEvent.click(box("One-Time Bed Weed Control"));
     expect(screen.getByLabelText("Bed area")).toHaveValue("larger");
     expect(screen.getByLabelText("Bed area (sq ft)")).toHaveValue(5200);
     const body = await generate();
@@ -315,7 +315,7 @@ describe("tier pre-fill", () => {
     await openGroup();
     fireEvent.click(screen.getByRole("switch", { name: "Tree & Shrub", exact: true }));
     await lookUp();
-    fireEvent.click(box("Bed Pre-Emergent Weed Control"));
+    fireEvent.click(box("One-Time Bed Weed Control"));
     fireEvent.change(screen.getByLabelText("Bed area"), { target: { value: "3500" } });
     // The known area changes afterwards; the rep's tier stands.
     fireEvent.change(screen.getByLabelText("Bed Area (sq ft)"), { target: { value: "300" } });
@@ -458,7 +458,7 @@ describe("saved estimates", () => {
       },
     });
     await screen.findByTestId("area-addons-group");
-    expect(box("Bed Pre-Emergent Weed Control")).toBeChecked();
+    expect(box("One-Time Bed Weed Control")).toBeChecked();
     expect(screen.getByLabelText("Bed area")).toHaveValue("2000");
     expect(screen.getByLabelText("Visit")).toHaveValue("sameTripAddOn");
   });
@@ -494,12 +494,12 @@ describe("preview rows", () => {
           detail: "Up to 5,000 sq ft lawn area | Own visit", tierSqFt: 5000, visitContext: "standalone", discountable: false,
         }],
         specItems: [{
-          service: "area_addon", addOnKey: "bed_pre_emergent", name: "Bed Pre-Emergent Weed Control", price: null,
+          service: "area_addon", addOnKey: "bed_pre_emergent", name: "One-Time Bed Weed Control", price: null,
           quoteRequired: true, requiresCustomQuote: true, customQuoteReason: "area_addon_area_above_largest_tier",
         }],
       },
       specItems: [{
-        service: "area_addon", addOnKey: "bed_pre_emergent", name: "Bed Pre-Emergent Weed Control", price: null,
+        service: "area_addon", addOnKey: "bed_pre_emergent", name: "One-Time Bed Weed Control", price: null,
         quoteRequired: true, requiresCustomQuote: true, customQuoteReason: "area_addon_area_above_largest_tier",
       }],
     }));
@@ -521,7 +521,7 @@ describe("preview rows", () => {
   it("a yearly-limit custom quote shows the plain reason and the staff detail with the last application and the next allowed day", async () => {
     const detail = "Snapshot 2.5TG was applied or booked 1 time at this property in the last 12 months (limit 4 in 12 months, at least 60 days apart). Last on 2026-09-19. The next one is allowed on 2026-11-18.";
     const row = {
-      service: "area_addon", addOnKey: "bed_pre_emergent", name: "Bed Pre-Emergent Weed Control", price: null, det: detail, detail,
+      service: "area_addon", addOnKey: "bed_pre_emergent", name: "One-Time Bed Weed Control", price: null, det: detail, detail,
       quoteRequired: true, requiresCustomQuote: true, customQuoteReason: "area_addon_yearly_limit_reached",
     };
     calculateReply = () => Promise.resolve(jsonResponse({ ...RESULT, hasOneTime: true, oneTime: { total: 0, otSubtotal: 0, items: [], specItems: [row] }, specItems: [row] }));

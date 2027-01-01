@@ -102,10 +102,10 @@ describe('the v13 recipe', () => {
     expect(inspectionMonths).toEqual([]);
   });
 
-  test('May carries the 44-0-0 pre-blackout bridge and keeps Tetrino as a conditional product', () => {
+  test('May carries the 44-0-0 pre-blackout bridge, with its insect products as conditional ones', () => {
     const may = visitFor(5);
     expect(productLines(may.primary).map(nameOfLine)).toEqual([aprilPolymerMigration.NEW_NAME]);
-    expect(productLines(may.secondary).map(nameOfLine)).toContain(migration.NAMES.TET);
+    expect(productLines(may.secondary).map(nameOfLine)).toContain('Dylox 420 SL T&O Insecticide');
     expect(engine.parseProtocolLines(productLines(may.secondary)[0], 'conditional', { exactName: true })[0]).toMatchObject({
       role: 'conditional', conditional: true, scope: 'CONDITIONAL_RESCUE',
     });
@@ -233,7 +233,7 @@ describe('migration 20261122120000: the October recipe line and the staged row i
 // ── The recipe names only catalog rows the migrations know ───────────────────
 // Blindside is added by migration 20261005140000 (the staged rows of 120000 have none).
 const BLINDSIDE = 'Blindside Herbicide';
-const CATALOG_NAMES = [...Object.values(migration.NAMES), BLINDSIDE, octoberMigration.NEW_NAME, stonewallMigration.NEW_NAME, decemberMigration.NEW_NAME, aprilPolymerMigration.NEW_NAME, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, 'LESCO Crosscheck Plus' /* house bifenthrin since 2026-11-18: a production catalog row */, fungicidePestsMigration.NAMES.SUPRADO, springMigration.NEW_FEED];
+const CATALOG_NAMES = ['Dylox 420 SL T&O Insecticide', ...Object.values(migration.NAMES), BLINDSIDE, octoberMigration.NEW_NAME, stonewallMigration.NEW_NAME, decemberMigration.NEW_NAME, aprilPolymerMigration.NEW_NAME, potassiumMigration.NAME, matrixMigration.HEAD, matrixMigration.SOP, granuleMigration.GRANULE, advionMigration.NAME, 'LESCO Crosscheck Plus' /* house bifenthrin since 2026-11-18: a production catalog row */, fungicidePestsMigration.NAMES.SUPRADO, springMigration.NEW_FEED];
 
 describe('every v13 line names a catalog row the migrations know', () => {
   test('the recipe names only catalog names the migration knows', () => {
@@ -415,7 +415,13 @@ describe('staged migration 20261005120000', () => {
       if (fungicidePestsMigration.DISMISS_WINDOWS.includes(windowKey) && !activeSpots.includes(migration.NAMES.DIS)) activeSpots.push(migration.NAMES.DIS);
       // 20261229040000 (Arena, then Tetrino): both stand in every window from April to October. May's Tetrino was in it from the start.
       if (chinchMigration.WINDOWS.includes(windowKey)) activeSpots.push(...[migration.NAMES.ARE, ...(month === 5 ? [] : [migration.NAMES.TET])].filter((name) => !activeSpots.includes(name)));
-      expect(activeSpots.sort()).toEqual(currentConditional.sort());
+      // 20270101090000 (owner 2027-01-01): five insect products leave every month, Dylox 420 SL stands beside Arena and Crosscheck is in
+      // every month, for fire ant mounds.
+      const { OFF_THE_PLAN, DYLOX, CROSSCHECK } = require('../models/migrations/20270101090000_lawn_v13_liquid_bug_list');
+      const now = new Set(activeSpots.filter((name) => !OFF_THE_PLAN.includes(name)));
+      if (now.has(migration.NAMES.ARE)) now.add(DYLOX);
+      now.add(CROSSCHECK);
+      expect([...now].sort()).toEqual(currentConditional.sort());
       // Spot products are application_mode spot except the granular Dylox; broadcast only for the tool.
       for (const s of rowsForWindow) {
         if (s[6]) expect(s[2]).toBe('broadcast');
@@ -458,7 +464,7 @@ describe('migration 20261005130000: catalog rows, links and unread gate keys', (
       for (const line of [...lines(visitFor(month).primary), ...lines(visitFor(month).secondary)]) if (line.includes(' — ')) named.add(nameOfLine(line));
     }
     // 20261007180000 inserts Headway, the 0-0-50 and Advion, and renames the Arena row; 20261008130000 inserts the 10-0-22; 20261009100000 uses the existing Topchoice row.
-    const specNames = [...fixMigration.PRODUCTS.map((p) => p.name), ...matrixMigration.CATALOG.map((p) => p.name), decemberMigration.NEW_NAME, aprilPolymerMigration.NEW_NAME, potassiumMigration.NAME, granuleMigration.GRANULE, advionMigration.NAME, springMigration.NEW_FEED /* inserted by 20270101080000 only where absent */, stonewallMigration.CATALOG_ROW.name /* inserted by 20261122120000 only where absent */, 'LESCO Crosscheck Plus' /* house bifenthrin since 2026-11-18: a production catalog row */, fungicidePestsMigration.NAMES.SUPRADO];
+    const specNames = ['Dylox 420 SL T&O Insecticide', ...fixMigration.PRODUCTS.map((p) => p.name), ...matrixMigration.CATALOG.map((p) => p.name), decemberMigration.NEW_NAME, aprilPolymerMigration.NEW_NAME, potassiumMigration.NAME, granuleMigration.GRANULE, advionMigration.NAME, springMigration.NEW_FEED /* inserted by 20270101080000 only where absent */, stonewallMigration.CATALOG_ROW.name /* inserted by 20261122120000 only where absent */, 'LESCO Crosscheck Plus' /* house bifenthrin since 2026-11-18: a production catalog row */, fungicidePestsMigration.NAMES.SUPRADO];
     for (const name of named) expect(specNames).toContain(name);
     expect(new Set(specNames).size).toBe(specNames.length);
     const withEpa = Object.fromEntries(fixMigration.PRODUCTS.filter((p) => p.epa_reg_number).map((p) => [p.name, p.epa_reg_number]));

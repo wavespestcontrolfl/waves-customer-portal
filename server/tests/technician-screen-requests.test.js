@@ -32,6 +32,8 @@ const OFFICE_COMPONENTS = [
   'schedule/RecurringAlertsBannerV2.jsx',
   'schedule/ReserviceFor.jsx',
   'schedule/TechApprovals.jsx',
+  // Only New Appointment uses it.
+  'schedule/useHomeMinutes.js',
 ];
 
 // Office requests inside a component technicians open too. Each one is behind a role check in that component, or in the

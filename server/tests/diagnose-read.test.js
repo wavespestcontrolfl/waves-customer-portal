@@ -173,7 +173,7 @@ describe('on a visit', () => {
     yearUseForProduct.mockImplementation(async (_db, _row, _id, proposed) => ({ text: `at ${proposed?.ratePer1000}`, alert: null, details: [] }));
     for (const slugs of [['mole-cricket', 'american-cockroach'], ['american-cockroach', 'mole-cricket']]) {
       looks(picked(slugs), best(...slugs.map((slug) => [slug, 'likely'])));
-      expect(rowNamed(await read({ line: 'lawn', visit: { ...visit, line: 'lawn' } }), 'mole-cricket').answer.use.products[0].yearUse.text).toBe('at 3');
+      expect(rowNamed(await read({ line: 'lawn', visit: { ...visit, line: 'lawn' } }), 'mole-cricket').answer.use.products[0].yearUse.text).toBe('at 0.5');
     }
   });
   test('a strong Taurus spray waits unless this home has room for it this year', async () => {

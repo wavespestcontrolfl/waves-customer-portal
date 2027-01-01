@@ -13,4 +13,6 @@ Owner, 2026-12-31: "I'm going to remove the all restrictions to give us the best
 - Every changed day is planned hour by hour (`day-replan/planner.js`). A visit that does not fit is kept off that day and the month is planned again. The saving it reports compares those hours with the best hours for the days as they are now. A plan that saves less at real hours than its moves count for (5 minutes each) is not shown.
 - Without set work hours, the van is home by 8 PM and the last job starts at 5 PM. Set work hours still hold.
 
+**Added January 1, 2027.** A visit the night run moved in the last 30 days may move again, only not back to the day it left. The planner had kept those visits fixed, 49 of the next month's 123, while the 4:10 AM run never did. On a copy of January that held the saving to 310 minutes; it is 654 without it.
+
 **Not changed.** It still only reports: the nightly email lists its picks and nothing moves. Every lock and promise it read before, it still reads. It never picks a Sunday.
