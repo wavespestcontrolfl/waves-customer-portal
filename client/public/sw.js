@@ -535,6 +535,19 @@ async function freshCompleteCopy() {
   }
 }
 
+// One of a shell's own files. A file already saved here is used again: its name
+// is its content, and only a whole, plain answer is ever saved. Without that,
+// every page load downloaded the app's first files a second time. The install
+// asks the server for each (`reuse` false).
+async function shellAsset(cache, assetUrl, reuse) {
+  const saved = reuse && await cache.match(assetUrl, { ignoreVary: true });
+  if (saved) return saved;
+  const response = await fetch(new Request(assetUrl, { cache: 'reload' }));
+  if (!response.ok) throw new Error(`Shell asset failed (${response.status}): ${assetUrl}`);
+  if (response.redirected) throw new Error(`Shell asset redirected: ${assetUrl}`);
+  return response;
+}
+
 // advanceLive false: the page that asked for this refresh runs an older,
 // saved build (it was served the saved copy on a slow network), so this
 // commit must not make the new build the live one; the next navigation that
@@ -563,12 +576,7 @@ async function replaceCompleteShell(shellResponse, enqueuedSeq, supersedable, st
   // Fetch every hashed dependency before storing the new HTML. If any fetch
   // fails, installation rejects and the previous worker/cache remains active;
   // customers never receive an offline shell whose entry chunk is missing.
-  const assetResponses = await Promise.all(assets.map(async assetUrl => {
-    const response = await fetch(new Request(assetUrl, { cache: 'reload' }));
-    if (!response.ok) throw new Error(`Shell asset failed (${response.status}): ${assetUrl}`);
-    if (response.redirected) throw new Error(`Shell asset redirected: ${assetUrl}`);
-    return [assetUrl, response];
-  }));
+  const assetResponses = await Promise.all(assets.map(async assetUrl => [assetUrl, await shellAsset(cache, assetUrl, supersedable)]));
   // Fetched with the assets, not after the commit: a later deploy would
   // serve the next build's list. A null result simply leaves this build
   // without one, and the worker guesses as it always has.
@@ -1273,6 +1281,24 @@ function refreshShellAfterNavigation(attempt, choice, navSeq, startedAt, { custo
     ]);
   }).catch(() => {});
 }
+
+// An open staff tab that hears of a newer build asks for its files before the
+// next page move needs them (src/lib/fetchNewVersion.js). They are saved as a
+// page load of that build would save them, whole or not at all, and nothing
+// reloads. The build that the tab runs stays saved: it is the one before.
+// advanceLive stays false: no page runs the new build yet, so files that the
+// open tab asks for are still claimed for its own build.
+const SAVE_NEW_VERSION = 'waves-save-new-version';
+async function saveNewVersion() {
+  const enqueuedSeq = navigationSeq;
+  const startedAt = Date.now();
+  const response = await fetch(new Request('/admin', { cache: 'reload' }));
+  await cacheCompleteShellResponse(response, enqueuedSeq, { startedAt, adminShell: true, advanceLive: false });
+}
+
+self.addEventListener('message', event => {
+  if (event.data?.type === SAVE_NEW_VERSION) event.waitUntil(saveNewVersion().catch(() => {}));
+});
 
 self.addEventListener('fetch', event => {
   const url = new URL(event.request.url);

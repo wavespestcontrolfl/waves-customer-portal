@@ -12,6 +12,7 @@ import { clearStaffDeviceData, getAdminAuthToken, handleExpiredStaffToken } from
 import { installFieldViewHeader } from './lib/fieldViewRole';
 import { installStaffSessionGuard } from './lib/staffSessionGuard';
 import { installPortalVersionWatch } from './lib/portalVersion';
+import { installNewVersionFetch } from './lib/fetchNewVersion';
 import { handleVitePreloadError, stripNetworkOnlyParam, watchPageUse } from './lib/staleChunkReload';
 import { installHistoryGuard } from './lib/navigation-guard';
 
@@ -25,6 +26,7 @@ stripNetworkOnlyParam();
 // fetch wrappers (the staff session guards) wrap it and can still remove
 // themselves.
 installPortalVersionWatch();
+installNewVersionFetch();
 
 // Field view: staff requests ask for a technician's answer. Inside the guards below, so their retries ask for it too.
 installFieldViewHeader({ getToken: getAdminAuthToken });
