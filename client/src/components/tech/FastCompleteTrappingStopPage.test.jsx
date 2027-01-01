@@ -187,6 +187,18 @@ describe('the trapping page beside a pest visit', () => {
     await sends(request, ['svc-pest', 'svc-trap']);
   });
 
+  test('Discard & close also throws away what was entered on the page', async () => {
+    const keys = () => Object.keys(localStorage).filter((key) => key.includes('_sheet_'));
+    const view = await openPest(makeRequest());
+    await openTraps();
+    fireEvent.click(await screen.findByRole('button', { name: 'One less trap' }, SLOW));
+    await waitFor(() => expect(keys().some((key) => key.includes('svc-trap'))).toBe(true), SLOW);
+    await press('Close');
+    await press('Discard & close');
+    view.unmount();
+    expect(keys()).toEqual([]);
+  });
+
   test('a save that fails opens the trapping page with the reason, and nothing is sent or lost', async () => {
     const request = makeRequest({ saves: [new Error('No signal. Try again.'), { success: true }] });
     await openPest(request, { service: { ...PEST, alsoFinish: [TRAPPING, LAWN] } });

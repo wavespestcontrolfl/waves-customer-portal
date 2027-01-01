@@ -171,7 +171,7 @@ export function FastCompleteFrame({
   const draft = useSheetDraft(draftOptions);
   // The draft notes the sheet as it stood before the first tap or keystroke.
   const touched = (handler) => (event) => { draft?.touch(); handler?.(event); };
-  const discard = () => { draft?.drop(); onDiscardAndClose(); };
+  const discard = () => { draft?.discard(); onDiscardAndClose(); };
   const portalClasses = useTechSurfacePortal();
   const reading = useState(NOT_READING);
   return createPortal(

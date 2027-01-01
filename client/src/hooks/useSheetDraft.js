@@ -65,6 +65,7 @@ export function createSheetDraft({ service, operatorId }) {
   const visit = visitOf(service);
   const parts = new Map(); // name -> () => what changed, or undefined
   const listeners = new Set();
+  const pages = new Set(); // the drafts of the other visits on this sheet
   // A visit put back by Undo opens on what was sent, and with nobody signed in there is no one to keep it for.
   let off = !service?.id || !operator || Boolean(service.restoredFromUndo);
   let sent = false;
@@ -109,6 +110,13 @@ export function createSheetDraft({ service, operatorId }) {
       setStatus('saved');
     } catch { setStatus(''); }
   };
+  const drop = () => {
+    off = true;
+    kept = {};
+    clearTimeout(timer);
+    remove();
+    setStatus('');
+  };
   return {
     restored,
     visit,
@@ -125,13 +133,10 @@ export function createSheetDraft({ service, operatorId }) {
       sent = next;
       if (sent) { remove(); setStatus(''); } else save();
     },
-    drop: () => {
-      off = true;
-      kept = {};
-      clearTimeout(timer);
-      remove();
-      setStatus('');
-    },
+    drop,
+    // "Discard & close": what was entered on the sheet's other pages goes too.
+    discard: () => { drop(); pages.forEach((page) => page.drop()); },
+    addPage: (page) => { pages.add(page); return () => pages.delete(page); },
     subscribe: (listener) => { listeners.add(listener); return () => listeners.delete(listener); },
     status: () => status,
   };
