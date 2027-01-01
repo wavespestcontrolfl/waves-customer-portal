@@ -7,3 +7,4 @@ Owner 2026-12-30: "Yes" to the linked visits plan. The Reschedule window names t
 - One moved text names them all. When a job starts two hours or more after the first, the text gives its time too: "first arrival 1:00 PM-3:00 PM, then pest control 5:00 PM-7:00 PM" (owner 2026-12-31: "Do whatever you recommend.").
 - Office and technician use the same window. A technician sees "both" only when every job is theirs.
 - Dragging a job on the calendar (day, week, month) asks the same, in the drag's own window. A drag to a new time on another technician takes every job the first one's technician has. Another technician at the same hour stays one job, as before.
+- Edit appointment asks the same after Save when the date or start changed. A new length, address, repeat or a technician for later visits goes in its own save. A new technician alone stays one job. On a computer Edit also shows the Same-day jobs box, as the phone's visit sheet does.

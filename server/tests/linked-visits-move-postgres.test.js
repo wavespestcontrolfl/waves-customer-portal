@@ -59,7 +59,8 @@ postgres('moving linked jobs together', () => {
     const app = express();
     app.use(express.json());
     app.use('/d', require('../routes/admin-dispatch'));
-    app.use((err, _req, res, _next) => res.status(err.status || 500).json({ error: err.message }));
+    app.use('/s', require('../routes/admin-schedule'));
+    app.use((err, _req, res, _next) => res.status(err.status || err.statusCode || 500).json({ error: err.message, code: err.code }));
     server = await new Promise((resolve) => { const s = app.listen(0, '127.0.0.1', () => resolve(s)); });
   });
   beforeEach(async () => {
@@ -616,5 +617,62 @@ postgres('moving linked jobs together', () => {
     expect(await moveBoth({ notifyCustomer: false })).toMatchObject({ status: 200 });
     expect(mockTexts).toHaveLength(0);
     expect(await trx('appointment_reminders').whereIn('scheduled_service_id', [lawn.id, pest.id]).where({ reminder_24h_sent: true })).toHaveLength(0);
+  });
+
+  describe('"Move both" in Edit appointment', () => {
+    const edit = async (over = {}, job = lawn) => {
+      const body = { linkedStamp: (await offer(job)).stamp, scheduledDate: next, windowStart: '13:00', windowEnd: '14:00', notifyCustomer: true, notes: 'Side gate sticks', ...over };
+      const res = await fetch(`http://127.0.0.1:${server.address().port}/s/${job.id}/update-details`, { method: 'PUT', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+      return { status: res.status, body: await res.json() };
+    };
+    const notes = async (job = lawn) => (await trx('scheduled_services').where({ id: job.id }).first('notes')).notes;
+
+    test('saves the details, moves both jobs and sends one text', async () => {
+      const other = (await staff('technician')).id;
+      const done = await edit({ serviceType: 'Lawn Fertilization', technicianId: other, customerAskedTime: true });
+      expect(done).toMatchObject({ status: 200, body: { comboMove: { moved: true, notificationSent: true } } });
+      expect([await slot(lawn), await slot(pest)]).toEqual([`${next} 13:00-14:00`, `${next} 14:00-15:00`]);
+      expect([await techOf(lawn), await techOf(pest)]).toEqual([other, other]);
+      expect(await notes()).toContain('Side gate sticks');
+      expect(mockTexts).toHaveLength(1);
+      expect(mockTexts[0].body).toContain('Pest Control');
+    });
+
+    test('a plan\'s later visits stay, and the save asks nothing about them', async () => {
+      await trx('scheduled_services').where({ id: lawn.id }).update({ is_recurring: true, recurring_pattern: 'monthly' });
+      const laterDay = etDateString(addETDays(new Date(), 31));
+      const later = await visit('Lawn Care', '08:00', { technician_id: lawn.technician_id, scheduled_date: laterDay, is_recurring: true, recurring_pattern: 'monthly', recurring_parent_id: lawn.id });
+      expect(await edit({ notifyCustomer: false })).toMatchObject({ status: 200, body: { comboMove: { moved: true } } });
+      expect(await slot(later)).toBe(`${laterDay} 08:00-09:00`);
+      expect(mockTexts).toHaveLength(0);
+    });
+
+    test.each([
+      ['a time that does not fit both', { windowStart: '23:00', windowEnd: '23:59' }],
+      ['jobs that changed since the window opened', { linkedStamp: 'old' }],
+      ['a new length', { estimatedDuration: 180, windowEnd: '16:00' }],
+      ['nothing to move', { scheduledDate: day, windowStart: '08:00', windowEnd: '09:00' }],
+    ])('%s saves nothing at all', async (_name, over) => {
+      const refused = await edit(over);
+      expect(refused.status).toBeGreaterThanOrEqual(400);
+      expect(refused.status).toBeLessThan(500);
+      expect([await slot(lawn), await slot(pest)]).toEqual([`${day} 08:00-09:00`, `${day} 09:00-10:00`]);
+      expect(await notes()).toBeNull();
+      expect(mockTexts).toHaveLength(0);
+    });
+
+    test('the other job moved while the details saved: they are saved, no job moves and the answer says so', async () => {
+      const move = require('../services/linked-visits-move');
+      const real = move.planMoveAfterEdit;
+      const spy = jest.spyOn(move, 'planMoveAfterEdit').mockImplementation(async (...args) => {
+        const run = await real(...args);
+        return async () => { await trx('scheduled_services').where({ id: pest.id }).update({ window_start: '10:00', window_end: '11:00' }); return run(); };
+      });
+      expect(await edit()).toMatchObject({ status: 200, body: { comboMove: { moved: false, code: 'jobs_changed' } } });
+      spy.mockRestore();
+      expect(await slot(lawn)).toBe(`${day} 08:00-09:00`);
+      expect(await notes()).toContain('Side gate sticks');
+      expect(mockTexts).toHaveLength(0);
+    });
   });
 });
