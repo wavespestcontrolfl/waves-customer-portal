@@ -209,6 +209,31 @@ describeOrSkip('edit and delete on Taxes', () => {
       expect((await figures(id)).slice(1, 5)).toEqual([false, null, '0.00', '1500.00']);
     });
 
+    test('a first-year write-off on part of the cost is saved, counts once on the return, and 0 takes it away', async () => {
+      const { id } = await add({ depreciationMethod: 'MACRS', section179Elected: false, purchaseCost: 10000, usefulLifeYears: 5 });
+      const put = (section179Amount) => call('PUT', `/equipment/${id}`, { section179Amount });
+      const { splitDepreciation } = require('../services/tax-return-engine');
+      const onReturn = async () => splitDepreciation([await db('equipment_register').where({ id }).first()], '2026-01-01', '2026-12-31');
+      for (let again = 0; again < 2; again += 1) {
+        expect(await put(4000)).toEqual([200, { success: true }]);
+        expect((await figures(id)).slice(0, 5)).toEqual(['10000.00', true, '4000.00', '4000.00', '6000.00']);
+      }
+      expect(await onReturn()).toEqual({ regular: 1200, sec179_elected: 4000 });
+      expect((await put(0))[0]).toBe(200);
+      expect((await figures(id)).slice(1, 5)).toEqual([false, null, '0.00', '10000.00']);
+      expect(await onReturn()).toEqual({ regular: 2000, sec179_elected: 0 });
+    });
+
+    test('a first-year write-off over the business share, below zero, not a number, or off MACRS is refused', async () => {
+      const { id } = await add({ depreciationMethod: 'MACRS', section179Elected: false, businessUsePct: 80 });
+      const before = await figures(id);
+      for (const section179Amount of [800.01, -1, '500', null]) {
+        expect(await call('PUT', `/equipment/${id}`, { section179Amount })).toEqual([400, { error: 'Enter a first-year write-off from $0 to $800' }]);
+      }
+      expect(await call('PUT', `/equipment/${id}`, { section179Amount: 500, depreciationMethod: 'SL' })).toEqual([400, { error: 'Set the method to MACRS to write off part of the cost' }]);
+      expect(await figures(id)).toEqual(before);
+    });
+
     test.each([[{ name: ' ' }, 'Enter a name'], [{ purchaseCost: '' }, 'Enter the purchase cost'], [{ purchaseCost: '-5' }, 'Enter the purchase cost'], [{ purchaseDate: '2026-02-31' }, 'Enter the purchase date'],
       [{ purchaseCost: 1250001 }, expect.stringContaining('would exceed 2026 IRS limit')]])('%j is refused and nothing changes', async (body, error) => {
       const { id } = await add();
