@@ -403,6 +403,7 @@ function adminMembershipStartIdempotencyKey(customerId, before = {}, after = {},
 // Full legal stage list lives in the canonical customer-stages service so
 // every writer (this route, IB single+bulk) validates the same set.
 const CUSTOMER_STAGES = require('../services/customer-stages').ALL_PIPELINE_STAGES;
+const { COMPLETED_RECORD_SQL, VISIT_COUNT_SQL } = require('../services/customer-visit-history');
 const CUSTOMER_STAGE_SET = new Set(CUSTOMER_STAGES);
 
 const SERVICE_KEY_ALIASES = {
@@ -2993,8 +2994,8 @@ function buildCustomerListColumnSelector({ compactEligible, touchSql, healthColu
     db.raw(`${touchSql} as last_touch_at`),
     // Completed visits (days) only, like the customer-detail visitStats: an
     // incomplete record is not a visit and not the customer's last visit.
-    db.raw("(SELECT COUNT(DISTINCT service_date) FROM service_records WHERE service_records.customer_id = customers.id AND COALESCE(service_records.status, 'completed') = 'completed') as services_count"),
-    db.raw("(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND COALESCE(service_records.status, 'completed') = 'completed') as last_service_date"),
+    db.raw(`(SELECT ${VISIT_COUNT_SQL} FROM service_records WHERE service_records.customer_id = customers.id AND ${COMPLETED_RECORD_SQL}) as services_count`),
+    db.raw(`(SELECT MAX(service_date) FROM service_records WHERE service_records.customer_id = customers.id AND ${COMPLETED_RECORD_SQL}) as last_service_date`),
     db.raw("(SELECT MIN(scheduled_date) FROM scheduled_services WHERE scheduled_services.customer_id = customers.id AND scheduled_date >= ? AND status NOT IN ('cancelled','canceled','completed','rescheduled','skipped','no_show')) as next_service_date", [etDateString()]),
     db.raw("(SELECT string_agg(tag, ',') FROM customer_tags WHERE customer_tags.customer_id = customers.id) as tags_str"),
     db.raw("(SELECT string_agg(DISTINCT service_type, ',') FROM service_records WHERE service_records.customer_id = customers.id) as service_types"),

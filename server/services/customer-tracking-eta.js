@@ -18,12 +18,13 @@ function isFreshTimestamp(value, nowMs = Date.now(), staleMs = STALE_TECH_STATUS
     && nowMs - updatedMs <= staleMs;
 }
 
-// Synchronous straight-line ETA used as a guaranteed floor when the
-// provider (Google Distance Matrix) is slow or unavailable. Mirrors the
-// haversine fallback in bouncie.calculateETAFromCoords exactly (1.4x road
-// factor, 30mph average, 1-min minimum) so the customer page reads the
-// same whether the number came from the provider or this fallback.
-function haversineEtaFallback(fromLat, fromLng, toLat, toLng) {
+// The one straight-line estimate for a truck already on its way: 1.4x road factor, 30 mph, never under a minute. The tracking page, the
+// Board and texts use it when Google is slow, off or not worth a paid call, so they all say the same minutes. The drive between two
+// planned stops is another number: driveMin (auto-dispatch/geo.js), which adds the time to park and set off.
+// Null when a place is missing or is not a number.
+function straightLineEta(...places) {
+  const [fromLat, fromLng, toLat, toLng] = places.map(finiteNumber);
+  if ([fromLat, fromLng, toLat, toLng].includes(null)) return null;
   const R = 3959;
   const dLat = (toLat - fromLat) * Math.PI / 180;
   const dLng = (toLng - fromLng) * Math.PI / 180;
@@ -57,7 +58,7 @@ async function calculateBoundedTrackingEta({
   const toLng = finiteNumber(customerLng);
   if (fromLat == null || fromLng == null || toLat == null || toLng == null) return null;
   if (!isFreshTimestamp(techUpdatedAt)) return null;
-  if (allowProvider === false) return { ...haversineEtaFallback(fromLat, fromLng, toLat, toLng), techUpdatedAt };
+  if (allowProvider === false) return { ...straightLineEta(fromLat, fromLng, toLat, toLng), techUpdatedAt };
 
   try {
     const svc = bouncieService || require('./bouncie');
@@ -80,7 +81,7 @@ async function calculateBoundedTrackingEta({
     // estimate rather than dropping the ETA — otherwise the customer track
     // page renders the live map with no minutes ("—" instead of a number).
     if (!eta || eta.etaMinutes == null) {
-      return { ...haversineEtaFallback(fromLat, fromLng, toLat, toLng), techUpdatedAt };
+      return { ...straightLineEta(fromLat, fromLng, toLat, toLng), techUpdatedAt };
     }
     return {
       minutes: eta.etaMinutes,
@@ -90,7 +91,7 @@ async function calculateBoundedTrackingEta({
     };
   } catch (err) {
     logger.warn(`[${logPrefix}] ETA lookup failed: ${err.message}`);
-    return { ...haversineEtaFallback(fromLat, fromLng, toLat, toLng), techUpdatedAt };
+    return { ...straightLineEta(fromLat, fromLng, toLat, toLng), techUpdatedAt };
   }
 }
 
@@ -116,4 +117,5 @@ module.exports = {
   finiteNumber,
   isFreshTimestamp,
   calculateBoundedTrackingEta,
+  straightLineEta,
 };

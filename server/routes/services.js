@@ -27,6 +27,7 @@ const CUSTOMER_PRODUCT_COLUMNS = [
 const { celsiusYtdCap } = require('../config/lawn-v13-count-caps');
 const { celsiusApplicationsThisYear } = require('../services/celsius-application-count');
 const applicationLimits = require('../services/application-limits');
+const { COMPLETED_RECORD_SQL, VISIT_DAY } = require('../services/customer-visit-history');
 const { completionSummarySentence } = require('../services/service-report/technician-report-copy');
 const { appPropertyScopeEnabled, resolveSessionScope, resolvedScopePayload } = require('../services/account-properties');
 // Contact session (GATE_CONTACT_LOGIN): a contact the report rule withholds
@@ -233,8 +234,8 @@ router.get('/stats/summary', async (req, res, next) => {
     // before.
     const servicesYTD = await records()
       .where('service_records.service_date', '>=', etYearStart)
-      .whereRaw("COALESCE(service_records.status, 'completed') = 'completed'") // NULL = legacy completed
-      .countDistinct('service_records.service_date as count')
+      .whereRaw(COMPLETED_RECORD_SQL)
+      .countDistinct(`${VISIT_DAY} as count`)
       .first();
 
     const latestThatch = await records()
