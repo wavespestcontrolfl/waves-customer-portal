@@ -4495,8 +4495,18 @@ function useAgentLists() {
   const held = (list) => !read.known || !last.current.confirmed.includes(list);
   return { ...last.current, read, known: read.known, held, loadError, loadData, setPressError };
 }
+const QUEUE_STATUS_COLOR = {
+  pending: "var(--text-secondary)",
+  processing: "var(--text-primary)",
+  signup_complete: "var(--waves-ring-gold)",
+  verified: "var(--waves-ring-quality)",
+  failed: "var(--waves-ring-alert)",
+  skipped: "var(--text-secondary)",
+};
+
 function BacklinkAgentPanel() {
   const { stats, queue, profiles, targets, read, known, held, loadError, loadData, setPressError } = useAgentLists();
+  const { ask, dialog } = useAdminDialogs();
   // one refresh key for the Registry card and the Owner queue: a mutation in either reloads both
   const [linkRefresh, setLinkRefresh] = useState(0);
   const bumpLinkRefresh = () => setLinkRefresh((n) => n + 1);
@@ -4580,24 +4590,19 @@ function BacklinkAgentPanel() {
       setNewTarget("");
     });
   };
-  const handleDeleteTarget = (id) =>
+  const handleDeleteTarget = async ({ id, x_username: name }) => {
+    if (!(await ask(`Remove @${name}? Waves stops checking its posts for links.`, { confirmLabel: "Remove" }))) return;
     change(() =>
       adminFetch(`/admin/backlink-agent/targets/${id}`, {
         method: "DELETE",
       }),
     );
+  };
   const handlePoll = () => change(() => adminPost("/admin/backlink-agent/poll", {}));
   const handleVerifyEmails = () => change(() => adminPost("/admin/backlink-agent/verify-emails", {}));
-  const statusColor = {
-    pending: "var(--text-secondary)",
-    processing: "var(--text-primary)",
-    signup_complete: "var(--waves-ring-gold)",
-    verified: "var(--waves-ring-quality)",
-    failed: "var(--waves-ring-alert)",
-    skipped: "var(--text-secondary)",
-  };
   return (
     <div className="flex flex-col [gap:16px]">
+      {dialog}
       {/* Stats */}
       {stats?.total > 0 && <div className="seo-kpi-grid-5 grid max-sm:!grid-cols-2 [grid-template-columns:repeat(5,_1fr)] [gap:10px]">
         {" "}
@@ -4688,7 +4693,7 @@ function BacklinkAgentPanel() {
                     </div>{" "}
                   </div>{" "}
                   <Button
-                    onClick={() => handleDeleteTarget(target.id)}
+                    onClick={() => handleDeleteTarget(target)}
                     className="text-alert-fg"
                     variant="ghost"
                   >
@@ -4842,7 +4847,7 @@ function BacklinkAgentPanel() {
                         <span
                           style={{
                             background:
-                              `color-mix(in srgb, ${statusColor[item.status] || "var(--text-secondary)"} 18%, transparent)`,
+                              `color-mix(in srgb, ${QUEUE_STATUS_COLOR[item.status] || "var(--text-secondary)"} 18%, transparent)`,
                             color: "var(--text-primary)",
                           }}
                           className="text-ui-body font-medium [padding:2px_8px] rounded-sm"

@@ -1,6 +1,6 @@
 import { useState, useEffect, useRef } from 'react';
 import { deleteRecapClipDraft, getRecapClipDraft, putRecapClipDraft } from '../../lib/completion-resume-store';
-import { holdForRecapUpload, useRecapRecoveryHold } from '../../lib/recapUploads';
+import { clipRemoveError, holdForRecapUpload, useRecapRecoveryHold } from '../../lib/recapUploads';
 
 // During-visit recap clip capture for the tech portal ("Your Visit, in Motion", P4b).
 // Native camera -> tag the action -> presigned PUT to S3 -> lands in the customer's
@@ -175,6 +175,31 @@ function showFinishedUpload(mounted, recoveryStore, serviceId, targetServiceId, 
   if (mounted && serviceId === targetServiceId) {
     setUploading(Number(recoveryStore.inFlightAttempts.has(targetServiceId)));
   }
+}
+
+// The visit's clips. What a removal says stays apart from a failed upload, whose line carries Retry and Discard.
+function RecapClips({ items, onRemove }) {
+  const [removeErr, setRemoveErr] = useState(null);
+  return (
+    <>
+      {items.length > 0 && (
+        <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
+          {items.map((m) => (
+            <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 'var(--corner-control, 4px)', padding: 8 }}>
+              <div style={{ width: 38, height: 38, borderRadius: 'var(--corner-control, 4px)', background: C.bg, border: `1px solid ${C.border}`, flexShrink: 0 }} />
+              <div style={{ flex: 1, minWidth: 0 }}>
+                <div style={{ fontSize: 14, fontWeight: 500, color: C.text, textTransform: 'capitalize' }}>{m.role}</div>
+                <div style={{ fontSize: 14, color: C.teal }}>“{m.caption}”</div>
+              </div>
+              <span style={{ fontSize: 14, color: m.status === 'ready' ? C.green : C.muted, fontWeight: 500 }}>{m.status === 'ready' ? 'Uploaded' : m.status}</span>
+              <button onClick={async () => setRemoveErr(await onRemove(m.id))} style={{ background: 'none', border: 'none', color: C.muted, minWidth: 44, minHeight: 44, fontSize: 18, cursor: 'pointer' }}>×</button>
+            </div>
+          ))}
+        </div>
+      )}
+      {removeErr && <div role="alert" style={{ fontSize: 14, color: C.red, margin: '0 0 10px', lineHeight: 1.4 }}>{removeErr}</div>}
+    </>
+  );
 }
 
 export default function TechRecapCapture({ service, request, staffId, recoveryStore: ownedRecoveryStore = null, recoveryRevision = 0, onRecoveryChange = () => {} }) {
@@ -445,7 +470,10 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
   };
 
   const remove = async (id) => {
-    try { await request(`/tech/services/${serviceId}/recap-media/${id}`, { method: 'DELETE' }); await refresh(); } catch { /* ignore */ }
+    const generation = serviceGenerationRef.current;
+    const failed = await request(`/tech/services/${serviceId}/recap-media/${id}`, { method: 'DELETE' }).then(() => null, clipRemoveError);
+    await refresh(serviceId, generation);
+    return failed;
   };
 
   if (!serviceId) return null;
@@ -470,21 +498,7 @@ export default function TechRecapCapture({ service, request, staffId, recoverySt
 
       <input ref={fileRef} type="file" accept="video/*,image/*" capture="environment" disabled={captureDisabled} onChange={onPick} style={{ display: 'none' }} />
 
-      {items.length > 0 && (
-        <div style={{ display: 'grid', gap: 8, marginBottom: 10 }}>
-          {items.map((m) => (
-            <div key={m.id} style={{ display: 'flex', alignItems: 'center', gap: 10, background: C.bg, border: `1px solid ${C.border}`, borderRadius: 'var(--corner-control, 4px)', padding: 8 }}>
-              <div style={{ width: 38, height: 38, borderRadius: 'var(--corner-control, 4px)', background: C.bg, border: `1px solid ${C.border}`, flexShrink: 0 }} />
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontSize: 14, fontWeight: 500, color: C.text, textTransform: 'capitalize' }}>{m.role}</div>
-                <div style={{ fontSize: 14, color: C.teal }}>“{m.caption}”</div>
-              </div>
-              <span style={{ fontSize: 14, color: m.status === 'ready' ? C.green : C.muted, fontWeight: 500 }}>{m.status === 'ready' ? 'Uploaded' : m.status}</span>
-              <button onClick={() => remove(m.id)} style={{ background: 'none', border: 'none', color: C.muted, minWidth: 44, minHeight: 44, fontSize: 18, cursor: 'pointer' }}>×</button>
-            </div>
-          ))}
-        </div>
-      )}
+      <RecapClips key={serviceId} items={items} onRemove={remove} />
 
       {err && (
         <div role="alert" style={{ color: C.red, margin: '0 0 10px', lineHeight: 1.4 }}>

@@ -54,3 +54,6 @@ export function useRecapRecovery() {
   useEffect(() => { pruneRecapClipDrafts().catch(() => {}); }, []);
   return { store, revision, onChange };
 }
+
+// What a clip tool says when a clip did not come off. A second try is safe: the server answers ok for a clip already gone.
+export const clipRemoveError = (err) => (err?.status < 500 && err.message ? err.message : 'The clip may still be there. Try again.');
