@@ -2952,6 +2952,14 @@ function stockAlertWords(fullName, wordsFor, plain) {
   return breaksAlertRules(named.action) || breaksAlertRules(named.why) || named.why.length > MAX_WHY_CHARS ? plain : named;
 }
 
+// A product below zero: restock it, or that more is on its way when an order is out (owner 2027-01-01).
+function shortfallWords(fullName, visitLabel, store) {
+  const from = store && require('../services/ops-digest').truncateAtWord(store, 24);
+  const why = (n) => (store ? `${n} went below zero after a ${visitLabel} visit, and more is coming from ${from}.` : `${n} went below zero in stock after a ${visitLabel} visit.`);
+  const words = (n) => ({ action: store ? `${n} is on the way` : `restock ${n}`, why: why(n) });
+  return { ...stockAlertWords(fullName, words, { ...words('A product'), ...(!store && { action: 'restock a product' }) }), next: store ? `More is coming from ${store}. Fix the count if the shelf has more.` : 'Restock it, or fix the count if the shelf has more.' };
+}
+
 // Owner 2026-10-20, "dont block": one office alert for each
 // product this pest, lawn or tree & shrub visit took below zero, raised after the record is saved and never blocking. The key is the product's, and only an OPEN row
 // dedupes (dedupeOpenOnly): a retry, a resume or the next visit that overdraws it again finds the standing alert and
@@ -2978,18 +2986,17 @@ async function notifyOfficeOfStockShortfalls({ svc, record, database = db }) {
   }, { bell: true, dedupeKey, dedupeOpenOnly: true, ...opts, metadata: { ...opts.metadata, dedupeKey } });
   const sendShortfall = async (deduction) => {
     const fullName = deduction.productName || 'A product';
-    const words = stockAlertWords(fullName, (n) => ({ action: `restock ${n}`, why: `${n} went below zero in stock after a ${visitLabel} visit.` }),
-      { action: 'restock a product', why: `A product went below zero in stock after a ${visitLabel} visit.` });
     const unit = String(deduction.inventoryUnit || '').replace(/_/g, ' ');
     return database.transaction(async (trx) => {
       const product = await trx('products_catalog').where({ id: deduction.productId }).forUpdate().first('inventory_on_hand');
       if (!(product?.inventory_on_hand != null && Number(product.inventory_on_hand) < 0)) return 'not_below_zero';
+      const words = shortfallWords(fullName, visitLabel, await require('../services/procurement/late-orders').comingFrom(trx, deduction.productId));
       return raise(words, stockShortfallKey(deduction.productId), {
         link: `/admin/inventory?tab=products&search=${encodeURIComponent(fullName)}&productId=${deduction.productId}`,
         doneWhen: 'stock_restocked',
       }, {
         trx,
-        detail: `${fullName} went to ${deduction.stockAfter} ${unit} on hand after a ${visitLabel} visit used ${deduction.deductedAmount} ${unit}. Restock it, or fix the count if the shelf has more.`,
+        detail: `${fullName} went to ${deduction.stockAfter} ${unit} on hand after a ${visitLabel} visit used ${deduction.deductedAmount} ${unit}. ${words.next}`,
         metadata: { productId: deduction.productId, scheduledServiceId: svc.id, serviceRecordId: record.id, stockAfter: deduction.stockAfter, inventoryUnit: deduction.inventoryUnit },
       });
     });

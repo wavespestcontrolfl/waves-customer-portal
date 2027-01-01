@@ -1,0 +1,67 @@
+/**
+ * procurement/late-orders.js — an order that is not here yet (owner 2027-01-01): one notice to the office when it is late, and what the
+ * below-zero alert says when more of a product is on its way.
+ */
+const db = require('../../models/db');
+const logger = require('../logger');
+const { accountOrders } = require('./siteone-account-orders');
+const { openOrders } = require('./siteone-ready');
+const { lateAmazonOrders } = require('./amazon-order-emails');
+const { shortDay } = require('../truck-stops');
+const { addDateOnlyDays } = require('../../utils/date-only');
+const { addETDays, etDateString } = require('../../utils/datetime-et');
+
+const USUAL_DAYS = 3; // the slowest SiteOne order in a year was ready on the third day, over a weekend
+const PICKUP_WITHIN_DAYS = 30; // a pick-up day is typed on SiteOne's page, and one order had the wrong year
+const COMING_DAYS = 30; // one ordered longer ago than this is no longer counted on
+
+// Past the day it was asked for, and past the days any order has taken.
+function isLate({ placedOn, pickupOn }, today) {
+  const usual = addDateOnlyDays(placedOn, USUAL_DAYS);
+  const asked = pickupOn && pickupOn <= addDateOnlyDays(placedOn, PICKUP_WITHIN_DAYS) ? pickupOn : usual;
+  return today > usual && today > asked;
+}
+
+function notice({ id, store, number, why, link }) {
+  return {
+    id, metadata: {},
+    spec: { area: 'Inventory', severity: 'needs-you', who: 'person', action: `${store} order ${number} is late`, why, link, subject: { type: 'check', id: `order-late:${id}` }, doneWhen: 'order_arrived' },
+  };
+}
+
+async function loadLate({ conn = db, now = new Date() } = {}) {
+  const { cutAtWord } = require('../admin-alert-compose');
+  const what = (names) => (names.length === 1 ? cutAtWord(names[0], 40) : `${names.length || 'Its'} products`);
+  const today = etDateString(now);
+  const siteOne = (await openOrders({ conn, now })).filter((order) => isLate(order, today)).map(({ number, placedOn, branch, products }) => notice({
+    id: `siteone-${number}`, store: 'SiteOne', number, link: '/admin/dispatch?tab=truck',
+    why: `${what(products.map(({ name }) => name))} ordered ${shortDay(placedOn)}, still not ready${branch ? ` at ${branch}` : ''}.`,
+  }));
+  const amazon = (await lateAmazonOrders({ conn, now })).map(({ number, by, names }) => notice({
+    id: `amazon-${number}`, store: 'Amazon', number, link: '/admin/inventory?tab=products',
+    why: by ? `${what(names)} should now come by ${shortDay(by)}.` : `${what(names)} ${names.length === 1 ? 'has' : 'have'} no new date yet.`,
+  }));
+  return [...siteOne, ...amazon];
+}
+
+// `refresh`: a new date changes the words of the notice that stands, and does not ring again.
+const ORDER_LATE_KIND = { prefix: 'order-late:', category: 'inventory', load: () => loadLate(), done: 'It came, it is ready, or it was canceled', refresh: true };
+
+/** The store more of this product is coming from, or null. Never fails its caller, which is in a transaction of its own. */
+async function comingFrom(conn, productId, now = new Date()) {
+  try {
+    return await conn.transaction(async (sp) => {
+      const ordered = await sp('product_restock_requests as prr').leftJoin('vendor_orders as vo', 'vo.restock_request_id', 'prr.id').leftJoin('vendors as v', 'v.id', 'vo.vendor_id')
+        .where({ 'prr.product_id': productId, 'prr.status': 'ordered' }).where('prr.updated_at', '>=', addETDays(now, -COMING_DAYS))
+        .first(sp.raw("coalesce(v.name, nullif(prr.vendor, ''), 'the store') as store"));
+      if (ordered) return ordered.store;
+      const held = [...(await accountOrders(sp, now)).values()].some((order) => order.open && order.items.some((item) => item.productId === String(productId)));
+      return held ? 'SiteOne' : null;
+    });
+  } catch (err) {
+    logger.warn(`[late-orders] what is on its way not read: ${err.message}`);
+    return null;
+  }
+}
+
+module.exports = { loadLate, ORDER_LATE_KIND, comingFrom };

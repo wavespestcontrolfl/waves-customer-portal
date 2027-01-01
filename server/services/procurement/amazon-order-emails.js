@@ -1,0 +1,88 @@
+/**
+ * procurement/amazon-order-emails.js — what Amazon emails about an order after it was placed (owner 2027-01-01): that it is late, with
+ * the new day when Amazon gives one, and that it was canceled. Shipped and Delivered are purchase-receipts/'s.
+ *
+ * Only an order of a product we stock counts; the office buys other things there too. The sender of an email is typed text, so one that
+ * Gmail could not confirm is not read.
+ */
+const db = require('../../models/db');
+const logger = require('../logger');
+const { hasAlignedAuth } = require('../email/inbox-hygiene');
+const { domainFromAddress } = require('../email/spam-blocker');
+const { extractText, parseAmazonOrder, AMAZON_SHIPPED_FROM, AMAZON_DELIVERY_FROM } = require('../purchase-receipts/amazon-delivery-parser');
+const { matchTitleToProduct } = require('../purchase-receipts/product-matcher');
+const { reopenByHand, tellOffice } = require('./siteone-canceled');
+const { findLiveRestockRequest } = require('./live-restock-request');
+const { addETDays } = require('../../utils/datetime-et');
+
+const LATE_FROM = 'no-reply@amazon.com';
+const LATE_DAYS = 21; // after this, a person knows or nobody waits for it
+const CANCEL_DAYS = 3;
+const LATE = /^(Delay in shipping your order|Delivery estimate update for your Amazon order)/i;
+const CANCELED = /^Items? cancell?ed successfully/i;
+
+// "Now Arriving Tuesday, November 17, 2026 at 3:00 am - Wednesday, November 18, 2026 at 3:00 am": the last of its days.
+function arrivesBy(text) {
+  const day = (/^\s*Now Arriving\b(.*)$/im.exec(text)?.[1].match(/[A-Z][a-z]+ \d{1,2}, \d{4}/g) || []).pop();
+  const at = day ? new Date(`${day} 12:00 UTC`) : null;
+  return at && !Number.isNaN(at.getTime()) ? at.toISOString().slice(0, 10) : null;
+}
+
+async function amazonEmails(conn, { days, now }) {
+  const rows = await conn('emails').whereIn(conn.raw('lower(from_address)'), [LATE_FROM, AMAZON_SHIPPED_FROM, AMAZON_DELIVERY_FROM]).where('received_at', '>=', addETDays(now, -days))
+    .whereRaw("subject ~* '^(delay in shipping|delivery estimate update|shipped:|delivered:|items* cancel)'").orderBy('received_at')
+    .select('id', 'from_address', 'subject', 'body_text', 'body_html', 'received_at', 'authentication_results');
+  return rows.filter((email) => hasAlignedAuth(email.authentication_results, domainFromAddress(email.from_address)));
+}
+
+async function stocked(items, conn) {
+  const matches = await Promise.all(items.map(({ title }) => matchTitleToProduct(title, conn)));
+  return matches.filter(({ matched }) => matched).map(({ product }) => product);
+}
+
+/** The orders Amazon last said are late: { number, by, names }. One that shipped, came or was canceled since is not. */
+async function lateAmazonOrders({ conn = db, now = new Date() } = {}) {
+  const last = new Map();
+  for (const email of await amazonEmails(conn, { days: LATE_DAYS, now })) {
+    const text = extractText(email);
+    const { orderNumber, items } = parseAmazonOrder(email);
+    const late = LATE.test(email.subject) && /Your Shipment is Delayed/i.test(text);
+    if (orderNumber) last.set(orderNumber, late && { number: orderNumber, by: arrivesBy(text), items });
+  }
+  const late = [...last.values()].filter(Boolean);
+  const orders = await Promise.all(late.map(async ({ items, ...order }) => ({ ...order, names: (await stocked(items, conn)).map(({ name }) => name) })));
+  return orders.filter(({ names }) => names.length);
+}
+
+// The one staff marked as ordered before Amazon canceled it. One bought since, or from another store, is a need already met.
+const isFor = (email) => (live) => (!live.vendor || /amazon/i.test(live.vendor)) && new Date(live.metadata.lastManualAction.recordedAt) < email.received_at;
+
+async function returnCanceled(email, { conn, now }) {
+  const { orderNumber, items } = parseAmazonOrder(email);
+  const products = orderNumber ? await stocked(items, conn) : [];
+  if (!products.length) return;
+  const key = `amazon-${email.id}`;
+  await conn.transaction(async (trx) => {
+    await trx.raw('SELECT pg_advisory_xact_lock(hashtext(?))', [`cart-stopped:${key}`]);
+    if (await trx('notifications').whereRaw("metadata->>'dedupeKey' = ?", [`cart-stopped:${key}`]).first('id')) return;
+    const requestIds = [];
+    for (const { id } of [...products].sort((a, b) => (a.id < b.id ? -1 : 1))) {
+      await trx('products_catalog').where({ id }).forUpdate().first('id');
+      requestIds.push(await reopenByHand(trx, await findLiveRestockRequest(trx, id), { now, when: isFor(email) }));
+    }
+    await tellOffice(trx, { key, action: `Amazon order ${orderNumber} was canceled`, names: products.map(({ name }) => name) }, requestIds.filter(Boolean));
+  });
+}
+
+/** Each order Amazon canceled: what staff marked as ordered goes back in the cart, with one notice. Never throws: one that fails is tried again on the next pass. */
+async function returnCanceledAmazonOrders({ conn = db, now = new Date() } = {}) {
+  try {
+    for (const email of (await amazonEmails(conn, { days: CANCEL_DAYS, now })).filter(({ subject }) => CANCELED.test(subject))) {
+      await returnCanceled(email, { conn, now }).catch((err) => logger.error(`[amazon-order-emails] canceled order in email ${email.id} not handled: ${err.message}`));
+    }
+  } catch (err) {
+    logger.warn(`[amazon-order-emails] canceled orders not read: ${err.message}`);
+  }
+}
+
+module.exports = { lateAmazonOrders, returnCanceledAmazonOrders };
