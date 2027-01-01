@@ -115,23 +115,28 @@ async function planEach(req, id, landings, date, { notifyCustomer, technicianId,
   return plans;
 }
 
+// Everything a move of several jobs locks, once and in the house order: the customer, the days, the routes, then the visits.
+// `days`: the customer's days whose links the move reads; `routes`: [{ techId, date }]; `moving`: the jobs nobody may be finishing.
+async function lockJobs(trx, { customerId, days, routes, ids, moving }) {
+  await trx('customers').where({ id: customerId }).forKeyShare().first('id');
+  await require('./scheduling/occupancy').acquireOccupancyLocks(trx, routes.map(({ date }) => date));
+  for (const day of days) await require('./linked-day-jobs').lockDay(trx, customerId, day);
+  await require('./scheduling/tech-day-lock').lockTechDays(trx, routes.flatMap((route) => [route, { techId: null, date: route.date }]));
+  const { LIVE_COMPLETION_CLAIM_STATUSES, lockStopForRow } = require('./visit-groups');
+  for (const one of [...ids].sort()) await lockStopForRow(trx, one).catch((err) => { throw err.code === 'VISIT_STOP_MOVED' ? changed() : err; });
+  await trx('scheduled_services').whereIn('id', ids).orderBy('id').forUpdate().select('id');
+  // Someone is finishing one of them right now: it would be completed and billed on the new day.
+  if (await trx('service_completion_attempts').whereIn('service_id', moving).whereIn('status', LIVE_COMPLETION_CLAIM_STATUSES).first('id')) {
+    throw refuse('completing', 'One of these jobs is being completed. Nothing moved.');
+  }
+}
+
 async function moveInOneTransaction({ req, id, stamp, date, plans, reason }) {
   const [{ job: first }] = plans;
   const days = [...new Set([dateOnlyString(first.scheduled_date), date])].sort();
   const ids = plans.map(({ job }) => job.id);
   return db.transaction(async (trx) => {
-    // Everything both moves lock, once and in the house order: the customer, the days, the routes, then the visits.
-    await trx('customers').where({ id: first.customer_id }).forKeyShare().first('id');
-    await require('./scheduling/occupancy').acquireOccupancyLocks(trx, days);
-    for (const day of days) await require('./linked-day-jobs').lockDay(trx, first.customer_id, day);
-    await require('./scheduling/tech-day-lock').lockTechDays(trx, days.flatMap((day) => [null, ...plans.flatMap(({ job, techId }) => [job.technician_id, techId])].map((techId) => ({ techId, date: day }))));
-    const { LIVE_COMPLETION_CLAIM_STATUSES, lockStopForRow } = require('./visit-groups');
-    for (const one of [...ids].sort()) await lockStopForRow(trx, one).catch((err) => { throw err.code === 'VISIT_STOP_MOVED' ? changed() : err; });
-    await trx('scheduled_services').whereIn('id', ids).orderBy('id').forUpdate().select('id');
-    // Someone is finishing one of them right now: it would be completed and billed on the new day.
-    if (await trx('service_completion_attempts').whereIn('service_id', ids).whereIn('status', LIVE_COMPLETION_CLAIM_STATUSES).first('id')) {
-      throw refuse('completing', 'One of these jobs is being completed. Nothing moved.');
-    }
+    await lockJobs(trx, { customerId: first.customer_id, days, ids, moving: ids, routes: days.flatMap((date) => plans.flatMap(({ job, techId }) => [job.technician_id, techId].map((one) => ({ techId: one, date })))) });
     const now = await movableJobs(trx, req, id);
     if (stampOf(now) !== stamp) throw changed();
     const results = [];
@@ -263,4 +268,4 @@ async function planMoveAfterEdit(req, id, move) {
   };
 }
 
-module.exports = { moveOffer, moveTogether, planMoveAfterEdit };
+module.exports = { moveOffer, moveTogether, planMoveAfterEdit, lockJobs, twice };
