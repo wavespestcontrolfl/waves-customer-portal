@@ -58,7 +58,7 @@ jest.mock('../services/estimate-conversion-agent', () => ({ processInboundSms: a
 jest.mock('../services/notification-triggers', () => ({ triggerNotification: jest.fn(async () => ({ bellWritten: true, push: { sent: 1 } })) }));
 jest.mock('../services/messaging/send-customer-message', () => ({ sendCustomerMessage: jest.fn(async () => ({ sent: true })) }));
 jest.mock('../services/owner-alerts', () => ({ recordOwnerAlert: jest.fn(async () => ({})) }));
-jest.mock('../services/admin-alert-names', () => ({ nameOnFileForPhone: jest.fn(async () => null) }));
+jest.mock('../services/admin-alert-names', () => ({ ...jest.requireActual('../services/admin-alert-names'), nameOnFileForPhone: jest.fn(async () => null) }));
 jest.mock('../services/spoken-alerts', () => ({ noteText: jest.fn(async () => {}) }));
 jest.mock('../services/customer-intelligence/event-rescore', () => ({ rescoreOnInboundMessage: jest.fn(async () => ({})) }));
 

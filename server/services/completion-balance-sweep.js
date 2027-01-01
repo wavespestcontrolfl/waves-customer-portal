@@ -98,7 +98,9 @@ async function dunningStoppedInvoiceIds(invoiceIds, { database = db } = {}) {
     .whereIn('invoice_id', invoiceIds)
     .where({ status: 'stopped' })
     .select('invoice_id');
-  const stopped = new Set(rows.map((r) => String(r.invoice_id)));
+  // A bill on a payment plan is paid by its plan, and may have no reminders to stop.
+  const planned = await database('payment_plans').whereIn('invoice_id', invoiceIds).where({ status: 'active' }).select('invoice_id');
+  const stopped = new Set([...rows, ...planned].map((r) => String(r.invoice_id)));
   for (const id of await collectionHoldInvoiceIds(invoiceIds, { database })) stopped.add(id);
   return stopped;
 }

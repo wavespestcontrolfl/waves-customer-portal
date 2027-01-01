@@ -91,7 +91,7 @@ export function StationZoomStack({ zoomLevel, canPan, disabled, onZoom, onReset 
     { label: '−', factor: 1 / STATION_ZOOM_STEP, blocked: zoomLevel <= 1, name: 'Zoom out' },
   ];
   return (
-    <div style={{ position: 'absolute', top: 8, right: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
+    <div className="station-zoom" style={{ position: 'absolute', top: 8, right: 8, display: 'flex', flexDirection: 'column', gap: 6 }}>
       {items.map(({ label, factor, blocked, name }) => (
         <button
           key={name}

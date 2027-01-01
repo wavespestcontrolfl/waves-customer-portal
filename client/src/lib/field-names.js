@@ -19,6 +19,7 @@ export const FIELD_NAMES = {
   "Dimension 2EW Dithiopyr 24% Pre-Emergent Liquid Herbicide": "Dimension 2EW",
   "Dismiss 64 oz": "Dismiss",
   "Dispatch Sprayable Wetting Agent": "Dispatch",
+  "Dylox 420 SL T&O Insecticide": "Dylox 420 SL",
   "Dylox 6.2 G Granular Insecticide": "Dylox 6.2 G",
   "Endurant PR Turf Colorant": "Endurant PR",
   "Gentrol Complete EC3": "Gentrol EC3",

@@ -178,6 +178,40 @@ maybeDescribe('make-room check on real PostgreSQL', () => {
     expect(sentAnything()).toEqual([]);
   });
 
+  // The page's list shares one Map of day reads across the hours it checks (estimate-slot-availability readOnce).
+  test('mode on: the offers are the same whether the hours share the day\'s reads or each reads it again', async () => {
+    const { findMakeRoomOffers } = require('../services/scheduling/booking-make-room');
+    const offer = async (reads) => {
+      const estimateId = randomUUID();
+      let dayReads = 0;
+      const count = ({ sql }) => { if (/"reservation_expires_at",( "scheduled_services"."make_room_moves",)? "customers"."city" as "customer_city"/.test(sql)) dayReads += 1; };
+      mockConn.on('query', count);
+      const checked = [];
+      const page = makeRoomPlacement({ estimateZone: null, coords: PIN, serviceMix: null, candidateExpectedMinutes: null, estimateId, lineRanking: null, reads, conn: mockConn });
+      const placement = async (slot, shifted) => {
+        const answer = await page(slot, shifted);
+        checked.push(`${slot.windowStart} ${answer}`);
+        return answer;
+      };
+      const { hours } = await findMakeRoomOffers({
+        estimateId, pool: [{ date: '2097-06-11', windowStart: '12:00', techId }], coords: PIN, durationMinutes: 60, dateFrom: DAY, dateTo: '2097-06-11',
+        admit, placement, now: NOW, conn: mockConn, budgetMs: 60000,
+      });
+      // The same hour and another, asked again on the day as it is: the shared rows are never changed by a check.
+      for (const windowStart of ['09:00', '12:00']) await placement({ date: DAY, windowStart, windowEnd: `${Number(windowStart.slice(0, 2)) + 1}:00`.padStart(5, '0'), techId }, new Map());
+      mockConn.removeListener('query', count);
+      return { hours: hours.map((h) => `${h.date} ${h.start} ${JSON.stringify(h.moves)}`), checked, dayReads };
+    };
+    const alone = await offer(null);
+    const shared = await offer(new Map());
+    expect(alone.hours).toHaveLength(1);
+    expect(shared.hours).toEqual(alone.hours);
+    expect(shared.checked).toEqual(alone.checked);
+    expect(shared.checked.slice(-2)).toEqual(['09:00 page_collision', '12:00 true']);
+    expect(alone.dayReads).toBe(alone.checked.length);
+    expect(shared.dayReads).toBe(1);
+  });
+
   // Mode on (owner 2026-11-09): the page's offer and the hold's proof, on the same rolled-back rows, with the real page
   // placement rules. The list's first free day is the next day, so the sooner rule looks at DAY.
   test('mode on: the offer is the earliest passing hour, the hold\'s proof rebuilds the same chain, and no visit changes', async () => {

@@ -35,7 +35,7 @@ function rowOf(line, ctx, catalog) {
 export async function loadLawn(view, request) {
   const [data, catalog, areas] = await Promise.all([
     request(`/admin/dispatch/${view.serviceId}/lawn-fast/context?finished=1`),
-    request('/admin/dispatch/products/catalog'),
+    request('/admin/dispatch/products/catalog?fields=form'),
     // Refused: this visit's home has no areas on file. Any other failure is said, or the lawn's square feet would go missing.
     request(`/admin/schedule/${view.serviceId}/property-areas`).catch((err) => { if (![404, 409].includes(err?.status)) throw err; return null; }),
   ]);

@@ -45,6 +45,7 @@ const {
 } = require('./scheduling/travel-gap');
 const { ensureCatalogLoaded, expectedServiceMinutes, stopExpectedMinutesSync, expectedMinutesForServices } = require('./scheduling/expected-service-minutes');
 const { addETDays, etDateString, etParts, parseETDateTime } = require('../utils/datetime-et');
+const { lawnOrBedWeedKey, withoutBedWeeds } = require('../utils/bed-weed-plan-identity');
 const { signSlotOffer, appendOfferToSlotId, CAPACITY_OFFER_POLICY, MAKE_ROOM_OFFER_POLICY } = require('../utils/slot-offer-token');
 const { resolveEstimateZone, zoneSlugOf } = require('./slot-zone');
 const {
@@ -59,7 +60,7 @@ const {
 const { selfServeNoticeMinutes } = require('./scheduling/self-serve-notice');
 const featureGates = require('../config/feature-gates');
 const { isEnabled } = featureGates;
-const { slotRainPlan, demoteByRainTier, withDisplayTier } = require('./scheduling/customer-rain-rank');
+const { startSlotRainPlan, demoteByRainTier, withDisplayTier } = require('./scheduling/customer-rain-rank');
 const { getDailyRainOutlookBounded } = require('./weather-forecast');
 const {
   pricingBundleMatchesEstimateTotals,
@@ -241,7 +242,7 @@ function serviceKeyFor(value = {}) {
     value.service || value.service_key || value.key || value.kind
     || value.name || value.label || value.displayName || ''
   ).toLowerCase();
-  if (/lawn|turf|fertili[sz]|weed|fungus|chinch/.test(raw)) return 'lawn_care';
+  if (/lawn|turf|fertili[sz]|weed|fungus|chinch/.test(raw)) return lawnOrBedWeedKey(raw);
   if (/mosquito/.test(raw)) return 'mosquito';
   if (/tree|shrub|ornamental/.test(raw)) return 'tree_shrub';
   if (/palm/.test(raw)) return 'palm_injection';
@@ -377,7 +378,7 @@ function selectedGeneratedLawnFrequency(estimate = {}, estData = {}, selectedFre
   const recurringRows = storedRecurringRowsForEstimate(estimate, estData);
   const hasLawnSignal = lawnTiers.length > 0
     || recurringRows.some((row) => serviceKeyFor(row) === 'lawn_care')
-    || /lawn|turf|fertili[sz]|weed|fungus|chinch/i.test(String(estimate.service_interest || ''))
+    || /lawn|turf|fertili[sz]|weed|fungus|chinch/i.test(withoutBedWeeds(estimate.service_interest))
     || !!estData.inputs?.services?.lawn
     || !!estData.engineInputs?.services?.lawn;
   if (!hasLawnSignal) return null;
@@ -1928,49 +1929,22 @@ function shiftMovedRows(rows, shiftedServiceMinutes) {
   });
 }
 
-async function filterCollidingSlots(slots, {
-  dateFrom, dateTo, estimateZone = null, coords = null, serviceMix = null, ownEstimateId = null,
-  // This estimate's own catalog expected-service minutes (owner ruling
-  // 2026-09-23) — null/omitted falls back to each slot's own window length
-  // (zero padding, legacy drive+buffer gap). Computed once by the caller
-  // from its resolved service profile; independent of `coords`.
-  candidateExpectedMinutes = null,
-  // Visits that are being MOVED by the caller: their own rows are not
-  // collisions for the slot they are moving to.
-  excludeServiceIds = [],
-  // Visits the caller moves LATER the same day (booking make-room): a Map of
-  // scheduled_services id -> minutes. Each row counts at its own window shifted
-  // by those minutes (shiftMovedRows).
-  shiftedServiceMinutes,
-  conn = db,
-} = {}) {
-  if (!Array.isArray(slots) || slots.length === 0) return slots;
-  let inactiveTechs = new Set();
-  if (serviceMix) {
-    const ids = [...new Set(slots.map((slot) => slot.techId).filter(Boolean))];
-    const inactive = await require('./technician-capabilities').inactiveCapabilitiesForServices(conn, ids, capabilityRowsFor(serviceMix));
-    inactiveTechs = new Set(inactive.map((row) => String(row.technician_id)));
+// One list asks about the same days many times (each make-room hour is judged on its whole day), so the build keeps what
+// it read in `reads`, a Map that lives as long as that list. No `reads` (the hold's own proof): every ask reads again.
+function readOnce(reads, key, read) {
+  if (!reads) return read();
+  if (!reads.has(key)) {
+    reads.set(key, read().catch((err) => {
+      reads.delete(key);
+      throw err;
+    }));
   }
-  // GATE_TECH_SHIFT_HOURS (technician-eligibility.js shiftBounds): a window
-  // outside its technician's shift is never offered. The finder holds its own
-  // starts inside the shift; an ASAP hour, and a start this page rounds up to
-  // the hour (classifySlot), are held to it here. Gate off: no read, and
-  // nothing is dropped.
-  const shiftOf = await loadTechShifts(conn);
-  const insideShift = (slot) => {
-    const day = shiftBounds(shiftOf(slot.techId, slot.date), 0, 24 * 60);
-    const startMin = timeToMinutes(slot.windowStart);
-    const endMin = timeToMinutes(slot.windowEnd);
-    // A window with no readable time is left to the checks below, as before.
-    return startMin == null || endMin == null || (startMin >= day.openMin && endMin <= day.closeMin);
-  };
-  if (capacityEnabled()) {
-    // The complete route already includes its technician's work and unassigned
-    // blockers. A global fixed-window pass would erase certified flexibility.
-    return dropLiveMakeRoomDestinations(slots.filter(slot => slot.routeMode === 'arrival_windows' && slot.techId
-      && !inactiveTechs.has(String(slot.techId)) && slotWindowFitsDay(slot.windowStart, slot.windowEnd) && insideShift(slot)),
-    { conn, dateFrom, dateTo, ownEstimateId });
-  }
+  return reads.get(key);
+}
+
+// filterCollidingSlots' rows: every visit and live hold on the dates, sized for the travel gap. Shared through
+// readOnce, so the filter never writes to a row (shiftMovedRows copies the ones it moves).
+async function readCollisionRows(conn, { dateFrom, dateTo, excludeServiceIds, ownEstimateId, readMakeRoomMoves }) {
   // GATE_VISIT_HOLD: a held visit blocks no hour here either (slot-reservation applies the same rule at the commit).
   let collisionQuery = require('./visit-hold').excludeHeld(conn('scheduled_services')
     .leftJoin('customers', 'scheduled_services.customer_id', 'customers.id')
@@ -1994,9 +1968,7 @@ async function filterCollidingSlots(slots, {
       });
     });
   }
-  // Mode on: a live make-room hold also holds each move's destination (see the loop below), so its moves ride along.
-  const readMakeRoomMoves = makeRoomOffersOn(makeRoomModeNow());
-  const rows = shiftMovedRows(await collisionQuery
+  const rows = await collisionQuery
     .select(
       'scheduled_services.id',
       'scheduled_services.technician_id',
@@ -2022,12 +1994,64 @@ async function filterCollidingSlots(slots, {
           'scheduled_services.is_recurring', 'scheduled_services.is_callback',
           'scheduled_services.followup_included', 'scheduled_services.notes']
         : []),
-    ), shiftedServiceMinutes);
-  const candidatePin = { lat: coords?.lat ?? null, lng: coords?.lng ?? null };
+    );
   if (travelGapEnabled()) {
     await ensureCatalogLoaded(conn);
     await require('./property-sizing-sync').attachPropertySizing(conn, rows);
   }
+  return rows;
+}
+
+async function filterCollidingSlots(slots, {
+  dateFrom, dateTo, estimateZone = null, coords = null, serviceMix = null, ownEstimateId = null,
+  // This estimate's own catalog expected-service minutes (owner ruling
+  // 2026-09-23) — null/omitted falls back to each slot's own window length
+  // (zero padding, legacy drive+buffer gap). Computed once by the caller
+  // from its resolved service profile; independent of `coords`.
+  candidateExpectedMinutes = null,
+  // Visits that are being MOVED by the caller: their own rows are not
+  // collisions for the slot they are moving to.
+  excludeServiceIds = [],
+  // Visits the caller moves LATER the same day (booking make-room): a Map of
+  // scheduled_services id -> minutes. Each row counts at its own window shifted
+  // by those minutes (shiftMovedRows).
+  shiftedServiceMinutes,
+  // What this list build already read (readOnce); omitted, everything is read now.
+  reads = null,
+  conn = db,
+} = {}) {
+  if (!Array.isArray(slots) || slots.length === 0) return slots;
+  let inactiveTechs = new Set();
+  if (serviceMix) {
+    const ids = [...new Set(slots.map((slot) => slot.techId).filter(Boolean))];
+    const inactive = await readOnce(reads, `inactive ${[...ids].sort()} ${serviceMix.services}`, () => require('./technician-capabilities').inactiveCapabilitiesForServices(conn, ids, capabilityRowsFor(serviceMix)));
+    inactiveTechs = new Set(inactive.map((row) => String(row.technician_id)));
+  }
+  // GATE_TECH_SHIFT_HOURS (technician-eligibility.js shiftBounds): a window
+  // outside its technician's shift is never offered. The finder holds its own
+  // starts inside the shift; an ASAP hour, and a start this page rounds up to
+  // the hour (classifySlot), are held to it here. Gate off: no read, and
+  // nothing is dropped.
+  const shiftOf = await readOnce(reads, 'shifts', () => loadTechShifts(conn));
+  const insideShift = (slot) => {
+    const day = shiftBounds(shiftOf(slot.techId, slot.date), 0, 24 * 60);
+    const startMin = timeToMinutes(slot.windowStart);
+    const endMin = timeToMinutes(slot.windowEnd);
+    // A window with no readable time is left to the checks below, as before.
+    return startMin == null || endMin == null || (startMin >= day.openMin && endMin <= day.closeMin);
+  };
+  if (capacityEnabled()) {
+    // The complete route already includes its technician's work and unassigned
+    // blockers. A global fixed-window pass would erase certified flexibility.
+    return dropLiveMakeRoomDestinations(slots.filter(slot => slot.routeMode === 'arrival_windows' && slot.techId
+      && !inactiveTechs.has(String(slot.techId)) && slotWindowFitsDay(slot.windowStart, slot.windowEnd) && insideShift(slot)),
+    { conn, dateFrom, dateTo, ownEstimateId });
+  }
+  // Mode on: a live make-room hold also holds each move's destination (see the loop below), so its moves ride along.
+  const readMakeRoomMoves = makeRoomOffersOn(makeRoomModeNow());
+  const rowArgs = { dateFrom, dateTo, excludeServiceIds, ownEstimateId, readMakeRoomMoves };
+  const rows = shiftMovedRows(await readOnce(reads, `rows ${JSON.stringify(rowArgs)}`, () => readCollisionRows(conn, rowArgs)), shiftedServiceMinutes);
+  const candidatePin = { lat: coords?.lat ?? null, lng: coords?.lng ?? null };
 
   const zoneSlug = zoneSlugOf(estimateZone);
   const zoneCities = new Set(
@@ -2566,10 +2590,10 @@ function makeRoomAdmit({ opts, serviceProfile, dateFrom, dateTo, funnelDays, fun
 // capability, the day fit, and the travel gap with this estimate's expected minutes), then the service-line rule.
 // Resolves true, or the reason the page would not offer the hour.
 // `conn`: the hold's transaction when the proof runs inside reserve or extend (no second pool connection under its locks).
-function makeRoomPlacement({ estimateZone, coords, serviceMix, candidateExpectedMinutes, estimateId, lineRanking, conn = db }) {
+function makeRoomPlacement({ estimateZone, coords, serviceMix, candidateExpectedMinutes, estimateId, lineRanking, reads = null, conn = db }) {
   return async (slot, shiftedServiceMinutes) => {
     const kept = await filterCollidingSlots([slot], {
-      dateFrom: slot.date, dateTo: slot.date, estimateZone, coords, serviceMix, candidateExpectedMinutes, ownEstimateId: estimateId, shiftedServiceMinutes, conn,
+      dateFrom: slot.date, dateTo: slot.date, estimateZone, coords, serviceMix, candidateExpectedMinutes, ownEstimateId: estimateId, shiftedServiceMinutes, reads, conn,
     });
     if (!kept.length) return 'page_collision';
     return applyLineOfferRule(kept, lineRanking).length ? true : 'service_line';
@@ -3138,18 +3162,16 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // Apply technician-scoped outdoor weather holds BEFORE dedupe/applyOnePerHour
   // so pausing one truck never hides another truck's open slot at the same start.
   const holdOpts = { serviceProfile, holds: outdoorHoldState.applicableHolds, todayEt: outdoorHoldState.todayEt };
-  const classified = await applyEstimateOutdoorHolds(
-    await filterCollidingSlots(classifiedRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId }),
+  const reads = new Map();
+  const keepPlaceable = async (slots) => applyEstimateOutdoorHolds(
+    await filterCollidingSlots(slots, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId, reads }),
     holdOpts,
   );
 
   // Target: always show the soonest upcoming customer-facing windows first,
   // even when those windows are not route-optimal. Route-optimality remains
   // a per-slot badge/copy signal, not a reason to bury sooner dates.
-  const asap = await applyEstimateOutdoorHolds(
-    await filterCollidingSlots(asapRaw, { dateFrom, dateTo, estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, ownEstimateId: estimateId }),
-    holdOpts,
-  );
+  const [classified, asap] = await Promise.all([keepPlaceable(classifiedRaw), keepPlaceable(asapRaw)]);
   // LIVE line map: with a ranked list, the home-first choice at one start and the
   // one-per-hour collapse wait for the customer route check below, so a home slot that
   // check rejects leaves the gap technician's slot at that start. No ranking: today's
@@ -3200,6 +3222,8 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // over the final eligible pool (every filter above has run). Inside this uncached
   // builder, so a wrapper cache hit neither recomputes nor logs.
   const { routeChecked: clockChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel, checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile } });
+  // Post-visit forecast rain demotion only (24 h after lawn; 2-3 h other outdoor; never hides for prior rain).
+  const rainPlanFor = startSlotRainPlan(clockChecked, { profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db });
   const requestArgs = {
     estimateId, coords, durationMinutes: serviceProfile.durationMinutes, candidateExpectedMinutes,
     prospectiveService: prospectiveServiceFields(serviceProfile),
@@ -3216,7 +3240,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // GATE_BOOKING_MAKE_ROOM: the taken hours this customer could have, measured against this same final pool.
   const makeRoomArgs = {
     ...requestArgs, pool: routeChecked,
-    placement: makeRoomPlacement({ estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, estimateId, lineRanking }),
+    placement: makeRoomPlacement({ estimateZone, coords, serviceMix: serviceProfile.reservationServiceMix, candidateExpectedMinutes, estimateId, lineRanking, reads }),
   };
   // Mode on: the earliest passing make-room hour joins the list below (the free list when none does). Shadow, and
   // capacity mode, keep the background check and never change the list.
@@ -3235,8 +3259,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   if (deferCollapse) countedBookable = collapseStarts(countedBookable);
   // Route-first ordering only on the coords path — the no-coords fallback
   // above has no detour data, so its ordering is unchanged either way.
-  // Post-visit forecast rain demotion only (24 h after lawn; 2-3 h other outdoor; never hides for prior rain).
-  const { rainTierOf } = await slotRainPlan([...funneledBookable, makeRoomSlot], { profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db });
+  const { rainTierOf } = await rainPlanFor([...funneledBookable, makeRoomSlot]);
   const selected = selectCustomerFacingSlots(funneledBookable, TARGET_TOTAL, {
     routeFirst: isEnabled('geoSlotRanking'),
     rainTierOf,

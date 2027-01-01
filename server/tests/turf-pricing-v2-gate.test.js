@@ -19,6 +19,8 @@ const { turfPricingV2Live, lawnV2FeatureFlags } = require('../config/feature-gat
 const { askedServiceLines } = require('../services/call-estimate-service-match');
 const { serviceKeysFromContext } = require('../services/estimate-ai-context');
 const { classifyServiceIntent } = require('../services/sms-service-intent');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const MEASURED = {
   homeSqFt: 2000,
@@ -32,7 +34,7 @@ const MEASURED = {
 
 describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugging 12"-only whole-tray', () => {
   const savedEnv = {};
-  const ENV_KEYS = ['GATE_TURF_PRICING_V2', 'GATE_AREA_ADDONS', 'GATE_ESTIMATOR_NEW_SERVICES_V1', 'VOICE_RELAY_CONTEXT_ENABLED'];
+  const ENV_KEYS = ['GATE_TURF_PRICING_V2', 'GATE_AREA_ADDONS', 'GATE_BED_WEEDS', 'GATE_ESTIMATOR_NEW_SERVICES_V1', 'VOICE_RELAY_CONTEXT_ENABLED'];
 
   beforeEach(() => {
     for (const key of ENV_KEYS) savedEnv[key] = process.env[key];
@@ -389,10 +391,15 @@ describe('GATE_TURF_PRICING_V2 — Fire Ant $129 min, Quoting Unblock, and Plugg
 
     process.env.GATE_TURF_PRICING_V2 = 'true';
 
-    // The add-ons are no longer sold: the staff estimator has none to offer
+    // The bed service is the one add-on sold, and this gate alone cannot price it: none to offer
     const avail = areaAddOnsAvailability();
     expect(avail.enabled).toBe(true);
     expect(avail.items).toEqual([]);
+    process.env.GATE_AREA_ADDONS = 'true';
+    expect(areaAddOnsAvailability().items).toEqual([]);
+    process.env.GATE_BED_WEEDS = 'true';
+    expect(areaAddOnsAvailability().items.map((item) => item.key)).toEqual(['bed_pre_emergent']);
+    delete process.env.GATE_AREA_ADDONS;
 
     // Legacy browser-generated plugging row (name: 'Lawn Plugging Service', no service field) replays under V1 rules
     const browserSaved12 = {

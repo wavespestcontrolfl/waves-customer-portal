@@ -106,8 +106,8 @@ async function isSelfBookingCatalogBookable(conn, { serviceKey, catalogKeys = UN
 }
 // Work off the list since 2026-12-27 books online only from a quote that carries it.
 async function removedServicesAreQuoted(conn, { serviceKey, estimateId }) {
-  const { REMOVED_SERVICES } = require('../pricing-engine/retired-sale-catalog');
-  const removed = splitFunnelKeys(serviceKey).filter((key) => REMOVED_SERVICES[key]);
+  const { quotedBeforeStillBooks } = require('../pricing-engine/retired-sale-catalog');
+  const removed = splitFunnelKeys(serviceKey).filter(quotedBeforeStillBooks);
   if (!removed.length) return true;
   if (!/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(String(estimateId || ''))) return false;
   const quote = await conn('estimates').where({ id: estimateId }).first('id', 'status', 'estimate_data');

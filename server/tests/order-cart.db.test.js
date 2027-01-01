@@ -66,6 +66,19 @@ const SKIP = !process.env.DATABASE_URL;
     expect(lines.Unpriced).toMatchObject({ costCents: null, store: null, url: null, amountText: '7 oz', order: { request: null } });
   });
 
+  // Finding the sale note reads and parses a month of store sale emails, and the cart shows none.
+  test('the cart and the store to stop at are read without the store sale mail', async () => {
+    const asked = [];
+    const note = ({ sql }) => asked.push(sql);
+    mockTrx.on('query', note);
+    try {
+      expect((await buildOrderCart()).lines.length).toBeGreaterThan(0);
+      await counterStoresFor(Object.values(ids));
+    } finally { mockTrx.removeListener('query', note); }
+    expect(asked.some((sql) => /from "vendor_pricing"/.test(sql))).toBe(true);
+    expect(asked.filter((sql) => /from "emails"/.test(sql))).toEqual([]);
+  });
+
   test('names a store to stop at only when it has a counter, never one that ships', async () => {
     expect((await counterStoresFor([ids.Priced, ids.Unpriced])).size).toBe(0);
     await mockTrx('vendors').where({ id: store }).update({ name: 'SiteOne Synthetic' });

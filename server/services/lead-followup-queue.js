@@ -323,6 +323,10 @@ async function leadsWaitingForEstimate(conn) {
         .whereRaw("(e.id = l.estimate_id OR e.estimate_data->>'lead_id' = l.id::text)")
         .whereRaw(NON_DRAFT_ESTIMATE_SQL);
     })
+    // Written from the customer's page, an estimate names the customer and not the lead. One sent before they asked is not the answer.
+    .whereNotExists(function noEstimateSentSince() {
+      this.select(1).from('estimates as sent').whereRaw('sent.customer_id = l.customer_id').whereRaw('sent.sent_at >= l.created_at');
+    })
     .whereNotExists(function noLiveVisit() {
       this.select(1)
         .from('scheduled_services as ss')

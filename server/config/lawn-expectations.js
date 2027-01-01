@@ -104,12 +104,14 @@ const PRODUCT_CLASS_ENTRIES = [
   // Dimension 0.21% 18-0-10 is a pre-emergent AND a slow-release feed (0.73 lb N): it reads both approved
   // rows (greening builds gradually; success is the weeds that never sprout), like a visit with two products.
   ['LESCO Dimension 0.21% 18-0-10 50% PolyPlus OPTI45 MOP Pre-Emergent Plus Fertilizer', FAMILY.PRE_EMERGENT, { alsoFamilies: [FAMILY.GRANULAR_N] }],
-  // LESCO Stonewall 0.37% 18-0-10 (prodiamine, the October spreader step since 2026-11-21) is the same kind of bag: the same two rows.
+  // LESCO Stonewall 0.37% 18-0-10 (prodiamine, the October spreader step since 2026-11-21, and round 2 of the 9-visit plan since 2027-01-01) is the same kind of bag: the same two rows.
   ['LESCO Stonewall 0.37% 18-0-10', FAMILY.PRE_EMERGENT, { alsoFamilies: [FAMILY.GRANULAR_N] }],
 
   // Granular slow-release nitrogen
   ['LESCO 24-0-11', FAMILY.GRANULAR_N],
   ['LESCO 24-0-11 with PolyPlus OPTI', FAMILY.GRANULAR_N],
+  // In its place in the lawn program since 2027-01-01.
+  ['LESCO 24-0-10 75% PolyPlus OPTI45 Spar-TECH 10% Cl MOP Turfgrass Granular Fertilizer 50 lb. Bag', FAMILY.GRANULAR_N],
   // December feeding (v13): slow-release N with potassium; the same expectation line the 24-0-11 gave there.
   ['LESCO 10-0-22 50% PolyPlus OPTI45 50% YaraRega 2% Fe 2% Mg KMAG MOP SOP Turfgrass Granular Fertilizer', FAMILY.GRANULAR_N],
   // April feeding on the 12x plan (v13): a 100% polymer-coated slow-release nitrogen bag; the same expectation line the 24-0-11 gave there.
@@ -184,6 +186,8 @@ const PRODUCT_CLASS_ENTRIES = [
   // Dylox 6.2 G is a curative grub / mole cricket granule: the v13 program uses it only for those pests
   // once seen. Its short residual makes "works ahead of the pests" untrue, so it is locked curative.
   ['Dylox 6.2 G Granular Insecticide', FAMILY.INSECTICIDE, { modeLock: 'curative' }],
+  // Dylox 420 SL, the same active as a spray (lawn v13 chinch bug and large grub spots, owner 2027-01-01): curative only, for the same reason.
+  ['Dylox 420 SL T&O Insecticide', FAMILY.INSECTICIDE, { modeLock: 'curative' }],
   // Acelepryn is a preventive grub/caterpillar product: never curative.
   ['Acelepryn Xtra', FAMILY.INSECTICIDE, { modeLock: 'preventive' }],
   ['Acelepryn Insecticide', FAMILY.INSECTICIDE, { modeLock: 'preventive' }],
@@ -217,7 +221,7 @@ const PRODUCT_CLASS_ENTRIES = [
   ['Tenacity Herbicide', null],
   ['Certainty Turf Herbicide', null],
   ['Blindside Herbicide', null],
-  // Fire ant granule (optional add-on the office prices): no result timing the owner has approved.
+  // Fire ant granule, off the lawn plan since 2027-01-01 (mounds are in the plan, with Crosscheck) and still loggable: no result timing the owner has approved.
   ['Topchoice Granular Insecticide', null],
   // The old fire ant bait left the program 2026-10-09; its catalog row stays loggable, so the entry stays.
   ['Advion Fire Ant Bait', null],

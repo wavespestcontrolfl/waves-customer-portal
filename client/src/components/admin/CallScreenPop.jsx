@@ -51,10 +51,10 @@ function buildSlotUrl(slot, customerId, propertyId = null, { picked, service } =
   if (propertyId) p.set('propertyId', propertyId);
   if (slot.date) p.set('date', slot.date);
   if (slot.window_start) p.set('windowStart', slot.window_start);
-  // With no customer, the time never pins a technician who may not do the service.
-  if (slot.technician_id && customerId) p.set('techId', slot.technician_id);
+  // With no customer, or for a picked service, the time never pins a technician who may not do the job.
+  if (slot.technician_id && customerId && !service) p.set('techId', slot.technician_id);
   setAddress(p, picked);
-  if (service && !customerId) p.set('service', service.name);
+  if (service) { p.set('service', service.name); p.set('servicePicked', '1'); }
   return `/admin/dispatch?${p.toString()}`;
 }
 function buildQuoteUrl(detail, addressText) {
@@ -308,7 +308,9 @@ function CallHead({ activeCall, elapsedSec, callerName, callerType, source, addr
   );
 }
 
-function CustomerTimes({ detail, onBook }) {
+// The card's own times are for a one-hour job. A picked service has its own, once the home has a place on the map.
+function CustomerTimes({ detail, caller, onBook }) {
+  if (caller.service && detail.place) return <CallerTimes caller={caller} onBook={onBook} />;
   const slots = detail.best_slots || [];
   if (slots.length) return <OpenTimes slots={slots} onBook={onBook} />;
   return <Button density="comfortable" className="w-full" onClick={() => onBook({})}>Enter address to see 5 best slots</Button>;
@@ -320,7 +322,9 @@ function CallBody({ detail, caller, onNavigate }) {
   return (
     <>
       <Visits visits={detail.open_visits || []} onNavigate={onNavigate} />
-      {customerId ? <CustomerTimes detail={detail} onBook={onBook} /> : <><CallerAddress caller={caller} /><CallerService caller={caller} /><CallerTimes caller={caller} onBook={onBook} /></>}
+      {!customerId && <CallerAddress caller={caller} />}
+      <CallerService caller={caller} />
+      {customerId ? <CustomerTimes detail={detail} caller={caller} onBook={onBook} /> : <CallerTimes caller={caller} onBook={onBook} />}
       <Questions questions={detail.open_questions || []} />
       <History ctx={detail.previous_context || {}} onNavigate={onNavigate} />
     </>

@@ -635,7 +635,7 @@ async function settleRoundsCatchUp(dbh, svc, entries, held, summary, catchUp) {
 }
 
 // The stored gate northPortBlocked ("not allowed in North Port this month") was written for the step's own month (the ban runs Apr 1 to
-// Sep 30). A rounds visit can read a step of another season (round 2 reads April's Dimension row in Feb and Mar), so the brief leaves
+// Sep 30). A rounds visit can read a step of another season (round 2 reads April's Stonewall row in Feb and Mar), so the brief leaves
 // the key off while the REAL date is outside the ban, as the plan's note does (v13GateNotes). Every other visit: the entries as they are.
 function withoutOffSeasonNorthPortBlock(entries, rounds) {
   if (!rounds || require('./waveguard-plan-engine').northPortNpBanMonth(rounds.realMonth)) return;
@@ -736,10 +736,11 @@ async function buildHeldLawnGuidance(dbh, svc, summary, rounds) {
 
 async function applyLawnGuidanceLimits(svc, serviceDate, shaped) {
   const LimitChecker = require('./application-limits');
+  const lawnReads = new Map();
   for (const entry of shaped) {
     if (!entry.fixed || !entry.productId) continue;
     const limits = await LimitChecker.checkLimits(svc.customer_id, entry.productId, serviceDate, undefined, {
-      propertyId: svc.property_id || null, excludeScheduledServiceId: svc.id, service: svc,
+      propertyId: svc.property_id || null, excludeScheduledServiceId: svc.id, service: svc, lawnReads,
     });
     const violations = [
       ...(limits.blocks || []).map((v) => ({ severity: 'block', type: v.type || null, message: cleanText(v.message || v.description, 200) })),

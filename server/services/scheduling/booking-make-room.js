@@ -96,10 +96,12 @@
  */
 const logger = require('../logger');
 const { addETDays, etDateString } = require('../../utils/datetime-et');
+const { runBoundedPool, effectivePoolConcurrency } = require('../../utils/bounded-pool');
 
 const MIN_SAVING_MIN = 10;
 const DEFAULT_BUDGET_MS = 4000;
 const MAX_DATES = 21;
+const DAY_READERS = 4;
 const MAX_FULL_CHECKS = 6;
 // The sooner pass is log-only, so it may look at more hours than the offer rule's six.
 const MAX_SOONER_CHECKS = 24;
@@ -696,19 +698,15 @@ function datesFor({ dateFrom, dateTo, pool }) {
   return [...dates].sort();
 }
 
-// The days, without this estimate's own hold. Null when a day cannot be read in time: a best free time judged on
+// The days, DAY_READERS at a time, without this estimate's own hold. Null when a day cannot be read in time: a best free time judged on
 // part of the list could read a saving that is not there.
 async function loadDays(conn, env, { dates, holdIds, budget, report }) {
-  const days = new Map();
-  for (const dateStr of dates) {
-    const rows = await budget.race(() => env.loadDayStops(conn, dateStr));
-    if (rows === TIMED_OUT) {
-      report.timedOut = true;
-      return null;
-    }
-    days.set(dateStr, (rows || []).filter((row) => !holdIds.has(String(row.id))));
+  const reads = await runBoundedPool(effectivePoolConcurrency(conn, DAY_READERS), dates.map((dateStr) => () => budget.race(() => env.loadDayStops(conn, dateStr))));
+  if (reads.includes(TIMED_OUT)) {
+    report.timedOut = true;
+    return null;
   }
-  return days;
+  return new Map(dates.map((dateStr, i) => [dateStr, (reads[i] || []).filter((row) => !holdIds.has(String(row.id)))]));
 }
 
 // The free-slot finder's own day and technician rules (find-time loadFindTimeContext): assignable technicians only,

@@ -170,10 +170,10 @@ function resolveStoredPestPricingVersion(estimateData) {
   return storedPestLine.pricingVersion === 'v2' ? 'v2' : 'v1';
 }
 
-const FALLBACK_PER_APP_SERVICES = new Set(['pest_control', 'foam_recurring', 'rodent_bait']);
+const FALLBACK_PER_APP_SERVICES = new Set(['pest_control', 'foam_recurring', 'rodent_bait', 'bed_weed_control']);
 const FALLBACK_RECURRING_ENGINE_KEYS = new Set([
   'pest_control', 'lawn_care', 'tree_shrub', 'mosquito', 'mosquito_misting',
-  'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring',
+  'termite_bait', 'palm_injection', 'rodent_bait', 'foam_recurring', 'bed_weed_control',
   'commercial_lawn', 'commercial_tree_shrub', 'commercial_pest',
   'commercial_mosquito', 'commercial_termite_bait', 'commercial_rodent_bait',
   'termite_bond', 'termite_station_rental',

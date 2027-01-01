@@ -19,7 +19,7 @@ const ANNUAL_PREPAY_DISCOUNT_PCT = (() => {
 // ── Global Constants ──────────────────────────────────────────
 const GLOBAL = {
   LABOR_RATE: 35.00,          // $/hr loaded (wages + benefits + WC + vehicle + insurance)
-  DRIVE_TIME: 20,             // minutes per visit (customer-facing pricing basis; unchanged)
+  DRIVE_TIME: 12,             // minutes per visit in prices, the same as the margins (owner 2027-01-01)
   REPORTING_DRIVE_MINUTES: 12, // minutes per visit for report-only margin models (owner 2026-12-02)
   ADMIN_ANNUAL: 51,           // $/service/yr (billing, scheduling, CRM)
   MARGIN_FLOOR: 0.35,         // 35% minimum contribution margin. TODO(v4.4): document rationale for 35% threshold (vs 30%/40%) — the single most load-bearing policy value in the engine.
@@ -1498,10 +1498,10 @@ const RODENT = {
   //           rounded UP to the next price ending in 9
   //
   //   reachable  45 min on site, $12 material
-  //     (45 + 20 drive) x $35/h / 60 = $37.92 + $12 + $8 admin = $57.92 / 0.40 -> floor $149; price $199
+  //     (45 + 12 drive) x $35/h / 60 = $33.25 + $12 + $8 admin = $53.25 / 0.40 -> floor $139; price $199
   //   attic      90 min on site, $15 material
-  //     (90 + 20 drive) x $35/h / 60 = $64.17 + $15 + $8 admin = $87.17 / 0.40 -> floor $219; price $299
-  //   (drive = GLOBAL.DRIVE_TIME 20 min; labor = GLOBAL.LABOR_RATE $35/h; admin = AREA_ADDONS.adminPerJob $8.)
+  //     (90 + 12 drive) x $35/h / 60 = $59.50 + $15 + $8 admin = $82.50 / 0.40 -> floor $209; price $299
+  //   (drive = GLOBAL.DRIVE_TIME 12 min; labor = GLOBAL.LABOR_RATE $35/h; admin = AREA_ADDONS.adminPerJob $8.)
   //
   // `alone` is the tier's one price: the key predates the one-price rule, and the stored row
   // keeps it. in_wall is not priced (a custom quote: it needs an opening cut, which is a
@@ -1762,22 +1762,25 @@ const AREA_ADDONS = {
   targetMargin: 0.60,
   adminPerJob: 8,             // booking + invoicing of ONE job (the whole add-on group), charged once
   items: {
-    // Snapshot 2.5TG at 3.45 lb/1,000 ($2.99/lb). Label: 600 lb/acre = 13.8 lb per
-    // 1,000 sq ft in 12 months, at least 60 days apart (owner ruling 2026-10-08). It goes down at 3.4 lb (owner
-    // 2026-12-28, "same price"), so the material cost below stays as priced.
+    // Stonewall 0.43% 0-0-8 at 4 lb/1,000 (174 lb/acre, $24.39 a 50 lb bag), two rounds a year (owner 2027-01-01).
     bed_pre_emergent: {
-      name: 'Bed Pre-Emergent Weed Control',
+      name: 'One-Time Bed Weed Control',
       serviceKey: 'area_addon_bed_pre_emergent',
       category: 'lawn_care',
       areaLabel: 'bed',
-      materialPer1000: 10.32,
+      materialPer1000: 1.96,
+      // The owner's own prices, one per tier (2027-01-01), in place of cost / (1 - targetMargin). The costs still report the margin.
+      ownVisitPrices: [149, 179, 219],
+      addedPrices: [99, 129, 169],
+      // The plan's price a visit, by the same sizes (bed-weed-plan.js).
+      planPrices: [79, 89, 119],
       setupMin: 6,
       minPer1000: 8,
       tiers: [1000, 2000, 3500],
-      // 4 x 3.4 lb = 13.6 lb, under the label's 600 lb/acre (13.77 lb per 1,000 sq ft) in 12 months, program applications counted.
-      maxPerYear: 4,
-      minDaysApart: 60,
-      limitProduct: 'Snapshot 2.5TG',
+      // 2 x 4 lb = 8 lb, under the label's 349 lb/acre (8.01 lb per 1,000 sq ft) a year.
+      maxPerYear: 2,
+      minDaysApart: 112,
+      limitProduct: 'LESCO Stonewall 0.43% 0-0-8 AM 2.72% S 2% Cl SOP Pre-Emergent Mini Granular Herbicide Plus Fertilizer',
     },
     // Arena 50 WDG at 6.2 g (0.2203 oz) per 1,000 (9.6 oz/acre, $7.42/oz), once a year (owner 2026-12-26): a second one
     // would pass the label's 12.8 oz/acre a year. St. Augustine only. Area is the TREATED area (damage plus the green
@@ -1857,8 +1860,11 @@ const AREA_ADDONS = {
   },
 };
 
+// Bed Weed Control, the plan (owner 2027-01-01): 6 visits a year, never under $79 a visit after discounts.
+const BED_WEED_PLAN = { visitsPerYear: 6, minimumPerVisit: 79 };
+
 // The in-code defaults of the DB-editable knobs (pricing_config key `area_addon_pricing`): the group's target margin and
-// admin charge, and per add-on the material cost, setup minutes, minutes per 1,000 sq ft and the area tiers. Frozen at load
+// admin charge, and per add-on the material cost, setup minutes, minutes per 1,000 sq ft, the area tiers and any set prices. Frozen at load
 // from the table above and NEVER mutated: db-bridge rebases AREA_ADDONS onto it on every sync (a row that is deleted or
 // malformed leaves the code defaults), and a stored estimate without a stamp replays it. The label-bound fields (maxPerYear,
 // minDaysApart, requiresGrassTrack, limitProduct, serviceKey, name, category, areaLabel) are NOT here and no row can edit them.
@@ -1870,6 +1876,7 @@ const AREA_ADDON_PRICING_DEFAULTS = Object.freeze({
     setupMin: cfg.setupMin,
     minPer1000: cfg.minPer1000,
     tiers: cfg.tiers ? Object.freeze([...cfg.tiers]) : null,
+    ...(cfg.ownVisitPrices ? { ownVisitPrices: Object.freeze([...cfg.ownVisitPrices]), addedPrices: Object.freeze([...cfg.addedPrices]), planPrices: Object.freeze([...cfg.planPrices]) } : {}),
   })]))),
 });
 
@@ -2550,7 +2557,7 @@ const BED_BUG = {
   service: 'bed_bug',
 
   laborRate: 35,
-  driveMinutes: 20,
+  driveMinutes: 12,
 
   recurringDiscountEligible: false,
   maxRecurringDiscountPct: 0,
@@ -2848,6 +2855,7 @@ const WAVEGUARD = {
     termite_bait: true,
     rodent_guarantee: true,     // Gated annual re-entry warranty ($199/$249/$299 by tier): fixed per-tier price, excluded from the recurring-customer one-time perk
     palm_injection: true,       // $10/palm/yr Gold+ flat credit
+    bed_weed_control: true,     // The tier % is already in its price (bed-weed-plan.js), so nothing takes it again
     bed_bug: true,              // Bed bug services are not eligible for recurring-customer discounts
     bed_bug_chemical: true,     // Legacy key; excluded with no flat credit
     bed_bug_heat: true,         // Legacy key; excluded with no flat credit
@@ -2973,7 +2981,8 @@ module.exports = {
   GRASS_TYPE_ALIASES, LAWN_ONE_LANE, LAWN_BRACKETS, SHADE_N_RATE, SHADE_RULES,
   TREE_SHRUB, COMMERCIAL_LAWN, COMMERCIAL_TREE_SHRUB, COMMERCIAL_PEST,
   COMMERCIAL_MOSQUITO, COMMERCIAL_TERMITE_BAIT, COMMERCIAL_RODENT_BAIT, PALM, MOSQUITO, MOSQUITO_MISTING, MOSQUITO_MISTING_CONVERSION_READY, mosquitoMistingPricingDefaults, TERMITE, RODENT,
-  ONE_TIME, AREA_ADDONS, areaAddOnConfig, isAreaAddOnCatalogKey, areaAddOnPricingDefaults, SPECIALTY, BED_BUG, POWDERPOST_BEETLE, WAVEGUARD, ACH_DISCOUNT,
+  ONE_TIME, AREA_ADDONS,
+  BED_WEED_PLAN, areaAddOnConfig, isAreaAddOnCatalogKey, areaAddOnPricingDefaults, SPECIALTY, BED_BUG, POWDERPOST_BEETLE, WAVEGUARD, ACH_DISCOUNT,
   DEPOSIT, CARD_HOLD, INSPECTION_CREDIT,
   PROCESSING_ADJUSTMENT,
   ANNUAL_PREPAY_DISCOUNT_PCT,

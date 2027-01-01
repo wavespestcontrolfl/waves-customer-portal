@@ -3932,7 +3932,7 @@ router.get('/:serviceId/default-products', async (req, res, next) => {
   } catch (err) { next(err); }
 });
 
-// GET and PUT /:serviceId/late-products — the products on a finished pest or lawn visit, and adding, correcting or taking one off
+// GET and PUT /:serviceId/late-products — the products on a finished pest, bee and wasp or lawn visit, and adding, correcting or taking one off
 // (owner 2026-12-30). The office, and the visit's own technician: router.param, then again on the locked row. Nothing reaches the customer.
 const lateProductsRoute = (handler) => async (req, res, next) => {
   try {
@@ -4182,16 +4182,28 @@ function stripCatalogOwnerPricing(row) {
   return out;
 }
 
-// GET /api/admin/dispatch/products/catalog
+// What the visit and project forms read of a product (products-catalog-form-fields.test.js follows their code). The label texts, prices and
+// review columns are two thirds of a row and no form shows them: a technician on a weak signal should not wait for them.
+const FORM_CATALOG_FIELDS = [
+  'id', 'name', 'display_name', 'category', 'subcategory', 'active', 'active_ingredient', 'product_type', 'formulation', 'epa_reg_number',
+  'moa_group', 'irac_group', 'frac_group', 'hrac_group', 'hrac_group_secondary', 'analysis_n', 'analysis_p',
+  'default_rate', 'default_unit', 'rate_unit', 'default_rate_per_1000', 'max_label_rate_per_1000', 'application_method',
+  'use_site_rates', 'target_pests', 'service_lines', 'inventory_on_hand', 'inventory_unit', 'low_stock_threshold', 'unit_weight_oz',
+];
+
+const withLawnFacts = (product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) });
+
+// GET /api/admin/dispatch/products/catalog (?fields=form: only FORM_CATALOG_FIELDS of each product; else the whole row)
 router.get('/products/catalog', async (req, res, next) => {
   try {
     const products = await db('products_catalog')
       .where({ active: true, tech_selectable: true })
       .orderBy('category')
-      .orderBy('name');
+      .orderBy('name')
+      .select(req.query.fields === 'form' ? FORM_CATALOG_FIELDS : '*');
     const isAdminRequest = req.techRole === 'admin';
     const shown = isAdminRequest ? products : (await closeoutStock(req, { products })).products.map(stripCatalogOwnerPricing);
-    res.json({ products: shown.map((product) => ({ ...product, dial_rates: dialRatesFor(product.name), spot_water: spotWater(product.name), treats: lawnTargets(product) })) });
+    res.json({ products: shown.map(withLawnFacts) });
   } catch (err) { next(err); }
 });
 
@@ -4271,16 +4283,22 @@ router.get('/:serviceId/customer-messages', async (req, res, next) => {
   } catch (err) { return next(err); }
 });
 
+// What ?include= adds to the pest sheet's context: the picker's most-used list, and at a stop with a lawn visit also what its lawn
+// page reads of a product, so one sheet reads the products once.
+const CONTEXT_INCLUDES = {
+  common_products: { includeCommonProducts: true },
+  'common_products,lawn_products': { includeCommonProducts: true, productColumns: FORM_CATALOG_FIELDS, shown: withLawnFacts },
+};
+
 // GET /:serviceId/pest-recap/context — service info + timeline + product catalog.
-// ?include=common_products adds the Fast Complete picker's most-used list.
 router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
   try {
     if (!(await assertRecapOwnership(req, res))) return;
+    const { shown, ...include } = { shown: (product) => product, ...CONTEXT_INCLUDES[req.query.include] };
     // The stock is read here, never after the ownership check that lets the customer's messages through.
-    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, {
-      includeCommonProducts: req.query.include === 'common_products',
-    }));
+    const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, include));
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
+    ctx.products = ctx.products.map(shown);
     const gates = require('../config/feature-gates');
     // GATE_ONE_TAP_REPORT: the pest report sheet runs the one-tap flow. The key exists only while the gate is live, and
     // only for a visit of a recurring series or a re-service (the pest re-service, or a free callback booked under a
@@ -4288,13 +4306,13 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     // /complete takes a pest visit's stock below zero instead of refusing (the same rule), so the sheet lets a
     // 0-in-stock product through. The key exists only on a pest visit.
     const stockAdvisory = isPestStockAdvisoryCompletion({ service_type: ctx.service?.serviceType });
-    // Taurus SC's yearly label limit at this home (from the compliance ledger): whether another 0.03% application fits, so the house mix can leave it out.
-    // Unknown (no key) leaves Taurus off the house mix; the count never blocks the sheet.
-    const taurusYearly = await require('../services/taurus-yearly-count').taurusYearlyCount({
-      id: ctx.service?.id, customer_id: ctx.service?.customerId, property_id: ctx.service?.propertyId,
-      scheduled_date: ctx.service?.scheduledDate,
-    });
-    const [topchoice, handoff, treatmentAddons, undoSend] = await Promise.all([
+    const [taurusYearly, topchoice, handoff, treatmentAddons, undoSend] = await Promise.all([
+      // Taurus SC's yearly label limit at this home (from the compliance ledger): whether another 0.03% application fits, so the house mix can leave it out.
+      // Unknown (no key) leaves Taurus off the house mix; the count never blocks the sheet.
+      require('../services/taurus-yearly-count').taurusYearlyCount({
+        id: ctx.service?.id, customer_id: ctx.service?.customerId, property_id: ctx.service?.propertyId,
+        scheduled_date: ctx.service?.scheduledDate,
+      }),
       require('../services/topchoice-yearly-count').autofillContextFields(ctx),
       require('../services/closeout-handoff').handoffContextField(db, ctx, null, { includeRecentComms: true, techRole: req.techRole }),
       require('../services/closeout-handoff').treatmentAddonsContextField(db, req.params.serviceId),

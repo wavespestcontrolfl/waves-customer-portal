@@ -2,6 +2,8 @@
 // line is planned at 0.735 fl oz per 1,000 sq ft when the lawn has a chinch area mapped (active, or cleared within 365 days), and the
 // one raised rate reaches the plan item, the completion defaults, the yearly-limit read and the note the technician sees. Synthetic
 // data only. Skips without DATABASE_URL.
+// The May Tetrino line left the live recipe (owner 2027-01-01); its code is still tested here.
+jest.mock('../config/lawn-protocol-v13.json', () => require('./helpers/lawn-v13-with-tetrino'));
 const { createLawnHistoryDb, fixture } = require('./helpers/lawn-history-db');
 const { buildPlanForService } = require('../services/waveguard-plan-engine');
 const { LAWN_V13_VERSION } = require('../services/lawn-program');

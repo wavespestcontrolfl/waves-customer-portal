@@ -76,9 +76,9 @@ describe("the card's table", () => {
     }
   });
 
-  it("names the flagged count when stations are known, the registry hold first, loading before all", () => {
-    expect(stationSummary({ ...ctx, readStatus: "ok", flagged: 2 })).toBe("4 stations, 2 flagged, the rest OK");
-    expect(stationSummary({ ...ctx, readStatus: "hand", flagged: 1 })).toBe("4 stations, checked by hand, 1 flagged, the rest OK");
+  it("never says all OK with one marked; the registry hold first, loading before all", () => {
+    expect(stationSummary({ ...ctx, readStatus: "ok", flagged: 2 })).toBe("4 stations");
+    expect(stationSummary({ ...ctx, readStatus: "hand", flagged: 1 })).toBe("4 stations, checked by hand");
     expect(stationSummary({ ...ctx, readStatus: "ok", hold: "No stations are on record. Use the Full form." })).toMatch(/Full form/);
     expect(stationSummary({ ...ctx, readStatus: "ok", registryState: "loading", hold: "x" })).toBe("Loading the stations…");
   });

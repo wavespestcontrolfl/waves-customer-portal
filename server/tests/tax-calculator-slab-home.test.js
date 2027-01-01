@@ -13,7 +13,7 @@ const MANATEE_ZIP = require('../config/county-zips').MANATEE_ZIPS[0];
 
 const TAXABILITY = [
   { service_key: 'pest_recurring', service_label: 'Recurring Pest Control', is_taxable: true, residential_taxable: false, fl_statute_ref: 'FL §212.05(1)(i)1' },
-  { service_key: 'area_addon_bed_pre_emergent', service_label: 'Bed Pre-Emergent Weed Control', is_taxable: true, residential_taxable: false, fl_statute_ref: 'FL §212.05(1)(i)1' },
+  { service_key: 'area_addon_bed_pre_emergent', service_label: 'One-Time Bed Weed Control', is_taxable: true, residential_taxable: false, fl_statute_ref: 'FL §212.05(1)(i)1' },
 ];
 
 // A knex stand-in: every builder method chains, a callback runs with the
@@ -101,7 +101,7 @@ describe('isHomeSlabPretreat', () => {
     ['pre treat slab', true],
     ['Commercial Slab Pre-Treat Termite Service', false],
     ['Nonresidential Pre-Slab Termidor', false],
-    ['Bed Pre-Emergent Weed Control', false],
+    ['One-Time Bed Weed Control', false],
     ['Termite Trenching', false],
     ['Pretreat', false],
     ['nonresidential_pest_control', false],

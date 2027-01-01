@@ -137,6 +137,83 @@ postgres('cancelling linked jobs together', () => {
     expect(mockTexts[0].body).toContain('your Lawn Care with Waves');
   });
 
+  // Ask Waves (services/intelligence-bar/linked-visits-tools.js): the same cancel from a card, inside the bar's own money limits.
+  test('from Ask Waves: a card for both, one text, and a job with a fee due or a bill refuses both', async () => {
+    const { executeLinkedVisitsTool, cardLines } = require('../services/intelligence-bar/linked-visits-tools');
+    const held = ['GATE_IB_CANCEL_APPOINTMENT'].map((name) => [name, process.env[name]]);
+    const run = (over) => executeLinkedVisitsTool('change_linked_visits', { appointment_id: lawn.id, action: 'cancel', ...over }, { isAdmin: true, technicianId: lawn.technician_id });
+    try {
+      expect(await run()).toMatchObject({ code: 'cancel_gate_off' });
+      for (const [name] of held) process.env[name] = 'true';
+      await feeCard(pest, 49);
+      expect(await run()).toMatchObject({ code: 'cancel_on_schedule', error: expect.stringMatching(/^Pest Control has a bill/) });
+      await trx('appointment_card_requests').where({ scheduled_service_id: pest.id }).del();
+      // A bill made between the tap's own look (one ask per job) and the locks.
+      const reminders = require('../services/appointment-reminders');
+      const key = reminders.cancellationRecipientKey.bind(reminders);
+      const early = await run();
+      let asked = 0;
+      const spy = jest.spyOn(reminders, 'cancellationRecipientKey').mockImplementation(async (...a) => {
+        asked += 1;
+        if (asked === 3) await trx('invoices').insert({ customer_id: customerId, scheduled_service_id: pest.id, invoice_number: `T-${pest.id.slice(0, 8)}`, token: pest.id, status: 'sent', subtotal: 50, total: 50, line_items: '[]' });
+        return key(...a);
+      });
+      expect(await run({ confirmed: true, _verified_linked_version: early._version })).toMatchObject({ preview_changed: true });
+      spy.mockRestore();
+      expect(await run()).toMatchObject({ code: 'cancel_on_schedule' });
+      expect([await statuses(lawn, pest), mockTexts]).toEqual([['confirmed', 'confirmed'], []]);
+      await trx('invoices').where({ scheduled_service_id: pest.id }).del();
+      const card = await run();
+      expect(cardLines(card).map((line) => line.text)).toEqual(expect.arrayContaining([expect.stringMatching(/^Cancels Lawn Care /), expect.stringMatching(/^Cancels Pest Control /), expect.stringMatching(/^One message tells/)]));
+      expect(await statuses(lawn, pest)).toEqual(['confirmed', 'confirmed']);
+      expect(await run({ confirmed: true, _verified_linked_version: card._version })).toMatchObject({ success: true });
+      expect(await statuses(lawn, pest)).toEqual(['cancelled', 'cancelled']);
+      expect(mockTexts).toHaveLength(1);
+      expect(charged()).toEqual([]);
+    } finally {
+      for (const [name, value] of held) if (value === undefined) delete process.env[name]; else process.env[name] = value;
+    }
+  });
+
+  test('from Ask Waves: a text that did not go out is never to be sent again by hand unchecked', async () => {
+    const { executeLinkedVisitsTool } = require('../services/intelligence-bar/linked-visits-tools');
+    const names = ['GATE_IB_CANCEL_APPOINTMENT'];
+    const held = names.map((name) => process.env[name]);
+    const run = (over) => executeLinkedVisitsTool('change_linked_visits', { appointment_id: lawn.id, action: 'cancel', ...over }, { isAdmin: true, technicianId: lawn.technician_id });
+    try {
+      for (const name of names) process.env[name] = 'true';
+      mockDelivery = () => ({ sent: false, code: 'PROVIDER_FAILURE' });
+      const { _version } = await run();
+      expect((await run({ confirmed: true, _verified_linked_version: _version })).warning).toMatch(/may not have gone out .*Check the customer's messages/);
+    } finally {
+      names.forEach((name, i) => { if (held[i] === undefined) delete process.env[name]; else process.env[name] = held[i]; });
+    }
+  });
+
+  test('from Ask Waves: the card says when the technician may be told', async () => {
+    const { executeLinkedVisitsTool, cardLines } = require('../services/intelligence-bar/linked-visits-tools');
+    const names = ['GATE_IB_CANCEL_APPOINTMENT', 'GATE_TECH_VISIT_NOTIFICATIONS'];
+    const held = names.map((name) => process.env[name]);
+    const told = async () => cardLines(await executeLinkedVisitsTool('change_linked_visits', { appointment_id: lawn.id, action: 'cancel' }, { isAdmin: true })).some((line) => /technician may be told/.test(line.text));
+    try {
+      process.env.GATE_IB_CANCEL_APPOINTMENT = 'true'; delete process.env.GATE_TECH_VISIT_NOTIFICATIONS;
+      expect(await told()).toBe(false);
+      process.env.GATE_TECH_VISIT_NOTIFICATIONS = 'true';
+      expect(await told()).toBe(true);
+    } finally {
+      names.forEach((name, i) => { if (held[i] === undefined) delete process.env[name]; else process.env[name] = held[i]; });
+    }
+  });
+
+  test('from Ask Waves: canceling only the visit a linked follow-up hangs on is refused, as it would take that one too', async () => {
+    const { questionFor } = require('../services/intelligence-bar/linked-visits-tools');
+    const about = () => questionFor({ name: 'cancel_appointment', input: { appointment_id: lawn.id, only_this_one: true } }, { technicianId: lawn.technician_id });
+    expect((await about()).linked.card.linked_stays).toEqual([expect.stringMatching(/^The linked Pest Control .* is not canceled$/)]);
+    const { PACKAGE_FOLLOWUP_SOURCE_ACTION } = require('../services/call-booking-catalog');
+    await trx('scheduled_services').where({ id: pest.id }).update({ parent_service_id: lawn.id, source_action: PACKAGE_FOLLOWUP_SOURCE_ACTION });
+    expect((await about()).ask).toMatchObject({ code: 'cancel_on_schedule' });
+  });
+
   test('no text when none was asked for', async () => {
     expect((await cancelBoth({ notifyCustomer: false })).status).toBe(200);
     expect([await statuses(lawn, pest), mockTexts]).toEqual([['cancelled', 'cancelled'], []]);

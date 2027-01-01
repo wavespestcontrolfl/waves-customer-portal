@@ -19,7 +19,7 @@ const HIGH_OZ = 1.6;
 const PICTURES = {
   tank: '110 gallon spray tank', pump: 'Udor Kappa 18 12 hp', gun: 'LESCO MAG1 original spray gun', backpack: 'FlowZone Typhoon 2.5', gloves: 'flocked nitrile gloves',
   glasses: 'safety goggles', tape: 'Stanley PowerLock 25 ft tape measure', sticker: 'termite protection notice sticker', spade: 'Kobalt trenching spade',
-  flags: 'Zozen orange marking flags', ears: 'eye-and-ear-protection',
+  flags: 'Zozen orange marking flags', ears: 'eye-and-ear-protection', patch: 'Drylok Fast Plug hydraulic cement', pan: 'Marshalltown QLT 12 in mud pan', knife: 'ALLWAY 3 in plastic putty knife', respirator: '3M half-face respirator with pink/yellow cartridges',
   // Not bought yet: on the Buy list, picked on reviews, parts and price (owner 2026-12-30).
   kit: 'B&G VersaGun termite tool kit #435', hammer: 'Milwaukee M18 1 in SDS-Plus rotary hammer, D-handle (2613-20)', bit: 'Bosch SDS-Plus masonry bit, 9/16 x 12 in', plugs: 'Super Plugs 9/16 in (250 count)',
 };
