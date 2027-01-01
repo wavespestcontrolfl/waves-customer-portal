@@ -227,7 +227,7 @@ const addonCardHints = async (db, serviceId, protocols) => hintsOf(await addonCa
 
 // A line's meta, marked sharedRate when a booked add-on's card lists one of its products (that card may mix it at another rate)
 // or the add-ons are unknown: completionRateFields then starts its rate blank. A line with no label rate passes through.
-// A card marks its own line sharedRate when it mixes the product at two strengths (the ant card's Crosscheck, by mound size).
+// A card marks its own line noOneRate when it mixes the product at two strengths (the ant card's Crosscheck, by mound size).
 function labelRateFor(meta, hints) {
   if (!meta?.labelRatePerGallon && !meta?.tankRatePerGallon) return meta;
   const shared = !hints || (meta.catalogProductHints || []).some((hint) => hints.has(String(hint).toLowerCase()));
