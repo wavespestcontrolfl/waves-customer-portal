@@ -155,13 +155,13 @@ async function planHasBedBarrier(db, scheduled) {
   return !!visit;
 }
 
-/** What is due today, what is held and why, and the keys that are not in this customer's plan at all. */
+/** What is due today, and what is held and why. */
 async function filterTreeShrubDefaults({ db, scheduled, entries: listed, zone = inferTreeShrubOrdinanceZone(scheduled) }) {
-  const offPlan = await planHasBedBarrier(db, scheduled) ? [] : ['snapshot'];
-  const entries = listed.filter(entry => !offPlan.includes(entry.treeShrubKey));
+  const barrier = await planHasBedBarrier(db, scheduled);
+  const entries = listed.filter(entry => barrier || entry.treeShrubKey !== 'snapshot');
   const normalized = await loadTreeShrubApplicationHistory({ db, scheduled });
   if (hasUnidentifiedApplication(normalized, scheduled)) {
-    return { entries: [], holds: entries.map(entry => ({ name: entry.name, reason: UNIDENTIFIED_PRODUCT_REASON })), offPlan };
+    return { entries: [], holds: entries.map(entry => ({ name: entry.name, reason: UNIDENTIFIED_PRODUCT_REASON })) };
   }
   const allowed = [], holds = [];
   for (const entry of entries) {
@@ -170,10 +170,10 @@ async function filterTreeShrubDefaults({ db, scheduled, entries: listed, zone = 
     if (reason) holds.push({ name: entry.name, reason });
     else allowed.push(entry);
   }
-  return { entries: allowed, holds, offPlan };
+  return { entries: allowed, holds };
 }
 
 module.exports = {
-  SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason, filterTreeShrubDefaults, palmFeedingTooSoon, PALM_SPACING_LOOKBACK_DAYS,
+  SNAPSHOT_PROGRAM_LB_PER_1000, treeShrubDueReason, filterTreeShrubDefaults, planHasBedBarrier, palmFeedingTooSoon, PALM_SPACING_LOOKBACK_DAYS,
   loadTreeShrubApplicationHistory, hasUnidentifiedApplication, UNIDENTIFIED_PRODUCT_REASON, ORNAMENTAL_13_0_13,
 };

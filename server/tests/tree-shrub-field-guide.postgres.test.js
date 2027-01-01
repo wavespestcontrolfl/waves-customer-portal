@@ -70,6 +70,20 @@ suite('T&S equipment and protocol defaults on PostgreSQL', () => {
     await trx('scheduled_services').insert({ customer_id: later.customerId, service_type: 'Bi-Monthly Tree & Shrub Care Service', scheduled_date: '2027-01-26', status: 'completed', created_at: '2026-11-20' });
     expect(await keys(later)).toEqual(['snapshot', 'f8012']);
   }));
+  test('a visit with no matched property follows its plan on the card and the Job tab', () => rollback(async trx => {
+    const { withTreeShrubCard } = require('../services/tree-shrub-card');
+    const jobCard = require('../services/job-card');
+    const at = async (bookedAt) => {
+      const { serviceId, propertyId } = await fixture(trx, '01', bookedAt);
+      await trx('scheduled_services').where({ id: serviceId }).update({ property_id: null });
+      await trx('customer_properties').where({ id: propertyId }).update({ active: false });
+      const { treeShrub } = await withTreeShrubCard({ available: true, service: { programKey: 'tree_shrub', month: 'Jan' } }, trx, serviceId);
+      const { products, protocol } = await jobCard.buildJobCard(serviceId, { dbh: trx, includePricing: false, deps: { recordSprayRainShadow: async () => {} } });
+      return [treeShrub.home, treeShrub.spread.some(({ key }) => key === 'snapshot'), products.some(({ name }) => /^Snapshot/.test(name)), /snapshot/i.test(JSON.stringify([protocol.procedure.steps, protocol.procedure.fieldGuide.mixRates, protocol.procedure.fieldGuide.products]))];
+    };
+    expect(await at('2027-01-02T04:59:00Z')).toEqual([null, true, true, true]);
+    expect(await at('2027-01-02T05:00:00Z')).toEqual([null, false, false, false]);
+  }));
   test('the card of a new plan leaves the barrier out even when the catalog has no row for it', () => rollback(async trx => {
     const { withTreeShrubCard } = require('../services/tree-shrub-card');
     const spread = async (f) => (await withTreeShrubCard({ available: true, service: { programKey: 'tree_shrub', month: 'Jan' } }, trx, f.serviceId)).treeShrub.spread.map(({ key }) => key);

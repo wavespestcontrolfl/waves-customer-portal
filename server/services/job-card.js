@@ -30,6 +30,7 @@ const {
 } = require('../config/lawn-fungicide-equivalents');
 const RESCHEDULE_RULES = require('../config/reschedule-rules');
 const { treeShrubFieldGuide } = require('./tree-shrub-field-guide');
+const { planHasBedBarrier } = require('./tree-shrub-completion-defaults');
 const { asInstruction } = require('../config/protocol-step-instructions');
 const { resolveCatalogProductForName } = require('./completion-product-defaults');
 const { reviewedWeather, checkReviewedWeatherSources } = require('./product-label-weather');
@@ -1980,7 +1981,24 @@ const noProductNote = (addOnKey, lines) => (addOnKey && !lines.length && governe
  * has no per-appointment plan of its own (the plan engine keys on the
  * appointment's service type), so it is reported, never dosed.
  */
-async function resolveVisitLines({ facts, protocols, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
+// A new tree & shrub plan has no weed barrier (owner 2027-01-01), so its months are read without one: steps, amounts and products.
+// Not read: the barrier stays, and its own step says whose it is.
+const monthWithoutBarrier = (visit) => ({
+  ...visit,
+  primary: String(visit.primary || '').split('\n').filter((line) => !/^snapshot\b/i.test(line)).join('\n'),
+  ...(visit.fieldGuide && { fieldGuide: { ...visit.fieldGuide, routine: visit.fieldGuide.routine.filter(({ key }) => key !== 'snapshot') } }),
+});
+async function protocolsInPlan(protocols, facts, dbh) {
+  if (facts.serviceLine !== 'tree_shrub' || !protocols?.tree_shrub) return protocols;
+  const barrier = await planHasBedBarrier(dbh, { customer_id: facts.customerId }).catch((err) => {
+    logger.warn(`[job-card] weed barrier plan not read for ${facts.serviceId}: ${err?.code || err?.name || 'Error'}`);
+    return true;
+  });
+  return barrier ? protocols : { ...protocols, tree_shrub: { ...protocols.tree_shrub, visits: protocols.tree_shrub.visits.map(monthWithoutBarrier) } };
+}
+
+async function resolveVisitLines({ facts, protocols: everyPlan, catalog, dbh = db, deps = {}, now = new Date(), selectedConditionalProductIds = [] }) {
+  const protocols = await protocolsInPlan(everyPlan, facts, dbh);
   const primary = treatmentLines(facts.oneTimeLawn, await resolveVisitProducts({ facts, protocols, catalog, dbh, deps, now, selectedConditionalProductIds }));
   const ownKey = ownAddOnKey(facts);
   const lines = primary.lines.map((line) => ownVisitLine(line, ownKey, facts.areaAddOnScope));

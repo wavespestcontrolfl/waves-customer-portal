@@ -8,6 +8,7 @@ const { productThumb } = require('./product-thumbs');
 const { documentLink } = require('./protocol-product-documents');
 const { dosePlanForCard, BED_CUPS } = require('./tree-shrub-dose-plan');
 const { dueKeyFor } = require('./tree-shrub-fast-context');
+const { planHasBedBarrier } = require('./tree-shrub-completion-defaults');
 const { approvedStaffEntry, staffEntry } = require('./species-staff-entry');
 const { EQUIPMENT_STEPS } = require('../config/equipment-steps');
 const reference = require('../config/tree-shrub-field-guide.json');
@@ -128,13 +129,13 @@ async function catalogRows(conn) {
   }
 }
 
-// How many times a year the customer is on, and the day of the next tree & shrub visit.
+// Whether the plan has the weed barrier, how many times a year the customer is on, and the day of the next tree & shrub visit.
 async function visitFacts(conn, visitId) {
   try {
     const visit = await conn('scheduled_services').where({ id: visitId }).first('customer_id', 'property_id', 'service_id', 'scheduled_date', 'recurring_pattern');
     const next = await conn('scheduled_services').where({ customer_id: visit.customer_id, service_id: visit.service_id, property_id: visit.property_id })
       .where('scheduled_date', '>', visit.scheduled_date).whereIn('status', ['pending', 'confirmed']).orderBy('scheduled_date').first(conn.raw('scheduled_date::text as day'));
-    return { perYear: PLAN[visit.recurring_pattern] || null, nextDay: next?.day || null };
+    return { barrier: await planHasBedBarrier(conn, visit), perYear: PLAN[visit.recurring_pattern] || null, nextDay: next?.day || null };
   } catch (err) {
     logger.warn(`[tree-shrub-card] visit ${visitId} not read: ${err.message}`);
     return {};
@@ -146,7 +147,8 @@ async function treeShrubCard(conn, step, visitId) {
   const keys = [...step.fieldGuide.routine, ...step.fieldGuide.conditional].map(({ key }) => key);
   const rows = catalog.filter((row) => keys.includes(dueKeyFor(row)));
   const { treeShrubPlan: plan = null } = visitId ? await dosePlanForCard({ serviceId: visitId, serviceLine: 'tree_shrub' }, rows, conn) : {};
-  const spreadKeys = step.fieldGuide.routine.map(({ key }) => key).filter((key) => SPREAD[key] && !plan?.offPlan?.includes(key));
+  const { barrier = true, ...facts } = visitId ? await visitFacts(conn, visitId) : {};
+  const spreadKeys = step.fieldGuide.routine.map(({ key }) => key).filter((key) => SPREAD[key] && (barrier || key !== 'snapshot'));
   const labels = new Map(catalog.filter((row) => row.epa_reg_number && row.label_url).map((row) => [row.epa_reg_number, documentLink(row.label_url)]));
   const doseOf = (key) => {
     const row = rows.find((each) => dueKeyFor(each) === key);
@@ -160,7 +162,7 @@ async function treeShrubCard(conn, step, visitId) {
     // What "This step is wrong" can name (sop-step-reports.js).
     parts: ['Bring', 'Check', ...spreadKeys.map((key) => `Spread: ${named(key).name}`), 'Spread: keep off and clean up', ...finds.map(({ see, name }) => `Treat: ${see}, ${name}`), 'Finish'],
     month: step.month,
-    ...(visitId && await visitFacts(conn, visitId)),
+    ...facts,
     home: plan && { beds: plan.beds, palms: plan.palms, palmsOnFile: plan.palmsOnFile },
     palmSizes,
     spread,
