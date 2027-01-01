@@ -24,6 +24,7 @@ const { costLineFromUsage } = require('./product-costing');
 const { indexUsageRows, readUsageRows, usageOfRecords, usageOfVisit } = require('./tech-scorecard-siteone-use');
 const { etDateString } = require('../utils/datetime-et');
 const { dateOnlyString } = require('../utils/date-only');
+const { yieldToLoop } = require('../utils/yield-to-loop');
 const featureGates = require('../config/feature-gates');
 const { DEFAULT_DRIVE_MINUTES_PER_STOP } = require('./job-costing');
 
@@ -104,8 +105,8 @@ const recordedOn = (db, recordIds) => db('lawn_protocol_service_completions as c
   'c.service_record_id', 'step.month', 'ss.scheduled_date', 'ss.recurring_pattern', 'ss.recurring_interval_days', 'ss.service_id', 'ss.service_type', 'turf.lawn_sqft', 'turf.track_key', 'turf.grass_type');
 
 /** The plan of each lawn visit that has one, by service record: whole cents for its lawn, and which products it covers. */
-async function lawnPlans(db, recordIds) {
-  const program = recordIds.length ? await pricedLawnProgram(db) : null;
+async function lawnPlans(db, recordIds, priced = null) {
+  const program = recordIds.length ? priced || await pricedLawnProgram(db) : null;
   const plans = new Map();
   if (!program) return plans;
   const rows = await recordedOn(db, recordIds);
@@ -114,6 +115,7 @@ async function lawnPlans(db, recordIds) {
     const step = await stepOf(program.visits[row.month - 1], row);
     const { per1000, ids, missing } = program.steps.get(stepKey(step));
     plans.set(row.service_record_id, { sqft: row.lawn_sqft, cents: Math.round((per1000 * row.lawn_sqft) / 10), ids: new Set([...ids, ...row.on_the_day]), missing, asNeeded: program.asNeeded });
+    if (plans.size % 25 === 0) await yieldToLoop();
   }
   return plans;
 }
@@ -135,6 +137,7 @@ async function lawnSteps(db, visitIds, plans = new Map(), priced = null) {
     const step = await stepOf(program.visits[month - 1], row, plans.get(row.id));
     const { per1000, missing } = program.steps.get(stepKey(step));
     visits.push({ ...row, month, calendarMonth: row.month, cents: missing.length ? null : Math.round((per1000 * row.lawn_sqft) / 10) });
+    if (visits.length % 25 === 0) await yieldToLoop();
   }
   return visits;
 }
@@ -194,10 +197,10 @@ async function quotedProducts(db, quote) {
 const unpricedUsage = async (db) => (await readUsageRows(db)).filter((row) => !costLineFromUsage(row).source);
 
 /** The plan of each finished visit whose service has a list of amounts, by service record. */
-async function listedPlans(db, recordIds) {
+async function listedPlans(db, recordIds, usage = null) {
   const plans = new Map();
   if (!recordIds.length) return plans;
-  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds)) {
+  for (const { id, service_date: day, rows, areaSqFt } of await usageOfRecords(db, recordIds, { usage })) {
     if (!rows.length) continue;
     const since = etDateString(new Date(Math.max(...rows.map((row) => row.list_changed_at))));
     if (dateOnlyString(day) < since) continue;

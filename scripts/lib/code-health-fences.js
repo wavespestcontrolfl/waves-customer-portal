@@ -19,7 +19,7 @@ const LAYER_RULES = [
   { id: 'no-package-leak', from: /^(?:packages|shared)\//, to: /^(?:server|client\/src)(?:\/|$)/ },
   { id: 'no-low-to-service', from: /^server\/(?:(?:config|utils|models|schemas|constants|data)\/|knexfile\.js$|services\/logger\.js$)/, to: /^server\/(?:services|routes|sockets|middleware)(?:\/|$)/, allowed: /^server\/services\/logger(?:\.js)?$/ },
   { id: 'no-service-to-http', from: /^server\/services\/(?!(?:logger|scheduler)\.js$)/, to: /^server\/(?:routes|sockets|middleware)(?:\/|$)/ },
-  { id: 'no-client-low-to-pages', from: /^client\/src\/(?!lib\/adminRoutePreload\.js$)(?:lib|utils|hooks|components\/ui)\//, to: /^client\/src\/pages(?:\/|$)/ },
+  { id: 'no-client-low-to-pages', from: /^client\/src\/(?:lib|utils|hooks|components\/ui)\//, to: /^client\/src\/pages(?:\/|$)/ },
 ];
 const layerRule = (from, to) => LAYER_RULES.find((r) => r.from.test(from) && r.to.test(to) && !r.allowed?.test(to))?.id || null;
 const stripExt = (file) => file.replace(/(?:\/index)?\.[cm]?[jt]sx?$/, '');
