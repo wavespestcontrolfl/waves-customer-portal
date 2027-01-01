@@ -5584,7 +5584,9 @@ const SAYS_PAID_RE = new RegExp([
 ].join('|'), 'i');
 // "Have I already paid this?", "has it been paid?" ask; they do not say it
 const ASKS_IF_RE = /^\W*(?:(?:hi|hey|hello)\b(?:\s+\w+)?\s+)?(?:has|have|had|is|was|did|can|could|if|when|once|after)\s+(?:i|we|it|this|that|he|she|you|they|my|our|the)\b/i;
-const saysPaid = (text) => String(text || '').split(/[.?!,\n]+/).some((part) => SAYS_PAID_RE.test(part) && !ASKS_IF_RE.test(part));
+// "has not been paid yet", "I haven't paid", "once it has been paid": not paid so far. Taken out first, so "I paid but it says not paid" still counts
+const NOT_PAID_RE = /\b(?:(?:\w+n['’]?t|cannot|not|never)(?:\s+(?:yet|already|been|even|actually|have|be))*|(?:once|until|unless|before|when|after|if)(?:\s+(?:i|we|it|it['’]s|i['’]ve|we['’]ve|this|that|is|has|have|already|been))+)\s+paid\b/gi;
+const saysPaid = (text) => String(text || '').replace(NOT_PAID_RE, ' ').split(/[.?!,\n]+/).some((part) => SAYS_PAID_RE.test(part) && !ASKS_IF_RE.test(part));
 const DENIES_PAYMENT_RE = /\bdon['’]t see (?:any|a) payments?\b|\bhas \$[\d,.]+ due\b|\byour account balance is \$/i;
 function validatePaidClaim({ reply, inboundMessage = '' }) {
   if (!gateEnvValue('GATE_SMS_REAL_ANSWERS') || !DENIES_PAYMENT_RE.test(String(reply || '')) || !saysPaid(inboundMessage)) return { ok: true, violations: [] };

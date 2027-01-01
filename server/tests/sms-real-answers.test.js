@@ -275,6 +275,7 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
       ['I made the payment Friday', NONE],
       ['Paid', 'Your account balance is $120.00.'],
       ['Have already paid that one', NONE],
+      ['I already paid but it says it has not been paid', 'Your account balance is $120.00.'],
       ['Hey Adam we paid this when you came over did it not process?', NONE],
     ])('%s is not answered with our record', (inbound, reply) => expect(refused(inbound, reply)).toBe(true));
 
@@ -288,6 +289,11 @@ describe('GATE_SMS_REAL_ANSWERS on — the rewritten prompt', () => {
       ['Have I already paid this invoice?', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
       ['Hi Adam, has this already been paid?', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
       ['Not sure if I already paid this', 'Invoice WPC-2026-0001 has $120.00 due by Jan 5, 2027.'],
+      ["This has not been paid yet. How much do I owe?", 'Your account balance is $120.00.'],
+      ["I haven't paid yet, what is the total?", 'Your account balance is $120.00.'],
+      ["It hasn't been paid", 'Your account balance is $120.00.'],
+      ["I have not already paid this", 'Your account balance is $120.00.'],
+      ["Let me know once it has been paid", 'Your account balance is $120.00.'],
       ['I paid on Monday, did you get it?', 'We received your $120.00 payment on Dec 28, 2026.'],
       ['I already paid that', 'Your account has no balance due.'],
     ])('%s can still be answered', (inbound, reply) => expect(refused(inbound, reply)).toBe(false));

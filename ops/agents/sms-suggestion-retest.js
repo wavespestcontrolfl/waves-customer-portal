@@ -9,7 +9,7 @@
 //     node ops/agents/sms-suggestion-retest.js [--days=30] [--until=<ISO time>] [--texts=80] [--run]
 //
 // Without --run it calls no model and only counts. A text costs at most three drafts and three fact checks, about 11 cents at the
-// December 2026 prices, so 80 texts (the most it takes) stay under $9. Names, numbers, addresses and invoice numbers are masked in what it prints.
+// December 2026 prices, so 80 texts (the most it takes) stay under $9. Names, numbers, addresses, links and invoice numbers are masked in what it prints.
 if (require.main === module) {
   if (!process.env.DATABASE_PUBLIC_URL) {
     console.error('DATABASE_PUBLIC_URL is not set. Run: railway run --service Postgres -- railway run --service waves-customer-portal node ops/agents/sms-suggestion-retest.js');
@@ -53,6 +53,10 @@ async function loadDrafts(dbi, { days, until }) {
   return rows;
 }
 
+// Our texts carry links without https://, and a link opens the customer's page with no sign-in. A code is a document number, a token or a key.
+const LINK_RE = /\b(?:https?:\/\/)?(?:[a-z0-9-]+\.)+[a-z]{2,}\/\S+/gi;
+const CODE_RE = /\b(?=[\w-]*\d)(?=[\w-]*[a-z])[\w-]{8,}/gi;
+
 // Our last text before this one, from the thread in the facts of that day: a "Yes" that answers our question is drafted, never skipped.
 function lastFromUs(factsBlock) {
   const thread = factsBlock.split(/^RECENT SMS THREAD:$/m).pop();
@@ -84,7 +88,7 @@ async function redraft(row, generate) {
 }
 
 async function redraftAll(rows, generate, log) {
-  const redact = (text, row) => require(server('services/eval/waves-ai-replay')).redactCorpusText(text || '', { customer: row }).replace(/\b(?:WPC|EST)-\d{4}-\d+\b/gi, '[document]');
+  const redact = (text, row) => require(server('services/eval/waves-ai-replay')).redactCorpusText(text || '', { customer: row }).replace(LINK_RE, '[link]').replace(CODE_RE, '[code]');
   const queue = [...rows];
   const worker = async () => {
     for (let row = queue.shift(); row; row = queue.shift()) {
