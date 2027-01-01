@@ -14,6 +14,28 @@ function calculateFootprint(homeSqFt, stories) {
   return Math.round(sqft / Math.max(1, Number(stories) || 1));
 }
 
+// The first floor the county drew (`firstFloor`, left by a property lookup: property-lookup/termite-bait-walls.js, owner 2027-01-01),
+// or 0. It describes this home only while the size and the story count are exactly the lookup's; a typed one goes back to the
+// split. A quote saved without it replays on the split it was sold on.
+const NOT_ONE_WHOLE_HOME = /condo|town|duplex|triplex|quad|attached|multi|villa|apartment|commercial/i;
+function countyFirstFloorSqFt(input) {
+  const sqFt = toPositiveNumber(input.firstFloor?.sqFt);
+  const living = toPositiveNumber(input.firstFloor?.livingSqFt);
+  const wholeHome = input.isCommercial !== true && input.unitScoped !== true && input.footprintUnknown !== true
+    && !NOT_ONE_WHOLE_HOME.test(String(input.propertyType || ''));
+  const sameHome = living === toPositiveNumber(input.homeSqFt)
+    && Number(input.firstFloor?.stories) === (Number(input.stories) || 1);
+  return wholeHome && sqFt < living && sameHome ? sqFt : 0;
+}
+
+// A caller's own footprint wins, unless it is only the even split worked out again (the estimate tool sends that).
+function resolveGroundFootprint(input) {
+  const explicit = toPositiveNumber(input.footprintSqFt ?? input.footprint);
+  const split = calculateFootprint(input.homeSqFt, input.stories || 1);
+  if (explicit && explicit !== split) return explicit;
+  return countyFirstFloorSqFt(input) || explicit || (input.footprintUnknown === true ? 0 : split);
+}
+
 function toPositiveNumber(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? n : 0;
@@ -588,13 +610,11 @@ function computeHeuristicMaxTurfSf(input, footprint, hardscape) {
 }
 
 function calculatePropertyProfile(input) {
-  const explicitFootprint = toPositiveNumber(input.footprintSqFt ?? input.footprint);
   // footprintUnknown = an association aggregate with unknown stories — the
   // summed living area divided by a defaulted 1 story is NOT a ground-floor
   // footprint, and deriving one here would re-arm the termite/perimeter
   // auto-pricing the lookup explicitly suppressed (codex P1 r4 #2721).
-  const footprint = explicitFootprint
-    || (input.footprintUnknown === true ? 0 : calculateFootprint(input.homeSqFt, input.stories || 1));
+  const footprint = resolveGroundFootprint(input);
   // The footprint the Tree & Shrub open-parcel basis prices on. A caller
   // that cannot trust its own homeSqFt (the public quote) passes the
   // server-measured one here; every other caller's footprint is its own.
@@ -807,7 +827,7 @@ function calculatePropertyProfile(input) {
 }
 
 module.exports = {
-  calculateFootprint, estimateHardscape, calculateComplexityScore,
+  calculateFootprint, countyFirstFloorSqFt, resolveGroundFootprint, estimateHardscape, calculateComplexityScore,
   estimateLawnSqFt, computeTurfArea, toNonNegativeNumber,
   estimateBedArea, treeShrubBedBasisSqFt, calculatePerimeter,
   getLotCategory, getMosquitoTreatableCategory, deriveMosquitoLotCategoryFromArea,
