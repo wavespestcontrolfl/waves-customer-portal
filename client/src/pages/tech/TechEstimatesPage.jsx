@@ -87,8 +87,8 @@ function EstimateRow({ estimate, onEdit, on }) {
         </div>
         <div className="flex gap-2">
           {estimate.editIntakeId && <Button aria-label={`Edit ${name}`} onClick={() => onEdit(estimate.editIntakeId)}>Edit</Button>}
-          {estimate.token && <Button aria-label={`Preview ${name}`} onClick={preview}>Preview</Button>}
-          <RowActionsMenu items={menuItems(estimate, on)} label={`More for ${name}`} title={name} />
+          {estimate.token && <Button variant={estimate.editIntakeId ? 'row' : 'primary'} aria-label={`Preview ${name}`} onClick={preview}>Preview</Button>}
+          <RowActionsMenu variant="row" items={menuItems(estimate, on)} label={`More for ${name}`} title={name} />
         </div>
       </div>
     </Card>

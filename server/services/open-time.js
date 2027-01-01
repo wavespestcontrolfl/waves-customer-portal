@@ -133,7 +133,7 @@ async function readClockRows(conn, from, lastDay, technicianId) {
 }
 
 // technician -> day -> { visits: Map(scheduled service id -> {onJob, drive}), clock } for the counted days.
-async function loadDayCells(conn, days, technicianId) {
+async function loadDayCells(conn, days, technicianId, readRows) {
   const counted = new Set(days);
   const first = days[0];
   const last = days[days.length - 1];
@@ -156,7 +156,7 @@ async function loadDayCells(conn, days, technicianId) {
     'ss.completed_at as completed_at', 'ss.scheduled_date as scheduled_date',
     'jc.charged_on_job_minutes as on_job', 'jc.charged_drive_minutes as drive',
   );
-  const clockRows = await readClockRows(conn, first, last, technicianId);
+  const clockRows = readRows || await readClockRows(conn, first, last, technicianId);
 
   const byTech = new Map();
   const cell = (tech, day) => {
@@ -200,11 +200,12 @@ async function evaluateDay(conn, tech, day, { visits: visitMap, clock }, cards) 
 }
 
 /**
- * Open time for ET days from..to (inclusive, never `today` or later), per technician and day.
+ * Open time for ET days from..to (inclusive, never `today` or later), per technician and day. `book` is the cost cards,
+ * and `clockRows` the clock rows of from..to (readClockRows), where the caller has read them.
  * @returns {Promise<{from, to, days:object[], leftOut:object[], totals:object, technicians:object[]}>}
  */
 async function computeOpenTime(conn, {
-  from, to, technicianId = null, today = etDateString(),
+  from, to, technicianId = null, today = etDateString(), book = null, clockRows = null,
 } = {}) {
   const days = countedDays(from, to, today);
   const out = {
@@ -214,8 +215,8 @@ async function computeOpenTime(conn, {
     finishTotals(out.totals);
     return out;
   }
-  const byTech = await loadDayCells(conn, days, technicianId);
-  const cards = await loadCardBook(conn);
+  const byTech = await loadDayCells(conn, days, technicianId, clockRows);
+  const cards = book || await loadCardBook(conn);
   const techTotals = new Map();
   for (const [tech, daysMap] of [...byTech.entries()].sort((a, b) => String(a[0]).localeCompare(String(b[0])))) {
     for (const day of [...daysMap.keys()].sort()) {
@@ -233,4 +234,4 @@ async function computeOpenTime(conn, {
   return out;
 }
 
-module.exports = { computeOpenTime, openTimeForDay, countedDays, workedDay };
+module.exports = { computeOpenTime, readClockRows, openTimeForDay, countedDays, workedDay };

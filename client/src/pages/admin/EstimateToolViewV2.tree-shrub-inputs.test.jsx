@@ -81,8 +81,8 @@ describe("tree & shrub access select", () => {
     fireEvent.change(accessSelect(), { target: { value: "moderate" } });
     expect(accessSelect().value).toBe("moderate");
 
-    // Clear All resets it, so a moderate pick never rides into the next property's quote.
-    const clearAll = Array.from(container.querySelectorAll("button")).find((b) => /^\s*Clear All\s*$/i.test(b.textContent || ""));
+    // Clear all resets it, so a moderate pick never rides into the next property's quote.
+    const clearAll = Array.from(container.querySelectorAll("button")).find((b) => /^\s*Clear all\s*$/i.test(b.textContent || ""));
     fireEvent.click(clearAll);
     await waitFor(() => expect(accessSelect()?.value).toBe("easy"));
 

@@ -62,7 +62,7 @@ afterEach(() => {
 });
 
 const treatmentValues = async () => {
-  const select = await screen.findByLabelText('Treatment Type');
+  const select = await screen.findByLabelText('Treatment type');
   return [...select.options].map((o) => o.value);
 };
 
@@ -96,10 +96,10 @@ describe('GATE_PALM_PRICING_V2 treatment selector in EstimateToolViewV2', () => 
     gateRead = new Promise((resolve) => { release = resolve; });
     startupRow = { palmPricingV2: true };
     openFreshWithPalm();
-    fireEvent.change(await screen.findByLabelText('Treatment Type'), { target: { value: 'nutrition' } });
-    expect(screen.getByLabelText('Treatment Type')).toHaveValue('nutrition');
+    fireEvent.change(await screen.findByLabelText('Treatment type'), { target: { value: 'nutrition' } });
+    expect(screen.getByLabelText('Treatment type')).toHaveValue('nutrition');
     release();
-    await waitFor(() => expect(screen.getByLabelText('Treatment Type')).toHaveValue('insecticide'));
+    await waitFor(() => expect(screen.getByLabelText('Treatment type')).toHaveValue('insecticide'));
     expect(await treatmentValues()).not.toContain('nutrition');
   });
 
@@ -132,31 +132,31 @@ describe('GATE_PALM_PRICING_V2 treatment selector in EstimateToolViewV2', () => 
     };
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-legacy-palm-nutrition" /></MemoryRouter>);
     await waitFor(async () => expect(await treatmentValues()).toContain('nutrition'));
-    expect(screen.getByLabelText('Treatment Type')).toHaveValue('nutrition');
+    expect(screen.getByLabelText('Treatment type')).toHaveValue('nutrition');
 
     fireEvent.click(screen.getByRole('button', { name: /Next estimate \(keep services\)/ }));
-    await waitFor(() => expect(screen.getByLabelText('Treatment Type')).toHaveValue('insecticide'));
+    await waitFor(() => expect(screen.getByLabelText('Treatment type')).toHaveValue('insecticide'));
     expect(await treatmentValues()).not.toContain('nutrition');
   });
 
   it('collects and forwards UF Lethal Bronzing labTestMode when V2 is active, restores it on edit, and keeps blank Palms to treat separate from property palmCount', async () => {
     startupRow = { palmPricingV2: true };
     render(<MemoryRouter><EstimateToolViewV2 /></MemoryRouter>);
-    fireEvent.change(screen.getByLabelText('Home Sq Ft'), { target: { value: '2200' } });
-    fireEvent.change(screen.getByLabelText('Lot Sq Ft'), { target: { value: '9000' } });
+    fireEvent.change(screen.getByLabelText('Home sq ft'), { target: { value: '2200' } });
+    fireEvent.change(screen.getByLabelText('Lot sq ft'), { target: { value: '9000' } });
     fireEvent.click(screen.getByLabelText('Palm Injection Service'));
     fireEvent.change(screen.getByLabelText('Palms on property'), { target: { value: '5' } });
     // Leaving Palms to treat blank must not silently auto-fill from property Palm Count.
     expect(screen.getByLabelText('Palms to treat')).toHaveValue(null);
 
     await waitFor(async () => expect(await treatmentValues()).not.toContain('nutrition'));
-    fireEvent.change(screen.getByLabelText('Treatment Type'), { target: { value: 'lethalBronzing' } });
-    const labSelect = await screen.findByLabelText('UF Lethal Bronzing Lab Test');
+    fireEvent.change(screen.getByLabelText('Treatment type'), { target: { value: 'lethalBronzing' } });
+    const labSelect = await screen.findByLabelText('UF lethal bronzing lab test');
     expect(labSelect).toHaveValue('none');
     fireEvent.change(labSelect, { target: { value: 'pool' } });
     expect(labSelect).toHaveValue('pool');
 
-    fireEvent.click(screen.getByRole('button', { name: /^(Generate Estimate|Regenerate)$/ }));
+    fireEvent.click(screen.getByRole('button', { name: /^(Generate|Regenerate)$/ }));
     await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).endsWith('/calculate-estimate'))).toBe(true));
     const calcCall = fetchMock.mock.calls.find(([url]) => String(url).endsWith('/calculate-estimate'));
     const body = JSON.parse(calcCall[1].body);
@@ -198,7 +198,7 @@ describe('GATE_PALM_PRICING_V2 treatment selector in EstimateToolViewV2', () => 
       },
     };
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-lb-lab-restore" /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByLabelText('UF Lethal Bronzing Lab Test')).toHaveValue('individual'));
+    await waitFor(() => expect(screen.getByLabelText('UF lethal bronzing lab test')).toHaveValue('individual'));
 
     // Reopening a saved pre-V2 Lethal Bronzing quote hides the V2 lab test selector so staff cannot select a fee replay would drop.
     cleanup();
@@ -229,7 +229,7 @@ describe('GATE_PALM_PRICING_V2 treatment selector in EstimateToolViewV2', () => 
     };
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-legacy-v1-lb" /></MemoryRouter>);
     await waitFor(() => expect(screen.getByLabelText('Palm status')).toBeInTheDocument());
-    expect(screen.queryByLabelText('UF Lethal Bronzing Lab Test')).not.toBeInTheDocument();
+    expect(screen.queryByLabelText('UF lethal bronzing lab test')).not.toBeInTheDocument();
 
     // Reopening a saved V2 Lethal Bronzing quote (even with labTestMode 'none') after GATE_PALM_PRICING_V2 is unset
     // still honors the saved V2 stamp: hides nutrition and keeps the UF lab selector visible.
@@ -261,7 +261,7 @@ describe('GATE_PALM_PRICING_V2 treatment selector in EstimateToolViewV2', () => 
       },
     };
     render(<MemoryRouter><EstimateToolViewV2 editEstimateId="qa-saved-v2-lb-gate-off" /></MemoryRouter>);
-    await waitFor(() => expect(screen.getByLabelText('UF Lethal Bronzing Lab Test')).toHaveValue('none'));
+    await waitFor(() => expect(screen.getByLabelText('UF lethal bronzing lab test')).toHaveValue('none'));
     expect(await treatmentValues()).not.toContain('nutrition');
   });
 });

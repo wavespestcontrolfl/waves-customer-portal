@@ -137,6 +137,12 @@ describe("AdsRouteFillTab", () => {
     expect(screen.queryByRole("alert")).not.toBeInTheDocument();
   });
 
+  it("counts one check and one change as one", async () => {
+    routes["GET /admin/ads/route-fill"] = () => json(healthyPayload({ watchOnlySummary: { windowDays: 14, totalChecks: 1, wouldChangeCount: 1 } }));
+    render(<AdsRouteFillTab />);
+    expect(await screen.findByText("1 check, 1 change suggested")).toBeInTheDocument();
+  });
+
   it("surfaces all P0/P1 failure states, floor spend wording, low streak, and 24h recovery hold", async () => {
     routes["GET /admin/ads/route-fill"] = () =>
       json(

@@ -9,6 +9,7 @@
 import shortForm from '../../../shared/rodent-trapping-short-form.json';
 import { SETUP_INCOMPATIBLE_TRAP_ACTIONS } from './typed-findings-rules';
 import { stationAutoCounts, stationCheckEntry } from './station-checks';
+import { ownPartOf } from './shared-note';
 import { DENIED_BEFORE, OTHER_DAY, clausesOf, namesStated, reportLines, sentencesOf } from './termite-short-form';
 
 export const RODENT_TRAPPING_TYPE = 'rodent_trapping';
@@ -98,6 +99,48 @@ export function readTrappingNote(note) {
   const { found, advice, refused } = reportLines(note, saysToday);
   return { rodents: namesStated(statements, RODENTS), evidence: namesStated(statements, EVIDENCE), work, found, advice, refused };
 }
+
+// ── a note the stop's visits share ──────────────────────────────────────────
+// A pest visit's monitors and a plumber's trap are not rodent traps.
+const NOT_RODENT = 'glue|glue\\s?boards?|sticky|(?:cock)?roach(?:es)?|ants?|(?:fruit\\s)?fly|flies|gnats?|insects?|(?:bed\\s?)?bugs?|spiders?|moths?|pheromone|monitor(?:ing)?|mosquito(?:es)?|wasps?|fleas?|ticks?|light|p|drain|grease|sink|lint';
+const TRAPS = new RegExp([
+  `(?<!\\b(?:${NOT_RODENT})[\\s-]+)\\b(?:snap\\s?)?traps?\\b(?!\\s+for\\s+(?:the\\s+)?(?:\\w+\\s+)?(?:${NOT_RODENT})\\b)`,
+  '\\btrapp(?:ed|ing)\\b(?!\\s+(?:moisture|water|air|heat|debris))',
+].join('|'), 'i');
+const NO_TRAP_WORK = /\b(?:(?:did|could|was|were)\s?n[o'’]?t|unable\s+to|no\s+time\s+(?:to|for))\b|\bnot\s+(?:checked|set|reset|placed|done)\b|\bno\s+(?:\w+\s+)?traps?\s+(?:set|placed|out|needed|checked)\b/i;
+const NOT_TODAY_BEFORE = /\b(?:recommend\w*|suggest\w*|should|will|plan(?:s|ned|ning)?|needs?|wants?|asked|quot\w*|discuss\w*|no\s+access|out\s+of\s+time|too\s+\w+\s+for|follow[-\s]?up|return(?:ing)?|com(?:e|ing)\s+back|declin\w*|offer\w*|next\s+(?:visit|time|week)|(?:customer|homeowner|owner|tenant)s?\s+(?:has|had|have|set|put|bought|uses?))\b/i;
+
+const ANOTHER_DAY = "(?:next|last)\\s+(?:week|visit|time|month|year|\\w+day)(?!['’]s)|yesterday|tomorrow";
+const ANOTHER_DAY_BEFORE = new RegExp(`\\b(?:${ANOTHER_DAY}|going\\s+to|gonna|would|could|if|previously|earlier)\\b`, 'i');
+// "Next week, check the traps": the day belongs to what follows it.
+const DAY_FIRST = new RegExp(`\\b(${ANOTHER_DAY}),`, 'gi');
+const WORKED_ON = /\b(?:(?:re-?)?(?:checked|set|placed|baited)|put|installed|added|moved|relocated|replaced|inspected|serviced|removed|pulled|collected|emptied|cleaned)\b/i;
+// "Checked the traps we set last week" checked them today.
+const SET_EARLIER = /\b(?:from|since)\s+(?:the\s+|our\s+|my\s+)?last\s+\w+|(?:\b(?:that|which)\s+(?:(?:we|i|were|was)\s+)*|^\s*(?:(?:we|i)\s+)?)(?:set|placed|put\s+out|installed|left)\b.*?\b(?:last\s+\w+|yesterday|ago)\b/i;
+// What follows the traps puts the work on another day: "traps will be checked", "traps were checked last week". After work
+// that was done ("set traps to be checked next week") only a day of its own does.
+function onAnotherDay(before, after) {
+  const [about] = after.split(/\b(?:and|then|so|while)\b/i);
+  if (!WORKED_ON.test(before)) return OTHER_DAY.test(about);
+  return /^\s*(?:next|tomorrow|later)\b|\b(?:last|yesterday|ago)\b/i.test(about.replace(SET_EARLIER, ' '));
+}
+
+/** Whether the sentence says this visit's traps were worked on today: not ones skipped, planned, done before or the customer's own, nor an insect's. */
+export const saysTrapWork = (sentence) => sentence.replace(DAY_FIRST, '$1').split(/,|\bbut\b/i).some((clause) => {
+  const match = TRAPS.exec(clause);
+  if (!match || NO_TRAP_WORK.test(clause)) return false;
+  const before = clause.slice(0, match.index);
+  return ![NOT_TODAY_BEFORE, ANOTHER_DAY_BEFORE].some((phrase) => phrase.test(before)) && !onAnotherDay(before, clause.slice(match.index + match[0].length));
+});
+
+// The stop's other visits: a roach's droppings are not a rodent's, and the trapping report does not quote them.
+const OTHER_VISITS = /\b(?:ants?|(?:cock)?roach(?:es)?|spiders?|webs?|wasps?|bees?|fleas?|ticks?|silverfish|earwigs?|millipedes?|insects?|bugs?|mosquito(?:e?s)?|termites?|stations?|lawn|turf|grass|weeds?|sedge|palms?|trees?|shrubs?|hedges?|(?:glue|sticky)\s+(?:traps?|boards?))\b/i;
+const RODENT = /\b(?:rats?|mouse|mice|rodents?)\b/i;
+
+const THIS_VISIT = new RegExp(`${RODENT.source}|${TRAPS.source}`, 'i');
+
+/** readTrappingNote for a note that is also about the stop's other visits: what is about them is left out. */
+export const readTrappingStopNote = (note) => readTrappingNote(ownPartOf(note, { own: THIS_VISIT, others: OTHER_VISITS }));
 
 /** The trap work this visit can record: traps going out today cannot have been reset or moved. */
 export const workFor = (visit, work) => (visit === 'set' ? work.filter((name) => !SETUP_INCOMPATIBLE_TRAP_ACTIONS.includes(name)) : work);

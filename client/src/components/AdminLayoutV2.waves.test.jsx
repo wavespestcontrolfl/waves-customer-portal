@@ -36,6 +36,7 @@ function mountAt(initialPath, scheduleElement = <div>Schedule body</div>) {
         <Route path="/admin" element={<AdminLayoutV2 />}>
           <Route path="schedule" element={scheduleElement} />
           <Route path="more" element={<div>More body</div>} />
+          <Route path="walkup-estimate/*" element={<div>Estimates body</div>} />
           <Route path="dashboard" element={<div>Dashboard body</div>} />
         </Route>
       </Routes>
@@ -61,6 +62,13 @@ describe("Waves Admin shell chrome & scoping", () => {
     cleanup();
     vi.clearAllMocks();
     vi.unstubAllGlobals();
+  });
+
+  it.each(["/admin/walkup-estimate", "/admin/walkup-estimate/intake-1"])("names the page in the phone top bar at %s", async (path) => {
+    viewport.mobile = true;
+    const { container } = mountAt(path);
+    await screen.findByText("Estimates body");
+    expect(within(container.querySelector(".admin-mobile-topbar")).getByText("Estimates")).toHaveClass("admin-mobile-title");
   });
 
   it("renders compact phone top bar with Waves mark, page title, actions, and Waves-styled active bottom tab", async () => {

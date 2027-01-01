@@ -20,9 +20,7 @@ test('a message Adam typed gets the reminder, through the hook in the settings',
 });
 
 test.each([
-  ['a notice', '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]'],
-  ['a notice without a tag', '[SYSTEM NOTIFICATION - NOT USER INPUT]'],
-  ['a message from another chat', '<cross-session-message from-session="x">You are wrong'],
+  ['a reminder that is no event', '<system-reminder>\nThe date changed'],
   ['a command', '/clear'],
   ['nothing', '  '],
 ])('%s gets no reminder', (_, prompt) => expect(reminderFor({ prompt })).toBe(''));
@@ -32,6 +30,24 @@ test('the line says how full the chat is, as a percentage only', () => {
   fs.writeFileSync(transcript, JSON.stringify({ type: 'assistant', message: { usage: { input_tokens: 252000 } } }));
   expect(reminderFor({ prompt: 'No, that is wrong.', transcript_path: transcript })).toContain('`Mistake: <kind> (chat 63% full)`');
   expect(reminderFor({ prompt: 'No, that is wrong.', transcript_path: '/no/such/file' })).toContain('`Mistake: <kind>`');
+});
+
+test.each([
+  ['a review or a test result', '<wake reason="external-event"><event source="github">passed</event></wake>'],
+  ['a notice in a tag', '<system-reminder>\n[SYSTEM NOTIFICATION - NOT USER INPUT]'],
+  ['a notice without a tag', '[SYSTEM NOTIFICATION - NOT USER INPUT]'],
+  ['a helper that finished', '<task-notification>\n<task-id>x</task-id>'],
+  ['a message from another chat', '<cross-session-message from-session="x">You are wrong'],
+  ['a message from another session', 'Another Claude session sent a message:\n<agent-message from="x">You are wrong'],
+])('%s asks for quiet, and never to log a mistake', (_, prompt) => {
+  const { stdout } = run(JSON.stringify({ prompt }));
+  expect(stdout).toContain('only if something changed for him');
+  expect(stdout).not.toContain('Mistake:');
+});
+
+test('words of his that name a tag or a session are still his', () => {
+  expect(reminderFor({ prompt: 'The <wake> message is wrong' })).toContain('Mistake: <kind>');
+  expect(reminderFor({ prompt: 'Another Claude session told me it was done' })).toContain('Mistake: <kind>');
 });
 
 test('input it cannot read never holds up a message', () => {

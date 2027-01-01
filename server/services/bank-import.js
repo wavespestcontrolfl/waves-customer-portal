@@ -15,6 +15,7 @@
 const crypto = require('crypto');
 const { parse } = require('csv-parse/sync');
 const db = require('../models/db');
+const { etDateString } = require('../utils/datetime-et');
 const logger = require('./logger');
 const featureGates = require('../config/feature-gates');
 const payrollMatch = require('./payroll-bank-match');
@@ -1479,9 +1480,12 @@ async function loadPayrollMatchContext(conn = db) {
     .leftJoin('bank_transactions as bt', 'bt.matched_tax_filing_id', 'f.id')
     .where(function payrollRows() { this.where('f.source_key', 'like', 'payroll:941_deposit:%').orWhere('f.source_key', 'like', 'payroll:rt6:%'); })
     .whereRaw("COALESCE(f.status, '') <> 'skipped'")
+    .where('f.filing_type', '<>', 'payroll_941_credit') // an overpayment carried over: no money leaves the bank
     .whereNull('bt.id')
     .whereRaw('coalesce(f.amount_paid, f.amount_due) is not null')
-    .select('f.id', 'f.source_key', 'f.title', 'f.amount_due', 'f.amount_paid', conn.raw("to_char(f.due_date, 'YYYY-MM-DD') as due_date"));
+    // a deposit scheduled for a later day has not left the bank, so no line can be it
+    .whereRaw("(f.paid_date is null or f.status <> 'paid' or f.paid_date <= ?::date)", [etDateString()])
+    .select('f.id', 'f.source_key', 'f.title', 'f.amount_due', 'f.amount_paid', conn.raw("to_char(f.due_date, 'YYYY-MM-DD') as due_date, to_char(f.paid_date, 'YYYY-MM-DD') as paid_date"));
   const peerRows = await conn('bank_transactions')
     .where({ status: 'unmatched', direction: 'debit', account_type: 'bank' })
     .select('id', 'txn_date', 'description', 'amount', 'direction', 'account_type');
@@ -1538,7 +1542,7 @@ const PAYROLL_TARGET_KINDS = {
     pool: 'filings',
     counter: 'payrollTaxLinked',
     lock: (trx, id) => trx('tax_filing_calendar').where({ id }).forUpdate()
-      .first('id', 'source_key', 'title', 'amount_due', 'amount_paid', trx.raw("to_char(due_date, 'YYYY-MM-DD') as due_date")),
+      .first('id', 'source_key', 'title', 'amount_due', 'amount_paid', trx.raw("to_char(due_date, 'YYYY-MM-DD') as due_date, to_char(paid_date, 'YYYY-MM-DD') as paid_date")),
     usable: (t) => !!payrollMatch.taxWindow(t),
     plausible: (row, t) => payrollMatch.isPlausibleTaxLink(row, t),
     payDates: () => [],

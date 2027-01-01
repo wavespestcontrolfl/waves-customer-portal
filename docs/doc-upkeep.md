@@ -49,15 +49,15 @@ Run `node scripts/doc-audit.js area`. It names this week's area and lists its do
 ## Monday: the score
 
 1. Run `node scripts/doc-audit.js score`.
-2. Count the comments of the last 7 days on issue #11888 that start with `Outdated:`, and those that start with `Mistake:`, by kind. The kind ends at the bracket: `(chat 63% full)` after it is how full the chat was, and older lines have none.
-3. Tell Adam in at most four short sentences: the three numbers with last week's, the most common kind of mistake, what caused any new outdated case, and whether he needs to do anything. The target for each is zero.
+2. Run `node scripts/mistake-score.js`: how often he corrected an agent, by kind, against the goal. Count the comments of the last 7 days on issue #11888 that start with `Outdated:` yourself.
+3. Tell Adam in at most four short sentences, his corrections and the goal first: the three numbers with last week's, the most common kind of mistake, what caused any new outdated case, and whether he needs to do anything. The target for each is zero.
 4. Say that the mistakes are "at least" that many: a chat logs its own, and chats without this repository log none. Never call a lower number an improvement by itself.
 
 It changes nothing and opens no PR.
 
 ## When Adam corrects an agent
 
-`scripts/agent-mistake-reminder.js` reminds the agent on each message Adam types. If he is correcting something, the agent fixes it, then adds one comment to issue #11888 with one line: `Mistake: <kind> (chat 63% full)`. The reminder gives the percentage when it is known ([why](chats-move-in-time.md#do-fuller-chats-make-more-mistakes)). The issue is public, so no quote, name, amount or link. The same reminder names the checks to make before a problem goes to Adam ([the rule](sweep-notes.md#findings-expire-after-14-days)).
+`scripts/agent-mistake-reminder.js` reminds the agent on each message Adam types. If he is correcting something, the agent fixes it, then adds one comment to issue #11888 with one line: `Mistake: <kind>`. The issue is public, so no quote, name, amount or link. The same reminder names the checks to make before a problem goes to Adam ([the rule](sweep-notes.md#findings-expire-after-14-days)).
 
 The kinds: did not look first; did not know another chat's work; said done too early; hard to follow or asked again; misheard; other.
 

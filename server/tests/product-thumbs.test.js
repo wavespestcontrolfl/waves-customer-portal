@@ -226,6 +226,8 @@ test.each([
   ['Craftsman tin snips', 'craftsman-tin-snips'],
   ['Curt Class III 2-inch hitch receiver', 'curt-class-iii-2-inch-hitch-receiver'],
   ['DAP Alex Plus acrylic latex caulk, white (10.1 oz)', 'dap-alex-plus-white'],
+  ['DAP DryDex spackling (tub)', 'dap-drydex-spackling'],
+  ['DAP Plastic Wood-X, 5.5 oz (wood filler)', 'dap-plastic-wood-x'],
   ['DAP Concrete sealant, gray (tube)', 'dap-concrete-sealant-gray'],
   ['DIIG bow rake 63 in, 17 tines', 'diig-bow-rake'],
   ['Drain cleaning water bladder (hose attachment)', 'drain-cleaning-water-bladder'],
@@ -434,7 +436,8 @@ test.each([
   ['Salmut hardware cloth, 1/4 in mesh', 'salmut-hardware-cloth-1-4-in-mesh'],
   ['YAGJIA copper mesh for rodent exclusion', 'yagjia-copper-mesh-for-rodent-exclusion'],
   ['Self-tapping screw assortment', 'self-tapping-screw-assortment'], ['Rhodes American steel wool, grade #2', 'rhodes-american-steel-wool-grade-2'],
-  ['Rubber-backed sealing washers', 'rubber-backed-sealing-washers'],
+  ['Rubber-backed sealing washers', 'rubber-backed-sealing-washers'], ['Fender washers, 1-1/4 in', 'fender-washers-1-1-4-in'],
+  ['Galvanized steel, 24 gauge, 12 x 16 in', 'galvanized-steel-24-gauge-12-x-16-in'],
   ['Milwaukee INKZALL marker, black, fine point', 'milwaukee-inkzall-marker-black-fine-point'],
   ['Ferroxx Slug & Snail Bait', 'ferroxx-slug-snail-bait'], ['Avenue South Broadleaf Herbicide', 'avenue-south-broadleaf-herbicide'],
  

@@ -1415,7 +1415,7 @@ function RoofRatPhoto() {
   return (
     <figure style={{ margin: '12px 0 0', borderRadius: 10, overflow: 'hidden', border: `1px solid ${ESTIMATE_BORDER}`, background: B.white }}>
       <img
-        src="/brand/roof-rat-report.png"
+        src="/brand/roof-rat-report.webp"
         alt="Roof rat"
         style={{ display: 'block', width: '100%', maxHeight: 240, objectFit: 'cover' }}
       />

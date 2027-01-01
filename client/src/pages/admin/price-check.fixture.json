@@ -6,7 +6,7 @@
  "services": [
   {
    "key": "pest:month",
-   "name": "Pest Control",
+   "name": "Recurring pest",
    "per": "month",
    "decided": 148,
    "won": 71,
@@ -89,7 +89,7 @@
   },
   {
    "key": "lawn:month",
-   "name": "Lawn Care",
+   "name": "Recurring lawn",
    "per": "month",
    "decided": 34,
    "won": 14,
@@ -132,7 +132,7 @@
   },
   {
    "key": "mosquito:month",
-   "name": "Mosquito",
+   "name": "Recurring mosquito",
    "per": "month",
    "decided": 9,
    "won": 3,
@@ -154,7 +154,7 @@
   },
   {
    "key": "rodent trapping:once",
-   "name": "Rodent Trapping",
+   "name": "Rodent trapping",
    "per": "once",
    "decided": 26,
    "won": 13,
@@ -180,7 +180,7 @@
    "company": "Sample Rival",
    "price": 120,
    "unit": "per_quarter",
-   "service": "Pest Control",
+   "service": "Pest",
    "customerId": "c1",
    "day": "2026-12-05",
    "perMonth": 40,
@@ -190,7 +190,7 @@
    "company": "Example Lawn",
    "price": 65,
    "unit": "per_month",
-   "service": "Lawn Care",
+   "service": "Lawn",
    "customerId": null,
    "day": "2026-11-18",
    "perMonth": 65,

@@ -64,7 +64,7 @@ const writes = () => fetch.mock.calls.filter(([url]) => url.endsWith("/written")
 
 async function openQueue() {
   render(<MemoryRouter initialEntries={["/admin/referrals"]}><ReferralsPageV2 /></MemoryRouter>);
-  // The tab prints its count ("Queue (0)"): the count is the referrals waiting, not the notes.
+  // The tab prints its count once there is one ("Queue (2)"): the count is the referrals waiting, not the notes.
   fireEvent.click(await screen.findByRole("button", { name: /^Queue/ }));
 }
 

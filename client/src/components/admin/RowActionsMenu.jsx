@@ -16,13 +16,14 @@ function SettingRow({ item, onTurn }) {
 
 // Row overflow menu: holds a row's secondary actions so its action bar stays
 // on the main ones. A small centered dialog at every width. `text` puts a word
-// on the button instead of the three dots. An item with `on` (true or false) is
+// on the button instead of the three dots, and `variant="row"` makes that button
+// white where the row already has a yellow one. An item with `on` (true or false) is
 // a setting: a slider that leaves the menu open.
 export default function RowActionsMenu({
   items,
   label = "More actions",
   title = "Actions",
-  text,
+  text, variant,
 }) {
   const [open, setOpen] = useState(false);
   const triggerRef = useRef(null);
@@ -43,7 +44,7 @@ export default function RowActionsMenu({
     <>
       <Button
         ref={triggerRef}
-        type="button"
+        type="button" variant={variant}
         onClick={(event) => {
           event.stopPropagation();
           // Safari does not focus a button it is tapped on.

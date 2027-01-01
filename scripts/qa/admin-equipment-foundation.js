@@ -1728,7 +1728,7 @@ async function readsAndNavigation(page, server, state, report, device) {
   const jobFigure = (label) =>
     page
       .getByText(label, { exact: true })
-      .locator("xpath=preceding-sibling::div[1]");
+      .locator("xpath=following-sibling::strong[1]");
   // Cards that are rendered only for a non-empty response, and so must be gone
   // from an empty account.
   const absent = async (...labels) => {

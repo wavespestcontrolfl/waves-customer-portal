@@ -82,11 +82,14 @@ it('passes the signed day key of the text\'s link to the server, and nothing wit
   renderPage({});
   await screen.findByText('See open times');
   expect(String(global.fetch.mock.calls[0][0])).toMatch(/\/public\/appointment\/deadbeef\?day=abc123$/);
+  // The reschedule page names linked jobs only for that key.
+  expect(screen.getByText('See open times').getAttribute('href')).toMatch(/^\/reschedule\/[^?]+\?day=abc123$/);
   cleanup();
   window.history.pushState({}, '', '/appointment/deadbeef');
   renderPage({});
   await screen.findByText('See open times');
   expect(String(global.fetch.mock.calls[0][0])).toMatch(/\/public\/appointment\/deadbeef$/);
+  expect(screen.getByText('See open times').getAttribute('href')).not.toMatch(/\?/);
 });
 
 it('no key: no list, and the move card reads as before', async () => {

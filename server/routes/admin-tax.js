@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const db = require('../models/db');
 const logger = require('../services/logger');
+const { depositPlan, scheduleDeposits, removeDeposit } = require('../services/payroll-deposit-plan');
 const { recordAuditEvent } = require('../services/audit-log');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { etParts, etDateString, validCalendarDate, addETDays } = require('../utils/datetime-et');
@@ -719,6 +720,27 @@ router.delete('/expenses/:id', async (req, res, next) => {
 // FILING CALENDAR
 // ═══════════════════════════════════════════════════════════════
 
+// IRS deposits scheduled ahead (payroll-deposit-plan.js), under GATE_PAYROLL_TAX_CALENDAR like the rows they are.
+const depositPlanOn = () => featureGates.payrollTaxCalendarLive();
+
+// A failed estimate never hides the filings.
+const shownDeposits = () => depositPlan().catch((err) => {
+  logger.error(`[tax] deposit plan failed: ${err.message}`);
+  return null;
+});
+
+const depositRoute = (run) => async (req, res, next) => {
+  if (!depositPlanOn()) return res.status(404).json({ error: 'Not found' });
+  try {
+    return res.json({ deposits: await run(req) });
+  } catch (err) {
+    return err.name === 'PayrollError' ? res.status(err.status).json({ error: err.message }) : next(err);
+  }
+};
+
+router.post('/deposits', depositRoute((req) => scheduleDeposits(req.body?.deposits, req.technicianId)));
+router.delete('/deposits/:id', depositRoute((req) => removeDeposit(req.params.id, req.technicianId)));
+
 router.get('/filings', async (req, res, next) => {
   try {
     const { year, status } = req.query;
@@ -742,6 +764,7 @@ router.get('/filings', async (req, res, next) => {
         .map(line => [line.matched_tax_filing_id, line.txn_date]));
     }
     res.json({
+      ...(depositPlanOn() ? { deposits: await shownDeposits() } : {}),
       filings: filings.map(f => ({
         id: f.id, filingType: f.filing_type, sourceKey: f.source_key || null, title: f.title,
         periodLabel: f.period_label, dueDate: f.due_date,
