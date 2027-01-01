@@ -473,6 +473,7 @@ describe('Annual prepay invoice: first visit filled from the schedule', () => {
     ['another service', { service_type: 'Lawn Care' }],
     ['a free re-service', { service_type: 'Pest Control Re-Service' }],
     ['a callback', { is_callback: true }],
+    ['one a technician is only told to skip', { prepay_skips: true }],
     ['a visit another term paid for', { annual_prepay_term_id: 'term-1' }],
     ['a visit too late to fit all four applications', { scheduled_date: '2027-05-01' }],
   ])('leaves it blank for %s', (_name, change) => {
