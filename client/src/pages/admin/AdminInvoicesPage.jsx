@@ -99,9 +99,7 @@ import CheckDepositsSection from "../../components/admin/CheckDepositsSection";
 import { Navigate, useSearchParams } from "react-router-dom";
 import { useUnsavedLeaveGuard } from "../../hooks/useUnsavedLeaveGuard";
 import {
-  Banknote,
   FileText,
-  ListChecks,
   Loader2,
   Plus,
   Sparkles,
@@ -1134,7 +1132,6 @@ function invoiceHeaderActions({ office, tab, builderPending, builderDirty, confi
   if (tab === "create") {
     return [{
       label: "Invoice list",
-      icon: ListChecks,
       variant: "ghost",
       disabled: builderPending,
       onClick: async () => {
@@ -1145,7 +1142,7 @@ function invoiceHeaderActions({ office, tab, builderPending, builderDirty, confi
     }];
   }
   const actions = [{ label: "Invoice", icon: Plus, disabled: builderPending, onClick: () => { if (!builderPending) openNew(); } }];
-  return office ? [...actions, { label: "Record check", icon: Banknote, onClick: openCheckModal }] : actions;
+  return office ? [...actions, { label: "Record check", onClick: openCheckModal }] : actions;
 }
 
 const invoiceFormTitle = (editInvoice) =>
