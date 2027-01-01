@@ -30,6 +30,8 @@ const INVOICE_FIELDS = ['id', 'invoice_number', 'status', 'created_at', 'due_dat
 const LINE_FIELDS = ['description', 'quantity', 'unit_price', 'amount'];
 const TERM_FIELDS = ['id', 'planLabel', 'status', 'termStart', 'termEnd', 'prepayAmount', 'coverageServiceType',
   'coverageVisitCount', 'lastScheduledServiceDate', 'renewalDecision'];
+// What the prepay form starts a renewal from, for a technician who handles billing.
+const RENEWAL_FIELDS = ['coverageCadence', 'prepayInvoiceSubtotal', 'prepaySetupFeeAmount', 'nextTermPrepayAmount'];
 const CARD_FIELDS = ['method_type', 'card_brand', 'last_four', 'exp_month', 'exp_year', 'is_default'];
 const ESTIMATE_FIELDS = ['id', 'estimate_slug', 'service_interest', 'status', 'created_at',
   'monthly_total', 'annual_total', 'onetime_total', 'oneTimePriceHeld', 'priceReferences'];
@@ -60,7 +62,7 @@ function billingPauseForTechnician(req, row) {
 }
 const withoutCard = ({ card_brand: _brand, last_four: _digits, ...payment }) => payment;
 
-async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi }) {
+async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateOnlyForApi, annualPrepayTermSetupFeeFallback }) {
   const payer = await loadLivePayerLinkage(customerId);
   if (payer.failed) throw new Error('Who pays this customer\'s invoices could not be checked');
   const [invoices, payments, balance, terms, plans] = await Promise.all([
@@ -68,14 +70,14 @@ async function techCustomerBilling(req, customerId, { mapAnnualPrepayTerm, dateO
       .orderBy('created_at', 'desc').limit(10),
     techPaymentHistory(customerId, payer.isPayerLinked),
     openBalanceSummary(customerId, { displayLimit: 0 }),
-    db('annual_prepay_terms').where({ customer_id: customerId }).orderBy('term_end', 'desc').limit(5),
+    require('./load-customer-360').annualPrepayTermRows(db, customerId, annualPrepayTermSetupFeeFallback),
     listCustomerPrepaidPlans(db, customerId),
   ]);
   return {
     invoices: invoices.map(techInvoice),
     payments: techHandlesBilling(req) ? payments : payments.map(withoutCard),
     billingSummary: mapBillingSummaryFor360(balance),
-    annualPrepayTerms: terms.map((term) => pick(mapAnnualPrepayTerm(term), TERM_FIELDS)),
+    annualPrepayTerms: terms.map((term) => pick(mapAnnualPrepayTerm(term), techHandlesBilling(req) ? [...TERM_FIELDS, ...RENEWAL_FIELDS] : TERM_FIELDS)),
     prepaidPlans: plans.map((plan) => mapPrepaidPlanFor360(plan, dateOnlyForApi)),
   };
 }

@@ -3483,7 +3483,14 @@ export function estimateSuggestionMatchesService(suggestion, serviceType, covera
 
 // Both prepay paths use the service library for label selection only; prices
 // and coverage still come from their existing, independently guarded handlers.
+// The services a technician books, in the shape of the office's list, without what they cost us.
+async function bookedServices() {
+  const { groups } = await adminFetch("/admin/schedule/services-dropdown");
+  return groups.flatMap(({ items }) => items).filter((item) => item.id && !item.retiredForSale).map((item) => ({ name: item.name, service_key: item.serviceKey }));
+}
+
 function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, customerId = null }) {
+  const office = useIsStaffAdmin();
   const listId = useId();
   const [catalog, setCatalog] = useState([]);
   const [catalogError, setCatalogError] = useState(false);
@@ -3499,11 +3506,11 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
     // same filter the booking pickers read, so every choice here saves.
     const params = new URLSearchParams({ sellable: "true" });
     if (customerId) params.set("sellable_customer_id", String(customerId));
-    adminFetch(`/admin/services/dropdown?${params}`)
+    (office ? adminFetch(`/admin/services/dropdown?${params}`) : bookedServices())
       .then((rows) => { if (!cancelled) setCatalog(rows); })
       .catch(() => { if (!cancelled) setCatalogError(true); });
     return () => { cancelled = true; };
-  }, [customerId]);
+  }, [customerId, office]);
 
   // Locally derived options (history, prior plans, old terms) can still name
   // the retired plan for a customer who no longer holds it; the sellable
@@ -3545,6 +3552,20 @@ function AnnualPrepayServiceFields({ serviceOptions, serviceType, onChange, cust
     </label>
   </>;
 }
+
+// A refusal sits under a long form.
+const scrollToIt = (node) => node?.scrollIntoView?.({ block: "nearest" });
+
+// A technician records what they were handed.
+const prepayMethods = (office) => [
+  ["card_present", "In-person card"],
+  ["cash", "Cash"],
+  ["check", "Check"],
+  ["zelle", "Zelle"],
+  ["venmo", "Venmo"],
+  ["paypal", "PayPal"],
+  ["other", "Other"],
+].filter(([value]) => office || ["cash", "check"].includes(value));
 
 export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], estimateSuggestion = null, onClose, onSaved }) {
   const [confirm, confirmDialog] = useConfirmDialog();
@@ -3604,7 +3625,8 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
   const [serviceType, setServiceType] = useState(defaultServiceType);
   const [coverageCadence, setCoverageCadence] = useState(defaultCoverageCadence);
   const [visitCount, setVisitCount] = useState(defaultVisitCount);
-  const [method, setMethod] = useState("card_present");
+  const methodOptions = prepayMethods(useIsStaffAdmin());
+  const [method, setMethod] = useState(methodOptions[0][0]);
   const [termStart, setTermStart] = useState(initialStart);
   const [termEnd, setTermEnd] = useState(addMonthsInput(initialStart, 12));
   const [reference, setReference] = useState("");
@@ -3796,16 +3818,6 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
     }
   };
 
-  const methodOptions = [
-    ["card_present", "In-person card"],
-    ["cash", "Cash"],
-    ["check", "Check"],
-    ["zelle", "Zelle"],
-    ["venmo", "Venmo"],
-    ["paypal", "PayPal"],
-    ["other", "Other"],
-  ];
-
   // Commercial invoices add county sales tax on top of the entered amount
   // (residential is tax-free by operator policy), and the server records the
   // taxed invoice total as the paid amount. So this field is the PRE-TAX service
@@ -3951,7 +3963,7 @@ export function AnnualPrepayModal({ customer, activeTerm, prepaidPlans = [], ann
             />
           </label>
         {error && (
-            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
+            <div role="alert" ref={scrollToIt} className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {error}
           </div>
         )}
@@ -4027,6 +4039,29 @@ function prepayFirstVisit(chosen, visits, { serviceType, coverageCadence, visitC
   if (!visit) return { date: "", time: "", hint };
   const hour = /^(\d{2}:00)(?::00)?$/.exec(String(visit.window_start || ""));
   return { date: dateInputValue(visit.scheduled_date), time: hour ? hour[1] : "", hint: "From the visit already on the schedule." };
+}
+
+// A technician's year is billed first, then goes out as every invoice of theirs does (`sendNext`). The office's is already sent.
+async function sendPrepayInvoice({ sendNext, ...result }) {
+  if (!sendNext) return result;
+  try {
+    return { ...result, delivery: await adminFetch(`/admin/invoices/${result.invoice.id}/send`, { method: "POST", body: JSON.stringify({ firstDelivery: true }) }) };
+  } catch (err) {
+    // Only an answer from us that it was refused says nothing went out.
+    return { ...result, delivery: { ok: false, code: err.status >= 400 && err.status < 500 ? err.body?.code : "OUTCOME_UNCERTAIN", error: err.message } };
+  }
+}
+
+// What the page says when the year's invoice was made and its send was not plainly a success, or nothing. Only a clear refusal says
+// to send it again: one that went out, or may have, would reach the customer twice.
+function prepaySendProblem(delivery) {
+  if (delivery?.ok !== false) return "";
+  const legs = [delivery, delivery.sms, delivery.email].filter(Boolean);
+  const reason = legs.map(({ error }) => error).find(Boolean) || "no reason given";
+  const outcome = legs.map(({ code, deliveryOutcome }) => `${code} ${deliveryOutcome}`).join(" ");
+  if (/RECORD_FAILED/.test(outcome)) return `Invoice created. ${reason}`;
+  if (/uncertain/i.test(outcome)) return `Invoice created, but it may already have gone out (${reason}). Check it in Invoices before sending it again.`;
+  return `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.`;
 }
 
 export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = [], annualPrepayTerms = [], upcomingScheduled, onClose, onSaved }) {
@@ -4261,7 +4296,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
       if (Array.isArray(result?.warnings) && result.warnings.length) {
         await confirm(result.warnings.join("\n\n"), { title: "Schedule warning", confirmLabel: "OK", cancelLabel: null });
       }
-      await onSaved?.(result);
+      await onSaved?.(await sendPrepayInvoice(result));
     } catch (err) {
       setError(err.message || "Annual prepay invoice failed");
       setSaving(false);
@@ -4415,7 +4450,7 @@ export function AnnualPrepayInvoiceModal({ customer, activeTerm, prepaidPlans = 
             />
           </label>
         {error && (
-            <div role="alert" className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
+            <div role="alert" ref={scrollToIt} className="sm:col-span-2 px-3 py-2 bg-alert-bg text-alert-fg rounded-md text-14">
             {error}
           </div>
         )}
@@ -5363,7 +5398,7 @@ function SavedCards({ cards, onRemove }) {
 }
 
 // The office's tab without the office's controls (owner 2026-12-23). Only who handles billing may refund, or open an invoice.
-function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates, canOpenEstimates }) {
+function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPayment, cards, estimates, canOpenEstimates, prepay }) {
   const mayBill = useCanHandleBilling();
   return (
     <div className="c360-billing-content">
@@ -5375,6 +5410,7 @@ function TechnicianBilling({ c, balance, plans, invoices, payments, setRefundPay
       <SavedCards cards={cards} />
       <AdminAutopayPanelV2 customerId={c.id} />
       <AccountCreditPanelV2 customerId={c.id} />
+      {mayBill && prepay}
       {estimates?.length > 0 && <Customer360Estimates estimates={estimates} hrefFor={canOpenEstimates ? technicianHref : null} />}
       <BillingFacts c={c} showLane />
     </div>
@@ -5403,9 +5439,11 @@ function CustomerProfileBilling({
   reloadCustomer,
 }) {
   const plans = (displayedAnnualPrepayTerm || data.prepaidPlans?.length > 0) && billingSummary;
+  const prepay = <AnnualPrepayPanelV2 activeTerm={displayedAnnualPrepayTerm} onOpen={() => setAnnualPrepayOpen(true)} onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)} />;
   if (!isAdmin) {
     return (
       <TechnicianBilling
+        prepay={prepay}
         c={c}
         balance={<CustomerBalance owed={balanceOwed} overdue={overdueBalance} />}
         plans={plans || (c.servicePausedAt && billingSummary)}
@@ -5457,12 +5495,7 @@ function CustomerProfileBilling({
         canEdit={isAdmin}
         onChanged={onRefresh}
       />{" "}
-      <AnnualPrepayPanelV2
-        customer={c}
-        activeTerm={displayedAnnualPrepayTerm}
-        onOpen={() => setAnnualPrepayOpen(true)}
-        onSendInvoice={() => setAnnualPrepayInvoiceOpen(true)}
-      />
+      {prepay}
       {data.estimates?.length > 0 && <Customer360Estimates estimates={data.estimates} />}
       <BillingFacts c={c} />
       {isAdmin && (
@@ -9263,9 +9296,7 @@ function useCustomerProfileNavigation({
     setAnnualPrepayOpen(false);
     setAnnualPrepayInvoiceOpen(false);
     requestTabChange("billing");
-    const delivery = result?.delivery;
-    const reason = delivery?.error || delivery?.sms?.error || delivery?.email?.error || "no reason given";
-    await refreshAfterSave(delivery?.ok === false ? `Invoice created, but delivery failed: ${reason}. Open Invoices to resend.` : "");
+    await refreshAfterSave(prepaySendProblem(result?.delivery));
   };
   useEffect(() => {
     setAnnualPrepayOpen(false);

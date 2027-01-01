@@ -122,6 +122,8 @@ describe('Billing for a technician', () => {
     // Auto Pay and credit are read for a technician too (owner 2026-12-30); a collections hold never is.
     expect(requests.filter((path) => /autopay|credits|collection-hold/.test(path)).map((path) => path.split('/').at(-1)).sort()).toEqual(['autopay-state', 'credits']);
     expect(screen.getByRole('link', { name: 'Open' })).toHaveAttribute('href', expect.stringContaining('customerId=customer-a&invoice=inv-1'));
+    expect(screen.getByRole('button', { name: 'Record collected payment' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Send prepay invoice' })).toBeEnabled();
     fireEvent.click(screen.getByRole('button', { name: 'Refund' }));
     expect(await screen.findByLabelText('Refund amount')).toHaveValue(120);
   });
