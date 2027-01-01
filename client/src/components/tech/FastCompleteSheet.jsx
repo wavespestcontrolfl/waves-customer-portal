@@ -2923,7 +2923,7 @@ function VisitStep({
         request={request} hidden={diagUi.active} talk={talk} productVoice={productVoice} products={products} active={active}
         sprayMethod={sprayMethod} ctx={ctx} productsOpen={productsOpen} setProductsOpen={setProductsOpen}
         editAmounts={editAmounts} setEditAmounts={setEditAmounts} locked={locked} picker={picker}
-        phase1={phase1} stationBaits={stationBaits} baitOnItsPage={stopSheet.several} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
+        phase1={phase1} stationBaits={stationBaits} baitOnItsPage={stopSheet.baitOnPages} classic={keepsClassicCompleteSheet(service)} areaAddOnOwn={service.areaAddOnOwn} boraCare={boraCare} materials={materials}
       />
       <TraceSection trace={trace} locked={locked} busy={writing} onTrace={onTrace} tracer={tracer} optional outlineReuse={outlineReuse} />
       <TreatmentAddonsSection check={addonCheck} locked={locked} />

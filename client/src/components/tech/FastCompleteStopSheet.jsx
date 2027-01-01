@@ -5,10 +5,10 @@
 import React, { Suspense, useCallback, useEffect, useState } from 'react';
 import { lazyPanel } from '../LazyPanel';
 import { hasAmount } from '../../lib/fast-complete-products';
-import { formWord, LAWN, TREE_SHRUB } from '../../lib/finish-with-pest';
+import { formWord, LAWN, stationWord, TREE_SHRUB } from '../../lib/finish-with-pest';
 import { LeaveOpen, useFormPages } from './FastCompleteBothVisits';
 import { CompleteFooter } from './FastCompleteParts';
-import { StepFooter } from './FastCompleteReport';
+import { LANE_TITLES, StepFooter } from './FastCompleteReport';
 import ServicePages, { pageAt } from './FastCompleteServicePages';
 
 const LawnStopPage = lazyPanel(() => import('./FastCompleteLawnStopPage').then((m) => ({ default: m.LawnStopPage })));
@@ -22,7 +22,18 @@ const FORM_PAGES = {
   rodent_trapping: TrappingStopPage, termite_treatment: TreatmentStopPage, termite_inspection: InspectionStopPage, mosquito: MosquitoStopPage,
   [TREE_SHRUB]: TreeShrubStopPage, [LAWN]: LawnStopPage,
 };
-const PEST = { key: 'pest', label: 'Pest' };
+// A typed visit's name on its own page of the pest sheet; a lane visit has its record's.
+const TYPED_TITLES = {
+  cockroach: 'Roach', german_roach_knockdown: 'Roach', palmetto_roach_knockdown: 'Roach', flea: 'Flea', pest_inspection: 'Pest inspection',
+  mosquito_event: 'Mosquito', wildlife_trapping: 'Wildlife', palm_injection: 'Palm',
+  rodent_exclusion: 'Exclusion', rodent_sanitation: 'Sanitation', rodent_inspection: 'Rodent inspection', rodent_trapping: 'Rodent',
+  rodent_bait_station: stationWord('rodent_bait_station'), termite_bait_station: stationWord('termite_bait_station'),
+};
+/** The pest sheet's own page, by what its visit is. */
+export function pestPageOf({ boraCareFlow, typedType, laneKey, serviceType }) {
+  const title = TYPED_TITLES[typedType] || LANE_TITLES[laneKey] || (boraCareFlow && 'Bora-Care');
+  return { key: 'pest', label: title || (typedType || laneKey ? serviceType : 'Pest') };
+}
 /** The first page of a sheet that leads a stop with no pest visit. */
 export const firstPageOf = (type) => ({ key: type, label: formWord(type) });
 
@@ -44,7 +55,7 @@ export function useLawnCatalog(wanted, request) {
  * The visits Send finishes (`stop`: those noted or tapped), their pages and the open one. `holds` puts what those two still need
  * first; `field` adds their completions. `forms`: what the pages with their own form share with the sheet.
  */
-export function useStopSheet({ first = PEST, ctx, recordState, service, note, setForm, forms: { submissions, ...shared } }) {
+export function useStopSheet({ service, first = pestPageOf(service), ctx, recordState, note, setForm, forms: { submissions, ...shared } }) {
   const [page, setPage] = useState(first.key);
   const onNote = useCallback(
     (text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })),
@@ -62,7 +73,7 @@ export function useStopSheet({ first = PEST, ctx, recordState, service, note, se
     },
   });
   const list = [first, ...(pages || [])];
-  return { ...sheet, onNote, several: !!pages, list, at: pageAt(list, page), setPage, holds: (reason) => hold || reason };
+  return { ...sheet, onNote, several: !!pages, baitOnPages: !!recordState.pages, list, at: pageAt(list, page), setPage, holds: (reason) => hold || reason };
 }
 
 /**
@@ -86,12 +97,15 @@ function useOnceTrue(now) {
   return was || now;
 }
 
-/** At a stop of several services the report stands alone: a record's card shows under it only when something is missing. */
+/**
+ * At a stop of several services the report stands alone: a record's card shows under it only when something is missing. A visit
+ * that leads with a record of its own (a typed or lane visit: `mode`) keeps its cards, where its answers are checked and picked.
+ */
 export function useReportCards({ several }, { draft, writing, recordState, active }) {
   const written = !!draft && !writing;
   const record = useOnceTrue(written && !!recordState.stationGate.complete);
   const bait = useOnceTrue(written && active.some((row) => row.forBaitVisit && !hasAmount(row)));
-  const alone = several && !!draft;
+  const alone = several && !!draft && !recordState.mode;
   return { record: (card) => (alone && !record ? null : card()), bait: (cards) => (alone && !bait ? null : cards()) };
 }
 
