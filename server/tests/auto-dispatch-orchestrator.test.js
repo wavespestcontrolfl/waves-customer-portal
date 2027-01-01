@@ -2278,8 +2278,8 @@ describe('run log line words the day-move rule for the guard mode in force', () 
   test('tiers says day moves start 7 days out', () => {
     expect(describeGuardRule('tiers', '2026-11-09', '2026-10-26')).toBe('tiers: day moves from 7 days out, frozen under 24h');
   });
-  test('flex says frozen under 25h and day moves land on or after today + 5', () => {
-    expect(describeGuardRule('flex', '2026-11-09', '2026-10-26')).toBe('flex: frozen under 25h, day moves on or after 2026-10-31');
+  test('flex says frozen under 25h and day moves land on or after today + 4', () => {
+    expect(describeGuardRule('flex', '2026-11-09', '2026-10-26')).toBe('flex: frozen under 25h, day moves on or after 2026-10-30');
   });
 });
 

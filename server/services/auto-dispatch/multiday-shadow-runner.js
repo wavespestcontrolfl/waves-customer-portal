@@ -12,6 +12,7 @@ const { autoDispatchMultidaySolverMode, zoneRouteDaysLive } = require('../../con
 const { etDateString, parseETDateTime } = require('../../utils/datetime-et');
 const { dateOnlyWeekday } = require('../../utils/date-only');
 const { toDateStr, shiftDateStr } = require('./dates');
+const { yieldToLoop } = require('../../utils/yield-to-loop');
 const { HQ, resolveGeo, driveMin } = require('./geo');
 const { stopPlanningMinutes } = require('./route-model');
 const { isEligibleForAutoDispatch, lapsedPlanKeys, planKey } = require('./eligibility');
@@ -419,13 +420,14 @@ function plannedRowsByDay(moves, snapshot) {
  * Checks every day a visit would join, hour by hour. `hours` maps a visit to its planned arrival hour (minutes);
  * `rejected` lists the visits that do not fit, with the day each must stay off.
  */
-function checkPlanHours(moves, snapshot) {
+async function checkPlanHours(moves, snapshot) {
   const dayByKey = dayMapOf(snapshot);
   const sets = { movedIds: new Set(moves.map((m) => String(m.serviceId))), lockedIds: lockedIdsOf(snapshot) };
   const rowsByDay = plannedRowsByDay(moves, snapshot);
   const hours = new Map(); const rejected = [];
   for (const key of new Set(moves.map((m) => `${m.toDate}|${m.toTechId}`))) {
     const day = dayByKey.get(key);
+    await yieldToLoop();
     const plan = planChangedDay(day, rowsByDay.get(key), sets);
     for (const row of plan.rejected.flat()) rejected.push({ id: String(row.id), date: day.date });
     const placed = plan.best ? plan.trips.flatMap((trip) => trip.map((row) => [String(row.id), plan.best.slots[String(trip[0].id)]])) : [];
@@ -436,7 +438,7 @@ function checkPlanHours(moves, snapshot) {
 
 // Drive saved on the days the plan changes. Both sides are the best hours for that day's visits, locked ones at their own
 // (a day no hours fit is read as booked), so a detour a locked hour already forces today is not charged to the plan.
-function savedAtHours(moves, snapshot) {
+async function savedAtHours(moves, snapshot) {
   const dayByKey = dayMapOf(snapshot);
   const lockedIds = lockedIdsOf(snapshot);
   const driveOn = (key, rowsByDay, movedIds) => {
@@ -449,7 +451,12 @@ function savedAtHours(moves, snapshot) {
   const planned = plannedRowsByDay(moves, snapshot);
   const movedIds = new Set(moves.map((m) => String(m.serviceId)));
   const changed = new Set(moves.flatMap((m) => [`${m.fromDate}|${m.fromTechId}`, `${m.toDate}|${m.toTechId}`]));
-  return round1([...changed].reduce((sum, key) => sum + driveOn(key, booked, new Set()) - driveOn(key, planned, movedIds), 0));
+  let saved = 0;
+  for (const key of changed) {
+    await yieldToLoop();
+    saved += driveOn(key, booked, new Set()) - driveOn(key, planned, movedIds);
+  }
+  return round1(saved);
 }
 
 function runSolverOffThread(payload) {
@@ -478,8 +485,8 @@ async function planMonth(snapshot, options) {
     const stops = snapshot.stops.map((s) => ({ ...s, bannedDates: banned.get(s.id) || [] }));
     const result = { ...(await runSolverOffThread({ stops, days: snapshot.days, todayEt: snapshot.todayEt, options })), rounds };
     if (!result.moves.length) return result;
-    const { hours, rejected } = checkPlanHours(result.moves, snapshot);
-    const savedDriveMin = rejected.length ? 0 : savedAtHours(result.moves, snapshot);
+    const { hours, rejected } = await checkPlanHours(result.moves, snapshot);
+    const savedDriveMin = rejected.length ? 0 : await savedAtHours(result.moves, snapshot);
     if (savedDriveMin > result.movesCostMin) {
       const after = { ...result.after, totalDriveMin: round1(result.before.totalDriveMin - savedDriveMin) };
       return { ...result, savedDriveMin, after, moves: result.moves.map((m) => ({ ...m, startMin: hours.get(m.serviceId) })) };
