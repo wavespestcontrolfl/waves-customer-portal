@@ -753,7 +753,6 @@ async function computeCoreKpis(period = 'mtd', range = null) {
       if (endDate < start) endDate = start;
     }
 
-    // Run the 8 independent top-half KPI queries concurrently under the shared 4-slot pool.
     const [svcAgg, cbAgg, csatRow, srFin, techState, leadMetrics, arState, atGoal] = await runBoundedPool(DASHBOARD_QUERY_CONCURRENCY, [
       // Service completion rate — scheduled_services in window
       () => db('scheduled_services').modify(whereNotInternalTestCustomer, 'scheduled_services.customer_id')
