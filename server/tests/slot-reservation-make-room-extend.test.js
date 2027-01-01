@@ -148,6 +148,23 @@ describe('extendReservation — a make-room hold\'s re-proven chain against othe
     expect(update.update).not.toHaveBeenCalled();
   });
 
+  test.each(['timed_out', 'error', 'prefs_unreadable'])('the proof could not run (%s): no verdict, and the hold is neither deleted nor extended', async (reason) => {
+    estimateSlotAvailability.verifyMakeRoomOffer.mockResolvedValue({ reason });
+    const { dead, update } = harness({ hold: MAKE_ROOM_HOLD, probeRuns: false });
+    const err = await extend().catch((e) => e);
+    expect(err).toMatchObject({ message: 'the route check could not run; the held time stands' });
+    expect(err.code).toBeUndefined();
+    expect(dead.del).not.toHaveBeenCalled();
+    expect(update.update).not.toHaveBeenCalled();
+  });
+
+  test('the proof ran and the hour no longer holds: superseded', async () => {
+    estimateSlotAvailability.verifyMakeRoomOffer.mockResolvedValue({ reason: 'route_arrival_window' });
+    const { dead } = harness({ hold: MAKE_ROOM_HOLD, superseded: true });
+    await expect(extend()).rejects.toMatchObject({ code: 'SLOT_UNAVAILABLE' });
+    expect(dead.del).toHaveBeenCalled();
+  });
+
   test('the gate turns off while the proof runs: the make-room hold is superseded, never extended (Codex pre-push P1)', async () => {
     makeRoom.bookingMakeRoomMode.mockReturnValueOnce('on').mockReturnValue('off');
     const checks = [probeOf(), probeOf(), probeOf()];
