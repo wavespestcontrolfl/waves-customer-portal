@@ -17,4 +17,6 @@
 - Visits billed $0, and visits with no products or no time, are counted in the opened row beside the figure they affect. Under 10 visits, Made says "Few visits".
 - The office bills of a month and the cost of free visits stay as they were. The kept-an-hour chart and the monthly breakdown of real visits went with the old list.
 
+- Since 2027-01-01 Made counts the truck's GPS minutes at each stop: [the decision](2027-01-01-made-counts-the-trucks-own-time.md).
+
 **Revisit if:** the protocol cards get an amount for a whole visit; Should can then read them and the alert can go.

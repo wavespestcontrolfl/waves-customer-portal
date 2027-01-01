@@ -601,7 +601,7 @@
         "marginPct": 77.88
       },
       "made": {
-        "visits": 40,
+        "visits": 40, "estimatedTime": 31,
         "unbilled": 5,
         "noProducts": 6,
         "noTime": 2,

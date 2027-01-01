@@ -58,7 +58,7 @@ function Basis({ service: { visits, noProducts, noTime, yours, buyer } }) {
   return (
     <div>
       <Heads>Where the costs come from</Heads>
-      <CostLine name="Measured" from="Tracked drives, logged products, bills" {...share((pct) => pct)} />
+      <CostLine name="Measured" from="Tracked time and drives, logged products, bills" {...share((pct) => pct)} />
       <CostLine name="Estimated" from="Standard minutes, untracked drives" {...share((pct) => 100 - pct)} />
       {noProducts > 0 && <CostLine name="Missing products" from={missing(noProducts)} />}
       {noTime > 0 && <CostLine name="Missing time" from={missing(noTime)} />}
