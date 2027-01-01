@@ -10,6 +10,14 @@ const fromCounty = (feet) => `Using ${Math.round(feet)} ft, from county wall dra
 const fromBox = (feet) => `Using ${Math.round(feet)} ft, from the Perimeter LF box`;
 const estimated = (feet) => `Using about ${Math.round(feet)} ft, estimated from footprint`;
 
+// The first floor the county drew, for the auto-filled footprint. Same rule as countyFirstFloorSqFt in
+// server/services/pricing-engine/property-calculator.js: one whole home, at the size and story count the lookup gave.
+export function drawnFirstFloor(form, drawn) {
+  const sameHome = Number(drawn?.livingSqFt) === Number(form.homeSqFt) && Number(drawn?.stories) === (Number(form.stories) || 1);
+  if (!sameHome || NOT_A_DETACHED_HOME.test(form.propertyType)) return null;
+  return Number(drawn.sqFt) < Number(drawn.livingSqFt) ? positive(drawn.sqFt) : null;
+}
+
 function countyFeet(walls, form, revising) {
   if (walls?.kept) return positive(walls.kept.feet);
   // A saved quote keeps the length it was priced on, so a newer measurement is not promised before the server answers.

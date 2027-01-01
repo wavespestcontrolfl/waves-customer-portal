@@ -83,7 +83,7 @@ import { COMMERCIAL_SUITE_SOURCE_LABELS, sizedSuite } from "../../lib/commercial
 import PropertyLookupResult from "../../components/admin/PropertyLookupResult";
 import AreaAddOnsGroup, { PerApplicationPrice } from "../../components/admin/AreaAddOnsGroup";
 import { isFootprintFreeSelection } from "../../lib/estimate-footprint";
-import { termiteBaitLengthNote } from "../../lib/termiteBaitLengthNote";
+import { drawnFirstFloor, termiteBaitLengthNote } from "../../lib/termiteBaitLengthNote";
 import { isKnownSize, isSavedFill, keptFields, lawnSizeSource } from "../../lib/savedPropertyFacts";
 import { HomePictures } from "../../components/estimates/PropertyFacts";
 import useSavedSizes from "../../components/estimates/useSavedSizes";
@@ -3910,6 +3910,7 @@ function EstimateToolViewV2({
     setSavedViewUrl(null);
   }, []);
 
+  const [enrichedProfile, setEnrichedProfile] = useState(null);
   // Prefill bait-station footprint from house sqft, but keep BoraCare and
   // Pre-Slab manual because those measurements often are not property-record values.
   useEffect(() => {
@@ -3926,7 +3927,8 @@ function EstimateToolViewV2({
       // classification.
       const suiteSized = form._suiteSizedLookup && isCommercialEstimateInput(form)
         && !suiteStoriesAreConfirmed(form);
-      const fp = termiteFootprintFromHome(sqft, form.stories, suiteSized);
+      const drawn = isCommercialEstimateInput(form) ? null : drawnFirstFloor(form, enrichedProfile?.firstFloor);
+      const fp = drawn || termiteFootprintFromHome(sqft, form.stories, suiteSized);
       setForm((f) => {
         // footprintUnknown lookup (association aggregate, story count
         // unknown): homeSqFt is the summed living area and stories a
@@ -3951,14 +3953,13 @@ function EstimateToolViewV2({
         return { ...f, ...upd, _termiteFootprintAuto: true };
       });
     }
-  }, [form.homeSqFt, form.stories, form._storiesEdited, form.svcTermiteBait, form._suiteSizedLookup, form.isCommercial, form.propertyType, form._suiteStoriesVerified]);
+  }, [form.homeSqFt, form.stories, form._storiesEdited, form.svcTermiteBait, form._suiteSizedLookup, form.isCommercial, form.propertyType, form._suiteStoriesVerified, enrichedProfile?.firstFloor]);
 
   const people = useQuotePeople({
     search: customerSearch, token, off: isWalkupScope, askLeads: !editMode?.id && !groupAnchorId && !savedId,
   });
   const { customers, leads: leadMatches, status: customerSearchStatus, leadStatus: leadSearchStatus } = people;
 
-  const [enrichedProfile, setEnrichedProfile] = useState(null);
   const mosquitoRecommendations = useMemo(
     () => buildMosquitoRecommendations(form, estimate, enrichedProfile),
     [form, estimate, enrichedProfile],

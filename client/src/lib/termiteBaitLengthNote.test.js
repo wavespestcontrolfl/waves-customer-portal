@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { termiteBaitLengthNote } from "./termiteBaitLengthNote";
+import { drawnFirstFloor, termiteBaitLengthNote } from "./termiteBaitLengthNote";
 
 const form = { homeSqFt: "1677", termiteFootprintSqFt: "1677", landscapeComplexity: "SIMPLE" };
 const walls = { wallsFt: 214, aroundCageFt: null, livingSqFt: 1677 };
@@ -45,5 +45,19 @@ describe("the length line under the termite bait override box", () => {
   it("says nothing beside a typed length, or with no size to go on", () => {
     expect(note({ termitePerimeterLF: "220" })).toBeNull();
     expect(note({ termiteFootprintSqFt: "" })).toBeFalsy();
+  });
+});
+
+describe("the first floor the county drew", () => {
+  const drawn = { sqFt: 2800, livingSqFt: 4200, stories: 2 };
+  const home = { homeSqFt: "4200", stories: "2", propertyType: "Single Family" };
+
+  it("stands for the home the lookup sized, and for no other", () => {
+    expect(drawnFirstFloor(home, drawn)).toBe(2800);
+    expect(drawnFirstFloor(home, undefined)).toBeNull();
+    for (const changed of [{ homeSqFt: "4150" }, { stories: "1" }, { stories: "" }, { propertyType: "Townhome" }]) {
+      expect(drawnFirstFloor({ ...home, ...changed }, drawn)).toBeNull();
+    }
+    expect(drawnFirstFloor(home, { ...drawn, sqFt: 4300 })).toBeNull();
   });
 });

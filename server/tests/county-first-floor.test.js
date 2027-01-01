@@ -64,6 +64,15 @@ describe('the lookup', () => {
   });
   afterEach(() => { delete process.env.GATE_COUNTY_FIRST_FLOOR; global.fetch = realFetch; });
 
+  test('the slab, attic and perimeter prefills stand on the same floor, and stay empty where the lookup left them empty', async () => {
+    const split = { estimatedSlabSqFt: 1300, estimatedAtticSqFt: 1300, estimatedPerimeterLF: 195 };
+    expect((await run(home({}, split))).enriched).toMatchObject({ estimatedSlabSqFt: 1150, estimatedAtticSqFt: 1150, estimatedPerimeterLF: 183 });
+    const none = { estimatedSlabSqFt: null, estimatedAtticSqFt: null, estimatedPerimeterLF: null };
+    expect((await run(home({}, none))).enriched).toMatchObject({ ...none, firstFloor: STAMP });
+    process.env.GATE_COUNTY_FIRST_FLOOR = '';
+    expect((await run(home({}, split))).enriched).toMatchObject(split);
+  });
+
   test('leaves the first floor on the profile, keeps the drawing and asks for no roof', async () => {
     const { enriched } = await run();
     expect(enriched.firstFloor).toEqual(STAMP);

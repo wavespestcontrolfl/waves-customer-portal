@@ -240,7 +240,15 @@ function floorStamp(home, walls, { enriched }) {
   const sqFt = positive(walls.firstFloorSqFt);
   const livingSqFt = positive(enriched.homeSqFt); // the size this lookup hands out, so a price can tell a typed one
   if (!sqFt || sqFt >= livingSqFt) return {};
-  return { firstFloor: { sqFt, livingSqFt, stories: positive(enriched.stories) || 1 } };
+  // The slab, attic and perimeter prefills were worked out from the even split; they stand on the same floor.
+  const split = positive(enriched.estimatedSlabSqFt);
+  return {
+    firstFloor: { sqFt, livingSqFt, stories: positive(enriched.stories) || 1 },
+    ...(split ? {
+      estimatedSlabSqFt: sqFt, estimatedAtticSqFt: sqFt,
+      estimatedPerimeterLF: Math.round(enriched.estimatedPerimeterLF * Math.sqrt(sqFt / split)),
+    } : {}),
+  };
 }
 
 // What this caller declared, with the gates as they are now.
