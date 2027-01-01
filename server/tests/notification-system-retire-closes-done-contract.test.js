@@ -53,6 +53,9 @@ const PERSON_OR_OTHER_TABLE = {
   'services/portal-messages.js': [
     { includes: 'async function markRead(', reason: 'a customer reading their own portal thread marks the bells of the answers they saw read' },
   ],
+  'services/procurement/siteone-account-orders.js': [
+    { includes: 'async function saveOrders(', reason: 'writes the siteone_orders table (when the order was read on the account), not notifications' },
+  ],
   'services/sms-operational-actions.js': [
     { includes: 'Any other staff update', reason: 'a staff edit or snooze leaves the promise open, so its bell is only read (dismiss and fulfill close it done)' },
   ],

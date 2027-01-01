@@ -263,7 +263,7 @@ describe('appointment tagger prep email', () => {
       const spy = jest.spyOn(AppointmentTagger, 'triggerPestPrep').mockResolvedValue(undefined);
       try {
         await AppointmentTagger.onServiceScheduled('svc-1');
-        expect(spy).toHaveBeenCalledWith(expect.objectContaining({ service_type: serviceType }), pestType);
+        expect(spy).toHaveBeenCalledWith(expect.objectContaining({ service_type: serviceType }), pestType, {});
       } finally {
         spy.mockRestore();
       }

@@ -52,7 +52,7 @@ async function gh([route]) {
   if (route.includes('/commits')) return [{ commit: { committer: { date: '2026-08-10T00:00:00Z' }, message: 'Retire deposits (#5)\n\nmore' } }];
   return { items: [{ number: 4, title: 'Trenching merge', closed_at: '2026-12-01T00:00:00Z' }] };
 }
-const ask = (query, options) => look(root, query, { gh, repo: 'o/r', fetched: true, today: '2026-12-29', ...options });
+const ask = (query, options) => look(root, query, { gh, portal: async () => ({ look_ups: [{ tool: 'get_equipment', about: 'Trucks and tools.' }], screens: [{ endpoint: '/admin/vehicles' }] }), repo: 'o/r', fetched: true, today: '2026-12-29', ...options });
 
 test('words are matched by their stem, inside names too, and filler is dropped', () => {
   expect(stems('What about the estimateDeposits?')).toEqual(['estimat', 'deposit']);
@@ -125,4 +125,12 @@ test('a part that could not be read says so instead of reading as nothing found'
   expect(out).toContain('COULD NOT FETCH main');
   expect(out.match(/COULD NOT READ GITHUB/g)).toHaveLength(2);
   expect(await ask('zebra')).toContain('Try other words');
+});
+
+test('the look-ups that hold the live record are named, and a portal it cannot read is said', async () => {
+  expect(await ask('trenching')).toContain('- get_equipment: Trucks and tools.');
+  expect(await ask('trenching')).toContain('- read_admin_data /admin/vehicles');
+  const out = await ask('trenching', { portal: async () => { throw new Error('no key'); } });
+  expect(out).toContain('COULD NOT READ THE PORTAL, so check this yourself: no key');
+  expect(out).toContain('#8 Trenching card');
 });

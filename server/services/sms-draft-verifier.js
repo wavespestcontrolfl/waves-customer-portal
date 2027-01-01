@@ -189,7 +189,7 @@ function buildReviseAddendum(violations, { realAnswers = false } = {}) {
 ${list}
 
 Rewrite the reply now. State ONLY facts present in the context above. For anything you don't have — an exact time, a tech name, what was found, a billing detail — do NOT invent it: ${realAnswers
-    ? 'leave it out and promise no check, confirmation or reply. Answer only the parts the facts cover; when nothing is left, return "kind": "ABSTAIN" with an empty reply.'
+    ? 'leave it out and promise no check, confirmation or reply. Answer every question in the text; when the facts cannot answer one of them, return ABSTAIN (a covered pest report still gets its free re-service offer). Otherwise answer from the facts; when nothing is left, return "kind": "ABSTAIN" with an empty reply.'
     : "acknowledge warmly and say you'll confirm and get right back to them."} Respond with the same JSON object format.`;
 }
 

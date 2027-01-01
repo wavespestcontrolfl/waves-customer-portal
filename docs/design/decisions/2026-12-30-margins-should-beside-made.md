@@ -1,6 +1,6 @@
 # 2026-12-30: Pricing > Margins shows what each service should keep beside what it made
 
-**Decision:** The services list of Pricing > Margins has two columns, Should and Made, in place of Yours and Buyer. Should is the goal: the live quote price of one sample home, the target minutes, 10 planned drive minutes, the pricing labor rate and the planned products at today's catalog prices. Made is the average real visit of the period, at the buyer's rate, visits billed $0 included.
+**Decision:** The services list of Pricing > Margins has two columns, Should and Made, in place of Yours and Buyer. Should is the goal: the live quote price of one sample home, the target minutes, 12 planned drive minutes (10 until [2027-01-01](2027-01-01-one-drive-time-12-minutes.md)), the pricing labor rate and the planned products at today's catalog prices. Made is the average real visit of the period, at the buyer's rate, visits billed $0 included.
 
 **Context:** The owner approved a picture of it on 2026-12-30: "these are based on not pulling from our current numbers ... this is just what our goals are ... we're pulling in the inventory prices when we raise or low prices based on price match. And we swapped out if we change protocols."
 

@@ -6590,8 +6590,12 @@
         "endpoint": "/admin/dispatch/products/catalog",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "lPzv7pZ2uK7lzN44EtE8-Qc8CyErurFWnrWu1a59m94",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "YU0wpLmau6lgcHoZ0id0urfNJferXG-hzSkJNXIYXHY",
+      "exception": {
+        "review": "The project form reads the product list when it opens. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
+        "reason": "A read-only list for picking products in the form. No Intelligence Bar tool is added or claimed; the read stays unsupported in the count."
+      }
     },
     {
       "id": "2784c386498e3c89c4165478",
@@ -13000,13 +13004,13 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "Ryuidb3yoU5yih4lwrJoyuFFVOSU-vlunn3Qx60aSeg",
+      "reviewedFingerprint": "CMOZY9JxA3kMpGWof9MeEr4vc9jqmTHHGdc94BVUmk0",
       "tools": [],
       "evidence": [
         "client/src/components/schedule/VisitProductCatalog.test.jsx"
       ],
       "exception": {
-        "review": "Visit forms request GET /admin/dispatch/products/catalog on open. The existing route returns active, technician-selectable products and strips owner pricing for non-admins. Closing the form cancels the read.",
+        "review": "Visit forms request GET /admin/dispatch/products/catalog on open. The existing route returns active, technician-selectable products and strips owner pricing for non-admins. Closing the form cancels the read. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
         "reason": "This moves an existing read into the form. No Intelligence Bar tool has demonstrated equivalent role-based catalog access."
       }
     },
@@ -18364,8 +18368,12 @@
         "endpoint": "/admin/dispatch/products/catalog",
         "resolution": "literal_or_template"
       },
-      "baselineFingerprint": "_XvZXSqSNkBZWIwzAnyONi0Z_KxgpLSwECzIkkXY3Cw",
-      "status": "unmapped"
+      "status": "reviewed_unmapped",
+      "reviewedFingerprint": "unLuAiiz70PZCsYVJAOj8DXH3_7emSx-tNqZKXvZAW4",
+      "exception": {
+        "review": "The project form reads the product list when it opens. Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
+        "reason": "A read-only list for picking products in the form. No Intelligence Bar tool is added or claimed; the read stays unsupported in the count."
+      }
     },
     {
       "id": "6e12aedf3310e9edf763f9e0",
@@ -38218,9 +38226,9 @@
         "resolution": "literal_or_template"
       },
       "status": "reviewed_unmapped",
-      "reviewedFingerprint": "BKfXUf51LPgTPoBqJ1bzfkysLfcK0XCEjLp4zAq0IEM",
+      "reviewedFingerprint": "Dl5hcNcY51uvTgS4VR8xCUWmyvGl7zNJgGMbNDAESOg",
       "exception": {
-        "review": "Lawn Fast Complete sheet (PR #5824, GATE_LAWN_FAST_COMPLETE): \"Check stock\" re-reads GET /admin/dispatch/products/catalog, the catalog the Dispatch page already loads, for a product restocked while the sheet is open. Test: FastCompleteLawnSheet.test.jsx (zero stock).",
+        "review": "Lawn Fast Complete sheet (PR #5824, GATE_LAWN_FAST_COMPLETE): \"Check stock\" re-reads GET /admin/dispatch/products/catalog, the catalog the Dispatch page already loads, for a product restocked while the sheet is open. Test: FastCompleteLawnSheet.test.jsx (zero stock). Re-reviewed 2027-01-01: it now asks for ?fields=form, the same rows with only the fields the forms use; roles, costs and effects are unchanged.",
         "reason": "A read-only refresh of stock figures inside the completion sheet. Not an operator action for the Intelligence Bar to map."
       }
     },

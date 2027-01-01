@@ -28,6 +28,7 @@
     "joi": "^17.13.9",
     "jsonwebtoken": "^9.0.2",
     "knex": "^3.3.0",
+    "laz-perf": "0.0.7",
     "morgan": "^1.10.0",
     "multer": "^2.5.0",
     "node-cron": "^3.0.3",

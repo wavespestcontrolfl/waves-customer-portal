@@ -363,7 +363,7 @@ function triageHoldLink(r) {
   if (r.call_log_id) return `/admin/communications#tab=calls&call=${encodeURIComponent(r.call_log_id)}`;
   const cid = r.call_customer_id || r.sms_customer_id || r.related_customer_id;
   if (cid) return `/admin/customers?customerId=${encodeURIComponent(cid)}&tab=comms`;
-  return '/admin/communications#tab=triage';
+  return '/admin/communications#tab=checks';
 }
 
 async function readTriageHumanHolds(database) {
@@ -423,12 +423,12 @@ async function loadHumanHolds({ database = db, now = new Date() } = {}) {
     }),
   ].filter(Boolean).sort((a, b) => a.ts - b.ts);
   const oldest = candidates.length ? (({ ts: _ts, link: _link, ...rest }) => rest)(candidates[0]) : null;
-  const link = candidates[0]?.link || '/admin/communications#tab=triage';
+  const link = candidates[0]?.link || '/admin/communications#tab=checks';
   return { count: triageHolds.length + unpinnedVisits.length, oldest, link, unread, hasTriageHolds: triageHolds.length > 0 };
 }
 
 function humanHoldsPagesText(humanHolds, link) {
-  const triagePath = '/admin/communications#tab=triage';
+  const triagePath = '/admin/communications#tab=checks';
   const hasTriage = Boolean(humanHolds.hasTriageHolds) || (humanHolds.oldest && humanHolds.oldest.kind !== 'unpinned_booked_visit');
   if (hasTriage && link !== triagePath) {
     return `Pages: ${link} (oldest) and ${triagePath} (resolve triage)`;
@@ -446,7 +446,7 @@ function humanHoldsList(humanHolds) {
   const oldestHeading = partial ? 'Oldest readable unhandled hold' : 'Oldest unhandled hold';
   const oldestText = o ? ` ${oldestHeading}: ${o.label}${meta ? ` (${meta})` : ''}.` : '';
   const partialNote = partial ? ' (partial read — one hold source could not be checked)' : '';
-  const link = humanHolds.link || '/admin/communications#tab=triage';
+  const link = humanHolds.link || '/admin/communications#tab=checks';
   const pagesText = humanHoldsPagesText(humanHolds, link);
   return [{
     key: 'humanHolds',

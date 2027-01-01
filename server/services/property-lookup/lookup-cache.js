@@ -452,6 +452,8 @@ const EVIDENCE_BACKFILL_KEYS = {
   _permitLiveStatus: 'TRUE',
   // The lawn read off the county's newer photo (county-photo-lawn.js). A read of a newer photo set replaces an older one.
   _countyPhotoLawn: 'TRUE',
+  // The lot's size from the county photo and the height survey (lawn-height.js), for comparison with today's.
+  _lawnHeight: 'TRUE',
   // County wall lengths (termite-bait-walls.js). A drawing of this row's parcel is never replaced, only completed with
   // its photo (`replaces`), so one that finishes late cannot overwrite a newer one.
   _countyWalls: "(property_record->'_countyWalls' IS NULL OR property_record->'_countyWalls'->>'parcelId' IS DISTINCT FROM property_record->'_parcel'->>'paoParcelId')",
@@ -610,6 +612,18 @@ async function getStoredCountyPhotoLawn(address, parcel) {
   const row = await db('property_lookups').where({ address_hash: addressKey(address).hash }).first('property_record');
   const saved = row?.property_record;
   return saved?._parcel?.parcelId === parcel?.parcelId ? saved?._countyPhotoLawn : undefined;
+}
+
+// The newest lawn-height reading of this lot, on whichever address it was looked up (lawn-height.js).
+async function getStoredLawnHeight(parcel, version) {
+  if (isCacheDisabled()) return undefined;
+  const row = await db('property_lookups')
+    .where({ parcel_id: parcel.parcelId })
+    .whereRaw("property_record->'_parcel'->>'county' = ?", [parcel.county])
+    .whereRaw("property_record->'_lawnHeight'->>'version' = ? AND property_record->'_lawnHeight'->>'status' = 'ok'", [version])
+    .orderBy('data_saved_at', 'desc')
+    .first('property_record');
+  return row?.property_record._lawnHeight;
 }
 
 async function getStoredLivePermitEvidence(address) {
@@ -864,6 +878,12 @@ async function saveLookup(address, result, attemptId) {
       attachPixelTurfShadowToCachedLookup,
       payload.payload_attempt_id,
     );
+    require('./lawn-height').recordLawnHeight({
+      result,
+      attach: (reading) => attachEvidenceToCachedLookup(address, '_lawnHeight', reading, {
+        attemptId: payload.payload_attempt_id, dataSavedAt: dataAsOf, requireRowVersionGuard: true,
+      }),
+    });
     logger.info('[lookup-cache] saved lookup', {
       county: payload.county, hasParcel: Boolean(record._parcel), ttlDays, shortTtl: shortTtl || undefined,
     });
@@ -986,6 +1006,7 @@ module.exports = {
   attachWaterGisToCachedLookup,
   attachCountyPhotoLawnToCachedLookup,
   getStoredCountyPhotoLawn,
+  getStoredLawnHeight,
   attachPoolPermitsToCachedLookup,
   attachAddressAuditToCachedLookup,
   attachCommercialSuiteSizeToCachedLookup,

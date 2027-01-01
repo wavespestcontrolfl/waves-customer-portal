@@ -293,7 +293,7 @@ describe('DiPel and manganese sulfate guide entries (owner 2026-10-05)', () => {
   });
 
   test('they are conditional only, in the caterpillar and palm-manganese months', () => {
-    for (const m of ['Mar', 'Apr', 'Jun', 'Jul', 'Dec']) expect(conditionalKeys(m)).toContain('dipel');
+    for (const m of ['Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Dec']) expect(conditionalKeys(m)).toContain('dipel');
     for (const m of ['Feb', 'May', 'Jun', 'Sep', 'Nov']) expect(conditionalKeys(m)).toContain('mnsulfate');
     for (const v of protocols.tree_shrub.visits) {
       expect(v.primary).not.toMatch(/dipel|manganese sulfate/i);

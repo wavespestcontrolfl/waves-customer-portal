@@ -64,9 +64,9 @@ postgres('margins by customer (live Postgres)', () => {
     await booked(id, '2026-12-30'); // $30 labor + $5 drive + the $40 this service averaged
     const { under, total, customers } = await read();
     expect(under).toHaveLength(1);
-    expect(under[0]).toMatchObject({ id, name: 'Low Sample', visits: 2, ahead: 1, billed: 200, cost: 145, kept: 55, marginPct: 27.5 });
-    expect(under[0].short).toBe(63.64); // $145 is 55% of $263.64
-    expect(total).toMatchObject({ billed: 200, cost: 145 });
+    expect(under[0]).toMatchObject({ id, name: 'Low Sample', visits: 2, ahead: 1, billed: 200, cost: 146, kept: 54, marginPct: 27 });
+    expect(under[0].short).toBe(65.46); // $146 is 55% of $265.46, rounded up to the cent
+    expect(total).toMatchObject({ billed: 200, cost: 146 });
     expect(customers).toBe(1);
   });
 
@@ -77,8 +77,8 @@ postgres('margins by customer (live Postgres)', () => {
     await booked(id, '2026-12-30', { status: 'cancelled' });
     await booked(id, '2026-12-01');
     await booked(id, '2027-01-02', { estimated_price: 500 });
-    expect((await read()).under[0]).toMatchObject({ visits: 2, billed: 80, cost: 65 });
-    expect((await read(2027)).total).toMatchObject({ visits: 1, ahead: 1, billed: 500, cost: 35 });
+    expect((await read()).under[0]).toMatchObject({ visits: 2, billed: 80, cost: 66 });
+    expect((await read(2027)).total).toMatchObject({ visits: 1, ahead: 1, billed: 500, cost: 36 });
   });
 
   it('counts the discounts saved on the visits, and bills what is left after them', async () => {

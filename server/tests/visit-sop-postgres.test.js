@@ -222,7 +222,7 @@ describeDb('SOP on the job (PostgreSQL)', () => {
       const lawn = async (fields) => loadVisitSop(await visit('lawn_care_recurring', { grass: 'st_augustine', scheduled_date: '2027-02-10', ...fields }));
       const rounds = await lawn({ recurring_pattern: 'lawn_rounds_9' });
       expect(rounds).toMatchObject({ available: true, service: { month: 'Apr' } });
-      expect(rounds.primaryLines.join(' ')).toContain('Dimension 0.21% 18-0-10');
+      expect(rounds.primaryLines.join(' ')).toContain('LESCO Stonewall 0.37% 18-0-10');
       expect((await lawn({ recurring_pattern: 'monthly' })).service.month).toBe('Feb');
       expect((await lawn({ recurring_pattern: 'monthly', grass: 'bermuda' })).grass).toContain('Bermuda');
       // A Bahia lawn has the same steps, under its own name, with what stays off it first among the safety rules.

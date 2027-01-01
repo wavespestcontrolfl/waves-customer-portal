@@ -3001,7 +3001,7 @@ describe('public estimate one-time breakdown', () => {
     const inputsOnly = slabQuote({ onetime_total: 993, status: 'sent' });
     const live = await buildPricingBundle(inputsOnly);
     expect(live.source).toBe('engine_invocation');
-    expect(live.oneTimeBreakdown.total).toBe(743);
+    expect(live.oneTimeBreakdown.total).toBe(734);
     expect(resolveEstimateQuoteRequirement(live, inputsOnly.estimate_data).quoteRequired).toBe(false);
     // A stored row pins the slab (an agent draft's engineResult): it replays its sent $993.
     const pinned = slabQuote({ id: 'estimate-public-inputs-only-slab-pinned', onetime_total: 993, status: 'sent' });
@@ -3009,16 +3009,16 @@ describe('public estimate one-time breakdown', () => {
       service: 'pre_slab_termiticide', productKey: 'talstar_p', containerCost: 41.57, containerOz: 96, price: 993,
     }] };
     const kept = await buildPricingBundle(pinned);
-    expect(kept.oneTimeBreakdown.total).toBe(993);
+    expect(kept.oneTimeBreakdown.total).toBe(984);
     expect(resolveEstimateQuoteRequirement(kept, pinned.estimate_data).quoteRequired).toBe(false);
     // A never-issued draft with the same stored row replays the pin too: its first send and every later replay read that row, so
     // the price it is sent at never moves after delivery (pre-push audit 16). A re-save in the estimate tool prices today's bottle.
     const draft = slabQuote({ id: 'estimate-public-inputs-only-slab-pinned-draft', onetime_total: 993, status: 'draft' });
     draft.estimate_data.engineResult = pinned.estimate_data.engineResult;
     const firstSend = await buildPricingBundle(draft);
-    expect(firstSend.oneTimeBreakdown.total).toBe(993);
+    expect(firstSend.oneTimeBreakdown.total).toBe(984);
     const afterSend = await buildPricingBundle({ ...draft, id: `${draft.id}-sent`, status: 'sent', sent_at: '2026-11-20T15:00:00Z' });
-    expect(afterSend.oneTimeBreakdown.total).toBe(993);
+    expect(afterSend.oneTimeBreakdown.total).toBe(984);
   });
 
   // A stored pin prices the line only for the product it was quoted with (for trenching, also the rate and product oz): a pin for
@@ -3041,11 +3041,11 @@ describe('public estimate one-time breakdown', () => {
     const talakRow = [{ service: 'pre_slab_termiticide', productKey: 'talstar_p', containerCost: 41.57, containerOz: 96, price: 993 }];
     for (const [containerCost, containerOz] of [[41.57, 96], [30.90, 128]]) {
       const termidorRow = [{ service: 'pre_slab_termiticide', productKey: 'termidor_sc', containerCost, containerOz, price: 993 }];
-      expect(await total(`slab-${containerCost}-${containerOz}`, slab, termidorRow)).toBe(743);
+      expect(await total(`slab-${containerCost}-${containerOz}`, slab, termidorRow)).toBe(734);
     }
     const customSlab = { preSlabTermiticide: { slabSqFt: 6832, productKey: 'talstar_p', customContainerCost: 30.9, customContainerOz: 128 } };
-    expect(await total('slab-custom', customSlab, talakRow)).toBe(743);
-    expect(await total('slab-kept', slab, talakRow)).toBe(993);
+    expect(await total('slab-custom', customSlab, talakRow)).toBe(734);
+    expect(await total('slab-kept', slab, talakRow)).toBe(984);
 
     // Trench: the stored surcharge replays only for the product oz the engine prices today.
     const trench = { trenching: { measurements: { perimeterLF: 240, concreteLF: 0 }, labelConfirmed: true } };

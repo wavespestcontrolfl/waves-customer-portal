@@ -182,7 +182,7 @@ describeDb('phone-yes bell (PostgreSQL)', () => {
     expect(count).toBe(1);
     expect(due).toBeUndefined();
     expect(filed).toEqual(expect.objectContaining({
-      category: 'estimate', title: "Estimates — check Pat Sampleton's estimate", link: '/admin/communications#tab=triage',
+      category: 'estimate', title: "Estimates — check Pat Sampleton's estimate", link: '/admin/agents',
       read_at: null, done_at: null,
     }));
     expect(filed.body).toBe(`The caller said yes to pay per application on a call, and the visit is ${dayWords(5)}.`);

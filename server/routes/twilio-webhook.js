@@ -12,7 +12,6 @@ const { onlyIfNotBehind } = require('../services/sms-delivery-status-order');
 const { uploadTwilioMedia } = require('../services/sms-media');
 const { alertTwilioFailure, isFailureStatus } = require('../services/twilio-failure-alerts');
 const {
-  hasSchedulingIntent,
   isSmsReaction,
   isQuietSmsReaction,
   isAffirmativeSmsReaction,
@@ -393,8 +392,7 @@ router.post('/sms', async (req, res) => {
     correctionJobId = shouldReserveCorrectionJob(Body, smsReaction)
       ? await correctionQueue.reserveContactCorrectionJob({ senderPhone: From, messageSid: MessageSid })
       : null;
-    const schedulingIntent = hasSchedulingIntent(Body);
-    // NOT a subset of schedulingIntent (codex #3232 r10): away phrases
+    // NOT a subset of hasSchedulingIntent (codex #3232 r10): away phrases
     // ("I won't be home") carry no scheduling keyword — the AI auto-reply
     // gates must stand down for these too.
     const rescheduleAsk = Body ? hasRescheduleOrAwayIntent(Body) : false;
@@ -1472,7 +1470,7 @@ router.post('/sms', async (req, res) => {
     });
 
     if (Body && !smsReaction && !staffSender) {
-      void require('../services/estimate-conversion-agent').processInboundSms({
+      void require('../services/sms-settled-texts').suggestWhenSettled({
         customer,
         from: From,
         to: To,
@@ -1539,22 +1537,9 @@ router.post('/sms', async (req, res) => {
     // the high-stakes class is exactly where the judge needs data.
     if (Body && customer && !smsReaction && !isAiNumber && numberConfig.type === 'location' && isEnabled('smsShadowDrafts')) {
       try {
-        const { classifyCustomerSmsTriageIntent } = require('../services/estimate-conversion-agent');
-        // no_reply_needed messages are shadowed too (intent label kept):
-        // short confirmations like "yes" / "sounds good" classify that way
-        // from the body alone, but they're exactly where a human follows up
-        // — and knowing when NOT to reply is itself a judged class. The
-        // draft contract allows an empty reply for true courtesy acks.
-        const triage = classifyCustomerSmsTriageIntent(Body, { customer });
-        void require('../services/sms-shadow-drafter').draftShadowReply({
-          inboundMessage: Body,
-          fromPhone: From,
-          customer,
-          smsLogId: smsLogEntry?.id || null,
-          intent: triage,
-          schedulingIntent,
-          source: 'live_webhook',
-          hasMedia: inboundMedia.length > 0,
+        // This lane can show staff a card too, so it waits for the customer's last text like the suggested reply does.
+        void require('../services/sms-settled-texts').practiceWhenSettled({
+          customer, from: From, body: Body, smsLogId: smsLogEntry?.id || null, hasMedia: inboundMedia.length > 0,
         }).catch((err) => logger.warn(`[sms-shadow] async draft failed: ${err.message}`));
       } catch (e) { logger.error(`[sms-shadow] wiring failed: ${e.message}`); }
     }
