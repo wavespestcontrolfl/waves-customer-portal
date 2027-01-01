@@ -7,7 +7,7 @@
 **Reasoning:**
 - The stored costs of a visit keep the standard minutes (owner ruling 2026-10-31), so the dashboard does not move. Only the figures read from `real-margins.js` use the GPS: Margins, its findings, Price check, the check of a quote's margin and margins by customer.
 - A stop under 5 minutes is a drive past the house. One over 2 hours, and over twice the job's costed and booked length, is a parked truck. Both keep the costed time and count as estimated. They are never cut down to the limit.
-- Visits at one stop share its minutes, as the trip link stores them.
+- Two visits at one stop share its minutes, as the trip link stores them. Services done as one visit each carry the whole stop there, so Margins splits it by the minutes they were costed at, after any the office corrected.
 - The daily check reads a bill as job costing does, without the setup fee, or the visit's share of a paid year. A finished visit with no bill stays on the Recovery list.
 - Fable advised on the limits and on leaving the stored costs alone.
 

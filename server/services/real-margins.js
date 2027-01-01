@@ -28,7 +28,7 @@ const { NON_PERFORMED_VISIT_OUTCOMES } = require('./visit-outcomes');
 const { resolveConfiguredLaborRate } = require('./labor-rate');
 const { eligibleVendorPricing } = require('./vendor-pricing-eligibility');
 const { loadVisitRates } = require('./tech-cost-rates');
-const { loadGpsOnSiteMinutes } = require('./visit-time-on-site');
+const { MAX_GPS_MINUTES } = require('./visit-time-on-site');
 const { monthWindow, officeLedgerCost } = require('./monthly-financial-snapshot');
 const jobCosting = require('./job-costing');
 const { LISTED_SERVICES, PLANNED_DRIVE_MINUTES, lawnPlans, listedPlans, productsBesidePlan } = require('./planned-costs');
@@ -57,7 +57,7 @@ const UNTREATED = `(COALESCE(sr.structured_notes->>'noPesticideApplied', '') = '
 
 const UUID = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const NO_DRIVE = { minutes: 0, miles: 0 };
-// A GPS stop under 5 minutes is a drive past the house. One over 2 hours and over twice the job's own length is a parked truck.
+// A GPS stop under 5 minutes is a drive past the house. One over 2 hours and over twice its jobs' own length is a parked truck.
 const MIN_STOP_MINUTES = 5;
 const LONG_STOP_MINUTES = 120;
 
@@ -109,14 +109,17 @@ async function loadedRates(db) {
 
 const droveTo = (visit) => num(visit.charged_drive_minutes ?? visit.drive_cost) > 0;
 
+const legsOf = (db, rows) => db('visit_gps_legs').where({ status: 'matched' }).whereIn('scheduled_service_id', rows.map((row) => row.scheduled_service_id).filter(Boolean)).orderBy('scheduled_service_id')
+  .select('scheduled_service_id', 'leg_group_key', 'technician_id', 'service_date', 'gps_on_site_minutes', 'drive_minutes', 'drive_miles', 'shared_stop_count');
+const tripOf = (leg) => [leg.leg_group_key, leg.technician_id, dateOnlyString(leg.service_date)].join();
+
 /** The matched GPS leg of each visit that was charged a drive. Charged visits that share one leg have it on the first of them. */
-async function drivesByVisit(db, rows) {
-  const ids = rows.filter((row) => row.scheduled_service_id && droveTo(row)).map((row) => row.scheduled_service_id);
-  const legs = await db('visit_gps_legs').where({ status: 'matched' }).whereIn('scheduled_service_id', ids).orderBy('scheduled_service_id')
-    .select('scheduled_service_id', 'leg_group_key', 'technician_id', 'service_date', 'drive_minutes', 'drive_miles', 'shared_stop_count');
+function drivesByVisit(allLegs, rows) {
+  const charged = new Set(rows.filter(droveTo).map((row) => row.scheduled_service_id));
+  const legs = allLegs.filter((leg) => charged.has(leg.scheduled_service_id));
   const taken = new Set();
   return new Map(legs.map((leg) => {
-    const trip = [leg.leg_group_key, leg.technician_id, dateOnlyString(leg.service_date)].join();
+    const trip = tripOf(leg);
     const first = !taken.has(trip);
     taken.add(trip);
     // What the leg does not hold, driveOfLeg fills with a default.
@@ -162,11 +165,32 @@ function cardCents(card, onJob, drive, timed) {
 
 const correctedByOffice = (visit) => num(visit.time_on_site_adjusted_minutes) > 0 || (visit.structured_notes?.timeOnSiteAdjusted === true && num(visit.service_time_minutes) > 0);
 
+/** What a visit was costed at, in minutes on the job. */
+const costedMinutes = (visit, rateOn) => (visit.charged_on_job_minutes != null ? num(visit.charged_on_job_minutes) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60);
+
+/** Each visit's minutes of its GPS stop, where the stop can be believed. Services done as one visit have the whole stop on each of their
+ * legs: they split it by the minutes they were costed at, after any the office corrected, so a stop is never counted twice. */
+function stopsByVisit(legs, rows, rateOn) {
+  const visits = new Map(rows.filter((row) => row.scheduled_service_id).map((row) => [row.scheduled_service_id, { costed: costedMinutes(row, rateOn), booked: num(row.estimated_duration_minutes), fixed: correctedByOffice(row) }]));
+  const trips = Map.groupBy(legs.filter((leg) => visits.has(leg.scheduled_service_id)), tripOf);
+  const stops = new Map();
+  for (const members of trips.values()) {
+    const jobs = members.map((leg) => ({ id: leg.scheduled_service_id, ...visits.get(leg.scheduled_service_id) }));
+    const stop = num(members[0].gps_on_site_minutes);
+    const longest = Math.min(MAX_GPS_MINUTES, Math.max(LONG_STOP_MINUTES, 2 * sum(jobs, (job) => job.costed), 2 * sum(jobs, (job) => job.booked)));
+    const open = jobs.filter((job) => !job.fixed);
+    const left = stop - sum(jobs.filter((job) => job.fixed), (job) => job.costed);
+    if (stop < MIN_STOP_MINUTES || stop > longest || left <= 0) continue;
+    const costed = sum(open, (job) => job.costed);
+    for (const job of open) stops.set(job.id, costed > 0 ? (left * job.costed) / costed : left / open.length);
+  }
+  return stops;
+}
+
 /** Minutes on the job, and whether they were recorded: corrected by the office, which outranks everything, on GPS, or timed by the clock. */
 function onJobOf(visit, costed, stop) {
   if (correctedByOffice(visit)) return { onJob: costed, timed: true };
-  const longest = Math.max(LONG_STOP_MINUTES, 2 * costed, 2 * num(visit.estimated_duration_minutes));
-  if (stop >= MIN_STOP_MINUTES && stop <= longest) return { onJob: stop, timed: true };
+  if (stop > 0) return { onJob: stop, timed: true };
   // Minutes equal to the booked length are the booked length: job costing falls back to it when nothing timed the job.
   return { onJob: costed, timed: costed > 0 && jobCosting.standardLaborMinutesFor(visit) == null && Math.round(costed) !== num(visit.estimated_duration_minutes) };
 }
@@ -179,8 +203,7 @@ function timeOf(visit, { rateOn, drives, stops, cards, buyerRate }) {
     const typed = { labor, drive, van: 0, measured: labor + drive };
     return { onJob: 0, timed: false, drive: 0, drove: false, tracked: false, yours: typed, buyer: typed };
   }
-  const costed = visit.charged_on_job_minutes != null ? num(visit.charged_on_job_minutes) : (num(visit.labor_cost) / rateOn(dateOnlyString(visit.service_date))) * 60;
-  const { onJob, timed } = onJobOf(visit, costed, stops.get(visit.scheduled_service_id));
+  const { onJob, timed } = onJobOf(visit, costedMinutes(visit, rateOn), stops.get(visit.scheduled_service_id));
   const leg = drives.get(visit.scheduled_service_id);
   const drove = droveTo(visit) && leg !== NO_DRIVE; // a trip shared with another visit is that visit's
   const drive = drove ? leg || DEFAULT_DRIVE : NO_DRIVE;
@@ -369,11 +392,12 @@ async function pricedVisits(db, from, to) {
   // A row typed in by hand can hold anything in its product list.
   const rows = (await visitRows(db, from, to)).map((row) => ({ ...row, products_used: Array.isArray(row.products_used) ? row.products_used.filter((used) => UUID.test(used?.product_id)) : [] }));
   const buyerRate = await resolveConfiguredLaborRate(db, { preferPricingConfig: true });
+  const [rateOn, legs] = [await loadedRates(db), await legsOf(db, rows)];
   const context = {
     buyerRate,
-    rateOn: await loadedRates(db),
-    drives: await drivesByVisit(db, rows),
-    stops: await loadGpsOnSiteMinutes(db, rows.map((row) => row.scheduled_service_id)),
+    rateOn,
+    drives: drivesByVisit(legs, rows),
+    stops: stopsByVisit(legs, rows, rateOn),
     uncosted: await uncostedByRecord(db, rows),
     cards: await cardsByTechnician(db, new Set(rows.map((row) => row.technician_id)), to),
     plans: await plansOf(db, rows),

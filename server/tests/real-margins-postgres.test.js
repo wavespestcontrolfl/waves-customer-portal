@@ -255,6 +255,24 @@ postgres('real margins (live Postgres)', () => {
     expect(await minutesAt({ ...stop(48), scheduled: { time_on_site_adjusted_minutes: 30 } })).toMatchObject({ onJobMinutes: 30, estimatedTime: 0 });
   });
 
+  it('splits one stop between the services done as one visit, and never counts it twice', async () => {
+    const grouped = (gps_on_site_minutes) => ({ leg: { leg_group_key: 'one-visit', gps_on_site_minutes } });
+    const both = async (stop, pestScheduled = {}) => {
+      await trx('visit_gps_legs').del();
+      await trx('job_costs').del();
+      await visit('2026-12-01', 'Quarterly Pest Control Service', { labor_cost: 20, total_cost: 20, revenue: 100 }, { ...grouped(stop), scheduled: pestScheduled }); // 30 minutes
+      await visit('2026-12-01', 'Lawn Care Service', { labor_cost: 10, total_cost: 10, revenue: 50 }, grouped(stop)); // 15 minutes
+      const margins = await read();
+      return ['pest', 'lawn'].map((key) => [serviceOf(margins, key).onJobMinutes, serviceOf(margins, key).estimatedTime]);
+    };
+    expect(await both(60)).toEqual([[40, 0], [20, 0]]);
+    expect(await both(6)).toEqual([[4, 0], [2, 0]]); // the stop is judged whole, not each share
+    expect(await both(121)).toEqual([[30, 1], [15, 1]]);
+    // The office set the pest visit's 30 minutes: the lawn has the rest of the stop, or its own time when none is left.
+    expect(await both(50, { time_on_site_adjusted_minutes: 30 })).toEqual([[30, 0], [20, 0]]);
+    expect(await both(30, { time_on_site_adjusted_minutes: 30 })).toEqual([[30, 0], [15, 1]]);
+  });
+
   it('leaves the stored costs of a visit as they are', async () => {
     const id = await visit('2026-12-01', 'Quarterly Pest Control Service', { labor_cost: 20, total_cost: 20, revenue: 100 }, { leg: { gps_on_site_minutes: 48 } });
     const stored = () => trx('job_costs').where({ scheduled_service_id: id }).first();
