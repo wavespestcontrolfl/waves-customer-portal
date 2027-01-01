@@ -31,6 +31,7 @@ import CloseoutExtras from './CloseoutExtras';
 import { LAWN } from '../../lib/finish-with-pest';
 import { BaitVisitResults, StaysOpen, baitVisitsWait, useBothSubmissions, useBothVisits, useWrapUpService } from './FastCompleteBothVisits';
 import { StopPages, StopSendFooter, firstPageOf, useLawnCatalog, useStopSheet } from './FastCompleteStopSheet';
+import { NO_READ, StopPage } from './FastCompleteStopPage';
 import { useStopPart } from './useStopPart';
 import {
   CustomerRequestStrip, DrivewayProgressStrip, HandoffAndMessages, StagedSheetBody, customerRequestFromContext,
@@ -39,7 +40,7 @@ import {
 import { TreatmentAddonsSection, treatmentAddonsContextFrom, useTreatmentAddonsCheck } from './TreatmentAddonsCheck';
 import { Button, ActionFeedback } from '../ui';
 import '../../styles/tech-workflow.css';
-import { SheetDraftContext, useDraftState, useSheetDraft } from '../../hooks/useSheetDraft';
+import { useDraftState } from '../../hooks/useSheetDraft';
 
 const CUSTOMER_TEXT_FLAGS = { sendCompletionSms: true, requestReview: true, includePayLink: true, reviewTiming: 'auto' };
 
@@ -187,42 +188,13 @@ function SheetBody({ form: Form, operatorId, ...props }) {
   );
 }
 
-// On a stop's sheet the tip and the blog post are the lead visit's, so they are not read for this one.
-const NO_READ = async () => null;
 const noop = () => {};
-// The stop's sheet has the note, the closeout and the contact block.
-const ofStop = (ctx) => ({ ...ctx, wrapUp: false, fastCompletePhase1: false });
 
 /** One of these forms as a page of a stop's sheet (owner 2027-01-01). `contextPath`, `contextExtra` and `form` are as its own sheet has them. */
-export function TermiteStopPage({ contextPath, contextExtra, form: Form, service, request, operatorId, submission, locked, isMobile, dictationPending, onDictationPending, products: _own, onOverlay: _none, ...stop }) {
+export function TermiteStopPage({ contextPath, contextExtra, form: Form, service, request, operatorId, submission, products: _own, onOverlay: _none, locked, isMobile, dictationPending, onDictationPending, ...stop }) {
   const ctx = useTermiteContext({ path: fastContextOf(service, contextPath), request, service, extra: contextExtra });
-  const stopCtx = useMemo(() => ofStop(ctx), [ctx]);
-  const visitIdentity = useMemo(() => buildVisitPhotoIdentity(service, ctx, operatorId), [service, ctx, operatorId]);
-  // The visit's own draft, the one its own sheet keeps.
-  const draft = useSheetDraft({ service, operatorId, submission });
-  const why = ctx.loadError || ctx.blockedReason;
-  const cannot = !ctx.loading && !!why;
-  const { onPart } = stop;
-  useEffect(() => { if (cannot) onPart({ cannot, touched: false, missing: '', action: null }); }, [cannot, onPart]);
-  if (ctx.loading) return <ActionFeedback className="tech-visit-feedback tech-visit-loading">Loading…</ActionFeedback>;
-  if (why) {
-    return (
-      <>
-        <ActionFeedback error={!!ctx.loadError} className="tech-visit-feedback tech-visit-loading">{why}</ActionFeedback>
-        {ctx.loadError && <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" onClick={ctx.retry}>Retry</Button>}
-      </>
-    );
-  }
-  const touch = () => draft?.touch();
-  return (
-    <div onInputCapture={touch} onChangeCapture={touch} onClickCapture={touch}>
-      <SheetDraftContext.Provider value={draft}>
-        <VisitPhotoIdentityContext.Provider value={visitIdentity}>
-          <Form stop={stop} service={service} request={request} tipRequest={NO_READ} ctx={stopCtx} submission={submission} locked={locked} dictationPending={dictationPending} onDictationPending={onDictationPending} isMobile={isMobile} onWrapChecking={noop} onMapOpen={noop} />
-        </VisitPhotoIdentityContext.Provider>
-      </SheetDraftContext.Provider>
-    </div>
-  );
+  const shared = { stop, service, request, submission, locked, isMobile, dictationPending, onDictationPending };
+  return <StopPage ctx={ctx} service={service} operatorId={operatorId} submission={submission} onPart={stop.onPart} form={(stopCtx) => <Form {...shared} tipRequest={NO_READ} ctx={stopCtx} onWrapChecking={noop} onMapOpen={noop} />} />;
 }
 
 /** `stop`: the form is a page of a stop's sheet, whose note it shares. The form's answers (`initial` are the sheet's own) and what `readNote(note)` finds in the note. */
@@ -330,7 +302,7 @@ export function TermiteVisitForm({ kind, stop, touched = false, lawnCatalog, ope
   const tipAndPost = useTipAndPost({ service, request: tipRequest, form, setForm });
   const completion = useTermiteCompletion({ ...props, sheet, form, tipAndPost });
   const { photos, takeSlot, previewGuard, addonCheck, missingReason, buildBody } = completion;
-  useStopPart(stop, { missing: missingReason, touched: touched || photos.list.length > 0, barAction: null, buildBody, setForm });
+  useStopPart(stop, { missing: missingReason, touched: [touched, photos.list.length, addonCheck.answered].some(Boolean), barAction: null, buildBody, setForm });
   const work = (
     <>
       <PhotosSection slots={slots} photos={photos} captureFor={{ service, request, work: capture, onNote: state.appendNote, onSlot: takeSlot }} captureElsewhere={captureElsewhere} locked={locked} busy={dictationPending} />
