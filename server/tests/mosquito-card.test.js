@@ -21,17 +21,17 @@ test('a visit has a Spray step and the blower only when it may spray', () => {
 });
 
 test('each tank is the program\'s own mix, and says how far a gallon goes', () => {
-  const first = [['Suspend Polyzone', 1.1, 'fl oz'], ['Tekko Pro IGR', 1, 'fl oz']];
+  const first = [['Adjourn SC', 1.1, 'fl oz'], ['Tekko Pro IGR', 1, 'fl oz']];
   expect([tank(1), tank(3)]).toEqual([first, first]);
-  expect([tank('4'), tank(6), tank(7)]).toEqual([[['LESCO Crosscheck Plus', 0.33, 'fl oz']], [['LESCO Crosscheck Plus', 1, 'fl oz']], [['Suspend Polyzone', 0.75, 'fl oz']]]);
+  expect([tank('4'), tank(6), tank(7)]).toEqual([[['LESCO Crosscheck Plus', 0.33, 'fl oz']], [['LESCO Crosscheck Plus', 1, 'fl oz']], [['Adjourn SC', 0.75, 'fl oz']]]);
   expect([1, 3, 4, 6, 7].map((visit) => card(visit).sqftPerGallon)).toEqual([1500, 1500, 1000, 1000, 1000]);
   expect([2, 5, 8].map((visit) => [tank(visit), card(visit).sqftPerGallon])).toEqual([[[], null], [[], null], [[], null]]);
 });
 
 test('each spray keeps its wait time with no home behind it', () => {
   const waits = (visit) => card(visit).waits.map(({ name, days }) => [name, days]);
-  expect([waits(1), waits(3)]).toEqual(Array(2).fill([['PolyZone', 21], ['Tekko Pro', 14]]));
-  expect([waits(6), waits(7)]).toEqual([[['Any bifenthrin', 28]], [['PolyZone', 21]]]);
+  expect([waits(1), waits(3)]).toEqual(Array(2).fill([['Adjourn or PolyZone', 21], ['Tekko Pro', 14]]));
+  expect([waits(6), waits(7)]).toEqual([[['Any bifenthrin', 28]], [['Adjourn or PolyZone', 21]]]);
   expect([2, 4, 5, 8].flatMap(waits)).toEqual([]);
 });
 

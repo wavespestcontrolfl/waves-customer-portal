@@ -63,7 +63,7 @@ test('pest and mosquito amounts and limits are the protocol\'s own', () => {
   // A choice stays with its rule: cut in two it would read as a rule of its own.
   expect(rows('pest', 'Regular', 'Per gallon')[1].limits[0]).toMatch(/^Per calendar year: 4 .*; or 2 .*; or 2 at 0\.8$/);
   expect(rows('pest', 'Fire ants', 'Nothing')[0]).toMatchObject({ value: '2 lb per 1,000 sq ft', how: expect.arrayContaining(['Certified applicator only (RUP)']) });
-  expect(rows('mosquito', 'Barrier', 'Then in turns').map(({ name, value }) => [name, value])).toEqual([['LESCO Crosscheck Plus', '1 fl oz'], ['Suspend Polyzone', '0.75 fl oz']]);
+  expect(rows('mosquito', 'Barrier', 'Then, per gallon').map(({ name, value }) => [name, value])).toEqual([['LESCO Crosscheck Plus', '1 fl oz'], ['Adjourn SC', '0.75 fl oz']]);
 });
 
 test('without the v13 lawn program there is no lawn, never another program\'s amounts', () => {
@@ -127,7 +127,7 @@ describe('a product of the program, opened', () => {
       .flatMap(({ title, rows: all }) => (/per gallon/i.test(title) ? all.map(({ name, amount }) => [name, ...amount].join(': ')) : []));
     expect(amounts('pest', 'Regular')).toEqual(['LESCO Crosscheck Plus: Spray about 1.5 gal per 1,000 sq ft', 'Taurus SC: Spray 2 qt per 160 linear ft',
       'LESCO 90/10 Nonionic Surfactant: 0.25 fl oz in the 4 gal FlowZone', 'Atticus Antapex WSG: Spray 1 gal per 1,000 sq ft', 'Gentrol IGR: Spray 1 gal per 1,500 sq ft']);
-    expect(amounts('mosquito', 'Barrier').filter((line) => /Polyzone/.test(line))).toEqual(['Suspend Polyzone: Spray 1 gal per 1,500 sq ft', 'Suspend Polyzone: Spray 1 gal per 1,000 sq ft']);
+    expect(amounts('mosquito', 'Barrier').filter((line) => /Adjourn/.test(line))).toEqual(['Adjourn SC: Spray 1 gal per 1,500 sq ft', 'Adjourn SC: Spray 1 gal per 1,000 sq ft']);
   });
 
   test('a spread product says where it does not go', () => {

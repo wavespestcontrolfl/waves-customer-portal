@@ -1092,7 +1092,7 @@ const MOSQUITO = {
   // lots grow rather than pricing big jobs out.
   priceStepSqFt: 500,
   productCosts: {
-    polyzoneOz: 377.73 / 128,       // Suspend PolyZone 1 gal (128 fl oz) @ $377.73, the barrier product on the written card (was Crosscheck).
+    adjournOz: 270 / 128,           // Adjourn SC 1 gal (128 fl oz) @ $270, the plans' first visit (was Suspend PolyZone).
     bifenthrinOz: 30.90 / 128,      // LESCO Crosscheck Plus 1 gal (128 fl oz) @ $30.90, the plans' bifenthrin visits.
     tekkoProOz: 53.50 / 16,         // Tekko Pro IGR 16 oz @ $53.50 (updated 2026-11-28 audit; was $52.97).
     in2CareStation: 13.14,
@@ -1102,19 +1102,18 @@ const MOSQUITO = {
   // inventory catalog's best approved price when it sits inside [0.5x, 2x] of the value above (db-bridge
   // syncMosquitoProductCostsFromCatalog). 'oz' divides by the row's unit_size_oz; 'count' by its pack count.
   productCostCatalog: {
-    polyzoneOz: { catalogProductName: 'Suspend Polyzone', per: 'oz' },
+    adjournOz: { catalogProductName: 'Adjourn SC', per: 'oz' },
     bifenthrinOz: { catalogProductName: 'LESCO Crosscheck Plus', per: 'oz' },
     summitDunkTablet: { catalogProductName: 'Summit Mosquito Dunk Tablets', per: 'count' },
   },
   // Reported cost only (owner 2026-12-25, "it depends on lot size", moderate landscaping as the standard): 20% of the lot is
-  // sprayed. The mixes are the plans' rotation (owner 2026-12-25, services/mosquito-rotation.js), ounces per mixed gallon; the tech's
+  // sprayed. The mixes are the plans' two sprays (owner 2026-12-31, services/mosquito-rotation.js), ounces per mixed gallon; the tech's
   // cards are separate and do not read them. The close-out forms size an unmeasured yard with sprayedLotShare.
   productUsage: {
     sprayedLotShare: 0.20,
     mixes: {
-      start: { sqFtPerGallon: 1500, ozPerGallon: { polyzoneOz: 1.1, tekkoProOz: 1 } },
+      start: { sqFtPerGallon: 1500, ozPerGallon: { adjournOz: 1.1, tekkoProOz: 1 } },
       bifenthrin: { sqFtPerGallon: 1000, ozPerGallon: { bifenthrinOz: 1 } },
-      polyzone: { sqFtPerGallon: 1000, ozPerGallon: { polyzoneOz: 0.75 } },
     },
   },
   // Reported cost only: the owner's standard figures for a visit (2026-12-25, "fix numbers, based on universal figures").

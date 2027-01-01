@@ -41,6 +41,10 @@ Writing or changing the words on a screen: load `better-microcopy`. It checks ea
 
 All three rules cover mockups and any screen you change. Customer-facing pages have their own "No clutter" rule at the top of `docs/design/customer-doc-style-guide.md`.
 
+## Speed rules (every surface, owner 2027-01-01)
+
+Read [the speed rules](../../../docs/speed-rules.md) before you plan a screen: at most 3 requests as it opens, never the same one twice.
+
 ## List the design choices nobody asked for (every surface, owner 2026-12-27)
 
 While you build or mock up any screen change (admin, technician or customer), keep a running list of the look, wording, layout and behavior choices you made that nobody asked for. Before sending it, search `docs/design/decisions/` for the screen and the part, and leave out what a rule or decision already covers. Put it in your final reply and in the PR body under **Design choices**, so Adam can answer by number from his phone:

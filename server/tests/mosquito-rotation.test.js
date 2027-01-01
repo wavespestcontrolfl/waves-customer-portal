@@ -1,4 +1,4 @@
-// Which spray a mosquito plan visit gets (owner 2026-12-25), from the products logged at the home.
+// Which spray a mosquito plan visit gets (owner 2026-12-31), from the products logged at the home.
 const PROTOCOLS = require('../config/protocols.json');
 const { CARD_KEYS, bookedCard, bookedCardKey, mosquitoMixFor, rotationNote, rotationStep, rotationVisit } = require('../services/mosquito-rotation');
 const { matchServiceProtocol, followupVisitMatch } = require('../services/protocol-matcher');
@@ -11,14 +11,13 @@ const step = (history, callback = false) => rotationStep({ history, visitDay: VI
 
 describe('a plan visit', () => {
   test.each([
-    ['a home with no history starts on PolyZone with Tekko Pro', [], 'start'],
+    ['a home with no history starts on Adjourn with Tekko Pro', [], 'start'],
     ['bifenthrin from a pest visit does not block the first visit', [bif(5, false)], 'start'],
-    ['PolyZone last time: bifenthrin', [poly(30)], 'bifenthrin'],
-    ['bifenthrin last time: PolyZone', [bif(30), poly(60)], 'polyzone'],
-    ['bifenthrin 27 days ago from a pest visit: PolyZone instead', [poly(30), bif(27, false)], 'polyzone'],
+    ['after the first visit: bifenthrin', [poly(30)], 'bifenthrin'],
+    ['bifenthrin last time: bifenthrin again', [bif(30), poly(60)], 'bifenthrin'],
+    ['bifenthrin 27 days ago from a pest visit: Adjourn instead', [poly(30), bif(27, false)], 'polyzone'],
     ['bifenthrin 28 days ago has cleared', [poly(30), bif(28, false)], 'bifenthrin'],
-    ['a PolyZone callback 20 days ago sends the PolyZone visit to bifenthrin', [bif(30), poly(20)], 'bifenthrin'],
-    ['PolyZone 21 days ago has cleared', [poly(21), bif(10, false)], 'polyzone'],
+    ['Adjourn or PolyZone 21 days ago has cleared', [poly(21), bif(10, false)], 'polyzone'],
     ['neither fits: no spray', [poly(20), bif(27, false)], 'none'],
     ['the same day counts', [poly(30), bif(0, false)], 'polyzone'],
   ])('%s', (_name, history, expected) => expect(step(history)).toBe(expected));
@@ -26,8 +25,8 @@ describe('a plan visit', () => {
 
 describe('a callback', () => {
   test.each([
-    ['after a PolyZone visit keeps the callback card', [poly(10)], 'callback'],
-    ['27 days after bifenthrin is PolyZone alone', [bif(27), poly(57)], 'polyzone'],
+    ['after an Adjourn visit keeps the callback card', [poly(10)], 'callback'],
+    ['27 days after bifenthrin is Adjourn alone', [bif(27), poly(57)], 'polyzone'],
     ['28 days after bifenthrin keeps the callback card', [bif(28)], 'callback'],
     ['with both inside their intervals is no spray', [bif(14), poly(20)], 'none'],
   ])('%s', (_name, history, expected) => expect(step(history, true)).toBe(expected));
@@ -54,7 +53,7 @@ describe('the booked visit', () => {
   test('the tech is told what went down too recently, and the first day it may again', async () => {
     expect(rotationNote({ history: [bif(28), poly(21)], visitDay: VISIT_DAY })).toBeNull();
     expect(rotationNote({ history: [bif(27), poly(20)], visitDay: VISIT_DAY }))
-      .toBe('Bifenthrin went down here on Mar 4, so none before Apr 1. PolyZone went down here on Mar 11, so none before Apr 1.');
+      .toBe('Bifenthrin went down here on Mar 4, so none before Apr 1. Adjourn or PolyZone went down here on Mar 11, so none before Apr 1.');
     await expect(bookedCard(dbWith([poly(30), bif(10, false)]), visit, 'mosquito_monthly')).resolves
       .toEqual({ cardKey: CARD_KEYS.polyzone, cardNote: 'Bifenthrin went down here on Mar 21, so none before Apr 18.' });
   });
@@ -72,7 +71,7 @@ describe('the cards', () => {
 
   test.each([
     ['bifenthrin', 'LESCO Crosscheck Plus', 1, '10404-120'],
-    ['polyzone', 'Suspend Polyzone', 0.75, '101563-143'],
+    ['polyzone', 'Adjourn SC', 0.75, '91234-243'],
   ])('%s: one product, at one gallon per 1,000 sq ft', (name, product, amount, epa) => {
     const visit = card(CARD_KEYS[name]);
     expect(visit.completionDefaultProducts).toEqual([product]);
@@ -89,7 +88,7 @@ describe('the cards', () => {
   test('a callback sent to PolyZone keeps that card, and the plan key alone is still the first-visit card', () => {
     expect(card(CARD_KEYS.polyzone, true).visit).toBe(7);
     expect(card(CARD_KEYS.callback).visit).toBe(4);
-    expect(card('mosquito_monthly').completionDefaultProducts).toEqual(['Suspend Polyzone', 'Tekko Pro IGR']);
+    expect(card('mosquito_monthly').completionDefaultProducts).toEqual(['Adjourn SC', 'Tekko Pro IGR']);
     expect(card('mosquito_monthly', true).visit).toBe(4);
   });
 });

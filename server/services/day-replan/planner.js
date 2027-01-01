@@ -864,7 +864,7 @@ function currentOrderIndexes(stops) {
 }
 
 /**
- * Fixed-order-preserving greedy seed for 10+ stop days under shared arrival windows:
+ * Fixed-order-preserving greedy seed for 10+ stop days (the first choice under shared arrival windows, else the last resort):
  * anchors fixed stops in chronological order, then inserts each movable stop at the
  * cheapest feasible position so local search always starts from a valid route when one exists.
  */
@@ -916,7 +916,9 @@ function localSearch(ctx) {
     const plan = descend(ctx, start);
     if (plan && betterPlan(ctx, plan, best)) best = plan;
   }
-  return best;
+  if (best) return best;
+  const lastResort = greedyFeasibleOrder(ctx);
+  return lastResort && descend(ctx, lastResort);
 }
 
 /** The day as it stands: every stop fixed at its slot, slot order, lateness allowed and reported. */

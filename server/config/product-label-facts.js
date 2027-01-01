@@ -46,6 +46,7 @@ const FACTS = {
   '1021-2574': { name: 'Onslaught FastCap', sites: HOME, mixes: ANY, never: { dichlorvos: 'Label: do not tank mix with dichlorvos.' } },
   '1021-2776': { name: 'MGK Crossfire', sites: HOME, mixes: ['insecticide'] },
   '101563-143': { name: 'Suspend Polyzone', sites: EVERYWHERE, mixes: ANY },
+  '91234-243': { name: 'Adjourn SC', sites: EVERYWHERE, mixes: ANY },
   '10404-120': { name: 'LESCO Crosscheck Plus', sites: EVERYWHERE, mixes: ANY, surfactant: 'ok' },
   '91234-145': { name: 'Atticus Talak', active: 'Bifenthrin', sites: EVERYWHERE, mixes: ANY, surfactant: 'ok' },
   '53883-118': { name: 'Bifen I/T', sites: EVERYWHERE, mixes: ANY },

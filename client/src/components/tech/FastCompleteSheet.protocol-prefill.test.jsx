@@ -18,7 +18,7 @@ const PRODUCTS = [
   { id: 'tau', name: 'Taurus SC', category: 'Insecticide', default_rate: '0.2-0.8', default_unit: 'fl_oz/gal' },
   { id: 'cc', name: 'LESCO Crosscheck Plus', category: 'Insecticide', default_rate: '0.25-1', default_unit: 'fl_oz/gal' },
   { id: 'surf', name: 'LESCO 90/10 Nonionic Surfactant', category: 'adjuvant' },
-  { id: 'poly', name: 'Suspend Polyzone', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
+  { id: 'poly', name: 'Adjourn SC', category: 'Insecticide', default_rate: '0.75-1.5', default_unit: 'fl_oz/gal' },
   { id: 'tekko', name: 'Tekko Pro IGR', category: 'IGR', default_rate: '1', default_unit: 'fl_oz/gal' },
   { id: 'topchoice', name: 'Topchoice Granular Insecticide', category: 'Insecticide', formulation: 'granular', default_rate_per_1000: '2', rate_unit: 'lb/1000sf' },
   { id: 'delta', name: 'Delta Dust', category: 'Insecticide', formulation: 'dust' },
@@ -78,7 +78,7 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
         matchedVisit: { visit: 1, reason: 'matched' },
         source: 'protocol_visit',
         products: [
-          { id: 'poly', name: 'Suspend Polyzone', completionApplicationMethod: 'spot_treatment' },
+          { id: 'poly', name: 'Adjourn SC', completionApplicationMethod: 'spot_treatment' },
           { id: 'tekko', name: 'Tekko Pro IGR', completionApplicationMethod: 'spot_treatment' },
         ],
       },
@@ -87,15 +87,15 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
 
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    const polyInput = await screen.findByRole('group', { name: 'Suspend Polyzone' }).then(() => amountBox('Suspend Polyzone'));
+    const polyInput = await screen.findByRole('group', { name: 'Adjourn SC' }).then(() => amountBox('Adjourn SC'));
     expect(polyInput.value).toBe('');
     expect(amountBox('Tekko Pro IGR').value).toBe('');
 
-    openLine('Suspend Polyzone');
+    openLine('Adjourn SC');
     const polyChip = screen.getByRole('button', { name: 'Use 2.2 fl oz · ~2 gal · 3,000 sq ft (estimate)' });
     fireEvent.click(polyChip);
-    expect(amountBox('Suspend Polyzone').value).toBe('2.2');
-    expect(unitBox('Suspend Polyzone').value).toBe('fl_oz');
+    expect(amountBox('Adjourn SC').value).toBe('2.2');
+    expect(unitBox('Adjourn SC').value).toBe('fl_oz');
 
     openLine('Tekko Pro IGR');
     fireEvent.click(screen.getByRole('button', { name: 'Use 2 fl oz · ~2 gal · 3,000 sq ft (estimate)' }));
@@ -103,12 +103,12 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
   });
 
   test.each([
-    ['opens on that card', true, ['Suspend Polyzone'], ['LESCO Crosscheck Plus', 'Taurus SC']],
-    ['keeps the house mix when no pest was named', false, ['LESCO Crosscheck Plus', 'Taurus SC'], ['Suspend Polyzone']],
+    ['opens on that card', true, ['Adjourn SC'], ['LESCO Crosscheck Plus', 'Taurus SC']],
+    ['keeps the house mix when no pest was named', false, ['LESCO Crosscheck Plus', 'Taurus SC'], ['Adjourn SC']],
   ])('a re-service booked for a named pest: %s', async (_name, named, shown, absent) => {
     const svc = { id: `svc-rs-${shown.length}`, customerName: 'Pat Jones', serviceType: 'Pest Control Re-Service', serviceKey: 'pest_re_service', isCallback: true, reportFlow: true, status: 'confirmed' };
     const request = mockSheetRequest({ service: svc, defaultProducts: named
-      ? { programKey: 'pest', matchedVisit: { visit: 7, reason: 'reservice_spiders' }, source: 'protocol_visit', products: [{ id: 'poly', name: 'Suspend Polyzone', completionApplicationMethod: 'spot_treatment' }] }
+      ? { programKey: 'pest', matchedVisit: { visit: 7, reason: 'reservice_spiders' }, source: 'protocol_visit', products: [{ id: 'poly', name: 'Adjourn SC', completionApplicationMethod: 'spot_treatment' }] }
       : { programKey: 'pest', matchedVisit: { visit: 1, reason: 'general_pest' }, source: 'none', products: [] } });
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
     for (const name of shown) expect((await screen.findAllByText(new RegExp(name))).length).toBeGreaterThan(0);
@@ -178,21 +178,21 @@ describe('FastCompleteSheet protocol prefill & 1-tap dosage helpers', () => {
       service: svc,
       defaultProducts: {
         programKey: 'pest', matchedVisit: { visit: 7, reason: 'reservice_spiders' }, source: 'none', products: [],
-        pickerProducts: [pick('poly', 'Suspend Polyzone', 0.75), pick('cc', 'LESCO Crosscheck Plus', 0.33)],
+        pickerProducts: [pick('poly', 'Adjourn SC', 0.75), pick('cc', 'LESCO Crosscheck Plus', 0.33)],
       },
     });
     keepVisitRates('svc-spider', { poly: { label: 'High', amount: 1.5, unit: 'fl_oz', per: 'gallon' } }, true);
     render(<FastCompleteSheet service={svc} request={request} onClose={() => {}} onCompleted={() => {}} />);
 
-    const pill = await screen.findByRole('button', { name: '+ Suspend Polyzone' });
-    expect(screen.queryByRole('group', { name: 'Suspend Polyzone' })).toBeNull();
+    const pill = await screen.findByRole('button', { name: '+ Adjourn SC' });
+    expect(screen.queryByRole('group', { name: 'Adjourn SC' })).toBeNull();
     expect(screen.queryByRole('group', { name: 'LESCO Crosscheck Plus' })).toBeNull();
     fireEvent.click(pill);
-    expect(screen.getByRole('group', { name: 'Suspend Polyzone' })).toBeTruthy();
-    const line = screen.getByRole('group', { name: 'Suspend Polyzone' });
+    expect(screen.getByRole('group', { name: 'Adjourn SC' })).toBeTruthy();
+    const line = screen.getByRole('group', { name: 'Adjourn SC' });
     expect(line.textContent).toContain('1.5 fl oz per gallon');
     fireEvent.click(within(line).getByRole('button', { name: /^1( gal)?$/ }));
-    expect(screen.getByRole('group', { name: 'Suspend Polyzone' }).textContent).toContain('1 gal · 1.5 fl oz');
+    expect(screen.getByRole('group', { name: 'Adjourn SC' }).textContent).toContain('1 gal · 1.5 fl oz');
     expect(screen.queryByRole('group', { name: 'LESCO Crosscheck Plus' })).toBeNull();
     expect(screen.getByRole('button', { name: '+ LESCO Crosscheck Plus' })).toBeTruthy();
   });

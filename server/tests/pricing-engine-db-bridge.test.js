@@ -1209,7 +1209,7 @@ describe('rodent bait brackets runtime sync — quarterly invariant (codex #3591
 });
 
 describe('mosquito product costs follow the inventory catalog (owner 2026-11-01)', () => {
-  const DEFAULTS = { polyzoneOz: 377.73 / 128, bifenthrinOz: 30.90 / 128, summitDunkTablet: 26.88 / 20 };
+  const DEFAULTS = { adjournOz: 270 / 128, bifenthrinOz: 30.90 / 128, summitDunkTablet: 26.88 / 20 };
   const catalogDb = (catalogRows, approvedIds = catalogRows.map((r) => r.best_vendor_pricing_id).filter(Boolean)) => {
     const db = (table) => {
       if (table === 'products_catalog' || table === 'vendor_pricing') {
@@ -1230,43 +1230,43 @@ describe('mosquito product costs follow the inventory catalog (owner 2026-11-01)
     db.schema = { hasTable: jest.fn(async () => true) };
     return db;
   };
-  const polyzone = (best, oz = 128) => ({ name: 'Suspend Polyzone', best_price: best, unit_size_oz: oz, container_size: `${oz} fl oz`, best_vendor_pricing_id: 'vp-polyzone' });
+  const adjourn = (best, oz = 128) => ({ name: 'Adjourn SC', best_price: best, unit_size_oz: oz, container_size: `${oz} fl oz`, best_vendor_pricing_id: 'vp-adjourn' });
   const summit = (best, size = '20 count') => ({ name: 'Summit Mosquito Dunk Tablets', best_price: best, unit_size_oz: null, container_size: size, best_vendor_pricing_id: 'vp-summit' });
-  const crosscheck = (best) => ({ ...polyzone(best), name: 'LESCO Crosscheck Plus', best_vendor_pricing_id: 'vp-crosscheck' });
+  const crosscheck = (best) => ({ ...adjourn(best), name: 'LESCO Crosscheck Plus', best_vendor_pricing_id: 'vp-crosscheck' });
   const costs = () => constants.MOSQUITO.productCosts;
 
   afterEach(async () => {
     await syncConstantsFromDB(catalogDb([]));
   });
 
-  test('the code defaults are the inventory prices: Suspend PolyZone $377.73/128 fl oz, Summit $26.88/20', () => {
-    expect(constants.MOSQUITO.productCostCatalog.polyzoneOz.catalogProductName).toBe('Suspend Polyzone');
+  test('the code defaults are the inventory prices: Adjourn SC $270/128 fl oz, Summit $26.88/20', () => {
+    expect(constants.MOSQUITO.productCostCatalog.adjournOz.catalogProductName).toBe('Adjourn SC');
     expect(constants.MOSQUITO.productCostCatalog.summitDunkTablet.catalogProductName).toBe('Summit Mosquito Dunk Tablets');
-    expect(costs().polyzoneOz).toBeCloseTo(2.951, 4);
+    expect(costs().adjournOz).toBeCloseTo(2.1094, 4);
     expect(costs().summitDunkTablet).toBeCloseTo(1.344, 3);
   });
 
   test('approved catalog prices flow in per ounce and per tablet', async () => {
-    await expect(syncConstantsFromDB(catalogDb([polyzone(400, 128), crosscheck(32), summit(20.07)]))).resolves.toBe(true);
-    expect(costs().polyzoneOz).toBe(3.125);
+    await expect(syncConstantsFromDB(catalogDb([adjourn(320, 128), crosscheck(32), summit(20.07)]))).resolves.toBe(true);
+    expect(costs().adjournOz).toBe(2.5);
     expect(costs().bifenthrinOz).toBe(0.25);
     expect(costs().summitDunkTablet).toBe(1.0035);
   });
 
   test('a refused row keeps the code value: unapproved, out of band, or not a count', async () => {
-    await syncConstantsFromDB(catalogDb([polyzone(400, 128), summit(20.07)], []));
-    expect(costs().polyzoneOz).toBe(DEFAULTS.polyzoneOz);
+    await syncConstantsFromDB(catalogDb([adjourn(320, 128), summit(20.07)], []));
+    expect(costs().adjournOz).toBe(DEFAULTS.adjournOz);
     expect(costs().summitDunkTablet).toBe(DEFAULTS.summitDunkTablet);
-    await syncConstantsFromDB(catalogDb([polyzone(5, 96), summit(20.07, '1 box')]));
-    expect(costs().polyzoneOz).toBe(DEFAULTS.polyzoneOz);
+    await syncConstantsFromDB(catalogDb([adjourn(5, 96), summit(20.07, '1 box')]));
+    expect(costs().adjournOz).toBe(DEFAULTS.adjournOz);
     expect(costs().summitDunkTablet).toBe(DEFAULTS.summitDunkTablet);
   });
 
   test('a later sync without the rows falls back to the code value, not the last catalog value', async () => {
-    await syncConstantsFromDB(catalogDb([polyzone(400, 128), summit(20.07)]));
+    await syncConstantsFromDB(catalogDb([adjourn(320, 128), summit(20.07)]));
     expect(costs().summitDunkTablet).toBe(1.0035);
     await syncConstantsFromDB(catalogDb([]));
-    expect(costs().polyzoneOz).toBe(DEFAULTS.polyzoneOz);
+    expect(costs().adjournOz).toBe(DEFAULTS.adjournOz);
     expect(costs().bifenthrinOz).toBe(DEFAULTS.bifenthrinOz);
     expect(costs().summitDunkTablet).toBe(DEFAULTS.summitDunkTablet);
   });
