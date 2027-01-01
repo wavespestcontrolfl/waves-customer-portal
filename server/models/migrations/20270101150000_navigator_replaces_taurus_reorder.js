@@ -5,8 +5,8 @@
  * Taurus SC stops reordering itself; what is left stays in stock and is used up, and an open request to
  * buy more is withdrawn. Navigator SC takes over its automatic reorder: the
  * same store, and one 78 fl oz jug when 82 fl oz or less is left. It was never counted, and a blank count never reorders, so it
- * starts at 0. A count already on file stays. Nothing is ordered here: the next reorder run asks for the first jug as for any other
- * product. No customer price reads any of this.
+ * starts at 0. A count already on file stays. Nothing is ordered here: it shows as low stock, and a reorder request is raised only
+ * while GATE_AUTO_REORDER is on, as for any other product. No customer price reads any of this.
  *
  * Changes nothing unless there is exactly one active row of each, kept in fluid ounces, and Taurus still reorders itself.
  * down() is a documented no-op: the office can edit every one of these. The audit row holds the values from before.

@@ -10,7 +10,7 @@
 - Two visits at 0.6 fl oz use about what four at 0.3 did.
 - One strength for the foundation, so Low and High are gone from the mix sheets, the ant re-service included.
 - The first two visits of the year that spray the foundation get it. Taurus, Navigator and Termidor SC still share one count.
-- Navigator opens on the Complete sheet once it has stock on hand, and until then the Taurus that is left, at the same strength. So the record names what was sprayed.
+- Navigator opens on the Complete sheet, the visit card, the mix sheet and the truck list once it has stock on hand, and until then the Taurus that is left, at the same strength. So the record names what was sprayed, and the card and the sheet name the same bottle.
 - From 2027-01-02 an application with no strength on it counts as 0.06%.
 - Trench and rod termite jobs open on Navigator the same way. Their strength does not change.
 
