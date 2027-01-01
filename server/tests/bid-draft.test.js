@@ -52,6 +52,21 @@ describe('what is kept from the reply', () => {
     ]) expect(due(at, quote)).toBeNull();
     expect(normalize({ requirements: [], rules: [] }, FILES).due).toBeNull();
   });
+  test('a day written with no time is due at 5 PM, and with no year it is the next one after the email', () => {
+    const sent = new Date('2026-07-15T18:00:00Z');
+    const due = (at, quote, from = sent) => normalize({ requirements: [], rules: [], due: { at, document: 1, page: 2, quote } }, [{ ...FILES[0], sent: from }]).due;
+    for (const [at, quote] of [
+      ['2026-07-20T17:00', 'close of business on Monday, July 20'], ['2026-07-20T17:00', 'Proposals are due July 20, 2026'], ['2026-07-20T17:00', 'by 7/20'],
+      ['2026-07-20T14:00', 'July 20th at 2 PM'], ['2026-07-20T17:00', 'due on 20 July 2026'],
+    ]) expect(due(at, quote)).toMatchObject({ at, quote });
+    expect(due('2027-07-20T17:00', 'close of business on Monday, July 20')).toMatchObject({ at: '2026-07-20T17:00' });
+    expect(due('2026-01-08T17:00', 'due January 8', new Date('2026-12-20T18:00:00Z'))).toMatchObject({ at: '2027-01-08T17:00' });
+    for (const [at, quote, from] of [
+      ['2026-07-20T17:00', 'close of business on Tuesday, July 20'], ['2026-07-20T17:00', 'close of business on Monday, July 20', null], ['2026-07-21T17:00', 'close of business on July 20'],
+      ['2026-07-20T14:00', 'July 20, 2026'], ['2026-07-20T17:00', 'July 20, 2026 at midnight'], ['2026-07-20T17:00', "July 20, 2026 at 2 o'clock"], ['2026-07-20T17:00', 'July 20, 2026 at two p.m.'],
+      ['2026-07-20T17:00', 'before July 20, 2026'], ['2026-07-20T17:00', 'the morning of July 20, 2026'], ['2026-07-20T17:00', 'Questions July 17, bids July 20'], ['2026-07-20T17:00', 'July 20 to 22'], ['', 'July 20, 2026'],
+    ]) expect(due(at, quote, from)).toBeNull();
+  });
   test('a tax ID in the reply is never kept, and a repeat is listed once', () => {
     const { requirements } = reqs({ label: 'Plan', detail: 'FEIN 12-3456789' }, { label: 'plan' });
     expect(requirements).toHaveLength(1);

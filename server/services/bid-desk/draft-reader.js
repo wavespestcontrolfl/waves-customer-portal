@@ -13,6 +13,7 @@ const catalog = require('../../../shared/bid-kit-catalog.cjs');
 const { SERVICE_KEYS, ONE_TIME_FAMILIES } = require('./draft-quote');
 const { toPdf, plainName } = require('./draft-files');
 const { toInstant } = require('./rules');
+const { parseQuotedETDay, parseETDateTime, formatETDay } = require('../../utils/datetime-et');
 const { PROPOSAL_UNITS, roundDecimal } = require('../../../shared/proposal-bid.cjs');
 const { TOPICS, TOPIC_KEYS } = require('./apartment-wording');
 
@@ -24,6 +25,8 @@ const MAX_OUTPUT_TOKENS = 16000;
 const MAX_SECTIONS = 40;
 const MAX_PRICE_LINES = 40;
 const MONTHS = ['jan', 'feb', 'mar', 'apr', 'may', 'jun', 'jul', 'aug', 'sep', 'oct', 'nov', 'dec'];
+// One day as people write it, with or without its year: "July 20", "22 January 2027", "7/20", "1/22/27".
+const ANY_DAY = new RegExp(`\\b(?:(?:${MONTHS.join('|')})[a-z]*\\.?\\s+\\d{1,2}(?:st|nd|rd|th)?\\b(?:,?\\s+\\d{4}\\b)?|\\d{1,2}(?:st|nd|rd|th)?\\s+(?:${MONTHS.join('|')})[a-z]*\\.?,?\\s+\\d{4}\\b|\\d{1,2}[/-]\\d{1,2}[/-]\\d{2,4}\\b|\\d{1,2}/\\d{1,2}\\b)`, 'gi');
 const NOT_BOOKED = 'This bid was not read by itself. Tap Draft to read it.';
 
 const KINDS = ['fact', 'document', 'reference', 'price', 'narrative', 'signature', 'tax_id', 'other'];
@@ -103,7 +106,7 @@ packet: how the documents say the proposal must be put together.
 - signed: true only for a letter or a statement the bidder must sign.
 - separate_price: true only when the documents say prices go in their own file or envelope, or must be kept out of the proposal.
 rules: due date, required or optional site visit, questions deadline, who may be contacted, how to turn it in, how the winner is picked, contract length and renewals, bonds, whether each property needs its own proposal or price, and anything else that gets a bid thrown out. value is short: a date and time exactly as written, or at most 12 words. required is true only when missing it gets the bid rejected.
-due: when the bid is due. at is that date and time as YYYY-MM-DDTHH:MM on a 24-hour clock, such as 2027-01-22T14:00. Use "" when the day, the year or the time is not written, or the time is not Eastern. quote must hold that date and time and no other.
+due: when the bid is due. at is that date and time as YYYY-MM-DDTHH:MM on a 24-hour clock, such as 2027-01-22T14:00. Use 17:00 when the day is written with no clock time, such as "close of business". When the year is not written, use the one that fits. Use "" when the day is not written, or the time is not Eastern. quote must hold that day, the name of the weekday and the time when written, and no other day or time.
 A later addendum replaces what an earlier document says: list only the rule that now applies, with the addendum's page. When the bidder must acknowledge addenda, list one signature requirement for each addendum you are given, named by its number and date.
 document is the file's number from the list you are given; page is the page's place in that PDF, counting its first page as 1, never the printed page number. quote is the exact words that show it, at most 25 words. Leave out anything you cannot quote.
 
@@ -123,9 +126,9 @@ scope: the work asked for. A number that is not written is null: never estimate 
 // that carries a tax ID is replaced before it can be sent, saved or shown.
 function distinct(files) {
   const byHash = new Map();
-  for (const { name, data, attachment_id: id } of files) {
+  for (const { name, data, attachment_id: id, sent } of files) {
     const hash = createHash('sha256').update(data).digest('hex');
-    if (!byHash.has(hash)) byHash.set(hash, { name: catalog.detectTaxId(name, { fileName: true }) ? plainName(name, byHash.size + 1) : name, data, attachment_ids: [] });
+    if (!byHash.has(hash)) byHash.set(hash, { name: catalog.detectTaxId(name, { fileName: true }) ? plainName(name, byHash.size + 1) : name, data, attachment_ids: [], sent });
     if (id) byHash.get(hash).attachment_ids.push(id);
   }
   return [...byHash.values()];
@@ -236,12 +239,32 @@ function timesIn(words) {
   return [...new Set(found.map(([h, m]) => `${two(h)}:${m}`))];
 }
 
-// When the bid is due, or null unless it is one real Eastern time and its quote names that one date and that one time.
+// Every day in the words. With no year written, it is the first such day after the email it came in (`sent`), and it must fall
+// on the weekday they name.
+function daysIn(words, sent) {
+  const dated = datesIn(words);
+  if (dated.length || !sent) return dated;
+  const named = words.match(/\b(?:sun|mon|tues|wednes|thurs|fri|satur)day\b/i)?.[0].toLowerCase();
+  const days = (words.match(ANY_DAY) || []).map((day) => parseQuotedETDay(day.replace('.', ''), new Date(sent)));
+  return [...new Set(days)].filter((day) => day && (!named || formatETDay(parseETDateTime(`${day}T12:00`)).toLowerCase() === named));
+}
+
+// A day with no clock time ("close of business") is due at 5 PM (owner 2027-01-01). Any other number, or a word that puts it
+// at another time, leaves it out.
+function dueTimesIn(words) {
+  const times = timesIn(words);
+  if (times.length) return times;
+  const rest = words.replace(ANY_DAY, '#');
+  return /\d|\bmidnight\b|o['\u2019]?clock|\b[ap]\.?\s?m\b|\bmorning\b|\b(?:before|prior to)\s+(?:\w+day,?\s+)?#/i.test(rest) ? [] : ['17:00'];
+}
+
+// When the bid is due, or null unless it is one real Eastern time and its quote names that one day and no other time.
 function dueOf(due, documents) {
-  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(due?.at || '') || !toInstant(due.at).ok) return null;
+  if (!/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$/.test(due?.at || '')) return null;
   const place = placeOf(due, documents);
-  const quoted = datesIn(place.quote).flatMap((day) => timesIn(place.quote).map((time) => `${day}T${time}`));
-  return quoted.length === 1 && quoted[0] === due.at ? { at: due.at, ...place } : null;
+  const quoted = daysIn(place.quote, documents[due.document - 1]?.sent).flatMap((day) => dueTimesIn(place.quote).map((time) => `${day}T${time}`));
+  const from = datesIn(place.quote).length ? 0 : 5; // no year in the quote: the model's year is a guess, so only the rest must match
+  return quoted.length === 1 && quoted[0].slice(from) === due.at.slice(from) && toInstant(quoted[0]).ok ? { at: quoted[0], ...place } : null;
 }
 
 // One price the agency's form asks for. A price for the whole job is one of it; any other amount not written stays null.
