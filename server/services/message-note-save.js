@@ -7,7 +7,7 @@
 // A line is added, never written over another, so a note staff typed always stays.
 
 const { resolvePropertyPreferencesTarget, applyPropertyPreferenceValue } = require('./data-hygiene/property-preferences');
-const { stalePendingExtractionProposals } = require('./data-hygiene/proposal-store');
+const { stalePendingExtractionProposals, findPendingExtractionProposal } = require('./data-hygiene/proposal-store');
 const { recordAuditEvent } = require('./audit-log');
 
 // The notes a technician reads as running text. The two irrigation notes stay with a person: saving one also marks
@@ -16,7 +16,8 @@ const NOTE_FIELDS = new Set(['special_instructions', 'access_notes', 'pet_detail
 
 // What to do with one note. 'apply' saves it, 'unchanged' means the profile already says it, and anything else holds
 // it for a person. A one-visit label or one-visit wording always holds; an unclear length alone does not.
-function noteVerdict(fact, { properties, current, senderIsPrimary, sourceAt, channel, oneVisitWords }) {
+function noteVerdict(fact, { properties, current, senderUnproven, senderIsPrimary, sourceAt, channel, oneVisitWords }) {
+  if (senderUnproven) return 'sender_unproven';
   if (!senderIsPrimary) return 'contact_authority';
   if (properties.length !== 1 || fact.property_id !== properties[0].id) return 'property_ambiguous';
   if (fact.duration === 'visit_only' || oneVisitWords) return 'temporary_instruction';
@@ -26,8 +27,12 @@ function noteVerdict(fact, { properties, current, senderIsPrimary, sourceAt, cha
   return plan.value === null ? 'unchanged' : 'apply';
 }
 
-// Writes the line and returns the profile row as it now stands. `source`: { channel, id, at, twilioSid }.
+// Writes the line; returns the outcome and the profile row as it now stands. `source`: { channel, id, at, twilioSid }.
+// While a suggestion from a later message waits for staff, this write would break its before-value check, so the note
+// is held and its alert rings instead (the alert's Save button refuses for the same reason until that one is settled).
 async function saveNote({ trx, customerId, fact, current, source, extractorVersion }) {
+  if (await findPendingExtractionProposal({ trx, scope_id: customerId, field: fact.field,
+    newerThan: source.at, sameMessageSid: source.twilioSid || null })) return { outcome: 'newer_note_waiting', current: current || {} };
   const { planNote } = require('./sms-text-note-buttons');
   const before = current?.[fact.field] ?? null;
   const { value } = planNote(fact, before, { sourceAt: source.at, channel: source.channel });
@@ -41,7 +46,7 @@ async function saveNote({ trx, customerId, fact, current, source, extractorVersi
     resource_type: 'property_preferences', resource_id: target.id,
     metadata: { [source.channel === 'email' ? 'email_id' : 'sms_log_id']: source.id, customer_id: customerId,
       property_id: fact.property_id, field: fact.field, extractor_version: extractorVersion, via: 'note_line' } });
-  return { ...target, [fact.field]: value };
+  return { outcome: 'applied', current: { ...target, [fact.field]: value } };
 }
 
 module.exports = { NOTE_FIELDS, noteVerdict, saveNote };

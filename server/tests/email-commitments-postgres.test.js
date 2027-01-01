@@ -131,7 +131,8 @@ postgres('Email commitments on PostgreSQL', () => {
   describe('a lasting request in an email', () => {
     const NO_SPRAY = 'Please do not spray inside the garage or inside the pool cage';
     const arrive = async ({ fact = {}, ...email } = {}) => {
-      const row = await insertEmail({ customer_id: customerId, classification: 'customer_request', body_text: NO_SPRAY, ...email });
+      const row = await insertEmail({ customer_id: customerId, classification: 'customer_request', body_text: NO_SPRAY,
+        authentication_results: 'mx.google.com; dkim=pass header.d=example.invalid', ...email });
       const property = await mockPg('customer_properties').where({ customer_id: customerId, active: true }).first('id');
       dispatchWithFallback.mockResolvedValueOnce({ ok: true, json: { obligations: [], additional_properties: [], facts: [{
         field: 'special_instructions', value: row.body_text, quote: row.body_text, duration: 'uncertain', property_id: property.id, ...fact }] } });
@@ -164,6 +165,9 @@ postgres('Email commitments on PostgreSQL', () => {
 
     test.each([
       ['another sender in the thread', { from_address: 'someone@example.invalid' }, 'contact_authority'],
+      ['a From line Gmail could not authenticate', { authentication_results: 'mx.google.com; dkim=fail header.d=example.invalid; spf=fail smtp.mailfrom=example.invalid' }, 'sender_unproven'],
+      ['an email authenticated as another domain', { authentication_results: 'mx.google.com; dkim=pass header.d=other.invalid' }, 'sender_unproven'],
+      ['an email with no authentication result', { authentication_results: null }, 'sender_unproven'],
       ['one-visit words in the subject', { subject: 'For tomorrow only' }, 'temporary_instruction'],
     ])('%s: nothing is saved and one alert rings that never quotes the email', async (_, over, outcome) => {
       const { row, read } = await arrive(over);

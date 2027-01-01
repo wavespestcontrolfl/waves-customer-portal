@@ -341,10 +341,11 @@ async function applyFacts(trx, message, facts, context) {
       : factVerdict(fact, context));
     if (verdict !== 'apply') { outcomes.push({ ...fact, outcome: verdict }); continue; }
     if (savesNote) {
-      persistedCurrent = await saveNote({ trx, customerId: message.customer_id, fact, current: persistedCurrent, extractorVersion: VERSION,
+      const saved = await saveNote({ trx, customerId: message.customer_id, fact, current: persistedCurrent, extractorVersion: VERSION,
         source: { channel: message.channel || 'sms', id: message.id, at: message.created_at, twilioSid: message.twilio_sid } });
+      persistedCurrent = saved.current;
       context.current = { ...context.current, id: persistedCurrent.id, [fact.field]: persistedCurrent[fact.field] };
-      outcomes.push({ ...fact, outcome: 'applied' });
+      outcomes.push({ ...fact, outcome: saved.outcome });
       continue;
     }
     // An explicit replay can offer new facts to staff but cannot refill a
@@ -585,6 +586,8 @@ const REVIEW_REASONS = Object.freeze({
   temporary_instruction: 'the text sounds like a one-time instruction',
   property_ambiguous: 'it could not be tied to one property',
   contact_authority: 'the sender is not the main contact on the account',
+  sender_unproven: 'the text may not really be from this customer',
+  newer_note_waiting: 'a newer suggestion for it is waiting for a person',
   conflicting_facts: 'the text gives two different values for it',
   mixed_topics: 'the text mixes several topics',
   pet_needs_review: 'a "no" or "not sure" pet report needs a person to read it',

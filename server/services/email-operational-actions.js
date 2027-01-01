@@ -33,6 +33,8 @@ const { extractSmsOperations, VERSION: EXTRACTOR_VERSION } = require('./sms-oper
 const { loadSmsFulfillmentEvidence, verifySmsFulfillment, revalidateSmsFulfillment, admissibleWitness, PAYMENT_WITNESS_KINDS } = require('./sms-commitment-fulfillment');
 const { ringOverdueBell, keptLate, resolveDueDeadline, sourceAlertVerdict, applyFacts, bellExceptions, reviewBellCopy } = require('./sms-operational-actions');
 const { NOTE_FIELDS } = require('./message-note-save');
+const { domainFromAddress } = require('./email/spam-blocker');
+const { hasAlignedAuth } = require('./email/inbox-hygiene');
 const { emailCustomerLink, personSentFilter } = require('./email/email-customer-link');
 const { stripQuotedAndSignature, emailPlainText, ownSubjectsInThreads, settledSql } = require('./email/email-strip');
 const NotificationService = require('./notification-service');
@@ -121,7 +123,8 @@ async function extractForEmail(email, { direction, properties = [] }) {
 
 // The notes in a customer's email, saved by the text reader's own rules (applyFacts). The sender proves who wrote it
 // only when the address is on exactly one live customer, this one: a linked email can come from anybody in the
-// thread. What the rules hold back rings one bell per email, with the text bell's Save and One visit only buttons.
+// thread. The From line is typed text, so Gmail must also have authenticated the email as that address's domain (the
+// check access-code-capture.js makes before it writes a profile). What the rules hold back rings one bell per email, with the text bell's Save and One visit only buttons.
 // Runs inside recordEmailOperations' transaction, which holds the property-preferences lock.
 async function saveEmailNotes(trx, { email, source, customer, direction, facts = [], properties }) {
   const notes = direction === 'inbound' ? facts.filter((fact) => NOTE_FIELDS.has(fact.field)) : [];
@@ -130,9 +133,10 @@ async function saveEmailNotes(trx, { email, source, customer, direction, facts =
   const owners = sender ? await trx('customers').whereNull('deleted_at')
     .whereRaw("lower(btrim(coalesce(email, ''))) = ?", [sender]).limit(2).pluck('id') : [];
   const current = await trx('property_preferences').where({ customer_id: customer.id }).forUpdate().first();
+  const senderUnproven = !hasAlignedAuth(source.authentication_results, domainFromAddress(sender), { strict: true });
   const message = { id: email.id, channel: 'email', customer_id: customer.id, created_at: email.received_at,
     message_body: [subjectOf(email), stripQuotedAndSignature(emailPlainText(email))].filter(Boolean).join('\n') };
-  const outcomes = await applyFacts(trx, message, notes, { properties, current: current || {},
+  const outcomes = await applyFacts(trx, message, notes, { properties, current: current || {}, senderUnproven,
     senderIsPrimary: owners.length === 1 && String(owners[0]) === String(customer.id) });
   const exceptions = bellExceptions(outcomes);
   if (!exceptions.length) return outcomes;
@@ -168,7 +172,7 @@ async function recordEmailOperations(conn, email, extracted, { direction = 'inbo
     // classification; a staff send's re-resolved recipient link).
     if (!enabled()) return { skipped: 'gate_off' };
     const source = await trx('emails').where({ id: email.id }).forUpdate()
-      .first('id', 'operational_analysis', 'customer_id', 'classification', 'from_address', 'body_text', 'body_html', 'gmail_thread_id', 'to_address', 'cc_address', 'bcc_address', 'subject', 'received_at');
+      .first('id', 'operational_analysis', 'customer_id', 'classification', 'from_address', 'authentication_results', 'body_text', 'body_html', 'gmail_thread_id', 'to_address', 'cc_address', 'bcc_address', 'subject', 'received_at');
     if (!source || source.operational_analysis || emailPlainText(source) !== emailPlainText(email)
       || subjectOf(await withOwnSubject(trx, source)) !== subjectOf(email)) return { skipped: 'source_changed' };
     const stillOwned = direction === 'outbound'

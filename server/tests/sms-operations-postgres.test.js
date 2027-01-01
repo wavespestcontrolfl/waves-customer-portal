@@ -842,6 +842,24 @@ postgres('SMS operations on PostgreSQL', () => {
     expect(NotificationService.notifyAdmin).not.toHaveBeenCalled();
   });
 
+  test('an older note is held, with an alert, while a later message\'s suggestion for the same field waits', async () => {
+    const text = 'Please do not spray inside the garage';
+    message.message_body = text;
+    await mockPg('sms_log').where({ id: message.id }).update({ message_body: text });
+    await mockPg('data_hygiene_proposals').insert({ rule_id: 'extract.sms_profile', rule_version: 'sms-profile-v5',
+      resource_type: 'property_preferences', scope_type: 'customer', scope_id: message.customer_id, field: 'special_instructions',
+      source: 'message-extraction', proposed_value: JSON.stringify({ masked: 'O***.', length: 12 }), confidence: 0.9,
+      tier: 'medium', is_sensitive: true, status: 'pending', idempotency_key: randomUUID(),
+      evidence: JSON.stringify({ evidence_source_type: 'message', evidence_source_id: randomUUID(),
+        source_at: new Date(message.created_at.getTime() + 3600_000).toISOString() }) });
+    result.facts = [{ field: 'special_instructions', quote: text, value: text, property_id: context.properties[0].id, duration: 'durable' }];
+    await recordMessageOperations(mockPg, message, result, context);
+    expect(await mockPg('property_preferences')).toHaveLength(0);
+    expect(await mockPg('data_hygiene_proposals').where({ field: 'special_instructions', status: 'pending' })).toHaveLength(1);
+    expect((await mockPg('sms_log').first()).operational_analysis.facts[0].outcome).toBe('newer_note_waiting');
+    expect(NotificationService.notifyAdmin).toHaveBeenCalledTimes(1);
+  });
+
   test('a note the reader saved is not suggested again by the extraction phase', async () => {
     const { runMessageExtractionPhase } = require('../services/data-hygiene/message-extractor');
     const quote = 'Two friendly dogs in the yard.';
