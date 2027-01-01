@@ -1285,6 +1285,10 @@ async function runDaytimeHourlyAlertsTick() {
     logger.error(`[report-only-payment-alert] tick failed: ${err.message}`);
   }
   const gates = require('../config/feature-gates');
+  // The second check on automatic paychecks: a job of its own, so a stuck pay job cannot silence it.
+  if (typeof gates.payrollAutoPayMode === 'function' && gates.payrollAutoPayMode() !== 'off') {
+    try { await runExclusive('payroll-auto-pay-watchdog', () => require('./payroll-auto-pay').runWatchdog()); } catch (err) { logger.error(`[payroll-auto-pay] watchdog failed: ${err.message}`); }
+  }
   if (gates.techRewardsScoreboardLive()) {
     try { await runExclusive('scoreboard-v3-weekly-recap', () => require('./tech-scoreboard-v3-notifications').dispatchWeeklyRecapsIfDue()); } catch (err) { logger.error(`[scoreboard-v3-push] weekly recap failed: ${err.message}`); }
   }
@@ -1731,6 +1735,14 @@ function initScheduledJobs() {
       await runExclusive('payroll-mercury-poll', () => require('./payroll-mercury-poller').pollPayments());
     } catch (err) {
       logger.error(`[payroll-mercury-poller] tick failed: ${err.message}`);
+    }
+    // Automatic paychecks (owner 2027-01-01; GATE_PAYROLL_AUTO_PAY, off by default), after the poll so each pass sees
+    // what Mercury already answered. 8 AM ET from the notice day to pay day; any other time it reads nothing.
+    if (!(typeof gates.payrollAutoPayMode === 'function' && gates.payrollAutoPayMode() !== 'off')) return;
+    try {
+      await runExclusive('payroll-auto-pay', () => require('./payroll-auto-pay').runTick());
+    } catch (err) {
+      logger.error(`[payroll-auto-pay] tick failed: ${err.message}`);
     }
   }, { timezone: 'America/New_York' });
 

@@ -49,6 +49,8 @@ const KINDS = {
   estimate_draft_send: () => require('./estimate-draft-send-button').buttonHandler,
   // Owner 2026-12-24 ("ok go ahead"): Merge, Tie to home and Not a duplicate on an alert about two customer records.
   customer_duplicate: () => require('./duplicate-alert-buttons').buttonHandler,
+  // Owner 2027-01-01 (automatic paychecks): Hold on the notice the day before pay goes out. It only stops money.
+  payroll_auto_hold: () => require('./payroll-auto-pay').buttonHandler,
 };
 
 // Close-only buttons an emitter puts on its row: Handled on a customer's texts, Called back on a call-back

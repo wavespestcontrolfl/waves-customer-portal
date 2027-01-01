@@ -3,8 +3,9 @@
  * and GATE_PAYROLL_MERCURY_PAY (Send to Mercury, Send again). Needs GATE_PAYROLL (the route checks it).
  *
  * Waves works out each paycheck. For a bank-transfer paycheck this module asks Mercury for an APPROVAL REQUEST;
- * money leaves only when a different Mercury user approves it in the Mercury app. It never calls Mercury's direct
- * send and never sends the same request twice on its own: a request that may or may not have reached Mercury
+ * money leaves only when a different Mercury user approves it in the Mercury app. The automatic paychecks
+ * (payroll-auto-pay.js) share the rows and dispatch() with path 'direct': one per employee and pay week, never sent
+ * again by anyone. Nothing here sends the same request twice on its own: a request that may or may not have reached Mercury
  * becomes an `unknown` payment, and only the owner (Send again, after a fresh read of Mercury) starts a new
  * attempt. payroll_checks stay frozen: every payment fact lives in payroll_payments.
  *
@@ -79,6 +80,7 @@ function approveBy(payDate) {
 // ---- Payment view
 
 function canSendAgainOf(row) {
+  if (row.path === 'direct') return null;
   if (RETRY_STATES.includes(row.state)) return 'yes';
   return row.state === 'unknown' ? 'confirm' : null;
 }
@@ -102,7 +104,7 @@ async function latestPayments(conn, checkIds) {
   if (!checkIds.length) return new Map();
   const rows = await conn('payroll_payments').whereIn('check_id', checkIds)
     .orderBy([{ column: 'check_id' }, { column: 'attempt', order: 'asc' }])
-    .select('id', 'check_id', 'attempt', 'state', 'amount_cents', 'check_number', 'error', 'resolution',
+    .select('id', 'check_id', 'attempt', 'state', 'path', 'amount_cents', 'check_number', 'error', 'resolution',
       conn.raw("to_char(posted_on, 'YYYY-MM-DD') as posted_on"));
   const latest = new Map();
   for (const row of rows) latest.set(row.check_id, row);
@@ -166,7 +168,7 @@ async function readFailure(err) {
 
 const failureText = (err) => `Mercury refused the request${err.status ? ` (HTTP ${err.status})` : ''}${err.code ? `: ${err.code}` : ''}`.slice(0, MAX_ERROR);
 
-async function insertQueued(trx, { check, recipientId, accountId, actorId }) {
+async function insertQueued(trx, { check, recipientId, accountId, actorId, path = 'approval' }) {
   const id = crypto.randomUUID();
   const top = await trx('payroll_payments').where({ check_id: check.id }).max('attempt as top').first();
   const attempt = Number(top && top.top ? top.top : 0) + 1;
@@ -175,17 +177,28 @@ async function insertQueued(trx, { check, recipientId, accountId, actorId }) {
     check_id: check.id,
     attempt,
     state: 'queued',
+    path,
     idempotency_key: crypto.randomUUID(),
     note: `waves-pay:${id}`,
     amount_cents: Number(check.net_cents),
     recipient_id: recipientId,
     account_id: accountId,
     created_by: actorId,
+  }).catch((err) => {
+    throw err.code === '23505' ? new PayrollError(409, 'This employee already has a payment for that pay week.') : err;
   });
   return trx('payroll_payments').where({ id }).first();
 }
 
+// What one path sends and what an accepted answer saves. A direct payment is already on its way: `approved` until the
+// poller reads it as sent.
+const SENDERS = {
+  approval: { bell: 'send', send: async (client, body) => ({ state: 'requested', mercury_request_id: (await client.requestSendMoney(body)).requestId }) },
+  direct: { bell: 'direct', send: async (client, body) => ({ state: 'approved', mercury_transaction_id: (await client.sendPayment(body)).transactionId }) },
+};
+
 // POST the request for a queued row and record what came back. A lost answer is `unknown`: never sent again here.
+// A direct row comes here only from sendDirectPayment (payroll-auto-pay.js), which has claimed it.
 async function dispatch(row, client, conn = db) {
   // Claim the row first, in one conditional write: the poller turns a queued row that sat too long into `unknown`, and
   // an owner may then start a new attempt. A row that is no longer queued is never sent.
@@ -194,21 +207,22 @@ async function dispatch(row, client, conn = db) {
     claimed = Number(await conn('payroll_payments').where({ id: row.id, state: 'queued' }).update({ updated_at: conn.fn.now() }));
   } catch { claimed = 0; }
   if (!claimed) return { state: 'unknown', error: 'This request was not sent: it waited too long. Check Mercury before you send again.' };
+  const sender = SENDERS[row.path];
   let patch;
   try {
-    const answer = await client.requestSendMoney({
+    const accepted = await sender.send(client, {
       recipientId: row.recipient_id,
       amountCents: Number(row.amount_cents),
       idempotencyKey: row.idempotency_key,
       note: row.note,
       externalMemo: EXTERNAL_MEMO,
     });
-    patch = { state: 'requested', mercury_request_id: answer.requestId, error: null };
-    await alerts.closeKeyBell({ kind: 'send', conn });
+    patch = { ...accepted, error: null };
+    await alerts.closeKeyBell({ kind: sender.bell, conn });
   } catch (err) {
     if (err instanceof MercuryError && (err.kind === 'rejected' || err.kind === 'auth' || err.kind === 'not_found')) {
       patch = { state: 'failed', error: err.kind === 'auth' ? `Mercury refused the key${err.status ? ` (HTTP ${err.status})` : ''}` : failureText(err), resolved_at: conn.fn.now() };
-      if (err.kind === 'auth') await alerts.raiseKeyAlert({ kind: 'send' });
+      if (err.kind === 'auth') await alerts.raiseKeyAlert({ kind: sender.bell });
     } else {
       patch = { state: 'unknown', error: 'Mercury did not answer. The request may or may not have reached it.' };
     }
@@ -517,9 +531,9 @@ async function linkRequest(paymentId, input, actor, { client = createClient(), c
   const actorId = actorOf(actor);
   // Pre-check before touching Mercury so a bad state or already-linked request never makes an HTTP call,
   // and read Mercury OUTSIDE the global payroll advisory lock so a slow Mercury response cannot stall payroll.
-  const preview = await conn('payroll_payments').where({ id: paymentId }).first('id', 'state');
+  const preview = await conn('payroll_payments').where({ id: paymentId }).first('id', 'state', 'path');
   if (!preview) throw new PayrollError(404, 'Payment not found.');
-  if (preview.state !== 'unknown') throw new PayrollError(409, 'Only a payment with an unknown outcome can be linked to a request.');
+  if (preview.state !== 'unknown' || preview.path === 'direct') throw new PayrollError(409, 'Only a payment with an unknown outcome can be linked to a request.');
   const preTaken = await conn('payroll_payments').where({ mercury_request_id: v.requestId }).whereNot({ id: paymentId }).first('id');
   if (preTaken) throw new PayrollError(400, 'That request is already linked to another payment.');
   let request;
@@ -642,6 +656,6 @@ async function setMercuryRecipient(technicianId, input, actor, { client = create
 module.exports = {
   OPEN_STATES, BLOCKING_STATES, RETRY_STATES, KEY_STALE_DAYS,
   mercuryStatusOn, mercuryPayOn, approveBy, dayLabel, canSendAgainOf, failureText,
-  viewForChecks, latestPayments, planSend, dispatch, mercuryHoldsSameAmount,
+  viewForChecks, latestPayments, planSend, insertQueued, dispatch, mercuryHoldsSameAmount,
   sendRun, sendPreview, sendAgain, linkRequest, linkMismatch, recordPaper, assertNoOpenPayments, setMercuryRecipient,
 };
