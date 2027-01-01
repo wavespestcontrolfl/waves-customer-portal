@@ -1,18 +1,23 @@
 'use strict';
-// Pure-Node in-house Multi-Day Group Route Solver ($0/mo, zero DB/IO, zero comms).
-// Coordinates 4 multi-day passes: light_day_clear, cluster_group_move, 2-day exchange, relocate.
+// Pure-Node in-house month planner ($0/mo, zero DB/IO, zero comms).
+// Judges the whole month at once (owner 2026-12-31, "the best possible route, most optimized route"): it moves and
+// trades visits between days, keeps some changes that only pay off after the next one, and returns the best month found.
+// The same month always gives the same plan (seeded search).
 const { HQ, driveMin, haversine } = require('./geo');
 const { stopPlanningMinutes } = require('./route-model');
 const { hasUsableCoords } = require('../scheduling/shared-arrival-windows');
 const { toDateStr, shiftDateStr } = require('./dates');
 const { dateOnlyWeekday, validDateOnly } = require('../../utils/date-only');
-const { MIN_DESTINATION_DAYS_OUT, daysBetween } = require('./route-tiers');
+const { MIN_DESTINATION_DAYS_OUT } = require('./route-tiers');
 
 const DEFAULTS = Object.freeze({
-  minDestDaysOut: MIN_DESTINATION_DAYS_OUT, maxStopsSoftCap: 10, reserveMinDaysOut: 15, reserveCap: 9,
-  defaultMaxWorkMin: 540, minMoveSavingMin: 6, clusterMaxMiles: 4, sameHomeMiles: 0.1, maxIterations: 120, timeBudgetMs: 4000, allowCrossTech: false,
+  minDestDaysOut: MIN_DESTINATION_DAYS_OUT, maxStopsSoftCap: 12, defaultMaxWorkMin: 540, sameHomeMiles: 0.1, allowCrossTech: false,
+  // A moved visit must be worth this many minutes of drive over the month.
+  moveCostMin: 5,
+  tradeShare: 0.45, startTemperature: 12, endTemperature: 0.05, stepsPerUnit: 2500, maxIterations: 250000, timeBudgetMs: 20000,
 });
 
+const MAX_REMEMBERED_DAYS = 400000;
 const dayKey = (date, techId) => `${toDateStr(date)}|${techId == null ? '' : String(techId)}`;
 const round1 = (n) => Math.round((Number(n) || 0) * 10) / 10;
 
@@ -108,6 +113,7 @@ function buildUnits(stops = []) {
       skipWeekends: members.some((m) => m.skipWeekends === true),
       blockedWeekdays: new Set(members.flatMap((m) => (m.blockedWeekdays || []).map(Number))),
       allowedWeekdays: intersectAllowedWeekdays(members), blackouts,
+      bannedDates: new Set(members.flatMap((m) => m.bannedDates || [])),
     };
   });
 }
@@ -119,17 +125,17 @@ function dateAllowedByPrefs(unit, day) {
   if (unit.allowedWeekdays && !unit.allowedWeekdays.has(day.weekday)) return false;
   return !unit.blackouts.some((b) => day.date >= b.start && day.date <= b.end);
 }
-// A far zone's route day (Fridays for Venice / North Port) takes only that zone's visits, and its visits stay on one.
+// A far zone's visit on its route day (Fridays for Venice / North Port) stays on one. Other visits may join that day
+// (owner 2026-12-31).
 function zoneDayAllowed(unit, day) {
-  if (day.routeZones.length) return day.routeZones.includes(unit.routeZone);
-  return !unit.onRouteDay;
+  return !unit.onRouteDay || day.routeZones.includes(unit.routeZone);
 }
 function unitAllowedOnDay(unit, day, floorDate, opts) {
   if (unit.locked || day.isBlackout || day.frozenGeo) return false;
   if (day.technicianId === '' && unit.origTechId !== '') return false;
   if (!opts.allowCrossTech && day.technicianId !== unit.origTechId) return false;
   if (day.date < floorDate || day.date < unit.minDate || day.date > unit.maxDate) return false;
-  return zoneDayAllowed(unit, day) && dateAllowedByPrefs(unit, day);
+  return !unit.bannedDates.has(day.date) && zoneDayAllowed(unit, day) && dateAllowedByPrefs(unit, day);
 }
 // Two known properties are one home only when they are the same property; else the address, or a spot this close, decides.
 function isSameHome(a, b, maxMiles) {
@@ -163,17 +169,26 @@ function placementValid(state, assignments) {
   }
   return true;
 }
-function dayAcceptsUnits(day, nextUnits, dist, deadline) {
-  if (nextUnits.length > day.effectiveCap) return null;
-  const evald = evaluateDayUnits(nextUnits, day.startIdx, dist, deadline);
-  return evald && evald.driveMin + evald.workMin <= day.maxWorkMin ? evald : null;
+// The day's drive, remembered: the search asks for the same days many times.
+function dayEvaluation(day, units, state) {
+  const sorted = [...units].sort((a, b) => a.index - b.index);
+  const key = `${day.startIdx}|${sorted.map((u) => u.index).join()}`;
+  if (!state.memo.has(key)) {
+    if (state.memo.size >= MAX_REMEMBERED_DAYS) state.memo.clear();
+    state.memo.set(key, evaluateDayUnits(sorted, day.startIdx, state.dist));
+  }
+  return state.memo.get(key);
 }
-function toDayRecord(raw, todayEt, opts, addPoint) {
+// A day booked past a limit may stay as full as it is, never fuller.
+function dayAcceptsUnits(day, nextUnits, state) {
+  if (nextUnits.length > Math.max(day.maxStops, day.booked.count)) return null;
+  const evald = dayEvaluation(day, nextUnits, state);
+  return evald.driveMin + evald.workMin <= Math.max(day.maxWorkMin, day.booked.minutes) ? evald : null;
+}
+function toDayRecord(raw, opts, addPoint) {
   const date = toDateStr(raw.date);
   if (!validDateOnly(date)) return null;
   const weekday = dateOnlyWeekday(date);
-  const baseCap = Number.isFinite(raw.maxStops) ? raw.maxStops : opts.maxStopsSoftCap;
-  const lead = daysBetween(todayEt, date);
   const startPt = raw.startPoint == null ? HQ : (hasUsableCoords(raw.startPoint) ? raw.startPoint : null);
   return {
     key: dayKey(date, raw.technicianId), date,
@@ -181,8 +196,8 @@ function toDayRecord(raw, todayEt, opts, addPoint) {
     weekday, isSunday: weekday === 0, isBlackout: raw.isBlackout === true, routeZones: raw.routeZones || [], frozenGeo: startPt === null,
     startIdx: addPoint(startPt || HQ),
     maxWorkMin: Number.isFinite(raw.maxWorkMin) ? raw.maxWorkMin : opts.defaultMaxWorkMin,
-    effectiveCap: lead != null && lead >= opts.reserveMinDaysOut ? Math.min(baseCap, opts.reserveCap) : baseCap,
-    units: [], evald: { driveMin: 0, workMin: 0, order: [] },
+    maxStops: Number.isFinite(raw.maxStops) ? raw.maxStops : opts.maxStopsSoftCap,
+    units: [], evald: { driveMin: 0, workMin: 0 }, booked: { count: 0, minutes: 0 },
   };
 }
 
@@ -212,8 +227,9 @@ function buildState(units, days, todayEt, opts, deadline) {
     return ptMap.get(k);
   };
   const dayMap = new Map();
-  for (const raw of days) { const d = toDayRecord(raw, todayEt, opts, addPoint); if (d) dayMap.set(d.key, d); }
-  const base = { dayMap, ...registerUnits(units, dayMap, addPoint), sameHomeMiles: opts.sameHomeMiles, deadline };
+  for (const raw of days) { const d = toDayRecord(raw, opts, addPoint); if (d) dayMap.set(d.key, d); }
+  units.forEach((u, index) => { u.index = index; });
+  const base = { memo: new Map(), dayMap, ...registerUnits(units, dayMap, addPoint), sameHomeMiles: opts.sameHomeMiles, deadline };
   const dayList = [...dayMap.values()];
   const dist = buildDistTable(points, deadline);
   if (!dist) return { ...base, dayList, dist: null, timedOut: true, baselineReady: false };
@@ -221,155 +237,72 @@ function buildState(units, days, todayEt, opts, deadline) {
     const ev = evaluateDayUnits(d.units, d.startIdx, dist, deadline);
     if (!ev) return { ...base, dayList, dist, timedOut: true, baselineReady: false };
     d.evald = ev;
+    d.booked = { count: d.units.length, minutes: ev.driveMin + ev.workMin };
   }
   for (const u of units) {
     const src = dayMap.get(dayKey(u.origDate, u.origTechId));
-    u.legalDays = u.locked || src?.frozenGeo ? [] : dayList.filter((d) => unitAllowedOnDay(u, d, floorDate, opts));
+    u.home = src || null; u.day = src || null;
+    u.legalDays = u.locked || !src || src.frozenGeo ? [] : dayList.filter((d) => d !== src && unitAllowedOnDay(u, d, floorDate, opts));
   }
   return { ...base, dayList, dist, timedOut: false, baselineReady: true };
 }
 
-function applyDayUpdate(day, nextUnits, nextEvald) {
-  day.units = nextUnits; day.evald = nextEvald;
-  for (const u of nextUnits) u.curDate = day.date;
+function setDay(day, units, evald) {
+  day.units = units; day.evald = evald;
+  for (const u of units) { u.day = day; u.curDate = day.date; }
 }
-function commitMovePair(a, aUnits, aEval, b, bUnits, bEval) {
-  applyDayUpdate(a, aUnits, aEval); applyDayUpdate(b, bUnits, bEval);
+// A repeatable random number in [0, 1).
+function seededRandom(seed) {
+  let s = seed >>> 0;
+  return () => { s = (Math.imul(s, 1664525) + 1013904223) >>> 0; return s / 4294967296; };
 }
+const pick = (list, random) => list[Math.floor(random() * list.length)];
+const mayUse = (unit, day) => day === unit.home || unit.legalDays.includes(day);
 
-function bestLightTarget(unit, srcKey, pending, state, planned) {
-  let best = null;
-  for (const dst of unit.legalDays) {
-    if (Date.now() >= state.deadline) return null;
-    if (dst.key === srcKey || (dst.units.length === 0 && !pending.has(dst.key))) continue;
-    if (!placementValid(state, [...planned, [unit, dst.date]])) continue;
-    const cur = pending.get(dst.key) || { units: dst.units, driveMin: dst.evald.driveMin };
-    const nextUnits = [...cur.units, unit];
-    const evald = dayAcceptsUnits(dst, nextUnits, state.dist, state.deadline);
-    if (!evald) continue;
-    const delta = evald.driveMin - cur.driveMin;
-    if (!best || delta < best.delta) best = { dst, delta, nextUnits, evald };
-  }
-  return best;
+// One change to try: a visit takes another of its days, and sometimes a visit there takes its place.
+function proposeChange(state, movable, opts, random) {
+  const unit = pick(movable, random);
+  const from = unit.day;
+  const to = pick([unit.home, ...unit.legalDays], random);
+  if (to === from) return null;
+  const partner = to.units.length && random() < opts.tradeShare ? pick(to.units, random) : null;
+  const traded = partner && partner.legalDays.length && mayUse(partner, from) ? partner : null;
+  if (!placementValid(state, traded ? [[unit, to.date], [traded, from.date]] : [[unit, to.date]])) return null;
+  const fromUnits = from.units.filter((u) => u !== unit).concat(traded || []);
+  const toUnits = to.units.filter((u) => u !== traded).concat(unit);
+  const fromEval = dayAcceptsUnits(from, fromUnits, state);
+  const toEval = fromEval && dayAcceptsUnits(to, toUnits, state);
+  if (!toEval) return null;
+  const moves = (u, day) => (day === u.home ? 0 : 1) - (u.day === u.home ? 0 : 1);
+  const addedMoves = moves(unit, to) + (traded ? moves(traded, from) : 0);
+  const addedDrive = fromEval.driveMin + toEval.driveMin - from.evald.driveMin - to.evald.driveMin;
+  return { from, to, fromUnits, toUnits, fromEval, toEval, delta: addedDrive + addedMoves * opts.moveCostMin };
 }
-function tryLightDayClear(state) {
-  for (const src of state.dayList) {
-    if (Date.now() >= state.deadline) return null;
-    if (src.units.length === 0 || src.units.length > 2 || src.units.some((u) => u.locked)) continue;
-    const pending = new Map();
-    const plan = [];
-    const planned = [];
-    for (const u of src.units) {
-      const t = bestLightTarget(u, src.key, pending, state, planned);
-      if (!t) { plan.length = 0; break; }
-      pending.set(t.dst.key, { units: t.nextUnits, evald: t.evald, driveMin: t.evald.driveMin });
-      plan.push({ ids: u.ids, toKey: t.dst.key });
-      planned.push([u, t.dst.date]);
-    }
-    if (!plan.length) continue;
-    let addedDrive = 0;
-    for (const [k, entry] of pending.entries()) addedDrive += entry.driveMin - state.dayMap.get(k).evald.driveMin;
-    const saved = src.evald.driveMin - addedDrive;
-    if (saved < 0) continue;
-    applyDayUpdate(src, [], { driveMin: 0, workMin: 0, order: [] });
-    for (const [k, entry] of pending.entries()) applyDayUpdate(state.dayMap.get(k), entry.units, entry.evald);
-    return { type: 'light_day_clear', savedMin: round1(saved), fromKey: src.key, units: plan };
+function restoreBest(state, best) {
+  for (const d of state.dayList) {
+    const units = best.get(d.key);
+    setDay(d, units, dayEvaluation(d, units, state));
   }
-  return null;
 }
-function bestMoveForSubset(src, subset, candidateDays, minSave, state) {
-  const drop = new Set(subset.map((u) => u.key));
-  const srcNext = src.units.filter((x) => !drop.has(x.key));
-  const srcEval = evaluateDayUnits(srcNext, src.startIdx, state.dist, state.deadline);
-  if (!srcEval) return null;
-  const srcCap = Math.max(src.maxWorkMin, src.evald.driveMin + src.evald.workMin);
-  if (srcEval.driveMin + srcEval.workMin > srcCap) return null;
-  let best = null;
-  for (const dst of candidateDays) {
-    if (Date.now() >= state.deadline) break;
-    if (dst.key === src.key || !placementValid(state, subset.map((u) => [u, dst.date]))) continue;
-    const dstNext = [...dst.units, ...subset];
-    const dstEval = dayAcceptsUnits(dst, dstNext, state.dist, state.deadline);
-    if (!dstEval) continue;
-    const saved = (src.evald.driveMin + dst.evald.driveMin) - (srcEval.driveMin + dstEval.driveMin);
-    if (saved >= minSave && (!best || saved > best.saved)) best = { src, dst, subset, srcNext, srcEval, dstNext, dstEval, saved };
+// Early on a change that adds drive may stay, so a pair of days can trade through a worse month. Later only savings do.
+function searchMonth(state, units, opts, deadline) {
+  const movable = units.filter((u) => u.legalDays.length);
+  const steps = Math.min(opts.maxIterations, movable.length * opts.stepsPerUnit);
+  const random = seededRandom(977);
+  const snapshot = () => new Map(state.dayList.map((d) => [d.key, d.units]));
+  let cost = 0; let bestCost = 0; let best = snapshot(); let step = 0;
+  for (; step < steps && (step % 256 || Date.now() < deadline); step += 1) {
+    const change = proposeChange(state, movable, opts, random);
+    if (!change) continue;
+    const temperature = opts.startTemperature * ((opts.endTemperature / opts.startTemperature) ** (step / steps));
+    if (change.delta > 0 && random() >= Math.exp(-change.delta / temperature)) continue;
+    setDay(change.from, change.fromUnits, change.fromEval);
+    setDay(change.to, change.toUnits, change.toEval);
+    cost += change.delta;
+    if (cost < bestCost - 0.01) { bestCost = cost; best = snapshot(); }
   }
-  return best;
-}
-function tryBestRelocate(state, opts) {
-  let best = null;
-  for (const src of state.dayList) {
-    if (Date.now() >= state.deadline) break;
-    for (const u of src.units) {
-      if (u.locked || !u.legalDays.length) continue;
-      const cand = bestMoveForSubset(src, [u], u.legalDays, opts.minMoveSavingMin, state);
-      if (cand && (!best || cand.saved > best.saved)) best = cand;
-    }
-  }
-  if (!best) return null;
-  commitMovePair(best.src, best.srcNext, best.srcEval, best.dst, best.dstNext, best.dstEval);
-  return { type: 'relocate', savedMin: round1(best.saved), fromKey: best.src.key, toKey: best.dst.key, ids: best.subset[0].ids };
-}
-function bestClusterForDay(src, opts, state) {
-  const movable = src.units.filter((u) => !u.locked && u.legalDays.length);
-  let best = null;
-  for (let i = 0; i < movable.length; i++) {
-    if (Date.now() >= state.deadline) break;
-    const a = movable[i];
-    const aDays = new Set(a.legalDays);
-    for (let j = i + 1; j < movable.length; j++) {
-      const b = movable[j];
-      if (haversine(a.lat, a.lng, b.lat, b.lng) > opts.clusterMaxMiles) continue;
-      const shared = b.legalDays.filter((d) => aDays.has(d));
-      if (!shared.length) continue;
-      const cand = bestMoveForSubset(src, [a, b], shared, opts.minMoveSavingMin, state);
-      if (cand && (!best || cand.saved > best.saved)) best = cand;
-    }
-  }
-  return best;
-}
-function tryBestClusterMove(state, opts) {
-  let best = null;
-  for (const src of state.dayList) {
-    if (Date.now() >= state.deadline) break;
-    const cand = bestClusterForDay(src, opts, state);
-    if (cand && (!best || cand.saved > best.saved)) best = cand;
-  }
-  if (!best) return null;
-  commitMovePair(best.src, best.srcNext, best.srcEval, best.dst, best.dstNext, best.dstEval);
-  return { type: 'cluster_group_move', savedMin: round1(best.saved), fromKey: best.src.key, toKey: best.dst.key, ids: best.subset.flatMap((u) => u.ids) };
-}
-function bestSwapForUnit(d1, u1, minSave, state) {
-  let best = null;
-  for (const d2 of u1.legalDays) {
-    if (Date.now() >= state.deadline) break;
-    if (d2.key <= d1.key) continue;
-    for (const u2 of d2.units) {
-      if (u2.locked || !u2.legalDays.includes(d1) || !placementValid(state, [[u1, d2.date], [u2, d1.date]])) continue;
-      const n1 = [...d1.units.filter((x) => x.key !== u1.key), u2];
-      const n2 = [...d2.units.filter((x) => x.key !== u2.key), u1];
-      const e1 = dayAcceptsUnits(d1, n1, state.dist, state.deadline);
-      const e2 = e1 && dayAcceptsUnits(d2, n2, state.dist, state.deadline);
-      if (!e1 || !e2) continue;
-      const saved = (d1.evald.driveMin + d2.evald.driveMin) - (e1.driveMin + e2.driveMin);
-      if (saved >= minSave && (!best || saved > best.saved)) best = { d1, d2, u1, u2, n1, n2, e1, e2, saved };
-    }
-  }
-  return best;
-}
-function tryBestExchange(state, opts) {
-  let best = null;
-  for (const d1 of state.dayList) {
-    if (Date.now() >= state.deadline) break;
-    for (const u1 of d1.units) {
-      if (u1.locked) continue;
-      const cand = bestSwapForUnit(d1, u1, opts.minMoveSavingMin, state);
-      if (cand && (!best || cand.saved > best.saved)) best = cand;
-    }
-  }
-  if (!best) return null;
-  commitMovePair(best.d1, best.n1, best.e1, best.d2, best.n2, best.e2);
-  return { type: 'exchange', savedMin: round1(best.saved), swaps: [{ ids: best.u1.ids, toKey: best.d2.key }, { ids: best.u2.ids, toKey: best.d1.key }] };
+  restoreBest(state, best);
+  return step;
 }
 function summarizeState(state) {
   let totalDriveMin = 0; let activeDays = 0; let lightDays = 0;
@@ -395,21 +328,16 @@ function solveMultiDaySchedule({ stops = [], days = [], todayEt, options = {} })
   const safeToday = toDateStr(todayEt);
   if (!validDateOnly(safeToday)) throw new Error('solveMultiDaySchedule requires a valid YYYY-MM-DD todayEt');
   const opts = { ...DEFAULTS, ...options };
-  opts.minMoveSavingMin = Math.max(0.01, Number.isFinite(opts.minMoveSavingMin) ? opts.minMoveSavingMin : DEFAULTS.minMoveSavingMin);
   const deadline = started + opts.timeBudgetMs;
   const units = buildUnits(stops);
   const state = buildState(units, days, safeToday, opts, deadline);
-  const before = summarizeState(state); const operations = []; let iterations = 0;
-  while (!state.timedOut && iterations < opts.maxIterations && Date.now() < deadline) {
-    iterations += 1;
-    const step = tryLightDayClear(state) || tryBestClusterMove(state, opts) || tryBestExchange(state, opts) || tryBestRelocate(state, opts);
-    if (!step) break;
-    operations.push(step);
-  }
+  const before = summarizeState(state);
+  const iterations = state.timedOut ? 0 : searchMonth(state, units, opts, deadline);
   const after = summarizeState(state);
   return {
     before, after, savedDriveMin: state.baselineReady ? round1(before.totalDriveMin - after.totalDriveMin) : null,
-    clearedLightDays: Math.max(0, before.lightDays - after.lightDays), moves: collectMoves(state), operations,
+    clearedLightDays: Math.max(0, before.lightDays - after.lightDays), moves: collectMoves(state),
+    dayDriveMin: Object.fromEntries(state.dayList.map((d) => [d.key, d.evald.driveMin])),
     movableUnits: units.filter((u) => !u.locked).length, lockedUnits: units.filter((u) => u.locked).length,
     iterations, elapsedMs: Date.now() - started, timedOut: state.timedOut || Date.now() >= deadline,
   };
