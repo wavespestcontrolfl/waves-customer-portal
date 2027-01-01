@@ -1,0 +1,3 @@
+[
+  {"id":"ec3fd93e9cc773ebb0b2c6d0","module":"shared admin","ui":{"file":"client/src/components/schedule/useHomeMinutes.js","line":17,"handler":"useHomeMinutes"},"operation":{"method":"GET","endpoint":"/admin/services/minutes","resolution":"literal_or_template"},"status":"reviewed_exception","reviewedFingerprint":"I6ZbwLS2r2YcLm0U0Y8u8LEDVq1lhUYkZKDWi1YOoHY","exception":{"review":"docs/design/decisions/2027-01-01-termite-station-checks-are-5-minutes-a-station.md; client/src/components/schedule/useHomeMinutes.test.jsx","reason":"Reads how long a termite station check runs at the home being booked (requireAdmin). It writes nothing. The assistant's own time search reads the same length (find_available_slots)."}}
+]
