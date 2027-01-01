@@ -13,7 +13,8 @@ const UPLOAD_FAILED = 'The clip did not upload.';
 // Uploads still running, by visit: the section leaves the page when the technician moves to another step.
 const uploading = new Map();
 
-export function useVisitClip({ serviceId, request }) {
+/** `wanted` off: the clip is asked for elsewhere on the sheet, so nothing is read or shown here. */
+export function useVisitClip({ serviceId, request }, wanted = true) {
   const path = `/admin/social-videos/visits/${serviceId}/clip`;
   // `clip` is undefined until the visit's clip is read: until then nothing shows.
   const [state, setState] = useState({ clip: undefined, busy: uploading.has(path), error: '', retry: null });
@@ -42,6 +43,7 @@ export function useVisitClip({ serviceId, request }) {
   );
 
   useEffect(() => {
+    if (!wanted) return undefined;
     const running = uploading.get(path);
     if (running) {
       setState((prev) => ({ ...prev, clip: null }));
@@ -52,7 +54,7 @@ export function useVisitClip({ serviceId, request }) {
     request(path).then((data) => { if (live && data && 'clip' in data) set({ clip: data.clip }); }).catch(() => {});
     return () => { live = false; };
     // Only another visit reads again.
-  }, [path]);
+  }, [path, wanted]);
   return { ...state, add, remove };
 }
 

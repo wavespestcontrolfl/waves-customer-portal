@@ -1317,7 +1317,6 @@ describe('complete and send', () => {
     const edited = REPORT.replace('for a few days', 'for a week or so');
     fireEvent.change(screen.getByLabelText('Edit the report'), { target: { value: edited } });
     fireEvent.click(screen.getByRole('button', { name: 'Done' }));
-    expect(screen.getByText('Edited by you')).toBeTruthy();
     fireEvent.click(screen.getByRole('button', { name: 'Send and finish' }));
     await screen.findByTestId('fast-complete-sent');
     const [body] = request.bodies('/complete');

@@ -265,7 +265,9 @@ describe('a 9-visit rounds estimate', () => {
       expect(rounds[3].asNeeded).toContain('insects');
       expect(rounds[3].why).toContain('polymer-coated slow-release feeding bridges nutrition into summer where local rules allow');
       expect(rounds[3].why).not.toMatch(/whole-lawn insect treatment/i);
+      expect(rounds[7].why).toMatch(/Grubs found on an October visit are spot treated and watered in the same day\.$/);
       const insectFaq = section(result, 'faq').visual.items[6].a;
+      expect(insectFaq).toMatch(/We treat the fire ant mounds we find at your visit\.$/);
       expect(insectFaq).toContain('In round 4, we scout and record the target and current observations.');
       expect(insectFaq).toContain('Insect treatment is only as needed, where we find live insects.');
       expect(insectFaq).toContain('A scouting-only visit is valid.');

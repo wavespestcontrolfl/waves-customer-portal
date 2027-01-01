@@ -69,9 +69,13 @@ function sharedStop({ planned, estimate, arrivals }) {
 }
 
 const hourOf = (time) => String(time || '').slice(0, 5);
+// A move to another day is judged by its day and technician: the night re-plan re-times most visits before they are done,
+// and the visit still adds its driving to that day (owner 2027-01-01). A move inside one day only changed the hour, so a
+// later hour change undoes it.
 const movedAgain = (move) => toDateStr(move.new_scheduled_date) !== toDateStr(move.scheduled_date)
   || String(move.new_technician_id || '') !== String(move.technician_id || '')
-  || Boolean(move.new_window_start && hourOf(move.new_window_start) !== hourOf(move.window_start));
+  || Boolean(toDateStr(move.old_scheduled_date) === toDateStr(move.new_scheduled_date)
+    && move.new_window_start && hourOf(move.new_window_start) !== hourOf(move.window_start));
 
 // Another truck can stop on the same street. A trip saved with no technician is the visit's when it is from that
 // technician's truck.
@@ -111,7 +115,7 @@ function measure(move, { savedMinutes, tripsByDay, homes, pins }) {
 // The last move of each visit that is now done.
 const loadDoneMoves = async (conn, from, to) => (await conn.raw(`
   SELECT * FROM (
-    SELECT DISTINCT ON (l.scheduled_service_id) l.scheduled_service_id, l.new_scheduled_date, l.new_technician_id, l.new_window_start,
+    SELECT DISTINCT ON (l.scheduled_service_id) l.scheduled_service_id, l.old_scheduled_date, l.new_scheduled_date, l.new_technician_id, l.new_window_start,
       l.route_metrics_snapshot, l.constraints_checked, ss.scheduled_date, ss.technician_id, ss.window_start,
       c.first_name, c.last_name, c.city
     FROM auto_dispatch_audit_logs l JOIN scheduled_services ss ON ss.id = l.scheduled_service_id

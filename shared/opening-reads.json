@@ -1,0 +1,29 @@
+{
+  "home": [
+    "/auth/me", "/auth/properties?scope=saved",
+    "/schedule/next", "/tracking/today", "/services?limit=1&propertyScoped=1",
+    "/billing/balance", "/billing/autopay",
+    "/requests", "/lawn-health/:customerId", "/property-score", "/property-alerts",
+    "/customer-notifications/unread-count", "/portal-messages/unread-count", "/photo-id",
+    "/misting-system", "/yard-wrapped", "/property/pet-name-ask", "/satisfaction/review-card",
+    "/property-recommendations", "/feed/newsletter", "/feed/blog?limit=6"
+  ],
+  "visits": [
+    "/auth/me", "/auth/properties?scope=saved",
+    "/schedule?days=90", "/notifications/preferences?appPreferences=1", "/notifications/property-preferences",
+    "/customer-notifications/unread-count", "/portal-messages/unread-count", "/photo-id"
+  ],
+  "billing": [
+    "/auth/me", "/auth/properties?scope=saved",
+    "/billing?limit=100&cursor=0", "/billing/balance", "/billing/autopay", "/notifications/preferences?appPreferences=1",
+    "/customer-notifications/unread-count", "/portal-messages/unread-count", "/photo-id"
+  ],
+  "plan": [
+    "/auth/me", "/auth/properties?scope=saved",
+    "/schedule/next?allProperties=1", "/schedule?days=365&allProperties=1", "/services?limit=50", "/billing/autopay",
+    "/property/termite-annual-plan", "/property/station-map", "/lawn-health/:customerId", "/property/moving",
+    "/customer-notifications/unread-count", "/portal-messages/unread-count", "/photo-id"
+  ],
+  "whenTracked": ["/property/preferences", "/feed/weather"],
+  "whenWalletOpen": { "billing": ["/billing/cards"], "plan": ["/one-tap/offers", "/pest-frequency"] }
+}

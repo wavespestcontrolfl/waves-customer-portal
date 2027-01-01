@@ -120,6 +120,7 @@ import { reentryProductsOf } from '../../lib/fast-complete-wrap-up';
 import { completionInvoiceFields } from '../../lib/completion-invoice-fields';
 import lawnNamedWeeds from '@lawn-named-weeds';
 import LawnAssessmentCompletionBlock from '../lawn/LawnAssessmentCompletionBlock';
+import { useStopPart } from './useStopPart';
 import { useLawnTroubleAnchor } from './LawnTroubleAnchorStrip';
 import CustomerInfoCard from '../visit/CustomerInfoCard';
 import TechMowingDayCard from './TechMowingDayCard';
@@ -444,7 +445,7 @@ export function contextFrom(data, service) {
   };
 }
 
-function useLawnFastContext({ base, request, service }) {
+export function useLawnFastContext({ base, request, service }) {
   const [ctx, setCtx] = useState(EMPTY_CONTEXT);
   // Bumped by Try again: the same read, run once more.
   const [attempt, setAttempt] = useState(0);
@@ -478,7 +479,7 @@ const chinchNymphsQuery = (confirmed) => (confirmed ? '&confirmedChinchNymphs=1'
 // The note's dictation outcome tracker. FastCompleteLawnSheet owns it because the form is gone by the time the visit is saved.
 const NoteOutcomeContext = createContext(null);
 const ChinchNymphsContext = createContext({ confirmed: false, setConfirmed: null, month: null });
-function ChinchNymphsProvider({ month, children }) {
+export function ChinchNymphsProvider({ month, children }) {
   const [confirmed, setConfirmed] = useState(false);
   const value = useMemo(() => ({ confirmed, setConfirmed, month }), [confirmed, month]);
   return <ChinchNymphsContext.Provider value={value}>{children}</ChinchNymphsContext.Provider>;
@@ -865,7 +866,7 @@ function strengthOf(row) {
 // completion is refused as `property_service_area_changed` it waits for a FRESH
 // version. A failed refresh keeps the hold (PropertyServiceAreas shows the error
 // with Retry); it never turns into "no area, go ahead" with the stale fence gone.
-function usePropertyAreaLifecycle() {
+export function usePropertyAreaLifecycle() {
   const [data, setData] = useState(null);
   const [refreshToken, setRefreshToken] = useState(0);
   const [refreshing, setRefreshing] = useState(false);
@@ -1288,7 +1289,7 @@ function footerFor({ barAction, missingReason, submission, submit }) {
 function barActionFor({ missingReason, dictationPending, progress, block }) {
   if (dictationPending) return null;
   if (progress.confirming) return { label: 'Confirming...', disabled: true };
-  if (missingReason === ADD_PHOTO) return { label: missingReason, disabled: !progress.canAddPhoto, onClick: () => block.current?.openPhotoPicker() };
+  if (missingReason === ADD_PHOTO) return { label: missingReason, addsPhoto: true, disabled: !progress.canAddPhoto, onClick: () => block.current?.openPhotoPicker() };
   if (missingReason !== CONFIRM_ASSESSMENT) return null;
   return { label: missingReason, disabled: !progress.canConfirm, onClick: () => block.current?.confirm() };
 }
@@ -1674,7 +1675,7 @@ function RefusalBlock({ submission, keptNotice }) {
 // their units and stock from it); null once the form can show. A saved
 // attempt above needs none of it. `framed`: the unreadable view sits in the
 // sheet's body frame.
-function waitingView(ctx, catalog, catalogError) {
+export function waitingView(ctx, catalog, catalogError) {
   const message = (text, error = false) => <ActionFeedback error={error} className="tech-visit-feedback tech-visit-loading">{text}</ActionFeedback>;
   if (ctx.loading) return { content: message('Loading…') };
   if (ctx.loadError) {
@@ -1931,11 +1932,13 @@ function TetrinoScoutSection({ value, onChange, onSave, busy, error, saved, lock
   );
 }
 
-function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft }) {
+function useLawnOneBreath({ stop, ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft }) {
   const gate = ctx.oneBreathCloseout === true;
   const noteOutcome = useContext(NoteOutcomeContext);
   const setNoteValue = useCallback((value) => setField('note', value), [setField]);
-  const appendNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), [setForm]);
+  const ownNote = useCallback((text) => setForm((prev) => ({ ...prev, note: prev.note.trim() ? `${prev.note.trimEnd()} ${text}` : text })), [setForm]);
+  // At a stop the note is the stop's sheet's: what a lawn video says joins it there, and comes back from it.
+  const appendNote = stop?.onNote || ownNote;
   const updateFromGap = useCallback((id, patch) => products.updateRow(id, 'totalAmount' in patch ? { ...patch, amountPicked: true, entering: 'amount' } : patch), [products]);
   const noteClip = useNoteClip({ enabled: gate, request, serviceId, onText: appendNote, note: form.note, setNote: setNoteValue, onPendingChange: dictating.note, outcome: noteOutcome });
   const voiceCtx = useMemo(() => ({ products: catalog, methods: sheetCtx.methods }), [catalog, sheetCtx.methods]);
@@ -1961,18 +1964,18 @@ function useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products
 }
 
 // The lawn's photos: Video and Photos, then the photos the lawn read needs.
-function LawnPhotos({ block, captureFor: { serviceId, onNote, locked }, ...props }) {
+function LawnPhotos({ block, captureFor: { serviceId, onNote, locked }, withClip, ...props }) {
   const capture = useVisitCapture({ serviceId, request: props.request, work: 'lawn', onNote, onSlot: (zone, file) => block.current?.takePhoto(zone, file) });
   return (
     <>
-      <CaptureButtons capture={capture} locked={locked} />
+      <CaptureButtons capture={capture} locked={locked} withClip={withClip} />
       <LawnAssessmentCompletionBlock ref={block} compact hasCapture={capture.enabled} {...props} />
     </>
   );
 }
 
-function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, onWrapChecking }) {
-  const serviceId = service?.id;
+export function LawnFastForm({ stop, service, request, troubleAnchor, catalog, ctx, propertyAreas, submission, savedRef, locked, dictationPending, onDictationPending, onOverlay, onFullForm, isMobile, onWrapChecking }) {
+  const serviceId = service.id;
   const base = `/admin/dispatch/${serviceId}`;
   const typed = ctx.findingsType === LAWN_FINDINGS_TYPE;
   const defaultForm = useMemo(() => ({ note: '', officeNote: '', tipId: '', customTip: '', blogPost: null, lawnSqft: '', customerHome: initialCustomerHomeOf(service) }), [service]);
@@ -2106,7 +2109,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
   const guideHold = guideHoldReason({ gov, status: guideStatus });
   const tetrinoRecorded = !sheetCtx.tetrinoScout || tetrinoScoutSaved === tetrinoScoutSignature;
   const tetrinoScoutOnly = tetrinoRecorded && tetrinoScout.target === 'none';
-  const { oneBreath, noteBlock, appendNote } = useLawnOneBreath({ ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft });
+  const { oneBreath, noteBlock, appendNote } = useLawnOneBreath({ stop, ctx, serviceId, request, catalog, sheetCtx, products, rows, form, setForm, setField, dictating, newSod, tetrinoScoutOnly, wrapUp, dictationPending, service, locked, initialDraft });
   // The May scout record only warns (owner 2026-11-26, "everything should only be warned, never blocked from using, for now"):
   // the prompt stays, the server accepts Tetrino without it, and Complete is not held.
   const tetrinoWarnings = tetrinoLinesOf({ warned: useWarned(), scout: sheetCtx.tetrinoScout, decision: tetrinoScout, recorded: tetrinoRecorded, rows, lawnSqft });
@@ -2143,62 +2146,63 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
     />,
   );
 
+  const sodBanner = <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />;
+  const work = (
+    <>
+      <section className="tech-visit-choice-section">
+        <h3 className="sr-only">Lawn photos</h3>
+        <LawnPhotos withClip={!stop} block={block} captureFor={{ serviceId, onNote: appendNote, locked }} photosOptional={typed} service={blockService} request={request} disabled={locked || dictationPending} onConfirmed={onConfirmed} onReady={onReady} onProgress={setProgress} showGaugeReading={ctx.turfHeightCapture} gaugeHeightIn={gaugeHeightIn} onGaugeHeight={setGaugeHeightIn} technicianNotes={form.note} closeUpPrompt={!!ctx.treatmentGuide} troubleAnchor={troubleAnchor} />
+      </section>
+      {sheetCtx.tetrinoScout && (
+        <TetrinoScoutSection value={tetrinoScout} onChange={changeTetrinoScout} onSave={saveTetrinoScout} busy={tetrinoScoutBusy} error={tetrinoScoutError} saved={tetrinoRecorded} locked={locked || dictationPending} />
+      )}
+      <ProductsSection
+        ctx={sheetCtx} request={request} newSod={newSod} weedMix={weedMix} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} lawnSize={{ value: form.lawnSqft, wholeLawn: propertyAreas.wholeLawn, estimated: propertyAreas.lawnEstimated, onChange: (value) => setField('lawnSqft', value) }}
+        propertyAreasSlot={<PropertyServiceAreas request={request} serviceId={serviceId} serviceLine="lawn" disabled={locked || dictationPending} refreshToken={propertyAreas.refreshToken} onMeasurements={propertyAreas.onMeasurements} onUnavailable={propertyAreas.onUnavailable} />}
+      />
+      <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} reusableOutline={ctx.reusableOutline} outlineReuse={outlineReuse} disabled={locked || dictationPending} onOpen={openTracer} />
+      <TreatmentAddonsSection check={addonCheck} locked={locked} />
+    </>
+  );
+  // Sprinklers and mowing day are for a lawn we keep coming back to: a one-time service asks neither (owner 2026-12-24).
+  const routine = !typed && (<><CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} boxes locked={locked} style={{ margin: 0 }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} /></>);
+  const stockCheck = (stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (
+          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
+        );
+  const touched = [assessmentId, progress.photos, progress.assessed, gaugeHeightIn != null, products.productEdits, form.lawnSqft, traced, addonCheck.answered].some(Boolean);
+  useStopPart(stop, { missing: missingReason, touched, barAction, buildBody, setForm });
+  if (stop) {
+    return (
+      <div {...picker.coverProps}>
+        {sodBanner}
+        <fieldset className="tech-visit-form" disabled={locked}>{work}</fieldset>
+        {routine}
+        {previewGuard.control}
+        {footerWarnings.map((warning) => <p key={warning} className="tech-visit-muted tech-visit-status--warn" role="status">{warning}</p>)}
+        {stockCheck}
+        {picker.sheet}
+      </div>
+    );
+  }
   return (
     <div className="tech-visit-form-area">
       <VisitBody service={service} ctx={ctx} {...picker.coverProps} showFieldContact
         contact={<CustomerContact service={service} visit={ctx.visit} request={request} />}>
         <TimeOnSite since={onSiteAt} />
         <DraftStatusNote testId="lawn-draft-status" restored={Boolean(initialDraft)} saved={draft.hasDraft} />
-        <SodBanner newSod={newSod} onRooted={confirmSodRooted} locked={locked} dictationPending={dictationPending} />
+        {sodBanner}
         <fieldset className="tech-visit-form" disabled={locked}>
           <HandoffAndMessages enabled={phase1} ctx={ctx} />
           <HotspotMemoryStrip enabled={phase1 && !(areas?.known?.length > 0)} hotspots={ctx.hotspotMemory} />
           <CustomerRequestStrip enabled={phase1} request={ctx.customerRequest} />
           {noteBlock}
-          <section className="tech-visit-choice-section">
-            <h3 className="sr-only">Lawn photos</h3>
-            <LawnPhotos
-              block={block}
-              captureFor={{ serviceId, onNote: appendNote, locked }}
-              photosOptional={typed}
-              service={blockService}
-              request={request}
-              disabled={locked || dictationPending}
-              onConfirmed={onConfirmed}
-              onReady={onReady}
-              onProgress={setProgress}
-              showGaugeReading={ctx.turfHeightCapture}
-              gaugeHeightIn={gaugeHeightIn}
-              onGaugeHeight={setGaugeHeightIn}
-              technicianNotes={form.note}
-              closeUpPrompt={!!ctx.treatmentGuide}
-              troubleAnchor={troubleAnchor}
-            />
-          </section>
-          {sheetCtx.tetrinoScout && (
-            <TetrinoScoutSection
-              value={tetrinoScout}
-              onChange={changeTetrinoScout}
-              onSave={saveTetrinoScout}
-              busy={tetrinoScoutBusy}
-              error={tetrinoScoutError}
-              saved={tetrinoRecorded}
-              locked={locked || dictationPending}
-            />
-          )}
-          <ProductsSection
-            ctx={sheetCtx} request={request} newSod={newSod} weedMix={weedMix} gov={gov} rows={rows} products={products} catalog={catalog} lawnSqft={lawnSqft} guide={guide} guideChecks={guideChecks} onGuideCheck={onGuideCheck} locked={locked || dictationPending} other={picker.button} popover={picker.popover} inlineSearch={picker.inlineSearch} lawnSize={{ value: form.lawnSqft, wholeLawn: propertyAreas.wholeLawn, estimated: propertyAreas.lawnEstimated, onChange: (value) => setField('lawnSqft', value) }}
-            propertyAreasSlot={<PropertyServiceAreas request={request} serviceId={serviceId} serviceLine="lawn" disabled={locked || dictationPending} refreshToken={propertyAreas.refreshToken} onMeasurements={propertyAreas.onMeasurements} onUnavailable={propertyAreas.onUnavailable} />}
-          />
-          <TreatmentZoneMapSection eligible={service.traceEligible !== false} traced={traced} hasCurrent={ctx.hasCurrentTreatmentZone} hasPrior={ctx.hasPriorTreatmentZone} reusableOutline={ctx.reusableOutline} outlineReuse={outlineReuse} disabled={locked || dictationPending} onOpen={openTracer} />
-          <TreatmentAddonsSection check={addonCheck} locked={locked} />
+          {work}
           <CloseoutExtras wrapUp={wrapUp} optional={[tipsAvailable, blog.available, form.blogPost]}>
             {tipsAvailable && <TipSection quiet library={tips} tipId={form.tipId} customTip={form.customTip} locked={locked} onPick={tipBlog.pickTip} mic={{ serviceId, onPendingChange: dictating.tip }} />}
             {(blog.available || form.blogPost) && <BlogPostSection quiet serviceId={serviceId} search={blog.search} value={form.blogPost} locked={locked} onChange={tipBlog.changeBlog} />}
           </CloseoutExtras>
         </fieldset>
-        {/* Sprinklers and mowing day are for a lawn we keep coming back to: a one-time service asks neither (owner 2026-12-24). */}
-        {!typed && (<><CustomerInfoCard key={service.id} serviceId={service.id} customerId={visitCustomerId(ctx.visit, service)} request={request} sections={['sprinklers']} boxes locked={locked} style={{ margin: 0 }} /><TechMowingDayCard service={service} request={request} eligible={ctx.mowDayCapture === true} locked={locked} /></>)}
+        {routine}
         {submission.submitting && <ActionFeedback className="tech-visit-feedback">Saving completion…</ActionFeedback>}
         {previewGuard.control}
       </VisitBody>
@@ -2208,9 +2212,7 @@ function LawnFastForm({ service, request, troubleAnchor, catalog, ctx, propertyA
         warnings={footerWarnings} statusStrip={<WrapUpFooterStrip wrapUp={wrapUp} />}
         coverProps={picker.coverProps}
       >
-        {(stockRow || submission.error === STOCK_LOCKOUT_MESSAGE) && !locked && (
-          <Button type="button" variant="primary" className="tech-visit-action tech-visit-wide" loading={checkingStock} onClick={checkStock}>Check stock</Button>
-        )}
+        {stockCheck}
       </CompleteFooter>
       {picker.sheet}
     </div>

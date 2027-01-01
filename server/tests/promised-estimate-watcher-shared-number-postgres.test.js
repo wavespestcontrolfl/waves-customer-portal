@@ -68,6 +68,50 @@ const HOUR = 3600000;
     expect(await stillListed()).toBe(false);
   });
 
+  test('an estimate tied to the call itself clears it, whoever and whatever number it is for', async () => {
+    const elsewhere = '+15555550188';
+    const owner = await customer('Other', 'Person', { phone: elsewhere });
+    const call = await db('call_log').where({ id: callId }).first('twilio_call_sid');
+    const leadId = randomUUID();
+    await db('leads').insert({ id: leadId, first_name: 'Lead', phone: elsewhere, twilio_call_sid: call.twilio_call_sid });
+    const fresh = async () => {
+      await db('leads').where({ id: leadId }).update({ estimate_id: null });
+      await db('estimates').whereIn('id', made.estimates).del();
+      made.estimates.length = 0;
+    };
+    try {
+      const made1 = await estimateTo(owner, elsewhere);
+      expect(await stillListed()).toBe(true);
+      // The quote engine wrote it from this call.
+      await db('estimates').where({ id: made1 }).update({ estimate_data: JSON.stringify({ estimatorEngine: { callLogId: callId } }) });
+      expect(await stillListed()).toBe(false);
+      await fresh();
+      // The call's lead names it.
+      await db('leads').where({ id: leadId }).update({ estimate_id: await estimateTo(owner, elsewhere) });
+      expect(await stillListed()).toBe(false);
+      await fresh();
+      // It names the call's lead.
+      const made3 = await estimateTo(owner, elsewhere);
+      await db('estimates').where({ id: made3 }).update({ estimate_data: JSON.stringify({ lead_id: leadId }) });
+      expect(await stillListed()).toBe(false);
+    } finally {
+      await fresh();
+      await db('leads').where({ id: leadId }).del();
+    }
+  });
+
+  test('a customer\'s own estimate clears their call from any number; another customer\'s does not', async () => {
+    const caller = await customer('Casey', 'Fixtureson');
+    const other = await customer('Other', 'Person', { phone: '+15555550188' });
+    await db('call_log').where({ id: callId }).update({ customer_id: caller });
+    try {
+      await estimateTo(other, '+15555550188');
+      expect(await stillListed()).toBe(true);
+      await estimateTo(caller, null);
+      expect(await stillListed()).toBe(false);
+    } finally { await db('call_log').where({ id: callId }).update({ customer_id: null }); }
+  });
+
   test('a self-serve quote minted before the call keeps the promise once staff deliver it after the call, whatever its sent_at (codex pre-push P1)', async () => {
     const quote = async (lastDeliveredAt) => {
       const id = randomUUID();
