@@ -97,16 +97,16 @@ describe('Waves Pure-Node Multi-Day Group Route Solver (Phase 2a)', () => {
     expect(new Set(res.moves.map((m) => m.toDate))).toEqual(new Set(['2026-12-24']));
   });
 
-  test('strictly respects hard locks, 5-day destination floor, mowing day, Sunday last-resort, and a full day', () => {
-    // Target dates: Dec 21 (< 5-day floor from Dec 17), Dec 27 (Sunday), Dec 23 (Wed mowing blocked), Jan 05 (19d out, already holding its 9 stops)
-    const days = makeDays(['2026-12-21', '2026-12-23', '2026-12-24', '2026-12-27', '2027-01-05', '2027-01-06']).map(({ maxStops, ...day }) => day);
+  test('strictly respects hard locks, 4-day destination floor, mowing day, Sunday last-resort, and a full day', () => {
+    // Target dates: Dec 20 (< 4-day floor from Dec 17), Dec 27 (Sunday), Dec 23 (Wed mowing blocked), Jan 05 (19d out, already holding its 9 stops)
+    const days = makeDays(['2026-12-20', '2026-12-23', '2026-12-24', '2026-12-27', '2027-01-05', '2027-01-06']).map(({ maxStops, ...day }) => day);
     const stops = [
       // Locked Visit 1 outlier -> MUST NOT move
       { id: 'locked-v1', serviceDate: '2026-12-24', technicianId: 'tech-1', ...VENICE_1, durationMin: 25, locked: true, minDate: '2026-12-22', maxDate: '2026-12-30' },
-      // Lawn visit whose only corridor day is Wed Dec 23 (mowing blocked) or Sun Dec 27 (Sunday) or Dec 21 (<5d floor) -> MUST NOT move
-      { id: 'lawn-mow', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, durationMin: 20, locked: false, blockedWeekdays: [3], minDate: '2026-12-21', maxDate: '2026-12-27' },
+      // Lawn visit whose only corridor day is Wed Dec 23 (mowing blocked) or Sun Dec 27 (Sunday) or Dec 20 (<4d floor) -> MUST NOT move
+      { id: 'lawn-mow', serviceDate: '2026-12-24', technicianId: 'tech-1', ...PARRISH_1, durationMin: 20, locked: false, blockedWeekdays: [3], minDate: '2026-12-20', maxDate: '2026-12-27' },
       // Anchors on illegal days
-      { id: 'p-floor', serviceDate: '2026-12-21', technicianId: 'tech-1', ...PARRISH_2, durationMin: 25, locked: true },
+      { id: 'p-floor', serviceDate: '2026-12-20', technicianId: 'tech-1', ...PARRISH_2, durationMin: 25, locked: true },
       { id: 'p-wed', serviceDate: '2026-12-23', technicianId: 'tech-1', ...PARRISH_2, durationMin: 25, locked: true },
       { id: 'p-sun', serviceDate: '2026-12-27', technicianId: 'tech-1', ...PARRISH_2, durationMin: 25, locked: true },
       // Jan 05 already has 9 locked Parrish stops -> a cap of 9 blocks a 10th stop!
