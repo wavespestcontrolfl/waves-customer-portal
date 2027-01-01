@@ -326,7 +326,7 @@ function buildRealtimeV2Instructions({ officeOpen = null, callerContextLines = [
     '',
     'NON-NEGOTIABLE RULES:',
     `1. Opening & AI question: Never volunteer that you are automated. If asked "Is this AI?" or similar, answer immediately: "${aiReply}"`,
-    '2. Zero guessed prices or times: Speak ONLY exact dollar figures from get_pricing/get_caller_context and exact open dates/windows from find_slots.',
+    '2. Zero guessed prices or times: Speak ONLY exact dollar figures from get_pricing/get_caller_context and exact open dates/windows from find_slots, or the new times reschedule_visit gave after a confirmed move.',
     '3. Confirmation accuracy: Never say "booked", "confirmed", or "scheduled" unless book_visit returned explicit confirmed status on THIS call (for pending requests, say it was sent for office review). Never say "moved" or "rescheduled" unless reschedule_visit returned confirmed status on THIS call.',
     '4. Compliance: Never say "safe", "pet-safe", or "EPA-approved". Say "per application", never "per visit". Never ask callers to spell email addresses by voice.',
     `5. ${bookingRule}`,
@@ -385,7 +385,8 @@ function collectGroundedUpTo(toolResults, turnAt, now) {
     if (PRICE_TOOLS.has(item.name) && !/could\s+not\s+finish/i.test(text)) {
       g.priceEntries.push(...extractPricesWithContext(text));
     }
-    if (item.name === 'find_slots') {
+    // A confirmed move gives the new times too: a linked job lands beside the offered one.
+    if (item.name === 'find_slots' || (item.name === 'reschedule_visit' && item.confirmed === true)) {
       for (const seg of text.split(/[\r\n;]+/)) recordLineSlots(seg, g, now);
     }
   }
