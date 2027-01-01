@@ -425,7 +425,8 @@ async function resolveArrivalChannel(customerId, prefs, customer) {
   const AppointmentReminders = require("./appointment-reminders");
   try {
     const channelRow = await AppointmentReminders.resolveChannelPrefsRow(customerId, prefs, customer);
-    return AppointmentReminders.apptChannel(channelRow?.tech_arrived_channel);
+    const stored = AppointmentReminders.apptChannel(channelRow?.tech_arrived_channel);
+    return require("./reminder-24h-channel").resolveTrackingChannel("tech_arrived_channel", stored, channelRow, prefs);
   } catch (e) {
     logger.warn(`[twilio] tech-arrived channel lookup failed for customer ${customerId}: ${e.message} — defaulting to SMS`);
     return "sms";
@@ -2179,7 +2180,7 @@ const fallbackProvenanceStamp = (opts) => ({
     let channel = "sms";
     try {
       const channelRow = await AppointmentReminders.resolveChannelPrefsRow(customerId, prefs, customer);
-      channel = AppointmentReminders.apptChannel(channelRow?.en_route_channel);
+      channel = require("./reminder-24h-channel").resolveTrackingChannel("en_route_channel", AppointmentReminders.apptChannel(channelRow?.en_route_channel), channelRow, prefs);
     } catch (e) {
       logger.warn(`[twilio] en-route channel lookup failed for customer ${customerId}: ${e.message} — defaulting to SMS`);
     }
@@ -2326,7 +2327,9 @@ const fallbackProvenanceStamp = (opts) => ({
           techName: customerTechName,
           etaMinutes,
           trackUrl: trackUrl || longTrackUrl,
-          idempotencyKey: `appointment.en_route:${trackToken || customerId}`,
+          // One email per trip: a moved visit keeps its track token, so a key on the token alone
+          // would swallow the email of the next real trip.
+          idempotencyKey: `appointment.en_route:${notificationEventKey || trackToken || customerId}`,
         });
         // A HELD email due to unreadable preferences has no retry lane on this
         // path — bell the office so an email-only service contact is not

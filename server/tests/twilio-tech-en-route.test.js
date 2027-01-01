@@ -861,6 +861,79 @@ describe("TwilioService.sendTechEnRoute", () => {
   });
 });
 
+describe.each([
+  ["on the way", "GATE_EN_ROUTE_TEXT_AND_EMAIL", "tech_en_route", "en_route_channel", "sendTechEnRouteEmail",
+    () => TwilioService.sendTechEnRoute("cust-1", "Bryan", 12, "track-token", { scheduledServiceId: "svc-9", notificationEventKey: "trip-2" })],
+  ["arrived", "GATE_TECH_ARRIVED_TEXT_AND_EMAIL", "tech_arrived", "tech_arrived_channel", "sendTechArrivedEmail",
+    () => TwilioService.sendTechArrived("cust-1", "Bryan", { scheduledServiceId: "svc-9" })],
+])("%s: an untouched Text default sends text and email", (_name, gate, toggle, column, emailSender, send) => {
+  const GATES = ["GATE_EN_ROUTE_TEXT_AND_EMAIL", "GATE_TECH_ARRIVED_TEXT_AND_EMAIL"];
+  const saved = Object.fromEntries(GATES.map((g) => [g, process.env[g]]));
+
+  async function legsSent(prefs = {}, channelRow = null) {
+    db.mockReturnValueOnce(firstQuery({ id: "cust-1", first_name: "Sam", phone: "+15551112222", email: "sam@example.com" }))
+      .mockReturnValueOnce(firstQuery({ [toggle]: true, sms_enabled: true, [column]: "sms", ...prefs }));
+    if (channelRow) AppointmentReminders.resolveChannelPrefsRow.mockResolvedValueOnce(channelRow);
+    await send();
+    return { texts: sendCustomerMessage.mock.calls.length, emails: AppointmentEmail[emailSender].mock.calls.length };
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    db.mockReset();
+    GATES.forEach((g) => delete process.env[g]);
+    getAppointmentContacts.mockReturnValue([{ phone: "+15551112222", name: "Sam", role: "primary" }]);
+    shortenOrPassthrough.mockResolvedValue("https://portal.wavespestcontrol.com/l/abc23");
+    smsTemplates.getTemplate.mockResolvedValue("Hello Sam!");
+    sendCustomerMessage.mockResolvedValue({ sent: true });
+  });
+  afterEach(() => {
+    GATES.forEach((g) => { if (saved[g] === undefined) delete process.env[g]; else process.env[g] = saved[g]; });
+  });
+
+  test("switched off, or only the other notice switched on: one text, no email", async () => {
+    GATES.filter((g) => g !== gate).forEach((g) => { process.env[g] = "true"; });
+    expect(await legsSent()).toEqual({ texts: 1, emails: 0 });
+  });
+
+  test("switched on: one text and one email", async () => {
+    process.env[gate] = "true";
+    expect(await legsSent()).toEqual({ texts: 1, emails: 1 });
+  });
+
+  test.each([
+    ["picked Text", { [`${column}_explicit`]: true }, null],
+    ["turned emails off", { email_enabled: false }, null],
+    ["the account owner turned emails off", {}, { [column]: "sms", email_enabled: false }],
+    ["no email on file", {}, { [column]: "sms", __hasAccountEmail: false }],
+    ["settings could not be read", {}, { __prefsUnavailable: true }],
+    ["picked the app while app alerts are off", { [column]: "push" }, null],
+  ])("switched on, but %s: one text, no email", async (_why, prefs, channelRow) => {
+    process.env[gate] = "true";
+    expect(await legsSent(prefs, channelRow)).toEqual({ texts: 1, emails: 0 });
+  });
+
+  test("switched on, but texts are off: nothing new is sent", async () => {
+    process.env[gate] = "true";
+    expect(await legsSent({ sms_enabled: false })).toEqual({ texts: 0, emails: 0 });
+  });
+});
+
+test("a moved visit's next trip gets its own on the way email", async () => {
+  jest.clearAllMocks();
+  db.mockReset();
+  getAppointmentContacts.mockReturnValue([{ phone: "+15551112222", name: "Sam", role: "primary" }]);
+  smsTemplates.getTemplate.mockResolvedValue("Hello Sam!");
+  sendCustomerMessage.mockResolvedValue({ sent: true });
+  for (const trip of ["trip-1", "trip-2"]) {
+    db.mockReturnValueOnce(firstQuery({ id: "cust-1", first_name: "Sam", phone: "+15551112222" }))
+      .mockReturnValueOnce(firstQuery({ tech_en_route: true, sms_enabled: true, en_route_channel: "both" }));
+    await TwilioService.sendTechEnRoute("cust-1", "Bryan", 12, "same-token", { notificationEventKey: trip });
+  }
+  expect(AppointmentEmail.sendTechEnRouteEmail.mock.calls.map(([args]) => args.idempotencyKey))
+    .toEqual(["appointment.en_route:trip-1", "appointment.en_route:trip-2"]);
+});
+
 describe("TwilioService.sendServiceReminder", () => {
   beforeEach(() => {
     jest.clearAllMocks();
