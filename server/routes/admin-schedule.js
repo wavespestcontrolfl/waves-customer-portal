@@ -1946,24 +1946,29 @@ async function rescheduleTextNotSentError(noticeOutcome, emailArgs) {
 // Each job's reminder closes with the text, or is armed again when it did not go out.
 async function linkedNotice(together, dateStr, leadStart, leadId, noticeAt) {
   const jobs = together?.others || [];
+  const { spokenArrivalWindow } = require('../utils/sms-time-format');
   const { captureReminderGuards, rearmRescheduleReminderWindows } = require('./admin-dispatch');
   const landsAt = (job) => parseETDateTime(`${dateStr}T${job.start}`);
   // Only a reminder still at this move's own landing: a newer move's is not this text's to close or to arm.
   const atLanding = (list, landings) => (Array.isArray(list) ? list.filter((guard) => landings.some((job) => job.id === guard.scheduledServiceId && landsAt(job).getTime() === new Date(guard.appointmentTime).getTime())) : list);
   const guards = jobs.length ? atLanding(await captureReminderGuards(jobs.map((job) => job.id)), jobs) : [];
   const fallback = (list) => list.map((job) => ({ scheduledServiceId: job.id, appointmentTime: landsAt(job) }));
+  // Hours after the first: the text gives its time too (owner 2026-12-31). One inside the first's two-hour window is covered by it.
+  const hoursLater = (job) => landsAt(job) - landsAt({ start: leadStart }) >= 2 * 60 * 60 * 1000;
+  const range = (spoken) => spoken.replace(/^between (.+) and (.+)$/, '$1-$2');
+  const thenAt = (job) => `, then ${job.label} ${range(spokenArrivalWindow(job.start))}`;
   return {
     leadGuards: (list) => (together ? atLanding(list, [{ id: leadId, start: leadStart }]) : list),
     labels: (own) => ({ ownLabel: together?.own || own, serviceLabel: together?.label || together?.own || own }),
     // Several starts: the reminders' words for several visits (reminder-day.js), so nobody reads one window as all of them.
-    windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? own.replace(/^between (.+) and (.+)$/, 'first arrival $1-$2') : own),
+    windowOr: (own) => (jobs.some((job) => job.start !== leadStart) ? `first arrival ${range(own)}${jobs.filter(hoursLater).map(thenAt).join('')}` : own),
     // The visit's link moves that one job alone, so a text about several asks for a reply.
     lineOr: (readLine) => (jobs.length ? require('../services/reschedule-link').RESCHEDULED_REPLY_LINE : readLine()),
-    // What each job's customer was told (no-show-detector.js): the first arrival for the lead (or the day, when the text gave no hour), the same for a job at that hour, the day alone for a later one.
+    // What each job's customer was told (no-show-detector.js): the first arrival for the lead (or the day, when the text gave no hour), their own hour for one at that hour or hours later, the day alone for one in between.
     meta: (leadId, leadAt, dayOnly) => {
       if (!jobs.length) return together ? { service_label: together.own } : {};
       const { buildDigestAuditMeta } = require('../services/same-day-reminder-digest');
-      const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: dayOnly || job.start !== leadStart, apptTime: landsAt(job) }))];
+      const members = [{ r: { scheduled_service_id: leadId }, apptTime: leadAt, dayOnly }, ...jobs.map((job) => ({ r: { scheduled_service_id: job.id }, dayOnly: dayOnly || (job.start !== leadStart && !hoursLater(job)), apptTime: landsAt(job) }))];
       const { digest_members: digestMembers, digest_service_ids: ids } = buildDigestAuditMeta('24h', members);
       const labels = [together.own, ...jobs.map((job) => job.label)];
       const told = { digest_members: digestMembers.map((member, i) => ({ ...member, service_label: labels[i] })), digest_service_ids: ids };
@@ -1978,14 +1983,9 @@ async function linkedNotice(together, dateStr, leadStart, leadId, noticeAt) {
       return all.every((job) => rows.some((row) => row.id === job.id && normalizeDateOnly(row.scheduled_date) === dateStr && normalizeHHMM(row.window_start) === job.start))
         && together.sameRecipients(); // contacts can change while the text is on its way
     },
-    // One that starts after the lead's two-hour window still gets its day-before reminder: this text did not give its hour.
     close: async () => {
       const reminders = require('../services/appointment-reminders');
-      const later = jobs.filter((job) => landsAt(job) - landsAt({ start: leadStart }) >= 2 * 60 * 60 * 1000 && reminders.reminderFlagsCoveredByNotice(landsAt(job)).alreadyInside24hWindow);
-      const own = (guard) => later.some((job) => job.id === guard.scheduledServiceId);
-      const read = Array.isArray(guards);
-      for (const guard of read ? guards.filter((one) => !own(one)) : []) await reminders.markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
-      if (later.length) await rearmRescheduleReminderWindows(read ? guards.filter(own) : guards, fallback(later));
+      for (const guard of Array.isArray(guards) ? guards : []) await reminders.markRescheduleNoticeSent(guard.scheduledServiceId, { guardsByServiceId: { [guard.scheduledServiceId]: guard } });
     },
     rearm: async (leadGuards) => {
       await rearmRescheduleReminderWindows(leadGuards, fallback([{ id: leadId, start: leadStart }]));
@@ -13306,8 +13306,40 @@ async function assertStillUnsharedForReassign(trx, serviceId, seenVisitId) {
   }
 }
 
+// The per-row edit below must not move, reassign or text: the move after it does.
+const EDIT_MOVE_KEYS = ['scheduledDate', 'windowStart', 'windowEnd', 'technicianId', 'assignmentScope', 'notifyCustomer'];
+
+// What "Move both" cannot carry in the same save: [is it in this save, what staff do instead].
+const linkedEditProblem = (body, changes) => [
+  [!(changes.date || changes.start) || changes.intake.clearBoth, 'Pick a new date or time to move these jobs.'],
+  [changes.length, "Moving the jobs together keeps each one's length. Change the length in its own save."],
+  [body.propertyId !== undefined, 'Change the address in its own save, then move the jobs.'],
+  [changes.technician && normalizeAssignmentScope(body.assignmentScope) !== 'this_only', 'Moving the jobs together changes the technician for these visits only. Change later visits in their own save.'],
+  [changes.date && body.isRecurring === true && body.spawnRecurringChildren === true, "Make this visit recurring in its own save, then move the jobs: the plan is built from the visit's date."],
+].find(([found]) => found)?.[1];
+
+// `linkedStamp`: "Move both" for linked jobs (linked-visits-move.js). Checked before any write; runs after the details save and
+// answers as `comboMove`, like a shared stop's move.
+async function planLinkedEditMove(req) {
+  const { body, params: { id } } = req;
+  const row = await db('scheduled_services').where({ id })
+    .first('id', 'scheduled_date', 'window_start', 'window_end', 'estimated_duration_minutes', 'technician_id');
+  const changes = row && comboEditChanges(body, row);
+  const problem = changes ? linkedEditProblem(body, changes) : 'Pick a new date or time to move these jobs.';
+  if (problem) throw httpError(422, `${problem} Nothing was changed.`);
+  const newDate = validScheduleDate(changes.date ? body.scheduledDate : dateOnly(row.scheduled_date));
+  if (!newDate) throw httpError(400, 'That date is not a current or future date.');
+  const run = await require('../services/linked-visits-move').planMoveAfterEdit(req, id, {
+    stamp: body.linkedStamp, newDate, newWindow: { start: normalizeHHMM(changes.start ? changes.intake.windowStart : row.window_start) },
+    notifyCustomer: body.notifyCustomer === true, technicianId: changes.technician ? body.technicianId || null : undefined, body: comboAskedTimeBody(body),
+  });
+  for (const key of EDIT_MOVE_KEYS) delete body[key];
+  return { commit: async () => ({ status: 200, body: await run() }) };
+}
+
 async function planComboEditMove(req) {
-  const body = req.body || {};
+  const { body } = req;
+  if (typeof body.linkedStamp === 'string') return planLinkedEditMove(req);
   const choice = body.comboMove;
   if (choice === undefined) {
     await refuseUnchosenComboReassign(req);
@@ -13438,8 +13470,7 @@ async function planComboTogetherMove(req, row, changes, shown) {
   if (!planned.plan) {
     throw Object.assign(httpError(planned.status, `${planned.body.error} Nothing was changed.`), planned.body.code ? { code: planned.body.code } : {});
   }
-  // The per-row edit below must not move, reassign or text: the move does.
-  for (const key of ['scheduledDate', 'windowStart', 'windowEnd', 'technicianId', 'assignmentScope', 'notifyCustomer']) delete req.body[key];
+  for (const key of EDIT_MOVE_KEYS) delete req.body[key];
   return {
     commit: () => runPlannedVisitMove({ plan: planned.plan, serviceId: row.id, newDate, reasonCode: 'admin', notifyCustomer, actor }),
   };

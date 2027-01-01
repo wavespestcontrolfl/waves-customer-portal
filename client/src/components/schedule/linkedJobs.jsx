@@ -2,7 +2,7 @@
 // Jobs linked with a visit that day (owner 2026-12-30): two equal buttons, all of them or only this one, no default. One home
 // for what the cancel window and the move windows share, office and technician alike.
 import { useEffect, useRef, useState } from 'react';
-import { Button } from '../ui';
+import { Button, Dialog, DialogBody, DialogFooter, DialogHeader, DialogTitle, UiSurface } from '../ui';
 import { adminFetch } from '../../lib/adminFetch';
 import { requestReason } from '../../lib/requestReason';
 import { formatTimeWindow } from './timeWindow';
@@ -100,4 +100,47 @@ export function LinkedMoveButtons({ together, serviceId, disabled, onBoth, onOne
       <Button onClick={onOne} disabled={disabled}>{onlyLabel('Move', together, serviceId)}</Button>
     </>
   );
+}
+
+// Edit appointment asks after Save: the same two choices, over the form.
+function LinkedMoveQuestion({ linked, service, newDay, onAnswer, onClose }) {
+  const { together, hold } = linked;
+  return (
+    <UiSurface density="comfortable">
+      <Dialog open className="admin-shell-v2 staff-visit-move" onClose={onClose} layer={1100} aria-label="Move linked jobs">
+        <DialogHeader onClose={onClose}><DialogTitle>Move</DialogTitle></DialogHeader>
+        <DialogBody><LinkedMoveLines linked={linked} serviceId={service.id} newDay={newDay} /></DialogBody>
+        <DialogFooter className={linkedFooter({ together: true })}>
+          {together
+            ? <LinkedMoveButtons together={together} serviceId={service.id} disabled={hold} onBoth={() => onAnswer(together.stamp)} onOne={() => onAnswer()} />
+            : <Button disabled={hold} onClick={() => onAnswer()}>Save</Button>}
+          <Button variant="ghost" onClick={onClose}>Cancel</Button>
+        </DialogFooter>
+      </Dialog>
+    </UiSurface>
+  );
+}
+
+/**
+ * Edit appointment's Save when it moves a visit that may be linked. `moves`: the date or start changed. ask(save, options) saves at
+ * once, or opens question(save): `linkedStamp` goes with the save when all of them go, and the server moves them once the details
+ * are saved.
+ */
+export function useLinkedEdit(service, { moves, newDay }) {
+  const linked = useLinkedJobs(service.id, moves ? 'move-together' : null, shownSlot(service));
+  const [asked, setAsked] = useState(null);
+  const ask = (save, options = {}) => (linked.together || linked.hold || linked.failed ? setAsked(options) : save(options));
+  const question = (save) => asked && (
+    <LinkedMoveQuestion
+      linked={linked} service={service} newDay={newDay} onClose={() => setAsked(null)}
+      onAnswer={async (linkedStamp) => {
+        setAsked(null);
+        await save({ ...asked, linkedStamp });
+        linked.recheck(); // still open: the save was refused
+      }}
+    />
+  );
+  // The button the form's later-visits line is about: with "Move both" those visits stay.
+  const lead = linked.together ? onlyLabel('Move', linked.together, service.id) : undefined;
+  return { ask, question, lead, recheck: linked.recheck };
 }
