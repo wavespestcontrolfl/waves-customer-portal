@@ -4298,6 +4298,7 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     // The stock is read here, never after the ownership check that lets the customer's messages through.
     const ctx = await closeoutStock(req, await PestRecap.buildRecapContext(req.params.serviceId, undefined, include));
     if (!ctx.ok) return res.status(recapStatusForReason(ctx.reason)).json({ error: ctx.reason });
+    ctx.products = ctx.products.map(shown);
     const gates = require('../config/feature-gates');
     // GATE_ONE_TAP_REPORT: the pest report sheet runs the one-tap flow. The key exists only while the gate is live, and
     // only for a visit of a recurring series or a re-service (the pest re-service, or a free callback booked under a
@@ -4320,7 +4321,6 @@ router.get('/:serviceId/pest-recap/context', async (req, res, next) => {
     const safeHandoff = await stripRecentCommsIfReassigned(req, ctx, handoff);
     res.json({
       ...ctx,
-      products: ctx.products.map(shown),
       ...(taurusYearly ? { taurusYearly } : {}),
       ...topchoice,
       ...require('../services/closeout-handoff').phase1ContextField(),
