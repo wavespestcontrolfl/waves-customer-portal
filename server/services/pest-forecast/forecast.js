@@ -149,16 +149,18 @@ async function getForecastWithFreshness({ location, zip } = {}, { now } = {}) {
   const promise = (async () => {
     const signals = await getWeatherSignals({ lat: loc.lat, lng: loc.lng, region: loc.region });
     let forecast = computeForecast(loc, signals, now || new Date());
+    let previous = null;
     if (withHistory) {
       try {
-        forecast = compareForecasts(forecast, await readPreviousForecast(forecast));
+        previous = await readPreviousForecast(forecast);
+        forecast = compareForecasts(forecast, previous);
       } catch (err) {
         // Missing migration / DB outage must not take the weather outlook down
         // or turn an unavailable comparison into an invented "flat" trend.
         logger.warn(`[pest-forecast] history unavailable: ${err.message}`);
       }
     }
-    const entry = { forecast, freshUntil: signals.freshUntil };
+    const entry = { forecast, previous, freshUntil: signals.freshUntil };
     _cache.set(cacheKey, entry);
     return entry;
   })().finally(() => {
@@ -170,17 +172,16 @@ async function getForecastWithFreshness({ location, zip } = {}, { now } = {}) {
 }
 
 /**
- * getForecastWithFreshness for a page that is waiting: after 2.5 seconds it answers with the city's last forecast from
- * today, else with the weather that has come in so far. Either is already past its freshness (0), so nothing keeps it,
- * and the full forecast still fills the cache for the next ask.
+ * getForecastWithFreshness for a page that is waiting: after 2.5 seconds it answers from what is known by then. That is
+ * today's latest reading of each part of the weather, and last week's forecast when one was read for an earlier answer.
+ * It is already past its freshness (0), so nothing keeps it, and the full forecast still fills the cache for the next ask.
  */
 async function getForecastForPage({ location, zip } = {}) {
   const loc = resolveLocation({ location, zip });
   return answerWithin(getForecastWithFreshness({ location, zip }), () => {
     const now = new Date();
-    const saved = _cache.get(`${loc.slug}:${historyEnabled()}`)?.forecast;
-    const forecast = saved?.as_of_date === etParts(now).dateStr ? saved : computeForecast(loc, signalsSoFar(loc), now);
-    return { forecast, freshUntil: 0 };
+    const previous = _cache.get(`${loc.slug}:${historyEnabled()}`)?.previous;
+    return { forecast: compareForecasts(computeForecast(loc, signalsSoFar(loc, now), now), previous), freshUntil: 0 };
   });
 }
 

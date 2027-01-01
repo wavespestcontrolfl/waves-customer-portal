@@ -416,9 +416,11 @@ const FULL_TTL_MS = 3 * 60 * 60 * 1000;
 const PARTIAL_RETRY_MS = 15 * 60 * 1000; // one of the two inputs missing
 const NONE_RETRY_MS = 60 * 1000; // both missing: do not hammer a down upstream
 
-const _cache = new Map(); // slug -> { observed, forecast, day, freshUntil }
+const _cache = new Map(); // slug -> { observed, forecast, freshUntil }
 const _inflight = new Map(); // slug -> Promise<entry>
-const _soFar = new Map(); // slug -> { observed, forecast }: what a read in progress has by now
+// The latest measured week and forecast read on an ET day. Each goes in the moment it is read, and stays until a newer
+// one that day.
+const _today = new Map(); // slug -> { day, observed, forecast }
 
 function observedWeek(o) {
   return o && (o.rainInches != null || o.et0Inches != null)
@@ -426,15 +428,26 @@ function observedWeek(o) {
     : null;
 }
 
+function readingsOf(slug, day) {
+  if (_today.get(slug)?.day !== day) _today.set(slug, { day });
+  return _today.get(slug);
+}
+
 async function fetchWeatherInputs(location, now) {
   const { fetchServiceWeekWeather } = require('./service-report/application-conditions');
   const { fetchUpcomingWeekForecast } = require('./irrigation-weekly-email');
   const serviceDate = etDateString(addETDays(now, -1));
-  const soFar = {};
-  _soFar.set(location.slug, soFar);
+  const today = readingsOf(location.slug, etDateString(now));
   const [obs, fc] = await Promise.allSettled([
-    fetchServiceWeekWeather({ latitude: location.lat, longitude: location.lng, serviceDate }).then((week) => { soFar.observed = observedWeek(week); return soFar.observed; }),
-    fetchUpcomingWeekForecast({ latitude: location.lat, longitude: location.lng, horizonEnd: planWeekBounds(now).end, now }).then((week) => { soFar.forecast = week || null; return soFar.forecast; }),
+    fetchServiceWeekWeather({ latitude: location.lat, longitude: location.lng, serviceDate }).then((week) => {
+      const observed = observedWeek(week);
+      if (observed?.rainInches != null) today.observed = observed;
+      return observed;
+    }),
+    fetchUpcomingWeekForecast({ latitude: location.lat, longitude: location.lng, horizonEnd: planWeekBounds(now).end, now }).then((week) => {
+      today.forecast = week || today.forecast;
+      return week || null;
+    }),
   ]);
   for (const [name, result] of [['observed', obs], ['forecast', fc]]) {
     if (result.status === 'rejected') logger.warn(`[public-watering-plan] ${name} weather failed for ${location.slug}: ${result.reason && result.reason.message}`);
@@ -445,23 +458,18 @@ async function fetchWeatherInputs(location, now) {
   const at = now.getTime();
   const ttl = observed && forecast ? FULL_TTL_MS : (observed || forecast ? PARTIAL_RETRY_MS : NONE_RETRY_MS);
   // Never past the next ET midnight, when "yesterday" and the plan week move.
-  return { observed, forecast, day: etDateString(now), freshUntil: Math.min(at + ttl, freshUntil(now)) };
+  return { observed, forecast, freshUntil: Math.min(at + ttl, freshUntil(now)) };
 }
 
 async function getWeatherInputs(location, now) {
   const hit = _cache.get(location.slug);
   if (hit && now.getTime() < hit.freshUntil) return hit;
-  const saved = hit?.day === etDateString(now) ? hit : null;
-  return answerWithin(readWeatherInputs(location, now), () => saved && lastWeatherToday(location, saved));
-}
-
-// After 2.5 seconds: today's last weather for this place, with each part the read in progress already has in its place.
-// Its freshness is already past, so nothing keeps the answer. With no rain reading, or nothing saved today, the wait
-// goes on: a plan that counts no rain could say to water a wet lawn.
-function lastWeatherToday(location, saved) {
-  const { observed, forecast } = _soFar.get(location.slug) || {};
-  const have = { ...saved, observed: observed?.rainInches != null ? observed : saved.observed, forecast: forecast || saved.forecast };
-  return have.observed?.rainInches != null ? have : null;
+  // After 2.5 seconds: today's latest rain and forecast. Nothing keeps the answer. With either one not read yet today the
+  // wait goes on: a plan that counts no rain, or no rain to come, could say to water a wet lawn.
+  return answerWithin(readWeatherInputs(location, now), () => {
+    const { observed, forecast } = readingsOf(location.slug, etDateString(now));
+    return observed && forecast ? { observed, forecast, freshUntil: 0 } : null;
+  });
 }
 
 function readWeatherInputs(location, now) {
@@ -473,7 +481,6 @@ function readWeatherInputs(location, now) {
     })
     .finally(() => {
       _inflight.delete(location.slug);
-      _soFar.delete(location.slug);
     });
   _inflight.set(location.slug, pending);
   return pending;
@@ -519,7 +526,7 @@ async function getPublicWateringPlan(query, { now = new Date() } = {}) {
 function _clearCache() {
   _cache.clear();
   _inflight.clear();
-  _soFar.clear();
+  _today.clear();
 }
 
 module.exports = {

@@ -3,6 +3,9 @@
  * The outside calls are fakes that answer after a set time; the clock is faked, so the waits are exact.
  */
 jest.mock('../models/db', () => jest.fn());
+jest.mock('../services/pest-forecast/history', () => ({
+  ...jest.requireActual('../services/pest-forecast/history'), historyEnabled: jest.fn(() => false), readPreviousForecast: jest.fn(async () => null),
+}));
 jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error: jest.fn() }));
 jest.mock('../services/mrms-qpe', () => ({ fetchMrmsDailyRain: jest.fn() }));
 jest.mock('../services/google-business', () => ({ listLocalPosts: jest.fn(async () => []) }));
@@ -38,13 +41,13 @@ afterEach(() => {
 describe('the pest forecast', () => {
   const PERIODS = [{ isDaytime: true, temperature: 94, probabilityOfPrecipitation: { value: 60 } }];
   function setup({ nwsMs = 100, rainMs = 100 }) {
-    const waits = { nwsMs, rainMs };
+    const waits = { nwsMs, rainMs, rain: 1.25 };
     global.fetch = jest.fn(async (url) => {
       await after(waits.nwsMs);
       const properties = String(url).includes('/points/') ? { forecast: 'https://api.weather.gov/f' } : { periods: PERIODS };
       return { ok: true, json: async () => ({ properties }) };
     });
-    require('../services/mrms-qpe').fetchMrmsDailyRain.mockImplementation(({ start }) => after(waits.rainMs, { days: [{ date: start, inches: 1.25 }] }));
+    require('../services/mrms-qpe').fetchMrmsDailyRain.mockImplementation(({ start }) => after(waits.rainMs, { days: [{ date: start, inches: waits.rain }] }));
     const { getForecastForPage } = require('../services/pest-forecast/forecast');
     return { waits, ask: () => timed(() => getForecastForPage({ location: 'bradenton-fl' })) };
   }
@@ -76,6 +79,32 @@ describe('the pest forecast', () => {
     expect(first.value.freshUntil).toBe(0);
     await jest.advanceTimersByTimeAsync(5000);
     expect((await ask()).value.forecast.weather).toMatchObject({ temp_high_f: 94, recent_rain_in: 1.25 });
+  });
+
+  test('last week still being read: the weather that is all in counts in the answer at 2.5 seconds', async () => {
+    const { ask } = setup({ nwsMs: 1000 });
+    const history = require('../services/pest-forecast/history');
+    history.historyEnabled.mockReturnValue(true);
+    history.readPreviousForecast.mockImplementation(() => after(700, null));
+    const first = await ask();
+    expect(first).toMatchObject({ ms: 2500, value: { freshUntil: 0, forecast: { weather: { temp_high_f: 94, recent_rain_in: 1.25 } } } });
+  });
+
+  test('a newer reading that is in counts before the one from this morning, and last week stays compared', async () => {
+    const { waits, ask } = setup({});
+    const history = require('../services/pest-forecast/history');
+    history.historyEnabled.mockReturnValue(true);
+    history.readPreviousForecast.mockImplementation(async (forecast) => ({
+      ...forecast, as_of_date: history.weekBefore(forecast.as_of_date), generated_at: '2026-07-08T14:00:00Z',
+    }));
+    await ask();
+    waits.rain = 2.5;
+    waits.nwsMs = 3000;
+    jest.setSystemTime(START.getTime() + 200 * MIN);
+    const { value, ms } = await ask();
+    expect(ms).toBe(2500);
+    expect(value.forecast.weather).toMatchObject({ temp_high_f: 94, recent_rain_in: 2.5 });
+    expect(value.forecast.pests[0].week_over_week).toMatchObject({ previous_date: '2026-07-08', current_date: '2026-07-15' });
   });
 
   test('a saved forecast from today is shown before one with missing weather; one from yesterday is not', async () => {
@@ -122,6 +151,14 @@ describe('the watering plan', () => {
     const slow = await ask();
     expect(slow.ms).toBe(2500);
     expect(slow.value.body).toMatchObject({ rain: { last7Inches: 2.4 }, forecast: { rainInches: 0.4 } });
+  });
+
+  test('with the rain in and no forecast read today it waits for the forecast', async () => {
+    const { waits, ask } = setup();
+    waits.forecastMs = 4000;
+    const cold = await ask();
+    expect(cold.ms).toBe(4000);
+    expect(cold.value.body.forecast.rainInches).toBe(0.4);
   });
 
   test('with no rain saved from today it waits for the rain, so a wet lawn is never told to water', async () => {
