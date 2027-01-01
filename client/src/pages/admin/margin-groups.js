@@ -53,12 +53,11 @@ function combined(name, lines) {
   };
 }
 
-/** The total of a group of two rows or more, null when a row has no products or no time at all: the total would be too high.
- * It has a target only when every visit has one, so both figures are of the same visits. */
+/** The total of a group of two rows or more, when every visit in it has a target and no row lacks its products or time. Else null: both figures, of the same visits, or none. */
 const totalOf = (name, rows) => {
   if (rows.length < 2 || rows.some(({ made }) => /products|time/.test(lacking(made)))) return null;
   const all = combined(name, rows);
-  return all.planned?.visits === all.made.visits ? all : { ...all, should: null };
+  return all.should && all.planned.visits === all.made.visits ? all : null;
 };
 
 /** The rows under the heading of their group (margin-rows.js), A to Z, those of no group last. A row leaves out the heading's own word. */

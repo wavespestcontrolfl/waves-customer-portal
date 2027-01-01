@@ -11,7 +11,7 @@ import { longMonth } from "../../components/dashboard/slide-parts";
 import { PLENTY, money, monthProduct, plannedProduct, plural, problem, underPlan } from "./margin-heads";
 import { lacking, marginRows, whyUnder } from "./margin-groups";
 
-const COLUMNS = "grid grid-cols-[minmax(0,1fr)_60px_78px] items-baseline gap-x-1 pl-4 pr-12"; // the arrow's room stays free, so figures line up
+const COLUMNS = "grid grid-cols-[minmax(0,1fr)_62px_80px] items-baseline gap-x-3 pl-4 pr-12"; // the arrow's room stays free, so figures line up
 const cents = (n) => `${n < 0 ? "-" : ""}$${Math.abs(n).toFixed(2)}`;
 const minutes = (n) => `${Math.round(n)} min`;
 const monthName = (month) => longMonth(`2026-${String(month).padStart(2, "0")}-01`);
@@ -27,6 +27,8 @@ function Count({ of, part, what, alert }) {
   if (!of?.[part]) return null;
   return <p className={cn("u-nums m-0 px-4 pb-1 text-14", (alert ?? of[part] * 3 >= of.visits) ? "text-alert-fg" : "text-ink-secondary")}>{`${of[part]} of ${of.visits} ${what}`}</p>;
 }
+
+const Visits = ({ made }) => made && <Line name={made.visits < PLENTY ? "Visits, low volume" : "Visits"} made={made.visits.toLocaleString("en-US")} />;
 
 function Costs({ should, made, trips }) {
   const both = (part, show) => ({ should: should && show(should[part]), made: made && show(made[part]) });
@@ -48,7 +50,7 @@ function Costs({ should, made, trips }) {
       {Boolean(made?.fees || made?.feesUnknown) && <Line name="Payment fees" made={cents(made.fees)} />}
       <Count of={made} part="feesUnknown" what="with a fee not known" alert={false} />
       <Line name="Contribution profit" strong {...both("kept", cents)} />
-      {made && <Line name="Visits" made={made.visits.toLocaleString("en-US")} />}
+      <Visits made={made} />
     </div>
   );
 }
@@ -102,17 +104,16 @@ const Made = ({ made, target }) => {
 };
 
 const Figure = ({ service: { should, made, idle }, target }) => (
-  <span className="grid shrink-0 grid-cols-[60px_78px] items-baseline gap-x-1 whitespace-nowrap text-right text-16 font-medium text-ink-primary">
+  <span className="grid shrink-0 grid-cols-[62px_80px] items-baseline gap-x-3 whitespace-nowrap text-right text-16 font-medium text-ink-primary">
     {should ? <Percent value={should.marginPct} target={target} /> : <span className="text-14 font-normal text-ink-secondary">No target</span>}{idle ? <span /> : <Made made={made} target={target} />}
   </span>
 );
 
-/** What to know before reading the figures of a row: too few visits to judge, and in red why it has no target and a cost that a third of its visits lack. */
+/** What is wrong with a row, in red: why it has no target, and a cost that a third of its visits lack. */
 function notesOf({ made, waiting }) {
   const wrong = made && !lacking(made) && problem(made);
   const red = [waiting, wrong?.alert && wrong.text].filter(Boolean);
-  const low = made?.visits < PLENTY;
-  return (low || red.length > 0) && <>{low && <span className="block">Low volume</span>}{red.map((line) => <span key={line} className="block text-alert-fg">{line}</span>)}</>;
+  return red.length > 0 && red.map((line) => <span key={line} className="block text-alert-fg">{line}</span>);
 }
 
 const Why = ({ why }) => why && <Exhibit card={false} className="px-4 pb-3 pt-3" headline={why}><BarRows rows={why.rows} /></Exhibit>;
@@ -153,7 +154,7 @@ function Lines({ service, target }) {
     <PricingRow name={service.label || service.name} facts={notesOf(service)} open={open} onToggle={() => setOpen(!open)} figure={<Figure service={service} target={target} />}>
       <div className="border-b border-zinc-200 pb-4">
         <Why why={whyUnder(service)} />
-        <Line name="Visits" made={service.made?.visits.toLocaleString("en-US")} />
+        <Visits made={service.made} />
         {service.lines.map((line) => <Row key={line.key} service={line} target={target} />)}
       </div>
     </PricingRow>
@@ -166,7 +167,7 @@ function Group({ group: { name, rows, total }, target }) {
     <section aria-label={name} className="border-t border-zinc-200 pb-2 [&>div:last-child_.border-b]:border-b-0">
       <div className={cn(COLUMNS, "pb-1 pt-4 text-18 font-semibold text-ink-primary")}>
         <h3 className="m-0 text-18 font-semibold">{name}</h3>
-        <span className="text-right text-16">{total?.should && <Percent value={total.should.marginPct} target={target} />}</span>
+        <span className="text-right text-16">{total && <Percent value={total.should.marginPct} target={target} />}</span>
         <span className="text-right text-16">{total && <Made made={total.made} target={target} />}</span>
       </div>
       {rows.map((service) => <Row key={service.key} service={service} target={target} />)}
