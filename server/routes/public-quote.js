@@ -297,6 +297,8 @@ function trustedTreeShrubFootprintSqFt(trustedTurf = {}, propertyRecord = null) 
   if (!lookupDimensionIsTrustworthy(t, 'homeSqFt') || !lookupStoriesAreTrusted(t, propertyRecord)) return null;
   const stories = Math.max(1, Math.min(3, Number(t.stories) || 1));
   const perStory = (v) => Math.max(1, Math.round(Number(v) / stories));
+  const firstFloor = require('../services/pricing-engine/property-calculator').countyFirstFloorSqFt(t);
+  if (firstFloor) return firstFloor;
   if (Number(t.footprint) > 0) return Number(t.footprint);
   if (Number(t.footprintSqFt) > 0) return Number(t.footprintSqFt);
   if (Number(t.buildingSqFt) > 0) return Number(t.buildingSqFt);
@@ -1685,7 +1687,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       try {
         // Scope decision: lookup-callers.js (public_quote: customer surface, never suite sizing).
         const { lookupOptionsFor } = require('../services/property-lookup/lookup-callers');
-        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false, termiteBaitWalls: !normalizedAddress.line2 }));
+        const serverLookup = await performPropertyLookup(parcelLookupAddress, lookupOptionsFor('public_quote', { cacheOnly: true, persist: false, termiteBaitWalls: !normalizedAddress.line2, countyFirstFloor: !normalizedAddress.line2 }));
         if (serverLookup?.enriched) {
           trustedTurf = serverLookup.enriched;
           trustedRecord = serverLookup.propertyRecord || null;
@@ -2057,7 +2059,7 @@ router.post('/calculate', quoteLimiter, async (req, res) => {
       // commercial lawn/tree can estimate, but commercial mosquito reads this flag
       // and falls back to manual rather than auto-pricing a fabricated area.
       lotSizeMeasured,
-      stories: storiesNum,
+      stories: storiesNum, firstFloor: trustedTurf.firstFloor, // the county's first floor: our own cached lookup only, never the posted profile
       ...(storiesUnknownAboveTable ? { storiesSource: 'default' } : {}),
       lotSqFt: lot,
       propertyType: commercialDetected ? 'commercial' : (propertyType || ep.propertyType || 'Single Family'),
