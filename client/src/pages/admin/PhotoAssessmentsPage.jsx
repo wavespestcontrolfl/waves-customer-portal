@@ -17,15 +17,10 @@ import { useState, useEffect, useCallback, useRef } from "react";
 import { useSearchParams } from "react-router-dom";
 import { Plus } from "lucide-react";
 import {
+  ActionFeedback,
   Button,
   Badge,
   Card,
-  Table,
-  THead,
-  TBody,
-  TR,
-  TH,
-  TD,
   Dialog,
   DialogHeader,
   DialogTitle,
@@ -36,9 +31,6 @@ import {
   SearchInput,
   Select,
   Textarea,
-  Tabs,
-  TabList,
-  Tab,
 } from "../../components/ui";
 import ChartsTab from "../../components/dashboard/ChartsTab";
 import { assessmentSlides } from "./assessment-slides";
@@ -47,10 +39,12 @@ import { formatPhone } from "../../lib/formatPhone";
 import { etDateString } from "../../lib/timezone";
 import useCustomerSuggestions from "../../hooks/useCustomerSuggestions";
 import { renderWithDidYouMean } from "../../components/admin/DidYouMean";
+import MobileListFilters from "../../components/admin/MobileListFilters";
 import MoreMatches from "../../components/admin/MoreMatches";
 import PhotoAssessmentDetailSheet from "./PhotoAssessmentDetailSheet";
 import { LawnFacts } from "./PhotoAssessmentCardFields";
 import { holdReloadWhileSending } from "../../lib/reloadHolds";
+import { requestReason } from "../../lib/requestReason";
 
 const TYPE_LABELS = { lawn: "Lawn", pest: "Pest ID", tree_shrub: "Tree & Shrub" };
 // Deep-linkable types (?open=<type>:<id>) — a Set, so a prototype key like
@@ -94,7 +88,85 @@ export function stageOf(row) {
   return STATUS_STAGES[row.status] ?? NO_FUNNEL_STAGES[row.type] ?? TEASER_STAGE;
 }
 
-const SOURCE_LABELS = { public_funnel: "Public funnel", admin: "Admin", tech: "Tech", auto_triage: "Photo triage", visit: "Visit" };
+// Who it is, or the best name the row has: a website visitor who never unlocked left no contact.
+// A name that stands in for the contact is not repeated in the facts under it.
+function prospectRow(row) {
+  const type = TYPE_LABELS[row.type];
+  const result = [row.headline, row.type === "pest" && row.urgency].filter(Boolean).join(" · ");
+  const contact = [row.contact?.first_name, row.contact?.last_name].filter(Boolean).join(" ")
+    || formatPhone(row.contact?.phone) || row.contact?.email;
+  if (contact) return { name: contact, facts: [type, result] };
+  return result ? { name: result, facts: [type] } : { name: type, facts: [] };
+}
+
+// One prospect: a tap opens the sheet, which holds the source and what it is linked to.
+function ProspectRow({ row, onOpen }) {
+  const stage = stageOf(row);
+  const { name, facts } = prospectRow(row);
+  return (
+    <li className="border-t border-zinc-200 first:border-t-0">
+      <button
+        type="button"
+        className="u-focus-ring flex min-h-[64px] w-full items-start justify-between gap-3 border-0 bg-transparent px-4 py-3 text-left hover:bg-zinc-50"
+        onClick={() => onOpen({ type: row.type, id: row.id })}
+      >
+        <span className="min-w-0 flex-1 [overflow-wrap:anywhere]">
+          <span className="block text-16 font-medium text-zinc-900">{name}</span>
+          <span className="flex flex-wrap gap-x-3 text-14 text-ink-secondary">
+            {facts.filter(Boolean).map((fact) => <span key={fact}>{fact}</span>)}
+            <span className="u-nums">{dateTimeET(row.created_at)}</span>
+          </span>
+        </span>
+        <Badge className="shrink-0" tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge>
+      </button>
+    </li>
+  );
+}
+
+// The rows, or an empty list. While they load, the card is already there at the height of five rows, so nothing jumps.
+// A list that never loaded says nothing: the red line above it does.
+function ProspectList({ rows, loading, failed, filtered, onOpen }) {
+  const empty = !loading && rows.length === 0;
+  if (empty && failed) return null;
+  if (empty) return <Card className="p-4 text-ink-secondary">{filtered ? "No matches" : "No assessments yet"}</Card>;
+  return (
+    <Card className="overflow-hidden" aria-busy={loading}>
+      {loading ? <div className="min-h-[380px] p-4 text-ink-secondary">Loading…</div> : (
+        <ul aria-label="Prospects" className="m-0 list-none p-0">
+          {rows.map((row) => <ProspectRow key={`${row.type}-${row.id}`} row={row} onOpen={onOpen} />)}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function ProspectFilters({ type, onType, status, onStatus }) {
+  return (
+    <MobileListFilters
+      className="mb-3"
+      searchLabel="Prospects"
+      activeFilterCount={[type, status].filter((value) => value !== "all").length}
+      onClearFilters={() => { onType("all"); onStatus("all"); }}
+    >
+      <Field label="Type">
+        <Select value={type} onChange={(e) => onType(e.target.value)}>
+          <option value="all">All</option>
+          <option value="lawn">Lawn</option>
+          <option value="pest">Pest</option>
+          <option value="tree_shrub">Tree &amp; Shrub</option>
+        </Select>
+      </Field>
+      <Field label="Status">
+        <Select value={status} onChange={(e) => onStatus(e.target.value)}>
+          <option value="all">All</option>
+          <option value="analyzed">Analyzed</option>
+          <option value="sent">Sent</option>
+          <option value="archived">Archived</option>
+        </Select>
+      </Field>
+    </MobileListFilters>
+  );
+}
 
 // Downscale to ≤1600px JPEG before upload — same payload contract as the
 // public funnel client (keeps admin uploads under the server's size cap).
@@ -304,7 +376,7 @@ function NewAssessmentDialog({ open, onClose, onCreated, gates }) {
 
   return (
     <Dialog open={open} onClose={busy ? undefined : onClose}>
-      <DialogHeader>
+      <DialogHeader onClose={busy ? undefined : onClose}>
         <DialogTitle>New assessment</DialogTitle>
       </DialogHeader>
       <DialogBody className="space-y-3">
@@ -337,7 +409,7 @@ function NewAssessmentDialog({ open, onClose, onCreated, gates }) {
 // header also owns the Add Assessment button (same spot + look as Schedule's
 // Add Appointment); standalone keeps the inline button.
 export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav }) {
-  const [{ assessments, gates }, setList] = useState({ assessments: [] });
+  const [{ assessments, gates, filters }, setList] = useState({ assessments: [] });
   const [loading, setLoading] = useState(true);
   const [typeTab, setTypeTab] = useState("all");
   const [status, setStatus] = useState("all");
@@ -365,6 +437,7 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
     // left out of the deps so a later navigation never reopens the sheet.
   }, []);
 
+  const params = new URLSearchParams({ type: typeTab, status }).toString();
   const loadSeq = useRef(0);
   const overlayOpen = useRef(false);
   overlayOpen.current = Boolean(selected || showNew);
@@ -372,20 +445,19 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
     const seq = ++loadSeq.current;
     if (!background) setLoading(true);
     try {
-      const params = new URLSearchParams({ type: typeTab, status });
       const listRes = await adminFetch(`/admin/photo-assessments?${params}`);
-      if (!listRes.ok) throw new Error(`List failed (${listRes.status})`);
-      const list = await listRes.json();
+      const list = await listRes.json?.().catch(() => null);
+      if (!listRes.ok || !list) throw new Error(requestReason(list?.error, listRes.status));
       if (seq !== loadSeq.current || (background && overlayOpen.current)) return;
       setLoadError("");
-      setList({ assessments: list.assessments || [], gates: list.gates });
+      setList({ assessments: list.assessments || [], gates: list.gates, filters: params });
     } catch (err) {
       if (seq === loadSeq.current) setLoadError(err.message);
     } finally {
       // The winning read also finishes any foreground load it superseded.
       if (seq === loadSeq.current) setLoading(false);
     }
-  }, [typeTab, status]);
+  }, [params]);
 
   useEffect(() => { load(); return () => { loadSeq.current += 1; }; }, [load]);
   useVisiblePageRefresh(() => load({ background: true }), {
@@ -414,69 +486,20 @@ export default function PhotoAssessmentsPage({ embedded = false, onSecondaryNav 
 
       <div className="mb-4"><ChartsTab path="/admin/photo-assessments/charts" usual="30d" slides={assessmentSlides} /></div>
 
-      <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-3 mb-3">
-        <Tabs value={typeTab} onValueChange={setTypeTab} className="min-w-0 max-w-full sm:flex-1">
-          <TabList scrollable aria-label="Assessment type">
-            <Tab value="all">All</Tab>
-            <Tab value="lawn">Lawn</Tab>
-            <Tab value="pest">Pest</Tab>
-            <Tab value="tree_shrub">Tree &amp; Shrub</Tab>
-          </TabList>
-        </Tabs>
-        <div className="w-full sm:w-44 shrink-0">
-          <Select data-swipe-free value={status} onChange={(e) => setStatus(e.target.value)} aria-label="Assessment status">
-            <option value="all">All statuses</option>
-            <option value="analyzed">Analyzed</option>
-            <option value="sent">Sent</option>
-            <option value="archived">Archived</option>
-          </Select>
-        </div>
-      </div>
+      <ProspectFilters type={typeTab} onType={setTypeTab} status={status} onStatus={setStatus} />
 
-      {loadError ? <div className="text-[14px] text-alert-fg mb-3">{loadError} <Button variant="ghost" onClick={load}>Retry</Button></div> : null}
+      {loadError && (
+        <ActionFeedback error onRetry={() => load()} className="mb-3">Could not load assessments. {loadError}</ActionFeedback>
+      )}
 
-      <Card>
-        <Table layout="records">
-          <THead>
-            <TR>
-              <TH>Created</TH>
-              <TH>Type</TH>
-              <TH>Contact</TH>
-              <TH>Result</TH>
-              <TH>Stage</TH>
-              <TH>Source</TH>
-              <TH>Linked</TH>
-            </TR>
-          </THead>
-          <TBody>
-            {loading ? (
-              <TR><TD colSpan={7} className="text-zinc-500">Loading…</TD></TR>
-            ) : assessments.length === 0 ? (
-              <TR><TD colSpan={7} className="text-zinc-500">No assessments yet</TD></TR>
-            ) : assessments.map((row) => {
-              const stage = stageOf(row);
-              const name = [row.contact?.first_name, row.contact?.last_name].filter(Boolean).join(" ");
-              return (
-                <TR
-                  key={`${row.type}-${row.id}`}
-                  className="cursor-pointer hover:bg-zinc-50"
-                  onClick={() => setSelected({ type: row.type, id: row.id })}
-                >
-                  <TD data-label="Created" className="whitespace-nowrap tabular-nums">{dateTimeET(row.created_at)}</TD>
-                  <TD data-label="Type">{TYPE_LABELS[row.type]}</TD>
-                  <TD data-label="Contact">{name}</TD>
-                  <TD data-label="Result">{row.headline}{row.type === "pest" && row.urgency ? <span className="text-zinc-500"> · {row.urgency}</span> : null}</TD>
-                  <TD data-label="Stage"><Badge tone={stage.key === "sent" ? "strong" : "neutral"}>{stage.label}</Badge></TD>
-                  <TD data-label="Source" className="text-zinc-500">{SOURCE_LABELS[row.source] || row.source}</TD>
-                  <TD data-label="Linked" className="text-zinc-500">
-                    {[row.lead_id ? "Lead" : null, row.customer_id ? "Customer" : null].filter(Boolean).join(" + ") || "—"}
-                  </TD>
-                </TR>
-              );
-            })}
-          </TBody>
-        </Table>
-      </Card>
+      {/* Rows read for other filters never stand in for the ones asked for. */}
+      <ProspectList
+        rows={filters === params ? assessments : []}
+        loading={loading}
+        failed={Boolean(loadError)}
+        filtered={typeTab !== "all" || status !== "all"}
+        onOpen={setSelected}
+      />
 
       {/* Keyed by row so each open is a fresh sheet: a slow read for A that
           lands after the operator closed A and opened B can never pair A's

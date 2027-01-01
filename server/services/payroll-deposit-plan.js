@@ -20,6 +20,8 @@ const { addStaffWorkDays } = require('../utils/staff-time-work-date');
 
 const KEY = 'payroll:941_deposit:';
 const DONE = ['filed', 'paid'];
+// What the IRS owes back from the quarter before (Form 941 line 15, applied to the next return): paid, but never by the bank.
+const CREDIT = 'payroll_941_credit';
 const CUSHION_PERCENT = 20;
 const ROUND_UP_TO_CENTS = 1000;
 const FULL_WEEK_MINUTES = 2400;
@@ -35,7 +37,14 @@ const baseKey = (month) => `${KEY}${month}`;
 const monthOfKey = (key) => String(key).slice(KEY.length, KEY.length + 7);
 const isDone = (row) => DONE.includes(row.status);
 const paidCents = (row) => Math.round(Number(row.amount_paid ?? row.amount_due ?? 0) * 100);
+const centsOf = (rows) => rows.reduce((sum, row) => sum + paidCents(row), 0);
 const partsOf = (month) => ({ year: Number(month.slice(0, 4)), month: Number(month.slice(5, 7)) });
+
+function nextMonth(month) {
+  const at = partsOf(month);
+  return at.month === 12 ? `${at.year + 1}-01` : `${at.year}-${String(at.month + 1).padStart(2, '0')}`;
+}
+const startsQuarter = (month) => partsOf(month).month % 3 === 1;
 
 // Last month (its deposit can still be due), then this month to the end of the quarter.
 function monthsShown(today) {
@@ -81,27 +90,34 @@ function expectedCents(month, { today, lastPaid, recent, weeks }) {
 const withCushion = (cents) => Math.ceil((cents * (100 + CUSHION_PERCENT)) / 100 / ROUND_UP_TO_CENTS) * ROUND_UP_TO_CENTS;
 
 // What is still to schedule: the gap once something is scheduled, the exact tax once the month is paid out, else the
-// tax so far plus the paydays to come, set high.
-function toSchedule({ taxCents, scheduledCents, expected }) {
-  if (scheduledCents > 0) return Math.max(0, taxCents - scheduledCents);
-  return expected > 0 ? withCushion(taxCents + expected) : taxCents;
+// tax so far plus the paydays to come, set high. A credit from the quarter before comes off. Under zero: credit left over.
+function toSchedule({ taxCents, scheduledCents, creditCents, expected }) {
+  const needed = scheduledCents > 0 || expected === 0 ? taxCents : withCushion(taxCents + expected);
+  return Math.max(0, needed - scheduledCents) - creditCents;
 }
 
 const depositRows = (conn, months) => conn('tax_filing_calendar').where('source_key', 'like', `${KEY}%`)
   .whereRaw(`substr(source_key, ${KEY.length + 1}, 7) = ANY(?)`, [months]).orderBy('source_key')
-  .select('id', 'source_key', 'title', 'status', 'amount_due', 'amount_paid', 'confirmation_number', day('due_date'), day('paid_date'));
+  .select('id', 'source_key', 'filing_type', 'title', 'status', 'amount_due', 'amount_paid', 'confirmation_number', day('due_date'), day('paid_date'));
 
-async function readInputs(conn, months) {
+// The federal deposit tax of each payday from a month on.
+async function paydayTaxes(conn, from) {
   const taxSql = ['federal_income_tax_cents', 'social_security_cents', 'medicare_cents', 'additional_medicare_cents',
     'employer_social_security_cents', 'employer_medicare_cents'].join(' + ');
+  const rows = await conn('payroll_checks').where({ status: 'finalized' }).where('pay_date', '>=', `${from}-01`)
+    .groupBy('pay_date').orderBy('pay_date').select(day('pay_date'), conn.raw(`sum(${taxSql})::bigint as tax`));
+  return rows.map((p) => ({ date: p.pay_date, cents: Number(p.tax) }));
+}
+const monthTax = (paydays, month) => paydays.filter((p) => p.date.startsWith(month)).reduce((sum, p) => sum + p.cents, 0);
+
+async function readInputs(conn, months) {
   const [rows, paydays, people] = await Promise.all([
     depositRows(conn, months),
-    conn('payroll_checks').where({ status: 'finalized' }).where('pay_date', '>=', `${months[0]}-01`)
-      .groupBy('pay_date').orderBy('pay_date').select(day('pay_date'), conn.raw(`sum(${taxSql})::bigint as tax`)),
+    paydayTaxes(conn, months[0]),
     conn('technicians').where({ employment_type: 'w2', employment_status: 'active' }).where('pay_rate', '>', 0)
       .select('pay_rate', day('hire_date')),
   ]);
-  return { rows, paydays: paydays.map((p) => ({ date: p.pay_date, cents: Number(p.tax) })), people };
+  return { rows, paydays, people };
 }
 
 async function depositPlan({ conn = db, today = etDateString() } = {}) {
@@ -113,19 +129,24 @@ async function depositPlan({ conn = db, today = etDateString() } = {}) {
     recent: Math.max(0, ...paydays.slice(-RECENT_PAYDAYS).map((p) => p.cents)),
     weeks: fullWeeks(people, today),
   };
+  let left = 0; // credit an earlier month of the quarter does not need
   return months.map((month) => {
     const mine = rows.filter((row) => monthOfKey(row.source_key) === month);
     const paid = mine.filter(isDone);
     const waiting = paid.filter((row) => row.paid_date > today);
-    const scheduledCents = paid.reduce((sum, row) => sum + paidCents(row), 0);
-    const taxCents = paydays.filter((p) => p.date.startsWith(month)).reduce((sum, p) => sum + p.cents, 0);
+    const saved = centsOf(paid.filter((row) => row.filing_type === CREDIT));
+    const scheduledCents = centsOf(paid) - saved;
+    const creditCents = saved + (startsQuarter(month) ? 0 : left);
+    const taxCents = monthTax(paydays, month);
+    const gap = toSchedule({ taxCents, scheduledCents, creditCents, expected: expectedCents(month, facts) });
+    left = Math.max(0, -gap);
     const blank = blankRow(month);
     return {
       month,
       label: blank.period_label,
       payOn: payDayFor(blank.due_date, today),
-      toScheduleCents: toSchedule({ taxCents, scheduledCents, expected: expectedCents(month, facts) }),
-      short: scheduledCents > 0 && taxCents > scheduledCents,
+      toScheduleCents: Math.max(0, gap),
+      short: scheduledCents > 0 && taxCents > scheduledCents + creditCents,
       payments: waiting.map((row) => ({ id: row.id, cents: paidCents(row), payOn: row.paid_date })),
       // the calendar rows this month stands for, so the page lists each once
       filingIds: [...waiting, ...mine.filter((row) => !isDone(row))].map((row) => row.id),
@@ -151,15 +172,15 @@ function checkedDeposits(input, months) {
 const lock = (trx) => trx.raw("SELECT pg_advisory_xact_lock(hashtext('payroll-tax-calendar'))");
 
 const audit = (trx, actorId, action, id, metadata) => recordAuditEvent({
-  trx, critical: true, actor_type: 'admin', actor_id: actorId, action, resource_type: 'tax_filing', resource_id: id, metadata,
+  trx, critical: true, actor_type: actorId ? 'admin' : 'system', actor_id: actorId, action, resource_type: 'tax_filing', resource_id: id, metadata,
 });
 
-async function saveDeposit(trx, { month, cents, number }, { rows, today, actorId }) {
+async function saveDeposit(trx, { month, cents, number, ...fixed }, { rows, today, actorId }) {
   const mine = rows.filter((row) => monthOfKey(row.source_key) === month);
   const open = mine.find((row) => !isDone(row));
   const blank = blankRow(month);
   const paid = {
-    status: 'paid', amount_paid: (cents / 100).toFixed(2), paid_date: payDayFor(blank.due_date, today), confirmation_number: number,
+    status: 'paid', amount_paid: (cents / 100).toFixed(2), paid_date: payDayFor(blank.due_date, today), confirmation_number: number, ...fixed,
   };
   let id = open?.id;
   if (open) {
@@ -171,6 +192,45 @@ async function saveDeposit(trx, { month, cents, number }, { rows, today, actorId
   }
   await audit(trx, actorId, 'payroll.deposit_scheduled', id, { month, cents });
   return id;
+}
+
+// An accepted Form 941 whose overpayment goes to the next return: it pays the next quarter's first tax. `quarter`: '2027-Q1'.
+async function saveCredit(trx, { quarter, cents, today }) {
+  const name = `${quarter.slice(5)} ${quarter.slice(0, 4)}`;
+  await lock(trx);
+  await addCredit(trx, {
+    month: nextMonth(`${quarter.slice(0, 4)}-${String(Number(quarter.slice(6)) * 3).padStart(2, '0')}`), cents, today,
+    fields: { number: `Form 941 ${name}`, title: `Federal payroll tax credit from ${name}` },
+  });
+  await carryCredit(trx, { today });
+}
+
+const addCredit = async (trx, { month, cents, today, fields }) => saveDeposit(trx, {
+  month, cents, filing_type: CREDIT, paid_date: today, ...fields,
+  notes: 'The IRS applies what was paid too much to this quarter (Form 941 line 15).',
+}, { rows: await depositRows(trx, [month]), today, actorId: null });
+
+// Credit that a month did not need moves to the next month, once the month is over and up to the end of its quarter (what
+// is left then is on that quarter's own return). Returns whether any moved.
+async function carryCredit(trx, { today }) {
+  await lock(trx);
+  const [last] = monthsShown(today);
+  const first = `${last.slice(0, 5)}${String(Math.ceil(partsOf(last).month / 3) * 3 - 2).padStart(2, '0')}`;
+  const over = [first, nextMonth(first)].filter((month) => month <= last);
+  const paydays = await paydayTaxes(trx, first);
+  let moved = false;
+  for (const month of over) {
+    const paid = (await depositRows(trx, [month])).filter(isDone);
+    const credit = paid.find((row) => row.filing_type === CREDIT);
+    const cents = credit ? Math.min(paidCents(credit), centsOf(paid) - monthTax(paydays, month)) : 0;
+    if (cents <= 0) continue;
+    if (cents === paidCents(credit)) await dropDeposit(trx, credit);
+    else await trx('tax_filing_calendar').where({ id: credit.id }).update({ amount_paid: ((paidCents(credit) - cents) / 100).toFixed(2), updated_at: trx.fn.now() });
+    await audit(trx, null, 'payroll.credit_moved', credit.id, { month, cents });
+    await addCredit(trx, { month: nextMonth(month), cents, today, fields: { number: credit.confirmation_number, title: credit.title } });
+    moved = true;
+  }
+  return moved;
 }
 
 async function scheduleDeposits(input, actorId, { conn = db, today = etDateString() } = {}) {
@@ -192,24 +252,32 @@ async function scheduleDeposits(input, actorId, { conn = db, today = etDateStrin
   return depositPlan({ conn, today });
 }
 
-// Takes back a payment that has not left the bank. The month's other payments keep unbroken numbers (the base key, then
-// balance:1, 2...): the sync names the next shortfall by how many there are.
+// Takes one payment off its month. The month's other payments keep unbroken numbers (the base key, then balance:1, 2...):
+// the sync names the next shortfall by how many there are.
+async function dropDeposit(trx, row) {
+  const month = monthOfKey(row.source_key);
+  await trx('tax_filing_calendar').whereIn('id', (await depositRows(trx, [month])).filter((r) => r.id === row.id || !isDone(r)).map((r) => r.id)).del();
+  const last = (await depositRows(trx, [month])).pop();
+  if (last && last.source_key > row.source_key) {
+    const named = last.filing_type !== CREDIT && row.source_key === baseKey(month);
+    await trx('tax_filing_calendar').where({ id: last.id }).update({
+      source_key: row.source_key, title: named ? blankRow(month).title : last.title, updated_at: trx.fn.now(),
+    });
+  }
+}
+
+// Takes back a payment that has not left the bank.
 async function removeDeposit(id, actorId, { conn = db, today = etDateString() } = {}) {
   await conn.transaction(async (trx) => {
     await lock(trx);
-    const row = await trx('tax_filing_calendar').whereRaw('id::text = ?', [String(id)]).where('source_key', 'like', `${KEY}%`).first('source_key', 'title', 'status', day('paid_date'));
+    const row = await trx('tax_filing_calendar').whereRaw('id::text = ?', [String(id)]).where('source_key', 'like', `${KEY}%`).first('id', 'source_key', 'title', 'status', day('paid_date'));
     if (!row) throw new PayrollError(404, 'That payment is not on the page any more.');
     if (row.status !== 'paid' || !(row.paid_date > today)) throw new PayrollError(409, 'That payment is not waiting any more, so it stays on record.');
-    const month = monthOfKey(row.source_key);
-    await trx('tax_filing_calendar').whereIn('id', (await depositRows(trx, [month])).filter((r) => r.id === id || !isDone(r)).map((r) => r.id)).del();
-    const last = (await depositRows(trx, [month])).pop();
-    if (last && last.source_key > row.source_key) {
-      await trx('tax_filing_calendar').where({ id: last.id }).update({ source_key: row.source_key, title: row.title, updated_at: trx.fn.now() });
-    }
-    await audit(trx, actorId, 'payroll.deposit_removed', id, { month });
+    await dropDeposit(trx, row);
+    await audit(trx, actorId, 'payroll.deposit_removed', id, { month: monthOfKey(row.source_key) });
   });
   await calendar.syncPayrollFilingsSafe({ conn, today });
   return depositPlan({ conn, today });
 }
 
-module.exports = { depositPlan, scheduleDeposits, removeDeposit, monthsShown };
+module.exports = { depositPlan, scheduleDeposits, removeDeposit, saveCredit, carryCredit };

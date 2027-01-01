@@ -20,10 +20,11 @@ it("says how many customers are under the target and what the year keeps", async
   show();
   const all = within(await screen.findByRole("group", { name: "All customers" }));
   expect(all.getByText("3 of 40 customers under 45%")).toBeInTheDocument();
-  expect(all.getByText("6 booked visits at plan, no free returns")).toBeInTheDocument();
+  expect(all.getByText("6 booked visits at plan, no callbacks")).toBeInTheDocument();
   expect(all.getByText("$6,600")).toBeInTheDocument();
+  expect(all.getByText("Cost with no bill").parentElement).toHaveTextContent("Cost with no bill5 customers");
   expect((await under()).getAllByRole("button").map((row) => row.textContent)).toEqual([
-    "Sample Oak10 visits, $600 billed25%", "Sample Palm4 visits, $160 billed-25%", "Sample Pine3 visits, $180 billed33%",
+    "Sample Oak10 visits, $600 revenue25%", "Sample Palm4 visits, $160 revenue-25%", "Sample Pine3 visits, $180 revenue33%",
   ]);
 });
 

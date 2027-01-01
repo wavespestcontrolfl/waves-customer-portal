@@ -21,7 +21,9 @@ conversation: what was done wrong, what the correction was.)
 
 1. **A check, not prose** — if the rule can be a test, a
    `check:domain-rules` scanner rule, a contract test, or the route-surface
-   allowlist, write that. Code enforces itself; prose rots. Leave a one-line
+   allowlist, write that. Cover the whole kind of mistake: first list every
+   other place it can happen, and make the check look there too. A check that
+   covers one spot lets the same mistake back in next door. Code enforces itself; prose rots. Leave a one-line
    pointer in the file the rule would otherwise have lived in.
 2. **`AGENTS.md`** — if the lesson is a *code-review rule*: something a
    reviewer should flag when it appears in a diff (a dangerous pattern, a
