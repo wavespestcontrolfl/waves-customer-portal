@@ -4581,9 +4581,13 @@ function BacklinkAgentPanel() {
       setNewTarget("");
     });
   };
-  const handleDeleteTarget = async (target) => {
-    if (!(await ask(`Remove @${target.x_username}? Waves stops checking its posts for links.`, { confirmLabel: "Remove" }))) return;
-    change(() => adminFetch(`/admin/backlink-agent/targets/${target.id}`, { method: "DELETE" }));
+  const handleDeleteTarget = async ({ id, x_username: name }) => {
+    if (!(await ask(`Remove @${name}? Waves stops checking its posts for links.`, { confirmLabel: "Remove" }))) return;
+    change(() =>
+      adminFetch(`/admin/backlink-agent/targets/${id}`, {
+        method: "DELETE",
+      }),
+    );
   };
   const handlePoll = () => change(() => adminPost("/admin/backlink-agent/poll", {}));
   const handleVerifyEmails = () => change(() => adminPost("/admin/backlink-agent/verify-emails", {}));
