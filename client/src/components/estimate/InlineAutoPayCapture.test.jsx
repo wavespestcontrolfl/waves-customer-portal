@@ -30,6 +30,14 @@ function makeStripeStub() {
 
 const INTENT = { clientSecret: 'seti_secret_1', publishableKey: 'pk_test_1' };
 
+it('puts the authorization box above the payment form', async () => {
+  let form;
+  const Stripe = vi.fn(() => ({ elements: () => ({ create: () => ({ mount: (node) => { form = node; }, on: vi.fn() }) }) }));
+  const view = render(<InlineAutoPayCapture intent={INTENT} loadStripeSdk={() => Promise.resolve(Stripe)} />);
+  await flush();
+  expect(view.getByRole('checkbox').compareDocumentPosition(form) & Node.DOCUMENT_POSITION_FOLLOWING).toBeTruthy();
+});
+
 describe('InlineAutoPayCapture Payment Element lifecycle', () => {
   // Regression: SecureAppointmentPage passes `intent` as an inline object
   // literal, so its identity changes on EVERY parent render (capture-state
