@@ -339,13 +339,15 @@ const TEXT = 'Yes, Thursday works. See you then!';
     };
     for (const status of ['accepted', 'accepted', 'corrected']) await add(status, { sent: true });
     for (const status of ['ignored', 'superseded', 'pending_review']) await add(status);
+    await add('ignored', { reviewed_by: 'auto' }); // an automatic reply went out instead: no staff decision
+    await add('auto_answered', { reviewed_by: 'auto' });
     await add('accepted'); // marked right on the review page: nothing was sent
     await add('accepted', { sent: true, created_at: new Date(Date.now() - 20 * 24 * 60 * 60 * 1000) });
     await add('ignored', { suggested_message: null }); // left to a person: nothing was suggested
     for (const workflow of ['sms_unanswered_shadow', 'sms_house_voice_auto_send']) await add('accepted', { workflow, sent: true }); // not staff drafts
     const score = async (score_days) => (await executeAgentReviewTool('list_agent_review_drafts', { score_days }, ADMIN)).scores_by_kind?.find((r) => r.kind === kind);
-    expect(await score(7)).toEqual({ kind, suggested: 7, sent_as_written: 2, edited_and_sent: 1, ignored: 1, reviewed_not_sent: 1, retired: 1, waiting: 1, as_written_percent: 50 });
-    expect(await score(30)).toMatchObject({ suggested: 8, sent_as_written: 3 });
+    expect(await score(7)).toEqual({ kind, suggested: 9, sent_as_written: 2, edited_and_sent: 1, ignored: 1, reviewed_not_sent: 1, retired: 3, waiting: 1, as_written_percent: 50 });
+    expect(await score(30)).toMatchObject({ suggested: 10, sent_as_written: 3 });
     expect(await score(undefined)).toBeUndefined();
   });
 
