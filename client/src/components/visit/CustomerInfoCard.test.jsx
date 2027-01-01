@@ -46,6 +46,45 @@ describe('CustomerInfoCard', () => {
     expect(puts()).toEqual([{ path: PATH, body: { section: 'sprinklers', customerId: 'c1', version: 's1', changes: { irrigationRunMinutes: '25' }, clear: [] } }]);
   });
 
+  describe('the lawn sheet\'s sprinkler boxes', () => {
+    const leave = (label, value) => { type(label, value); fireEvent.blur(screen.getByLabelText(label)); };
+
+    it('are open with the numbers on file, and each saves as it is left', async () => {
+      await show({ boxes: true });
+      expect(screen.queryByRole('button', { name: /sprinklers$/ })).toBeNull();
+      expect([screen.getByLabelText('Minutes per zone').value, screen.getByLabelText('Zones').value]).toEqual(['20', '6']);
+      request.mockImplementation(async (_path, options) => {
+        if (options?.method === 'PUT') info = { ...info, sprinklers: { ...info.sprinklers, ...JSON.parse(options.body).changes, version: `s${puts().length + 1}` } };
+        return { info };
+      });
+      leave('Minutes per zone', '25');
+      leave('Zones', '8');
+      await waitFor(() => expect(puts()).toHaveLength(2));
+      // The second goes out against what the first one's answer said.
+      expect(puts().map(({ body }) => [body.version, body.changes, body.clear])).toEqual([['s1', { irrigationRunMinutes: '25' }, []], ['s2', { irrigationZones: '8' }, []]]);
+    });
+
+    it('someone else saved first: theirs shows, and trying again sends only what was typed', async () => {
+      await show({ boxes: true });
+      const theirs = { ...info, sprinklers: { ...info.sprinklers, irrigationZones: 9, version: 's2' } };
+      request.mockImplementationOnce(async () => { throw Object.assign(new Error('changed'), { details: { code: 'info_changed', info: theirs } }); });
+      leave('Minutes per zone', '25');
+      await screen.findByText(/Someone else changed the sprinklers first/);
+      expect([screen.getByLabelText('Minutes per zone').value, screen.getByLabelText('Zones').value]).toEqual(['20', '9']);
+      leave('Minutes per zone', '25');
+      await waitFor(() => expect(puts()).toHaveLength(2));
+      expect(puts()[1].body).toMatchObject({ version: 's2', changes: { irrigationRunMinutes: '25' }, clear: [] });
+    });
+
+    it('left as they were, or emptied, save nothing and remove nothing', async () => {
+      await show({ boxes: true });
+      fireEvent.blur(screen.getByLabelText('Zones'));
+      leave('Minutes per zone', '');
+      expect(screen.getByLabelText('Minutes per zone').value).toBe('20');
+      await waitFor(() => expect(puts()).toEqual([]));
+    });
+  });
+
   it('saving with nothing changed sends nothing', async () => {
     await show();
     click('Edit sprinklers');

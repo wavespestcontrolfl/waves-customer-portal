@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { entryRecord, fromDraft, heirOf, mixOff, mixOn, pastLawn, recordedSqft, sizeKept, sqftBox, stampEntries, withEntries, withGallonsArea } from './lawn-spray-entry';
+import { entryRecord, fromDraft, gallonsEntry, heirOf, mixOn, pastLawn, recordedSqft, sizeKept, sqftBox, stampEntries, withEntries, withGallonsArea } from './lawn-spray-entry';
 
 const row = (productId, category, extra = {}) => ({ productId, product: { category, name: productId }, method: 'broadcast_spray', ...extra });
 
@@ -81,9 +81,16 @@ describe('working out the other two', () => {
     expect([over({ typedAmount: true, totalAmount: 6 }), over({ typedAmount: true, totalAmount: 6.5 })]).toEqual([1.2, 1.3]);
   });
 
-  test('a different mix taken off leaves the tank its gallons, on a product that joined it later too', () => {
-    const rows = withEntries([row('A', 'herbicide', { ownMix: true, entered: 'gallons', enteredSeq: 1, sprayedGallons: 4 }), row('B', 'herbicide', { ownMix: true, entered: 'amount', enteredSeq: 2, totalAmount: '3', amountEntered: true })], () => null);
-    expect(mixOff({ row: rows[1], gallons: 4, strong: true })).toMatchObject({ ownMix: false, entered: 'gallons', sprayedGallons: 4 });
+  test('gallons entered leave an amount typed and fill in the others; with none typed, all of it goes back to the usual', () => {
+    const tank = (own) => [row('A', 'herbicide', { ownMix: true, entered: 'amount', enteredSeq: 2, totalAmount: own, amountEntered: !!own }), row('B', 'herbicide', { ownMix: true, totalAmount: '3', amountEntered: true, amountCarried: true })]
+      .map((item) => ({ row: { ...item, tankEntry: 'mix', typedAmount: !!item.amountEntered && !item.amountCarried }, strong: true }));
+    const after = (own) => {
+      const entries = tank(own);
+      const next = entries.map((entry) => ({ ...entry.row, ...gallonsEntry(entry, entries, { sprayedGallons: 4, gallonsOther: false }) }));
+      return withEntries(next, () => ({ perGallon: 2 }));
+    };
+    expect(after('1').map((item) => [item.totalAmount, item.ownMix, item.sprayedGallons])).toEqual([['1', true, 4], ['8', true, 4]]);
+    expect(after('').map((item) => [item.totalAmount, item.ownMix, item.sprayedGallons])).toEqual([['', false, 4], ['', false, 4]]);
   });
 
   test('a product that leaves its tank does not take along a number that was replaced', () => {
