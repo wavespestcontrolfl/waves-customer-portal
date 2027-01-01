@@ -5,7 +5,7 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 jest.mock('../middleware/admin-auth', () => ({
   adminAuthenticate: (req, _res, next) => {
     req.technicianId = 'tech-1';
-    req.techRole = 'technician';
+    req.techRole = 'admin';
     return next();
   },
   requireAdmin: (_req, _res, next) => next(),

@@ -335,7 +335,6 @@ async function defaultCommitLoneStopClear({ entry, evalResult, checked, sourceTe
     return false;
   }
   run.totals.changed += result.movedCount || 1;
-  run.southDays.invalidate();
   run.claimedPairIds.add(String(entry.service.id));
   if (result.postCommitError) run.guardReadDegraded = true;
   try { await logCommittedLoneStopMove(entry, evalResult, checked, result, run, helpers); } catch (auditErr) {

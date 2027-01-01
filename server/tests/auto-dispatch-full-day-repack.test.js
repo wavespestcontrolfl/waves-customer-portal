@@ -57,33 +57,32 @@ describe('GATE_AUTO_DISPATCH_FULL_DAY_REPACK gate & eligibility', () => {
     expect(featureGates.autoDispatchFullDayRepackMode()).toBe('off');
   });
 
-  test('shared arrival window maxPerHour and hired-tech home-6 cutoff gate strictly on sharedWindowsMode === true', () => {
-    const hiredEnvOff = {
+  test('shared arrival window maxPerHour and the return cutoff gate strictly on sharedWindowsMode === true', () => {
+    const shiftEnvOff = {
       openMin: 8 * 60,
       closeMin: 17 * 60,
       sharedWindowsMode: 'off',
-      techRoles: new Map([['t1', 'technician']]),
-      shiftOf: () => null,
+      shiftOf: () => ({ startMin: 8 * 60, endMin: 18 * 60 }),
     };
-    const pOff = R.resolveTechDayPolicy(hiredEnvOff, 't1', '2026-12-08');
+    const pOff = R.resolveTechDayPolicy(shiftEnvOff, 't1', '2026-12-08');
     expect(pOff.liveMaxPerHour).toBe(1);
     expect(pOff.returnByMin).toBeNull();
 
-    const pShadow = R.resolveTechDayPolicy({ ...hiredEnvOff, sharedWindowsMode: 'shadow' }, 't1', '2026-12-08');
+    const pShadow = R.resolveTechDayPolicy({ ...shiftEnvOff, sharedWindowsMode: 'shadow' }, 't1', '2026-12-08');
     expect(pShadow.liveMaxPerHour).toBe(1);
     expect(pShadow.returnByMin).toBeNull();
 
-    const pLiveHired = R.resolveTechDayPolicy({ ...hiredEnvOff, sharedWindowsMode: 'true' }, 't1', '2026-12-08');
-    expect(pLiveHired.liveMaxPerHour).toBe(2);
-    expect(pLiveHired.returnByMin).toBe(18 * 60);
+    const pLiveShift = R.resolveTechDayPolicy({ ...shiftEnvOff, sharedWindowsMode: 'true' }, 't1', '2026-12-08');
+    expect(pLiveShift.liveMaxPerHour).toBe(2);
+    expect(pLiveShift.returnByMin).toBe(18 * 60);
 
-    const pLiveAdmin = R.resolveTechDayPolicy(
-      { ...hiredEnvOff, sharedWindowsMode: 'true', techRoles: new Map([['t1', 'admin']]) },
+    const pNoSetHours = R.resolveTechDayPolicy(
+      { ...shiftEnvOff, sharedWindowsMode: 'true', shiftOf: () => null },
       't1',
       '2026-12-08',
     );
-    expect(pLiveAdmin.liveMaxPerHour).toBe(2);
-    expect(pLiveAdmin.returnByMin).toBeNull();
+    expect(pNoSetHours.liveMaxPerHour).toBe(2);
+    expect(pNoSetHours.returnByMin).toBe(20 * 60);
   });
 
   test('isEligibleEntry admits only standalone placed flex no_change visits with coords', () => {
@@ -214,7 +213,6 @@ describe('full-day repack planner helpers, dry_time relaxation, ranking, and sin
       openMin: 8 * 60,
       closeMin: 17 * 60,
       sharedWindowsMode: 'off',
-      techRoles: new Map([['t1', 'technician']]),
       shiftOf: () => ({ startMin: 8 * 60 + 30, endMin: 17 * 60 }),
     };
     const policy = R.resolveTechDayPolicy(env, 't1', '2026-12-08');
@@ -813,7 +811,6 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       const depTime = require('../services/scheduling/departure-time');
       const techElig = require('../services/technician-eligibility');
       const blackouts = require('../services/scheduling/blackout-dates');
-      const southKept = require('../services/auto-dispatch/south-day-kept');
       const dayReplan = require('../services/day-replan/index');
       const candidateSlots = require('../services/auto-dispatch/candidate-slots');
 
@@ -823,7 +820,6 @@ describe('full-day-repack-apply atomic writer & lock/horizon invariants', () => 
       jest.spyOn(techElig, 'loadTechShifts').mockResolvedValue(() => null);
       jest.spyOn(techElig, 'absentTechDays').mockResolvedValue(new Set());
       jest.spyOn(blackouts, 'isBlackoutDate').mockResolvedValue(false);
-      jest.spyOn(southKept, 'ruleFor').mockResolvedValue(null);
       jest.spyOn(candidateSlots._internals, 'loadStartPoints').mockResolvedValue();
 
       // Orig day 2026-12-08 has South cluster (27.10) + Far North outlier v_move (27.60)
@@ -1111,13 +1107,13 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
     // Wet destination (lead 3 days, wetness 0.85 * 1.0 >= 0.35) + outdoor visit in live mode -> rejected
     planSpy.mockResolvedValue({ services: [{ name: 'Monthly Lawn Care Service' }] });
     const wetOutdoor = await R.passesDestDateFilters({
-      entry, destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+      entry, destDate: '2026-12-11', origDate: '2026-12-14', env, run, blackoutCache: new Map(),
     });
     expect(wetOutdoor).toBe(false);
 
     // Same wet destination when rainTerm is in shadow mode -> allowed (shadow never alters live repack)
     const wetShadow = await R.passesDestDateFilters({
-      entry, destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env,
+      entry, destDate: '2026-12-11', origDate: '2026-12-14', env,
       run: { ...run, rainTerm: { mode: 'shadow', forecast: wetForecast } }, blackoutCache: new Map(),
     });
     expect(wetShadow).toBe(true);
@@ -1126,14 +1122,14 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
     planSpy.mockResolvedValue({ services: [{ name: 'Bed Bug Treatment' }] });
     const wetIndoor = await R.passesDestDateFilters({
       entry: { ...entry, service: { ...baseService, service_type: 'Bed Bug Treatment' } },
-      destDate: '2026-12-11', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+      destDate: '2026-12-11', origDate: '2026-12-14', env, run, blackoutCache: new Map(),
     });
     expect(wetIndoor).toBe(true);
 
     // Dry destination (wetness 0.1 * 0.7 < 0.35) -> allowed without calling bookingRainPlan
     planSpy.mockClear();
     const dryDest = await R.passesDestDateFilters({
-      entry, destDate: '2026-12-12', origDate: '2026-12-14', southRule: null, env, run, blackoutCache: new Map(),
+      entry, destDate: '2026-12-12', origDate: '2026-12-14', env, run, blackoutCache: new Map(),
     });
     expect(dryDest).toBe(true);
     expect(planSpy).not.toHaveBeenCalled();
@@ -1368,12 +1364,12 @@ describe('full-day repack lawn-round bounds and same-house split guard', () => {
     expect(deferred).toEqual({ blocked: false, cleared: true, routeOrder: null });
     expect(verifySpy).not.toHaveBeenCalled();
 
-    // Another customer's hour is taken, deferred check or not (owner 2026-12-24)
+    // Another customer's hour may be shared too (owner 2026-12-31)
     expect(await SmartRebooker.resolveSharedArrivalRebookerClash({
       trx: fakeTrx, service: baseService, serviceId: 'svc-repack-1', keptTechId: 't1', newDateStr: '2026-12-26', updates: { window_start: '08:00' },
       occupancyGateEnd: '09:00', excludeServiceIds: ['svc-repack-1'], occupancyClash: [{ id: 'other-1', technician_id: 't1', customer_id: 'cust-2', visit_id: null }],
       sharedHourAllowed: true, coVisitSameHourAllowed: false, initiatedBy: 'auto_dispatch', deferSharedArrivalCheckToCaller: true,
-    })).toEqual({ blocked: false, cleared: false, routeOrder: null });
+    })).toEqual({ blocked: false, cleared: true, routeOrder: null });
 
     // Hard conflict (other technician / interview) is NEVER deferred
     const hardConflict = await SmartRebooker.resolveSharedArrivalRebookerClash({

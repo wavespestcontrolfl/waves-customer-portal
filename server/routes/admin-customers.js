@@ -4020,7 +4020,7 @@ router.get('/:id', async (req, res, next) => {
         customer: {
           id: c.id, firstName: c.first_name, lastName: c.last_name, phone: c.phone,
           address: { line1: c.address_line1, line2: c.address_line2, city: c.city, state: c.state, zip: c.zip },
-          tier: c.waveguard_tier,
+          tier: c.waveguard_tier, propertyType: c.property_type,
         },
       });
     }

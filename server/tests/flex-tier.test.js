@@ -18,16 +18,11 @@ jest.mock('../services/appointment-reminders', () => ({
 
 const {
   FLEX_TIER_RADIUS_DAYS,
-  FLEX_TIER_WIDE_RADIUS_DAYS,
-  FLEX_TIER_BIMONTHLY_RADIUS_DAYS,
-  FLEX_TIER_WIDEST_MIN_INTERVAL_DAYS,
-  FLEX_TIER_WIDE_MIN_INTERVAL_DAYS,
-  flexRadiusDaysFor,
+  planMoveRule,
   FLEX_TIER_FREEZE_HOURS,
   seriesPosition,
   loadSeriesNeighbors,
   flexTierMoveWindow,
-  flexBandRadius,
   flexWindowAdmits,
   ownScheduleFrozen,
   destinationFrozen,
@@ -37,10 +32,6 @@ const { MIN_DESTINATION_DAYS_OUT } = require('../services/auto-dispatch/route-ti
 describe('constants match the approved policy', () => {
   test('±5 days, 73h freeze, shared destination floor', () => {
     expect(FLEX_TIER_RADIUS_DAYS).toBe(5);
-    expect(FLEX_TIER_WIDE_RADIUS_DAYS).toBe(7); // owner 2026-11-22: 7-day range; 3 months or longer since 11-24
-    expect(FLEX_TIER_BIMONTHLY_RADIUS_DAYS).toBe(6); // owner 2026-11-24: "make it 6 for bi monthly"
-    expect(FLEX_TIER_WIDE_MIN_INTERVAL_DAYS).toBe(56);
-    expect(FLEX_TIER_WIDEST_MIN_INTERVAL_DAYS).toBe(84);
     expect(FLEX_TIER_FREEZE_HOURS).toBe(73);
     expect(MIN_DESTINATION_DAYS_OUT).toBe(5); // reused from route-tiers, not re-derived
   });
@@ -191,88 +182,32 @@ describe('flexTierMoveWindow — the ±5 days are measured from the durable orig
   });
 });
 
-describe('flexRadiusDaysFor — ±7 for a plan of 3 months or longer, ±6 for 2 months, ±5 for everything else', () => {
-  const { MONTH_RECURRENCE_INTERVALS } = require('../services/rebooker');
+describe('planMoveRule — how far each plan may move and how close its visits may come (owner 2026-12-31)', () => {
+  const rule = (recurring_pattern, extra = {}) => planMoveRule({ recurring_pattern, service_type: 'Pest Control Service', ...extra });
 
-  test.each(Object.entries(MONTH_RECURRENCE_INTERVALS))('month pattern %s (every %i month(s))', (pattern, months) => {
-    expect(flexRadiusDaysFor({ recurring_pattern: pattern })).toBe(months >= 3 ? 7 : (months === 2 ? 6 : 5));
+  test.each([
+    ['monthly', 8, 21], ['seasonal_feb_oct', 8, 21], ['monthly_nth_weekday', 8, 21],
+    ['bimonthly', 11, 40], ['quarterly', 14, 60], ['triannual', 14, 60], ['semiannual', 14, 60], ['annual', 14, 60],
+    ['lawn_rounds_9', 7, 30], ['every_6_weeks', 7, 30],
+  ])('%s moves up to %i days and keeps %i days apart', (pattern, radiusDays, gapDays) => {
+    expect(rule(pattern)).toEqual({ radiusDays, gapDays });
   });
 
-  test('the month table reads: monthly is the only narrow one', () => {
-    expect(Object.keys(MONTH_RECURRENCE_INTERVALS).filter((k) => flexRadiusDaysFor({ recurring_pattern: k }) === 5)).toEqual(['monthly']);
+  test('a lawn plan never goes under 30 days apart', () => {
+    expect(rule('monthly', { service_type: 'Monthly Lawn Care Service' })).toEqual({ radiusDays: 8, gapDays: 30 });
+    expect(rule('quarterly', { service_type: 'Quarterly Lawn Care Service' })).toEqual({ radiusDays: 14, gapDays: 60 });
   });
 
-  test('custom: 55 days is 5, 56 to 83 days is 6, 84 days is 7; a missing, zero or non-numeric interval is 5', () => {
-    expect(flexRadiusDaysFor({ recurring_pattern: 'custom', recurring_interval_days: 55 })).toBe(5);
-    expect(flexRadiusDaysFor({ recurring_pattern: 'custom', recurring_interval_days: 56 })).toBe(6);
-    expect(flexRadiusDaysFor({ recurring_pattern: 'custom', recurring_interval_days: 83 })).toBe(6);
-    expect(flexRadiusDaysFor({ recurring_pattern: 'custom', recurring_interval_days: 84 })).toBe(7);
-    expect(flexRadiusDaysFor({ recurring_pattern: 'custom', recurring_interval_days: '90' })).toBe(7);
-    expect(flexRadiusDaysFor({ recurring_pattern: 'custom', recurring_interval_days: 365 })).toBe(7);
-    for (const bad of [undefined, null, 0, -90, '', 'abc', NaN, Infinity * 0]) {
-      expect(flexRadiusDaysFor({ recurring_pattern: 'custom', recurring_interval_days: bad })).toBe(5);
-    }
-    expect(flexRadiusDaysFor({ recurring_pattern: 'custom' })).toBe(5);
+  test('custom follows its interval; the interval is ignored for a named pattern', () => {
+    const days = (n) => rule('custom', { recurring_interval_days: n }).radiusDays;
+    expect([27, 28, 41, 42, 55, 56, 83, 84, '90'].map(days)).toEqual([5, 8, 8, 7, 7, 11, 11, 14, 14]);
+    expect(rule('weekly', { recurring_interval_days: 120 }).radiusDays).toBe(5);
   });
 
-  test('every other named pattern is 5, and the interval column is ignored outside custom', () => {
-    for (const pattern of ['monthly_nth_weekday', 'every_6_weeks', 'weekly', 'biweekly', 'daily', 'lawn_rounds_9', 'seasonal_feb_oct']) {
-      expect(flexRadiusDaysFor({ recurring_pattern: pattern, recurring_interval_days: 120 })).toBe(5);
-    }
-  });
-
-  test('null, undefined, unknown, a non-string pattern, a prototype key and a row with no pattern all fail closed to 5', () => {
-    expect(flexRadiusDaysFor(null)).toBe(5);
-    expect(flexRadiusDaysFor(undefined)).toBe(5);
-    expect(flexRadiusDaysFor({})).toBe(5);
-    for (const pattern of [null, undefined, '', 'every_other_tuesday', 'Quarterly', 7, {}, 'constructor', 'toString', '__proto__']) {
-      expect(flexRadiusDaysFor({ recurring_pattern: pattern })).toBe(5);
-    }
-  });
-});
-
-describe('flexBandRadius — the wide band needs the pattern AND room in the series', () => {
-  const origDate = '2026-09-21';
-
-  test('7 with no other live occurrence (nearestDays null), and with the nearest one exactly 56 days away', () => {
-    expect(flexBandRadius({ radiusDays: 7, neighbors: { nearestDays: null } })).toBe(7);
-    expect(flexBandRadius({ radiusDays: 7, neighbors: { prev: '2026-07-27', next: '2026-11-16', nearestDays: 56 } })).toBe(7);
-  });
-
-  test('a live occurrence closer than 56 days reads 5 (a plan labeled bimonthly that runs 9 visits a year), 0 included', () => {
-    expect(flexBandRadius({ radiusDays: 7, neighbors: { nearestDays: 55 } })).toBe(5);
-    expect(flexBandRadius({ radiusDays: 7, neighbors: { nearestDays: 40 } })).toBe(5);
-    expect(flexBandRadius({ radiusDays: 7, neighbors: { nearestDays: 0 } })).toBe(5);
-  });
-
-  test('an entry without the fact reads 5 (fail closed): the prev / next bounds alone never widen the band', () => {
-    expect(flexBandRadius({ radiusDays: 7, neighbors: {} })).toBe(5);
-    expect(flexBandRadius({ radiusDays: 7 })).toBe(5);
-    expect(flexBandRadius({ radiusDays: 7, neighbors: { prev: '2026-01-01', next: '2027-01-01' } })).toBe(5);
-    for (const bad of [undefined, NaN, '90', -1]) expect(flexBandRadius({ radiusDays: 7, neighbors: { nearestDays: bad } })).toBe(5);
-  });
-
-  test('the 2-month band is 6 with room in the series, and 5 with a live occurrence closer than 56 days', () => {
-    expect(flexBandRadius({ radiusDays: 6, neighbors: { nearestDays: null } })).toBe(6);
-    expect(flexBandRadius({ radiusDays: 6, neighbors: { nearestDays: 56 } })).toBe(6);
-    expect(flexBandRadius({ radiusDays: 6, neighbors: { nearestDays: 55 } })).toBe(5);
-    expect(flexBandRadius({ radiusDays: 6, neighbors: {} })).toBe(5);
-  });
-
-  test('the narrow band never widens; a bad radius reads 5', () => {
-    expect(flexBandRadius({ radiusDays: 5, neighbors: { nearestDays: null } })).toBe(5);
-    for (const bad of [undefined, null, 0, 4, 8, 30, NaN, '7', '6']) expect(flexBandRadius({ radiusDays: bad, neighbors: { nearestDays: null } })).toBe(5);
-  });
-
-  test('flexTierMoveWindow applies it: radius 7 with the next visit 40 days ahead is the ±5 window', () => {
-    const today = '2026-09-01';
-    const near = { next: '2026-10-31', nearestDays: 40 };
-    expect(flexTierMoveWindow({ origDate, anchorDate: origDate, today, neighbors: near, radiusDays: 7 }))
-      .toEqual(flexTierMoveWindow({ origDate, anchorDate: origDate, today, neighbors: near }));
-    expect(flexTierMoveWindow({ origDate, anchorDate: origDate, today, neighbors: near, radiusDays: 7 }))
-      .toEqual({ dateFrom: '2026-09-16', dateTo: '2026-09-26' });
-    expect(flexTierMoveWindow({ origDate, anchorDate: origDate, today, neighbors: { next: '2026-12-21', nearestDays: 91 }, radiusDays: 7 }))
-      .toEqual({ dateFrom: '2026-09-14', dateTo: '2026-09-28' });
+  test('anything unreadable keeps 5 days', () => {
+    for (const row of [null, undefined, {}]) expect(planMoveRule(row)).toEqual({ radiusDays: 5, gapDays: 0 });
+    for (const pattern of [null, '', 'biweekly', 'Quarterly', 7, {}, 'constructor', '__proto__']) expect(rule(pattern).radiusDays).toBe(5);
+    for (const bad of [undefined, null, 0, -90, 'abc', NaN]) expect(rule('custom', { recurring_interval_days: bad }).radiusDays).toBe(5);
   });
 });
 
@@ -282,15 +217,15 @@ describe('flexTierMoveWindow — the radius a caller passes', () => {
 
   test('radius 7 reaches 7 days each side of BOTH the current date and the anchor (the anchor still limits it)', () => {
     expect(flexTierMoveWindow({
-      origDate, anchorDate: origDate, today, neighbors: { nearestDays: null }, radiusDays: 7,
+      origDate, anchorDate: origDate, today, neighbors: {}, radiusDays: 7,
     })).toEqual({ dateFrom: '2026-09-14', dateTo: '2026-09-28' });
     // Already 6 days past its anchor: one more day out, not seven.
     expect(flexTierMoveWindow({
-      origDate: '2026-09-22', anchorDate: '2026-09-16', today, neighbors: { nearestDays: null }, radiusDays: 7,
+      origDate: '2026-09-22', anchorDate: '2026-09-16', today, neighbors: {}, radiusDays: 7,
     })).toEqual({ dateFrom: '2026-09-15', dateTo: '2026-09-23' });
     // The anchor's own lower edge binds too: anchor 09-16 reaches back to 09-09, the current date to 09-15.
     expect(flexTierMoveWindow({
-      origDate: '2026-09-22', anchorDate: '2026-09-16', today, neighbors: { nearestDays: null }, radiusDays: 7,
+      origDate: '2026-09-22', anchorDate: '2026-09-16', today, neighbors: {}, radiusDays: 7,
     }).dateFrom).toBe('2026-09-15');
   });
 
@@ -300,12 +235,12 @@ describe('flexTierMoveWindow — the radius a caller passes', () => {
     })).toEqual({ dateFrom: '2026-09-20', dateTo: '2026-09-23' });
     // 09-04 is 3 days out: the 5-day floor lifts the lower edge to 09-06; the current date stays reachable.
     expect(flexTierMoveWindow({
-      origDate: '2026-09-04', anchorDate: '2026-09-04', today, neighbors: { nearestDays: null }, radiusDays: 7,
+      origDate: '2026-09-04', anchorDate: '2026-09-04', today, neighbors: {}, radiusDays: 7,
     })).toEqual({ dateFrom: '2026-09-04', dateTo: '2026-09-11', dayMoveFrom: '2026-09-06' });
   });
 
   test('radius 7 admits a 7-day move; radius 5 refuses the same destination', () => {
-    const wide = flexTierMoveWindow({ origDate, anchorDate: origDate, today, neighbors: { nearestDays: null }, radiusDays: 7 });
+    const wide = flexTierMoveWindow({ origDate, anchorDate: origDate, today, neighbors: {}, radiusDays: 7 });
     const narrow = flexTierMoveWindow({ origDate, anchorDate: origDate, today, neighbors: {}, radiusDays: 5 });
     expect(flexWindowAdmits(wide, origDate, '2026-09-28')).toBe(true);
     expect(flexWindowAdmits(wide, origDate, '2026-09-29')).toBe(false);
@@ -313,7 +248,7 @@ describe('flexTierMoveWindow — the radius a caller passes', () => {
     expect(flexWindowAdmits(narrow, origDate, '2026-09-26')).toBe(true);
   });
 
-  test('no radius, or a radius that is not exactly 5 or 7, equals the old ±5 result', () => {
+  test('no radius, or a radius that is not an approved one, equals the old ±5 result', () => {
     const inputs = [
       { origDate, anchorDate: origDate, today, neighbors: {} },
       { origDate: '2026-09-22', anchorDate: '2026-09-16', today, neighbors: {} },
@@ -331,7 +266,7 @@ describe('flexTierMoveWindow — the radius a caller passes', () => {
   });
 });
 
-describe('loadSeriesNeighbors — withRadius (the apply-time read)', () => {
+describe('loadSeriesNeighbors: the range and gap of each visit', () => {
   const rows = {
     p1: [
       { id: 'p1', scheduled_date: '2026-09-01', recurring_pattern: 'quarterly' },
@@ -341,76 +276,50 @@ describe('loadSeriesNeighbors — withRadius (the apply-time read)', () => {
   };
   const services = [{ id: 's1', recurring_parent_id: 'p1' }, { id: 's2', recurring_parent_id: 'p1' }];
 
-  test('off by default: entries are exactly {prev, next}', async () => {
+  test('on: each entry carries the range of its OWN row and the gap to its neighbors', async () => {
     const map = await loadSeriesNeighbors(seriesDbStub(rows), services);
-    expect(map.get('s1')).toEqual({ prev: '2026-09-01', next: '2027-03-01' });
+    expect(map.get('s1')).toMatchObject({ prev: '2026-09-01', next: '2027-03-01', radiusDays: 14, gapFrom: '2026-10-31', gapTo: '2026-12-31' });
+    expect(map.get('s2')).toMatchObject({ prev: '2026-12-01', next: null, radiusDays: 8, gapFrom: '2026-12-22', gapTo: null });
   });
 
-  test('on: each entry carries the radius of its OWN row as the read saw it', async () => {
-    const map = await loadSeriesNeighbors(seriesDbStub(rows), services, { withRadius: true });
-    expect(map.get('s1')).toEqual({ prev: '2026-09-01', next: '2027-03-01', radiusDays: 7, nearestDays: 90 });
-    expect(map.get('s2')).toEqual({ prev: '2026-12-01', next: null, radiusDays: 5, nearestDays: 90 });
+  // The window of s1 on a one-plan series, read the way the night run reads it.
+  async function windowOf(family, today = '2026-10-01') {
+    const entry = (await loadSeriesNeighbors(seriesDbStub({ p1: family }), [{ id: 's1', recurring_parent_id: 'p1' }])).get('s1');
+    const date = family.find((r) => r.id === 's1').scheduled_date;
+    return flexTierMoveWindow({ origDate: date, anchorDate: date, today, neighbors: entry, radiusDays: entry.radiusDays });
+  }
+  const row = (id, scheduled_date, recurring_pattern = 'quarterly', extra = {}) => ({ id, scheduled_date, recurring_pattern, status: 'confirmed', service_type: 'Pest Control Service', ...extra });
+
+  test('a monthly visit reaches 8 days, but never closer than 21 days to the next one', async () => {
+    expect(await windowOf([row('s1', '2026-12-01', 'monthly'), row('s2', '2027-01-01', 'monthly')])).toEqual({ dateFrom: '2026-11-23', dateTo: '2026-12-09' });
+    expect(await windowOf([row('s1', '2026-12-01', 'monthly'), row('s2', '2026-12-25', 'monthly')])).toEqual({ dateFrom: '2026-11-23', dateTo: '2026-12-04' });
   });
 
-  test('nearestDays is by ACTUAL date: a sibling due 40 days later and rescheduled to 70 days later does not narrow the band', async () => {
-    const moved = { p1: [
-      { id: 's1', scheduled_date: '2026-12-01', recurring_pattern: 'bimonthly' },
-      { id: 's2', scheduled_date: '2027-02-09', date_exception: true, date_exception_cadence_date: '2027-01-10', recurring_pattern: 'bimonthly' },
-    ] };
-    const entry = (await loadSeriesNeighbors(seriesDbStub(moved), [{ id: 's1', recurring_parent_id: 'p1' }], { withRadius: true })).get('s1');
-    // The crossing guard still sees the old cadence date; the band reads where the sibling is now.
-    expect(entry).toMatchObject({ next: '2027-01-10', nearestDays: 70, radiusDays: 6 }); // bimonthly: ±6 (owner 2026-11-24)
-    expect(flexBandRadius({ radiusDays: entry.radiusDays, neighbors: entry })).toBe(6);
+  test('the last finished visit counts for the gap, and bounds nothing else', async () => {
+    const done = [row('p1', '2026-11-05', 'monthly', { status: 'completed' }), row('s1', '2026-12-01', 'monthly')];
+    expect(await windowOf(done)).toEqual({ dateFrom: '2026-11-26', dateTo: '2026-12-09' });
+    const entry = (await loadSeriesNeighbors(seriesDbStub({ p1: done }), [{ id: 's1', recurring_parent_id: 'p1' }])).get('s1');
+    expect(entry).toMatchObject({ prev: null, next: null });
   });
 
-  test('a sibling rescheduled onto the visit\'s own date is 0 days away: the band is narrow', async () => {
-    const same = { p1: [
-      { id: 's1', scheduled_date: '2026-12-01', recurring_pattern: 'quarterly' },
-      { id: 's2', scheduled_date: '2026-12-01', date_exception: true, date_exception_cadence_date: '2027-03-01', recurring_pattern: 'quarterly' },
-    ] };
-    const entry = (await loadSeriesNeighbors(seriesDbStub(same), [{ id: 's1', recurring_parent_id: 'p1' }], { withRadius: true })).get('s1');
-    expect(entry.nearestDays).toBe(0);
-    expect(flexBandRadius({ radiusDays: entry.radiusDays, neighbors: entry })).toBe(5);
+  test('two visits already closer than the gap may move apart, never closer', async () => {
+    expect(await windowOf([row('s1', '2026-12-01'), row('s2', '2027-01-10')])).toEqual({ dateFrom: '2026-11-17', dateTo: '2026-12-01' });
   });
 
-  test('a live sibling with no readable date still counts (0 days): the band is narrow, the crossing guard ignores it', async () => {
-    const blank = { p1: [
-      { id: 's1', scheduled_date: '2026-12-01', recurring_pattern: 'quarterly' },
-      { id: 's2', scheduled_date: null, recurring_pattern: 'quarterly' },
-    ] };
-    const entry = (await loadSeriesNeighbors(seriesDbStub(blank), [{ id: 's1', recurring_parent_id: 'p1' }], { withRadius: true })).get('s1');
-    expect(entry).toEqual({ prev: null, next: null, radiusDays: 7, nearestDays: 0 });
-    expect(flexBandRadius({ radiusDays: entry.radiusDays, neighbors: entry })).toBe(5);
+  test('the gap is by ACTUAL date, while the crossing guard keeps the old cadence date', async () => {
+    const family = [row('s1', '2026-12-01', 'bimonthly'), row('s2', '2027-02-09', 'bimonthly', { date_exception: true, date_exception_cadence_date: '2027-01-10' })];
+    expect(await windowOf(family)).toEqual({ dateFrom: '2026-11-20', dateTo: '2026-12-12' });
   });
 
-  test('a skipped, rescheduled or no-show sibling does not narrow the band; the crossing guard still sees its slot', async () => {
+  test('a sibling with no readable date keeps the visit on its own day', async () => {
+    expect(await windowOf([row('s1', '2026-12-01'), row('s2', null)])).toEqual({ dateFrom: '2026-12-01', dateTo: '2026-12-01' });
+  });
+
+  test('a skipped, rescheduled or no-show sibling is no visit: it sets no gap', async () => {
     for (const status of ['skipped', 'rescheduled', 'no_show']) {
-      const rows = { p1: [
-        { id: 's1', scheduled_date: '2026-12-01', recurring_pattern: 'quarterly', status: 'confirmed' },
-        { id: 's2', scheduled_date: '2027-01-10', recurring_pattern: 'quarterly', status },
-        { id: 's3', scheduled_date: '2027-03-01', recurring_pattern: 'quarterly', status: 'confirmed' },
-      ] };
-      const entry = (await loadSeriesNeighbors(seriesDbStub(rows), [{ id: 's1', recurring_parent_id: 'p1' }], { withRadius: true })).get('s1');
-      expect(entry).toEqual({ prev: null, next: '2027-01-10', radiusDays: 7, nearestDays: 90 });
-      expect(flexBandRadius({ radiusDays: entry.radiusDays, neighbors: entry })).toBe(7);
+      expect(await windowOf([row('s1', '2026-12-01'), row('s2', '2027-01-10', 'quarterly', { status }), row('s3', '2027-03-01')]))
+        .toEqual({ dateFrom: '2026-11-17', dateTo: '2026-12-15' });
     }
-  });
-
-  test('a scheduled sibling 40 days away still narrows the band', async () => {
-    const rows = { p1: [
-      { id: 's1', scheduled_date: '2026-12-01', recurring_pattern: 'quarterly', status: 'confirmed' },
-      { id: 's2', scheduled_date: '2027-01-10', recurring_pattern: 'quarterly', status: 'pending' },
-    ] };
-    const entry = (await loadSeriesNeighbors(seriesDbStub(rows), [{ id: 's1', recurring_parent_id: 'p1' }], { withRadius: true })).get('s1');
-    expect(entry.nearestDays).toBe(40);
-    expect(flexBandRadius({ radiusDays: entry.radiusDays, neighbors: entry })).toBe(5);
-  });
-
-  test('a series with no other live occurrence: nearestDays null, the pattern alone decides', async () => {
-    const alone = { p1: [{ id: 's1', scheduled_date: '2026-12-01', recurring_pattern: 'quarterly' }] };
-    const entry = (await loadSeriesNeighbors(seriesDbStub(alone), [{ id: 's1', recurring_parent_id: 'p1' }], { withRadius: true })).get('s1');
-    expect(entry).toEqual({ prev: null, next: null, radiusDays: 7, nearestDays: null });
-    expect(flexBandRadius({ radiusDays: entry.radiusDays, neighbors: entry })).toBe(7);
   });
 });
 
@@ -451,7 +360,7 @@ describe('loadSeriesNeighbors', () => {
     const db = jest.fn();
     // A one-time visit (owner 2026-11-26) gets its no-neighbor entry without a read.
     const map = await loadSeriesNeighbors(db, [{ id: 's1', recurring_parent_id: null }]);
-    expect(map.get('s1')).toEqual({ prev: null, next: null });
+    expect(map.get('s1')).toMatchObject({ prev: null, next: null });
     expect(db).not.toHaveBeenCalled();
   });
 
@@ -470,9 +379,9 @@ describe('loadSeriesNeighbors', () => {
       { id: 's3', recurring_parent_id: 'p1' },
     ];
     const map = await loadSeriesNeighbors(db, services);
-    expect(map.get('s1')).toEqual({ prev: '2026-09-01', next: '2026-09-15' }); // parent counts as the first occurrence
-    expect(map.get('s2')).toEqual({ prev: '2026-09-08', next: '2026-09-22' });
-    expect(map.get('s3')).toEqual({ prev: '2026-09-15', next: null });
+    expect(map.get('s1')).toMatchObject({ prev: '2026-09-01', next: '2026-09-15' }); // parent counts as the first occurrence
+    expect(map.get('s2')).toMatchObject({ prev: '2026-09-08', next: '2026-09-22' });
+    expect(map.get('s3')).toMatchObject({ prev: '2026-09-15', next: null });
   });
 
   test('a cancelled sibling never anchors the guard', async () => {
@@ -487,7 +396,7 @@ describe('loadSeriesNeighbors', () => {
       ],
     });
     const map = await loadSeriesNeighbors(db, [{ id: 's2', recurring_parent_id: 'p1' }]);
-    expect(map.get('s2')).toEqual({ prev: '2026-09-01', next: null });
+    expect(map.get('s2')).toMatchObject({ prev: '2026-09-01', next: null });
   });
 
   test('date_exception_cadence_date orders a moved occurrence by its ORIGINAL series slot', async () => {
@@ -525,7 +434,7 @@ describe('loadSeriesNeighbors', () => {
       ],
     });
     const map = await loadSeriesNeighbors(db, [{ id: 'a', recurring_parent_id: 'p1' }]);
-    expect(map.get('a')).toEqual({ prev: '2026-11-03', next: '2026-11-13' });
+    expect(map.get('a')).toMatchObject({ prev: '2026-11-03', next: '2026-11-13' });
     const w = flexTierMoveWindow({ origDate: '2026-11-10', anchorDate: '2026-11-10', today: '2026-10-01', neighbors: map.get('a') });
     expect(w).toEqual({ dateFrom: '2026-11-05', dateTo: '2026-11-12' });
   });
@@ -546,7 +455,7 @@ describe('loadSeriesNeighbors', () => {
       ],
     });
     const map = await loadSeriesNeighbors(db, [{ id: 'A', recurring_parent_id: 'p1' }]);
-    expect(map.get('A')).toEqual({ prev: '2026-09-15', next: '2026-09-20' });
+    expect(map.get('A')).toMatchObject({ prev: '2026-09-15', next: '2026-09-20' });
     // Moving A to 09-16..09-19 would cross P's 09-15 slot: nothing is legal.
     expect(flexTierMoveWindow({ origDate: '2026-09-14', anchorDate: '2026-09-14', today: '2026-09-01', neighbors: map.get('A') })).toBeNull();
   });
@@ -565,7 +474,7 @@ describe('loadSeriesNeighbors', () => {
       ],
     });
     const map = await loadSeriesNeighbors(db, [{ id: 'a', recurring_parent_id: 'p1' }]);
-    expect(map.get('a')).toEqual({ prev: '2026-11-03', next: '2026-11-12' });
+    expect(map.get('a')).toMatchObject({ prev: '2026-11-03', next: '2026-11-12' });
   });
 
   test('a service missing from its own series read gets no entry (callers fail closed)', async () => {
@@ -582,7 +491,7 @@ describe('loadSeriesNeighbors', () => {
     const applyLocks = [];
     const map = await loadSeriesNeighbors(seriesDbStub(rows, [], applyLocks), [{ id: 's1', recurring_parent_id: 'p1' }], { lock: true });
     expect(applyLocks).toEqual(['forShare', 'noWait']);
-    expect(map.get('s1')).toEqual({ prev: '2026-09-01', next: null });
+    expect(map.get('s1')).toMatchObject({ prev: '2026-09-01', next: null });
   });
 
   test('many series load in ONE query (never one round trip per series), partitioned correctly', async () => {
@@ -601,8 +510,8 @@ describe('loadSeriesNeighbors', () => {
     const map = await loadSeriesNeighbors(seriesDbStub(rowsByParent, calls), services);
     expect(calls).toHaveLength(1);
     expect(calls[0]).toHaveLength(300);
-    expect(map.get('s0')).toEqual({ prev: '2026-09-01', next: '2026-09-15' });
-    expect(map.get('s299')).toEqual({ prev: '2026-09-01', next: '2026-09-15' });
+    expect(map.get('s0')).toMatchObject({ prev: '2026-09-01', next: '2026-09-15' });
+    expect(map.get('s299')).toMatchObject({ prev: '2026-09-01', next: '2026-09-15' });
   });
 
   test('query failure fails closed: returns null (guard-unknown for every visit)', async () => {

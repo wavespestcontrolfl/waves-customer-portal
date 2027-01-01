@@ -718,6 +718,8 @@ const ADMIN_RESOLVE_REASONS = new Set(["missing_first_name", "family_account_can
 
 // A Resolve the server refused with an instruction (the first name is still missing, the visit is still held)
 // says what to do. Only a moved version means the card changed.
+const TOO_FAST = "You're going too fast. Try again in a few seconds.";
+
 const conflictText = (err) => (err.code && err.code !== "STALE_CARD_VERSION"
   ? err.message : "This card changed since it loaded. Review the refreshed card before marking it handled.");
 
@@ -1191,7 +1193,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
       })
       .catch((err) => {
         if (seq !== loadSeqRef.current) return;
-        setLoadError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Failed to load.");
+        setLoadError(isRateLimitError(err) ? TOO_FAST : "Could not load this list.");
         setLoading(false);
       });
   }, []);
@@ -1200,6 +1202,15 @@ export default function TriageInboxTabV2({ isAdmin }) {
     load(status, autoOnly);
     return () => { loadSeqRef.current += 1; };
   }, [status, autoOnly, load]);
+
+  // A press that failed. The server's own refusal wins. After a server fault or a lost connection the change may have been
+  // saved, so the list is read again and the line says where to look instead of asking for a second try.
+  const pressFailed = (err, action, check = "card") => {
+    if (isRateLimitError(err)) { setError(TOO_FAST); return; }
+    if (err?.status < 500 && err.message) { setError(err.message); return; }
+    load(viewRef.current.status, viewRef.current.autoOnly);
+    setError(`${action} may not have gone through. Check the ${check} first.`);
+  };
 
   // Record a verdict (accept, or deny with fields).
   const recordVerdict = (item, verdict, wrongFields, note) => {
@@ -1243,7 +1254,8 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message);
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
+        if (!isRateLimitError(err)) { setDenyFor(null); setDenyFields([]); }
+        pressFailed(err, verdict === "accept" ? "Accept" : "Deny");
       });
   };
 
@@ -1274,7 +1286,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
         setActioning(null);
         setConfirmHoldFor(null);
         setHoldReadBack(false);
-        setError(err?.status === 409 && err?.message ? err.message : isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Could not confirm the visit. Try again.");
+        pressFailed(err, "Confirm", "visit");
       });
   };
 
@@ -1312,7 +1324,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError("This card changed since it loaded. Review the refreshed proposals before dismissing.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
+        pressFailed(err, "Dismiss");
       });
   };
 
@@ -1338,7 +1350,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError("This card changed since it loaded. Review the refreshed proposals before dismissing.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
+        pressFailed(err, "Dismiss");
       });
   };
 
@@ -1371,7 +1383,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(conflictText(err));
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
+        pressFailed(err, extra?.line_can_get_texts ? "Line can get texts" : "Resolve");
       });
   };
 
@@ -1409,7 +1421,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.code === "NO_TEXT_LINE_NOT_HELD" && err.message ? err.message : "This card changed since it loaded. Review the refreshed card first.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Action failed. Try again.");
+        pressFailed(err, "Line can get texts");
       });
   };
 
@@ -1451,11 +1463,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err?.message || "This card changed since it loaded. Review the refreshed proposals before applying.");
           return;
         }
-        if ((err?.status === 400 || err?.status === 403) && err?.message) {
-          setError(err.message);
-          return;
-        }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Apply failed. Try again.");
+        pressFailed(err, "Apply");
       });
   };
 
@@ -1476,14 +1484,14 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : err?.status === 400 ? err.message : "Save failed. Try again.");
+        pressFailed(err, "Save");
       });
   };
 
   // Family-account card actions. Attach files the caller in the account's first free contact slot and
   // links the call; New customer closes the card and reprocesses the call. Both are version-bound like the other
   // card actions: a card refreshed since it was displayed is a 409.
-  const familyCardAction = (item, path, body, failText) => {
+  const familyCardAction = (item, path, body, action, check) => {
     setActioning(item.id);
     adminFetch(`/admin/triage/${item.id}/${path}`, {
       method: "POST",
@@ -1505,7 +1513,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : failText);
+        pressFailed(err, action, check);
       });
   };
   // GATE_CALL_PREPAY_CHOICE: Accept as annual prepay. Version-bound like the other card actions; the server refuses with a plain
@@ -1529,7 +1537,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Accept failed. Try again.");
+        pressFailed(err, "Accept", "estimate");
       });
   };
   // GATE_CALL_PHONE_YES_ACCEPT: Accept as pay per application. Version-bound like the other card actions; the server refuses
@@ -1553,11 +1561,11 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message || "This card changed since it loaded. Review it and try again.");
           return;
         }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Accept failed. Try again.");
+        pressFailed(err, "Accept", "estimate");
       });
   };
-  const attachContact = (item, customerId, role) => familyCardAction(item, "attach-contact", { customer_id: customerId, role }, "Attach failed. Try again.");
-  const newCustomerFromCard = (item) => familyCardAction(item, "new-customer", {}, "New customer failed. Try again.");
+  const attachContact = (item, customerId, role) => familyCardAction(item, "attach-contact", { customer_id: customerId, role }, "Attach");
+  const newCustomerFromCard = (item) => familyCardAction(item, "new-customer", {}, "New customer", "card and the customer list");
 
   const openDeny = (item) => { setDenyFields([]); setDenyFor(item); };
   const toggleDenyField = (key) =>
@@ -1602,11 +1610,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
           setError(err.message);
           return;
         }
-        if (err?.status === 400 && err?.message) {
-          setError(err.message);
-          return;
-        }
-        setError(isRateLimitError(err) ? "You're going too fast. Try again in a few seconds." : "Confirm failed. Try again.");
+        pressFailed(err, "Confirm");
       });
   };
 
@@ -1631,14 +1635,10 @@ export default function TriageInboxTabV2({ isAdmin }) {
 
       <HeldLinesPanel held={held} isAdmin={isAdmin} actioning={actioning} onRelease={setLineCanTextFor} />
 
-      <Card>
+      {!loadError && <Card>
         <CardBody>
           {loading ? (
             <div className="p-8 text-center text-ink-tertiary text-14">Loading…</div>
-          ) : loadError ? (
-            <div className="p-10 text-center">
-              <div className="text-14 text-ink-secondary">Could not load this list.</div>
-            </div>
           ) : items.length === 0 ? (
             <div className="p-10 text-center">
               <div className="text-14 text-ink-secondary">
@@ -1891,7 +1891,7 @@ export default function TriageInboxTabV2({ isAdmin }) {
             </div>
           )}
         </CardBody>
-      </Card>
+      </Card>}
 
       {/* Deny → "what was wrong?" field picker */}
       <Dialog open={!!denyFor} onClose={() => setDenyFor(null)} size="sm">

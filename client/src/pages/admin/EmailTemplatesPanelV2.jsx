@@ -165,6 +165,26 @@ function statusTone(status) {
   return "neutral";
 }
 
+// The problem kinds the server stores (sendRefusal in server/services/email-template-library.js).
+const ISSUE_WORDS = {
+  missing_version: "Version not found",
+  missing_template: "Template not found",
+  disabled_template: "Template is off",
+  missing_active_version: "Nothing published",
+  missing_payload: "Details missing",
+  placeholder_payload: "Sample text in the details",
+  placeholder_rendered: "Sample text in the email",
+  provider_send_error: "Send failed",
+};
+const STATUS_WORDS = { spam_report: "Marked as spam", complained: "Marked as spam" };
+
+// "scheduled_services" reads "Scheduled services".
+function plainWords(code) {
+  const words = String(code || "").replace(/[_.]+/g, " ").trim();
+  return words && words[0].toUpperCase() + words.slice(1);
+}
+const statusWords = (status) => STATUS_WORDS[status] || plainWords(status || "queued");
+
 function rateText(value) {
   const n = Number(value || 0);
   return `${Number.isFinite(n) ? n.toFixed(1).replace(".0", "") : "0"}%`;
@@ -299,7 +319,7 @@ function SendHistoryPanel({ read }) {
                       <div className="line-clamp-2">{m.subject_snapshot || "-"}</div>
                     </td>
                     <td className="py-3 pr-4 whitespace-nowrap">
-                      <Badge tone={statusTone(m.status)}>{m.status || "queued"}</Badge>
+                      <Badge tone={statusTone(m.status)}>{statusWords(m.status)}</Badge>
                     </td>
                     <td className="py-3 whitespace-nowrap text-ink-tertiary">
                       {m.provider_message_id || m.provider || "-"}
@@ -315,7 +335,8 @@ function SendHistoryPanel({ read }) {
 }
 
 // The five views: the second row of the Messages header, plain words with the picked one underlined.
-function TemplateIssuesPanel({ read, onOpenTemplate }) {
+function TemplateIssuesPanel({ read, templates, onOpenTemplate }) {
+  const nameOf = (key) => templates.find((t) => t.template_key === key)?.name || plainWords(key) || "-";
   const issues = asArray(read.value?.issues);
   return (
     <Card>
@@ -332,7 +353,7 @@ function TemplateIssuesPanel({ read, onOpenTemplate }) {
                   <th className="py-2 pr-4 font-medium">When</th>
                   <th className="py-2 pr-4 font-medium">Template</th>
                   <th className="py-2 pr-4 font-medium">Issue</th>
-                  <th className="py-2 pr-4 font-medium">Context</th>
+                  <th className="py-2 pr-4 font-medium">About</th>
                   <th className="py-2 font-medium">Details</th>
                 </tr>
               </thead>
@@ -348,19 +369,14 @@ function TemplateIssuesPanel({ read, onOpenTemplate }) {
                         className="inline-flex min-h-11 min-w-11 items-center text-left text-zinc-900 hover:text-sky-700"
                         onClick={() => onOpenTemplate(issue.template_key)}
                       >
-                        {issue.template_key || "-"}
+                        {nameOf(issue.template_key)}
                       </button>
                     </td>
                     <td className="py-3 pr-4 whitespace-nowrap">
-                      <Badge tone="alert">{issue.event_type || "issue"}</Badge>
+                      <Badge tone="alert">{ISSUE_WORDS[issue.event_type] || plainWords(issue.event_type) || "Issue"}</Badge>
                     </td>
-                    <td className="py-3 pr-4 min-w-[220px] text-ink-secondary">
-                      <div>{issue.workflow || "-"}</div>
-                      {(issue.entity_type || issue.entity_id) && (
-                        <div className="text-ui-caption text-ink-tertiary">
-                          {[issue.entity_type, issue.entity_id].filter(Boolean).join(" ")}
-                        </div>
-                      )}
+                    <td className="py-3 pr-4 whitespace-nowrap text-ink-secondary">
+                      {plainWords(issue.entity_type) || "-"}
                     </td>
                     <td className="py-3 min-w-[260px] text-zinc-900">
                       <div className="line-clamp-2">{issue.reason || "-"}</div>
@@ -626,7 +642,7 @@ function DeliverabilityPanel({ data, read }) {
                   <div className="divide-y divide-zinc-100 rounded-sm border-hairline border-zinc-200">
                     {Object.keys(counts).length ? Object.entries(counts).map(([status, count]) => (
                       <div key={status} className="flex items-center justify-between gap-3 px-3 py-2">
-                        <Badge tone={statusTone(status)}>{status}</Badge>
+                        <Badge tone={statusTone(status)}>{statusWords(status)}</Badge>
                         <span className="text-14 text-zinc-900">{count}</span>
                       </div>
                     )) : (
@@ -652,7 +668,7 @@ function DeliverabilityPanel({ data, read }) {
 }
 
 // The view the address names: one of the four read-only lists, or the templates themselves.
-function EmailView({ active, views, groups, busy, onOpenTemplate, suppressions, children }) {
+function EmailView({ active, views, templates, groups, busy, onOpenTemplate, suppressions, children }) {
   if (!views.open) return children;
   const read = views.open;
   return (
@@ -660,7 +676,7 @@ function EmailView({ active, views, groups, busy, onOpenTemplate, suppressions, 
       <ReadFailed read={read} what={active === "suppressions" ? "Suppressions load failed: " : ""} busy={busy} />
       {{
         history: () => <SendHistoryPanel read={read} />,
-        issues: () => <TemplateIssuesPanel read={read} onOpenTemplate={onOpenTemplate} />,
+        issues: () => <TemplateIssuesPanel read={read} templates={templates} onOpenTemplate={onOpenTemplate} />,
         suppressions: () => <SuppressionsPanel groups={groups} read={read} busy={busy} {...suppressions} />,
         deliverability: () => <DeliverabilityPanel data={read.value} read={read} />,
       }[active]()}
@@ -1717,7 +1733,7 @@ export default function EmailTemplatesPanelV2({ navigation, routeHash }) {
 
       <EmailView
         active={activeView}
-        views={views}
+        views={views} templates={templates}
         groups={groups}
         busy={busy}
         onOpenTemplate={(key) => key && openTemplate(key, showTemplates)}

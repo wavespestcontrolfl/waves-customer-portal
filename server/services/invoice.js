@@ -6694,6 +6694,19 @@ function emailOnlyExtraGuards(emailOnly, expectedVersion, expectedRecipients) {
   return guards;
 }
 
+// What an edit locks before the invoice row: the dues month, then (`hold`, a technician's edit) everything that says who pays
+// the invoice, refusing one they may not change. Returns the customer whose dues month is held.
+async function takeEditLocks(client, existing, { duesLockMonth, hold, data }) {
+  let customerId = existing.customer_id;
+  if (duesLockMonth) {
+    const freshOwner = await client("invoices").where({ id: existing.id }).first("customer_id");
+    if (freshOwner?.customer_id) customerId = freshOwner.customer_id;
+    await acquireMembershipDuesMonthLock(client, customerId, duesLockMonth);
+  }
+  if (hold) await hold(client, data);
+  return customerId;
+}
+
 const InvoiceService = {
   async buildLineItemsForScheduledService(scheduledServiceId, options = {}) {
     return buildScheduledServiceInvoiceLines(scheduledServiceId, options);
@@ -11297,6 +11310,7 @@ const InvoiceService = {
         "phone",
         "email",
         "waveguard_tier",
+        "property_type", // the edit form taxes a business, as on the list
         // Saved-card state rides along so a deep-linked invoice row keeps
         // its card badge and Charge-card action (Codex PR #3476 r20 P2).
         // customers has NO card_on_file column — it is the default
@@ -11564,7 +11578,7 @@ const InvoiceService = {
   // `expected` (third argument) is set only by the Intelligence Bar's edit_invoice shim (routes/admin-invoices.js): the invoice
   // version the card showed (services/invoice-bar-expected.js). The Invoices page calls update(id, body).
   // `preview` (previewInvoiceEditFromBar only): the same guards and arithmetic, returned before anything is written.
-  async update(id, updates, { expected, preview } = {}) {
+  async update(id, updates, { expected, preview, hold } = {}) {
     // `status` deliberately omitted — admins must use the explicit
     // /void, /charge-card, /record-payment, /archive, /unarchive routes
     // to transition state. Allowing a free-form `status` write here
@@ -11937,12 +11951,7 @@ const InvoiceService = {
       // row lock) whenever either side carries a marker.
       // The owner comes from a fresh UNLOCKED read (a customer merge may have
       // repointed the invoice since `existing` was read); the lock stays first.
-      let duesLockCustomerId = existing.customer_id;
-      if (duesLockMonth) {
-        const freshOwner = await client("invoices").where({ id }).first("customer_id");
-        if (freshOwner?.customer_id) duesLockCustomerId = freshOwner.customer_id;
-        await acquireMembershipDuesMonthLock(client, duesLockCustomerId, duesLockMonth);
-      }
+      const duesLockCustomerId = await takeEditLocks(client, existing, { duesLockMonth, hold, data });
       // Serialize against in-flight dun sends: lock the invoice row FIRST.
       // fireStep's claim transaction locks this same row before stamping
       // touch_claimed_at, so one of the two strictly precedes the other —

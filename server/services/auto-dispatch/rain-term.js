@@ -893,7 +893,6 @@ async function logLiveBlocked(entry, state, run, helpers, block, checked = null)
 async function logLiveApplied(entry, state, run, helpers, result, checked) {
   markClaimed(run, String(entry.service.id));
   run.totals.changed += result.movedCount || 1;
-  if (run.southDays && typeof run.southDays.invalidate === 'function') run.southDays.invalidate();
   if (run.sundays && typeof run.sundays.note === 'function') run.sundays.note(entry.service, entry.bestSlot);
   state.counts.applied = (state.counts.applied || 0) + 1;
   const fromDate = toDateStr(entry.service.scheduled_date);
@@ -920,7 +919,6 @@ function accountPartialCommit(entry, run, err) {
   const moved = err && Number(err.movedCount) > 0 ? err.movedCount : 0;
   if (moved > 0) {
     run.totals.changed += moved;
-    if (run.southDays && typeof run.southDays.invalidate === 'function') run.southDays.invalidate();
     if (run.sundays && typeof run.sundays.note === 'function') run.sundays.note(entry.service, entry.bestSlot);
   }
   const failedMembers = err && Array.isArray(err.failedMembers) ? err.failedMembers : [];

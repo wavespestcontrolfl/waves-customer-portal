@@ -18,7 +18,6 @@ jest.mock('../services/auto-dispatch/preferences', () => ({
   assertDestinationClear: jest.fn(async () => {}),
   assertUnitDestinationClear: jest.fn(async () => {}),
 }));
-jest.mock('../services/auto-dispatch/south-day-kept', () => ({ assertDestinationClear: jest.fn(async () => {}) }));
 jest.mock('../services/technician-capabilities', () => ({ assertCapabilitiesActive: jest.fn(async () => {}) }));
 
 const { makeMoveGuard } = require('../services/auto-dispatch/apply');

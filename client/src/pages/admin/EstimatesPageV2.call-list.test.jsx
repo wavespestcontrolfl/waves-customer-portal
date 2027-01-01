@@ -115,7 +115,7 @@ let savedOutcomes;
 let listRows;
 // The list route's outcome read failed: every row comes back callOutcomeUnknown, with no outcome.
 let outcomesUnread;
-// The draft read's rows (status=draft), merged into the page's list.
+// The drafts, which only the Quotes list read (list=quotes) holds.
 let draftRows;
 
 // The page's current URL and a navigate function, read from inside the router.
@@ -178,11 +178,11 @@ beforeEach(() => {
       }
       if (parsed.pathname === "/api/admin/estimates") {
         if (parsed.searchParams.get("archived") === "only") return response({ estimates: [] });
-        if (parsed.searchParams.get("status") === "draft") return response({ estimates: draftRows });
+        const drafts = parsed.searchParams.get("list") === "quotes" ? draftRows : [];
         const rows = outcomesUnread
           ? listRows.map((r) => ({ ...r, lastCallOutcome: null, callOutcomeUnknown: true }))
           : listRows.map((r) => (savedOutcomes.has(r.id) ? { ...r, lastCallOutcome: savedOutcomes.get(r.id) } : r));
-        return response({ estimates: rows, truncated: false });
+        return response({ estimates: [...rows, ...drafts], truncated: false });
       }
       if (parsed.pathname === "/api/admin/estimates/results") return response(NO_RESULTS);
       return response({});
@@ -196,10 +196,10 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-// The pipeline's draft read runs once per load, so it counts loads.
-const draftReadCount = () => globalThis.fetch.mock.calls.filter(([url, init = {}]) => {
+// The Quotes list is one read per load, so it counts loads.
+const listReadCount = () => globalThis.fetch.mock.calls.filter(([url, init = {}]) => {
   const parsed = new URL(String(url), "http://fixture.invalid");
-  return parsed.pathname === "/api/admin/estimates" && init.method !== "PATCH" && parsed.searchParams.get("status") === "draft";
+  return parsed.pathname === "/api/admin/estimates" && init.method !== "PATCH" && parsed.searchParams.get("list") === "quotes";
 }).length;
 const settle = () => act(async () => { await new Promise((resolve) => setTimeout(resolve, 50)); });
 
@@ -210,7 +210,7 @@ it("a tap on Call today in the Open chart opens the rows it counts, oldest first
   const { container } = renderPage(1440, "?tab=dashboard");
   const row = (await screen.findByText("Call today")).closest("button");
   expect(within(row).getByText("2")).toBeInTheDocument(); // 5h and 30h; not 1h, not called, not 3d
-  expect(draftReadCount()).toBe(0); // no draft can be open, so the charts do not wait for that read
+  expect(listReadCount()).toBe(0); // no draft can be open, so the charts do not wait for that read
   fireEvent.click(row);
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
 });
@@ -254,7 +254,7 @@ it("a list opened by the link loads the pipeline once", async () => {
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
   await settle();
-  expect(draftReadCount()).toBe(1);
+  expect(listReadCount()).toBe(1);
 });
 
 // React StrictMode replays each mount effect in development (the mount fetch too, so two loads either way). The link
@@ -274,14 +274,14 @@ it("under StrictMode, the link a list opens on adds no pipeline load", async () 
   const plain = mount("");
   await screen.findByText("Fresh View");
   await settle();
-  const plainLoads = draftReadCount();
+  const plainLoads = listReadCount();
   plain.unmount();
   globalThis.fetch.mockClear();
   const { container } = mount("?view=call_today");
   await waitFor(() => expect(rowIds(container)).toEqual(["v-30h", "v-5h"]));
   await waitFor(() => expect(routerProbe.search).toBe("?leadSearch=Call+today"));
   await settle();
-  expect(draftReadCount()).toBe(plainLoads);
+  expect(listReadCount()).toBe(plainLoads);
 });
 
 // With Call today already selected, a new link changes no filter: the list must still load fresh rows, or it keeps
@@ -294,7 +294,7 @@ it("a second link on an open Call today list loads the rows fresh", async () => 
   globalThis.fetch.mockImplementation(async (url, init = {}) => {
     const parsed = new URL(String(url), "http://fixture.invalid");
     const listRead = parsed.pathname === "/api/admin/estimates" && init.method !== "PATCH"
-      && parsed.searchParams.get("archived") !== "only" && parsed.searchParams.get("status") !== "draft";
+      && parsed.searchParams.get("list") === "quotes";
     if (!listRead) return before(url, init);
     // Another admin called the five-hour estimate after the first load.
     return response({ estimates: ROWS.map((r) => (r.id === "v-5h" ? { ...r, lastCalledAt: new Date().toISOString() } : r)), truncated: false });

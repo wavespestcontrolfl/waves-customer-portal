@@ -259,55 +259,76 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     } finally { await db('job_applications').where({ id }).del(); }
   });
 
-  test('a stop that cannot move ends the run: the text counts only what moved, and the rest is named', async () => {
+  test.each([['one-time visits', false], ['plan visits', true]])('a stop that cannot move takes the others back, their later visits too: %s', async (_name, plans) => {
     const f = await fixture();
+    const later = plans ? await planFor(f, f.stops) : [];
     const rebooker = require('../services/rebooker');
     const real = rebooker.reschedule;
     jest.spyOn(rebooker, 'reschedule').mockImplementation(async (id, ...rest) => {
-      if (id === f.stops[1].id) throw Object.assign(new Error('Cannot reschedule'), { statusCode: 409 });
+      if (id === f.stops[2].id) throw new Error('Cannot reschedule');
       return real.call(rebooker, id, ...rest);
     });
-    const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
-    expect(await slots(f.stops)).toEqual([`${day(4)} 09:00`, `${today} 10:00`, `${today} 12:00`]);
-    expect(json).toMatchObject({ movedCount: 1, failedCount: 2 });
-    expect(json.results.map((r) => [r.id, r.ok])).toEqual([[f.stops[0].id, true], [f.stops[1].id, false], [f.stops[2].id, false]]);
-    expect(texts()).toHaveLength(1);
-    expect(texts()[0].body).toMatch(/moved your Quarterly Pest Control to /);
-    expect(texts()[0].body).not.toMatch(/services|first arrival/);
+    const series = rebooker.rescheduleSeries;
+    jest.spyOn(rebooker, 'rescheduleSeries').mockImplementation(async (id, ...rest) => {
+      if (id === f.stops[2].id) throw new Error('a later visit cannot move');
+      return series.call(rebooker, id, ...rest);
+    });
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')), 'stops_not_moved');
+    expect((await slots(later)).map((slot) => slot.slice(0, 10))).toEqual(later.map(() => day(91)));
   });
 
-  test('a stop someone else moved in the meantime stays where they put it, and is not in the text', async () => {
+  test('a stop its technician is finishing right now: nothing moves', async () => {
     const f = await fixture();
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update({ window_start: '16:00', window_end: '17:00' }));
-    const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
-    expect(await slots(f.stops)).toEqual([`${day(4)} 09:00`, `${today} 16:00`, `${today} 12:00`]);
-    expect(json.results.map((r) => r.error)).toEqual([undefined, expect.stringMatching(/concurrently/), 'not_reached']);
-    expect(texts()).toHaveLength(1);
-    expect(texts()[0].body).not.toMatch(/services/);
+    beforeSave(() => db('service_completion_attempts').insert({ service_id: f.stops[1].id, idempotency_key: randomUUID(), status: 'pending' }));
+    try { await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')), 'stop_completing'); } finally {
+      await db('service_completion_attempts').where({ service_id: f.stops[1].id }).del();
+    }
   });
 
-  // Runs `change` right after the first stop has moved, as another person's tap would.
-  const afterFirstMove = (f, change) => {
+  test('a stop someone else moved in the meantime: nothing moves, and it stays where they put it', async () => {
+    const f = await fixture();
+    beforeSave(() => db('scheduled_services').where({ id: f.stops[1].id }).update({ window_start: '16:00', window_end: '17:00' }));
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
+    expect(await slots(f.stops)).toEqual([`${today} 09:00`, `${today} 16:00`, `${today} 12:00`]);
+  });
+
+  // Another person's change just before the stops are saved: the day was read, its locks are not taken yet.
+  const beforeSave = (change) => {
+    const occupancy = require('../services/scheduling/occupancy');
+    const real = occupancy.acquireOccupancyLocks;
+    let done = false;
+    jest.spyOn(occupancy, 'acquireOccupancyLocks').mockImplementation(async (...args) => {
+      if (!done) { done = true; await change(); }
+      return real(...args);
+    });
+  };
+  // ... and just after it, before anybody is told.
+  const afterSave = (f, change) => {
     const rebooker = require('../services/rebooker');
     for (const name of ['reschedule', 'rescheduleSeries']) {
       const real = rebooker[name];
       jest.spyOn(rebooker, name).mockImplementation(async (id, ...rest) => {
         const done = await real.call(rebooker, id, ...rest);
-        if (id === f.stops[0].id) await change();
-        return done;
+        return id === f.stops[0].id ? { ...done, postCommit: async () => { await done.postCommit(); await change(); } } : done;
       });
     }
   };
+  // Both or neither (owner 2026-12-30): every stop is where it was, nobody was texted and the sheet hears why.
+  const nothingMoved = async (f, { status, json }, error = 'stops_changed') => {
+    expect({ status, error: json.error }).toEqual({ status: 409, error });
+    const rows = await db('scheduled_services').whereIn('id', f.stops.map((v) => v.id)).select('scheduled_date');
+    expect(rows.map((row) => dateOnlyString(row.scheduled_date))).toEqual(f.stops.map(() => today));
+    expect(await db('reschedule_log').where({ customer_id: f.customerId })).toEqual([]);
+    expect(await db('series_moves').where({ customer_id: f.customerId, status: 'committed' })).toEqual([]);
+    expect(texts()).toEqual([]);
+  };
 
-  test.each([['one-time visits', false], ['plan visits', true]])('a stop its technician starts in the meantime stays under way where it is: %s', async (_name, plans) => {
+  test.each([['one-time visits', false], ['plan visits', true]])('a stop its technician starts in the meantime stays under way, and nothing moves: %s', async (_name, plans) => {
     const f = await fixture();
     if (plans) await planFor(f, f.stops);
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update({ status: 'en_route', track_state: 'en_route' }));
-    const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
-    expect(await slots(f.stops)).toEqual([`${day(4)} 09:00`, `${today} 10:00`, `${today} 12:00`]);
+    beforeSave(() => db('scheduled_services').where({ id: f.stops[1].id }).update({ status: 'en_route', track_state: 'en_route' }));
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
     expect(await db('scheduled_services').where({ id: f.stops[1].id }).first('status', 'track_state')).toEqual({ status: 'en_route', track_state: 'en_route' });
-    expect(json).toMatchObject({ movedCount: 1, failedCount: 2 });
-    expect(texts()[0].body).not.toMatch(/services/);
   });
 
   test.each([['a one-time visit', false], ['a plan visit', true]])('%s at half past would start off the hour: refused, and the sheet says it does not fit', async (_name, plans) => {
@@ -339,12 +360,11 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     expect((await checked(f, today, '10:00')).customerDay.fits).toBe(true);
   });
 
-  test.each([['one-time visits', false], ['plan visits', true]])('a stop made longer in the meantime keeps its new length and stays: %s', async (_name, plans) => {
+  test.each([['one-time visits', false], ['plan visits', true]])('a stop made longer in the meantime keeps its new length, and nothing moves: %s', async (_name, plans) => {
     const f = await fixture();
     if (plans) await planFor(f, f.stops);
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update({ window_end: '12:00' }));
-    const asked = body(f.stops, day(4), '09:00');
-    expect((await move(f, f.stops[0], asked)).json).toMatchObject({ movedCount: 1, failedCount: 2 });
+    beforeSave(() => db('scheduled_services').where({ id: f.stops[1].id }).update({ window_end: '12:00' }));
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
     const now = await db('scheduled_services').where({ id: f.stops[1].id }).first();
     expect([dateOnlyString(now.scheduled_date), now.window_start, now.window_end]).toEqual([today, '10:00:00', '12:00:00']);
   });
@@ -381,9 +401,9 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     expect(texts().some((t) => /services|first arrival/.test(t.body))).toBe(false);
   });
 
-  test('such a visit booked while the stops were moving: each stop sends its own, the note goes with the tapped one', async () => {
+  test('such a visit booked before the text: each stop sends its own, the note goes with the tapped one', async () => {
     const f = await fixture();
-    afterFirstMove(f, () => payerVisit(f, day(4)));
+    afterSave(f, () => payerVisit(f, day(4)));
     const { json } = await move(f, f.stops[1], body(f.stops, day(4), '10:00', { customerNote: 'Gate open please' }));
     expect(json).toMatchObject({ movedCount: 3 });
     expect(texts().map((t) => t.appointmentId)).toEqual(f.stops.map((v) => v.id));
@@ -457,22 +477,18 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     expect(/first arrival/.test(texts()[0].body)).toBe(scope === 'customer');
   });
 
-  test.each([['one-time visits', false], ['plan visits', true]])('a stop that went to another account in the meantime stays, and is not in the text: %s', async (_name, plans) => {
+  test.each([['one-time visits', false], ['plan visits', true]])('a stop that went to another account in the meantime: nothing moves: %s', async (_name, plans) => {
     const f = await fixture();
     if (plans) await planFor(f, f.stops);
     const other = await makeCustomer();
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update({ customer_id: other }));
-    const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
-    expect(await slots(f.stops)).toEqual([`${day(4)} 09:00`, `${today} 10:00`, `${today} 12:00`]);
-    expect(json).toMatchObject({ movedCount: 1, failedCount: 2 });
-    expect(texts()).toHaveLength(1);
-    expect(texts()[0].body).not.toMatch(/services/);
+    beforeSave(() => db('scheduled_services').where({ id: f.stops[1].id }).update({ customer_id: other }));
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
   });
 
   test('a stop that went to another account after it moved is not in the text, and the sheet hears it was not told', async () => {
     const f = await fixture();
     const other = await makeCustomer();
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[0].id }).update({ customer_id: other }));
+    afterSave(f, () => db('scheduled_services').where({ id: f.stops[0].id }).update({ customer_id: other }));
     const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
     expect(json.results.map((r) => [r.ok, r.smsSent])).toEqual([[true, false], [true, true], [true, true]]);
     expect(texts()).toHaveLength(1);
@@ -497,9 +513,9 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     own(linkless);
   });
 
-  test('the tapped stop could not move: its note does not go out with another stop', async () => {
+  test('the tapped stop was moved again before the text: its note does not go out with another stop', async () => {
     const f = await fixture();
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update({ window_start: '16:00', window_end: '17:00' }));
+    afterSave(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update({ window_start: '16:00', window_end: '17:00' }));
     await move(f, f.stops[1], body(f.stops, day(4), '10:00', { customerNote: 'Gate open please' }));
     expect(texts()).toHaveLength(1);
     expect(texts()[0]).toMatchObject({ appointmentId: f.stops[0].id, body: expect.not.stringMatching(/Gate open please/) });
@@ -536,13 +552,11 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     expect(await slots(f.stops)).toEqual([`${today} 09:00`, `${today} 10:00`, `${today} 12:00`]);
   });
 
-  test.each([['one-time visits', false], ['plan visits', true]])('a stop that must be reviewed by the office first, since the sheet was opened, stays: %s', async (_name, plans) => {
+  test.each([['one-time visits', false], ['plan visits', true]])('a stop that must be reviewed by the office first, since the sheet was opened: nothing moves: %s', async (_name, plans) => {
     const f = await fixture();
     if (plans) await planFor(f, f.stops);
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update({ source_action: 'voice_agent', customer_confirmed: false }));
-    const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
-    expect(json).toMatchObject({ movedCount: 1, failedCount: 2 });
-    expect(await slots(f.stops)).toEqual([`${day(4)} 09:00`, `${today} 10:00`, `${today} 12:00`]);
+    beforeSave(() => db('scheduled_services').where({ id: f.stops[1].id }).update({ source_action: 'voice_agent', customer_confirmed: false }));
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
   });
 
   test('the whole day went to another account after the sheet was opened (a customer merge): nothing moves', async () => {
@@ -560,7 +574,7 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     expect([...landings.values()]).toEqual([{ start: '09:00', end: '10:00' }, { start: '10:00', end: '11:00' }]);
   });
 
-  test.each([['service', { service_type: 'Termite Inspection' }], ['home', { service_address_line1: '9 Example Bend' }]])('a stop whose %s is edited after the sheet was opened, or while the stops move, stays', async (_name, change) => {
+  test.each([['service', { service_type: 'Termite Inspection' }], ['home', { service_address_line1: '9 Example Bend' }]])('a stop whose %s is edited after the sheet was opened, or just before the save: nothing moves', async (_name, change) => {
     const opened = await fixture();
     const asked = body(opened.stops, day(4), '09:00');
     await db('scheduled_services').where({ id: opened.stops[1].id }).update(change);
@@ -571,14 +585,14 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     await db('customers').where({ id: named.customerId }).update({ address_line1: '7 Example Row' });
     expect((await move(named, named.stops[0], same)).json.error).toBe('stops_changed');
     const f = await fixture();
-    afterFirstMove(f, () => db('scheduled_services').where({ id: f.stops[1].id }).update(change));
-    expect((await move(f, f.stops[0], body(f.stops, day(4), '09:00'))).json).toMatchObject({ movedCount: 1, failedCount: 2 });
+    beforeSave(() => db('scheduled_services').where({ id: f.stops[1].id }).update(change));
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
   });
 
-  test('the customer\'s own address changes while the stops move: the later stops stay', async () => {
+  test('the customer\'s own address changes just before the save: nothing moves', async () => {
     const f = await fixture();
-    afterFirstMove(f, () => db('customers').where({ id: f.customerId }).update({ address_line1: '7 Example Row' }));
-    expect((await move(f, f.stops[0], body(f.stops, day(4), '09:00'))).json).toMatchObject({ movedCount: 1, failedCount: 2 });
+    beforeSave(() => db('customers').where({ id: f.customerId }).update({ address_line1: '7 Example Row' }));
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
   });
 
   test('a tapped stop the office has not reviewed yet moves on its own only', async () => {
@@ -603,7 +617,7 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
   test('the stops cannot be read again after they moved: no text, and the sheet still hears what moved', async () => {
     const f = await fixture();
     let failing = false;
-    afterFirstMove(f, () => { failing = true; });
+    afterSave(f, () => { failing = true; });
     const visits = require('../services/day-visits');
     const real = visits.loadDayVisits;
     jest.spyOn(visits, 'loadDayVisits').mockImplementation((...args) => (failing && args[2] === day(4) ? Promise.reject(new Error('read failed')) : real(...args)));
@@ -640,15 +654,11 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     }
   });
 
-  test.each([['one-time visits', false], ['plan visits', true]])('a stop the office unlinks in the meantime stays, and is not in the text: %s', async (_name, plans) => {
+  test.each([['one-time visits', false], ['plan visits', true]])('a stop the office unlinks in the meantime: nothing moves: %s', async (_name, plans) => {
     const f = await fixture();
     if (plans) await planFor(f, f.stops);
-    afterFirstMove(f, () => db('linked_day_choices').insert({ scheduled_service_id: f.stops[1].id, service_date: today, linked: false, unlinked: true }));
-    const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
-    expect(await slots(f.stops)).toEqual([`${day(4)} 09:00`, `${today} 10:00`, `${today} 12:00`]);
-    expect(json).toMatchObject({ movedCount: 1, failedCount: 2 });
-    expect(texts()).toHaveLength(1);
-    expect(texts()[0].body).not.toMatch(/services/);
+    beforeSave(() => db('linked_day_choices').insert({ scheduled_service_id: f.stops[1].id, service_date: today, linked: false, unlinked: true }));
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
     expect(await db('linked_day_choices').where({ scheduled_service_id: f.stops[1].id }).first()).toMatchObject({ linked: false });
   });
 
@@ -703,9 +713,8 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
     expect((await move(paced, paced.stops[0], before)).json.error).toBe('stops_changed');
     const f = await fixture();
     let joined;
-    afterFirstMove(f, async () => { [joined] = await planFor(f, [f.stops[1]]); });
-    const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
-    expect(json).toMatchObject({ movedCount: 1, failedCount: 2 });
+    beforeSave(async () => { [joined] = await planFor(f, [f.stops[1]]); });
+    await nothingMoved(f, await move(f, f.stops[0], body(f.stops, day(4), '09:00')));
     expect(await slots([f.stops[1], joined])).toEqual([`${today} 10:00`, `${day(91)} 10:00`]);
   });
 
@@ -724,7 +733,7 @@ postgres('Quick Move moves one customer\'s whole day with one text (real Postgre
   test.each([['cancelled', { status: 'cancelled' }], ['moved to another hour', { window_start: '15:00', window_end: '16:00' }]])('a stop %s after it moved is not in the text; when that happens as it leaves, the text is held', async (_name, change) => {
     const f = await fixture();
     const apply = (stops) => db('scheduled_services').where({ id: stops[0].id }).update(change);
-    afterFirstMove(f, () => apply(f.stops));
+    afterSave(f, () => apply(f.stops));
     const { json } = await move(f, f.stops[0], body(f.stops, day(4), '09:00'));
     expect(texts()).toHaveLength(1);
     expect(texts()[0]).toMatchObject({ appointmentId: f.stops[1].id, body: expect.stringMatching(/2 services/) });
