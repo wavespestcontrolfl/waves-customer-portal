@@ -2,6 +2,7 @@
 // staged rows and the way back. Both products changed again on 2027-01-01 (20270101090000). Self-skips without DATABASE_URL.
 const { randomUUID } = require('node:crypto');
 const migration = require('../models/migrations/20261229040000_lawn_v13_chinch_arena_then_tetrino');
+const grubRate = require('../models/migrations/20270101160000_lawn_v13_arena_grub_rate');
 const mounds = require('../models/migrations/20270101150000_lawn_v13_mounds_counted');
 const bugList = require('../models/migrations/20270101090000_lawn_v13_liquid_bug_list');
 const later = require('../models/migrations/20261230070000_tetrino_mixes_stonewall_number');
@@ -26,6 +27,7 @@ describeDb('v13 chinch bugs: Arena, then Tetrino (20261229040000) through Postgr
   // The migrated database already holds the new rows: each test starts from the rows before them and rolls back.
   beforeEach(async () => {
     trx = await db.transaction();
+    await grubRate.down(trx);
     await mounds.down(trx);
     await bugList.down(trx);
     await later.down(trx); // its Tetrino rows come from this migration's
