@@ -148,3 +148,11 @@ const { STONEWALL, NEW_FEED, OLD_FEED, FEBRUARY_WINDOW, CERTAINTY_TRIGGER, ACTIO
     expect((await rule()).reason).toBe('Edited by the office.');
   });
 });
+
+test('a new company brain is seeded with the lines the migration writes', () => {
+  const seed = require('fs').readFileSync(require('path').join(__dirname, '../../scripts/seed-knowledge-base.js'), 'utf8');
+  for (const [from, to] of require('../models/migrations/20270101081000_kb_certainty_only_for_sedge').LINES) {
+    expect(seed).toContain(to);
+    expect(seed).not.toContain(from);
+  }
+});
