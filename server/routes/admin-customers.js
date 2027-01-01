@@ -288,6 +288,8 @@ function techSafeScheduledService(service, knownCodes = null) {
     const { redactFreeTextAccessCodes } = require('../services/technician-visit-scope');
     safe.notes = redactFreeTextAccessCodes(safe.notes, knownCodes);
   }
+  // Free, or another year's: not the visit a new prepaid year starts with. Yes or no, never which.
+  safe.prepay_skips = [service?.is_callback, service?.annual_prepay_term_id].some(Boolean);
   return safe;
 }
 

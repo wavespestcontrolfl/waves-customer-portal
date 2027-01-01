@@ -2728,7 +2728,8 @@ router.post('/:id/annual-prepay', billingAccess(customerOfInvoice), techInvoiceA
       return res.status(409).json({ error: 'Annual prepay is not available for this account' });
     }
 
-    const updated = await InvoiceService.getById(invoice.id);
+    // Saved by now: an unreadable copy is no failure.
+    const updated = await InvoiceService.getById(invoice.id).catch(() => null);
     res.json({ ok: true, term, invoice: updated });
   } catch (err) { next(err); }
 });
@@ -2952,7 +2953,8 @@ router.delete('/:id/annual-prepay', billingAccess(customerOfInvoice), techInvoic
       }
     }
 
-    const updated = await InvoiceService.getById(invoice.id);
+    // Saved by now: an unreadable copy is no failure.
+    const updated = await InvoiceService.getById(invoice.id).catch(() => null);
     res.json({ ok: true, invoice: updated });
   } catch (err) { next(err); }
 });
