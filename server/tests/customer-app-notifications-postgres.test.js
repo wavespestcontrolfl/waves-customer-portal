@@ -612,6 +612,17 @@ postgres('customer app preferences and push ledger (PostgreSQL)', () => {
     expect((await mockPg('notification_prefs').where({ customer_id: owner }).first()).payment_receipt_channels).toBeNull();
   });
 
+  test('untouched billing reminders read Both, other saves store no choice, and picking Text stores Text', async () => {
+    const stored = () => mockPg('notification_prefs').where({ customer_id: property }).first();
+    await mockPg('notification_prefs').where({ customer_id: property }).update({ billing_channel: 'sms', billing_channels: null });
+    expect((await get()).body.billingReminderChannels).toEqual(['email', 'sms']);
+    expect((await put({ weatherAlerts: false, invoiceChannels: ['email', 'sms'] })).status).toBe(200);
+    expect(await stored()).toMatchObject({ billing_channel: 'sms', billing_channels: null });
+    expect((await put({ billingReminderChannels: ['sms'] })).status).toBe(200);
+    expect((await get()).body.billingReminderChannels).toEqual(['sms']);
+    expect((await stored()).billing_channels).toEqual(['sms']);
+  });
+
   test.each([undefined, 'false'])('billing gate %s hides arrays, rejects array writes, and preserves legacy saves', async (gate) => {
     if (gate === undefined) delete process.env.GATE_BILLING_NOTIFICATION_CHANNELS;
     else process.env.GATE_BILLING_NOTIFICATION_CHANNELS = gate;
