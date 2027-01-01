@@ -8,4 +8,6 @@
 
 **Trade-off:** More texts get no suggestion. This changes the October 2026 rule that a draft answers whatever part the facts cover; that now holds only when the rest is a request a person must carry out, such as a cancellation.
 
+**Retest before release:** 73 of those texts were drafted again with the same facts. About 30 got a reply, none gave a visit status to a text about something else, and the rest were left to a person with a note of what is missing. A first pass left too much blank, so confirming a visit the customer accepts, and asking the one thing only the customer knows, now count as full answers.
+
 **Revisit if:** too many ordinary questions get no suggestion, or the one-week trial shows staff would rather have a partial one.

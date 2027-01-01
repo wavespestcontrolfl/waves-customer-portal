@@ -246,6 +246,8 @@ describe('system prompt', () => {
     expect(on).toContain("ONLY when the latest text asks about, or depends on, that visit's timing or progress");
     expect(on).toContain('never repeat the record back: return ABSTAIN');
     expect(on).toContain('never fill it with an unrelated fact');
+    expect(on).toContain("confirm that visit's day and window");
+    expect(on).toContain('(which link, which visit, which home), ask that one question');
     expect(off).not.toContain('ANSWER THE TEXT, NOT THE SCHEDULE');
     expect(on).toContain(`\n- When the VISIT STATUS & OPEN LOOPS section lists a DELAY FLAGGED, WINDOW PASSED, MISSED VISIT, WE OWE THEM or THEY ARE WAITING ON US FOR line, the customer may still be waiting on something we owe, so a bare thanks or ok is never an ACK`);
     expect(on).toContain('return ABSTAIN so a person handles it. State what the line itself says only when the text is about that visit or promise. Never promise a reply, a follow-up or any timing for it.');
