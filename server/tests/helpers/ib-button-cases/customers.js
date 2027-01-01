@@ -1,6 +1,6 @@
 'use strict';
 
-const { person, onCustomer, row, phone, nameOf, LAST } = require('./common');
+const { person, onCustomer, row, freshPhone, nameOf, LAST } = require('./common');
 const { uuid } = require('../ib-workflow-fixtures');
 
 const customerRow = (...columns) => row('customers', (s) => s.customer.id, ...columns);
@@ -24,7 +24,7 @@ const familyOf = async (h, s) => {
 module.exports = {
   create_customer: {
     seed: async (cast) => {
-      const s = { phone: phone(Math.floor(Math.random() * 9000) + 1000) };
+      const s = { phone: freshPhone() };
       cast.onRetire((db) => db('customers').where({ phone: s.phone }).update({ deleted_at: new Date(), active: false }));
       return s;
     },

@@ -58,6 +58,10 @@ const DOCUMENT_SIGNED_COPY_CATEGORY = 'document_signed_copy';
 // to that payer, which the sender proves at its own provider boundary. One that did not go out rings a bell instead.
 const PAYER_VISIT_NOTICE_CATEGORY = 'payer_visit_notice';
 
+// The payment plan email (payment-lifecycle-email.js stamps its event as a category). True only while the plan is active, the invoice
+// is owed and the address is the billing one, which the sender proves as it leaves.
+const PAYMENT_PLAN_CONFIRMED_CATEGORY = 'payment_plan_confirmed';
+
 // Every category whose stored copy is never re-sent, with the reason a stopped
 // provider retry records.
 const NO_STORED_COPY_REPLAY = new Map([
@@ -71,6 +75,7 @@ const NO_STORED_COPY_REPLAY = new Map([
   [ESTIMATE_MULTIHOUR_HOLD_CATEGORY, 'Not re-sent from stored copy (the multi-hour job may already be scheduled or confirmation preferences changed).'],
   [REVIEW_REQUEST_CATEGORY, 'Not re-sent from stored copy (email review requests are turned off).'],
   [PAYER_VISIT_NOTICE_CATEGORY, 'Not re-sent from stored copy (the visit or who pays for it may have changed since).'],
+  [PAYMENT_PLAN_CONFIRMED_CATEGORY, 'Not re-sent from stored copy (the plan, who owes it or the billing address may have changed since).'],
   [DOCUMENT_REQUEST_CATEGORY, 'Not re-sent from stored copy (send the document again from the contract).'],
   [DOCUMENT_SIGNED_COPY_CATEGORY, 'Not re-sent from stored copy (its signed PDF is not stored with it).'],
 ]);

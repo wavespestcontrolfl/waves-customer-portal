@@ -1,0 +1,3 @@
+[
+  {"id":"28728752cba1d300d56ff544","module":"shared admin","ui":{"file":"client/src/components/tech/FastCompleteStopSheet.jsx","line":27,"handler":"useLawnCatalog"},"operation":{"method":"GET","endpoint":"/admin/dispatch/products/catalog","resolution":"literal_or_template"},"status":"reviewed_unmapped","reviewedFingerprint":"Dl5hcNcY51uvTgS4VR8xCUWmyvGl7zNJgGMbNDAESOg","exception":{"review":"client/src/components/tech/FastCompleteBothVisits.test.jsx; docs/design/decisions/2027-01-01-a-page-for-each-service-of-a-stop.md","reason":"Reads the product list for the lawn's page of a tree and shrub visit's Complete sheet. Same read the lawn sheet makes; it changes nothing."}}
+]

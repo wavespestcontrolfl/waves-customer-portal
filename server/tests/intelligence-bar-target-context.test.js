@@ -84,6 +84,14 @@ test('an unmatched current name refuses a stale operator selection', async () =>
   expect(matching.target.provenance).toBe('operator_selection');
 });
 
+test.each(['both', 'Yes, both please', 'Both of them.', 'move both to Friday at 9', 'cancel both', 'cancel both visits', 'move both of these jobs to Monday'])('"%s" means one customer\'s linked visits, never two customers', async prompt => {
+  expect(await Context.resolve({ prompt, pageData: {} })).toMatchObject({ ambiguous: false, target: null });
+});
+
+test.each(['cancel both customers', 'text both', 'update both accounts', 'cancel both Alice and Bob'])('"%s" still asks which customer', async prompt => {
+  expect(await Context.resolve({ prompt, pageData: {} })).toMatchObject({ ambiguous: true });
+});
+
 test.each(['both', 'these customers', 'all of these'])('a "%s" cohort asks for clarification even when every name matches', async set => {
   lookupRows = [rows.customers[0], { id: B, first_name: 'Synthetic', last_name: 'Second' }];
   const prompt = `Update ${set} Synthetic Person and Synthetic Second to inactive`;

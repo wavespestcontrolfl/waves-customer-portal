@@ -30,20 +30,35 @@ const FESTIVE_WISH_RE = /\b(?:(?:have|and) an? |wishing you an? )?(?:very )?(?:m
 const TALK_LATER_RE = /\b(?:(?:i|we)(?:'ll|\s+will)\s+)?(?:talk|speak)\s+to\s+you\s+(?:soon|then|later|next\s+year)\b/gi;
 const GOOD_YEAR_RE = /(?:^|[,.!\s]+)(?:and\s+)?(?:(?:i|we)\s+)?hope\s+you\s+(?:all\s+)?have\s+an?\s+(?:great|good|wonderful|fantastic|happy|healthy|blessed)\s+(?:new\s+year|20\d\d)(?=\s*(?:[,.!]|$))/gi;
 
+// "Thank you for stopping by": thanks for a visit that is over. "Any sign of a bug we will call you": they will write if it
+// comes back (owner 2027-01-01). The whole clause must be one of these.
+const THANKS_FOR_COMING_RE = /\b(thanks|thank\s+you)(?:\s+(?:so|very)\s+much)?\s+for\s+(?:stopping|coming|dropping)\s+(?:by|out|over)(?:\s+(?:today|again))?(?=\s*(?:[,.!]|$))/gi;
+const GREETED_THANKS_RE = /^(?:hey|hi|hello|(?:good\s+)?(?:morning|afternoon|evening))[,.!\s]+(?=(?:thanks|thank\s+you)\b)/i;
+const WILL_WRITE_RE = new RegExp(`(?:^|(?<=[.!,])\\s*)(?:and\\s+)?(?:(?:if|when)\\s+(?:i|we)\\s+(?:see|notice|spot)\\s+${SIGHTING}|(?:at\\s+)?any\\s+signs?\\s+of\\s+(?:an?\\s+)?${PEST_WORDS})\\s*,?\\s+(?:i|we)(?:'ll|\\s+will)\\s+(?:call|text|contact)\\s+you(?:\\s+(?:right\\s+away|again|expeditiously|immediately))?(?=\\s*(?:[,.!]|$))`, 'gi');
+// "No, it's all good" to an apology that asks nothing else. After any other text a "no" may turn a visit down.
+const APOLOGY_RE = /\b(?:sorry|apolog(?:y|ies|i[sz]e))\b/i;
+const HOW_CAN_I_HELP_RE = /\b(?:please\s+)?let (?:us|me) know how (?:i|we) can (?:help|accommodate|make (?:it|this) right)(?: you)?(?: in the future| next time| going forward)?(?=\s*(?:[.!\n]|$))/gi;
+const NO_HARM_RE = /^(?:no|nah|oh no)?[,.!\s]*(?:it'?s|that'?s|we'?re|i'?m)?\s*(?:all\s+good|no\s+(?:problem|worries))[.!\s]*$/i;
+
 const straight = (body) => String(body ?? '').replace(/[\u2018\u2019]/g, "'").trim();
 
 // The same words as the courtesy grammar knows them; anything else in the text still has to pass it.
-const plainer = (body) => straight(body).replace(/[\u2600\u{1F31E}]\ufe0f?/gu, ' ')
+const plainer = (body) => straight(body).replace(/[\u2600\u{1F31E}\u{1F388}]\ufe0f?/gu, ' ').replace(GREETED_THANKS_RE, '').replace(/\s+and\s+(?=(?:a\s+)?(?:happy|merry)\b)/gi, ', ')
   .replace(THANKED_BY_NAME_RE, (all, thanks, name) => (KNOWN_ADDRESSEES.has(name.toLowerCase()) ? thanks : all))
+  
+  .replace(THANKS_FOR_COMING_RE, 'thanks').replace(WILL_WRITE_RE, 'thanks')
   .replace(SEE_YOU_RE, 'thanks').replace(TALK_LATER_RE, 'thanks').replace(GOOD_YEAR_RE, (wish, at) => (at ? '' : 'thanks')).replace(FESTIVE_WISH_RE, 'thanks').replace(/\bso+\s+much\b/gi, 'so much').replace(/\b(i|we)\s+really\s+appreciate\b/gi, '$1 appreciate')
   .replace(/\s+/g, ' ').trim();
 
 function closesThread(body, { awaitingAnswer = true } = {}) {
   if (isCourtesyOnly(body, { awaitingAnswer })) return true;
   // "See you then" may be the yes to a time we asked about.
-  if (awaitingAnswer || straight(body).length > MAX_CHARS) return false;
-  return isCourtesyOnly(plainer(body), { awaitingAnswer });
+  const plain = plainer(body);
+  if (awaitingAnswer || plain.length > MAX_CHARS) return false;
+  return isCourtesyOnly(plain, { awaitingAnswer });
 }
+
+const acceptsApology = (body, prior) => NO_HARM_RE.test(straight(body)) && APOLOGY_RE.test(prior) && !asksForAnswer(String(prior).replace(HOW_CAN_I_HELP_RE, ' '));
 
 const asksForAnswer = (body) => outboundAsksForReply(String(body || '').replace(OPTIONAL_OFFER_RE, ' ').replace(IF_IT_HAPPENS_RE, ' '));
 
@@ -76,7 +91,8 @@ const doneByThem = (row, next) => Boolean(next) && isSelfDone(next.message_body)
 function leavesNothingToAnswer(row) {
   if (hasPicture(row)) return false;
   if (isSelfDone(row.message_body)) return true;
-  return row.prior_outbound_body != null && closesThread(row.message_body, { awaitingAnswer: asksForAnswer(row.prior_outbound_body) });
+  if (row.prior_outbound_body == null) return false;
+  return closesThread(row.message_body, { awaitingAnswer: asksForAnswer(row.prior_outbound_body) }) || acceptsApology(row.message_body, row.prior_outbound_body);
 }
 
 // Whose conversations still wait, for the alert closer. `pending` holds each line's newest text; when that one closes the

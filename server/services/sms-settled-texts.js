@@ -46,6 +46,18 @@ function textsTogether(rows, at) {
   return together.filter((row) => row === rows[at] || hasWords(row));
 }
 
+/** The turn that ends with the text at `at`, read as one message, or null when the customer wrote again after it. */
+function settledTurn(rows, at) {
+  if (at < 0 || rows.slice(at + 1).some((row) => row.direction === 'inbound' && hasWords(row))) return null;
+  const { mediaCountFromMetadata } = require('./sms-gratitude-context');
+  const together = textsTogether(rows, at);
+  return {
+    body: together.map((row) => String(row.message_body).trim()).join(' '),
+    joinedIds: together.slice(0, -1).map((row) => row.id),
+    hasMedia: together.some((row) => mediaCountFromMetadata(row.metadata) !== 0), // unreadable counts as a photo
+  };
+}
+
 /** What the customer said once they stopped, or null when a newer text or a person's reply has taken over. */
 async function settledText({ from, smsLogId }) {
   const phone = last10(from);
@@ -53,17 +65,10 @@ async function settledText({ from, smsLogId }) {
     .where((q) => q.whereRaw(samePhone('from_phone'), [phone]).orWhereRaw(samePhone('to_phone'), [phone]))
     .whereRaw('created_at >= (SELECT created_at FROM sms_log WHERE id = ?) - (? * interval \'1 millisecond\')', [smsLogId, LOOKBACK_MS])
     .orderBy('created_at').orderBy('id').select('id', 'direction', 'message_body', 'metadata', 'created_at');
-  const at = rows.findIndex((row) => row.id === smsLogId);
-  if (at < 0 || rows.slice(at + 1).some((row) => row.direction === 'inbound' && hasWords(row))) return null;
-  const { mediaCountFromMetadata } = require('./sms-gratitude-context');
+  const turn = settledTurn(rows, rows.findIndex((row) => row.id === smsLogId));
+  if (!turn) return null;
   const answer = await require('./sms-suggest-mode').threadHasLiveAnswer(db, { threadLast10: phone, inboundSmsLogId: smsLogId });
-  if (answer && answer !== 'newer_inbound') return null; // a newer inbound here can only be a reaction or a photo
-  const together = textsTogether(rows, at);
-  return {
-    body: together.map((row) => String(row.message_body).trim()).join(' '),
-    joinedIds: together.slice(0, -1).map((row) => row.id),
-    hasMedia: together.some((row) => mediaCountFromMetadata(row.metadata) !== 0), // unreadable counts as a photo
-  };
+  return answer && answer !== 'newer_inbound' ? null : turn; // a newer inbound here can only be a reaction or a photo
 }
 
 /** The webhook's way in to the suggested reply. An unknown sender's template costs nothing and does not wait. */
@@ -98,4 +103,4 @@ async function practiceWhenSettled({ customer, from, body, smsLogId, hasMedia })
   });
 }
 
-module.exports = { suggestWhenSettled, practiceWhenSettled, QUIET_MS };
+module.exports = { suggestWhenSettled, practiceWhenSettled, settledTurn, QUIET_MS };

@@ -68,6 +68,10 @@ they agree on one person. The promise chaser, a text to a website line and a voi
 2026-11-04, "it should be the name of the person rather than just the number, if possible, if we have it on file"). Where an
 alert is about a visit or an invoice, the link opens that visit or invoice, not a list page.
 
+**An alert says who in its own words** (owner 2027-01-01): the customer's name, else the caller's last four digits. Use `admin-alert-names.js`
+(`lookupCustomerName`, `nameOnFileForPhone`, `fitAction`); a number two people share names neither.
+Pass a name through `safeName` first: the rule refuses "J. Fixture" as two sentences, and a refused alert is never written.
+
 **The bell names the customer** (admin logins only). Many rows still never name the customer (an older raw emitter, an ops check):
 - The bell list serves the customer a row is about (`customer: { id, name }`), read by
   `server/services/admin-alert-customer.js` from the record behind it: a customer id (subject, top level,
@@ -192,9 +196,15 @@ Kinds today:
   the app, once the staff session is verified; the address loses the param first). The answer waits outside
   the bell for whichever bell is on screen when it lands, so a bell the layout or a route change mounts again
   still shows it. A row that changed since the push answers 409 and the bell shows its list. Alerts raised through `raiseAdminAlert` ring the bell only and send no push.
+- A lasting request in a text or an email saves itself and rings nothing (`server/services/message-note-save.js`; owner
+  2027-01-01): special instructions, access, pet and parking notes get the customer's words as a new `[text <date>]` or
+  `[email <date>]` line, also when it is unclear whether it lasts. It saves only from the customer's main phone (an email:
+  an address on exactly one customer), for a customer with one home, and never with one-visit words. What it holds back
+  rings the bell below.
 - `text_note` (`server/services/sms-text-note-buttons.js`; owner 2026-11-02
   "C"): **Save to profile** and **One visit only** on the SMS reader's review bell ("Comms — check
-  <name>'s text note", `sms-property-instructions:<sms>`). Both are stored at raise; `visibleItems`
+  <name>'s text note", `sms-property-instructions:<sms>`) and the email reader's ("email note",
+  `email-property-instructions:<email>`). Both are stored at raise; `visibleItems`
   serves Save only while it would write something. Save re-reads the held-back facts of the bell's
   source text (`bellExceptions`, the set the bell rang for) and writes each through the SMS lane's
   shared compare-and-set writer (`data-hygiene/property-preferences.js`) under the
@@ -416,13 +426,13 @@ customer's message by this rule.
    A waiting finish text bell (`doneWhen: 'finish_text_sent'`, area Comms, `stop-text-hold.js`, `GATE_HOLD_STOP_TEXT`) rings once per
    customer and day, `stop-text-waiting:<customer id>:<day>`: at 7 AM when a job at the stop was left open, so the text about the
    finished ones is still waiting, or after three failed tries. It opens the visit, where the Same-day jobs box has Send, and closes once the text is out.
-   A staff action also answers a text: a visit a person booked in the admin, or a payment a person recorded,
+   A staff action also answers a text: a visit a person booked in the admin or moved to another day, or a payment a person recorded,
    for the text's customer (by customer id) within 24 hours after the text. The Messages
    reader counts the text as answered too, so the Unanswered filter and the evening digest agree.
-   A text-note bell (the SMS reader's "Comms — check <name>'s text note", `doneWhen: 'text_note_checked'`)
-   closes by itself (owner 2026-11-02), once both hold after the
-   bell: a person answered that customer (a text that reached them, a call a person made or took, or a
-   person's email) and a visit of that customer was completed, on any day. Either alone leaves it open.
+   A note bell (the text reader's "Comms — check <name>'s text note" and its email twin, `doneWhen: 'text_note_checked'`)
+   never closes by itself (owner 2027-01-01, which replaces his 2026-11-02 rule): an answer and a finished visit do not
+   save the note. It stays until somebody saves it, taps One visit only or marks it done. The 3-day and 30-day sweeps skip it
+   (`KEEP_UNTIL_SETTLED_DEDUPE_PREFIXES`).
    The estimator's call bells (category `lead`, `estimator_engine`, a `callSid`: "Quote promised on call",
    "AI estimate draft needs review", the commercial scaffold) close by themselves, with no gate (owner
    2026-11-09), once a quote was handed off to the call's customer or lead (`handedOffWithin`, never
@@ -551,10 +561,11 @@ customer's message by this rule.
 | `estimate-declined:` | the decline (at once) | accepted, sent again or archived |
 | `estimate-expiring:` | the day before it expires | accepted, declined, expired, archived or given more time |
 | `estimate-unsent:` | a draft waits 24 hours | sent, or closed any other way |
-| `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out, a visit is booked, the lead closes |
+| `needs-estimate:` | a caller waits 2 days with no estimate or visit | an estimate goes out (to the lead, or to its customer after they asked), a visit is booked, the lead closes |
 | `invoice-overdue:` | more than 30 days past due, billed to the customer | paid, voided, written off or archived |
 | `invoice-unsent:` | a scheduled invoice failed five times, or its send stopped partway and nobody knows if it arrived | sent, scheduled again, voided or archived |
 | `promo-charge-blocked:` | a saved card was not charged by a grouped-visit closeout, the balance sweep or the failed-card retry, because the bill's promo code could not be applied (at once; `promo-charge-bell.js`) | the code is applied or cancelled, or the bill is paid or closed |
+| `unbilled-completion:` | a visit was completed with nothing billed and nothing covering it (at once; `unbilled-visit-bell.js`) | it has a bill that was sent, it is on the customer's annual prepay, or the office settled it in Billing Recovery |
 | `visit-overdue:` | the visit's day passed and it is still open; one per stop (customer, day, address), however many services | completed, cancelled or moved |
 | `stock-low:` | at its low mark, or short for the booked visits; with two trucks in use, also each truck that is low | restocked |
 | `truck-restock:` | with two trucks in use, stock came in that names no technician | a truck is picked under Movement History, or the restock is undone |

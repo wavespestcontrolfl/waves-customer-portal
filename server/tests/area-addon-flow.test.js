@@ -356,7 +356,7 @@ describe('customer copy for each add-on', () => {
       expect(resolved.assurance).toBeNull();
       expect(resolved.terms).toBe('One application. Pay on service day. No recurring schedule, no tier discount.');
       const tier = AREA_ADDONS.items[key].tiers;
-      if (tier) expect(resolved.includes[0]).toContain(`up to ${tier[0].toLocaleString('en-US')} sq ft`);
+      if (tier) expect(resolved.includes.join(' ')).toContain(`up to ${tier[0].toLocaleString('en-US')} sq ft`);
     }
     const sameVisit = copy.resolveOneTimeServiceCopy({ ...rows.find((r) => r.addOnKey === 'web_sweep'), visitContext: 'sameTripAddOn' });
     expect(sameVisit.includes).toContain('Priced for the same visit as your other booked service');
@@ -432,6 +432,7 @@ describe('booking: the accept stamps each add-on\'s own catalog service and the 
   test('each add-on resolves to its own catalog row by the exact key, never by containment or name', async () => {
     const { db, knex } = catalogConn();
     await migration.up(knex);
+    db.services.find((r) => r.service_key === 'area_addon_bed_pre_emergent').name = require('../models/migrations/20270101130000_bed_weeds_stonewall').SERVICE.name;
     const lookups = [];
     const conn = () => ({
       where: (w) => ({ limit: () => ({ select: () => Promise.resolve((lookups.push(w), db.services.filter((r) => r.service_key === w.service_key))) }) }),
@@ -521,7 +522,7 @@ describe('invoice tax: residential is not taxed, commercial is, for every add-on
 
   // Lawn and landscape work is never taxed, even for a commercial account (FL Rule 12A-1.009(6); TaxCalculator.isGroundsTreatment).
   const GROUNDS_ADDONS = new Set([
-    'Bed Pre-Emergent Weed Control', 'Fire Ant Yard Treatment', 'Lawn Insect Spot Treatment',
+    'One-Time Bed Weed Control', 'Fire Ant Yard Treatment', 'Lawn Insect Spot Treatment',
     'Shell, Rock & Paver Weed Control', 'Yearly Lawn Insect Preventive',
   ]);
 
@@ -586,7 +587,7 @@ describe('the admin save replays the estimator request and the stored engine inp
     const cases = [
       [[{ key: 'web_sweep' }], [['web_sweep', 89]]],
       [[{ key: 'fire_ant_yard', areaSqFt: 3000 }], [['fire_ant_yard', 99]]],
-      [[{ key: 'web_sweep' }, { key: 'bed_pre_emergent', areaSqFt: 1000 }], [['web_sweep', 89], ['bed_pre_emergent', 49]]],
+      [[{ key: 'web_sweep' }, { key: 'bed_pre_emergent', areaSqFt: 1000 }], [['web_sweep', 89], ['bed_pre_emergent', 99]]],
     ];
     for (const [areaAddOns, expected] of cases) {
       const options = { grassType: 'st_augustine', areaAddOns };

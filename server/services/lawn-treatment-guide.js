@@ -10,14 +10,14 @@
  *                 for take-all (mapped areas) the card is the check only, until a trouble area is on file
  *   chinch        insect damage moderate or severe, April through September; one look at the
  *                 sunny edge of the damage, not a count (owner 2026-10-08); Arena 50 WDG,
- *                 Tetrino when Arena is at its yearly cap (also a standing sheet entry
+ *                 Dylox 420 SL when Arena is at its yearly cap (also a standing sheet entry
  *                 every month, so a find in any month is treated)
  *   caterpillars  insect damage moderate or severe AND the month's add-ons hold the caterpillar row
  *   dry spots     drought stress minor or worse AND the month's add-ons hold the wetting agent row
  *
  * Products are found by what the v13 program's staged rows say about them (their role and their
  * gates.trigger), never by a name typed here. A product at its yearly cap or otherwise blocked is
- * never suggested; the chinch order is the program's own: Arena, then Tetrino (owner 2026-12-29).
+ * never suggested; the chinch order is the program's own: Arena, then Dylox 420 SL (owner 2027-01-01).
  *
  * Reads only. The cards ride the tech sheet's treatment-guide route; the completion freezes which
  * cards showed and what the technician did (treatmentGuideFreeze). No customer or public payload.
@@ -25,7 +25,6 @@
 const logger = require('./logger');
 const { worstSeverity } = require('./lawn-photo-merge');
 const { chinchCardCheck, chinchRecheckClause } = require('../config/lawn-chinch-count');
-const { TETRINO_BACKUP_TRIGGER, TETRINO_MAY_TRIGGER } = require('../config/lawn-v13-chinch-rate');
 const { isLimitedProduct } = require('./waveguard-approval-engine');
 const { weedLabels } = require('../../shared/lawn-named-weeds.cjs');
 
@@ -37,14 +36,15 @@ const CHINCH_LAST_MONTH = 9;
 
 // What the v13 staged rows call each add-on (migration 20261005120000): the fungicides carry the
 // role, the others the gates.trigger. The chinch order is the program's own text: Arena, then
-// Tetrino.
+// Dylox 420 SL (owner 2027-01-01).
 const FUNGICIDE_ROLE = 'fungicide_spot';
 const CATERPILLAR_TRIGGER = 'caterpillars';
 const DRY_SPOT_TRIGGER = 'dry_spots';
-// One entry per rung, in order. May's Tetrino row is also for grubs, so it has its own trigger.
+const CHINCH_ONLY_TRIGGER = 'chinch_20_to_25_per_sqft';
+// One entry per rung, in order. Both products are for grubs too, so a row of either is chinch only when the technician says so.
 const CHINCH_RUNGS = Object.freeze([
-  Object.freeze(['chinch_20_to_25_per_sqft']),
-  Object.freeze([TETRINO_BACKUP_TRIGGER, TETRINO_MAY_TRIGGER]),
+  Object.freeze(['chinch_first_product_or_grubs', CHINCH_ONLY_TRIGGER]),
+  Object.freeze(['chinch_second_product_or_large_grubs']),
 ]);
 const CHINCH_NYMPH_RUNG = Object.freeze(['chinch_nymph_hot_spot']);
 const CHINCH_TRIGGERS = Object.freeze([...CHINCH_RUNGS.flat(), ...CHINCH_NYMPH_RUNG]);
@@ -374,7 +374,7 @@ function weedOffer(weedMix, items) {
 // ── chinch bugs ─────────────────────────────────────────────────────────────
 
 /**
- * The chinch bug product for this lawn, in the program's own order (Arena, then Tetrino), read
+ * The chinch bug product for this lawn, in the program's own order (Arena, then Dylox 420 SL), read
  * from the v13 program's staged rows of the visit's protocol (any window: both are staged from April
  * to October, and a find in any month is treated). The same cap reader the weed
  * mix uses decides: a product at its yearly count cap hands the tap to the next one; any other limit
@@ -453,8 +453,8 @@ async function resolveChinch(opts) {
 
 /**
  * The chinch rungs that are chinch-only in this program, by the staged rows' triggers (never the name): the ladder's first rung, when
- * every row the protocol stages for that product carries a first-rung trigger. A later rung (Tetrino) is also the grub
- * product, so a row of it is chinch only when the technician says so (the chinch entry or card, or the place's own decision).
+ * every row the protocol stages for that product carries the chinch-only trigger. Arena and Dylox 420 SL are also the grub
+ * products (owner 2027-01-01), so a row of one is chinch only when the technician says so (the chinch entry or card, or the place's own decision).
  */
 async function chinchOnlyIdsOf({ products, structured, knex }) {
   const first = products.filter((product) => product.rung === 0);
@@ -465,7 +465,7 @@ async function chinchOnlyIdsOf({ products, structured, knex }) {
     .where('w.lawn_protocol_id', structured.id)
     .whereRaw('lpp.product_id::text = ANY(?)', [first.map((product) => product.productId)])
     .select('lpp.product_id', 'lpp.gates');
-  const only = (id) => staged.filter((row) => idOf(row.product_id) === id).every((row) => CHINCH_RUNGS[0].includes((parseJson(row.gates) || {}).trigger));
+  const only = (id) => staged.filter((row) => idOf(row.product_id) === id).every((row) => (parseJson(row.gates) || {}).trigger === CHINCH_ONLY_TRIGGER);
   return first.map((product) => product.productId).filter(only);
 }
 
@@ -656,7 +656,7 @@ function chinchCard({ s, month, offers }) {
     items: [item],
     actionLabel: 'Found at the edge. Add it',
     dismissLabel: 'Nothing found',
-    // GATE_LAWN_TROUBLE_AREAS: the product each place takes (Arena where it is open, Tetrino where it is capped).
+    // GATE_LAWN_TROUBLE_AREAS: the product each place takes (Arena where it is open, Dylox 420 SL where it is capped).
     ...(offers.chinch.byPlace ? { byPlace: chinchCardPlaces(offers.chinch.byPlace) } : {}),
   });
 }

@@ -11,11 +11,13 @@ const logger = require('../logger');
 const { runExclusive } = require('../../utils/cron-lock');
 const { isDeployedProduction } = require('../../utils/railway-deployment');
 const { syncAssociations } = require('./association-sync');
-const { SYNC_JOB, lastRead } = require('./association-list');
+const { lastRead } = require('./association-list');
 
 const STALE_MS = 8 * 24 * 60 * 60 * 1000;
 
-const run = () => runExclusive(SYNC_JOB, () => syncAssociations())
+// The name is written out here because registered-cron-jobs.js reads it from this file: a job it cannot find counts as
+// retired, and its failures ring nobody.
+const run = () => runExclusive('association-prospect-sync', () => syncAssociations())
   .catch((err) => logger.error(`[association-sync] failed: ${err.message}`));
 
 // Only the live portal: a preview or a laptop does not read the counties each time it starts.

@@ -543,7 +543,7 @@ describe('a record the completion takes only beside the work (review of record o
 
 describe('an area add-on visit', () => {
   const key = 'area_addon_bed_pre_emergent';
-  const visit = { ...VISIT, serviceType: 'Bed Pre-Emergent Weed Control', serviceKey: key };
+  const visit = { ...VISIT, serviceType: 'One-Time Bed Weed Control', serviceKey: key };
   const own = { key, governed: { ratePer1000: 3.45, rateUnit: 'lb', productId: 'snap', productName: 'Snapshot 2.5TG', withheld: null } };
   const read = { available: true, status: 'read', lane: key, areas: [{ area: 'Front landscape', quote: 'front beds' }], findings: [], actions: [], unclearGroups: [] };
   const open = (request, areaAddOnOwn = own) => openSheet(request, { ...SERVICE, serviceType: visit.serviceType, laneKey: key, areaAddOnOwn });

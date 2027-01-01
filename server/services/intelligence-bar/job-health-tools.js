@@ -17,7 +17,7 @@
 
 const db = require('../../models/db');
 const logger = require('../logger');
-const { isRegisteredCronJob } = require('../../utils/registered-cron-jobs');
+const { isRegisteredCronJob, warmRegisteredCronJobs } = require('../../utils/registered-cron-jobs');
 
 // A job still marked running whose start is older than this has almost
 // certainly died mid-run (deploy restart, crash) — the recorder never got
@@ -66,6 +66,7 @@ function classify(row, now) {
 
 async function getScheduledJobHealth({ includeRetired = false, isRegistered = isRegisteredCronJob } = {}) {
   const rows = await db('job_health').orderBy('job_name');
+  if (isRegistered === isRegisteredCronJob) await warmRegisteredCronJobs();
   const now = Date.now();
   const activeRows = includeRetired ? rows : rows.filter((row) => isRegistered(row.job_name));
   const retiredExcluded = rows.length - activeRows.length;

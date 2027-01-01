@@ -39,7 +39,7 @@ describe('recipe text', () => {
   test.each(TRACKS)('%s: Acelepryn carries the label wait of 24 hours for watering (irrigation) or mowing, on every line', (grass) => {
     const track = v13[grass];
     const wait = 'delay watering (irrigation) or mowing for 24 hours after application';
-    expect(track.notes.find((line) => line.startsWith('Caterpillars:'))).toContain(wait);
+    expect(track.notes.find((line) => line.startsWith('Caterpillars:'))).toMatch(/delay watering \(irrigation\) or mowing for 24 hours after application/i);
     const acelepryn = track.visits.flatMap((v) => lines(v.secondary)).filter((line) => line.startsWith('Acelepryn'));
     // Five lines (July through November), all the caterpillar use: Acelepryn is not a mole cricket product (owner 2026-10-23; October and
     // November added by owner 2026-11-01).

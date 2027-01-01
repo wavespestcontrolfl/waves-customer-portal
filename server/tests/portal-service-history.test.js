@@ -82,7 +82,8 @@ test.each(['internal_only', 'disabled'])('a project URL stays suppressed when po
 
 test('a legacy NULL-status record counts as completed in the list, the total and the sibling pick', () => {
   const source = require('fs').readFileSync(require('path').join(__dirname, '../services/portal-service-history.js'), 'utf8');
-  expect(source).toMatch(/COMPLETED_RECORD = "COALESCE\(service_records\.status, 'completed'\) = 'completed'"/);
+  expect(require('../services/customer-visit-history').COMPLETED_RECORD_SQL).toBe("COALESCE(service_records.status, 'completed') = 'completed'");
+  expect(source.match(/whereRaw\(COMPLETED_RECORD\)/g)).toHaveLength(2);
   expect(source).toMatch(/AND COALESCE\(sib\.status, 'completed'\) = 'completed'/);
 });
 
