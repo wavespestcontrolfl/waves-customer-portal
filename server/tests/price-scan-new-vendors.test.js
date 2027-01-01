@@ -295,9 +295,9 @@ describe('collectSnapshot variant sources (Magento config, then DOM rows)', () =
   test('Magento jsonConfig: size from the option label or optionPrices.size, stock from the salable map', () => {
     const snap = snapshotOf(magentoHtml(), cfg);
     expect(snap.variants).toEqual([
-      { size: '1 Gallon', price: 44.5, availabilityRaw: 'InStock' },
-      { size: '1 Pint', price: 30, availabilityRaw: null },
-    ]); // child 13 has a blank label -> skipped
+      { size: '1 Gallon', price: 44.5, availabilityRaw: 'InStock', of: 3 },
+      { size: '1 Pint', price: 30, availabilityRaw: null, of: 3 },
+    ]); // child 13 has a blank label -> skipped, but still counted in `of`
   });
 
   test('a Magento variant that is not salable is OutOfStock', () => {

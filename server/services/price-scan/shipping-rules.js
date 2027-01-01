@@ -24,7 +24,10 @@
 // amount is a configurable guess and the result stays LABELLED as an estimate end to end
 // (compare, email, bell) so the owner knows it is not a quote.
 //
-// FIRM ONLY ON TWO PATHS, nothing else (no page-copy or markup detection of "free shipping"):
+// A candidate whose page states its delivery cost in its own price data brings it along (adapters/solutions.js); the rules here
+// are for every other one.
+//
+// FIRM ONLY ON TWO PATHS here (no page-copy or markup detection of "free shipping"):
 //   1. a vendor that ships free on everything (rule type 'free');
 //   2. Gemplers' published free-over threshold, or an exact band of its published weight table
 //      with a real listing weight and no special-freight tag.
@@ -104,6 +107,7 @@ const RULES = [
   // read from the page: plain estimate, with a note to recheck the promo by hand.
   { id: 'seedbarn', type: 'estimated', hosts: ['seedbarn.com'], names: [/seed\s*barn/i], note: 'time-limited promo, recheck' },
   { id: 'gemplers', type: 'free_over', hosts: ['gemplers.com'], names: [/gemplers/i], threshold: GEMPLERS_FREE_OVER_USD },
+  // The daily check reads its shipping from the page; this guess is for a price without it, such as a saved one.
   { id: 'solutions', type: 'estimated', hosts: ['solutionsstores.com'], names: [/solutions\s*(pest|stores)/i] },
   { id: 'golfcourselawn', type: 'estimated', hosts: ['golfcourselawn.store'], names: [/golf\s*course\s*lawn/i] },
   { id: 'gciturfacademy', type: 'estimated', hosts: ['gciturfacademy.com'], names: [/gci\s*turf/i] },

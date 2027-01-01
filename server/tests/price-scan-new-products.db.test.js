@@ -31,7 +31,7 @@ describeDb('cheaper products we do not carry', () => {
     for (const table of TABLES) await knex.raw('CREATE TABLE ??.?? (LIKE public.?? INCLUDING ALL)', [schema, table, table]);
     for (const migration of migrations) await migration.up(knex);
     await knex('approved_product_generics').del();
-    await knex('vendors').insert({ name: 'Google Shopping' });
+    await knex('vendors').insert([{ name: 'Google Shopping' }, { name: 'Known Store', website: 'https://www.knownstore.com' }]);
     await knex('products_catalog').insert({ id: brand, name: 'Zorvex SC', category: 'insecticide', epa_reg_number: '1234-56', container_size: '32 fl oz', unit_size_oz: 32, active: true });
     epa = [record('1234-56', 'ZORVEX SC'), record('2222-1', 'QUILLMARK SC'), record('2222-2', 'BRINDLE SC', { active_ingredients: [{ pc_code: '111111', active_ing: 'Zorvexin', active_ing_percent: 25 }] })];
     read = jest.fn(async (url) => {
@@ -108,11 +108,16 @@ describeDb('cheaper products we do not carry', () => {
   test('a cheaper price is named with what was checked, and writes no price of ours', async () => {
     const products = await knex('products_catalog').select('*');
     expect(await shop(await lookUp(), 40, DAY1, { delivery_info: { delivery_price: { current: 8 } } })).toMatchObject({ read: 1, kept: 1 });
-    expect(await finds(DAY1)).toMatchObject([{ product: 'Zorvex SC', found: 'QUILLMARK SC', registration: '2222-1', lessPct: 0.25, same: 'Zorvexin 9.1%', pests: [1, 1], places: [1, 1], foundPrice: { delivered: 48, store: 'Store A on Google Shopping', estimated: false } }]);
+    expect(await finds(DAY1)).toMatchObject([{ product: 'Zorvex SC', found: 'QUILLMARK SC', registration: '2222-1', lessPct: 0.25, same: 'Zorvexin 9.1%', pests: [1, 1], places: [1, 1], foundPrice: { delivered: 48, store: 'Store A on Google Shopping', estimated: false, checkSeller: true } }]);
     expect(await knex('price_snapshots').select('*')).toEqual([]);
     expect(await knex('products_catalog').select('*')).toEqual(products);
     expect(await knex('approved_product_generics').select('*')).toEqual([]);
     expect(await finds(later(15))).toEqual([]); // the price is old
+  });
+
+  test('a seller on our vendor list needs no check', async () => {
+    await shop(await lookUp(), 40, DAY1, { seller: 'KnownStore.com', delivery_info: { delivery_price: { current: 0 } } });
+    expect(await finds(DAY1)).toMatchObject([{ foundPrice: { store: 'KnownStore.com on Google Shopping', checkSeller: false } }]);
   });
 
   test('not named when delivery makes it dearer, or when we have no price of ours', async () => {
