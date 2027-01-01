@@ -104,11 +104,18 @@ function visitsOn(invoice, visitByRecord) {
   return new Set(ids.filter(Boolean));
 }
 
-/** The visits that billed money, are on no bill by name and share the first bill of their estimate, by that bill (estimate-first-application-invoice.js decides). */
+/**
+ * The visits that billed money and share the first bill of their estimate without being named on it, by that bill (estimate-first-application-invoice.js
+ * decides). One that is named on a bill of its own shares the first bill only when it is stamped with it: a match by date could be that own bill's.
+ */
 function onFirstBill(counted, named, loaded) {
-  const alone = counted.filter((visit) => !named.has(visit.id) && !visit.annual_prepay_term_id && cents(visit.billed) > 0);
-  const first = findFirstApplicationInvoicesForVisits(alone, loaded);
-  return Map.groupBy(alone.filter(({ id }) => first.get(id)?.invoice), ({ id }) => first.get(id).invoice.id);
+  const anywhere = new Set([...named.values()].flatMap((ids) => [...ids]));
+  const first = findFirstApplicationInvoicesForVisits(counted.filter((visit) => !visit.annual_prepay_term_id && cents(visit.billed) > 0), loaded);
+  const shares = counted.filter(({ id, first_application_invoice_id: stamp }) => {
+    const bill = first.get(id)?.invoice;
+    return bill && !named.get(bill.id)?.has(id) && (!anywhere.has(id) || bill.id === stamp);
+  });
+  return Map.groupBy(shares, ({ id }) => first.get(id).invoice.id);
 }
 
 /** Each bill with the visits that share its fee. `whole` is what a paid year is divided by: every visit it was sold with. */
@@ -147,7 +154,7 @@ async function feesByVisit(db, rows) {
   const visitByRecord = new Map((await db('service_records').whereIn('customer_id', customerIds).whereNotNull('scheduled_service_id').select('id', 'scheduled_service_id')).map((row) => [row.id, row.scheduled_service_id]));
   const counted = visits.filter((visit) => !PREPAY_UNCOUNTED_VISIT_STATUSES.includes(visit.status));
   const named = new Map(invoices.map((invoice) => [invoice.id, visitsOn(invoice, visitByRecord)]));
-  const firstBilled = onFirstBill(counted, new Set([...named.values()].flatMap((ids) => [...ids])), { visits, invoices: loaded });
+  const firstBilled = onFirstBill(counted, named, { visits, invoices: loaded });
   const fees = feesByInvoice(invoices, await chargesOf(db, customerIds, invoices, onStatement));
   const byVisit = new Map();
   for (const { invoice, whole, parts } of sharesOf(invoices, { counted, terms, named, firstBilled })) {

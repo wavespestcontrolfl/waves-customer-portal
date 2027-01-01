@@ -21,6 +21,8 @@ const migration = require('../models/migrations/20261010110000_area_addon_pricin
 const arenaMove = require('../models/migrations/20261120201500_arena_spot_material_per_1000');
 const arenaOnce = require('../models/migrations/20261226110000_arena_once_a_year');
 const fireAntTiers = require('../models/migrations/20261130030000_fire_ant_area_addon_tiers_20k');
+// The prices here were worked out with 20 minutes of driving. price-drive-time-12.test.js has the prices at today's 12.
+require('../services/pricing-engine/constants').GLOBAL.DRIVE_TIME = 20;
 
 const HOME = { homeSqFt: 2000, lotSqFt: 7500 };
 const LABEL_BOUND = ['maxPerYear', 'minDaysApart', 'requiresGrassTrack', 'limitProduct', 'serviceKey', 'name', 'category', 'areaLabel'];

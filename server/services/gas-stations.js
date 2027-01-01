@@ -18,8 +18,7 @@ const MONTH_LIMIT = 900;
 const SHOWN = 3;
 const TIMEOUT_MS = 6000;
 const MAX_LINE_STOPS = 10; // more is a dearer Google price
-// What a station costs the day: what the tank needs (the Transit holds 25 gallons, owner 2027-01-01), and a minute of a technician and a truck.
-const TANK_GALLONS = 25;
+// What a station costs the day: what the tank needs, and a minute of a technician and a truck.
 const DOLLARS_PER_MINUTE = 0.5;
 const OLD_PRICE_MS = 7 * 24 * 60 * 60 * 1000;
 
@@ -70,7 +69,7 @@ function regularPrice(place, now) {
   return price > 0 && now.getTime() - pricedAt < OLD_PRICE_MS ? { price, pricedAt: new Date(pricedAt).toISOString() } : null;
 }
 
-const gallonsToFill = (percent) => Math.round(TANK_GALLONS * (1 - percent / 100));
+const gallonsToFill = (tankGallons, percent) => Math.round(tankGallons * (1 - percent / 100));
 const costOf = (station, gallons) => station.price * gallons + station.addedMin * DOLLARS_PER_MINUTE;
 
 // Open, and inside the service area: truck-stops.js adds no other.
@@ -88,11 +87,12 @@ function rankStations(places, day, { now, gallons }) {
   return (priced.length ? priced.sort((a, b) => costOf(a, gallons) - costOf(b, gallons)) : fits.sort((a, b) => a.addedMin - b.addedMin)).slice(0, SHOWN);
 }
 
-/** `percent`: what is left in the tank. With no reading there is no fill to price, so Google is not asked. */
-async function findStations(day, { percent, now = new Date(), conn = db } = {}) {
+/** `percent`: what is left in the tank. With no reading, or no tank size on the truck's record, there is no fill to price, so Google is not asked. */
+async function findStations(day, { percent, tankGallons, now = new Date(), conn = db } = {}) {
   if (!available()) throw stopError('Gas prices are off.', 404);
   if (!(percent > 0)) throw stopError('The gas level did not load. Try again.', 502);
-  const gallons = gallonsToFill(percent);
+  if (!(tankGallons > 0)) throw stopError('The gas tank size is not on this truck\'s record.', 409);
+  const gallons = gallonsToFill(tankGallons, percent);
   await takeLookup(conn, now);
   try {
     return { gallons, stations: rankStations(await stationsAlong(await routeLine(day)), day, { now, gallons }) };
@@ -102,4 +102,4 @@ async function findStations(day, { percent, now = new Date(), conn = db } = {}) 
   }
 }
 
-module.exports = { MONTH_LIMIT, TANK_GALLONS, ask, available, findStations, mapsKey, waypoint, _test: { rankStations, regularPrice } };
+module.exports = { MONTH_LIMIT, ask, available, findStations, mapsKey, waypoint, _test: { rankStations, regularPrice } };
