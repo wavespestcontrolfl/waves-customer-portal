@@ -48,7 +48,8 @@ function buildSlotUrl(slot, customerId, propertyId = null, address = null) {
   if (propertyId) p.set('propertyId', propertyId);
   if (slot.date) p.set('date', slot.date);
   if (slot.window_start) p.set('windowStart', slot.window_start);
-  if (slot.technician_id) p.set('techId', slot.technician_id);
+  // With no customer, no service is known yet either, so the time never pins a technician who may not do it.
+  if (slot.technician_id && customerId) p.set('techId', slot.technician_id);
   setAddress(p, address);
   return `/admin/dispatch?${p.toString()}`;
 }
@@ -161,7 +162,7 @@ function CallerTimes({ caller, onBook }) {
 // Not a customer yet: the address is the one thing the route search needs.
 function CallerAddress({ caller }) {
   return (
-    <Field label="Address">
+    <Field label="Address" error={caller.status === 'unplaced' ? 'Pick this address from the list.' : undefined}>
       <AddressAutocomplete appearance="admin" className={inputStyles({ density: 'comfortable' })} placeholder="" value={caller.text} onChange={caller.type} onSelect={caller.pick} />
     </Field>
   );

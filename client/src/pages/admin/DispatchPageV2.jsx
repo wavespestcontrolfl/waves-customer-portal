@@ -446,7 +446,17 @@ function modalCustomerFrom(record) {
   };
 }
 
-const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId"];
+const BOOKING_LINK_QUERY_KEYS = ["customer", "book", "chooseTime", "windowStart", "propertyId", "techId", "line1", "city", "state", "zip", "lat", "lng"];
+
+// The address picked on the call card for a caller with no customer record.
+function bookingLinkAddress(searchParams) {
+  const line1 = searchParams.get("line1")?.trim();
+  const lat = Number.parseFloat(searchParams.get("lat"));
+  const lng = Number.parseFloat(searchParams.get("lng"));
+  if (!line1 || !Number.isFinite(lat) || !Number.isFinite(lng)) return undefined;
+  const part = (key) => searchParams.get(key)?.trim() || "";
+  return { line1, city: part("city"), state: part("state") || "FL", zip: part("zip"), lat, lng };
+}
 
 function parseBookingLinkQuery(searchParams) {
   const customerId = searchParams.get("customer")?.trim() || "";
@@ -462,6 +472,7 @@ function parseBookingLinkQuery(searchParams) {
     linkedWindow: /^([01]\d|2[0-3]):00$/.test(rawWindow || "") ? rawWindow : undefined,
     linkedPropertyId: searchParams.get("propertyId") || undefined,
     linkedTechId: searchParams.get("techId") || undefined,
+    linkedAddress: customerId ? undefined : bookingLinkAddress(searchParams),
   };
 }
 
@@ -472,6 +483,7 @@ function buildBookingLinkDefaults(link, customer, openKey) {
     ...(link.linkedWindow ? { windowStart: link.linkedWindow } : {}),
     ...(link.linkedPropertyId ? { propertyId: link.linkedPropertyId } : {}),
     ...(link.linkedTechId ? { techId: link.linkedTechId } : {}),
+    ...(link.linkedAddress ? { address: link.linkedAddress } : {}),
     ...(customer ? { customer } : {}),
     ...(customer && link.chooseTime && !link.linkedWindow ? { requireTimeChoice: true } : {}),
   };
@@ -1738,7 +1750,7 @@ export default function DispatchPageV2({ calendarRef, setOpenCreateHandler, onTo
             defaultPropertyId={newApptDefaults?.propertyId}
             defaultDurationMinutes={newApptDefaults?.durationMinutes}
             defaultTechId={newApptDefaults?.techId}
-            defaultCustomer={newApptDefaults?.customer || null}
+            defaultCustomer={newApptDefaults?.customer || null} defaultAddress={newApptDefaults?.address || null}
             defaultInternalNotes={newApptDefaults?.internalNotes} defaultServiceName={newApptDefaults?.serviceName} defaultPayer={newApptDefaults?.payer}
             // GATE_CALL_PREPAY_CHOICE: Book it on a call where the caller chose annual prepay.
             defaultAnnualPrepay={newApptDefaults?.annualPrepay === true}

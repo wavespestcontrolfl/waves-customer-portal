@@ -6,7 +6,7 @@
  * Strictly requireAdmin — technicians (Tech #2) receive 403 and never see call
  * popups while driving.
  *   GET /api/admin/call-screen-pop/active
- *   GET /api/admin/call-screen-pop/times?lat=&lng=
+ *   GET /api/admin/call-screen-pop/times?lat=&lng= (or ?leadId=)
  *   GET /api/admin/call-screen-pop/:callId?propertyId=...
  */
 
@@ -15,7 +15,7 @@ const router = express.Router();
 const db = require('../models/db');
 const { adminAuthenticate, requireAdmin } = require('../middleware/admin-auth');
 const { callScreenPopLive } = require('../config/feature-gates');
-const { listActiveScreenPopCalls, buildScreenPopForCall, findFreeBestSlots, onScreenCalls } = require('../services/call-screen-pop');
+const { listActiveScreenPopCalls, buildScreenPopForCall, findFreeBestSlots, findLeadTimes, onScreenCalls } = require('../services/call-screen-pop');
 
 const UUID_RE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
@@ -33,10 +33,15 @@ router.get('/active', async (_req, res, next) => {
   }
 });
 
-// The best times at an address picked on the card, for a caller who is not a customer yet.
+// The best times for a caller who is not a customer yet: at an address picked on the card, or at an open lead's own.
 router.get('/times', async (req, res, next) => {
   try {
     if (!callScreenPopLive()) return res.status(404).json({ ok: false, enabled: false });
+    const { leadId } = req.query;
+    if (leadId !== undefined) {
+      if (!UUID_RE.test(String(leadId))) return res.status(400).json({ error: 'leadId must be a valid UUID' });
+      return res.json({ ok: true, ...await findLeadTimes(String(leadId)) });
+    }
     const lat = Number.parseFloat(req.query.lat);
     const lng = Number.parseFloat(req.query.lng);
     if (!Number.isFinite(lat) || !Number.isFinite(lng)) return res.status(400).json({ error: 'lat and lng are required' });

@@ -134,4 +134,13 @@ describe('CreateAppointmentModal address-first best times', () => {
     expect(findTimeBodies().slice(searchesBefore).filter((b) => b.lat === 27.5)).toEqual([]);
     expect(screen.queryAllByTestId('open-time-row')).toEqual([]);
   });
+
+  it('opens on the address picked on the call card: the block is filled and its times are searched', async () => {
+    renderModal({ defaultAddress: { line1: '200 Example Way', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 } });
+    await screen.findAllByTestId('open-time-row');
+    expect(screen.getByLabelText('quick-add address')).toHaveProperty('value', '200 Example Way');
+    expect(screen.getByDisplayValue('34219')).toBeTruthy();
+    expect(findTimeBodies()).toHaveLength(1);
+    expect(findTimeBodies()[0]).toMatchObject({ lat: 27.58, lng: -82.42 });
+  });
 });

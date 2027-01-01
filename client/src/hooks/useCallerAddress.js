@@ -1,4 +1,4 @@
-import { useCallback, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { adminFetch } from '../lib/adminFetch';
 
 const EMPTY = { text: null, picked: null, slots: [], status: 'idle' };
@@ -7,41 +7,52 @@ const EMPTY = { text: null, picked: null, slots: [], status: 'idle' };
 // Kept per call above the drawer, so minimizing the card or a second call never loses or mixes them.
 export default function useCallerAddress(detail) {
   const [byCall, setByCall] = useState({});
-  const seqRef = useRef(0);
+  const seqRef = useRef({}); // the newest search of each call
   const callId = detail?.call_id;
   const own = byCall[callId] || EMPTY;
   const patch = useCallback((values) => setByCall((all) => ({ ...all, [callId]: { ...EMPTY, ...all[callId], ...values } })), [callId]);
 
-  const findTimes = useCallback(async (picked) => {
-    const seq = ++seqRef.current;
+  const findTimes = useCallback(async (query) => {
+    const seq = (seqRef.current[callId] || 0) + 1;
+    seqRef.current[callId] = seq;
     patch({ status: 'loading', slots: [] });
     try {
-      const res = await adminFetch(`/admin/call-screen-pop/times?${new URLSearchParams({ lat: picked.lat, lng: picked.lng })}`);
+      const res = await adminFetch(`/admin/call-screen-pop/times?${new URLSearchParams(query)}`);
       if (!res.ok) throw new Error('times');
       const data = await res.json();
-      if (seq === seqRef.current) patch({ status: 'ready', slots: data.best_slots || [] });
+      if (seq !== seqRef.current[callId]) return;
+      if (!query.leadId) patch({ status: 'ready', slots: data.best_slots || [] });
+      else if (data.address) patch({ status: 'ready', slots: data.best_slots || [], picked: data.address });
+      else patch({ status: 'unplaced' });
     } catch {
-      if (seq === seqRef.current) patch({ status: 'error' });
+      if (seq === seqRef.current[callId]) patch({ status: 'error' });
     }
-  }, [patch]);
+  }, [callId, patch]);
 
-  const type = (text) => { seqRef.current += 1; patch({ ...EMPTY, text }); };
+  // An open lead's own address is searched as the card opens, once per call.
+  const askedRef = useRef(new Set());
+  const leadId = detail?.lead?.address ? detail.lead.id : null;
+  useEffect(() => {
+    if (!leadId || askedRef.current.has(callId)) return;
+    askedRef.current.add(callId);
+    void findTimes({ leadId });
+  }, [callId, leadId, findTimes]);
+
+  const type = (text) => { seqRef.current[callId] = (seqRef.current[callId] || 0) + 1; patch({ ...EMPTY, text }); };
   const pick = (parts) => {
     const line1 = [parts.line1 || parts.formatted, parts.line2].filter(Boolean).join(' ');
     const picked = { line1, city: parts.city, state: parts.state, zip: parts.zip, lat: parts.lat, lng: parts.lng };
     patch({ ...EMPTY, text: [line1, parts.city, parts.zip].filter(Boolean).join(', '), picked });
-    if (parts.lat != null && parts.lng != null) void findTimes(picked);
+    if (parts.lat != null && parts.lng != null) void findTimes({ lat: parts.lat, lng: parts.lng });
   };
 
-  // Until staff touch the box, an open lead's own address and the times the server found for it stand.
-  const untouched = own.text === null;
   return {
-    text: untouched ? detail?.lead?.address || '' : own.text,
+    text: own.text ?? (detail?.lead?.address || ''),
     picked: own.picked,
-    slots: untouched ? detail?.best_slots || [] : own.slots,
+    slots: own.slots,
     status: own.status,
     type,
     pick,
-    retry: () => findTimes(own.picked),
+    retry: () => findTimes(own.picked ? { lat: own.picked.lat, lng: own.picked.lng } : { leadId }),
   };
 }

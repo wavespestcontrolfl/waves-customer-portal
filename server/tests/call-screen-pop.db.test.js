@@ -11,7 +11,8 @@ jest.mock('../services/logger', () => ({ info: jest.fn(), warn: jest.fn(), error
 const http = require('node:http');
 const express = require('express');
 const knexFactory = require('knex');
-const { onScreenCalls, listActiveScreenPopCalls } = require('../services/call-screen-pop');
+const { addressKey } = require('../services/property-lookup/lookup-cache');
+const { onScreenCalls, listActiveScreenPopCalls, buildScreenPopForCall, findLeadTimes } = require('../services/call-screen-pop');
 
 describePg('screen-pop calls (PostgreSQL)', () => {
   const schema = `screen_pop_${process.pid}_${Date.now()}`;
@@ -27,7 +28,7 @@ describePg('screen-pop calls (PostgreSQL)', () => {
     await db.schema.createTable('call_log', (t) => {
       t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()'));
       for (const column of ['twilio_call_sid', 'from_phone', 'to_phone', 'direction', 'status', 'source', 'google_ads_call_resource_name']) t.string(column);
-      t.uuid('customer_id'); t.integer('duration_seconds'); t.jsonb('metadata'); t.jsonb('transcription_metadata'); t.text('invalid_reason');
+      t.uuid('customer_id'); t.integer('duration_seconds'); t.jsonb('metadata'); t.jsonb('transcription_metadata'); t.text('invalid_reason'); t.text('call_summary');
       t.timestamp('created_at', { useTz: true }); t.timestamp('updated_at', { useTz: true });
     });
     await db.schema.createTable('lsa_leads', (t) => { t.uuid('call_log_id').unique(); });
@@ -78,5 +79,53 @@ describePg('screen-pop calls (PostgreSQL)', () => {
     const { calls } = await listActiveScreenPopCalls({ now, db });
     expect(calls).toHaveLength(2);
     expect(calls[0]).toMatchObject({ state: 'ended', source: { kind: 'google_business', label: 'Google Business, Parrish' } });
+  });
+
+  test('a caller with no customer record sees their own last call and texts, never a row that is on a customer', async () => {
+    const other = '33333333-3333-4333-8333-333333333333';
+    await db.schema.createTable('sms_log', (t) => {
+      t.uuid('id').primary().defaultTo(db.raw('gen_random_uuid()')); t.uuid('customer_id'); t.jsonb('metadata');
+      for (const column of ['from_phone', 'to_phone', 'direction', 'status', 'message_type', 'twilio_sid']) t.string(column);
+      t.text('message_body'); t.timestamp('created_at', { useTz: true });
+    });
+    await db.schema.createTable('job_applications', (t) => { t.uuid('id'); t.string('status'); t.jsonb('contact_snapshot'); t.jsonb('comms_history'); });
+    const text = (message_body, minute, over = {}) => ({ message_body, direction: 'inbound', from_phone: '+19415550199', to_phone: '+19413840224', status: 'received', created_at: `2035-01-01T15:0${minute}:00Z`, ...over });
+    await db('sms_log').insert([
+      text('Can you come before Friday?', 1), text('Whose is this?', 2, { customer_id: other }), text('From someone else', 3, { from_phone: '+19415550198' }),
+      text('About the job', 4, { message_type: 'recruiting_reply', from_phone: '+19415550197' }),
+    ]);
+    const row = (sid, over) => ({ twilio_call_sid: sid, direction: 'inbound', from_phone: '+19415550199', to_phone: '+19413840224', status: 'completed', created_at: '2035-01-01T14:00:00Z', ...over });
+    const [live] = await db('call_log').insert([
+      row('now', { created_at: '2035-01-02T15:04:00Z', call_summary: 'This call' }), row('before', { call_summary: 'Asked what ants cost' }),
+      row('customers', { call_summary: 'Another person', customer_id: other }),
+    ]).returning('*');
+    const card = await buildScreenPopForCall(live, { now, db });
+    expect(card.caller_type).toBe('new');
+    expect(card.previous_context.recent_calls.map((c) => c.summary)).toEqual(['Asked what ants cost']);
+    expect(card.previous_context.recent_texts.map((t) => t.text)).toEqual(['Can you come before Friday?']);
+    expect(card.open_questions.map((q) => q.kind)).toEqual(['unanswered_text', 'checklist']);
+
+    // An open applicant's number shows none of it.
+    await db('job_applications').insert({ status: 'new', contact_snapshot: JSON.stringify({ phone: '9415550199' }), comms_history: '[]' });
+    const applicant = await buildScreenPopForCall(live, { now, db });
+    expect(applicant.previous_context).toMatchObject({ recent_calls: [], recent_texts: [] });
+    expect(applicant.open_questions.map((q) => q.kind)).toEqual(['checklist']);
+  });
+
+  test("an open lead's times use the saved point for its address, and none is made up", async () => {
+    const leadId = '44444444-4444-4444-8444-444444444444';
+    await db.schema.createTable('leads', (t) => { t.uuid('id'); t.text('address'); t.string('city'); t.string('zip'); t.timestamp('deleted_at'); });
+    await db.schema.createTable('property_lookups', (t) => { t.string('address_hash'); t.decimal('lat', 10, 7); t.decimal('lng', 10, 7); t.timestamp('updated_at'); });
+    await db('leads').insert({ id: leadId, address: '100 Example Ct, Parrish, FL 34219', city: 'Parrish', zip: '34219' });
+    const findSlotsFn = jest.fn(async () => ({ slots: [{ date: '2035-01-03', start_time: '09:00', end_time: '10:00', detour_minutes: 4 }] }));
+    const guardSlotsFn = async (slots) => ({ every: slots });
+    const read = () => findLeadTimes(leadId, { conn: db, now, findSlotsFn, guardSlotsFn });
+    expect(await read()).toEqual({ address: null, best_slots: [] });
+    expect(findSlotsFn).not.toHaveBeenCalled();
+    await db('property_lookups').insert({ address_hash: addressKey('100 Example Ct, Parrish, FL 34219').hash, lat: 27.58, lng: -82.42, updated_at: now });
+    const found = await read();
+    expect(found.address).toEqual({ line1: '100 Example Ct', city: 'Parrish', state: 'FL', zip: '34219', lat: 27.58, lng: -82.42 });
+    expect(found.best_slots).toHaveLength(1);
+    expect(findSlotsFn).toHaveBeenCalledWith(expect.objectContaining({ lat: 27.58, lng: -82.42, providerTravel: false }));
   });
 });
