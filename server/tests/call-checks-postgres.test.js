@@ -45,4 +45,11 @@ const SKIP = !process.env.DATABASE_URL;
     const other = await call([{ reason_code: 'quote_promised' }], { kind: 'callback' });
     expect((await listed([held, kept, alone, other])).sort()).toEqual([kept, alone, other].sort());
   });
+
+  test('a promise a later pass no longer found is not in Promises, so its card is listed', async () => {
+    const dropped = await call([{ reason_code: 'quote_promised' }], { source: 'ai', last_seen_generation: 1 });
+    expect(await listed([dropped])).toEqual([]);
+    await trx('call_commitments').insert({ call_log_id: dropped, party: 'waves', kind: 'callback', status: 'open', commitment_key: randomUUID(), description: 'Call back', source: 'ai', last_seen_generation: 2 });
+    expect(await listed([dropped])).toEqual([dropped]);
+  });
 });

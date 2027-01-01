@@ -1,6 +1,7 @@
 // Calls with an open check the office answers on the call itself (owner 2027-01-01, Triage retiring).
 // Left out: the cards the owner decides in Agents, Waiting, and a promise card whose promise is open in Promises.
 const db = require('../models/db');
+const { staleAiRowSql } = require('./call-commitments');
 
 const OPEN = ['open', 'in_progress'];
 const IN_WAITING = ['call_prepay_choice', 'call_phone_yes', 'do_not_contact_requested', 'cancellation_request', 'prior_complaint_unresolved'];
@@ -13,6 +14,7 @@ const openChecks = (card) => card.from('triage_items as t')
     .whereRaw("t.payload->'cancel_proposal' IS NULL AND t.payload->'reschedule_proposal' IS NULL")
     .whereNotExists((p) => p.select(db.raw('1')).from('call_commitments as cc')
       .whereRaw('cc.call_log_id = t.call_log_id').where({ 'cc.status': 'open', 'cc.party': 'waves' })
+      .whereRaw(`NOT ${staleAiRowSql('cc')}`) // Promises leaves these out too
       .where((same) => Object.entries(IN_PROMISES).forEach(([reason, kinds]) => same
         .orWhere((one) => one.where('t.reason_code', reason).whereIn('cc.kind', kinds)))));
 

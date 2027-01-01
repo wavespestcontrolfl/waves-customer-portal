@@ -568,7 +568,8 @@ export function SandyTransferCard({ handoff }) {
 
 const OWN_LISTS = ["voicemail", "checks"]; // filters with their own list, not the call list
 const NO_ROWS = []; // one array, so playback does not re-read every transcript
-// The Check filter's own list: calls with an open check (call-checks.js). Read again when a call changes (refreshKey).
+// The Check filter's own list: calls with an open check (call-checks.js), however old the call. Read again when a call
+// changes (refreshKey).
 function useChecksList(view, active, refreshKey) {
   const enabled = view === "checks" && active !== false;
   const [list, setList] = useState({ rows: null, error: false });
@@ -576,7 +577,7 @@ function useChecksList(view, active, refreshKey) {
   useEffect(() => {
     if (!enabled) return undefined;
     let live = true;
-    adminFetch("/ai/admin/calls?checks=1&days=365&limit=200")
+    adminFetch("/ai/admin/calls?checks=1&days=36500&limit=1000")
       .then((d) => { if (live) setList({ rows: d?.calls || [], error: false }); })
       .catch(() => { if (live) setList((prev) => ({ ...prev, error: true })); });
     return () => { live = false; };
@@ -734,12 +735,12 @@ function callDialogIdentity(call) {
 
 // A question belongs to the view that asked it: leaving that view (Back/Forward between Calls and Voicemail) or the
 // tab cancels it.
-function useCallDialogs(active, view, { shownCalls, historyRows, voicemailCalls, calls }) {
-  const shown = active === false ? null : view === "voicemail" ? "voicemail" : "calls";
+function useCallDialogs(active, view, { shownCalls, checkCalls, historyRows, voicemailCalls, calls }) {
+  const shown = active === false ? null : OWN_LISTS.includes(view) ? view : "calls";
   // Sorted history and recent voicemails refresh independently, even for the same call.
   const agreesWith = (other) => (call) => other.every((row) =>
     row.id !== call.id || callDialogIdentity(row) === callDialogIdentity(call));
-  const { ask, dialog } = useRowDialogs(shown === "calls" ? shownCalls : [], callDialogIdentity, agreesWith(calls));
+  const { ask, dialog } = useRowDialogs({ calls: shownCalls, checks: checkCalls }[shown] || NO_ROWS, callDialogIdentity, agreesWith(calls));
   const voicemail = useRowDialogs(shown === "voicemail" ? voicemailCalls : [], callDialogIdentity, agreesWith(historyRows));
   const confirmCall = (call, to, fromVoicemail) => (fromVoicemail ? voicemail.ask : ask)(call,
     `Call ${getCallDisplayName(call)} at ${formatPhone(to)}?\n\nWaves will call your phone first. Press 1 to connect.`,
@@ -1096,7 +1097,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
   const split = splitCalls({
     list: pinnedCall ? [pinnedCall, ...historyRows] : historyRows, recent: calls, waiting, searching: !!loadedSearch, sorted: alternateSort, isDone: callDone.doneAt,
   });
-  const { confirmCall, dialog } = useCallDialogs(active, view, { shownCalls: [...split.callBack, ...split.all], historyRows, voicemailCalls, calls });
+  const { confirmCall, dialog } = useCallDialogs(active, view, { shownCalls: [...split.callBack, ...split.all], checkCalls: checks.rows, historyRows, voicemailCalls, calls });
   const shown = useShownCalls({ split, waiting, loading, not: [loadedSearch, alternateSort, callsError, focusCallId] });
   const showCalls = (key) => { setCallBackOnly(key === "callback"); onView?.(OWN_LISTS.includes(key) ? key : "calls"); };
   // Call, then Done, then the rest (owner 2026-12-22).
@@ -1153,7 +1154,7 @@ export default function CallLogTabV2({ active, mobileActionTarget, view, onView,
             onSeek={(ms) => playerRefs.current.get(c.id)?.seekTo(ms / 1000)} />
         </DisclosureRow>
       )}
-      {!technician && c.review_status === "open" && <div className="px-4 py-3 empty:hidden"><TriageInboxTabV2 isAdmin callId={c.id} /></div>}
+      {!technician && <div className="px-4 py-3 empty:hidden"><TriageInboxTabV2 isAdmin callId={c.id} /></div>}
       <DisclosureRow title="Details" open={opened.has(`${c.id}:details`)} onToggle={() => toggleOpen(`${c.id}:details`)}>{renderDetails(c, callNotes(c, processResult, callbackResult).details)}</DisclosureRow>
     </div>
   );
