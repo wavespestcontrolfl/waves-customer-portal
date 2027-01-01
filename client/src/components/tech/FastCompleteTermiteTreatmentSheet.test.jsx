@@ -27,10 +27,10 @@ const SERVICE = { id: 'svc-t', customerName: 'Pat Sample', serviceType: 'Termite
 const CONTEXT = {
   enabled: true, eligible: true, reason: null, service: VISIT, bookedWork: 'trench', tracedFeet: null, wrapUp: false,
   products: [
-    { id: 'sc', name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', formulation: 'SC' },
+    { id: 'sc', name: 'Taurus SC', category: 'termiticide / insecticide', service_lines: ['termite', 'pest'], epa_reg_number: '53883-279', formulation: 'SC' },
     { id: 'foam', name: 'Termidor Foam', category: 'termiticide', epa_reg_number: '499-563', active_ingredient: 'Fipronil 0.005%', formulation: 'liquid' },
     { id: 'bora', name: 'Bora-Care', category: 'termiticide', epa_reg_number: '64405-1', formulation: 'liquid' },
-    { id: 'new', name: 'Newguard Termiticide', category: 'termiticide', formulation: 'SC' },
+    { id: 'new', name: 'Newguard Termiticide', category: 'termiticide', service_lines: ['termite'], formulation: 'SC' },
   ],
 };
 
@@ -53,7 +53,7 @@ async function open(context = {}, props = {}) {
 const tap = (name) => fireEvent.click(screen.getByRole('button', { name }));
 const type = (label, value) => fireEvent.change(screen.getByLabelText(label), { target: { value } });
 const note = (value) => fireEvent.change(screen.getByPlaceholderText('What did you do?'), { target: { value } });
-const line = () => productLine('Termidor SC').textContent;
+const line = () => productLine('Taurus SC').textContent;
 const footer = () => document.querySelector('.tech-visit-complete');
 async function addPhoto(label) {
   fireEvent.change(screen.getByLabelText(`${label} photo file`), { target: { files: [new File(['x'], `${label}.jpg`, { type: 'image/jpeg' })] } });
@@ -68,7 +68,7 @@ describe('termite treatment short form', () => {
     for (const gone of [/activity score/i, /foundation/i, /warranty/i, /Evidence observed/i]) expect(screen.queryByText(gone)).toBeNull();
     note('Trenched around the whole house for subterranean termites.');
     // The usual product for a trench is on from the start; the others are one tap away.
-    expect(['Termidor SC', 'Termidor Foam', 'Bora-Care'].map((name) => productLine(name).textContent.includes('Not used'))).toEqual([false, true, true]);
+    expect(['Taurus SC', 'Termidor Foam', 'Bora-Care'].map((name) => productLine(name).textContent.includes('Not used'))).toEqual([false, true, true]);
     // The protocol's own numbers are already in (owner 2026-12-24); the feet are asked only when none are on file.
     expect(['Treatment depth (ft)', 'Trench width (in)', 'Trench depth (in)'].map((label) => screen.getByLabelText(label).value)).toEqual(['1', '6', '6']);
     expect(line()).toContain('How much?');
@@ -121,13 +121,13 @@ describe('termite treatment short form', () => {
     expect(screen.getByRole('button', { name: 'Yes' }).getAttribute('aria-pressed')).toBe('true');
     expect(screen.getByLabelText('Feet treated').value).toBe('160');
     // Tapped off and back on, it keeps the gallons.
-    tapProduct('Termidor SC');
+    tapProduct('Taurus SC');
     expect(screen.getByText('Pick the product you applied.')).toBeTruthy();
-    tapProduct('Termidor SC');
+    tapProduct('Taurus SC');
     // A tap on the amount opens the gallons; typed ones stay when the depth changes.
     tap('Change amount');
     type('Gallons sprayed', '');
-    expect(screen.getByText('Enter the gallons of mix for Termidor SC.')).toBeTruthy();
+    expect(screen.getByText('Enter the gallons of mix for Taurus SC.')).toBeTruthy();
     type('Gallons sprayed', '60');
     type('Treatment depth (ft)', '2');
     expect(line()).toContain('60 gal · 48 fl oz');
@@ -182,21 +182,40 @@ describe('termite treatment short form', () => {
   test('a spot job starts with nothing on and takes its gallons in one tap', async () => {
     const { body } = await open({ bookedWork: 'spot' });
     expect(screen.getByText('Pick the product you applied.')).toBeTruthy();
-    tapProduct('Termidor SC');
-    tapGallons('Termidor SC', '2');
+    tapProduct('Taurus SC');
+    tapGallons('Taurus SC', '2');
     expect(line()).toContain('2 gal · 1.6 fl oz');
     fireEvent.click(footer());
     await screen.findByText('Service complete');
     expect(body().products).toEqual([expect.objectContaining({ productId: 'sc', totalAmount: 1.6, rate: 0.8 })]);
   });
 
-  test('Taurus added on a trench job takes the place of Termidor SC, at the same gallons', async () => {
-    const taurus = { id: 'taurus', name: 'Taurus SC', category: 'termiticide', epa_reg_number: '53883-279', formulation: 'SC' };
-    await open({ tracedFeet: 160, products: [...CONTEXT.products, taurus] });
-    fireEvent.change(screen.getByRole('searchbox', { name: 'Search products' }), { target: { value: 'Taurus' } });
-    fireEvent.click(await screen.findByRole('button', { name: /Taurus/ }));
+  test('Termidor SC tapped on a trench job takes the place of Taurus SC, at the same gallons', async () => {
+    const termidor = { id: 'termidor', name: 'Termidor SC', category: 'termiticide', epa_reg_number: '7969-210', formulation: 'SC' };
+    await open({ tracedFeet: 160, products: [...CONTEXT.products, termidor] });
+    expect(line()).toContain('64 gal · 51.2 fl oz');
+    expect(productLine('Termidor SC').textContent).toContain('Not used');
+    tapProduct('Termidor SC');
     expect(line()).toContain('Not used');
-    expect(productLine('Taurus SC').textContent).toContain('64 gal · 51.2 fl oz');
+    expect(productLine('Termidor SC').textContent).toContain('64 gal · 51.2 fl oz');
+  });
+
+  test('the search offers termite products first; a station, and any other product, waits behind More', async () => {
+    const more = [
+      { id: 'timbor', name: 'Tim-bor Professional', category: 'insecticide', service_lines: ['termite'] },
+      { id: 'station', name: 'Trelona ATBS Bait Station', category: 'termiticide', service_lines: ['termite'] },
+      { id: 'weed', name: 'Termite-free Weed Killer', category: 'herbicide', service_lines: ['lawn'] },
+    ];
+    await open({ products: [...CONTEXT.products, ...more] });
+    const search = (value) => fireEvent.change(screen.getByRole('searchbox', { name: 'Search products' }), { target: { value } });
+    search('tim');
+    expect(screen.getByRole('button', { name: /Tim-bor/ })).toBeTruthy();
+    search('bait station');
+    expect(screen.getByText('No products match.')).toBeTruthy();
+    fireEvent.click(screen.getByRole('button', { name: 'More products' }));
+    expect(screen.getByRole('button', { name: /Trelona/ })).toBeTruthy();
+    search('weed killer');
+    expect(screen.queryByRole('button', { name: /Weed Killer/ })).toBeNull();
   });
 
   test('a visit the server refuses points to the full form; a failed read offers Try again', async () => {

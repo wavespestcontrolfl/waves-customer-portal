@@ -628,7 +628,7 @@ function LawnForm({ ctx, service, request, submission, locked, dictationPending,
     .map((p) => ({ productId: p.productId, usualUnit: p.amountUnit || null, usualAmount: p.totalAmount ?? null })), [ctx.lastVisit]);
   const picker = useProductPicker({
     // Every product, not lawn ones only: a re-service can put down an ant bait.
-    products: ctx.products,
+    products: ctx.products, line: 'every',
     // The last lawn visit's products lead the picker, with their recorded amount.
     commonProducts: lastVisitCommon,
     rows,

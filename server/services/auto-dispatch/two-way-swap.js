@@ -10,7 +10,7 @@
  * Spend guard (critical):
  *   1. All candidate discovery, legality checks (flex window, 5-day landing
  *      floor, adjacent series neighbor fence, freeze, bounce cooldown, blackout,
- *      preferred day/time, mowing day, south-day-kept, Sunday budget, non-overlap,
+ *      preferred day/time, mowing day, Sunday budget, non-overlap,
  *      workload non-overload), and route drive math run on FREE straight-line
  *      arithmetic first.
  *   2. Only pairs saving >= MIN_SWAP_SAVING_MINUTES (15 min) with neither day
@@ -40,7 +40,6 @@ const flexTier = require('./flex-tier');
 const moveRules = require('./move-rules');
 const mowingDays = require('./mowing-days');
 const rainTerm = require('./rain-term');
-const southDayKept = require('./south-day-kept');
 const { isBounceBackDate } = require('./bounce-guard');
 const { checkHardDateBounds, hasSameHousePartner, movedRowsSplitSameHouse } = require('./placement-guards');
 const { effectiveDayOrder } = require('../route-reorder-window-fit');
@@ -145,7 +144,7 @@ function slotShiftBounds(shiftOf, techId, targetDate) {
   return shift ? techEligibility.shiftBounds(shift, DAY_OPEN, DAY_CLOSE) : { openMin: DAY_OPEN, closeMin: DAY_CLOSE };
 }
 
-function canLegLandOnTarget({ entry, targetDate, targetSlot, southRule, run, absentDays = null, shiftOf = null }) {
+function canLegLandOnTarget({ entry, targetDate, targetSlot, run, absentDays = null, shiftOf = null }) {
   const { service, prefs, ctx } = entry;
   const origDate = toDateStr(service.scheduled_date);
   if (!targetSlot || !origDate || targetDate === origDate) return false;
@@ -154,8 +153,7 @@ function canLegLandOnTarget({ entry, targetDate, targetSlot, southRule, run, abs
   if (targetSlot.startMin < openMin || targetSlot.endMin > closeMin) return false;
   if (!sundayAllowed(service, targetDate, run)) return false;
   if (!passesGuardChecks({ service, ctx, targetDate, targetSlot, origDate, run, wetDates: entry.wetDates })) return false;
-  if (!passesPreferenceChecks(service, prefs, targetDate, targetSlot)) return false;
-  return !southDayKept.blocks(targetDate, southRule, service.technician_id);
+  return passesPreferenceChecks(service, prefs, targetDate, targetSlot);
 }
 
 function sharesCustomerOrSeries(a, b) {
@@ -214,7 +212,7 @@ function sameTechStops(stops, techId) {
   return (stops || []).filter((s) => s && s.technician_id != null && String(s.technician_id) === String(techId));
 }
 
-function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run, absentDays = null, shiftOf = null }) {
+function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, run, absentDays = null, shiftOf = null }) {
   const a = entryA.service;
   const b = entryB.service;
   const dateA = toDateStr(a.scheduled_date);
@@ -225,8 +223,8 @@ function validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, s
 
   const slotAOnD2 = buildTargetSlot(a, b, dateB);
   const slotBOnD1 = buildTargetSlot(b, a, dateA);
-  if (!canLegLandOnTarget({ entry: entryA, targetDate: dateB, targetSlot: slotAOnD2, southRule: southRuleA, run, absentDays, shiftOf })) return null;
-  if (!canLegLandOnTarget({ entry: entryB, targetDate: dateA, targetSlot: slotBOnD1, southRule: southRuleB, run, absentDays, shiftOf })) return null;
+  if (!canLegLandOnTarget({ entry: entryA, targetDate: dateB, targetSlot: slotAOnD2, run, absentDays, shiftOf })) return null;
+  if (!canLegLandOnTarget({ entry: entryB, targetDate: dateA, targetSlot: slotBOnD1, run, absentDays, shiftOf })) return null;
 
   const otherD1 = (stopsD1 || []).filter((s) => String(s.id) !== String(a.id));
   const otherD2 = (stopsD2 || []).filter((s) => String(s.id) !== String(b.id));
@@ -304,11 +302,11 @@ function swapChainsSplitSameHouse({
 }
 
 function evaluateStraightLineSwap({
-  entryA, entryB, stopsD1, stopsD2, home = HQ, southRuleA = null, southRuleB = null,
+  entryA, entryB, stopsD1, stopsD2, home = HQ,
   run = null, minSaving = MIN_SWAP_SAVING_MINUTES, maxSingleDayWorse = MAX_SINGLE_DAY_WORSE_MINUTES,
   rampExtraMinutes = null, absentDays = null, shiftOf = null,
 }) {
-  const valid = validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, southRuleA, southRuleB, run, absentDays, shiftOf });
+  const valid = validateSwapPairSlots({ entryA, entryB, stopsD1, stopsD2, run, absentDays, shiftOf });
   if (!valid) return null;
   const { dateA, dateB, slotAOnD2, slotBOnD1, otherD1, otherD2, geoA, geoB } = valid;
   const a = entryA.service;
@@ -605,9 +603,7 @@ async function collectCandidatePairs(eligibleEntries, run) {
   const firstCtx = eligibleEntries[0].ctx;
   if (typeof cs().loadStartPoints === 'function') await cs().loadStartPoints(firstCtx, techIds);
 
-  const southRuleById = new Map();
   for (const entry of eligibleEntries) {
-    southRuleById.set(String(entry.service.id), await southDayKept.ruleFor(entry.service, entry.ctx));
     entry.wetDates = await rainTerm.wetLandingDates(run.rainTerm, entry.service, run);
   }
 
@@ -634,8 +630,6 @@ async function collectCandidatePairs(eligibleEntries, run) {
           stopsD1,
           stopsD2,
           home,
-          southRuleA: southRuleById.get(String(entryA.service.id)) || null,
-          southRuleB: southRuleById.get(String(entryB.service.id)) || null,
           run,
           absentDays,
           shiftOf,

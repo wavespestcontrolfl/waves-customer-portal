@@ -269,7 +269,7 @@ function requiresDestinationNearbyPartnerCheck({
 }
 
 function actionableConflict(current) {
-  return current?.conflict && current.conflict.alertOnly !== true ? current.conflict : null;
+  return current?.conflict || null;
 }
 
 // A visit that must leave its slot whatever the score says. An alert-only

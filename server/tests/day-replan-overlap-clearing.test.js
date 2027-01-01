@@ -727,7 +727,7 @@ describe('4. Hard churn bounds, >2h block lock, >24h old+new lock, $0 API, and u
     ).rejects.toMatchObject({ code: 'NOT_MOVABLE', why: 'within_24h' });
   });
 
-  test('the same double-booking is left alone when the office made it (owner 2026-12-24)', async () => {
+  test('a double-booking the office made is separated too (owner 2026-12-31)', async () => {
     process.env.GATE_DAY_REPLAN = 'true';
     process.env.DAY_REPLAN_DAYS_AHEAD = '1';
     const rows = [
@@ -737,10 +737,7 @@ describe('4. Hard churn bounds, >2h block lock, >24h old+new lock, $0 API, and u
     const { conn, db } = makeDb({ rows, log: nightLog([rows[1]]) }); // office9 was booked there: no move history
     const { deps } = makeApplyDeps(db, { now: NOW });
     await runDayReplanIfEnabled({ now: NOW, conn, deps });
-    expect(db.rows.map((r) => r.window_start.slice(0, 5))).toEqual(['09:00', '09:00']);
-    expect(JSON.parse(db.inserts.find((i) => i.table === 'day_replan_plans').row.fixed)).toEqual(expect.arrayContaining([
-      { id: 'office9', why: 'office_shared_hour' }, { id: 'flex9', why: 'office_shared_hour' },
-    ]));
+    expect(new Set(db.rows.map((r) => r.window_start)).size).toBe(2);
   });
 
   test('appSimCheck makes $0 paid road-time API calls and plan row + reschedule_log record exact before/after times for undo', async () => {

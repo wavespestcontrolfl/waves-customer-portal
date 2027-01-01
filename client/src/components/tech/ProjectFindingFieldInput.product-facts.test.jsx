@@ -83,3 +83,20 @@ describe.each([['the certificate', FlatForm], ['an added application', RowForm]]
 test('a form without those fields gets none', () => {
   expect(productFacts([PRODUCT], {}, { product: CATALOG[0], previous: null })).toEqual({});
 });
+
+describe('a field with a service of its own', () => {
+  const tagged = (id, name, service_lines) => ({ id, name, category: 'insecticide', service_lines });
+  const products = [tagged(1, 'Taurus SC', ['termite', 'pest']), tagged(2, 'Tim-bor', ['termite']), tagged(3, 'Trelona ATBS Bait Station', ['termite']), tagged(4, 'Celsius WG', ['lawn'])];
+  const offered = (lane, value) => {
+    render(<ProjectFindingFieldInput field={{ ...PRODUCT, lane }} id="p" name="product_name" value={value} products={products} onChange={() => {}} />);
+    fireEvent.focus(box());
+    return products.map(({ name }) => name).filter((name) => screen.queryByText(name));
+  };
+
+  test.each([['termite', ['Taurus SC', 'Tim-bor']], ['slab', ['Taurus SC']]])('%s lists its own products', (lane, names) => {
+    expect(offered(lane, '')).toEqual(names);
+  });
+  test('another product shows only when what is typed is none of its own', () => {
+    expect(offered('slab', 'cels')).toEqual(['Celsius WG']);
+  });
+});

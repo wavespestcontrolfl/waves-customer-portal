@@ -430,11 +430,11 @@ describe('modeled van departure', () => {
     test('two far stops in one hour: listed unless the office paired them and the day fits (owner 2026-12-24)', async () => {
       process.env.GATE_SHARED_ARRIVAL_WINDOWS = 'true';
       const conflicts = require('../services/auto-dispatch/current-conflict');
-      const verdict = jest.spyOn(conflicts, 'farPairVerdict');
+      const verdict = jest.spyOn(conflicts, 'farPairFits');
       dayStopsQuery.mockImplementation(() => ({ whereRaw: () => Promise.resolve([row('v1', 'tech1'), { ...row('v2', 'tech1'), lat: 27.2, lng: -82.2 }]) }));
       const listed = async () => (await run(makeConn(undefined))).days[0].byTech[0].doubleBookedVisits.length;
       try {
-        verdict.mockResolvedValue({ office: true, fits: true });
+        verdict.mockResolvedValue(true);
         expect(await listed()).toBe(0);
         const pair = [row('v1', 'tech1'), { ...row('v2', 'tech1'), lat: 27.2, lng: -82.2 }];
         // An unassigned visit in the same hour, or an open-ended two-hour one that starts before it.
@@ -443,7 +443,7 @@ describe('modeled van departure', () => {
           expect(await listed()).toBe(1);
         }
         dayStopsQuery.mockImplementation(() => ({ whereRaw: () => Promise.resolve(pair) }));
-        verdict.mockResolvedValue({ office: false, fits: false });
+        verdict.mockResolvedValue(false);
         expect(await listed()).toBe(1);
         verdict.mockRejectedValue(new Error('connection reset'));
         expect(await listed()).toBe(1);

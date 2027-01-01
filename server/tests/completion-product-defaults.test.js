@@ -491,7 +491,7 @@ describe('protocols.json completionDefaultProducts + completionApplicationMethod
     for (const vNum of [1, 2, 6, 7, 8]) {
       expect(realProtocols.termite.visits.find((v) => v.visit === vNum).completionDefaultProducts).toBeUndefined();
     }
-    expect(realProtocols.termite.visits.find((v) => v.visit === 3).completionDefaultProducts).toEqual(['Termidor SC']);
+    expect(realProtocols.termite.visits.find((v) => v.visit === 3).completionDefaultProducts).toEqual(['Taurus SC']);
     expect(realProtocols.termite.visits.find((v) => v.visit === 4).completionDefaultProducts).toEqual(['Termidor Foam']);
     expect(realProtocols.termite.visits.find((v) => v.visit === 5).completionDefaultProducts).toEqual(['Bora-Care']);
     expect(realProtocols.pest.visits.find((v) => v.visit === 1).completionDefaultProducts).toBeUndefined();
