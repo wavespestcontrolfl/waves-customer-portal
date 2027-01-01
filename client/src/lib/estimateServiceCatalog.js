@@ -86,6 +86,9 @@ export const ESTIMATE_SERVICES = [
     say: ['tree and shrub', 'trees and shrubs', 'tree shrub', 'trees', 'shrubs', 'shrub', 'bushes', 'hedges', 'ornamentals', 'landscape beds'],
     change: spokenFreq('tsTier', [{ value: 'standard', label: '6', count: 6 }]),
     commercial: { lines: ['commercial_tree_shrub'], change: null } },
+  { key: 'svcBedWeedPlan', plan: true, label: 'Bed weed control', group: 'Tree and shrub', lines: ['bed_weed_control'], flag: 'bedWeeds',
+    say: ['bed weed control', 'bed weeds', 'weeds in the beds', 'flower bed weeds'],
+    ask: [{ field: 'bedArea', label: 'How many sq ft are the beds?', number: true }] },
   { key: 'svcInjection', plan: true, label: 'Palm injection', group: 'Tree and shrub', lines: ['palm_injection'], details: true,
     say: ['palm', 'palms', 'palm injections', 'palm tree', 'palm trees', 'inject the palms'], ask: [PALMS] },
 
@@ -175,6 +178,10 @@ export function openQuestion(service, form, answered) {
     return question.number ? !(Number(form[question.field]) > 0) : !form[question.field];
   }) || null;
 }
+
+// The plan is priced from the size of the beds, and only a size somebody can see on the form.
+export const bedWeedBlock = (form) => (form.svcBedWeedPlan && !(Number(form.bedArea) > 0) ? 'Enter the bed area for Bed Weed Control.' : '');
+export const bedWeedOption = (form) => (form.svcBedWeedPlan ? { bedWeedAreaSqFt: Number(form.bedArea) } : {});
 
 // Sanitation and exclusion get no price until their size is in (owner 2026-12-27, "these need to be mandated").
 export function rodentDetailsBlock(form) {

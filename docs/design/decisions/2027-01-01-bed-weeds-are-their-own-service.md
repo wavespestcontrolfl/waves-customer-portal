@@ -17,5 +17,5 @@ agreed earlier that day, and the removal of 2026-12-28.
 - **No pulling.** Owner: "to pull weeds, that's not going to happen". Weeds already up are spot sprayed and stay standing while they die.
 - A customer who still has the Snapshot barrier from an older shrub plan does not get both on one visit.
 
-**One-time is built** behind `GATE_BED_WEEDS`, off. The plan is the next step. Neither is on until the owner has seen the screens, and
-the spray and Snapshot are bought only with his yes.
+**One-time and the plan's price, quote and booking are built** behind `GATE_BED_WEEDS`, off. The technician's card for the 6 visits is the
+next step. None is on until the owner has seen the screens, and the spray and Snapshot are bought only with his yes.

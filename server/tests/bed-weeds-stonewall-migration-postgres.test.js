@@ -6,6 +6,7 @@ if (url && !local) throw new Error('This suite writes: it needs a local test dat
 const suite = local ? describe : describe.skip;
 const migration = require('../models/migrations/20270101130000_bed_weeds_stonewall');
 const sizes = require('../models/migrations/20270101141500_bed_weed_sizes_with_prices');
+const plan = require('../models/migrations/20270101150000_bed_weed_plan_prices');
 const { normalizeAreaAddOnPricingConfig } = require('../services/pricing-engine/area-addon-config');
 const SERVICE_KEY = 'area_addon_bed_pre_emergent';
 const OLD_NOTE = 'Snapshot 2.5TG, label 600 lb/acre per 12 months: 4 applications of 3.4 lb/1,000 sq ft, at least 60 days apart.';
@@ -75,6 +76,15 @@ suite('bed weed control moves to Stonewall', () => {
     const config = await configOf(trx);
     expect(normalizeAreaAddOnPricingConfig(config, { strict: false })).toMatchObject({ ok: true });
     expect(config.items.bed_pre_emergent).toEqual({ ...sizes.SIZES, materialPer1000: after, setupMin: 6, minPer1000: 8 });
+  }));
+
+  test.each([[[1000, 2000, 3500], [79, 89, 119]], [[1500, 3000, 3500], [89, 119, 119]]])('the plan price joins sizes %s, once', (tiers, planPrices) => rolledBack(async (trx) => {
+    await before(trx, { tiers });
+    for (const { up } of [migration, sizes, plan, plan]) await up(trx);
+    const config = await configOf(trx);
+    expect(config.items.bed_pre_emergent).toMatchObject({ planPrices });
+    expect(normalizeAreaAddOnPricingConfig(config, { strict: false })).toMatchObject({ ok: true });
+    expect(await trx('pricing_config_audit').where({ changed_by: 'migration:20270101150000' }).pluck('new_value').then((rows) => rows.filter((row) => JSON.stringify(row).includes(JSON.stringify(planPrices).slice(1, -1))).length)).toBeGreaterThan(0);
   }));
 
   test('prices the office set later are left alone', () => rolledBack(async (trx) => {
