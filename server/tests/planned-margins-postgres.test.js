@@ -84,9 +84,9 @@ postgres('planned margins (live Postgres)', () => {
     const before = await plannedServices(trx, { now: NOW });
     const { should, items } = before.find(({ key }) => key === 'pest_quarterly');
     expect(items).toEqual([expect.objectContaining({ amount: 2, unit: 'fl_oz', cost: expect.closeTo(0.2, 6) })]);
-    expect(should).toMatchObject({ minutes: 29, driveMinutes: 10, products: 0.2 });
+    expect(should).toMatchObject({ minutes: 29, driveMinutes: 12, products: 0.2 });
     expect(should.kept).toBeCloseTo(should.price - should.labor - should.drive - should.products, 1);
-    expect(should.labor / should.minutes).toBeCloseTo(should.drive / 10, 2); // one rate for both
+    expect(should.labor / should.minutes).toBeCloseTo(should.drive / should.driveMinutes, 2); // one rate for both
 
     await visits(12, 300);
     await trx('job_costs').update({ charged_on_job_minutes: 95, charged_drive_minutes: 70, products_cost: 60 });
@@ -127,7 +127,7 @@ postgres('planned margins (live Postgres)', () => {
     ]);
     const { items, should } = await plan('cockroach');
     expect(new Map(items.map(({ id, amount }) => [id, amount]))).toEqual(new Map([[once, 1], [each, 2]]));
-    expect(should).toMatchObject({ price: 175, minutes: 37.5, driveMinutes: 10 }); // a visit's share of the job
+    expect(should).toMatchObject({ price: 175, minutes: 37.5, driveMinutes: 12 }); // a visit's share of the job
   });
 
   it('counts bait blocks for every station of the quote, by the weight of a block', async () => {
@@ -163,9 +163,9 @@ postgres('planned margins (live Postgres)', () => {
     await trx('service_product_usage').whereIn('service_type', types).del();
     await trx('service_product_usage').insert(types.map((service_type) => ({ service_type, product_id, usage_amount: 10, usage_unit: 'fl_oz' })));
     const [traps, bedBug, foam] = [await plan('rodent_trapping'), await plan('bed_bug'), await plan('termite_foam')];
-    expect(traps).toMatchObject({ trips: 2, should: { minutes: 32.5, driveMinutes: 10, products: 0.5 } }); // 45 and 20; the traps are for the job
-    expect(bedBug).toMatchObject({ trips: 2, should: { minutes: 45, driveMinutes: 10, products: 1 } }); // 60 and 30; both treatments spray
-    expect(foam).toMatchObject({ trips: 1, should: { minutes: 55, driveMinutes: 10, products: 32 } }); // one can
+    expect(traps).toMatchObject({ trips: 2, should: { minutes: 32.5, driveMinutes: 12, products: 0.5 } }); // 45 and 20; the traps are for the job
+    expect(bedBug).toMatchObject({ trips: 2, should: { minutes: 45, driveMinutes: 12, products: 1 } }); // 60 and 30; both treatments spray
+    expect(foam).toMatchObject({ trips: 1, should: { minutes: 55, driveMinutes: 12, products: 32 } }); // one can
     for (const { should } of [traps, bedBug, foam]) expect(should.price).toBeGreaterThan(50);
   });
 

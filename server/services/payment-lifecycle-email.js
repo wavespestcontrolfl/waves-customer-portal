@@ -1224,7 +1224,8 @@ async function sendPaymentPlanConfirmed({
     payment_frequency: clean(plan.payment_frequency || plan.frequency),
     next_payment_date: displayDate(plan.next_payment_date),
   };
-  assignMethodPayload(payload, method || {});
+  // No card picked: the email leaves the Payment method row out.
+  if (method) assignMethodPayload(payload, method);
   return sendLifecycleTemplate({
     customerId,
     templateKey: 'payment.plan_confirmed',
