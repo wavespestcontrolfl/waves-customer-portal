@@ -1143,5 +1143,9 @@ button.tech-brief-row:focus-visible { outline: 2px solid var(--tech-focus); outl
 .tech-order-notice-error { color: var(--tech-error-text); font-weight: 400; }
 
 /* A map that is always on the page: its zoom buttons sit under the picture, so they never cover a pin. */
-.tech-station-map--page .station-zoom { position: static !important; flex-direction: row !important; padding: 8px; }
+.tech-station-map--page .station-zoom { position: static !important; flex-direction: row !important; padding: 8px 0 0; }
 .tech-station-map--page .station-zoom-level { display: none; }
+.tech-station-map--page div:has(> .station-zoom) { border: 0 !important; background: transparent !important; }
+.tech-station-map--page .station-zoom button { border: 1px solid var(--tech-border-strong) !important; background: var(--tech-card) !important; color: var(--tech-text) !important; }
+/* The full form's tool draws its own buttons: on the Complete sheet, adding one is the yellow button every other screen has. */
+.tech-station-map .station-add:not(:disabled) { border: 1px solid var(--waves-gold-border, #e0bd00) !important; border-radius: 10px !important; background: var(--waves-gold, #ffd700) !important; color: var(--waves-gold-ink, #04395e) !important; }

@@ -6,10 +6,10 @@ export function useStopPart(stop, { missing, touched, barAction, buildBody, setF
   const note = stop?.note;
   useEffect(() => { if (note !== undefined) setForm((prev) => (prev.note === note ? prev : { ...prev, note })); }, [note, setForm]);
   const onPart = stop?.onPart;
-  // Its own step before Done (Confirm photos), on the same button as on the lawn sheet.
+  // Its own step before Done (Confirm photos), on the same button as on the lawn sheet. A missing photo has Add at its slot: Done stays Done.
   const latest = useRef(barAction);
   latest.current = barAction;
-  const { label, disabled = false } = barAction || {};
+  const { label, disabled = false } = barAction?.addsPhoto ? {} : barAction || {};
   useEffect(() => {
     onPart?.({ missing, touched, action: label ? { label, disabled, onAction: () => latest.current?.onClick?.() } : null });
   }, [onPart, missing, touched, label, disabled]);

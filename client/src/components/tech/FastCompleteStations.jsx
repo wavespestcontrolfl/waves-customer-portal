@@ -277,8 +277,8 @@ export const LoadAgain = ({ checks, locked }) => (checks.state === 'failed'
   ? <Button type="button" variant="primary" className="tech-visit-action" disabled={locked} onClick={checks.reloadRegistry}>Retry</Button>
   : null);
 
-// The stations before the report: how many are on the map, what stops the sheet, and
-// the map. Their statuses come with the report (StationCard).
+// The stations before the report: what stops the sheet, and the map. How many are on it shows only while the map is closed.
+// Their statuses come with the report (StationCard).
 export function StationMapCard({ checks, locked = false }) {
   const titleId = useId();
   if (!checks?.active) return null;
@@ -288,7 +288,7 @@ export function StationMapCard({ checks, locked = false }) {
   return (
     <section className="tech-visit-card" aria-labelledby={titleId}>
       <h3 id={titleId} className="tech-visit-section-title">{titleOf(checks)}</h3>
-      {!checks.map.open && (
+      {!checks.map.open && (checks.hold || !checks.map.inPage) && (
         <p className={warn ? 'tech-visit-muted tech-visit-status--warn' : 'tech-lane-value'} role="status">
           {checks.hold || summary}
         </p>

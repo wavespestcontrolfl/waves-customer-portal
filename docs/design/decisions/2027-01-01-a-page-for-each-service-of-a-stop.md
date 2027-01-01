@@ -11,3 +11,5 @@ Owner: "Yeah, it should be swipe. I don't want to combine everything in one long
 - The lawn page is the lawn sheet's own form, so its photo rules are the same. Its last step, Confirm photos, takes the place of Done until the photos are confirmed.
 - On a page, the station map is always open, and its zoom buttons sit under the picture so they never cover a pin.
 - Review request, tip, blog and clip come after Done, under the report.
+
+**Checked against the phone-first standard** (owner asked, 2027-01-01) Taken off: the count over a map that is always in sight, the box around that map, and "Written for you" and "Edited by you" on the report. Adding a station is the yellow "+ Station" on every map. The bait shows its picture. The last page's button stays Done when the front photo is missing: the photo has its own Add.

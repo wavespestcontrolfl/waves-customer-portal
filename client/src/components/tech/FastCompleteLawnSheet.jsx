@@ -1272,7 +1272,7 @@ function footerFor({ barAction, missingReason, submission, submit }) {
 function barActionFor({ missingReason, dictationPending, progress, block }) {
   if (dictationPending) return null;
   if (progress.confirming) return { label: 'Confirming...', disabled: true };
-  if (missingReason === ADD_PHOTO) return { label: missingReason, disabled: !progress.canAddPhoto, onClick: () => block.current?.openPhotoPicker() };
+  if (missingReason === ADD_PHOTO) return { label: missingReason, addsPhoto: true, disabled: !progress.canAddPhoto, onClick: () => block.current?.openPhotoPicker() };
   if (missingReason !== CONFIRM_ASSESSMENT) return null;
   return { label: missingReason, disabled: !progress.canConfirm, onClick: () => block.current?.confirm() };
 }

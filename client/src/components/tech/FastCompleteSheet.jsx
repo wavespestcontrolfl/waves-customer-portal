@@ -2329,7 +2329,7 @@ function ReportStationBaitCard({ rows, title = 'Bait used', stationBait, count, 
       </div>
       <fieldset className="tech-visit-form" disabled={locked}>
         <AmountRow
-          row={baitRow}
+          row={baitRow} picture={<ProductPhotoById productId={baitRow.productId} size={40} />}
           rate={NO_RATE}
           quickAmounts={quickAmounts}
           disabled={locked}

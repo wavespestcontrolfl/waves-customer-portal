@@ -891,7 +891,6 @@ export function ReportCard({
     <section className="tech-visit-card tech-report-card" aria-labelledby={`${textId}-title`}>
       <div className="tech-visit-section-head">
         <h3 id={`${textId}-title`} className="tech-visit-section-title">Report the customer will see</h3>
-        <span className="tech-visit-muted">{edited ? 'Edited by you' : 'Written for you'}</span>
       </div>
       {draft.deterministic && (
         <p className="tech-visit-muted">The writer was unavailable, so this is the standard report. Tap Rewrite to try the writer.</p>
