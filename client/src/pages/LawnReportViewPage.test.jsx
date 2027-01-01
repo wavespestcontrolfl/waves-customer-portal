@@ -79,7 +79,7 @@ describe('LawnReportViewPage', () => {
     const evidence = {
       why: 'Chinch bug damage shows as irregular yellow-to-brown patches in full sun.',
       certainty: 'How sure we are: moderate. The photos fit this pattern.',
-      confirm: 'What would settle it: a quick float test at the edge of the patch.',
+      confirm: 'What would settle it: a quick look for live bugs at the edge of the patch.',
     };
     const report = {
       ...REPORT,

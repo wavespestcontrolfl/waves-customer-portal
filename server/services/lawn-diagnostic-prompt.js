@@ -39,7 +39,7 @@ const { backgroundPrompt } = require('./lawn-assessment-background');
 let Anthropic;
 try { Anthropic = require('@anthropic-ai/sdk'); } catch { Anthropic = null; }
 
-const PROMPT_VERSION = 'lawn-diagnostic-v0.7';
+const PROMPT_VERSION = 'lawn-diagnostic-v0.8';
 const MAX_PROMPT_IMAGES = 5;
 
 // ── Multi-model pipeline config (env-overridable, no new SDK deps) ─────────────
@@ -99,7 +99,8 @@ symptom is unclear. "Required:" is the MINIMUM evidence to name that cause.
   edges (driveways, sidewalks) that do NOT green up with water. Look-alike:
   drought stress. Required: an in-sun/edge expanding patch that fails to green up
   with water AND a blade/crown close-up. Photo-only chinch is never "confirmed" —
-  confidence caps at moderate; confirmation is a float or cut-and-pull test (~20+/sq ft).
+  confidence caps at moderate; confirmation is live bugs seen at the patch edge (part the
+  grass; if none show, flood the spot with water and watch 5 minutes; no count).
 - Large patch (Rhizoctonia): roughly circular patches with yellow/orange margins,
   cooler wet weather. Look-alike: TARR, drought. Required: a close-up of the patch
   margin showing the ring — without it, use "patch-pattern thinning" at low confidence.

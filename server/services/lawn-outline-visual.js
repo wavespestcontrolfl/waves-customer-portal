@@ -249,7 +249,7 @@ const FAQ_ROWS = Object.freeze([
   },
   {
     q: "Are chinch bugs and other lawn insects included?",
-    a: "Yes. In round 4, we scout and record the target and current observations. Insect treatment is only as needed after evidence is found: chinch bugs counted at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request.",
+    a: "Yes. In round 4, we scout and record the target and current observations. Insect treatment is only as needed after evidence is found: live chinch bugs seen at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request.",
     links: [
       {
         label: "Southern chinch bug",
@@ -262,8 +262,8 @@ const FAQ_ROWS = Object.freeze([
         source: "Waves blog"
       }
     ],
-    aMonths: "Yes. In May, we scout and record the target and current observations. Insect treatment is only as needed after evidence is found: chinch bugs counted at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request.",
-    aUnknown: "Yes. We scout and record the target and current observations. Insect treatment is only as needed after evidence is found: chinch bugs counted at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request."
+    aMonths: "Yes. In May, we scout and record the target and current observations. Insect treatment is only as needed after evidence is found: live chinch bugs seen at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request.",
+    aUnknown: "Yes. We scout and record the target and current observations. Insect treatment is only as needed after evidence is found: live chinch bugs seen at a damaged edge, or current grub signs plus a local flight or hatch indication. A scouting-only visit is valid. Caterpillars and mole crickets are covered too. Fire ant control is an add-on, on request."
   },
   {
     q: "What about fungus and mushrooms?",
