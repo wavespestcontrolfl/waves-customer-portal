@@ -176,13 +176,26 @@ async function allStand(members, conn) {
   return members.every((member) => rows.some((row) => same(row.id, member.id) && same(row.customer_id, member.customer_id) && standsAt(row, member)));
 }
 
+// Was a further job that this text tells only the day about told an hour since? Then the text would take that hour back.
+async function toldAnHourSince(meta, conn) {
+  const dayOnly = new Set((meta.told_promises?.digest_members || []).filter((one) => one.promise_level === 'day').map((one) => String(one.scheduled_service_id)));
+  const row = await conn('sms_log').where({ id: meta.scheduled_sms_log_id }).first('created_at');
+  for (const { id, customer_id: customerId, date, start } of meta.told_members.slice(1).filter((one) => dayOnly.has(String(one.id)))) {
+    const verdict = await require('./appointment-reminders').revalidateDelayedDaySend({
+      customerId, scheduledServiceId: id, apptTime: parseETDateTime(`${date}T${start}`), noticeAt: row.created_at, noticeDate: date,
+    });
+    if (verdict === 'suppress') return true;
+  }
+  return false;
+}
+
 /**
  * The held text as it leaves: { body, metadata, others }, `others` the further jobs it tells about. Its own row notes the jobs it
  * names before it goes (`told_ids`). Throws when that cannot be read or noted.
  */
 async function heldBodyNow(meta, conn) {
   if (!meta.alone_body) return { body: meta.message_body, metadata: {}, others: [] };
-  const told = await allStand(meta.told_members, conn) ? meta.told_members : [];
+  const told = await allStand(meta.told_members, conn) && !await toldAnHourSince(meta, conn) ? meta.told_members : [];
   await conn('sms_log').where({ id: meta.scheduled_sms_log_id })
     .update({ metadata: conn.raw("COALESCE(metadata, '{}'::jsonb) || jsonb_build_object('told_ids', ?::jsonb)", [JSON.stringify(told.map(({ id }) => id))]) });
   return told.length ? { body: meta.message_body, metadata: meta.told_promises, others: told.slice(1) } : { body: meta.alone_body, metadata: {}, others: [] };

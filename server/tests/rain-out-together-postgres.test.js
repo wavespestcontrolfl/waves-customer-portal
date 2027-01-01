@@ -121,6 +121,20 @@ postgres('linked jobs moved for rain get one text', () => {
     expect(mockSend.mock.calls[0][0].body).not.toMatch(/Lawn Care/);
   });
 
+  test('held, and the customer was told the second one\'s hour before 7:30: the first names only itself', async () => {
+    await commit('06:15');
+    await trx('messaging_audit_log').insert({
+      to_hash: 'synthetic', body_hash: 'synthetic', to_last4: '0124', customer_id: home.customer_id, appointment_id: lawn, channel: 'sms', audience: 'customer', purpose: 'appointment_confirmation', provider_message_id: `SM${'b'.repeat(32)}`,
+      sent_at: new Date(Date.now() + 1), metadata: JSON.stringify({ rendered_slot_ms: parseETDateTime(`${next}T14:00`).getTime(), scheduled_service_id: lawn }),
+    });
+    await new Promise((resolve) => { setTimeout(resolve, 5); });
+    const [first] = await held();
+    await release(first);
+    expect(mockSend.mock.calls[0][0].body).toMatch(/Pest Control/);
+    expect(mockSend.mock.calls[0][0].body).not.toMatch(/Lawn Care/);
+    expect(mockSend.mock.calls[0][0].metadata.digest_members).toBeUndefined();
+  });
+
   test.each([
     ['was moved again', async () => {
       await trx('scheduled_services').where({ id: pest }).update({ window_start: '16:00', window_end: '17:00' });
