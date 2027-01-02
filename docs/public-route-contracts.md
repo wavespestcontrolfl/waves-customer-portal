@@ -12276,3 +12276,5 @@ Learned prices on AI drafts (`GATE_ESTIMATE_LEARNED_PRICES`, owner 2026-12-30, d
 
 **Automatic paychecks (owner 2027-01-01, `GATE_PAYROLL_AUTO_PAY`, off by default): no public route, token, body or status code changes.** A scheduled job on the server pays staff; no route is added, and no public page reads the gate.
 `GATE_PAYROLL_EFILE` (2027-01-01, `payrollEfileMode()` in `feature-gates.js`): payroll returns the portal files itself. No public route reads it; no public contract changes.
+
+**Payment decline reasons are always on (2027-01-01; `GATE_PAYMENT_DECLINE_DIAGNOSIS` removed, on since 2026-12-15): no public route, token, body or status code changes.** The reader was used only by the text and email draft facts and the office's suspected-fraud alert.

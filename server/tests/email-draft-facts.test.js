@@ -206,8 +206,7 @@ describe('buildEmailDraftFacts', () => {
     expect(order.indexOf('where', order.indexOf('whereBetween'))).toBeLessThan(order.indexOf('limit'));
   });
 
-  test('gated payment decline diagnosis stays dark by default, enforces SPF/DKIM + live payer ownership, and triggers Class C alerts', async () => {
-    const prevGate = process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
+  test('payment decline diagnosis enforces SPF/DKIM + live payer ownership, and triggers Class C alerts', async () => {
     const payerLinkage = require('../services/payer-linkage');
     const notif = require('../services/notification-service');
     const linkageSpy = jest.spyOn(payerLinkage, 'loadLivePayerLinkage').mockResolvedValue({
@@ -240,13 +239,6 @@ describe('buildEmailDraftFacts', () => {
       },
     }];
     try {
-      delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
-      const offFacts = await buildEmailDraftFacts({
-        customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: true, senderMatchesPayer: true,
-      });
-      expect(offFacts).not.toContain('Apple Pay');
-
-      process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = 'true';
       const unauthFacts = await buildEmailDraftFacts({
         customer: CUSTOMER, receivedAt: RECEIVED_AT, conn: makeBillingConn(failedRow), spfDkimPass: false, senderMatchesPayer: true,
       });
@@ -324,8 +316,6 @@ describe('buildEmailDraftFacts', () => {
     } finally {
       linkageSpy.mockRestore();
       alertSpy.mockRestore();
-      if (prevGate === undefined) delete process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS;
-      else process.env.GATE_PAYMENT_DECLINE_DIAGNOSIS = prevGate;
     }
   });
 });
