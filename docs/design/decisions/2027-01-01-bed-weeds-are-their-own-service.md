@@ -16,4 +16,4 @@
 - The Complete sheet opens with the card's own pounds for the bed size. The spray takes an amount only, and is recorded as a spot treatment.
 - The report says "Your landscape beds" and calls the granules weed prevention.
 
-**Off** until `GATE_BED_WEEDS`, which waits for the owner to see the screens.
+**On** since 2027-01-01 (`GATE_BED_WEEDS`). The owner saw the screens and customer words first ("Yes."), then said "Yes." to switching it on with no guarantee on weeds: no free return visits and no money back. To stop selling it, set the switch to anything but `true`.
