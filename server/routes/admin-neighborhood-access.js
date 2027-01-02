@@ -66,7 +66,7 @@
 const express = require('express');
 const db = require('../models/db');
 const logger = require('../services/logger');
-const { recordResult } = require('../services/gate-code-results');
+const { LAST_WORKED_SQL, recordResult } = require('../services/gate-code-results');
 const { adminAuthenticate, requireAdmin, requireTechOrAdmin } = require('../middleware/admin-auth');
 const {
   isKeypadCode, lockCommunity, matchKey, visitHomes, parseGateLocation,
@@ -116,6 +116,8 @@ function staleCutoff() {
   return d;
 }
 
+const isoOf = (time) => (time ? new Date(time).toISOString() : null);
+
 function serializeEntry(row, { cutoff, conflicted, staffNames }) {
   const confirmedAt = row.last_confirmed_at || null;
   const basis = confirmedAt || row.created_at;
@@ -127,13 +129,14 @@ function serializeEntry(row, { cutoff, conflicted, staffNames }) {
     instructions: row.instructions || null,
     status: row.status,
     source: row.source,
-    lastConfirmedAt: confirmedAt ? new Date(confirmedAt).toISOString() : null,
+    lastConfirmedAt: isoOf(confirmedAt),
+    lastWorkedAt: isoOf(row.last_worked_at),
     stale: row.status === 'active' && !!basis && new Date(basis) < cutoff,
     conflict: conflicted && !!row.code && row.status !== 'retired',
     // Field provenance: who added it from a visit, and a standing "this code
     // is wrong" report (cleared when the office confirms or edits the value).
     addedBy: row.source_technician_id ? (staffNames.get(row.source_technician_id) || 'Staff') : null,
-    markedWrongAt: row.flagged_wrong_at ? new Date(row.flagged_wrong_at).toISOString() : null,
+    markedWrongAt: isoOf(row.flagged_wrong_at),
     markedWrongBy: row.flagged_wrong_at ? (staffNames.get(row.flagged_wrong_by) || 'Staff') : null,
     // Where the gate is (owner 2026-10-24): a visit's Directions link routes
     // through it before the house. null = not set.
@@ -569,7 +572,7 @@ router.get('/mine', requireTechOrAdmin, async (req, res) => {
   try {
     const ids = [...(await openNeighborhoods(db, req)).keys()].filter((id) => !req.query.neighborhood || id === req.query.neighborhood);
     const hoods = await db('neighborhoods').whereIn('id', ids).where({ active: true }).orderByRaw('lower(name), id').select('id', 'name', 'county');
-    const rows = await db('neighborhood_access').whereIn('neighborhood_id', ids).whereNot('status', 'retired').orderBy(['gate_label', 'created_at', 'id']);
+    const rows = await db('neighborhood_access').whereIn('neighborhood_id', ids).whereNot('status', 'retired').orderBy(['gate_label', 'created_at', 'id']).select('*', db.raw(`${LAST_WORKED_SQL} AS last_worked_at`));
     const staffNames = new Map((await db('technicians').whereIn('id', rows.map((r) => r.flagged_wrong_by).filter(Boolean)).select('id', 'name')).map((t) => [t.id, t.name]));
     const neighborhoods = hoods.filter((hood) => hood.name.toLowerCase().includes(directoryQuery(req.query.q).toLowerCase())).map((hood) => {
       const own = rows.filter((r) => r.neighborhood_id === hood.id);
@@ -732,7 +735,7 @@ router.get('/', async (req, res) => {
 
     const ids = page.map((r) => r.id);
     const entryRows = ids.length
-      ? await db('neighborhood_access').whereIn('neighborhood_id', ids).orderBy([{ column: 'gate_label' }, { column: 'created_at' }, { column: 'id' }])
+      ? await db('neighborhood_access').whereIn('neighborhood_id', ids).orderBy([{ column: 'gate_label' }, { column: 'created_at' }, { column: 'id' }]).select('*', db.raw(`${LAST_WORKED_SQL} AS last_worked_at`))
       : [];
     const byNeighborhood = new Map(ids.map((id) => [id, []]));
     for (const row of entryRows) byNeighborhood.get(row.neighborhood_id).push(row);

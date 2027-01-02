@@ -170,7 +170,7 @@ function SheetLine({ line, actions, canSayWorked, confirming, onConfirming }) {
         <div className="min-w-0">
           <div className={cn('text-14', line.unconfirmed ? 'text-warn-fg' : 'text-ink-secondary')}>{label}</div>
           <div className={valueClass(line.codeLike)} style={{ fontSize: line.codeLike ? 18 : 15, overflowWrap: 'anywhere' }}>{line.value}</div>
-          {line.lastWorkedAt && <div className="text-14 text-ink-secondary">{workedOn(line.lastWorkedAt)}</div>}
+          {line.lastWorkedAt && <div className="text-14 text-ink-secondary">{workedOn(line)}</div>}
         </div>
         {actions && line.entryId && (
           <div className="flex items-center gap-2" style={{ flexShrink: 0 }}>

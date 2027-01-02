@@ -961,15 +961,15 @@ async function neighborhoodGateEntriesForVisits(conn, visits) {
     .where((w) => w.where('status', 'active')
       .orWhere((q) => q.where('status', 'needs_confirm').where('access_type', 'keypad').whereNotNull('code')))
     // Confirmed codes first, the one that worked last on top; one reported wrong comes last.
-    .orderByRaw(`flagged_wrong_at IS NOT NULL, status, ${LAST_WORKED_SQL} DESC NULLS LAST, gate_label, code`)
-    .select('id', 'neighborhood_id', 'gate_label', 'access_type', 'code', 'instructions', 'status', 'flagged_wrong_at');
+    .orderByRaw(`flagged_wrong_at IS NOT NULL, status, last_worked_at DESC NULLS LAST, gate_label, code`)
+    .select('id', 'neighborhood_id', 'gate_label', 'access_type', 'code', 'instructions', 'status', 'flagged_wrong_at', conn.raw(`${LAST_WORKED_SQL} AS last_worked_at`));
   const failed = await failedHere(conn, entries.map((e) => e.id), [...visitNeighborhood.keys()]);
   const byNeighborhood = new Map();
   for (const e of entries) byNeighborhood.set(e.neighborhood_id, [...(byNeighborhood.get(e.neighborhood_id) || []), e]);
   for (const [visitId, n] of visitNeighborhood) {
     const list = byNeighborhood.get(n);
     // Said from this very stop, so the stop has answered; another stop's report leaves this one free to say the same.
-    if (list?.length) out.set(visitId, list.map((e) => ({ ...e, failed_here: failed.has(`${visitId}:${e.id}`) || undefined })));
+    if (list?.length) out.set(visitId, list.map((e) => ({ ...e, last_worked_at: e.last_worked_at || undefined, failed_here: failed.has(`${visitId}:${e.id}`) || undefined })));
   }
   return out;
 }
