@@ -164,7 +164,7 @@ function tally(report, result, slotInfo) {
 
 // Loads the route context of one (date, technician) once per request. A
 // failed load is remembered (null), so a bad day is never retried.
-function contextLoader({ arrivalRoute, conn, target, now }) {
+function contextLoader({ arrivalRoute, conn, target, now, routeDays }) {
   const cache = new Map();
   return (date, technicianId) => {
     const key = `${date}|${technicianId}`;
@@ -174,6 +174,7 @@ function contextLoader({ arrivalRoute, conn, target, now }) {
         ...(target.prospective ? { prospective: target.prospective } : { serviceId: target.serviceId }),
         excludeServiceIds: target.excludeServiceIds || [],
         ...(target.excludeEstimateId ? { excludeEstimateId: target.excludeEstimateId } : {}),
+        ...(routeDays ? { routeDays } : {}),
       }).then((context) => ({ context, firstStopHour: firstStopHourOf(context, technicianId) }),
         () => ({ context: null, failed: true, firstStopHour: null }));
       cache.set(key, loading);
@@ -268,9 +269,10 @@ async function evaluateSlot({ arrivalRoute, slot, index, load, durationMinutes, 
 
 // Starts the reads of every technician-day on the list, DAY_READERS at a time and in list order, so the slots below find
 // their day read or on its way instead of waiting for one day after another. It sends no new read past the deadline.
+// With `routeDays` the days are one shared read, so all are asked for at once.
 // A caller's transaction has one connection, so there each day is still read when its first slot is reached.
-function readDaysAhead({ load, slots, pick, conn, deadline }) {
-  const readers = effectivePoolConcurrency(conn, DAY_READERS);
+function readDaysAhead({ load, slots, pick, conn, deadline, routeDays }) {
+  const readers = effectivePoolConcurrency(conn, routeDays ? slots.length : DAY_READERS);
   if (readers < 2) return;
   const days = slots.map(pick).filter((info) => info?.technicianId);
   runBoundedPool(readers, days.map((info) => async () => {
@@ -278,9 +280,10 @@ function readDaysAhead({ load, slots, pick, conn, deadline }) {
   })).catch(() => {});
 }
 
-async function evaluateAll({ arrivalRoute, slots, target, durationMinutes, conn, pick, deadline, report }) {
-  const load = contextLoader({ arrivalRoute, conn, target, now: new Date() });
-  readDaysAhead({ load, slots, pick, conn, deadline });
+async function evaluateAll({ arrivalRoute, slots, target, durationMinutes, conn, pick, deadline, report, routeDays }) {
+  routeDays?.want(slots.map((slot) => pick(slot)?.date));
+  const load = contextLoader({ arrivalRoute, conn, target, now: routeDays?.now || new Date(), routeDays });
+  readDaysAhead({ load, slots, pick, conn, deadline, routeDays });
   const remove = new Set();
   const graceRemove = new Set();
   let firstStopHour = null;
@@ -341,9 +344,10 @@ function floorBlocks({ slots, remove, graceRemove = new Set(), pick, today, floo
  * @param {Function} [args.pick]  slot -> { date, startMin, technicianId }
  * @param {number} [args.budgetMs]
  * @param {boolean} [args.floor]  false: no floor, a removal always stands (default true)
+ * @param {object} [args.routeDays]  the list's shared day reads (route-days.js); without it each day is read on its own
  * @returns {Promise<{ slots: Array, report: object }>} never throws
  */
-async function filterOfferedSlots({ surface, slots, target, durationMinutes, today, conn, mode, pick = defaultPick, budgetMs = DEFAULT_BUDGET_MS, floor } = {}) {
+async function filterOfferedSlots({ surface, slots, target, durationMinutes, today, conn, mode, pick = defaultPick, budgetMs = DEFAULT_BUDGET_MS, floor, routeDays } = {}) {
   const startedAt = Date.now();
   const original = Array.isArray(slots) ? slots : [];
   const runMode = mode || customerRouteCheckMode();
@@ -357,7 +361,7 @@ async function filterOfferedSlots({ surface, slots, target, durationMinutes, tod
       ? { ...target, prospective: { ...target.prospective, estimated_duration_minutes: duration } } : target;
     const { remove, graceRemove } = await evaluateAll({
       arrivalRoute, slots: original, target: checkTarget, durationMinutes: duration,
-      conn: conn || require('../../models/db'), pick, deadline: startedAt + budgetMs, report,
+      conn: conn || require('../../models/db'), pick, deadline: startedAt + budgetMs, report, routeDays,
     });
     if (floorBlocks({ slots: original, remove, graceRemove, pick, today, floor })) {
       report.floorKept = true;

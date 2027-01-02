@@ -2496,24 +2496,24 @@ function estimateRouteCheckTarget(coords, durationMinutes, estimateId, servicePr
     excludeEstimateId: estimateId,
   };
 }
-async function certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs }) {
+async function certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs, routeDays }) {
   if (!Array.isArray(pool) || !pool.some(slotNeedsArrivalGrace)) return pool;
   const routeCheck = require('./scheduling/customer-route-check');
   const checked = await routeCheck.filterOfferedSlots({
-    surface: 'estimate_grace', mode: 'shadow', slots: pool.filter(slotNeedsArrivalGrace), durationMinutes, today: new Date(), floor: false,
+    surface: 'estimate_grace', mode: 'shadow', slots: pool.filter(slotNeedsArrivalGrace), durationMinutes, today: new Date(), floor: false, routeDays,
     ...(budgetMs != null ? { budgetMs } : {}),
     target: estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile),
   });
   const certified = new Set(Array.isArray(checked.slots) ? checked.slots : []);
   return pool.filter((s) => !slotNeedsArrivalGrace(s) || certified.has(s));
 }
-async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mode, serviceProfile = null, budgetMs }) {
+async function routeCheckedPool(pool, { coords, estimateId, durationMinutes, mode, serviceProfile = null, budgetMs, routeDays }) {
   try {
     if (!pool.length) return pool;
-    if (mode === 'off') return await certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs });
+    if (mode === 'off') return await certifyGracedOnlyInPool(pool, { coords, estimateId, durationMinutes, serviceProfile, budgetMs, routeDays });
     const routeCheck = require('./scheduling/customer-route-check');
     const checked = await routeCheck.filterOfferedSlots({
-      surface: 'estimate', mode, slots: pool, durationMinutes, today: new Date(),
+      surface: 'estimate', mode, slots: pool, durationMinutes, today: new Date(), routeDays,
       ...(budgetMs != null ? { budgetMs } : {}),
       target: estimateRouteCheckTarget(coords, durationMinutes, estimateId, serviceProfile),
     });
@@ -3093,6 +3093,9 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // Pull a generous topN so we can split customer-facing slots post-hoc
   // without a second call. find-time sorts by score (detour + day penalty)
   // ascending, so this includes far more candidates than we'll surface.
+  // The route check and the driven-route offers below judge the same technician-days: each day is read once for this list
+  // (scheduling/route-days.js), and for an offer list the reads start now, beside the search.
+  const routeDays = require('./scheduling/route-days').createRouteDays({ conn: db, start: routeOfferDimensions(userOpts).length > 0, dateFrom, dateTo });
   const [rawLists, asapLists, stopDates] = await Promise.all([
     Promise.all(slotSegments.map(([segFrom, segTo]) => findAvailableSlots({
       lat: coords.lat,
@@ -3221,7 +3224,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   // GATE_CUSTOMER_ROUTE_CHECK: drop only a start that would make another customer late,
   // over the final eligible pool (every filter above has run). Inside this uncached
   // builder, so a wrapper cache hit neither recomputes nor logs.
-  const { routeChecked: clockChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel, checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile } });
+  const { routeChecked: clockChecked, funneledEligible, funnel } = await routeCheckWithFunnelFallback({ allBookable, funnelDays, preferredSeedDates, funneledEligible: initialFunneled, funnel: initialFunnel, checkOpts: { coords, estimateId, durationMinutes: serviceProfile.durationMinutes, mode: routeCheckMode, serviceProfile, routeDays } });
   // Post-visit forecast rain demotion only (24 h after lawn; 2-3 h other outdoor; never hides for prior rain).
   const rainPlanFor = startSlotRainPlan(clockChecked, { profile: serviceProfile, services: appointmentServicesFor(serviceProfile), point: coords, db });
   const requestArgs = {
@@ -3236,7 +3239,7 @@ async function getAvailableSlots(estimateId, userOpts = {}) {
   };
   // GATE_BOOKING_ROUTE_OFFERS (offer lists only): the hours the driven route allows join the pool and the far-costlier
   // hours of a day leave it. The very same array comes back when nothing changes.
-  const routeChecked = await routeOfferPool(clockChecked, userOpts, { ...requestArgs, estimateZone, serviceMix: serviceProfile.reservationServiceMix, lineRanking });
+  const routeChecked = await routeOfferPool(clockChecked, userOpts, { ...requestArgs, estimateZone, serviceMix: serviceProfile.reservationServiceMix, lineRanking, routeDays });
   // GATE_BOOKING_MAKE_ROOM: the taken hours this customer could have, measured against this same final pool.
   const makeRoomArgs = {
     ...requestArgs, pool: routeChecked,
