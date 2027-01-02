@@ -11,11 +11,14 @@ const ESTIMATE = { token: 'a'.repeat(64) };
 
 function browserWithFailures(failures) {
   const page = {
+    on: jest.fn(),
     goto: jest.fn().mockResolvedValue(),
     waitForSelector: jest.fn().mockResolvedValue(),
     emulateMedia: jest.fn().mockResolvedValue(),
     pdf: jest.fn().mockResolvedValue(Buffer.from('%PDF-fake')),
     evaluate: jest.fn(async (fn) => {
+      // The page's own "am I ready to print" answer; the real one is tested in a browser.
+      if (!String(fn).includes('__WAVES_PDF_IMAGE_FAILURES')) return true;
       if (failures instanceof Error) throw failures;
       const previous = globalThis.__WAVES_PDF_IMAGE_FAILURES;
       if (failures === undefined) delete globalThis.__WAVES_PDF_IMAGE_FAILURES;
@@ -61,6 +64,6 @@ describe('renderEstimateDocumentPdf failOnImageErrors (opt-in)', () => {
     const { page } = browserWithFailures(1);
     const out = await renderEstimateDocumentPdf(ESTIMATE);
     expect(Buffer.isBuffer(out)).toBe(true);
-    expect(page.evaluate).not.toHaveBeenCalled();
+    expect(page.evaluate.mock.calls.filter(([fn]) => String(fn).includes('__WAVES_PDF_IMAGE_FAILURES'))).toEqual([]);
   });
 });
