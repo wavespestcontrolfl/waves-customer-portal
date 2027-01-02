@@ -602,7 +602,6 @@
   "GATE_PAYER_PACKET_AUTOSEND": ["Auto-send payer invoices for joint visits", "Sends third-party payer invoices automatically when several services are closed out together."],
   "GATE_PAYER_VISIT_NOTICE": ["Tell the payer about a booked visit", "When someone else gets the bill, New Appointment emails and texts them that the visit is booked."],
   "GATE_PAYER_STATEMENTS": ["Monthly statements for payers on terms", "Payers on 15 or 30 day terms get one monthly statement instead of an invoice per visit."],
-  "GATE_PAYMENT_DECLINE_DIAGNOSIS": ["Clearer card decline reasons", "Card decline messages state the exact cause when appropriate, and suspected fraud alerts the office."],
   "GATE_PAYMENT_METHOD_CHANGE_EMAILS": ["Auto Pay and card removal emails", "Emails customers when Auto Pay is turned off or a saved payment method is removed."],
   "GATE_PAYMENT_STEP_FOLLOWUP": ["Follow-up for unfinished card step", "Emails customers who reached the save-a-card step of an estimate but did not finish accepting."],
   "GATE_PAYROLL": ["Technician payroll", "Turns on basic payroll for employee technicians, including tax form elections and pay method."],
