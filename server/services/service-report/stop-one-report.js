@@ -65,7 +65,7 @@ const withBody = (card, text, rest) => (card && clean(card.body) === text ? { ..
 
 /** The report with `text` replaced by `rest` wherever it would print it, and no section titles. */
 function withText(data, text, rest) {
-  const { reportSections, ...out } = data;
+  const { reportSections: _titles, ...out } = data;
   if (!text) return out;
   if (clean(out.summary) === text) Object.assign(out, { summary: rest || null, summaryIsOwnNote: rest === text && data.summaryIsOwnNote === true });
   for (const key of DASHBOARDS.filter((name) => out[name]?.aiSummary)) out[key] = { ...out[key], aiSummary: withBody(out[key].aiSummary, text, rest) };

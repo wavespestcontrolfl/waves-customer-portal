@@ -5037,9 +5037,8 @@ function ServiceReportV1({ data, token, mode = 'live' }) {
             complete." dedup stub (owner 2026-08-30) — any real inner content
             (V2 dashboard, legacy assessment, mowing block) keeps it. */}
         {!data.pestReportV2 && !data.mosquitoReportV2 && !termiteV2Primary && !cockroachV2Primary && !typedNarrativeOwnsSummary
-          && !(inStopReport(data) && !data.summary && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !data.rodentReportRefresh && !routineFindings.length)
-          && !(data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary
-            && data.serviceLine === 'lawn' && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !routineFindings.length) && (
+          && !((inStopReport(data) ? !data.summary && !data.rodentReportRefresh : data.isCallback && data.reserviceGateOn && todaysResultCarriesSummary && data.serviceLine === 'lawn')
+            && !data.reportV2 && !data.lawnAssessment && !data.mowingHeight && !routineFindings.length) && (
           <section data-glass="card" className="sr-section visit-summary-section" id="visit-summary">
             {!inStopReport(data) && <h2>Visit Summary</h2>}
             <ReportText
